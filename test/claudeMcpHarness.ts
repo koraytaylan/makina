@@ -47,6 +47,7 @@ export interface HarnessOptions {
   readonly callTool: (
     name: string,
     input: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
   ) => Promise<HarnessToolOutput>
 }
 
@@ -62,11 +63,11 @@ export function harness(options: Partial<HarnessOptions> = {}): Harness {
   const protocol = createMcpProtocol({
     serverInfo: SERVER_INFO,
     tools: options.tools ?? [fixtureTool("echo")],
-    callTool: async (name, input) => {
+    callTool: async (name, input, callSignal) => {
       calls.push({ name, input })
       let output: HarnessToolOutput = { content: JSON.stringify({ name, input }) }
       if (options.callTool) {
-        output = await options.callTool(name, input)
+        output = await options.callTool(name, input, callSignal)
       }
       return mcpTextResult(output.content, output.isError === true)
     },

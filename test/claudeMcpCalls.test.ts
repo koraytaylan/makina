@@ -1,8 +1,21 @@
 import { expect, test } from "bun:test"
 import { callCoreTool } from "../src/claude/lifecycle.ts"
-import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
+import { type FramedLine, JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
+import type { McpRouter } from "../src/claude/mcpProtocol.ts"
+import { MAX_IN_FLIGHT_REQUESTS, serveMcp } from "../src/claude/mcpServe.ts"
 import type { MakinaTool } from "../src/plugin.ts"
-import { harness, initialize, signal } from "./claudeMcpHarness.ts"
+import {
+  fixtureTool,
+  type HarnessToolOutput,
+  harness,
+  INITIALIZE,
+  initialize,
+  POLL_ATTEMPTS,
+  signal,
+} from "./claudeMcpHarness.ts"
+import { pollUntil, within } from "./timing.ts"
+
+const POLL_INTERVAL_MS = 2
 
 test("tools/call runs a known tool with its object arguments and returns MCP text content", async () => {
   const h = harness()
@@ -46,9 +59,9 @@ test("tools/call returns an isError result for non-object arguments without call
   const h = harness()
   await initialize(h)
   const replies = await Promise.all(
-    ["[1]", '"text"', "7", "null", "true"].map((args) =>
+    ["[1]", '"text"', "7", "null", "true"].map((args, index) =>
       h.send(
-        `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"echo","arguments":${args}}}`,
+        `{"jsonrpc":"2.0","id":${index},"method":"tools/call","params":{"name":"echo","arguments":${args}}}`,
       ),
     ),
   )
@@ -65,8 +78,8 @@ test("tools/call without a string name is refused as invalid params", async () =
   const h = harness()
   await initialize(h)
   const replies = await Promise.all(
-    ["{}", '{"name":3}', "[]", "null"].map((params) =>
-      h.send(`{"jsonrpc":"2.0","id":9,"method":"tools/call","params":${params}}`),
+    ["{}", '{"name":3}', "[]", "null"].map((params, index) =>
+      h.send(`{"jsonrpc":"2.0","id":${index},"method":"tools/call","params":${params}}`),
     ),
   )
   for (const reply of replies as Array<{ error: { code: number } }>) {
@@ -132,4 +145,142 @@ test("a core tool answer whose framed ok is false is an isError result", async (
     {},
   )
   expect(result.isError).toBe(true)
+})
+
+/** A tool body that holds its call until the test releases it, recording each call's signal. */
+function heldCalls() {
+  const releases: Array<() => void> = []
+  const signals: AbortSignal[] = []
+  const callTool = (_name: string, _input: unknown, callSignal: AbortSignal) => {
+    signals.push(callSignal)
+    return new Promise<HarnessToolOutput>((resolve) => {
+      releases.push(() => resolve({ content: "done" }))
+    })
+  }
+  return { callTool, releases, signals }
+}
+
+test("a cancelled tools/call is aborted and owes no response", async () => {
+  const aborted: boolean[] = []
+  const h = harness({
+    callTool: (_name, _input, callSignal) =>
+      new Promise<HarnessToolOutput>((resolve) => {
+        callSignal.addEventListener(
+          "abort",
+          () => {
+            aborted.push(callSignal.aborted)
+            resolve({ content: "stopped", isError: true })
+          },
+          { once: true },
+        )
+      }),
+  })
+  await initialize(h)
+  const pending = h.protocol.handle({
+    kind: "line",
+    text: '{"jsonrpc":"2.0","id":41,"method":"tools/call","params":{"name":"echo"}}',
+  })
+  expect(
+    await pollUntil(() => h.calls.length === 1, {
+      attempts: POLL_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS,
+    }),
+  ).toBe(true)
+  const cancellation = `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":41,"reason":"SdkError: Request timed out"}}`
+  expect(await h.protocol.handle({ kind: "line", text: cancellation })).toBeUndefined()
+  expect(await within(pending, "cancelled call")).toBeUndefined()
+  expect(aborted).toEqual([true])
+})
+
+test("a cancellation naming an id that is not in flight is ignored, and later requests are served", async () => {
+  const h = harness()
+  await initialize(h)
+  expect(
+    await h.protocol.handle({
+      kind: "line",
+      text: '{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":99}}',
+    }),
+  ).toBeUndefined()
+  expect(await h.send('{"jsonrpc":"2.0","id":3,"method":"ping"}')).toEqual({
+    jsonrpc: "2.0",
+    id: 3,
+    result: {},
+  })
+})
+
+test("a request reusing the id of one still in flight is refused, and the first is still answered", async () => {
+  const held = heldCalls()
+  const h = harness({ callTool: held.callTool })
+  await initialize(h)
+  const first = h.protocol.handle({
+    kind: "line",
+    text: '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"echo"}}',
+  })
+  expect(
+    await pollUntil(() => held.signals.length === 1, {
+      attempts: POLL_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS,
+    }),
+  ).toBe(true)
+  expect(await h.send('{"jsonrpc":"2.0","id":5,"method":"ping"}')).toEqual({
+    jsonrpc: "2.0",
+    id: 5,
+    error: {
+      code: JSON_RPC_ERRORS.invalidRequest,
+      message: "a request with this id is already in flight",
+    },
+  })
+  held.releases[0]?.()
+  expect(await within(first, "first call")).toBe(
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 5,
+      result: { content: [{ type: "text", text: "done" }], isError: false },
+    }),
+  )
+})
+
+test("the serve loop reads a line only once a slot of the in-flight cap is free", async () => {
+  const held = heldCalls()
+  const router: McpRouter = { list: () => [fixtureTool("echo")], call: held.callTool }
+  let pulled = 0
+  const queue = [
+    INITIALIZE,
+    ...Array.from(
+      { length: MAX_IN_FLIGHT_REQUESTS + 1 },
+      (_, index) =>
+        `{"jsonrpc":"2.0","id":${index + 1},"method":"tools/call","params":{"name":"echo"}}`,
+    ),
+  ]
+  const lines: AsyncIterable<FramedLine> = {
+    [Symbol.asyncIterator]: () => ({
+      next: () => {
+        pulled += 1
+        const text = queue.shift()
+        if (text === undefined) {
+          return Promise.resolve({ done: true, value: undefined })
+        }
+        return Promise.resolve({ done: false, value: { kind: "line", text } })
+      },
+    }),
+  }
+  const replies: string[] = []
+  const serving = serveMcp(lines, (line) => replies.push(line), signal(), router)
+  const full = await pollUntil(() => held.signals.length === MAX_IN_FLIGHT_REQUESTS, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(full).toBe(true)
+  expect(pulled).toBe(MAX_IN_FLIGHT_REQUESTS + 1)
+  held.releases[0]?.()
+  const admitted = await pollUntil(() => held.signals.length === MAX_IN_FLIGHT_REQUESTS + 1, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(admitted).toBe(true)
+  for (const release of held.releases) {
+    release()
+  }
+  await within(serving, "serve loop")
+  expect(replies).toHaveLength(MAX_IN_FLIGHT_REQUESTS + 2)
 })

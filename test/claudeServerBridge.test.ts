@@ -7,7 +7,8 @@ import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type { ClaudeHostParts, McpToolCallResult } from "../src/claude/contract.ts"
 import { BRIDGE_TOOL_DEFINITIONS, routeCall, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
-import { MCP_PROTOCOL_VERSIONS, type McpRouter, serveMcp } from "../src/claude/mcpProtocol.ts"
+import { MCP_PROTOCOL_VERSIONS, type McpRouter } from "../src/claude/mcpProtocol.ts"
+import { serveMcp } from "../src/claude/mcpServe.ts"
 import {
   BRIDGE_TEST_TOKEN,
   coreHost,
@@ -170,7 +171,7 @@ test("a core tool call without a session id is refused through the router", asyn
   const { router, finish } = await routedLifecycle(registrationRecorder(registered), undefined)
   const [first] = registered
   expect(first).toBeDefined()
-  const outcome = await within(router.call(first ?? "", {}), "refused core call")
+  const outcome = await within(router.call(first ?? "", {}, signal()), "refused core call")
   expect(outcome).toEqual({
     content: [{ type: "text", text: "refused: no Claude Code session id for this tool call" }],
     isError: true,
@@ -180,7 +181,7 @@ test("a core tool call without a session id is refused through the router", asyn
 
 test("an unknown tool name is refused as an isError result, never thrown", async () => {
   const { router, finish } = await routedLifecycle(coreHost([]), "session-9")
-  const outcome = await within(router.call("makina_nope", {}), "unknown tool")
+  const outcome = await within(router.call("makina_nope", {}, signal()), "unknown tool")
   expect(outcome).toEqual({
     content: [{ type: "text", text: "unknown tool makina_nope" }],
     isError: true,

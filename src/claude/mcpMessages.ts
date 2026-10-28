@@ -43,10 +43,11 @@ interface ParsedRequest {
   readonly params: unknown
 }
 
-/** What one text line means to the server: a refusal reply, a request to dispatch, or nothing owed. */
+/** What one text line means to the server: a refusal reply, a request to dispatch, a cancellation, or nothing owed. */
 type ParsedLine =
   | { readonly kind: "reply"; readonly text: string }
   | { readonly kind: "request"; readonly request: ParsedRequest }
+  | { readonly kind: "cancel"; readonly requestId: JsonRpcId }
   | { readonly kind: "silent" }
 
 /**
@@ -155,9 +156,9 @@ function parseLine(text: string): ParsedLine {
     }
     return refusal(messageId(message), JSON_RPC_ERRORS.invalidRequest, "method is required")
   }
-  // Notifications, including notifications/initialized and cancellations, are acknowledged by silence.
+  // Notifications are acknowledged by silence, except a cancellation, which stops the request it names.
   if (!("id" in message)) {
-    return { kind: "silent" }
+    return cancellationOf(message)
   }
   const { id, method, params } = message
   if (!isJsonRpcId(id)) {
@@ -167,6 +168,19 @@ function parseLine(text: string): ParsedLine {
     return refusal(id, JSON_RPC_ERRORS.invalidRequest, "method must be a string")
   }
   return { kind: "request", request: { id, method, params } }
+}
+
+/** The cancellation a notifications/cancelled message names; any other notification is silent. */
+function cancellationOf(message: Record<string, unknown>): ParsedLine {
+  const { method, params } = message
+  if (method !== "notifications/cancelled" || !isPlainRecord(params)) {
+    return { kind: "silent" }
+  }
+  const { requestId } = params
+  if (requestId === null || !isJsonRpcId(requestId)) {
+    return { kind: "silent" }
+  }
+  return { kind: "cancel", requestId }
 }
 
 /** Whether a line's UTF-8 length exceeds the cap; the unit length short-circuits the byte count. */

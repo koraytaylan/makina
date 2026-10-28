@@ -1,8 +1,9 @@
 /**
  * Hand-rolled MCP stdio server: dispatch of the JSON-RPC subset the engine needs
- * (initialize, notifications/initialized, tools/list, tools/call and ping) and
- * the stdio loop that serves it. Framing and parsing live in mcpMessages.ts; the
- * tool bodies come from the caller, so this module depends on no SDK and no host.
+ * (initialize, notifications/initialized, notifications/cancelled, tools/list,
+ * tools/call and ping) and the stdio loop that serves it. Framing and parsing live
+ * in mcpMessages.ts; the tool bodies come from the caller, so this module depends on
+ * no SDK and no host.
  */
 
 import { errorMessage } from "../errorMessage.ts"
@@ -39,7 +40,10 @@ interface McpServerInfo {
   readonly version: string
 }
 
-/** Inputs of the protocol: the advertised tools and the single call path into the core. */
+/**
+ * Inputs of the protocol: the advertised tools and the single call path into the core. The
+ * signal of each call aborts when the client cancels that request; the call must then stop.
+ */
 interface McpProtocolOptions {
   readonly serverInfo: McpServerInfo
   /** Definitions advertised by tools/list; names must be unique. */
@@ -48,6 +52,7 @@ interface McpProtocolOptions {
   readonly callTool: (
     name: string,
     input: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
   ) => Promise<McpToolCallResult>
 }
 
@@ -55,8 +60,8 @@ interface McpProtocolOptions {
 interface McpProtocol {
   /**
    * Handles one framed line. Resolves to one serialized response (without its
-   * newline) or undefined when nothing is owed, as for notifications and blank
-   * lines. Responses may complete out of order; each carries its request id.
+   * newline) or undefined when nothing is owed, as for notifications, cancelled
+   * requests and blank lines. Responses may complete out of order; each carries its id.
    */
   readonly handle: (line: FramedLine) => Promise<string | undefined>
 }
@@ -64,13 +69,20 @@ interface McpProtocol {
 /** The tool surface serveMcp drives; the lifecycle's router satisfies it structurally. */
 interface McpRouter {
   readonly list: () => readonly McpToolDefinition[]
-  readonly call: (name: string, args: unknown) => Promise<McpToolCallResult>
+  /** Runs one tool; `signal` aborts when the client cancels the call or the engine stops. */
+  readonly call: (name: string, args: unknown, signal: AbortSignal) => Promise<McpToolCallResult>
 }
 
 /** Outcome of one dispatched request: a result, or a JSON-RPC error. */
 type DispatchOutcome =
   | { readonly result: unknown }
   | { readonly code: number; readonly message: string }
+
+/** One request the server is serving: its abort handle, and whether the client cancelled it. */
+interface InFlightRequest {
+  readonly controller: AbortController
+  cancelled: boolean
+}
 
 /** Per-process state behind one protocol instance. */
 interface ProtocolSession {
@@ -79,6 +91,8 @@ interface ProtocolSession {
   readonly callTool: McpProtocolOptions["callTool"]
   /** Set by a successful initialize; tools/list and tools/call are refused until then. */
   initialized: boolean
+  /** Requests being served, keyed by their JSON-encoded id so a number and a string never collide. */
+  readonly inFlight: Map<string, InFlightRequest>
 }
 
 /** Creates the protocol for one server process; a duplicate tool name is a configuration error and throws. */
@@ -95,26 +109,49 @@ function createMcpProtocol(options: McpProtocolOptions): McpProtocol {
     definitions,
     callTool: options.callTool,
     initialized: false,
+    inFlight: new Map(),
   }
   return {
-    handle: (line) => {
-      if (line.kind === "oversize") {
-        return Promise.resolve(oversizeReply(line.id))
-      }
-      // The framer caps lines it frames; a line handed over directly is capped here too.
-      if (exceedsLineCap(line.text)) {
-        return Promise.resolve(oversizeReply(scanTopLevelId(line.text)))
-      }
-      const parsed = parseLine(line.text)
-      if (parsed.kind === "reply") {
-        return Promise.resolve(parsed.text)
-      }
-      if (parsed.kind === "silent") {
-        return Promise.resolve(undefined)
-      }
-      return respond(session, parsed.request)
-    },
+    handle: (line) => handleLine(session, line),
   }
+}
+
+/** Routes one framed line to its reply, its cancellation, its request or nothing. */
+function handleLine(session: ProtocolSession, line: FramedLine): Promise<string | undefined> {
+  if (line.kind === "oversize") {
+    return Promise.resolve(oversizeReply(line.id))
+  }
+  // The framer caps lines it frames; a line handed over directly is capped here too.
+  if (exceedsLineCap(line.text)) {
+    return Promise.resolve(oversizeReply(scanTopLevelId(line.text)))
+  }
+  const parsed = parseLine(line.text)
+  if (parsed.kind === "reply") {
+    return Promise.resolve(parsed.text)
+  }
+  if (parsed.kind === "silent") {
+    return Promise.resolve(undefined)
+  }
+  if (parsed.kind === "cancel") {
+    cancelRequest(session, parsed.requestId)
+    return Promise.resolve(undefined)
+  }
+  return respond(session, parsed.request)
+}
+
+/** Aborts a request the client cancelled; an id this server is not serving is ignored, as MCP allows. */
+function cancelRequest(session: ProtocolSession, requestId: JsonRpcId): void {
+  const flight = session.inFlight.get(requestKey(requestId))
+  if (flight === undefined) {
+    return
+  }
+  flight.cancelled = true
+  flight.controller.abort()
+}
+
+/** The map key of a request id: its JSON text, so the number 1 and the string "1" stay apart. */
+function requestKey(id: JsonRpcId): string {
+  return JSON.stringify(id)
 }
 
 /** The error reply to an over-cap line, answering the top-level request id the line carried. */
@@ -123,53 +160,35 @@ function oversizeReply(id: JsonRpcId): string {
   return errorLine(id, JSON_RPC_ERRORS.invalidRequest, message)
 }
 
-/**
- * Serves MCP over framed input until the input ends or `signal` aborts, writing each
- * response as soon as its request resolves. Responses still in flight when the loop
- * stops are awaited before it returns; the caller aborts the work it must not finish.
- */
-async function serveMcp(
-  input: AsyncIterable<FramedLine>,
-  output: (line: string) => void,
-  signal: AbortSignal,
-  router: McpRouter,
-): Promise<void> {
-  const protocol = createMcpProtocol({
-    serverInfo: ENGINE_SERVER_INFO,
-    tools: router.list(),
-    callTool: (name, args) => router.call(name, args),
-  })
-  const pending = new Set<Promise<void>>()
-  let failure: { readonly error: unknown } | undefined
-  for await (const line of input) {
-    if (signal.aborted) {
-      break
-    }
-    const task: Promise<void> = protocol
-      .handle(line)
-      .then(
-        (reply) => {
-          if (reply !== undefined) {
-            output(reply)
-          }
-        },
-        (error: unknown) => {
-          failure ??= { error }
-        },
-      )
-      .finally(() => pending.delete(task))
-    pending.add(task)
+/** Runs one parsed request and serializes its response; a request the client cancelled owes none. */
+async function respond(
+  session: ProtocolSession,
+  request: ParsedRequest,
+): Promise<string | undefined> {
+  const { id, method, params } = request
+  const key = requestKey(id)
+  if (session.inFlight.has(key)) {
+    return errorLine(
+      id,
+      JSON_RPC_ERRORS.invalidRequest,
+      "a request with this id is already in flight",
+    )
   }
-  await Promise.all(pending)
-  if (failure !== undefined) {
-    throw new Error(`MCP stdio loop failed: ${errorMessage(failure.error)}`)
+  const flight: InFlightRequest = { controller: new AbortController(), cancelled: false }
+  session.inFlight.set(key, flight)
+  try {
+    const outcome = await dispatch(session, method, params, flight.controller.signal)
+    if (flight.cancelled) {
+      return undefined
+    }
+    return outcomeLine(id, outcome)
+  } finally {
+    session.inFlight.delete(key)
   }
 }
 
-/** Runs one parsed request and serializes its JSON-RPC response. */
-async function respond(session: ProtocolSession, request: ParsedRequest): Promise<string> {
-  const { id, method, params } = request
-  const outcome = await dispatch(session, method, params)
+/** Serializes one request's outcome as its JSON-RPC result or error. */
+function outcomeLine(id: JsonRpcId, outcome: DispatchOutcome): string {
   if ("result" in outcome) {
     const response: JsonRpcResponse = { jsonrpc: "2.0", id, result: outcome.result }
     return serialize(response)
@@ -182,6 +201,7 @@ function dispatch(
   session: ProtocolSession,
   method: string,
   params: unknown,
+  signal: AbortSignal,
 ): DispatchOutcome | Promise<DispatchOutcome> {
   switch (method) {
     case "ping":
@@ -197,7 +217,7 @@ function dispatch(
       if (!session.initialized) {
         return notInitialized()
       }
-      return callTool(session, params)
+      return callTool(session, params, signal)
     default:
       return { code: JSON_RPC_ERRORS.methodNotFound, message: `method not found: ${method}` }
   }
@@ -222,7 +242,11 @@ function initialize(session: ProtocolSession, params: unknown): DispatchOutcome 
  * Runs one tools/call. An unknown name is a protocol error (invalid params), as MCP
  * 2025-06-18 specifies; malformed arguments and tool-body failures are isError results.
  */
-async function callTool(session: ProtocolSession, params: unknown): Promise<DispatchOutcome> {
+async function callTool(
+  session: ProtocolSession,
+  params: unknown,
+  signal: AbortSignal,
+): Promise<DispatchOutcome> {
   if (!isPlainRecord(params) || typeof params.name !== "string") {
     return { code: JSON_RPC_ERRORS.invalidParams, message: "tools/call needs a tool name" }
   }
@@ -238,7 +262,7 @@ async function callTool(session: ProtocolSession, params: unknown): Promise<Disp
     return { result: mcpTextResult("tool arguments must be a JSON object", true) }
   }
   try {
-    return { result: await session.callTool(name, input) }
+    return { result: await session.callTool(name, input, signal) }
   } catch (error) {
     return { result: mcpTextResult(errorMessage(error), true) }
   }
@@ -264,5 +288,4 @@ export {
   type McpProtocolOptions,
   type McpRouter,
   type McpServerInfo,
-  serveMcp,
 }

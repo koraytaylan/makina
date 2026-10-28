@@ -17,7 +17,7 @@ import type { ClaudeEngineConfig } from "./contract.ts"
 import { createClaudeHost } from "./host.ts"
 import { startClaudeServer } from "./lifecycle.ts"
 import { frameChunks } from "./mcpMessages.ts"
-import { serveMcp } from "./mcpProtocol.ts"
+import { serveMcp } from "./mcpServe.ts"
 
 /** Length of the random bridge credential in bytes (256 bits as hex). */
 const BRIDGE_TOKEN_BYTES = 32

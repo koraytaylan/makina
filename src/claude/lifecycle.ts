@@ -34,7 +34,8 @@ import {
   mcpTextResult,
   SESSION_ID_FIELD,
 } from "./contract.ts"
-import type { McpRouter, serveMcp } from "./mcpProtocol.ts"
+import type { McpRouter } from "./mcpProtocol.ts"
+import type { serveMcp } from "./mcpServe.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 
@@ -216,13 +217,18 @@ async function startClaudeServer(
     return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
   }
   const bridge: BridgeContext = { token: config.bridgeToken, queue, commands: parts.commands }
-  const routerFor = (signal: AbortSignal): McpRouter => {
-    const session: CoreSession = { tools: parts.tools, sessionId: config.sessionId, signal }
-    return {
-      list: () => [...BRIDGE_TOOL_DEFINITIONS, ...parts.tools().map(toMcpTool)],
-      call: (name, args) => routeCall(bridge, session, name, args),
-    }
-  }
+  // A core call stops when the engine stops or the client cancels that call, whichever comes first.
+  const routerFor = (stop: AbortSignal): McpRouter => ({
+    list: () => [...BRIDGE_TOOL_DEFINITIONS, ...parts.tools().map(toMcpTool)],
+    call: (name, args, cancel) => {
+      const session: CoreSession = {
+        tools: parts.tools,
+        sessionId: config.sessionId,
+        signal: AbortSignal.any([stop, cancel]),
+      }
+      return routeCall(bridge, session, name, args)
+    },
+  })
   // Unload order mirrors plugin.ts: lifetime end, abort, settle, planning, repairs, drain and
   // sessions last (inside unloadMakina); the bridge queue closes last, after the drain's reports.
   let unloading: Promise<void> | undefined
