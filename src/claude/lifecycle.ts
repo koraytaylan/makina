@@ -11,17 +11,19 @@ import { parseJsonText } from "../jsonSpans.ts"
 import { ignoreRejection } from "../noop.ts"
 import { type MakinaTool, startMakina } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
+import { parseHostPollArguments, parseHostReplyArguments } from "./bridgeArguments.ts"
 import {
+  BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
-  BRIDGE_TOOL_NAMES,
+  BRIDGE_REPLY_TOOL,
+  BRIDGE_STATUS_TOOL,
   type BridgeRefusalReason,
   type BridgeToolName,
   bridgeRefusal,
   type HostPollResult,
   type HostReplyResult,
   type HostStatusResult,
-  parseHostPollArguments,
-  parseHostReplyArguments,
+  isBridgeToolName,
 } from "./bridgeProtocol.ts"
 import { type CallAdmission, createCallAdmission } from "./callAdmission.ts"
 import {
@@ -93,15 +95,15 @@ function bridgeTool(
 /** Definitions of the bridge tools tools/list advertises; the model must never call them. */
 const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   bridgeTool(
-    "host_poll",
+    BRIDGE_POLL_TOOL,
     {
       waitMs: { type: "integer", minimum: 0, maximum: BRIDGE_POLL_WAIT_MS },
       loopId: { type: "string" },
     },
     ["waitMs", "loopId"],
   ),
-  bridgeTool("host_reply", { id: { type: "string" }, payload: {} }, ["id", "payload"]),
-  bridgeTool("host_status", {}, []),
+  bridgeTool(BRIDGE_REPLY_TOOL, { id: { type: "string" }, payload: {} }, ["id", "payload"]),
+  bridgeTool(BRIDGE_STATUS_TOOL, {}, []),
 ]
 
 /** Constant-time check that the untrusted arguments carry exactly the bridge token. */
@@ -128,10 +130,10 @@ function bridgeResult(
   if (!tokenMatches(args, context.token)) {
     return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
   }
-  if (name === "host_status") {
+  if (name === BRIDGE_STATUS_TOOL) {
     return context.queue.status(context.commands.list())
   }
-  if (name === "host_poll") {
+  if (name === BRIDGE_POLL_TOOL) {
     const parsed = parseHostPollArguments(args)
     if ("refusal" in parsed) {
       return parsedRefusal(name, parsed.refusal)
@@ -185,10 +187,10 @@ async function routeCall(
   name: string,
   args: unknown,
 ): Promise<McpToolCallResult> {
-  if (!(BRIDGE_TOOL_NAMES as readonly string[]).includes(name)) {
+  if (!isBridgeToolName(name)) {
     return callCoreTool(session, name, args)
   }
-  const result = await bridgeResult(bridge, name as BridgeToolName, args)
+  const result = await bridgeResult(bridge, name, args)
   return mcpTextResult(JSON.stringify(result), !result.ok)
 }
 

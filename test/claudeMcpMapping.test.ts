@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test"
 import type { McpToolDefinition } from "../src/claude/contract.ts"
-import { mcpToolNameOf, toMcpTool } from "../src/claude/toolMapping.ts"
+import { toMcpTool } from "../src/claude/toolMapping.ts"
 import { compareCodeUnits } from "../src/compare.ts"
-import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
+import { bareToolName, MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import { verifyToolDefinition } from "../src/verifyTool.ts"
 import { CORE_TOOL_NAMES, harness, initialize } from "./claudeMcpHarness.ts"
 
 test("every permission maps to its bare name with no makina prefix", () => {
-  const names = Object.values(MAKINA_PERMISSIONS).map((permission) => mcpToolNameOf(permission))
+  const names = Object.values(MAKINA_PERMISSIONS).map((permission) => bareToolName(permission))
   expect([...names].sort(compareCodeUnits)).toEqual([
     "config",
     "implement",

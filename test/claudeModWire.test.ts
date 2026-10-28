@@ -8,7 +8,7 @@ import {
   parseHostPollResult,
   parseHostReplyResult,
   parseToolPayload,
-} from "../src/claude/modLoop.ts"
+} from "../src/claude/bridgeReplies.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import {

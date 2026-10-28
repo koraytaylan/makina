@@ -1,13 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { parseHostPollArguments, parseHostReplyArguments } from "../src/claude/bridgeArguments.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
+  encodedByteLength,
   isBridgeJson,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_PAYLOAD_BYTES,
   MAX_QUEUE_LENGTH,
-  parseHostPollArguments,
-  parseHostReplyArguments,
-  payloadByteLength,
 } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import type { CreateBridgeQueue } from "../src/claude/contract.ts"
@@ -41,9 +40,9 @@ describe("contract, constants and JSON guard", () => {
     expect(BRIDGE_POLL_WAIT_MS).toBeLessThan(HOST_REQUEST_TIMEOUT_MS)
   })
 
-  test("payloadByteLength counts UTF-8 bytes, and isBridgeJson refuses non-JSON and over-deep values", () => {
-    expect(payloadByteLength("é")).toBe(QUOTED_E_ACUTE_BYTES)
-    expect(payloadByteLength(null)).toBe(NULL_JSON_BYTES)
+  test("encodedByteLength counts UTF-8 bytes, and isBridgeJson refuses non-JSON and over-deep values", () => {
+    expect(encodedByteLength("é")).toBe(QUOTED_E_ACUTE_BYTES)
+    expect(encodedByteLength(null)).toBe(NULL_JSON_BYTES)
     expect(isBridgeJson({ a: [1, "two", null, true, { b: false }] })).toBe(true)
     const sparse: unknown[] = []
     sparse.length = 1

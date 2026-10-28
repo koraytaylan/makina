@@ -11,9 +11,11 @@ const MOD_ENTRY = "src/claude/register.ts"
 const MOD_GRAPH_FILES = [
   "src/backoff.ts",
   "src/claude/bridgeProtocol.ts",
+  "src/claude/bridgeReplies.ts",
   "src/claude/modLoop.ts",
   "src/claude/register.ts",
   "src/errorMessage.ts",
+  "src/hostRegistry.ts",
   "src/noop.ts",
   "src/permissions.ts",
   "src/record.ts",

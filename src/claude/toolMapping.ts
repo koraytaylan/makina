@@ -6,17 +6,14 @@
 
 import { bareToolName } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
-import type { McpToolNameOf, ToMcpTool } from "./contract.ts"
-
-/** Model-facing MCP name of a core permission, its bare name in the registry. */
-const mcpToolNameOf: McpToolNameOf = (permission) => bareToolName(permission)
+import type { ToMcpTool } from "./contract.ts"
 
 /** The MCP name of a tool: its permission's bare name, or its own name when it has no permission. */
 function bareNameOf(tool: MakinaTool): string {
   if (tool.permission === undefined) {
     return tool.name
   }
-  return mcpToolNameOf(tool.permission)
+  return bareToolName(tool.permission)
 }
 
 /**
@@ -29,4 +26,4 @@ const toMcpTool: ToMcpTool = (tool: MakinaTool) => ({
   inputSchema: tool.input,
 })
 
-export { mcpToolNameOf, toMcpTool }
+export { toMcpTool }

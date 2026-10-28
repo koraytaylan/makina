@@ -4,7 +4,7 @@
  * gets through while core calls run.
  */
 
-import { BRIDGE_TOOL_NAMES } from "./bridgeProtocol.ts"
+import { BRIDGE_POLL_TOOL, isBridgeToolName } from "./bridgeProtocol.ts"
 
 /** Core tool calls one engine runs at once; the next core call is refused until one settles. */
 const MAX_CORE_CALLS_IN_FLIGHT = 8
@@ -26,10 +26,10 @@ const LANE_LIMITS: Readonly<Record<CallLane, number>> = {
 
 /** The lane a tool name is admitted through. */
 function laneOf(name: string): CallLane {
-  if (name === "host_poll") {
+  if (name === BRIDGE_POLL_TOOL) {
     return "poll"
   }
-  if ((BRIDGE_TOOL_NAMES as readonly string[]).includes(name)) {
+  if (isBridgeToolName(name)) {
     return "bridge"
   }
   return "core"

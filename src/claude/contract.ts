@@ -3,7 +3,6 @@
  * signatures, so they change only together with their callers.
  */
 
-import type { MakinaPermissionName } from "../permissions.ts"
 import type { MakinaCommand, MakinaHost, MakinaSetupOptions, MakinaTool } from "../plugin.ts"
 import type {
   HostCommandEntry,
@@ -18,15 +17,15 @@ import type { FramedLine } from "./mcpMessages.ts"
  * Longest UTF-8 line the transport accepts; a longer line is refused before it is parsed. A request id
  * the protocol accepts always fits in one line, so the id scanner reads ids up to this bound.
  */
-export const MAX_MCP_LINE_BYTES = 1_048_576
+const MAX_MCP_LINE_BYTES = 1_048_576
 
 /** The execution field the core's tools and SessionApi read the session id from; the core names it so. */
-export const SESSION_ID_FIELD = "sessionID"
+const SESSION_ID_FIELD = "sessionID"
 
-export type JsonRpcId = string | number | null
+type JsonRpcId = string | number | null
 
 /** Whether a value is a JSON-RPC id: a string, a finite number or null. */
-export function isJsonRpcId(value: unknown): value is JsonRpcId {
+function isJsonRpcId(value: unknown): value is JsonRpcId {
   if (typeof value === "number") {
     // JSON.parse rounds integers past 2^53, so such an id would be echoed as a different one.
     return Number.isFinite(value) && Math.abs(value) <= Number.MAX_SAFE_INTEGER
@@ -34,7 +33,7 @@ export function isJsonRpcId(value: unknown): value is JsonRpcId {
   return value === null || typeof value === "string"
 }
 /** JSON-RPC 2.0 response shape the hand-rolled MCP stdio transport writes. */
-export interface JsonRpcResponse {
+interface JsonRpcResponse {
   readonly jsonrpc: "2.0"
   readonly id: JsonRpcId
   readonly result?: unknown
@@ -42,14 +41,14 @@ export interface JsonRpcResponse {
 }
 
 /** One MCP tool as tools/list advertises it. */
-export interface McpToolDefinition {
+interface McpToolDefinition {
   readonly name: string
   readonly description: string
   readonly inputSchema: Readonly<Record<string, unknown>>
 }
 
 /** Result of one tools/call, always MCP content text, never a JSON-RPC throw for a refusal. */
-export interface McpToolCallResult {
+interface McpToolCallResult {
   readonly content: readonly [{ readonly type: "text"; readonly text: string }]
   readonly isError: boolean
 }
@@ -58,7 +57,7 @@ export interface McpToolCallResult {
  * Refuses a batch that repeats a name, or whose name is already in `existing`, before any entry of
  * the batch is stored; `kind` names the entries in the refusal.
  */
-export function assertUniqueNames(
+function assertUniqueNames(
   kind: string,
   existing: ReadonlySet<string>,
   incoming: readonly string[],
@@ -73,12 +72,12 @@ export function assertUniqueNames(
 }
 
 /** Builds the MCP text result every tool answer uses; isError marks a refusal or failure. */
-export function mcpTextResult(text: string, isError: boolean): McpToolCallResult {
+function mcpTextResult(text: string, isError: boolean): McpToolCallResult {
   return { content: [{ type: "text", text }], isError }
 }
 
 /** Engine configuration read from the launch environment and injected for tests. */
-export interface ClaudeEngineConfig {
+interface ClaudeEngineConfig {
   /** CLAUDE_PROJECT_DIR: the launch directory, not the git root. */
   readonly projectDir: string
   /** CLAUDE_CODE_SESSION_ID of the main session, or undefined when Claude did not provide one. */
@@ -93,7 +92,7 @@ export interface ClaudeEngineConfig {
 }
 
 /** Tools and commands one engine host installed, plus the host the core consumes. */
-export interface ClaudeHostParts {
+interface ClaudeHostParts {
   /** The core's view of this engine, passed to startMakina. */
   readonly host: MakinaHost
   /** Tools installed through registerTools, in registration order; the router lists and calls these. */
@@ -103,16 +102,13 @@ export interface ClaudeHostParts {
 }
 
 /** Factory signature: builds the host parts that startMakina consumes for one Claude session. */
-export type CreateClaudeHost = (config: ClaudeEngineConfig) => ClaudeHostParts
+type CreateClaudeHost = (config: ClaudeEngineConfig) => ClaudeHostParts
 
 /** Maps one core tool to its MCP definition (name, schema and description carried over). */
-export type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
-
-/** Maps a core permission name to the model-facing MCP tool name. */
-export type McpToolNameOf = (permission: MakinaPermissionName) => string
+type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 
 /** Bridge queue owned by the engine; process-wide state lives in reloadSafeRegistry. */
-export interface BridgeQueue {
+interface BridgeQueue {
   /** Enqueues one request and resolves to the mod's reply payload; bounded by HOST_REQUEST_TIMEOUT_MS. */
   enqueue: (kind: HostRequestKind, payload: unknown) => Promise<unknown>
   /** Long-poll slice behind host_poll; resolves within waitMs. */
@@ -126,10 +122,10 @@ export interface BridgeQueue {
 }
 
 /** Creates a queue whose boot nonce is random per server process. */
-export type CreateBridgeQueue = (random: () => string) => BridgeQueue
+type CreateBridgeQueue = (random: () => string) => BridgeQueue
 
 /** Registry for commands registered by the core until Phase 4 consumes them. */
-export interface CommandRegistry {
+interface CommandRegistry {
   /** Stores commands; a duplicate name is refused, never overwritten or dropped. */
   register: (commands: readonly MakinaCommand[]) => void
   /** Entries exposed over host_status. */
@@ -140,10 +136,10 @@ export interface CommandRegistry {
  * Writes one framed reply line. A write that fails after this call returns reports through
  * `onFailure`, since a closed client pipe raises its error asynchronously.
  */
-export type LineWriter = (line: string, onFailure: (error: unknown) => void) => void
+type LineWriter = (line: string, onFailure: (error: unknown) => void) => void
 
 /** Server lifecycle: MCP stdio loop plus startMakina load and unload. */
-export interface ClaudeServerLifecycle {
+interface ClaudeServerLifecycle {
   /**
    * Serves framed input lines until the input ends or `signal` aborts; either one starts the
    * unload, which closes held polls and aborts runs. Resolves after the unload drained.
@@ -152,3 +148,19 @@ export interface ClaudeServerLifecycle {
   /** Idempotent unload, shared by input end, SIGINT and transport close. */
   unload: () => Promise<void>
 }
+
+export type {
+  BridgeQueue,
+  ClaudeEngineConfig,
+  ClaudeHostParts,
+  ClaudeServerLifecycle,
+  CommandRegistry,
+  CreateBridgeQueue,
+  CreateClaudeHost,
+  JsonRpcId,
+  JsonRpcResponse,
+  McpToolCallResult,
+  McpToolDefinition,
+  ToMcpTool,
+}
+export { assertUniqueNames, isJsonRpcId, MAX_MCP_LINE_BYTES, mcpTextResult, SESSION_ID_FIELD }
