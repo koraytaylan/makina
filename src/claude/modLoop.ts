@@ -188,7 +188,7 @@ export interface ModLoopPorts {
 }
 
 /** Identity and wiring of one loop. */
-export interface ModLoopOptions {
+interface ModLoopOptions {
   /** Identity of this loop; host_poll supersedes any other loop that holds a poll. */
   readonly loopId: string
   readonly ports: ModLoopPorts

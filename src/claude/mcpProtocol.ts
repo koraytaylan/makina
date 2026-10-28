@@ -291,7 +291,5 @@ export {
   ENGINE_SERVER_INFO,
   MCP_PROTOCOL_VERSIONS,
   type McpProtocol,
-  type McpProtocolOptions,
   type McpRouter,
-  type McpServerInfo,
 }

@@ -190,7 +190,7 @@ function closeState(state: QueueState): void {
 }
 
 /** Test seam: how long an enqueuer waits for its reply before the item is cancelled. */
-export interface BridgeQueueOptions {
+interface BridgeQueueOptions {
   readonly timeoutMs?: number
 }
 

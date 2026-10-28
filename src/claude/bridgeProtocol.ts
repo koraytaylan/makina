@@ -34,7 +34,7 @@ export const BRIDGE_BOOT_NONCE_BYTES = 16
 export const BRIDGE_TOKEN_RELATIVE_PATH = ".makina/bridge-token"
 
 /** Closed set of host request kinds; an unknown kind is refused at enqueue. */
-export const HOST_REQUEST_KINDS = ["ui.refresh", "report", "notice"] as const
+const HOST_REQUEST_KINDS = ["ui.refresh", "report", "notice"] as const
 export type HostRequestKind = (typeof HOST_REQUEST_KINDS)[number]
 
 /** JSON value that may cross the bridge. */

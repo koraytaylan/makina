@@ -232,8 +232,6 @@ export {
   type FramedLine,
   frameChunks,
   JSON_RPC_ERRORS,
-  type LineFramer,
-  type ParsedLine,
   type ParsedRequest,
   parseLine,
   serialize,
