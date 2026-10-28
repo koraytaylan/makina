@@ -65,7 +65,8 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    `lint/coreRuntimeRequire.grit` and a type-check of core with every host
    package unresolvable (`tsconfig.core.json`, run by
    `test/hostBoundary.test.ts`, which also holds core to plain `.ts` modules
-   and refuses any type-checked file outside `src` but the host stub)
+   and judges every resolution a core module makes, so `@ts-nocheck` cannot
+   hide a host, adapter or unloadable import)
    fail if any core module imports from `@opencode/*`, `@opentui/*`,
    `solid-js`, `src/opencode/` or `src/claude/`; the adapters never import each
    other. The plugin's patterns are the one deny-list of runtime loaders,

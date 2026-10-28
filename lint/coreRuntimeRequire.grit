@@ -46,7 +46,9 @@ or {
   JsModuleSource() as $span where { $span <: url_specifier() },
   TsExternalModuleDeclaration() as $span,
   `import($span, $...)` where { $span <: url_specifier() },
+  JsImportAssertion() as $span,
+  `import($_, $span, $...)`,
   `import($span, $...)` where { $span <: not JsStringLiteralExpression() }
 } where {
-  register_diagnostic(span=$span, message="Core modules never reach a runtime loader or loader carrier, a URL-scheme specifier, an ambient module declaration or a computed import() specifier; they reach other code through static imports, which the import restrictions check.", severity="error")
+  register_diagnostic(span=$span, message="Core modules never reach a runtime loader or loader carrier, a URL-scheme specifier, an import attribute, an ambient module declaration or a computed import() specifier; they reach other code through static imports, which the import restrictions check.", severity="error")
 }

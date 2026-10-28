@@ -67,6 +67,8 @@ const RUNTIME_LOADS = [
   'export { host } from "file:///checkout/src/%6Fpencode/tui.ts"',
   'export const fetched = import("https://example.com/host.ts")',
   'declare module "ambient" { export const typed: 1 }',
+  'import { attributed } from "./noop.ts" with { type: "ts" }',
+  'export const optioned = import("./noop.ts", { with: { type: "ts" } })',
 ]
 /** A core module reaching a host package by a relative path into the installed packages. */
 const DEPENDENCY_PATH_LOAD = 'import "../node_modules/@opentui/solid/scripts/preload.js"'
