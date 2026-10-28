@@ -21,9 +21,10 @@ article below is a citable body of law.
 
 ## Project and toolchain
 
-- This is a Bun-hosted, strict TypeScript ESM plugin for OpenCode V2, not the
-  OpenCode server itself; it uses Bun's test runner and has no separate build
-  script.
+- This is a Bun-hosted, strict TypeScript ESM project with two host adapters: a
+  plugin for OpenCode V2 (`src/index.ts`, `src/tui.ts`) and a Claude Code plugin
+  (`src/claude/`, `.claude-plugin/`, `.mcp.json`, `hooks/`). It is not either host
+  itself; it uses Bun's test runner and has no separate build script.
 - OpenTUI and Solid render the TUI pages and footer, not React or browser DOM
   components.
 - `package.json` exports the TypeScript entrypoints directly; `tsconfig.json`,
@@ -31,6 +32,10 @@ article below is a citable body of law.
 - Use documented OpenCode V2 APIs and installed package types; consult the
   official OpenCode V2 docs when changing integrations, and never guess private
   APIs or patch OpenCode itself to make this plugin work.
+- The Claude Code host uses only documented Claude Code plugin, hook and MCP
+  APIs; never guess private Claude Code APIs or patch Claude Code. The mod
+  (`src/claude/register.ts`) runs in Claude's loader, so it imports only pure
+  local modules and no package.
 
 ## Dependencies and repository hygiene
 
