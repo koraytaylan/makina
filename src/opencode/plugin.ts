@@ -8,6 +8,7 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { errorMessage } from "../errorMessage.ts"
+import type { ReadinessModelLookup } from "../feasibility.ts"
 import { ignoreRejection } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { type MakinaHost, type MakinaSetupOptions, startMakina } from "../plugin.ts"
@@ -18,7 +19,6 @@ import {
   parseModelRef,
   type SessionApi,
 } from "../sessions.ts"
-import type { ModelRef } from "../types.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { anchorTitle, startLocationAnchor } from "./locationAnchor.ts"
 import { addMakinaTool, pluginSessions } from "./pluginSessions.ts"
@@ -29,8 +29,6 @@ function openCodeHost(
   sessions: Awaited<ReturnType<typeof pluginSessions>>,
 ): MakinaHost {
   const { api } = sessions
-  // One stateless catalog lookup shared by planning, repair and every factory admission.
-  const lookup = modelLookup(context)
   return {
     sessions,
     // Older hosts and fixtures may omit the location even though the type requires it.
@@ -38,7 +36,7 @@ function openCodeHost(
       const location: PluginContext["location"] | undefined = context.location
       return location?.directory
     },
-    modelExists: (model, directory, signal) => lookup(parseModelRef(model), directory, signal),
+    modelExists: modelLookup(context),
     registerTools: (tools) =>
       context.tool.transform((editor) => {
         editor.namespace(MAKINA_TOOL_NAMESPACE)
@@ -89,32 +87,31 @@ function sessionMover(context: PluginContext, api: SessionApi): MakinaHost["move
  * One bounded host catalog lookup shared by planning, repair and factory runs:
  * a model is available only when enabled with the exact provider, id and
  * variant. A failed or timed-out catalog request rethrows naming the outage, so
- * callers fail closed without misreporting it as an unavailable model.
+ * callers fail closed without misreporting it as an unavailable model. An
+ * invalid reference throws before any catalog request is sent.
  */
-function modelLookup(
-  context: PluginContext,
-): (ref: ModelRef, directory: string, signal?: AbortSignal) => Promise<boolean> {
-  return async (ref, directory, signal) => {
-    let output: Awaited<ReturnType<PluginContext["model"]["list"]>>
-    try {
-      output = await boundedHostRequest(
-        (requestSignal) =>
-          context.model.list({ location: { directory } }, { signal: requestSignal }),
-        HOST_REQUEST_TIMEOUT_MS,
-        "host model catalog request timed out",
-        signal,
-      )
-    } catch (error) {
-      // Caller cancellation keeps its own error; only host outages are relabelled.
-      if (signal?.aborted) throw error
-      throw new Error(`model catalog lookup failed: ${errorMessage(error)}`, { cause: error })
-    }
-    return output.data.some(
-      (entry) =>
-        entry.enabled &&
-        entry.providerID === ref.providerID &&
-        entry.id === ref.id &&
-        (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
+function modelLookup(context: PluginContext): ReadinessModelLookup {
+  return (model, directory, signal) => {
+    const ref = parseModelRef(model)
+    return boundedHostRequest(
+      (requestSignal) => context.model.list({ location: { directory } }, { signal: requestSignal }),
+      HOST_REQUEST_TIMEOUT_MS,
+      "host model catalog request timed out",
+      signal,
+    ).then(
+      (output) =>
+        output.data.some(
+          (entry) =>
+            entry.enabled &&
+            entry.providerID === ref.providerID &&
+            entry.id === ref.id &&
+            (!ref.variant || entry.variants.some((variant) => variant.id === ref.variant)),
+        ),
+      (error: unknown) => {
+        // Caller cancellation keeps its own error; only host outages are relabelled.
+        if (signal?.aborted) throw error
+        throw new Error(`model catalog lookup failed: ${errorMessage(error)}`, { cause: error })
+      },
     )
   }
 }
