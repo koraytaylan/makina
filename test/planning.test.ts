@@ -1489,7 +1489,7 @@ test(
     const reloaded = (await import(
       new URL(`../src/planning.ts?instance=${crypto.randomUUID()}`, import.meta.url).href
     )) as typeof import("../src/planning.ts")
-    const peer = new reloaded.Planning(api, () => Promise.resolve(true), noop)
+    const peer = new reloaded.Planning(api, () => Promise.resolve(true), noop, "code-mode")
     planners.push(peer)
     api.planner = peer
     await planner.execute("main", { action: "discover", objective: "math" }, signal())
