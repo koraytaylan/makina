@@ -111,7 +111,7 @@ test("a wrong jsonrpc version is refused as an invalid request", async () => {
   const h = harness()
   expect(await h.send('{"jsonrpc":"1.0","id":1,"method":"ping"}')).toEqual({
     jsonrpc: "2.0",
-    id: null,
+    id: 1,
     error: { code: JSON_RPC_ERRORS.invalidRequest, message: 'jsonrpc must be "2.0"' },
   })
 })
@@ -126,7 +126,7 @@ test("an id that is neither a string, a number nor null is refused as an invalid
   expect(reply.error.code).toBe(JSON_RPC_ERRORS.invalidRequest)
 })
 
-test("a non-string method is refused with its id, and a method-less request without one", async () => {
+test("a non-string method and a method-less request are refused under their own ids", async () => {
   const h = harness()
   expect(await h.send('{"jsonrpc":"2.0","id":3,"method":5}')).toEqual({
     jsonrpc: "2.0",
@@ -135,7 +135,7 @@ test("a non-string method is refused with its id, and a method-less request with
   })
   expect(await h.send('{"jsonrpc":"2.0","id":4}')).toEqual({
     jsonrpc: "2.0",
-    id: null,
+    id: 4,
     error: { code: JSON_RPC_ERRORS.invalidRequest, message: "method is required" },
   })
 })
