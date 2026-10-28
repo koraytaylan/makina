@@ -17,18 +17,20 @@ and must pass Phase 0 before anything depends on them.
 
 ## What is host-coupled today
 
-Of roughly 100 `src` modules, only these touch OpenCode:
+Phase 1 split the host layer out. Of roughly 100 `src` modules, only the two
+entries and the `src/opencode/` adapter touch OpenCode:
 
 | Module | OpenCode dependency |
 | --- | --- |
-| `src/index.ts`, `src/plugin.ts` | plugin entry, `command.transform`, `tool.transform`, `event`, `model.list`, `location` |
-| `src/sessions.ts` (the `SessionApi` contract), `src/pluginSessions.ts` | native session domain, `shell` and `session` hooks (env injection, admission evidence, execution holds, foreground shell) |
-| `src/initSession.ts`, `src/locationAnchor.ts`, `src/repairAgent.ts` | session move, location anchors, repair sessions |
-| `src/tui.ts`, `src/tuiCommand.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiStop.ts`, `src/tuiProgress.ts`, `src/factoryProgressView.tsx` | OpenTUI/Solid rendering, `ui.dialog`, `ui.toast`, `ui.slot`, panels, tabs, keymaps |
+| `src/index.ts`, `src/tui.ts` | server and TUI plugin entries (`Plugin.define`) |
+| `src/opencode/plugin.ts` | binds `MakinaHost`: `command.transform`, `tool.transform`, `event`, `model.list`, `location` |
+| `src/opencode/pluginSessions.ts`, `src/opencode/locationAnchor.ts`, `src/opencode/initSession.ts` | native session domain, `shell` and `session` hooks (env injection, admission evidence, foreground shell), execution holds and location anchors, session move |
+| `src/opencode/tui.ts`, `src/opencode/tuiCommand.ts`, `src/opencode/tuiDashboard.tsx`, `src/opencode/tuiModel.ts`, `src/opencode/tuiStop.ts`, `src/opencode/tuiProgress.ts`, `src/opencode/factoryProgressView.tsx` | OpenTUI/Solid rendering, `ui.dialog`, `ui.toast`, `ui.slot`, panels, tabs, keymaps |
 
-Everything else (plans, gates, Git, checkpoints, pools, verdicts, the factory
-state machine) already reaches the host only through `SessionApi`, `Notifier`
-and plain files, so it is the shared core as-is.
+Everything else, including the plugin lifetime (`src/plugin.ts`, `MakinaHost`
+and `startMakina`), the `SessionApi` contract (`src/sessions.ts`) and repair
+sessions (`src/repairAgent.ts`), reaches the host only through `MakinaHost`,
+`SessionApi`, `Notifier` and plain files, so it is the shared core.
 
 ## Architecture
 
@@ -56,7 +58,8 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 1. **One core with two host adapters (no fork).** Move the host-coupled modules
    to `src/opencode/` and add `src/claude/`. All other modules stay where they
    are. Biome `noRestrictedImports` overrides (`biome.json`), the Biome plugin
-   `lint/coreRuntimeRequire.grit` (no `require`-style loader or computed
+   `lint/coreRuntimeRequire.grit` (no reference to a runtime loader such as
+   `require`, `createRequire` or the `Function` constructor, and no computed
    `import()` specifier in core) and a type-check of core with every host
    package unresolvable (`tsconfig.core.json`, run by
    `test/hostBoundary.test.ts`) fail if any core module imports from
