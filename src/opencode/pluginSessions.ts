@@ -8,7 +8,7 @@ import { noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
-import type { SessionApi } from "../sessions.ts"
+import type { PromptInput, SessionApi } from "../sessions.ts"
 import { verificationShellRestricted } from "../verification.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import {
@@ -261,7 +261,7 @@ function sessionAdapter(
         return (input: { sessionID: string }) => holdExecution(registry, owner, input.sessionID)
       }
       if (key === "prompt")
-        return (input: Parameters<SessionApi["prompt"]>[0], options?: { signal?: AbortSignal }) => {
+        return (input: PromptInput, options?: { signal?: AbortSignal }) => {
           if (
             registry.sessions.has(input.sessionID) &&
             registry.prompts.get(input.sessionID)?.requestID !== input.id

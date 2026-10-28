@@ -6,7 +6,7 @@ import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
-import type { SessionApi } from "../src/sessions.ts"
+import type { PromptInput, SessionApi } from "../src/sessions.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
@@ -42,7 +42,7 @@ interface MockRepairState {
 
 async function simulateRepairTurn(
   state: MockRepairState,
-  input: Parameters<SessionApi["prompt"]>[0],
+  input: PromptInput,
   signal: AbortSignal,
 ): Promise<unknown> {
   if (!state.sessions.has(input.sessionID)) return {}

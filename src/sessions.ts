@@ -104,7 +104,7 @@ export interface SessionApi {
 type PromptAttachments = Partial<Readonly<Record<"files" | "skills" | "agents", readonly object[]>>>
 
 /** One prompt admission's input. */
-type PromptInput = Parameters<SessionApi["prompt"]>[0]
+export type PromptInput = Parameters<SessionApi["prompt"]>[0]
 
 /** A slash-command invocation as core reads it: its session, delivery and prompt. */
 export type CommandRequest = Readonly<Pick<PromptInput, "sessionID" | "delivery">> & {
@@ -207,7 +207,7 @@ export function notifier(
 /** Bound prompt admission without waiting for the model or its long-running tools to finish. */
 export async function admitSessionPrompt(
   api: Pick<SessionApi, "prompt">,
-  input: Parameters<SessionApi["prompt"]>[0],
+  input: PromptInput,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<void> {
   await boundedHostRequest((signal) => api.prompt(input, { signal }), timeoutMs)
@@ -1283,7 +1283,7 @@ async function readTurnMessages(
     state.baselineCaptured = true
   }
   if (!state.submitted) {
-    const input: Parameters<SessionApi["prompt"]>[0] = {
+    const input: PromptInput = {
       ...options.attachments,
       sessionID: sessionId,
       id: state.admissionId,

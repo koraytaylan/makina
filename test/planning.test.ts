@@ -34,7 +34,7 @@ import {
 import { PlanningPool } from "../src/planningPool.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import type { KeyedSerializer } from "../src/sequential.ts"
-import type { SessionApi } from "../src/sessions.ts"
+import type { PromptInput, SessionApi } from "../src/sessions.ts"
 import { captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository, taskFixture } from "./planFixture.ts"
@@ -198,7 +198,7 @@ class PlanningApi implements SessionApi {
     this.milestones.push(input)
     return Promise.resolve()
   }
-  async prompt(input: Parameters<SessionApi["prompt"]>[0]): Promise<{ id?: string }> {
+  async prompt(input: PromptInput): Promise<{ id?: string }> {
     const session = this.sessions.get(input.sessionID)
     this.prompts.push(input.text)
     if (input.files?.length) {
