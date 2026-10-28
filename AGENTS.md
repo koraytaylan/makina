@@ -40,7 +40,7 @@ Keep this table current per Change discipline.
 | Native session adapter, role lifecycle, model pinning, prompt delivery and structured-reply extraction | `src/sessions.ts`, `src/opencode/pluginSessions.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts` |
 | Role packets and instruction discovery | `src/prompts.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
-| Gate execution, role authority, proof caching, build/scratch directories and the login-shell `PATH` | `src/gates.ts` (also the `makina_verify` tool), `src/verification.ts`, `src/runShell.ts`, `src/loginPath.ts`, `src/execution.ts` |
+| Gate execution, role authority, proof caching, build/scratch directories and the login-shell `PATH` | `src/gates.ts`, `src/verifyTool.ts` (the `makina_verify` tool), `src/verification.ts`, `src/runShell.ts`, `src/loginPath.ts`, `src/execution.ts` |
 | Git operations, disposable worktrees, review diff provenance, checkout fingerprints, checkpoints, locks and stop markers | `src/git.ts`, `src/reviewDiff.ts`, `src/checkoutSnapshot.ts` (read-only and shared-Git-state guards), `src/checkpoint.ts` |
 | Immediate stop control, background runs and auto-resume markers | `src/runControl.ts`, `src/backgroundRun.ts`, `src/opencode/tuiStop.ts`, `src/plugin.ts`; approval stops in `src/approvalControl.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |

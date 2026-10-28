@@ -9,9 +9,6 @@ import {
   sharedHostScratchRoot,
 } from "./checkoutSnapshot.ts"
 import { changedPathListing } from "./git.ts"
-import { noop } from "./noop.ts"
-import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import type { MakinaTool } from "./plugin.ts"
 import { runShell } from "./runShell.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
@@ -21,7 +18,6 @@ import {
   failureFingerprint,
   type GateExecution,
   reusableProof,
-  roleVerification,
   verifiedGate,
 } from "./verification.ts"
 
@@ -312,36 +308,4 @@ export function gateBlocker(results: GateResult[], previous?: string): string | 
     return `Repeated identical gate failure after a corrective pass; stopping without bypassing the gate or spending another worker.\n${failure.output}`
   }
   return undefined
-}
-
-/**
- * The `makina_verify` tool: a factory role lists its approved checks, or runs
- * one by name, under the policy bound to its session; raw shell stays with the host.
- */
-export function verifyToolDefinition(): MakinaTool {
-  return {
-    name: "verify",
-    description:
-      "List approved checks or run one by name after related edits; workers can request only lightweight task checks, while architects may request any configured gate; identical declared inputs reuse host evidence.",
-    input: {
-      type: "object",
-      properties: { name: { type: "string" } },
-      additionalProperties: false,
-    },
-    permission: MAKINA_PERMISSIONS.verify,
-    execute: async (raw, execution) => {
-      const { name } = (raw ?? {}) as { name?: unknown }
-      if (name !== undefined && typeof name !== "string") {
-        throw new Error("name must be a string")
-      }
-      const policy = roleVerification(execution.sessionID, name)
-      if (name === undefined) {
-        return { content: JSON.stringify(policy.gates) }
-      }
-      const results = await runGates(policy.gates, policy.directory, noop, {
-        signal: execution.signal,
-      })
-      return { content: JSON.stringify(results) }
-    },
-  }
 }

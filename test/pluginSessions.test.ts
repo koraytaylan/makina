@@ -161,14 +161,14 @@ test("native admission hooks recover a compacted final report through the real s
   }
 })
 
-test("bound factory roles cannot launch shells or request heavyweight or injected commands", async () => {
+test("bound factory roles cannot launch shells and are refused heavyweight or injected checks without running them", async () => {
   const h = await fixture()
   const childLocation = withPluginHooks(h.hooks.context)
   const childAdapter = await pluginSessions(childLocation.context)
   cleanups.push(childAdapter.dispose)
   const id = await h.spawn(h.root, [
     { name: "focused", command: "printf actual-proof", scope: "task", inputs: ["source"] },
-    { name: "heavy", command: "false", scope: "integration" },
+    { name: "heavy", command: "touch heavy-ran", scope: "integration" },
   ])
   await expect(h.hooks.shell(id, "true")).rejects.toThrow("cannot run raw shell")
   await expect(childLocation.shell(id, "bun run test")).rejects.toThrow("cannot run raw shell")
@@ -184,10 +184,22 @@ test("bound factory roles cannot launch shells or request heavyweight or injecte
   expect((await verify({})).content).not.toContain("heavy")
   expect((await verify({ name: "focused" })).content).toContain("actual-proof")
   expect((await verify({ name: "focused" })).content).toContain("Reused host proof")
-  await expect(verify({ name: "heavy" })).rejects.toThrow("not an approved")
-  await expect(verify({ name: "focused; bun run test" })).rejects.toThrow("not an approved")
-  await expect(verify({ name: false })).rejects.toThrow("name must be a string")
-  await expect(verify({}, "unrelated-session")).rejects.toThrow("only to active")
+  const refusal = async (input: unknown, sessionId = id) =>
+    JSON.parse(String((await verify(input, sessionId)).content)) as unknown
+  expect(await refusal({ name: "heavy" })).toEqual({
+    ok: false,
+    error: "gate 'heavy' is not an approved check for this role",
+  })
+  expect(await refusal({ name: "focused; bun run test" })).toEqual({
+    ok: false,
+    error: "gate 'focused; bun run test' is not an approved check for this role",
+  })
+  expect(await refusal({ name: false })).toEqual({ ok: false, error: "name must be a string" })
+  expect(await refusal({ name: "heavy" }, "unrelated-session")).toEqual({
+    ok: false,
+    error: "verification is available only to active factory roles",
+  })
+  await expect(access(join(h.root, "heavy-ran"))).rejects.toThrow("ENOENT")
 })
 
 test("architect exemption permits real shell diagnostics and heavyweight gates without exempting workers", async () => {
@@ -203,11 +215,13 @@ test("architect exemption permits real shell diagnostics and heavyweight gates w
     "heavy-proof",
   )
   await expect(h.hooks.shell(worker, "true")).rejects.toThrow("cannot run raw shell")
-  await expect(
-    h.tools
-      .get("verify")!
-      .execute({ name: "heavy" }, { ...execution, sessionID: worker } as ToolContext),
-  ).rejects.toThrow("not an approved")
+  const refused = await h.tools
+    .get("verify")!
+    .execute({ name: "heavy" }, { ...execution, sessionID: worker } as ToolContext)
+  expect(JSON.parse(String(refused.content))).toEqual({
+    ok: false,
+    error: "gate 'heavy' is not an approved check for this role",
+  })
 })
 
 test("concurrent roles at the same checkout keep distinct scratch spaces without changing unrelated shell environments", async () => {

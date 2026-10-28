@@ -13,7 +13,7 @@ import { forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Gate, PermissionRule } from "./types.ts"
 
-interface VerificationPolicy {
+export interface VerificationPolicy {
   directory: string
   gates: Gate[]
   allowShell: boolean

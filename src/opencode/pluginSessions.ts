@@ -3,7 +3,6 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
-import { verifyToolDefinition } from "../gates.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
@@ -11,6 +10,7 @@ import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import type { SessionApi } from "../sessions.ts"
 import { verificationShellRestricted } from "../verification.ts"
+import { verifyToolDefinition } from "../verifyTool.ts"
 import {
   type ExecutionHold,
   isAnchorTranscript,
