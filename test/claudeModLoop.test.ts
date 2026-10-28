@@ -5,7 +5,7 @@ import {
   BRIDGE_RETRY_BACKOFF_MS,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import type { ModLoopPorts } from "../src/claude/modLoop.ts"
+import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoop.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -206,4 +206,20 @@ test("a run of unreadable host_poll replies stops the loop with one report, not 
   expect(h.log.polls).toHaveLength(MALFORMED_RUN)
   expect(h.log.sleeps).toEqual(BACKOFF_SERIES_MS.slice(0, MALFORMED_RUN - 1))
   expect(h.log.reports.at(-1)).toContain("reload the plugin to restart the bridge")
+})
+
+test("a successor loop sharing the delivery state re-acks an item the first loop applied, never re-applying it", async () => {
+  const delivery = newDeliveryState()
+  const first = scriptedPorts({
+    polls: [pollResult([NOTICE]), CLOSED],
+    replies: [new Error("socket reset")],
+  })
+  expect(await run(first.ports, new AbortController(), delivery)).toBe("closed")
+  expect(first.log.applied).toEqual([NOTICE])
+  const successor = scriptedPorts({ polls: [pollResult([NOTICE]), CLOSED] })
+  expect(await run(successor.ports, new AbortController(), delivery)).toBe("closed")
+  expect(successor.log.applied).toEqual([])
+  expect(successor.log.replies).toEqual([
+    { id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN },
+  ])
 })

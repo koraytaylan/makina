@@ -6,15 +6,18 @@
  */
 
 import { errorMessage } from "../errorMessage.ts"
+import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import {
+  BRIDGE_POLL_TOOL,
+  BRIDGE_REPLY_TOOL,
   BRIDGE_TOKEN_RELATIVE_PATH,
   BRIDGE_TOOL_NAMES,
   type BridgeJson,
   type HostRequest,
   MAX_BRIDGE_TOKEN_LENGTH,
 } from "./bridgeProtocol.ts"
-import { type ModLoopPorts, runModLoop } from "./modLoop.ts"
+import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
 
 /** MCP server key in .mcp.json, the tool namespace; the mod calls it as `plugin:<plugin name>:<key>`. */
@@ -30,11 +33,19 @@ const LOOP_ID_RANDOM_OFFSET = 2
 /** Transcript line prefix for everything the mod shows the person. */
 const MOD_LOG_PREFIX = "makina"
 
-/** Starts one bridge loop; a failure that escapes the loop is shown to the person. */
+/**
+ * Starts one bridge loop; a failure that escapes the loop is shown to the person. The dedupe state
+ * is registry-held, so a loop that succeeds an aborted one never re-applies its unacked effects.
+ */
 function startLoop($: ModHookContext, signal: AbortSignal): void {
-  runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal }).catch((error: unknown) => {
-    $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${errorMessage(error)}`, { to: "transcript" })
-  })
+  const delivery = reloadSafeRegistry("claudeModDelivery", newDeliveryState)
+  runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal, delivery }).catch(
+    (error: unknown) => {
+      $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${errorMessage(error)}`, {
+        to: "transcript",
+      })
+    },
+  )
 }
 
 /** Identity of one loop: a clock stamp plus a random suffix, unique per session.start. */
@@ -54,8 +65,8 @@ function isBridgeTool($: ModHookContext, tool: string): boolean {
 function bridgePorts($: ModHookContext): ModLoopPorts {
   const server = `plugin:${$.plugin.name}:${MAKINA_MCP_SERVER_KEY}`
   return {
-    poll: (args) => $.mcp.call(server, "host_poll", { ...args }),
-    reply: (args) => $.mcp.call(server, "host_reply", { ...args }),
+    poll: (args) => $.mcp.call(server, BRIDGE_POLL_TOOL, { ...args }),
+    reply: (args) => $.mcp.call(server, BRIDGE_REPLY_TOOL, { ...args }),
     apply: (request) => applyRequest($, request),
     sleep: (ms, signal) => sleepFor($, ms, signal),
     readToken: () => readBridgeToken($),

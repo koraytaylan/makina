@@ -3,7 +3,12 @@ import type {
   HostReplyArguments,
   HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import { type ModLoopExit, type ModLoopPorts, runModLoop } from "../src/claude/modLoop.ts"
+import {
+  type DeliveryState,
+  type ModLoopExit,
+  type ModLoopPorts,
+  runModLoop,
+} from "../src/claude/modLoop.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, type Json, toolResult } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
@@ -83,9 +88,13 @@ export function scriptedPorts(script: Script) {
   return { ports, log }
 }
 
-export function run(ports: ModLoopPorts, controller = new AbortController()): Promise<ModLoopExit> {
+export function run(
+  ports: ModLoopPorts,
+  controller = new AbortController(),
+  delivery?: DeliveryState,
+): Promise<ModLoopExit> {
   return within(
-    runModLoop({ loopId: LOOP_ID, ports, signal: controller.signal }),
+    runModLoop({ loopId: LOOP_ID, ports, signal: controller.signal, delivery }),
     "mod loop",
     LOOP_TIMEOUT_MS,
   )
