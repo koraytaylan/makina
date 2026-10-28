@@ -599,7 +599,7 @@ This is model-driven work, not a zero-spend status rewrite; a genuinely unfinish
 dependency is reported as still blocked even when its records are consistent.
 
 `/makina` runs from the same TUI entry using the dashboard session panel
-(`src/tuiDashboard.tsx`); plan review has no separate full-page route or command.
+(`src/opencode/tuiDashboard.tsx`); plan review has no separate full-page route or command.
 Use ↑/↓ to browse the sidebar and →/← to expand/collapse plans; → on Timeline
 focuses its workstream and task rows, where ↑/↓ navigates, →/← expands/collapses
 workstreams, and → on a task opens its packet (← returns to the timeline).

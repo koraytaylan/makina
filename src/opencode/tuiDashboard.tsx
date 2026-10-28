@@ -11,7 +11,7 @@ import {
   onMount,
   Show,
 } from "solid-js"
-import { requestStop, runLockIsLive } from "./checkpoint.ts"
+import { requestStop, runLockIsLive } from "../checkpoint.ts"
 import {
   checkoutRoot,
   type DashboardPlan,
@@ -20,7 +20,7 @@ import {
   loadDashboardPlans,
   runReason,
   sameDashboardPlans,
-} from "./dashboard.ts"
+} from "../dashboard.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -28,7 +28,7 @@ import {
   dashboardLabelLimit,
   dashboardSidebarWidth,
   detailContentWidth,
-} from "./dashboardLayout.ts"
+} from "../dashboardLayout.ts"
 import {
   chartTaskStatus,
   dashboardTaskStatus,
@@ -36,7 +36,7 @@ import {
   TASK_STATUS_WIDTH,
   taskCountWithGated,
   taskTitleLabel,
-} from "./dashboardTaskStatus.ts"
+} from "../dashboardTaskStatus.ts"
 import {
   flattenTree,
   planChildTreeOption,
@@ -47,7 +47,7 @@ import {
   treeMarker,
   treeParentIndex,
   treeSelectionKey,
-} from "./dashboardTree.ts"
+} from "../dashboardTree.ts"
 import {
   chartBarTail,
   type TimelineView,
@@ -56,16 +56,16 @@ import {
   truncateReason,
   type WaveRow,
   type WaveStatus,
-} from "./dashboardWaves.ts"
-import { errorMessage } from "./errorMessage.ts"
-import { ignoreRejection } from "./noop.ts"
-import { formatTokenBreakdown } from "./tokenUsage.ts"
+} from "../dashboardWaves.ts"
+import { errorMessage } from "../errorMessage.ts"
+import { ignoreRejection } from "../noop.ts"
+import { formatTokenBreakdown } from "../tokenUsage.ts"
+import type { ModelRef } from "../types.ts"
 import {
   invokingLocation,
   READABLE_TOAST_DURATION_MS,
   registerMakinaCommands,
 } from "./tuiCommand.ts"
-import type { ModelRef } from "./types.ts"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 /** Sidebar suffix for a plan still on an unapproved planning branch. */

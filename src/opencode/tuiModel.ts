@@ -1,14 +1,14 @@
 import type { DialogSelectOption } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { compareCodeUnits } from "./compare.ts"
+import { compareCodeUnits } from "../compare.ts"
 import {
   loadFactoryConfig,
   MODEL_ROLES,
   type ModelRole,
   readFactoryConfigText,
   writeFactoryConfigText,
-} from "./config.ts"
-import { editedAllRoleModels, editedRoleModel } from "./configModelEdit.ts"
+} from "../config.ts"
+import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import {
   invokingLocation,
   type MakinaCommandSpec,

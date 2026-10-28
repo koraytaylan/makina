@@ -19,13 +19,14 @@ states law itself, and citations name constitution articles by exact heading.
 
 - `src/index.ts` exports the server plugin through `src/opencode/plugin.ts`;
   `src/plugin.ts` owns host-neutral plugin lifetime (see the table below).
-- `src/tui.ts` exports the separate CLI/TUI plugin (Project and toolchain).
+- `src/tui.ts` exports the separate CLI/TUI plugin through `src/opencode/tui.ts`
+  (Project and toolchain).
 
 Keep this table current per Change discipline.
 
 | Concern | Start with |
 | --- | --- |
-| Entrypoints, plugin lifetime, command/tool/hook registration, admission, auto-resume, approval orchestration and unload teardown | `src/index.ts` (server entry), `src/plugin.ts` (core lifetime, tools, commands, auto-resume; `MakinaHost`), `src/opencode/plugin.ts` (OpenCode registration, catalog lookup, session move and location anchor), `src/tui.ts` (TUI entry), `src/permissions.ts` (tool permission names), `src/opencode/locationAnchor.ts` (keeps a background run's location loaded), `src/selfRepair.ts` (repairs and resumes a failed run) |
+| Entrypoints, plugin lifetime, command/tool/hook registration, admission, auto-resume, approval orchestration and unload teardown | `src/index.ts` (server entry), `src/plugin.ts` (core lifetime, tools, commands, auto-resume; `MakinaHost`), `src/opencode/plugin.ts` (OpenCode registration, catalog lookup, session move and location anchor), `src/tui.ts` (TUI entry), `src/opencode/tui.ts` (TUI setup and `/makina-config`), `src/permissions.ts` (tool permission names), `src/opencode/locationAnchor.ts` (keeps a background run's location loaded), `src/selfRepair.ts` (repairs and resumes a failed run) |
 | Main-chat planning, discovery, nested authors, the shared active-worker cap and planning review | `src/planning.ts`, `src/planningPrompts.ts`, `src/planningPool.ts`, `src/planningTypes.ts` |
 | Planning branches, plan approval landing and its kill switch | `src/author.ts` (plan/approve command entry), `src/planningBranch.ts` (branch records, exact squash landing), `src/approvalControl.ts` (approval locks and stop); `src/drafts.ts` retains only legacy external drafts |
 | Per-user state home, repository identity keys and canonical plan numbering | `src/stateHome.ts`, `src/planNumbers.ts` |
@@ -40,14 +41,14 @@ Keep this table current per Change discipline.
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
 | Gate execution, role authority, proof caching, build/scratch directories and the login-shell `PATH` | `src/gates.ts` (also the `makina_verify` tool), `src/verification.ts`, `src/runShell.ts`, `src/loginPath.ts`, `src/execution.ts` |
 | Git operations, disposable worktrees, review diff provenance, checkout fingerprints, checkpoints, locks and stop markers | `src/git.ts`, `src/reviewDiff.ts`, `src/checkoutSnapshot.ts` (read-only and shared-Git-state guards), `src/checkpoint.ts` |
-| Immediate stop control, background runs and auto-resume markers | `src/runControl.ts`, `src/backgroundRun.ts`, `src/tuiStop.ts`, `src/plugin.ts`; approval stops in `src/approvalControl.ts` |
+| Immediate stop control, background runs and auto-resume markers | `src/runControl.ts`, `src/backgroundRun.ts`, `src/opencode/tuiStop.ts`, `src/plugin.ts`; approval stops in `src/approvalControl.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |
 | In-run record repair and stopped-run baseline/edit recovery | `src/repair.ts`, `src/recover.ts`, `src/integrationEdits.ts` |
 | Model-led repair workflow, including unapproved planning-batch repairs, and durable repair attempt records | `src/repairAgent.ts`, `src/repairDriver.ts`, `src/draftRepair.ts`, `src/repairRecord.ts` |
 | Repository initialization (`/makina-init` scaffold, commit and session move) | `src/init.ts`, `src/opencode/initSession.ts` |
 | Factory settings and narrowly scoped config edits | `src/config.ts`, `src/configEdit.ts`, `src/configModelEdit.ts` |
-| Dashboard data, layout and TUI commands | `src/dashboard.ts`, `src/dashboardLayout.ts`, `src/dashboardTree.ts`, `src/dashboardWaves.ts`, `src/dashboardTaskStatus.ts`, `src/tuiDashboard.tsx`, `src/tuiCommand.ts`, `src/tuiModel.ts` (role model pickers) |
-| Run activity and progress footer | `src/progress.ts`, `src/factoryProgress.ts`, `src/factoryProgressView.tsx`, `src/tuiProgress.ts` |
+| Dashboard data, layout and TUI commands | `src/dashboard.ts`, `src/dashboardLayout.ts`, `src/dashboardTree.ts`, `src/dashboardWaves.ts`, `src/dashboardTaskStatus.ts`, `src/opencode/tuiDashboard.tsx`, `src/opencode/tuiCommand.ts`, `src/opencode/tuiModel.ts` (role model pickers) |
+| Run activity and progress footer | `src/progress.ts`, `src/factoryProgress.ts`, `src/opencode/factoryProgressView.tsx`, `src/opencode/tuiProgress.ts` |
 
 - Most modules have a `test/<module>.test.ts`; others are covered through other
   suites, so search `test/` for importers before assuming none exist.
@@ -77,7 +78,7 @@ requires you to search and reuse.
 | Bounded text, ordering, hashing, no-ops | `excerpt`, `codePointPrefix`, `MAX_ROLE_SUMMARY_CHARACTERS` (`src/excerpt.ts`), `isUtf8Continuation` (`src/utf8.ts`), `compareCodeUnits` (`src/compare.ts`), `sha256Hex` (`src/sha256.ts`), `noop`, `ignoreRejection` (`src/noop.ts`) |
 | Process-wide state, state home, permissions | `reloadSafeRegistry` (`src/hostRegistry.ts`); `makinaStateHome`, `repoKey`, `repositoryIdentity` (`src/stateHome.ts`); `MAKINA_PERMISSIONS`, `MAKINA_TOOL_NAMESPACE` (`src/permissions.ts`) |
 | Host requests and role sessions | `boundedHostRequest`, `HOST_REQUEST_TIMEOUT_MS`, `MAX_PROMPT_BACKOFF_MS`, `sessionCheckoutRoot` (`src/sessions.ts`); `spawnTrackedSession`, `finishTrackedSession`, `finishAfterTurn`, `runStopRequested`, `concurrentFailure` (`src/factoryContext.ts`); `readOnlyArchitectRules` (`src/verification.ts`) |
-| TUI surfaces | `requireRepositoryRoot`, `makinaCommand`, `READABLE_TOAST_DURATION_MS` (`src/tuiCommand.ts`); `checkoutRoot`, `observeRunState`, `readPlanTasks`, `taskCompletionCounts`, `RUN_STATE_LABELS` (`src/dashboard.ts`); `displayWidth` (`src/dashboardWaves.ts`); geometry from `src/dashboardLayout.ts`; `writeFactoryConfigText` (`src/config.ts`) with the narrow config editors |
+| TUI surfaces | `requireRepositoryRoot`, `makinaCommand`, `READABLE_TOAST_DURATION_MS` (`src/opencode/tuiCommand.ts`); `checkoutRoot`, `observeRunState`, `readPlanTasks`, `taskCompletionCounts`, `RUN_STATE_LABELS` (`src/dashboard.ts`); `displayWidth` (`src/dashboardWaves.ts`); geometry from `src/dashboardLayout.ts`; `writeFactoryConfigText` (`src/config.ts`) with the narrow config editors |
 | Test fixtures (Tests) | `test/execution.ts` (`initTestRepository`, `scratchDirectories`, `removeFixtures`, `removeFixtureBuildDirectories`, `sh`), `test/env.ts` (`captureEnv`, `withEnv`, `withStateHome`), `test/init.ts` (`pinHermeticGitIdentity`), `test/timing.ts` (`within`, `pollUntil`), `test/sessionApi.ts`, `test/pluginHooks.ts` (`pluginRegistry`, `withPluginHooks`), `test/planFixture.ts`, `test/repairHarness.ts`, `test/developerReport.ts`, `test/taskModel.ts` (`runTaskModel`), `test/moveEvents.ts` (`moveEvents`), and `commitAll` from `src/git.ts` |
 
 ## Workflows

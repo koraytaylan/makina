@@ -23,12 +23,12 @@ import {
 } from "../src/dashboardLayout.ts"
 import { truncateLabel } from "../src/dashboardWaves.ts"
 import { noop } from "../src/noop.ts"
-import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
+import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
 import {
   MakinaDashboard,
   RUN_ADMISSION_GRACE_MS,
   registerMakinaDashboard,
-} from "../src/tuiDashboard.tsx"
+} from "../src/opencode/tuiDashboard.tsx"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */

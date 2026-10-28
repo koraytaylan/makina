@@ -8,7 +8,7 @@ import {
   READABLE_TOAST_DURATION_MS,
   registerMakinaCommands,
   requireRepositoryRoot,
-} from "../src/tuiCommand.ts"
+} from "../src/opencode/tuiCommand.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-require-root-")

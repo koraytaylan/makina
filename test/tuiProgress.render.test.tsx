@@ -5,7 +5,7 @@ import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal, Show } from "solid-js"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
-import { FactoryProgress, TaskProgressBar } from "../src/factoryProgressView.tsx"
+import { FactoryProgress, TaskProgressBar } from "../src/opencode/factoryProgressView.tsx"
 
 const progressModule = await import("../src/factoryProgress.ts")
 const dashboardModule = await import("../src/dashboard.ts")

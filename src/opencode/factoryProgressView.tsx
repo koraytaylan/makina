@@ -1,16 +1,16 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
-import { checkoutRoot, LIVE_RUN_STATES, RUN_STATE_LABELS, type RunState } from "./dashboard.ts"
-import { metricsLabel } from "./dashboardTaskStatus.ts"
-import { truncateReason } from "./dashboardWaves.ts"
+import { checkoutRoot, LIVE_RUN_STATES, RUN_STATE_LABELS, type RunState } from "../dashboard.ts"
+import { metricsLabel } from "../dashboardTaskStatus.ts"
+import { truncateReason } from "../dashboardWaves.ts"
 import {
   type FactoryProgressSnapshot,
   loadFactoryProgress,
   renderProgress,
-} from "./factoryProgress.ts"
-import { ignoreRejection } from "./noop.ts"
-import { formatRemaining } from "./progress.ts"
+} from "../factoryProgress.ts"
+import { ignoreRejection } from "../noop.ts"
+import { formatRemaining } from "../progress.ts"
 import { invokingLocation } from "./tuiCommand.ts"
 
 const REFRESH_INTERVAL_MS = 1000

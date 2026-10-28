@@ -132,7 +132,7 @@ bunx --no-install tsc --noEmit
   `src/errorMessage.ts`, `src/excerpt.ts`, `src/utf8.ts`, `src/compare.ts`,
   `src/sha256.ts`, `src/noop.ts`, `src/hostRegistry.ts`, `src/stateHome.ts`,
   `src/permissions.ts`, `src/sessions.ts`, `src/factoryContext.ts`,
-  `src/verification.ts`, and the TUI helpers in `src/tuiCommand.ts`,
+  `src/verification.ts`, and the TUI helpers in `src/opencode/tuiCommand.ts`,
   `src/dashboard.ts`, `src/dashboardWaves.ts`, `src/dashboardLayout.ts` and
   `src/config.ts`.
 - Search the shared helper modules listed in this article before writing any

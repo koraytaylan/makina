@@ -1,5 +1,5 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
+import { liveApprovals, requestApprovalStop } from "../approvalControl.ts"
 import {
   factoryStateSlugs,
   loadCheckpoint,
@@ -7,9 +7,9 @@ import {
   runIsStoppable,
   runLockIsLive,
   selfRepairIsLive,
-} from "./checkpoint.ts"
-import { errorMessage } from "./errorMessage.ts"
-import { tryRepositoryRoot } from "./git.ts"
+} from "../checkpoint.ts"
+import { errorMessage } from "../errorMessage.ts"
+import { tryRepositoryRoot } from "../git.ts"
 import { invokingLocation, registerMakinaCommands } from "./tuiCommand.ts"
 
 const MAX_LISTED_SESSIONS = 20

@@ -2,7 +2,10 @@ import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { dashboardSidebarWidth, detailContentWidth } from "../src/dashboardLayout.ts"
 
-const dashboardSource = await readFile(new URL("../src/tuiDashboard.tsx", import.meta.url), "utf8")
+const dashboardSource = await readFile(
+  new URL("../src/opencode/tuiDashboard.tsx", import.meta.url),
+  "utf8",
+)
 const source = await readFile(new URL("../src/dashboardLayout.ts", import.meta.url), "utf8")
 const packet = await readFile(
   new URL(

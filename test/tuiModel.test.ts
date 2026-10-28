@@ -5,8 +5,8 @@ import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
-import { READABLE_TOAST_DURATION_MS } from "../src/tuiCommand.ts"
-import { registerRoleModelPickers } from "../src/tuiModel.ts"
+import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
+import { registerRoleModelPickers } from "../src/opencode/tuiModel.ts"
 import { scratchDirectories } from "./execution.ts"
 
 /** The capitalized role name every picker title and toast shows. */
