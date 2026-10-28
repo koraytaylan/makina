@@ -3,21 +3,15 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
-import { runGates } from "../gates.ts"
+import { verifyToolDefinition } from "../gates.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
-import { MAKINA_PERMISSIONS } from "../permissions.ts"
+import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import type { ExecutionHold, SessionApi } from "../sessions.ts"
-import { roleVerification, verificationShellRestricted } from "../verification.ts"
+import { verificationShellRestricted } from "../verification.ts"
 import { isAnchorTranscript } from "./locationAnchor.ts"
-
-/** The tool namespace shared by every Makina tool registration, so each registrar declares it identically. */
-export const MAKINA_TOOL_NAMESPACE = {
-  name: "makina",
-  description: "Makina plan factory tooling",
-} as const
 
 /** Add one core tool under the makina namespace, with its permission when it has one. */
 export function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
@@ -122,27 +116,7 @@ export async function pluginSessions(context: PluginContext): Promise<{
 function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
   return context.tool.transform((editor) => {
     editor.namespace(MAKINA_TOOL_NAMESPACE)
-    editor.add({
-      name: "verify",
-      description:
-        "List approved checks or run one by name after related edits; workers can request only lightweight task checks, while architects may request any configured gate; identical declared inputs reuse host evidence.",
-      input: {
-        type: "object",
-        properties: { name: { type: "string" } },
-        additionalProperties: false,
-      },
-      options: { namespace: MAKINA_TOOL_NAMESPACE.name, permission: MAKINA_PERMISSIONS.verify },
-      execute: async (raw, execution) => {
-        const { name } = (raw ?? {}) as { name?: unknown }
-        if (name !== undefined && typeof name !== "string") throw new Error("name must be a string")
-        const policy = roleVerification(execution.sessionID, name)
-        if (name === undefined) return { content: JSON.stringify(policy.gates) }
-        const results = await runGates(policy.gates, policy.directory, noop, {
-          signal: execution.signal,
-        })
-        return { content: JSON.stringify(results) }
-      },
-    })
+    addMakinaTool(editor, verifyToolDefinition())
     editor.update("shell", (tool) => {
       const execute = tool.execute
       tool.execute = (input, execution) => {

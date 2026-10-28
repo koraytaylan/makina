@@ -9,6 +9,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { ignoreRejection } from "../noop.ts"
+import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { type MakinaHost, type MakinaSetupOptions, startMakina } from "../plugin.ts"
 import {
   boundedHostRequest,
@@ -20,7 +21,7 @@ import {
 import type { ModelRef } from "../types.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { anchorTitle, startLocationAnchor } from "./locationAnchor.ts"
-import { addMakinaTool, MAKINA_TOOL_NAMESPACE, pluginSessions } from "./pluginSessions.ts"
+import { addMakinaTool, pluginSessions } from "./pluginSessions.ts"
 
 /** The core's view of one OpenCode plugin instance. */
 function openCodeHost(

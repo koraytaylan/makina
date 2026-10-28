@@ -8,7 +8,7 @@ import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/fac
 import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
-import { MAKINA_TOOL_NAMESPACE } from "../src/opencode/pluginSessions.ts"
+import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { autoResumePendingNotice } from "../src/plugin.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
 import { LAND_STRATEGIES } from "../src/types.ts"

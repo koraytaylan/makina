@@ -12,3 +12,9 @@ export const MAKINA_PERMISSIONS = {
   task: "makina_task",
   verify: "makina_verify",
 } as const
+
+/** The tool namespace shared by every Makina tool registration, so each registrar declares it identically. */
+export const MAKINA_TOOL_NAMESPACE = {
+  name: "makina",
+  description: "Makina plan factory tooling",
+} as const
