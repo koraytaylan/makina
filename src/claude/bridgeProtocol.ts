@@ -20,10 +20,18 @@ export function isBoundedNonEmptyString(value: unknown, max: number): value is s
 export const BRIDGE_POLL_WAIT_MS = 25_000
 /** Unacked items the queue holds; enqueue into a full queue refuses with "queue-full". */
 export const MAX_QUEUE_LENGTH = 64
-/** Items one host_poll returns at most; equal to the queue bound so every unacked item fits. */
+/** Items one host_poll returns at most, below the queue bound so one reply stays within MAX_POLL_BYTES. */
 export const MAX_POLL_ITEMS = MAX_QUEUE_LENGTH
 /** UTF-8 byte bound of JSON.stringify(payload), checked on enqueue and on reply. */
 export const MAX_PAYLOAD_BYTES = 16_384
+/**
+ * UTF-8 byte bound of one whole host_poll reply. It stays under the MCP result limit Claude Code
+ * enforces (about 32 KB of text measured on 2.1.312); a larger result is replaced by an error the
+ * mod cannot parse. Items past the bound stay queued for the next poll.
+ */
+export const MAX_POLL_BYTES = 24_576
+/** Reserve for the reply envelope around its items, so the items alone never fill MAX_POLL_BYTES. */
+export const POLL_REPLY_ENVELOPE_BYTES = 256
 /** Acked and cancelled ids remembered so a repeated reply is idempotent. */
 export const MAX_SETTLED_IDS = 256
 /** First retry delay after a mod poll error; doubles per consecutive failure, up to RETRY_BACKOFF_CEILING_MS. */
@@ -263,7 +271,12 @@ export function parseHostReplyArguments(
 
 /** UTF-8 byte length of a JSON payload, the quantity MAX_PAYLOAD_BYTES bounds. */
 export function payloadByteLength(payload: BridgeJson): number {
-  return new TextEncoder().encode(JSON.stringify(payload)).byteLength
+  return encodedByteLength(payload)
+}
+
+/** UTF-8 byte length of a value's JSON text. */
+export function encodedByteLength(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).byteLength
 }
 
 /** Whether a value names a host request kind the closed HOST_REQUEST_KINDS set admits. */

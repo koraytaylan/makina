@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { MAX_PAYLOAD_BYTES, MAX_SETTLED_IDS } from "../src/claude/bridgeProtocol.ts"
+import {
+  encodedByteLength,
+  MAX_PAYLOAD_BYTES,
+  MAX_POLL_BYTES,
+  MAX_SETTLED_IDS,
+} from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import {
   AWAIT_MS,
@@ -27,6 +32,11 @@ import {
 import { within } from "./timing.ts"
 
 afterEach(closeQueues)
+
+/** Headroom left under MAX_PAYLOAD_BYTES for the envelope of a near-maximal payload. */
+const TEXT_HEADROOM_BYTES = 64
+/** Queued items, each near MAX_PAYLOAD_BYTES, so no two fit one poll reply. */
+const OVERSIZED_ITEM_COUNT = 3
 
 describe("poll", () => {
   test("refuses an out-of-range waitMs or an empty loopId with ok:false instead of clamping", async () => {
@@ -224,4 +234,21 @@ describe("shared state and nonce", () => {
     expect(() => createBridgeQueue(() => "bad nonce")).toThrow("bridge boot nonce")
     expect(host[QUEUE_KEY]).toBeUndefined()
   })
+})
+
+test("a poll reply stays within MAX_POLL_BYTES, and an unacked item is redelivered before the next one", async () => {
+  const queue = newQueue()
+  const text = "x".repeat(MAX_PAYLOAD_BYTES - TEXT_HEADROOM_BYTES)
+  const outcomes = Array.from({ length: OVERSIZED_ITEM_COUNT }, (_, index) =>
+    outcomeOf(queue.enqueue("report", { index, text })),
+  )
+  const polledIds = async () =>
+    polled(await queue.poll({ waitMs: 0, loopId: LOOP })).items.map((item) => item.id)
+  expect(encodedByteLength(await queue.poll({ waitMs: 0, loopId: LOOP }))).toBeLessThanOrEqual(
+    MAX_POLL_BYTES,
+  )
+  expect(await polledIds()).toEqual([FIRST_ID])
+  await queue.reply({ id: FIRST_ID, payload: null })
+  expect(await polledIds()).toEqual([SECOND_ID])
+  expect(outcomes).toHaveLength(OVERSIZED_ITEM_COUNT)
 })

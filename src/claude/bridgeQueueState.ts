@@ -7,10 +7,13 @@
 import { asRefusal } from "../errorMessage.ts"
 import {
   type BridgeRefusalReason,
+  encodedByteLength,
   forgetOldestSettled,
   HOST_REQUEST_ID_PATTERN,
   type HostRequest,
+  MAX_POLL_BYTES,
   MAX_POLL_ITEMS,
+  POLL_REPLY_ENVELOPE_BYTES,
 } from "./bridgeProtocol.ts"
 import type { HeldPoll } from "./bridgeQueuePoll.ts"
 
@@ -75,12 +78,28 @@ function remember(state: QueueState, id: string, outcome: SettledOutcome): void 
   forgetOldestSettled(state.settled)
 }
 
-/** The unacked requests one poll returns, bounded by MAX_POLL_ITEMS; each returned item is marked delivered. */
+/**
+ * The unacked requests one poll returns, in queue order, within MAX_POLL_ITEMS and the byte budget
+ * left after the reply envelope; the rest stay queued for a later poll. Each returned item is marked
+ * delivered. A poll always returns at least one item, so an oversized head cannot stall the queue.
+ */
 function deliverQueued(state: QueueState): readonly HostRequest[] {
-  return [...state.unacked.values()].slice(0, MAX_POLL_ITEMS).map((pending) => {
+  const budget = MAX_POLL_BYTES - POLL_REPLY_ENVELOPE_BYTES
+  const delivered: HostRequest[] = []
+  let bytes = 0
+  for (const pending of state.unacked.values()) {
+    if (delivered.length === MAX_POLL_ITEMS) {
+      break
+    }
+    const size = encodedByteLength(pending.request)
+    if (delivered.length > 0 && bytes + size > budget) {
+      break
+    }
+    bytes += size
     pending.delivered = true
-    return pending.request
-  })
+    delivered.push(pending.request)
+  }
+  return delivered
 }
 
 /** Removes an item, records its outcome and clears its waiters' timers. */
