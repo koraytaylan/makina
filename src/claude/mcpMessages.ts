@@ -6,11 +6,13 @@
 
 import { Buffer } from "node:buffer"
 import { isPlainRecord } from "../record.ts"
-import { isJsonRpcId, type JsonRpcId, type JsonRpcResponse } from "./contract.ts"
+import {
+  isJsonRpcId,
+  type JsonRpcId,
+  type JsonRpcResponse,
+  MAX_MCP_LINE_BYTES,
+} from "./contract.ts"
 import { createIdScanner, type IdScanner, scanTopLevelId } from "./requestIdScanner.ts"
-
-/** Longest UTF-8 line the transport accepts; a longer line is refused before it is parsed. */
-const MAX_MCP_LINE_BYTES = 1_048_576
 
 /** Longest pending partial line kept before it is discarded: the cap plus the CR of a CRLF terminator. */
 const MAX_PENDING_UNITS = MAX_MCP_LINE_BYTES + 1
@@ -231,7 +233,6 @@ export {
   frameChunks,
   JSON_RPC_ERRORS,
   type LineFramer,
-  MAX_MCP_LINE_BYTES,
   type ParsedLine,
   type ParsedRequest,
   parseLine,

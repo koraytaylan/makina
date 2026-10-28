@@ -12,6 +12,7 @@ import { isPlainRecord } from "../record.ts"
 import {
   type JsonRpcId,
   type JsonRpcResponse,
+  MAX_MCP_LINE_BYTES,
   type McpToolCallResult,
   type McpToolDefinition,
   mcpTextResult,
@@ -21,7 +22,6 @@ import {
   exceedsLineCap,
   type FramedLine,
   JSON_RPC_ERRORS,
-  MAX_MCP_LINE_BYTES,
   type ParsedRequest,
   parseLine,
   serialize,

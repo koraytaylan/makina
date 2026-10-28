@@ -14,6 +14,12 @@ import type {
 } from "./bridgeProtocol.ts"
 import type { FramedLine } from "./mcpMessages.ts"
 
+/**
+ * Longest UTF-8 line the transport accepts; a longer line is refused before it is parsed. A request id
+ * the protocol accepts always fits in one line, so the id scanner reads ids up to this bound.
+ */
+export const MAX_MCP_LINE_BYTES = 1_048_576
+
 /** The execution field the core's tools and SessionApi read the session id from; the core names it so. */
 export const SESSION_ID_FIELD = "sessionID"
 

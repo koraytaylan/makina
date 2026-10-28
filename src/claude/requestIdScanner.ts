@@ -4,11 +4,8 @@
  * key with a bounded, valid id value counts; strings and nested values never do.
  */
 
-import type { JsonRpcId } from "./contract.ts"
+import { type JsonRpcId, MAX_MCP_LINE_BYTES } from "./contract.ts"
 import { idOf, keyOf } from "./jsonToken.ts"
-
-/** Longest raw token kept for a top-level key or id value; a longer token is never an id. */
-const MAX_ID_TOKEN_CHARS = 128
 
 /** Where the scanner sits in the top-level object. */
 type ScanPhase = "outside" | "key" | "colon" | "value" | "container" | "separator" | "ignored"
@@ -267,7 +264,7 @@ function captureChar(state: ScanState, char: string): void {
 
 /** Appends one character to the captured token, marking an overflow past its bound. */
 function collect(state: ScanState, char: string): void {
-  if (state.raw.length < MAX_ID_TOKEN_CHARS) {
+  if (state.raw.length < MAX_MCP_LINE_BYTES) {
     state.raw += char
   } else {
     state.overflow = true

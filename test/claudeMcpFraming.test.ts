@@ -1,12 +1,8 @@
 import { expect, test } from "bun:test"
 import { Buffer } from "node:buffer"
 import { Readable } from "node:stream"
-import {
-  createLineFramer,
-  frameChunks,
-  JSON_RPC_ERRORS,
-  MAX_MCP_LINE_BYTES,
-} from "../src/claude/mcpMessages.ts"
+import { MAX_MCP_LINE_BYTES } from "../src/claude/contract.ts"
+import { createLineFramer, frameChunks, JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
 import { harness } from "./claudeMcpHarness.ts"
 
 /** Count of "é": each is one UTF-16 unit but two UTF-8 bytes, so the line passes the unit check and fails the byte cap. */
@@ -58,6 +54,14 @@ test("framer reports an over-cap line still unterminated at end of input under i
   const framer = createLineFramer()
   expect(framer.push(`{"id":12,"pad":"${"a".repeat(MAX_MCP_LINE_BYTES)}"`)).toEqual([])
   expect(framer.end()).toEqual([{ kind: "oversize", id: 12 }])
+})
+
+test("framer answers an over-cap line under a long string id the protocol accepts", () => {
+  const framer = createLineFramer()
+  const id = "p".repeat(200)
+  expect(framer.push(`{"id":"${id}","pad":"${"a".repeat(MAX_MCP_LINE_BYTES)}"}\n`)).toEqual([
+    expect.objectContaining({ kind: "oversize", id }),
+  ])
 })
 
 test("framer refuses a complete line whose UTF-8 bytes exceed the cap even when its UTF-16 length does not", () => {
@@ -183,8 +187,8 @@ const WIDE_SLICE_CHARS = 4096
 const LARGE_PARAMS_ID = 77
 const TOP_LEVEL_ID = 5
 const AFTER_QUOTED_ID = 8
-/** Length of an id token past the bound the scanner keeps. */
-const OVERLONG_ID_CHARS = 200
+/** Length of an id token past the line cap, the longest bound the scanner keeps. */
+const OVERLONG_ID_CHARS = MAX_MCP_LINE_BYTES + 1
 
 /** Frames one over-cap line that carries `head` and `tail` around a padding of the cap's full length. */
 function overCapLine(head: string, tail: string): string {
@@ -226,7 +230,7 @@ test("an id nested in arguments or inside a string never stands in for the reque
   ])
 })
 
-test("an over-cap id token longer than its bound, or a non-object line, carries no id", () => {
+test("an over-cap id token longer than the line cap, or a non-object line, carries no id", () => {
   const longId = `"${"i".repeat(OVERLONG_ID_CHARS)}"`
   const tooLong = overCapLine(`{"jsonrpc":"2.0","id":${longId},"pad":`, "}")
   expect(framedInSlices(tooLong, WIDE_SLICE_CHARS)).toEqual([{ kind: "oversize", id: null }])
