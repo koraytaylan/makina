@@ -234,9 +234,9 @@ function foreignAdmission(
 }
 
 /**
- * The native session domain with the adapter's capabilities. Only `prompt` is
- * asserted: core forwards attachments solely from this host's own command
- * invocations, typed host-neutrally, while every other member stays checked.
+ * The native session domain with the adapter's capabilities. The native members
+ * other than `prompt` are checked for assignability; `prompt` is asserted, since
+ * core forwards attachments solely from this host's own command invocations.
  */
 function sessionAdapter(
   context: PluginContext,
