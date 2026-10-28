@@ -56,9 +56,12 @@ test("framer reports an over-cap line still unterminated at end of input under i
   expect(framer.end()).toEqual([{ kind: "oversize", id: 12 }])
 })
 
+/** A string id longer than the 128-character bound the scanner used to keep, so the test covers the old failure. */
+const LONG_STRING_ID_CHARS = 200
+
 test("framer answers an over-cap line under a long string id the protocol accepts", () => {
   const framer = createLineFramer()
-  const id = "p".repeat(200)
+  const id = "p".repeat(LONG_STRING_ID_CHARS)
   expect(framer.push(`{"id":"${id}","pad":"${"a".repeat(MAX_MCP_LINE_BYTES)}"}\n`)).toEqual([
     expect.objectContaining({ kind: "oversize", id }),
   ])
