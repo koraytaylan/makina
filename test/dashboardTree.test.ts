@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { DashboardPlan, DashboardTask } from "../src/dashboard.ts"
-import { dashboardLabelLimit } from "../src/dashboardLayout.ts"
+import { dashboardLabelLimit, SIDEBAR_MIN_WIDTH } from "../src/dashboardLayout.ts"
 import {
   flattenTree,
   planChildTreeOption,
@@ -16,8 +16,6 @@ import {
 import { displayWidth, TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
 
 const WIDTH = 80
-/** The narrowest terminal that still shows a timeline beside the minimum sidebar. */
-const MINIMUM_DETAIL_TERMINAL = 55
 /** Chart-mode fallback line of a gated packet: its title and status both say gated. */
 const GATED_ROW_LINE = /^W1 · gate: Gate \(gated\) *\[⊘ gated\]$/u
 
@@ -307,7 +305,7 @@ test("the minimum sidebar shows Timeline and fallback workstream rows whole and 
   const owner = plan("one", [task("Fallback"), task("Long", "W".repeat(WIDTH))])
   const view = timelineView(owner.tasks, WIDTH)
   const branches = [expand(owner, { kind: "tasks", planIndex: 0 })]
-  const budget = dashboardLabelLimit(MINIMUM_DETAIL_TERMINAL)
+  const budget = dashboardLabelLimit(SIDEBAR_MIN_WIDTH)
   const name = (item: TreeItem, limit: number) =>
     planChildTreeOption({ item, plan: owner, view, branches, limit })?.name ?? ""
   const timeline: TreeItem = { kind: "timeline", planIndex: 0 }

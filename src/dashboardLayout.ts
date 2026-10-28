@@ -1,15 +1,16 @@
 /** Widest the dashboard sidebar grows, in columns. */
 const SIDEBAR_MAX_WIDTH = 52
-/** Narrowest the dashboard sidebar shrinks while the panel can hold it. */
-const SIDEBAR_MIN_WIDTH = 28
 /** Sidebar share of the panel between its clamps. */
 const SIDEBAR_WIDTH_RATIO = 0.34
 /** Smallest label budget for a sidebar row, even in a clipped sidebar. */
 const SIDEBAR_LABEL_MIN_WIDTH = 12
+
+/** Narrowest the dashboard sidebar shrinks while the panel can hold it. */
+export const SIDEBAR_MIN_WIDTH = 28
 /** Sidebar columns reserved outside a row label (selection marker, padding, scroll indicator). */
-const SIDEBAR_LABEL_PADDING = 5
+export const SIDEBAR_LABEL_PADDING = 5
 /** Detail pane columns outside its content: 2 left padding, 1 right padding, 1 scrollbar. */
-const DETAIL_PADDING = 4
+export const DETAIL_PADDING = 4
 
 /** Renderable id of the sidebar column, the single owner of its width. */
 export const DASHBOARD_SIDEBAR_ID = "makina.dashboard.sidebar"
