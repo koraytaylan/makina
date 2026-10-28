@@ -9,6 +9,7 @@ import { errorMessage } from "../errorMessage.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { isPlainRecord } from "../record.ts"
 import {
+  type JsonRpcId,
   type JsonRpcResponse,
   type McpToolCallResult,
   type McpToolDefinition,
@@ -22,9 +23,9 @@ import {
   MAX_MCP_LINE_BYTES,
   type ParsedRequest,
   parseLine,
-  recoverRequestId,
   serialize,
 } from "./mcpMessages.ts"
+import { scanTopLevelId } from "./requestIdScanner.ts"
 
 /** Protocol revisions the server answers with, newest first; an unknown client revision gets the newest. */
 const MCP_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"] as const
@@ -98,11 +99,11 @@ function createMcpProtocol(options: McpProtocolOptions): McpProtocol {
   return {
     handle: (line) => {
       if (line.kind === "oversize") {
-        return Promise.resolve(oversizeReply(line.prefix))
+        return Promise.resolve(oversizeReply(line.id))
       }
       // The framer caps lines it frames; a line handed over directly is capped here too.
       if (exceedsLineCap(line.text)) {
-        return Promise.resolve(oversizeReply(line.text))
+        return Promise.resolve(oversizeReply(scanTopLevelId(line.text)))
       }
       const parsed = parseLine(line.text)
       if (parsed.kind === "reply") {
@@ -116,10 +117,10 @@ function createMcpProtocol(options: McpProtocolOptions): McpProtocol {
   }
 }
 
-/** The error reply to an over-cap line, answering the request id it still carries. */
-function oversizeReply(text: string): string {
+/** The error reply to an over-cap line, answering the top-level request id the line carried. */
+function oversizeReply(id: JsonRpcId): string {
   const message = `message exceeds ${MAX_MCP_LINE_BYTES} bytes`
-  return errorLine(recoverRequestId(text), JSON_RPC_ERRORS.invalidRequest, message)
+  return errorLine(id, JSON_RPC_ERRORS.invalidRequest, message)
 }
 
 /**

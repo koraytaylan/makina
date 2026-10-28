@@ -5,9 +5,9 @@
  */
 
 import { Buffer } from "node:buffer"
-import { codePointPrefix } from "../excerpt.ts"
 import { isPlainRecord } from "../record.ts"
 import type { JsonRpcId, JsonRpcResponse } from "./contract.ts"
+import { createIdScanner, type IdScanner, scanTopLevelId } from "./requestIdScanner.ts"
 
 /** Longest UTF-8 line the transport accepts; a longer line is refused before it is parsed. */
 const MAX_MCP_LINE_BYTES = 1_048_576
@@ -20,22 +20,19 @@ const JSON_RPC_ERRORS = {
   invalidParams: -32_602,
 } as const
 
-/** Longest prefix of an over-cap line kept so its request id can still be answered. */
-const MAX_OVERSIZE_PREFIX_CHARS = 4096
-
 /**
- * One unit the framer hands the protocol: a complete line, or a marker for an over-cap line
- * that was discarded, carrying the line's leading characters for id recovery.
+ * One unit the framer hands the protocol: a complete line, or an over-cap line that was
+ * discarded, carrying the id its top-level "id" member held (null when it had none).
  */
 type FramedLine =
   | { readonly kind: "line"; readonly text: string }
-  | { readonly kind: "oversize"; readonly prefix: string }
+  | { readonly kind: "oversize"; readonly id: JsonRpcId }
 
 /** Splits an input stream into framed lines, bounding any partial line so a flood cannot grow memory. */
 interface LineFramer {
   /** Consumes one chunk and returns every line it completes, in order. */
   readonly push: (chunk: string) => FramedLine[]
-  /** Flushes a final unterminated line at end of input; an over-cap pending line is already reported. */
+  /** Flushes a final unterminated line at end of input; an over-cap pending line is reported here too. */
   readonly end: () => FramedLine[]
 }
 
@@ -52,14 +49,18 @@ type ParsedLine =
   | { readonly kind: "request"; readonly request: ParsedRequest }
   | { readonly kind: "silent" }
 
-/** Creates a framer: `\n` ends a line, a trailing `\r` is dropped, and an over-cap line is reported once then skipped. */
+/**
+ * Creates a framer: `\n` ends a line and a trailing `\r` is dropped. An over-cap line is reported
+ * once, with its id, when it ends; its bytes are scanned for that id as they arrive, never buffered.
+ */
 function createLineFramer(): LineFramer {
   let pending = ""
-  let discarding = false
+  /** Reads the id of an over-cap line while its remainder streams past; defined only while one is discarded. */
+  let discarded: IdScanner | undefined
   const framed = (text: string): FramedLine => {
     const trimmed = stripCarriageReturn(text)
     if (exceedsLineCap(trimmed)) {
-      return oversize(trimmed)
+      return { kind: "oversize", id: scanTopLevelId(trimmed) }
     }
     return { kind: "line", text: trimmed }
   }
@@ -71,40 +72,44 @@ function createLineFramer(): LineFramer {
       while (newline !== -1) {
         const piece = rest.slice(0, newline)
         rest = rest.slice(newline + 1)
-        // A discarded over-cap line was already reported; its terminator only ends the skip.
-        if (!discarding) {
+        if (discarded === undefined) {
           out.push(framed(pending + piece))
+        } else {
+          discarded.feed(piece)
+          out.push({ kind: "oversize", id: discarded.id() })
         }
-        discarding = false
+        discarded = undefined
         pending = ""
         newline = rest.indexOf("\n")
       }
-      if (!discarding) {
+      if (discarded === undefined) {
         pending += rest
         // UTF-8 bytes are never fewer than UTF-16 units, so exceeding the cap in units is decisive.
         if (pending.length > MAX_MCP_LINE_BYTES) {
-          out.push(oversize(pending))
+          discarded = createIdScanner()
+          discarded.feed(pending)
           pending = ""
-          discarding = true
         }
+      } else {
+        discarded.feed(rest)
       }
       return out
     },
     end: () => {
-      const last: FramedLine[] = []
-      if (!discarding && pending.length > 0) {
-        last.push(framed(pending))
+      if (discarded !== undefined) {
+        const line: FramedLine = { kind: "oversize", id: discarded.id() }
+        discarded = undefined
+        pending = ""
+        return [line]
       }
-      discarding = false
+      if (pending.length === 0) {
+        return []
+      }
+      const last = framed(pending)
       pending = ""
-      return last
+      return [last]
     },
   }
-}
-
-/** The marker of an over-cap line, keeping only its leading characters. */
-function oversize(text: string): FramedLine {
-  return { kind: "oversize", prefix: codePointPrefix(text, MAX_OVERSIZE_PREFIX_CHARS) }
 }
 
 /**
@@ -119,30 +124,6 @@ async function* frameChunks(chunks: AsyncIterable<Uint8Array>): AsyncGenerator<F
   }
   yield* framer.push(decoder.decode())
   yield* framer.end()
-}
-
-/** Matches the leading `"id"` member of an over-cap request: a bounded string, an integer or null. */
-const LEADING_ID_PATTERN = /"id"\s*:\s*("(?:[^"\\]|\\.){0,128}"|-?(?:0|[1-9][0-9]{0,15})|null)/u
-
-/**
- * The request id of an over-cap line, read from its kept prefix for the error reply; null
- * when no id token is present. Best effort: the reply id only routes the error to its caller.
- */
-function recoverRequestId(prefix: string): JsonRpcId {
-  const match = LEADING_ID_PATTERN.exec(prefix)
-  if (match === null) {
-    return null
-  }
-  const [, token = "null"] = match
-  try {
-    return JSON.parse(token) as JsonRpcId
-  } catch (error) {
-    // A token the pattern admits but JSON rejects (a raw control character) has no usable id.
-    if (error instanceof SyntaxError) {
-      return null
-    }
-    throw error
-  }
 }
 
 /** Parses one line into a refusal reply, a request, or nothing owed; never throws. */
@@ -240,6 +221,5 @@ export {
   type ParsedLine,
   type ParsedRequest,
   parseLine,
-  recoverRequestId,
   serialize,
 }

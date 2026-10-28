@@ -43,14 +43,21 @@ test("framer reports an over-cap line once, skips its remainder, and resumes at 
   ])
 })
 
-test("framer reports an unterminated over-cap line as soon as it passes the cap and discards the rest", () => {
+test("framer holds an unterminated over-cap line until it ends, discards its rest, and resumes at the next line", () => {
   const framer = createLineFramer()
-  expect(framer.push("x".repeat(OVER_CAP_BY_ONE))).toEqual([
-    expect.objectContaining({ kind: "oversize" }),
-  ])
+  expect(framer.push("x".repeat(OVER_CAP_BY_ONE))).toEqual([])
   expect(framer.push("y".repeat(DISCARDED_TAIL_UNITS))).toEqual([])
-  expect(framer.push('y\n{"next":1}\n')).toEqual([{ kind: "line", text: '{"next":1}' }])
+  expect(framer.push('y\n{"next":1}\n')).toEqual([
+    { kind: "oversize", id: null },
+    { kind: "line", text: '{"next":1}' },
+  ])
   expect(framer.end()).toEqual([])
+})
+
+test("framer reports an over-cap line still unterminated at end of input under its id", () => {
+  const framer = createLineFramer()
+  expect(framer.push(`{"id":12,"pad":"${"a".repeat(MAX_MCP_LINE_BYTES)}"`)).toEqual([])
+  expect(framer.end()).toEqual([{ kind: "oversize", id: 12 }])
 })
 
 test("framer refuses a complete line whose UTF-8 bytes exceed the cap even when its UTF-16 length does not", () => {
@@ -61,10 +68,9 @@ test("framer refuses a complete line whose UTF-8 bytes exceed the cap even when 
   expect(framer.push(`${text}\n`)).toEqual([expect.objectContaining({ kind: "oversize" })])
 })
 
-test("protocol answers an oversize request with the id its kept prefix carries", async () => {
+test("protocol answers an oversize request with the id its line carried", async () => {
   const h = harness()
-  const prefix = '{"jsonrpc":"2.0","id":"plan-9","method":"tools/call","params":{"name":"plan"'
-  const reply = await h.protocol.handle({ kind: "oversize", prefix })
+  const reply = await h.protocol.handle({ kind: "oversize", id: "plan-9" })
   expect(JSON.parse(reply ?? "null")).toEqual({
     jsonrpc: "2.0",
     id: "plan-9",
@@ -75,9 +81,9 @@ test("protocol answers an oversize request with the id its kept prefix carries",
   })
 })
 
-test("protocol answers an oversize line without a recoverable id with a null id", async () => {
+test("protocol answers an oversize line without a top-level id with a null id", async () => {
   const h = harness()
-  const reply = await h.protocol.handle({ kind: "oversize", prefix: "xxxx" })
+  const reply = await h.protocol.handle({ kind: "oversize", id: null })
   expect(JSON.parse(reply ?? "null").id).toBeNull()
 })
 
@@ -163,4 +169,62 @@ test("a request with a bad jsonrpc member or no method is refused under its own 
     error: { code: JSON_RPC_ERRORS.invalidRequest, message: "method is required" },
   })
   expect(h.calls).toEqual([])
+})
+
+/** Slice sizes the streamed-id tests feed a line in: a fine slice crosses many token edges, a wide one few. */
+const FINE_SLICE_CHARS = 1000
+const WIDE_SLICE_CHARS = 4096
+/** Ids the streamed-id tests plant around the over-cap padding. */
+const LARGE_PARAMS_ID = 77
+const TOP_LEVEL_ID = 5
+const AFTER_QUOTED_ID = 8
+/** Length of an id token past the bound the scanner keeps. */
+const OVERLONG_ID_CHARS = 200
+
+/** Frames one over-cap line that carries `head` and `tail` around a padding of the cap's full length. */
+function overCapLine(head: string, tail: string): string {
+  return `${head}"${"a".repeat(MAX_MCP_LINE_BYTES)}"${tail}\n`
+}
+
+/** Frames `text` in fixed-size slices, the way a stream delivers it across chunk boundaries. */
+function framedInSlices(text: string, size: number) {
+  const framer = createLineFramer()
+  const out: ReturnType<typeof framer.push> = []
+  for (let offset = 0; offset < text.length; offset += size) {
+    out.push(...framer.push(text.slice(offset, offset + size)))
+  }
+  return out
+}
+
+test("an over-cap request is answered with the id that follows its large params object", () => {
+  const line = overCapLine(
+    '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"plan","arguments":{"pad":',
+    `}},"jsonrpc":"2.0","id":${LARGE_PARAMS_ID}}`,
+  )
+  expect(framedInSlices(line, FINE_SLICE_CHARS)).toEqual([
+    { kind: "oversize", id: LARGE_PARAMS_ID },
+  ])
+})
+
+test("an id nested in arguments or inside a string never stands in for the request's own id", () => {
+  const nested = overCapLine(
+    `{"jsonrpc":"2.0","id":${TOP_LEVEL_ID},"method":"tools/call","params":{"arguments":{"id":"nested-arg"}},"pad":`,
+    "}",
+  )
+  expect(framedInSlices(nested, WIDE_SLICE_CHARS)).toEqual([{ kind: "oversize", id: TOP_LEVEL_ID }])
+  const quoted = overCapLine(
+    '{"jsonrpc":"2.0","method":"tools/call","note":"\\"id\\":\\"fake\\"","pad":',
+    `,"id":${AFTER_QUOTED_ID}}`,
+  )
+  expect(framedInSlices(quoted, WIDE_SLICE_CHARS)).toEqual([
+    { kind: "oversize", id: AFTER_QUOTED_ID },
+  ])
+})
+
+test("an over-cap id token longer than its bound, or a non-object line, carries no id", () => {
+  const longId = `"${"i".repeat(OVERLONG_ID_CHARS)}"`
+  const tooLong = overCapLine(`{"jsonrpc":"2.0","id":${longId},"pad":`, "}")
+  expect(framedInSlices(tooLong, WIDE_SLICE_CHARS)).toEqual([{ kind: "oversize", id: null }])
+  const array = overCapLine('[{"id":1},"pad":', "]")
+  expect(framedInSlices(array, WIDE_SLICE_CHARS)).toEqual([{ kind: "oversize", id: null }])
 })
