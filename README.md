@@ -502,7 +502,10 @@ ends the run as failed instead. `/makina-stop-plan`, the dashboard stop and the
 and end the repair, reporting the failure and the stop. A plugin unload during a
 repair leaves an auto-resume marker, and the next plugin instance for the
 invoking conversation's location continues the repair rather than rerunning the
-failed run.
+failed run. A failed run that no makina instance is repairing — one that failed
+while its host was closed, or before automatic repair existed — is adopted the
+same way when makina next loads for that conversation's location, unless a stop
+ended its earlier repair.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,

@@ -479,7 +479,10 @@ reviewers must check these manually:
   capped delay until the run settles any other way. Only its stop marker, a
   plugin unload (whose resume marker makes the next instance continue the
   repair) or a fatal host fault (`EIO`, `ENOSPC`, `EDQUOT`, `EROFS`, `ENOMEM`)
-  ends that loop, and a manual start is refused while the lock is held.
+  ends that loop, and a manual start is refused while the lock is held. A
+  plugin load adopts a failed run that no live run or repair holds and no stop
+  marker declines, so a failure no instance supervised is repaired too; a
+  supervisor that finds the self-repair lock held yields without reporting.
 - Never defer a stop to a scheduler boundary.
 - When a stop or abort route is added, update the stop-marker writers and
   kill-switch surfaces in the bullets beginning "An implementation run is

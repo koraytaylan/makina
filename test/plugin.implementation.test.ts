@@ -911,6 +911,34 @@ test("a plugin reload during an automatic repair leaves a marker the next instan
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
+test("a failed run no instance repairs is adopted on the next load unless its repair was stopped", async () => {
+  await repository(FAILING_PROOF_SETTINGS)
+  const api = new CommandSessions()
+  const { tool, dispose } = await command(api)
+  let repairs = 0
+  api.onRepair = async () => {
+    repairs += 1
+    await requestStop(root, RESULT_SLUG, "dashboard")
+  }
+  expect(await executeFactory(tool)).toStartWith("failed:")
+  await api.waitForReportContaining("Automatic repair stopped:")
+  await dispose()
+  // The stopped repair's kill-switch marker keeps the failed run out of adoption.
+  const declined = await command(api)
+  await declined.dispose()
+  expect(repairs).toBe(1)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  // Without it the failed run is unsupervised, as one that failed before a makina
+  // with automatic repair loaded, and the next load repairs it.
+  await rm(stopRequestPath(root, RESULT_SLUG), { force: true })
+  await command(api)
+  await api.waitForNoticeContaining("automatically (attempt 1)")
+  expect(await eventually(() => factoryReports(api).length === 2)).toBe(true)
+  expect(repairs).toBe(2)
+  expect(factoryReports(api)[1]).toContain("Automatic repair stopped:")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+})
+
 test("a failed run is repaired automatically, resumed, and reported once, when it completes", async () => {
   await repository(FAILING_PROOF_SETTINGS, {
     preflight: READY_PREFLIGHT,

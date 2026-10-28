@@ -28,6 +28,7 @@ import {
   LockHeldError,
   loadCheckpoint,
   requestStop,
+  runIsStoppable,
   runLockIsLive,
   selfRepairIsLive,
   stopRequested,
@@ -298,7 +299,8 @@ interface AutoResumeScope {
 }
 
 /**
- * Resume runs that a previous plugin instance aborted for a host unload. The
+ * Resume runs that a previous plugin instance aborted for a host unload, and
+ * adopt failed runs nothing repairs for automatic repair. The
  * checkpoint already owns the plan, base and accepted work; only admission and
  * the final report need to be re-established in this plugin instance. Runs,
  * markers and background keys live under the checkout root, so a host opened
@@ -323,8 +325,10 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   })
   await Promise.allSettled(
     slugs.map(async (slug) => {
-      // Only a run an unload interrupted has a marker; every other saved run is not ours to judge.
-      if (!readAutoResumeMarker(root, slug)) {
+      // A run an unload interrupted has a marker; an idle failed run is adopted
+      // for automatic repair; every other saved run is not ours to judge.
+      const marked = readAutoResumeMarker(root, slug) !== undefined
+      if (!(marked || (await adoptFailedRun(root, slug, log)))) {
         return
       }
       const key = backgroundRunKey(root, slug)
@@ -338,6 +342,33 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
       }
     }),
   )
+}
+
+/**
+ * Mark a failed run that nothing repairs for automatic repair, as if an unload
+ * had interrupted its repair: a run that failed while no makina instance
+ * supervised it (a host that closed, or a makina without automatic repair)
+ * must not stay failed. A stop requested during an earlier repair, a live run
+ * or repair, or an unreadable or ownerless checkpoint leaves it alone.
+ */
+async function adoptFailedRun(root: string, slug: string, log: Log): Promise<boolean> {
+  try {
+    const checkpoint = await loadCheckpoint(root, slug)
+    if (checkpoint?.phase !== "failed" || !checkpoint.invokingSessionID) {
+      return false
+    }
+    if ((await stopRequested(root, slug)) || (await runIsStoppable(root, slug))) {
+      return false
+    }
+    return writeAutoResumeMarker(root, slug, {
+      at: Date.now(),
+      attempts: 0,
+      reason: SELF_REPAIR_REASON,
+    })
+  } catch (error) {
+    log(`makina could not judge the saved run ${slug} for automatic repair: ${errorMessage(error)}`)
+    return false
+  }
 }
 
 type ResumeInput = AutoResumeScope & { root: string; slug: string }
@@ -704,6 +735,9 @@ function deliverRunReport(
   })
   const settled = async (settlement: RunSettlement): Promise<void> => {
     await stopAnchor()
+    if (settlement.repair?.kind === "yielded") {
+      return
+    }
     if (settlement.repair?.kind === "unloaded") {
       await notify.notice(selfRepairUnloadedNotice(planPath))
       return
@@ -744,8 +778,11 @@ function deliverRunReport(
 /** Plugin capabilities that repair a failed run and admit it again. */
 type RunSupervision = Pick<PluginWorkflows, "lookup" | "lifetime" | "repairs">
 
-/** How the automatic repair of a failed run ended without resuming it. */
-type RepairEnd = { kind: "stopped"; reason: string } | { kind: "unloaded" }
+/**
+ * How the automatic repair of a failed run ended without resuming it; `yielded`
+ * means another supervisor already holds the repair and delivers its report.
+ */
+type RepairEnd = { kind: "stopped"; reason: string } | { kind: "unloaded" } | { kind: "yielded" }
 
 /**
  * A run's settled outcome, with the reload attempts its unload marker recorded,
@@ -842,6 +879,10 @@ async function repairFailedRun(
   try {
     release = await acquireSelfRepairLock(root, slug)
   } catch (error) {
+    if (error instanceof LockHeldError) {
+      log(`makina leaves the repair of ${slug} to its live supervisor: ${errorMessage(error)}`)
+      return { kind: "yielded" }
+    }
     return { kind: "stopped", reason: errorMessage(error) }
   }
   const monitor = startStopMonitor({
