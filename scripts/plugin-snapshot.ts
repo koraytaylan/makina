@@ -30,7 +30,7 @@ import { runShell } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 
 /** Entry files the host loads: each re-exports one module of the plugin source. */
-const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
+export const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
 /** Directory prefix of a snapshot being assembled; never pointed at by an entry. */
 const STAGING_PREFIX = ".staging-"
 /** Name of the Git archive a snapshot is extracted from. */

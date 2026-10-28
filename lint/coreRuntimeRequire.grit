@@ -1,0 +1,11 @@
+language js
+
+`$loader($...)` where {
+  $loader <: or {
+    `require`,
+    `import.meta.require`,
+    `createRequire`,
+    `module.require`
+  },
+  register_diagnostic(span=$loader, message="Core modules load nothing at runtime outside static imports, so no host package or adapter can be reached around the import boundary.", severity="error")
+}

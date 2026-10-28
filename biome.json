@@ -50,6 +50,7 @@
   "overrides": [
     {
       "includes": ["src/**", "!src/opencode/**", "!src/claude/**", "!src/index.ts", "!src/tui.ts"],
+      "plugins": ["./lint/coreRuntimeRequire.grit"],
       "linter": {
         "rules": {
           "style": {
