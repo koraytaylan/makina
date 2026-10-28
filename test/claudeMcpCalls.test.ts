@@ -3,6 +3,7 @@ import { callCoreTool } from "../src/claude/lifecycle.ts"
 import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import {
+  type HarnessToolOutput,
   harness,
   heldCalls,
   initialize,
