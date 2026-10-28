@@ -1676,9 +1676,9 @@ function taskToolDefinition(api: SessionApi): MakinaTool {
       additionalProperties: false,
     },
     permission: MAKINA_PERMISSIONS.task,
-    execute: async (input, execution) =>
-      toolResult(
-        await withActivity({
+    execute: (input, execution) =>
+      guardedToolResult("task", () =>
+        withActivity({
           api,
           execution,
           text: "Task workflow is still active; the host is running a role stage.",
