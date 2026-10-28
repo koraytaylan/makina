@@ -1,4 +1,3 @@
-import type { HostStatusResult } from "../src/claude/bridgeProtocol.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   MAX_BRIDGE_TOKEN_LENGTH,
@@ -40,20 +39,24 @@ export function newQueue(options?: { readonly timeoutMs?: number }): BridgeQueue
   return queue
 }
 
-/** Unwraps a poll result, failing the test when the poll was refused. */
-export function polled(result: Awaited<ReturnType<BridgeQueue["poll"]>>) {
+/** Unwraps a bridge result, failing the test with `what` and the refusal reason when it was refused. */
+export function okOrThrow<T extends { readonly ok: boolean }>(
+  result: T,
+  what: string,
+): Extract<T, { readonly ok: true }> {
   if (!result.ok) {
-    throw new Error(`poll refused: ${result.reason}`)
+    throw new Error(`${what} refused: ${(result as { readonly reason: string }).reason}`)
   }
-  return result
+  return result as Extract<T, { readonly ok: true }>
 }
 
-/** Reduces an enqueue to its outcome text at once, so a rejection is handled when it happens. */
-export function outcomeOf(promise: Promise<unknown>): Promise<string> {
-  return promise.then(
-    () => "resolved",
-    (error: unknown) => String(error),
-  )
+/** Settles `promise` to one value: `onResolved` on success, `onRejected` rendering its rejection. */
+export function settleTo<R>(
+  promise: Promise<unknown>,
+  onResolved: () => R,
+  onRejected: (error: unknown) => R,
+): Promise<R> {
+  return promise.then(onResolved, onRejected)
 }
 
 /** The acknowledgement a first reply to `id` returns. */
@@ -62,12 +65,4 @@ export const acked = (id: string) => ({ ok: true as const, id, status: "acked" a
 export async function closeQueues(): Promise<void> {
   await Promise.all(created.splice(0).map((queue) => queue.close()))
   delete host[QUEUE_KEY]
-}
-
-/** Unwraps a status result, failing the test when the status was refused. */
-export function statusOf(result: HostStatusResult) {
-  if (!result.ok) {
-    throw new Error(`status refused: ${result.reason}`)
-  }
-  return result
 }

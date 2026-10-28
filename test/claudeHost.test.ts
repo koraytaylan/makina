@@ -12,6 +12,7 @@ import { errorMessage, isRefusal } from "../src/errorMessage.ts"
 import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
 import { type MakinaTool, startMakina } from "../src/plugin.ts"
+import { settleTo } from "./claudeBridgeHarness.ts"
 import { command, engineConfig } from "./claudeLifecycleFixtures.ts"
 import { CORE_TOOL_NAMES, SESSION_ID } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
@@ -41,14 +42,6 @@ function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
     permission,
     execute: () => Promise.resolve({ content: "{}" }),
   }
-}
-
-/** The rejection message of `work`, or undefined when it resolves. */
-function rejectionMessageOf(work: Promise<unknown>): Promise<string | undefined> {
-  return work.then(
-    () => undefined,
-    (error: unknown) => errorMessage(error),
-  )
 }
 
 /** The prompt field the core's compacted-turn and admission calls read; the core names it so. */
@@ -89,7 +82,7 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
     `${"x".repeat(CLAUDE_MODEL_REFERENCE_MAX_CHARS)}#high`,
   ]
   const messages = await Promise.all(
-    refused.map((value) => rejectionMessageOf(host.modelExists(value, root))),
+    refused.map((value) => settleTo(host.modelExists(value, root), () => undefined, errorMessage)),
   )
   refused.forEach((value, index) => {
     expect(parseClaudeModelReference(value)).toBeUndefined()
@@ -106,14 +99,14 @@ test("the session adapter answers only its own session's location", async () => 
     id: SESSION_ID,
     location: { directory: root },
   })
-  expect(await rejectionMessageOf(api.get({ [SESSION_ID_FIELD]: "session-2" }))).toBe(
-    NOT_THIS_SESSION,
-  )
+  expect(
+    await settleTo(api.get({ [SESSION_ID_FIELD]: "session-2" }), () => undefined, errorMessage),
+  ).toBe(NOT_THIS_SESSION)
 
   const unbound = createClaudeHost(engineConfig(root)).host.sessions.api
-  expect(await rejectionMessageOf(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }))).toBe(
-    NOT_THIS_SESSION,
-  )
+  expect(
+    await settleTo(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }), () => undefined, errorMessage),
+  ).toBe(NOT_THIS_SESSION)
 })
 
 test("the session adapter refuses every role-session method by name, never resolving silently", async () => {
@@ -151,7 +144,9 @@ test("the session adapter refuses every role-session method by name, never resol
       () => api.interrupt?.({ [SESSION_ID_FIELD]: SESSION_ID, resume: false }) ?? Promise.resolve(),
     ],
   ]
-  const messages = await Promise.all(refusals.map(([, work]) => rejectionMessageOf(work())))
+  const messages = await Promise.all(
+    refusals.map(([, work]) => settleTo(work(), () => undefined, errorMessage)),
+  )
   refusals.forEach(([method], index) => {
     expect(messages[index]).toBe(
       `refused: the Claude Code engine cannot ${method} sessions yet; role sessions are not available in this engine`,
@@ -225,33 +220,41 @@ test("the engine serves the core tools, including verify, and lists every core c
 test("the engine refuses commands before tools, and a tool set that is unkeyed or repeats a name", async () => {
   const root = await scratch()
   const { host, tools, commands } = createClaudeHost(engineConfig(root, SESSION_ID))
-  expect(await rejectionMessageOf(host.registerCommands([command("makina-plan")]))).toBe(
-    "commands registered before tools; the core registers tools first",
-  )
+  expect(
+    await settleTo(host.registerCommands([command("makina-plan")]), () => undefined, errorMessage),
+  ).toBe("commands registered before tools; the core registers tools first")
   expect(commands.list()).toEqual([])
 
-  const unkeyed = await rejectionMessageOf(
+  const unkeyed = await settleTo(
     host.registerTools([tool("plan", "makina_bogus" as never)]),
+    () => undefined,
+    errorMessage,
   )
   expect(unkeyed).toBe("tool plan is not keyed by its MAKINA_PERMISSIONS entry")
-  const misnamed = await rejectionMessageOf(
+  const misnamed = await settleTo(
     host.registerTools([tool("plan", MAKINA_PERMISSIONS.task)]),
+    () => undefined,
+    errorMessage,
   )
   expect(misnamed).toBe("tool plan is not keyed by its MAKINA_PERMISSIONS entry")
   expect(tools()).toEqual([])
 
-  const repeated = await rejectionMessageOf(
+  const repeated = await settleTo(
     host.registerTools([
       tool("plan", MAKINA_PERMISSIONS.plan),
       tool("plan", MAKINA_PERMISSIONS.plan),
     ]),
+    () => undefined,
+    errorMessage,
   )
   expect(repeated).toBe("tool plan is already registered")
   expect(tools()).toEqual([])
 
   const installed = await host.registerTools([tool("plan", MAKINA_PERMISSIONS.plan)])
   expect(tools().map((definition) => definition.name)).toEqual(["plan", "verify"])
-  expect(await rejectionMessageOf(host.registerTools([]))).toBe("tool verify is already registered")
+  expect(await settleTo(host.registerTools([]), () => undefined, errorMessage)).toBe(
+    "tool verify is already registered",
+  )
   expect(tools().map((definition) => definition.name)).toEqual(["plan", "verify"])
   await installed.dispose()
   expect(tools()).toEqual([])

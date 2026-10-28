@@ -25,10 +25,9 @@ import {
   OVERSIZE_ID_LENGTH,
   OVERSIZE_LOOP_ID_LENGTH,
   OVERSIZE_TOKEN_LENGTH,
-  outcomeOf,
-  polled,
+  okOrThrow,
   QUOTED_E_ACUTE_BYTES,
-  statusOf,
+  settleTo,
 } from "./claudeBridgeHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
@@ -135,12 +134,18 @@ describe("enqueue refusals happen before any mutation", () => {
     const queue = newQueue()
     const pending: Promise<string>[] = []
     for (let index = 0; index < MAX_QUEUE_LENGTH; index += 1) {
-      pending.push(outcomeOf(queue.enqueue("report", { index })))
+      pending.push(
+        settleTo(
+          queue.enqueue("report", { index }),
+          () => "resolved",
+          (error) => String(error),
+        ),
+      )
     }
     await expect(queue.enqueue("report", { index: MAX_QUEUE_LENGTH })).rejects.toThrow(
       "refused: queue-full",
     )
-    expect(statusOf(queue.status([])).queued).toBe(MAX_QUEUE_LENGTH)
+    expect(okOrThrow(queue.status([]), "status").queued).toBe(MAX_QUEUE_LENGTH)
     await queue.close()
     expect(await Promise.all(pending)).toEqual(pending.map(() => CLOSED_OUTCOME))
     await expect(queue.enqueue("notice", null)).rejects.toThrow("refused: closed")
@@ -152,21 +157,32 @@ describe("coalesced ui.refresh", () => {
     const queue = newQueue()
     const first = queue.enqueue("ui.refresh", "first")
     const second = queue.enqueue("ui.refresh", "second")
-    expect(statusOf(queue.status([])).queued).toBe(1)
-    const { items } = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    expect(okOrThrow(queue.status([]), "status").queued).toBe(1)
+    const { items } = okOrThrow(
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"),
+      "poll",
+    )
     expect(items[0]?.payload).toBe("second")
     expect(queue.reply({ id: FIRST_ID, payload: "refreshed" })).toEqual(acked(FIRST_ID))
     expect([await first, await second]).toEqual(["refreshed", "refreshed"])
   })
+})
 
+describe("coalesced ui.refresh after delivery", () => {
   test("a ui.refresh arriving after its item was delivered gets its own item, so its payload is delivered", async () => {
     const queue = newQueue()
     const first = queue.enqueue("ui.refresh", { n: 1 })
-    const firstPoll = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    const firstPoll = okOrThrow(
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"),
+      "poll",
+    )
     expect(firstPoll.items.map((item) => item.payload)).toEqual([{ n: 1 }])
     const second = queue.enqueue("ui.refresh", { n: 2 })
-    expect(statusOf(queue.status([])).queued).toBe(2)
-    const { items } = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
+    expect(okOrThrow(queue.status([]), "status").queued).toBe(2)
+    const { items } = okOrThrow(
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"),
+      "poll",
+    )
     expect(items.map((item) => item.payload)).toEqual([{ n: 1 }, { n: 2 }])
     const [, late] = items
     expect(queue.reply({ id: FIRST_ID, payload: "one" })).toEqual(acked(FIRST_ID))
@@ -176,12 +192,30 @@ describe("coalesced ui.refresh", () => {
 
   test("a coalesced ui.refresh does not consume a slot of a full queue", async () => {
     const queue = newQueue()
-    const pending: Promise<string>[] = [outcomeOf(queue.enqueue("ui.refresh", null))]
+    const pending: Promise<string>[] = [
+      settleTo(
+        queue.enqueue("ui.refresh", null),
+        () => "resolved",
+        (error) => String(error),
+      ),
+    ]
     for (let index = 1; index < MAX_QUEUE_LENGTH; index += 1) {
-      pending.push(outcomeOf(queue.enqueue("report", { index })))
+      pending.push(
+        settleTo(
+          queue.enqueue("report", { index }),
+          () => "resolved",
+          (error) => String(error),
+        ),
+      )
     }
-    pending.push(outcomeOf(queue.enqueue("ui.refresh", null)))
-    expect(statusOf(queue.status([])).queued).toBe(MAX_QUEUE_LENGTH)
+    pending.push(
+      settleTo(
+        queue.enqueue("ui.refresh", null),
+        () => "resolved",
+        (error) => String(error),
+      ),
+    )
+    expect(okOrThrow(queue.status([]), "status").queued).toBe(MAX_QUEUE_LENGTH)
     await queue.close()
     expect(await Promise.all(pending)).toEqual(pending.map(() => CLOSED_OUTCOME))
   })
@@ -195,7 +229,7 @@ test("a queue created after its predecessor closed accepts polls and enqueues", 
   const enqueued = successor.enqueue("notice", { text: "after the predecessor" })
   const result = await successor.poll({ waitMs: 0, loopId: LOOP })
   expect(result).toMatchObject({ ok: true, closed: false, items: [{ kind: "notice" }] })
-  const [item] = polled(result).items
+  const [item] = okOrThrow(result, "poll").items
   expect(successor.reply({ id: item?.id ?? "", payload: null })).toMatchObject({ ok: true })
   await expect(enqueued).resolves.toBeNull()
 })
