@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { PLUGIN_ROOT } from "../src/claude/server.ts"
 import { compareCodeUnits } from "../src/compare.ts"
+import type { Json } from "./claudeMcpHarness.ts"
 
 const PACKAGING_FILES = [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks.json"]
 /** The mod's module graph, from its hooks entry: every file Bun reports as bundled into it. */
@@ -19,8 +20,6 @@ const MOD_GRAPH_FILES = [
   "src/sequential.ts",
 ]
 const PLUGIN_ROOT_VARIABLE = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("")
-
-type Json = Record<string, unknown>
 
 async function packagingJson(file: string): Promise<Json> {
   return JSON.parse(await readFile(join(PLUGIN_ROOT, file), "utf8"))
