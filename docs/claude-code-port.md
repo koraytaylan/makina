@@ -1,0 +1,229 @@
+# Claude Code port design
+
+Status: proposal for review. Nothing here changes behavior until its phase lands.
+
+## Goal and invariants
+
+Ship Makina as a Claude Code plugin alongside the OpenCode plugin, from one
+repository and one core. The plan authoring, approval, execution, repair and
+safety contracts in `README.md` and every Safety article of `CONTRIBUTING.md`
+stay exactly as they are; only the host layer changes. Where a Claude Code
+construct fits better than a literal translation, the port uses it and says so
+below.
+
+Verified against Claude Code 2.1.312 (mod API types shipped with that build) and
+the code.claude.com docs on 2026-10-28. Items marked **spike** are unconfirmed
+and must pass Phase 0 before anything depends on them.
+
+## What is host-coupled today
+
+Of roughly 100 `src` modules, only these touch OpenCode:
+
+| Module | OpenCode dependency |
+| --- | --- |
+| `src/index.ts`, `src/plugin.ts` | plugin entry, `command.transform`, `tool.transform`, `event`, `model.list`, `location` |
+| `src/sessions.ts` (the `SessionApi` contract), `src/pluginSessions.ts` | native session domain, `shell` and `session` hooks (env injection, admission evidence, execution holds, foreground shell) |
+| `src/initSession.ts`, `src/locationAnchor.ts`, `src/repairAgent.ts` | session move, location anchors, repair sessions |
+| `src/tui.ts`, `src/tuiCommand.ts`, `src/tuiDashboard.tsx`, `src/tuiModel.ts`, `src/tuiStop.ts`, `src/tuiProgress.ts`, `src/factoryProgressView.tsx` | OpenTUI/Solid rendering, `ui.dialog`, `ui.toast`, `ui.slot`, panels, tabs, keymaps |
+
+Everything else (plans, gates, Git, checkpoints, pools, verdicts, the factory
+state machine) already reaches the host only through `SessionApi`, `Notifier`
+and plain files, so it is the shared core as-is.
+
+## Architecture
+
+```text
+Claude Code session
+├─ mod (hooks/register.ts)       thin host adapter, no Node APIs
+│   ├─ commands, panes, band, status line, toasts, dialogs
+│   ├─ role subagents: $.agent.register / spawn / session.send / TaskStop
+│   ├─ tool.call hook: per-role permission enforcement
+│   └─ bridge client ── $.mcp.call("makina", "host_*") ──┐
+└─ stdio MCP server (bun src/claude/server.ts)            │
+    ├─ the unchanged core (factory, planning, repair) ◄───┘
+    ├─ model-facing tools: makina_plan, makina_implement, makina_repair,
+    │   makina_config, makina_validate_plan, makina_task, makina_verify, ...
+    └─ ClaudeSessionApi: SessionApi over the bridge
+```
+
+Two processes are needed: a mod runs in the engine's sandbox with no Node,
+filesystem-process or Git access beyond `$.fs`/`$.process`, while the core needs
+`node:fs`, `runShell` and Git. The MCP server is the core's process, so Claude
+Code owns its lifetime exactly as OpenCode owns the server plugin's.
+
+### Decisions
+
+1. **One core with two host adapters (no fork).** Move the host-coupled modules
+   to `src/opencode/` and add `src/claude/`. All other modules stay where they
+   are. A test fails if any core module imports from `@opencode/*`, `@opentui/*`,
+   `src/opencode/` or `src/claude/`.
+2. **Engine lifetime equals plugin-instance lifetime.** The MCP server starts
+   with the session. Session exit or `/reload-plugins` is the existing *unload*:
+   it aborts runs, saves checkpoints and leaves resume markers. Server start is
+   the existing *load*: it adopts and auto-resumes runs. No new daemon is added,
+   so the "runs, stops and resume" articles hold unchanged. The resume path
+   absorbs the fact that stdio MCP background work does not survive exit.
+3. **Role sessions are native subagents, not Agent SDK sessions.**
+   - Native subagents bill through the user's own Claude Code login. The Agent
+     SDK requires API-key billing and cannot reuse a subscription login.
+   - They appear in Claude Code's agent list with transcripts, as OpenCode child
+     sessions do today.
+   - Mapping:
+     - Role definition: `$.agent.register` with `tools`, `disallowedTools`,
+       `model`, `effort` and `omitClaudeMd`. Types are registered per
+       (role, model, effort) and hidden from the model via `agent.offer`.
+     - Spawn: `$.agent.spawn({ subagentType, prompt, cwd })`.
+     - Follow-up turns: `$.session.send` to the idle named agent.
+     - Wait: `turn.complete` filtered by `agentId`.
+     - Transcript and context: `$.session.messages({ agentId })`.
+     - Interrupt: `$.tool.call("TaskStop", { task_id })`.
+   - An Agent SDK adapter remains possible later for headless CI. It is not part
+     of this port.
+4. **Permissions are enforced in the host, before a tool runs.** A mod
+   `tool.call` hook maps `agentId` to its role and denies outside the role's
+   rules. This replaces OpenCode permission rules, the `shell` hook,
+   `verificationShellRestricted` and `foregroundShell`. In detail:
+   - Bash `run_in_background` is rewritten to foreground.
+   - Raw Bash is denied for developer and reviewer roles.
+   - Read-only architects get `readOnlyArchitectRules()` translated to tool
+     names, never a bare allow-all.
+   - Role environment variables (`TMPDIR`, build dirs) are injected by
+     rewriting the Bash input (**spike**).
+
+   The agent type's `tools` allowlist is a second, static fence.
+5. **OpenCode location workarounds are dropped, not ported.** These exist only
+   because OpenCode evicts idle locations: `locationAnchor.ts`, `holdExecution`,
+   `move` and the anchor-transcript refusal. Claude roles get their checkout as
+   the spawn `cwd`. The `SessionApi` fields `move`, `holdExecution` and
+   `environment` become optional capabilities. `spawnSession` refuses only when
+   the active adapter cannot bind a checkout, preserving "bind role sessions to
+   the correct checkout before prompting".
+6. **The bridge uses bounded long-poll slices.** The mod loops
+   `$.mcp.call("makina", "host_poll")` (each slice under `HOST_REQUEST_TIMEOUT_MS`)
+   to receive host requests (spawn, send, interrupt, report, notice, UI
+   refresh). It answers with `host_reply`. Host-only tools are hidden from the
+   model by an `agent.offer`/`tool.call` deny. This reuses the core's existing
+   request bounds; no socket or file queue is needed.
+7. **Reports and notices map to their exact semantics.**
+   - `Notifier.report` uses `$.prompt.submit` with `REPORT_FRAME`. It starts a
+     turn when the session is idle and queues otherwise, matching OpenCode's
+     `steer`/`queue`.
+   - `Notifier.notice` uses `$.ui.log` and a toast, which never starts a model
+     turn. This is stricter than today's synthetic message and still satisfies
+     "command refusals are host notices".
+8. **Commands split by whether they need the model.**
+   - `/makina-plan`, `/makina-implement` and `/makina-repair` are plugin
+     commands (markdown) that record the request in the main chat; the model
+     then calls the MCP tool, as today.
+   - `/makina-init`, `/makina-approve`, `/makina-stop`, `/makina-stop-plan`,
+     `/makina-config`, the model pickers, `/makina-model-reset` and `/makina`
+     are mod commands (`$.command.register` with `command.run` returning
+     `{ text }`), so no model turn is spent. This keeps the zero-model-spend
+     guarantee of the TUI-only commands.
+9. **Model refs become Claude ids with effort.** In `.makina/factory.toml`,
+   `provider/model#variant` becomes `model#effort`, where `model` is an alias
+   (`opus`, `sonnet`, `haiku`, `fable`) or a full id (`claude-opus-5-5`) and
+   `effort` is `low`…`max`. "Use main chat model" pins `$.session.model()` and
+   the turn's effort at spawn. This is never `inherit`, so the "explicitly
+   pinned, never a catalog default" article holds. `parseModelRef` gains a
+   per-host grammar, and invalid refs fail closed in `config.ts`.
+10. **UI is rebuilt on mod surfaces, but the data layer is kept.**
+    `dashboard.ts`, `dashboardLayout.ts`, `dashboardTree.ts`,
+    `dashboardWaves.ts`, `dashboardTaskStatus.ts` and `progress.ts` stay core.
+    The engine serves their output over the bridge. The view layer maps as
+    follows:
+
+    | OpenCode surface | Claude Code construct |
+    | --- | --- |
+    | `/makina` dashboard page | mod Pane (`$.ui.open`), keyboard-driven, with the same panels and keys |
+    | progress footer slot | AbovePrompt band plus `$.ui.status` |
+    | `ui.dialog.confirm` (kill switch, dashboard stop) | `$.ui.ask` with two options |
+    | `ui.dialog.select` model and variant pickers | pane list picker; `$.ui.ask` caps at 4 options, so it is used only for the effort choice |
+    | `ui.dialog.prompt` (base branch, concurrency) | `$.ui.ask` "Other" free text, validated by the existing config editor |
+    | `ui.toast` | `$.ui.toast` |
+
+11. **Stop maps onto Claude cancellation.**
+    - `/makina-stop` lists families from `$.agent.list()` plus live run locks.
+    - It confirms through `$.ui.ask` and writes stop markers first.
+    - It then aborts the main turn with `$.turn.abort` and stops every role with
+      `TaskStop`.
+    - The core's ordering does not change: abort the signal, then interrupt
+      tracked sessions, gates and prompts.
+12. **Concurrency respects the host cap.** Claude Code runs at most
+    `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` (default 20) subagents. Config
+    validation refuses a `concurrency` above it, rather than letting spawns
+    queue silently.
+
+### Packaging
+
+The repository root becomes a Claude plugin without disturbing the OpenCode
+exports:
+
+- `.claude-plugin/plugin.json` with `name` only, so no version field is added.
+- `hooks/hooks.json` with `{ "modules": ["../src/claude/register.ts"] }`, or a
+  copy under `claude/` if module paths must stay inside the hooks folder
+  (**spike**).
+- `.mcp.json` running `bun ${CLAUDE_PLUGIN_ROOT}/src/claude/server.ts`.
+- `commands/makina-{plan,implement,repair}.md`.
+
+State keeps using `makinaStateHome()`; `${CLAUDE_PLUGIN_DATA}` is not needed.
+Local development uses `claude --plugin-dir .`.
+
+## Constitution and documentation changes
+
+- `CONTRIBUTING.md` "Project and toolchain" names OpenCode V2 as the only host.
+  It needs an explicit, reviewed constitution change to admit the Claude Code
+  host (documented mod and plugin APIs only, the same never-guess-private-APIs
+  rule). Safety articles are not weakened; articles that name OpenCode
+  mechanisms ("host cancellation API", "invoking chat's selected model including
+  variant") are restated host-neutrally with both mappings.
+- `README.md` gains a Claude Code install and command section, plus the model
+  ref grammar.
+- `AGENTS.md` updates its project map for `src/opencode/` and `src/claude/`.
+
+## Phases
+
+Each phase is one verified, committed group. OpenCode stays green throughout.
+
+0. **Spike** (throwaway, outside the repo): prove every **spike** item and each
+   of the following on 2.1.312.
+   - The mod can `$.mcp.call` its own plugin's stdio server with bounded slices.
+   - A registered hidden agent type spawns with a `cwd` in a worktree outside
+     the session root.
+   - `tool.call` hooks see the subagent's `agentId`, and Bash input rewrite
+     works.
+   - `session.send` resumes an idle subagent, and `turn.complete` correlates.
+   - `TaskStop` interrupts promptly and confirms.
+   - Per-agent token usage is readable for `tokenUsage.ts`.
+   - Compaction evidence (`PostCompact`, `autoCompactWindow`) suffices for the
+     compaction-recovery article.
+   - Mod hooks run under `claude -p`.
+
+   Any failure is re-scoped with the user before Phase 1.
+1. **Split** host modules into `src/opencode/`, add the core import-boundary
+   test, and make `move`/`holdExecution`/`environment` optional capabilities.
+   This is a pure refactor, verified by the full suite.
+2. **Engine:** `src/claude/server.ts` registers the existing tools, the bridge
+   (`host_poll`/`host_reply`), and load/unload wired to the existing
+   `setupMakina` lifecycle.
+3. **Sessions:** `ClaudeSessionApi`, the role agent registry and the
+   `tool.call` permission enforcement. Tests use a fake `$` and the existing
+   fake `SessionApi` harness.
+4. **Commands, reports and stop:** markdown and mod commands, `Notifier`
+   mapping, kill switch and stop-plan.
+5. **UI:** dashboard pane, progress band, pickers and config editor.
+6. **Docs:** the constitution change, README, AGENTS.md map, and an end-to-end
+   parity suite running `test/factory.e2e.test.ts` and
+   `test/author.e2e.test.ts` scenarios against both adapters.
+
+## Known gaps
+
+- Mods do not draw in `-p` or the SDK, so the dashboard and pickers are
+  interactive-only, like today's TUI-only commands. Headless use goes through
+  `makina_config` and the tools, as it does today.
+- No external process can interrupt an interactive Claude Code session.
+  `/makina-stop` works only from inside the session that owns the run, so
+  cross-session stops rely on stop markers, which the core already honors.
+- Subagent model selection by alias is the documented path; a full model id in
+  a registered agent type is accepted by the mod API's `AgentSpec.model`
+  (**spike** for confirmation).
