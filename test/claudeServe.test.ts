@@ -3,7 +3,7 @@ import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
-import { serveMcp } from "../src/claude/mcpProtocol.ts"
+import { MCP_PROTOCOL_VERSIONS, serveMcp } from "../src/claude/mcpProtocol.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -21,7 +21,7 @@ const INITIALIZE_REQUEST = JSON.stringify({
   id: 1,
   method: "initialize",
   params: {
-    protocolVersion: "2025-06-18",
+    protocolVersion: MCP_PROTOCOL_VERSIONS[0],
     capabilities: {},
     clientInfo: { name: "t", version: "0" },
   },

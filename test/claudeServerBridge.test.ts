@@ -7,7 +7,7 @@ import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type { ClaudeHostParts, McpToolCallResult } from "../src/claude/contract.ts"
 import { BRIDGE_TOOL_DEFINITIONS, routeCall, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
-import { type McpRouter, serveMcp } from "../src/claude/mcpProtocol.ts"
+import { MCP_PROTOCOL_VERSIONS, type McpRouter, serveMcp } from "../src/claude/mcpProtocol.ts"
 import {
   BRIDGE_TEST_TOKEN,
   coreHost,
@@ -32,7 +32,7 @@ const INITIALIZE = JSON.stringify({
   id: 1,
   method: "initialize",
   params: {
-    protocolVersion: "2025-06-18",
+    protocolVersion: MCP_PROTOCOL_VERSIONS[0],
     capabilities: {},
     clientInfo: { name: "t", version: "0" },
   },
