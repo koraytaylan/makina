@@ -34,6 +34,7 @@ import {
   WITHOUT_HOOKS,
 } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
+import { parseJsonText } from "./jsonSpans.ts"
 import { loadPlan } from "./plan.ts"
 import { inPathTree, planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
@@ -720,14 +721,8 @@ function boundedJson(entry: TreeEntry): boolean {
 
 /** The JSON value of `text`, or {@link NOT_JSON} when it is not JSON. */
 function parsedJson(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return NOT_JSON
-    }
-    throw error
-  }
+  const value = parseJsonText(text)
+  return value === undefined ? NOT_JSON : value
 }
 
 /** Every candidate that copies at least one of `sources`, with all the sources it copies. */

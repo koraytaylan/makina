@@ -7,6 +7,7 @@
 import { timingSafeEqual } from "node:crypto"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
+import { parseJsonText } from "../jsonSpans.ts"
 import { ignoreRejection } from "../noop.ts"
 import { type MakinaTool, startMakina } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
@@ -138,24 +139,12 @@ function bridgeResult(
   return context.queue.reply({ id: parsed.id, payload: parsed.payload })
 }
 
-/** Parses a core tool's framed JSON result; plain text is not JSON and yields undefined. */
-function parseFramedResult(content: string): unknown {
-  try {
-    return JSON.parse(content)
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return undefined
-    }
-    throw error
-  }
-}
-
 /** Whether a core tool result is a refusal: a refused: text, or a framed result whose ok is false. */
 function isRefusedOutcome(content: string): boolean {
   if (isRefusal(content)) {
     return true
   }
-  const framed = parseFramedResult(content)
+  const framed = parseJsonText(content)
   return isPlainRecord(framed) && framed.ok === false
 }
 
