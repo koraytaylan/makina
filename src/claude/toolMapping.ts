@@ -35,7 +35,7 @@ function bareNameOf(tool: MakinaTool): string {
 
 /**
  * Converts one core tool. A tool with a permission takes its bare permission
- * name; a tool without one (validate_plan) keeps its own bare name.
+ * name; a tool without one keeps its own bare name.
  */
 const toMcpTool: ToMcpTool = (tool: MakinaTool) => ({
   name: bareNameOf(tool),

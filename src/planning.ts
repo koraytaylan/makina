@@ -1199,7 +1199,7 @@ function planningPermissions(root: string, paths: string[], delegate: boolean): 
       "webfetch",
       "websearch",
       "external_directory",
-      "makina_validate_plan",
+      MAKINA_PERMISSIONS.validatePlan,
       // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
       "execute",
     ].map((action): PermissionRule => ({ action, resource: "*", effect: "allow" })),

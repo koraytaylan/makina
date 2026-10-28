@@ -1363,6 +1363,7 @@ function repairToolDefinition(api: SessionApi): MakinaTool {
 function validatePlanToolDefinition(api: SessionApi): MakinaTool {
   return {
     name: "validate_plan",
+    permission: MAKINA_PERMISSIONS.validatePlan,
     description:
       "Validate plan structure (layout, parsed frontmatter, DAGs, architecture, invariants and grain), including older records needing repair, and report static baseline-source gaps in execution witnesses. This does not execute proofs or certify execution readiness or publication: planning/approval and repair independently validate permissions, saved progress and executable feasibility evidence.",
     input: {

@@ -18,11 +18,10 @@ export const POLL_ATTEMPTS = 200
 export const POLL_INTERVAL_MS = 2
 /** Session id the served engine is launched for; the tests' one session fixture. */
 export const SESSION_ID = "session-1"
-/** The model-facing names of the core tools in code-unit order: each permission's bare name, plus validate_plan. */
-export const CORE_TOOL_NAMES = [
-  ...Object.values(MAKINA_PERMISSIONS).map(bareToolName),
-  "validate_plan",
-].sort(compareCodeUnits)
+/** The model-facing names of the core tools in code-unit order: each permission's bare name. */
+export const CORE_TOOL_NAMES = Object.values(MAKINA_PERMISSIONS)
+  .map(bareToolName)
+  .sort(compareCodeUnits)
 
 /** The initialize request an MCP client opens with, carrying the given request id. */
 export function initializeRequest(id: number): string {

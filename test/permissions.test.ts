@@ -9,6 +9,7 @@ test("tool permission names keep their external spelling", () => {
     "makina_repair",
     "makina_repair_feedback",
     "makina_task",
+    "makina_validate_plan",
     "makina_verify",
   ])
 })

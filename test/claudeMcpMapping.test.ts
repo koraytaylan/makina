@@ -16,6 +16,7 @@ test("every permission maps to its bare name with no makina prefix", () => {
     "repair",
     "repair_feedback",
     "task",
+    "validate_plan",
     "verify",
   ])
   for (const name of names) {
@@ -63,7 +64,7 @@ test("tools/list advertises exactly the core tool names", async () => {
     stub("config", MAKINA_PERMISSIONS.config),
     stub("implement", MAKINA_PERMISSIONS.implement),
     stub("task", MAKINA_PERMISSIONS.task),
-    stub("validate_plan"),
+    stub("validate_plan", MAKINA_PERMISSIONS.validatePlan),
     verifyToolDefinition(),
   ]
   const h = harness({ tools: core.map(toMcpTool) })
