@@ -158,6 +158,9 @@ const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
 const UNLOAD_STOP_CAUSE = interruptedCause(UNLOAD_REASON)
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
 const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
+/** `/makina-init` refuses with this before any scaffold when the host cannot move the session. */
+export const INIT_MOVE_UNAVAILABLE_REFUSAL =
+  "refused: host cannot move this session to the initialized directory"
 /** Owner named in the aggregated failure of plugin unload cleanup. */
 const PLUGIN_CLEANUP_LABEL = "makina plugin"
 
@@ -1805,8 +1808,7 @@ function initCommandDefinition(
       const notify = notifier(api, input.sessionID)
       let initialized: Awaited<ReturnType<typeof initializeMakina>>
       try {
-        if (!moveSession)
-          throw new Error("refused: host cannot move this session to the initialized directory")
+        if (!moveSession) throw new Error(INIT_MOVE_UNAVAILABLE_REFUSAL)
         initialized = await initializeMakina(await sessionLocation(api, input.sessionID), folder)
       } catch (error) {
         await notify.notice(`Makina initialization failed: ${errorMessage(error)}`)

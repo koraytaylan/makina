@@ -12,6 +12,7 @@ import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
+import { UNBOUND_VERIFICATION_ERROR, unapprovedGateError } from "../src/verification.ts"
 import { removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
@@ -188,16 +189,16 @@ test("bound factory roles cannot launch shells and are refused heavyweight or in
     JSON.parse(String((await verify(input, sessionId)).content)) as unknown
   expect(await refusal({ name: "heavy" })).toEqual({
     ok: false,
-    error: "gate 'heavy' is not an approved check for this role",
+    error: unapprovedGateError("heavy"),
   })
   expect(await refusal({ name: "focused; bun run test" })).toEqual({
     ok: false,
-    error: "gate 'focused; bun run test' is not an approved check for this role",
+    error: unapprovedGateError("focused; bun run test"),
   })
   expect(await refusal({ name: false })).toEqual({ ok: false, error: "name must be a string" })
   expect(await refusal({ name: "heavy" }, "unrelated-session")).toEqual({
     ok: false,
-    error: "verification is available only to active factory roles",
+    error: UNBOUND_VERIFICATION_ERROR,
   })
   await expect(access(join(h.root, "heavy-ran"))).rejects.toThrow("ENOENT")
 })
@@ -220,7 +221,7 @@ test("architect exemption permits real shell diagnostics and heavyweight gates w
     .execute({ name: "heavy" }, { ...execution, sessionID: worker } as ToolContext)
   expect(JSON.parse(String(refused.content))).toEqual({
     ok: false,
-    error: "gate 'heavy' is not an approved check for this role",
+    error: unapprovedGateError("heavy"),
   })
 })
 

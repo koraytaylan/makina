@@ -28,7 +28,11 @@ import {
 import { errorMessage } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
-import { ANCHOR_TITLE_SUFFIX, MAX_ANCHOR_STARTS } from "../src/opencode/locationAnchor.ts"
+import {
+  ANCHOR_TITLE_SUFFIX,
+  anchorTitle,
+  MAX_ANCHOR_STARTS,
+} from "../src/opencode/locationAnchor.ts"
 import { anchorFailureNotice, setupMakina } from "../src/opencode/plugin.ts"
 import {
   createPlanningBranch,
@@ -36,6 +40,7 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import {
+  INIT_MOVE_UNAVAILABLE_REFUSAL,
   MAX_AUTO_RESUME_ATTEMPTS,
   type MakinaSetupOptions,
   type MakinaTool,
@@ -824,7 +829,7 @@ test("a background implementation run holds a location anchor in its invoking co
   expect(api.anchors).toEqual([
     {
       parentID: "parent",
-      title: `Makina run ${RESULT_SLUG}${ANCHOR_TITLE_SUFFIX}`,
+      title: anchorTitle(RESULT_SLUG),
       model: { providerID: "test", id: "chosen" },
     },
   ])
@@ -842,7 +847,7 @@ test("an auto-resumed run holds a new location anchor and releases it before its
   const resumed = await resumedOutcome(interruptedOutcome)
   expect(await resumed).toContain("completed: plan 0001-result")
   await api.waitForReportContaining("completed: plan 0001-result")
-  const title = `Makina run ${RESULT_SLUG}${ANCHOR_TITLE_SUFFIX}`
+  const title = anchorTitle(RESULT_SLUG)
   expect(api.anchors.map((anchor) => anchor.title)).toEqual([title, title])
   expect(api.removedAnchors).toEqual(["anchor-1", "anchor-2"])
   expect(api.removedAnchorsAtReports).toEqual([api.removedAnchors.length])
@@ -881,9 +886,7 @@ test("a host that can neither move a session nor anchor a location registers eve
   )
   const head = await revParse(root, "HEAD")
   await runCommand(commands, "makina-init", { text: "/makina-init fresh" })
-  expect(api.lastNotice()).toBe(
-    "Makina initialization failed: refused: host cannot move this session to the initialized directory",
-  )
+  expect(api.lastNotice()).toBe(`Makina initialization failed: ${INIT_MOVE_UNAVAILABLE_REFUSAL}`)
   expect(existsSync(join(root, "fresh"))).toBe(false)
   expect(await revParse(root, "HEAD")).toBe(head)
 })

@@ -181,13 +181,21 @@ export function readOnlyArchitectRules(): PermissionRule[] {
   ]
 }
 
+/** Why a session no factory role is bound to cannot verify. */
+export const UNBOUND_VERIFICATION_ERROR = "verification is available only to active factory roles"
+
+/** Why a role cannot run the named gate. */
+export function unapprovedGateError(name: string): string {
+  return `gate '${name}' is not an approved check for this role`
+}
+
 /** Workers resolve task gates only; architects may resolve any configured gate. */
 export function roleVerification(sessionId: string, name?: string): VerificationPolicy {
   const policy = registry().sessions.get(sessionId)
-  if (!policy) throw new Error("verification is available only to active factory roles")
+  if (!policy) throw new Error(UNBOUND_VERIFICATION_ERROR)
   if (name === undefined) return policy
   const gate = policy.gates.find((candidate) => candidate.name === name)
-  if (!gate) throw new Error(`gate '${name}' is not an approved check for this role`)
+  if (!gate) throw new Error(unapprovedGateError(name))
   return { ...policy, gates: [gate] }
 }
 
