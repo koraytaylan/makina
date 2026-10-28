@@ -190,6 +190,30 @@ test("a core tool call with a session id runs the tool with that id and its sign
   expect(observedSignal).toBe(callerSignal)
 })
 
+test.each([
+  ["a refused start", "Makina factory refused to start: plugin is unloading"],
+  ["a failed start", "Makina factory failed: disk is full"],
+])(
+  "a core tool that marks %s as failed is an isError result even as plain text",
+  async (_kind, content) => {
+    const failing: MakinaTool = {
+      name: "makina_probe",
+      description: "probe",
+      input: { type: "object" },
+      execute: () => Promise.resolve({ content, failed: true }),
+    }
+    const outcome = await within(
+      callCoreTool(
+        { tools: () => [failing], sessionId: "session-7", signal: signal() },
+        "makina_probe",
+        {},
+      ),
+      "failed start call",
+    )
+    expect(outcome).toEqual({ content: [{ type: "text", text: content }], isError: true })
+  },
+)
+
 test("a core tool that answers with a refusal is an isError result", async () => {
   const probe = probeTool("refused: plan is missing", () => undefined)
   const outcome = await callCoreTool(

@@ -102,6 +102,15 @@ import {
 
 type Log = (message: string) => void
 
+/**
+ * A tool's answer to the model. `failed` marks a start that was refused or failed, so a host can
+ * flag the answer as an error; a report or a successful admission never sets it.
+ */
+export interface MakinaToolResult {
+  readonly content: string
+  readonly failed?: true
+}
+
 /** One model-facing tool; the host adds its namespace and permission wiring. */
 export interface MakinaTool {
   readonly name: string
@@ -110,7 +119,7 @@ export interface MakinaTool {
   readonly input: Readonly<Record<string, unknown>>
   /** Absent for a tool every role may call. */
   readonly permission?: (typeof MAKINA_PERMISSIONS)[keyof typeof MAKINA_PERMISSIONS]
-  readonly execute: (input: unknown, execution: ToolExecution) => Promise<{ content: string }>
+  readonly execute: (input: unknown, execution: ToolExecution) => Promise<MakinaToolResult>
 }
 
 /** The calling session, its cancellation, and optional host progress for one tool call. */
@@ -1693,15 +1702,15 @@ async function implementTool(
   dependencies: ImplementDependencies,
   rawInput: unknown,
   execution: ToolExecution,
-): Promise<{ content: string }> {
+): Promise<MakinaToolResult> {
   const { modelExists, log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
-    return { content: "Makina factory refused to start: plan is required" }
+    return { content: "Makina factory refused to start: plan is required", failed: true }
   }
   // The plan path is not resolved yet, so this early interruption cannot name it.
   if (execution.signal.aborted) return { content: UNFRAMED_INTERRUPTION }
-  if (lifetime.signal.aborted) return { content: UNLOADING_REFUSAL }
+  if (lifetime.signal.aborted) return { content: UNLOADING_REFUSAL, failed: true }
   try {
     // The tool signal abandons the bounded host session lookup at once.
     const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
@@ -1759,8 +1768,8 @@ async function implementTool(
  */
 function refusedStart(
   message: string,
-  framed: (text: string) => { content: string },
-): { content: string } {
+  framed: (text: string) => MakinaToolResult,
+): MakinaToolResult {
   if (isRefusal(message)) return failedStart(new Error(message))
   return framed(message)
 }
@@ -1776,11 +1785,11 @@ function refusedStart(
  */
 async function cancelledStart(
   admission: { cause: CancelCause; outcome?: Promise<string> },
-  framed: (text: string) => { content: string },
-): Promise<{ content: string }> {
+  framed: (text: string) => MakinaToolResult,
+): Promise<MakinaToolResult> {
   if (!admission.outcome) {
     return admission.cause === "unload"
-      ? { content: UNLOADING_REFUSAL }
+      ? { content: UNLOADING_REFUSAL, failed: true }
       : framed(INTERRUPTED_BEFORE_START)
   }
   try {
@@ -1795,14 +1804,15 @@ async function cancelledStart(
  * unavailable role model) never started, so it reads "refused to start" without
  * a duplicated prefix; anything else is a failure.
  */
-function failedStart(error: unknown): { content: string } {
+function failedStart(error: unknown): MakinaToolResult {
   const message = errorMessage(error)
   if (error instanceof LockHeldError || isRefusal(message)) {
     return {
       content: `Makina factory refused to start: ${refusalReason(message)}`,
+      failed: true,
     }
   }
-  return { content: `Makina factory failed: ${message}` }
+  return { content: `Makina factory failed: ${message}`, failed: true }
 }
 
 /** Every slash command, in registration order. */

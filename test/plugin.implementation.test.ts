@@ -750,6 +750,23 @@ test.each([
   expect(await admissionTrace(api)).toEqual(notAdmitted(before))
 })
 
+test.each([
+  { plan: "docs/plans/missing", config: undefined },
+  { plan: "1", config: "concurrency = = 2\n" },
+])("a refused factory start answers as a failed result: $plan", async ({ plan, config }) => {
+  await repository()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  if (config !== undefined) await writeFile(join(root, ".makina/factory.toml"), config)
+  const result = await tool.execute({ plan }, {
+    sessionID: "parent",
+    signal: new AbortController().signal,
+    progress: () => Promise.resolve(),
+  } as unknown as ToolContext)
+  expect(result).toMatchObject({ failed: true })
+  expect(result.content).toStartWith("Makina factory refused to start:")
+})
+
 test("failed command admission cannot start a hidden factory run", async () => {
   await repository()
   const api = new CommandSessions()

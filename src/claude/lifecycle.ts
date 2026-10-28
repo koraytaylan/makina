@@ -166,7 +166,7 @@ async function callCoreTool(
       [SESSION_ID_FIELD]: session.sessionId,
       signal: session.signal,
     })
-    return mcpTextResult(result.content, isRefusedOutcome(result.content))
+    return mcpTextResult(result.content, result.failed === true || isRefusedOutcome(result.content))
   } catch (error) {
     return mcpTextResult(`${name} failed: ${errorMessage(error)}`, true)
   }
