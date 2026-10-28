@@ -1,0 +1,295 @@
+/**
+ * The mod's host_poll/host_reply loop. Every Claude call arrives through
+ * ModLoopPorts, so the loop runs unchanged in the hooks sandbox and under test.
+ *
+ * Delivery is at-least-once: the server keeps a request queued until its
+ * host_reply arrives, so a request is applied once and acked only after its
+ * effect resolves; a redelivery re-acks the cached payload instead of applying
+ * the effect again. The loop ends when the queue closes, a newer loop
+ * supersedes it, or its signal aborts.
+ */
+
+import {
+  BRIDGE_POLL_WAIT_MS,
+  BRIDGE_REFUSAL_REASONS,
+  BRIDGE_RETRY_BACKOFF_MAX_MS,
+  BRIDGE_RETRY_BACKOFF_MS,
+  type BridgeJson,
+  type BridgeRefusalReason,
+  HOST_REQUEST_KINDS,
+  type HostPollArguments,
+  type HostReplyArguments,
+  type HostRequest,
+  MAX_SETTLED_IDS,
+} from "./bridgeProtocol.ts"
+
+/** Factor by which each consecutive poll failure grows the retry delay. */
+const BACKOFF_GROWTH_FACTOR = 2
+
+/** Applied-but-unacked requests and acked ids, the mod's dedupe state for one loop. */
+interface DeliveryState {
+  /** Effect resolved, reply not yet acked: the payload to re-reply on redelivery. */
+  readonly applied: Map<string, { readonly payload: BridgeJson }>
+  /** Acked ids, bounded by MAX_SETTLED_IDS, so a redelivery is never re-applied. */
+  readonly acked: Set<string>
+}
+
+/** Mutable per-loop state: the credential once read, and the delivery dedupe state. */
+interface LoopSession {
+  token: string | undefined
+  readonly delivery: DeliveryState
+}
+
+/** One poll and the deliveries it carries; undefined means keep polling. */
+async function pollCycle(
+  options: ModLoopOptions,
+  session: LoopSession,
+): Promise<ModLoopExit | undefined> {
+  const { loopId, ports } = options
+  const token = session.token ?? (await ports.readToken())
+  session.token = token
+  const polled = parseHostPollResult(
+    parseToolPayload(await ports.poll({ waitMs: BRIDGE_POLL_WAIT_MS, loopId, token })),
+  )
+  if (!polled.ok) {
+    if (polled.reason === "closed") {
+      return "closed"
+    }
+    throw new Error(`host_poll refused (${polled.reason}): ${polled.message}`)
+  }
+  if (polled.superseded) {
+    return "superseded"
+  }
+  if (polled.closed) {
+    return "closed"
+  }
+  return deliverFrom(options, session.delivery, polled.items, token)
+}
+
+/** Delivers the items in order, stopping early once the loop is aborted. */
+async function deliverFrom(
+  options: ModLoopOptions,
+  state: DeliveryState,
+  items: readonly HostRequest[],
+  token: string,
+): Promise<ModLoopExit | undefined> {
+  const [item, ...rest] = items
+  if (item === undefined) {
+    return undefined
+  }
+  if (options.signal.aborted) {
+    return "aborted"
+  }
+  await deliver(options.ports, state, item, token)
+  return deliverFrom(options, state, rest, token)
+}
+
+/** Applies one request once, then acks it; a redelivery only re-acks the cached payload. */
+async function deliver(
+  ports: ModLoopPorts,
+  state: DeliveryState,
+  item: HostRequest,
+  token: string,
+): Promise<void> {
+  if (state.acked.has(item.id)) {
+    return
+  }
+  const effect = state.applied.get(item.id) ?? { payload: ports.apply(item) }
+  state.applied.set(item.id, effect)
+  const reply = parseHostReplyResult(
+    parseToolPayload(await ports.reply({ id: item.id, payload: effect.payload, token })),
+  )
+  state.applied.delete(item.id)
+  rememberAcked(state.acked, item.id)
+  if (!reply.ok) {
+    ports.report(`host_reply refused for ${item.id} (${reply.reason}): ${reply.message}`)
+  }
+}
+
+/** Records an acked id, dropping the oldest past the bound. */
+function rememberAcked(acked: Set<string>, id: string): void {
+  acked.add(id)
+  if (acked.size > MAX_SETTLED_IDS) {
+    const [oldest] = acked
+    if (oldest !== undefined) {
+      acked.delete(oldest)
+    }
+  }
+}
+
+/** Validates one queued request as host_poll delivers it. */
+function parseRequest(value: unknown): HostRequest {
+  if (!isObjectRecord(value) || typeof value.id !== "string") {
+    throw new TypeError("malformed host request")
+  }
+  const kind = HOST_REQUEST_KINDS.find((candidate) => candidate === value.kind)
+  if (kind === undefined || typeof value.enqueuedAt !== "number" || !isBridgeJson(value.payload)) {
+    throw new TypeError("malformed host request")
+  }
+  return { id: value.id, kind, payload: value.payload, enqueuedAt: value.enqueuedAt }
+}
+
+function parseRefusal(value: Record<string, unknown>): {
+  readonly ok: false
+  readonly reason: BridgeRefusalReason
+  readonly message: string
+} {
+  const reason = BRIDGE_REFUSAL_REASONS.find((candidate) => candidate === value.reason)
+  if (reason === undefined || typeof value.message !== "string") {
+    throw new TypeError("malformed bridge refusal")
+  }
+  return { ok: false, reason, message: value.message }
+}
+
+/** True for a JSON value the bridge may carry, the shape BridgeJson describes. */
+function isBridgeJson(value: unknown): value is BridgeJson {
+  if (value === null || typeof value === "string" || typeof value === "boolean") {
+    return true
+  }
+  if (typeof value === "number") {
+    return Number.isFinite(value)
+  }
+  if (Array.isArray(value)) {
+    return value.every(isBridgeJson)
+  }
+  return isObjectRecord(value) && Object.values(value).every(isBridgeJson)
+}
+
+function isObjectRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+/** The bridge calls and the Claude surface the loop drives; each one is injected. */
+export interface ModLoopPorts {
+  /** Resolves with host_poll's MCP tool result; rejects on a transport failure. */
+  readonly poll: (args: HostPollArguments) => Promise<unknown>
+  /** Resolves with host_reply's MCP tool result; rejects on a transport failure. */
+  readonly reply: (args: HostReplyArguments) => Promise<unknown>
+  /** Applies one request on Claude's surface; its return value becomes the reply payload. */
+  readonly apply: (request: HostRequest) => BridgeJson
+  /** Resolves after `ms`, or early once `signal` aborts. */
+  readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>
+  /** Reads the bridge credential; rejects while it is unavailable. */
+  readonly readToken: () => Promise<string>
+  /** Surfaces a loop failure or refusal to the person. */
+  readonly report: (message: string) => void
+}
+
+/** Identity and wiring of one loop. */
+export interface ModLoopOptions {
+  /** Identity of this loop; host_poll supersedes any other loop that holds a poll. */
+  readonly loopId: string
+  readonly ports: ModLoopPorts
+  /** Aborted by unload; the loop exits after its current poll or apply settles. */
+  readonly signal: AbortSignal
+}
+
+/** Why runModLoop returned. */
+export type ModLoopExit = "closed" | "superseded" | "aborted"
+
+/** Delay before the next poll after `failures` consecutive failures, capped. */
+export function retryDelayMs(failures: number): number {
+  return Math.min(
+    BRIDGE_RETRY_BACKOFF_MS * BACKOFF_GROWTH_FACTOR ** (failures - 1),
+    BRIDGE_RETRY_BACKOFF_MAX_MS,
+  )
+}
+
+/**
+ * Runs the poll loop until it closes, is superseded or aborts. Each cycle is a
+ * callback step rather than an awaited loop, so no promise chain grows with the
+ * number of polls.
+ */
+export function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
+  const session: LoopSession = {
+    token: undefined,
+    delivery: { applied: new Map(), acked: new Set() },
+  }
+  return new Promise<ModLoopExit>((resolve, reject) => {
+    const cycle = (failures: number): void => {
+      if (options.signal.aborted) {
+        resolve("aborted")
+        return
+      }
+      pollCycle(options, session)
+        .then(
+          (exit) => {
+            if (exit === undefined) {
+              cycle(0)
+            } else {
+              resolve(exit)
+            }
+          },
+          (error: unknown) => retryAfterFailure(failures + 1, error),
+        )
+        .catch(reject)
+    }
+    const retryAfterFailure = (failures: number, error: unknown): Promise<void> => {
+      const delay = retryDelayMs(failures)
+      options.ports.report(`bridge loop retrying in ${delay} ms: ${String(error)}`)
+      return options.ports.sleep(delay, options.signal).then(() => cycle(failures))
+    }
+    cycle(0)
+  })
+}
+
+/** Result of host_poll after validation: ok with its items, or a refusal. */
+export type ParsedPoll =
+  | {
+      readonly ok: true
+      readonly items: readonly HostRequest[]
+      readonly closed: boolean
+      readonly superseded: boolean
+    }
+  | { readonly ok: false; readonly reason: BridgeRefusalReason; readonly message: string }
+
+/** Validates host_poll's raw result; throws on any shape it does not recognize. */
+export function parseHostPollResult(value: unknown): ParsedPoll {
+  if (!isObjectRecord(value) || typeof value.ok !== "boolean") {
+    throw new TypeError("malformed host_poll result")
+  }
+  if (!value.ok) {
+    return parseRefusal(value)
+  }
+  if (!Array.isArray(value.items) || typeof value.closed !== "boolean") {
+    throw new TypeError("malformed host_poll result")
+  }
+  if (value.superseded !== undefined && value.superseded !== true) {
+    throw new TypeError("malformed host_poll result")
+  }
+  const items = value.items.map(parseRequest)
+  return { ok: true, items, closed: value.closed, superseded: value.superseded === true }
+}
+
+export type ParsedReply =
+  | { readonly ok: true; readonly id: string; readonly status: "acked" | "already-acked" }
+  | { readonly ok: false; readonly reason: BridgeRefusalReason; readonly message: string }
+
+/** Validates host_reply's raw result; throws on any shape it does not recognize. */
+export function parseHostReplyResult(value: unknown): ParsedReply {
+  if (!isObjectRecord(value) || typeof value.ok !== "boolean") {
+    throw new TypeError("malformed host_reply result")
+  }
+  if (!value.ok) {
+    return parseRefusal(value)
+  }
+  if (typeof value.id !== "string") {
+    throw new TypeError("malformed host_reply result")
+  }
+  if (value.status === "acked" || value.status === "already-acked") {
+    return { ok: true, id: value.id, status: value.status }
+  }
+  throw new TypeError("malformed host_reply result")
+}
+
+/** Extracts the JSON payload from an MCP tool result's first text content block. */
+export function parseToolPayload(result: unknown): unknown {
+  if (!(isObjectRecord(result) && Array.isArray(result.content))) {
+    throw new TypeError("malformed MCP tool result")
+  }
+  const [first] = result.content
+  if (!isObjectRecord(first) || first.type !== "text" || typeof first.text !== "string") {
+    throw new TypeError("malformed MCP tool result")
+  }
+  return JSON.parse(first.text)
+}
