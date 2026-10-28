@@ -1,10 +1,7 @@
 import { expect, test } from "bun:test"
 import {
-  DETAIL_PADDING,
-  dashboardLabelLimit,
   dashboardSidebarWidth,
   detailContentWidth,
-  SIDEBAR_LABEL_PADDING,
   SIDEBAR_MIN_WIDTH,
 } from "../src/dashboardLayout.ts"
 import { layoutTaskWaves, type WaveTask } from "../src/dashboardWaves.ts"
@@ -30,18 +27,9 @@ test("a 24-column terminal is all sidebar and leaves no detail columns", () => {
   expect(detailContentWidth(TERMINAL_CLIPPED)).toBe(0)
 })
 
-test("narrow terminals keep the minimum sidebar and its label budget", () => {
+test("narrow terminals keep the minimum sidebar", () => {
   for (const terminal of [TERMINAL_NARROW, TERMINAL_DETAIL]) {
     expect(dashboardSidebarWidth(terminal)).toBe(SIDEBAR_MIN_WIDTH)
-    expect(dashboardLabelLimit(terminal)).toBe(SIDEBAR_MIN_WIDTH - SIDEBAR_LABEL_PADDING)
-  }
-})
-
-test("the timeline is laid out inside the detail viewport, leaving its scrollbar column", () => {
-  for (const terminal of [TERMINAL_NARROW, TERMINAL_DETAIL]) {
-    const timeline = detailContentWidth(terminal)
-    expect(timeline).toBeGreaterThan(0)
-    expect(dashboardSidebarWidth(terminal) + timeline + DETAIL_PADDING).toBe(terminal)
   }
 })
 

@@ -1515,6 +1515,8 @@ test("an unreadable-record stand-in is labeled invalid, never as a draft, and re
 })
 
 const SIDEBAR_GEOMETRY_WIDTHS = [
+  NARROW_WIDTH,
+  COMPACT_WIDTH,
   SIDEBAR_MIN_CLAMP_WIDTH,
   SIDEBAR_MID_WIDTH,
   SIDEBAR_RATIO_WIDTH,
@@ -1523,24 +1525,25 @@ const SIDEBAR_GEOMETRY_WIDTHS = [
 const OVERFLOWING_ROWS = 80
 
 for (const width of SIDEBAR_GEOMETRY_WIDTHS) {
-  test(`sidebar renders at its computed width and the detail content fits at width ${width}`, async () => {
+  test(`sidebar renders at its computed width and detail content spans exactly the computed detail width at width ${width}`, async () => {
     await fixture(
       Array.from({ length: OVERFLOWING_ROWS }, (_, index) => packet(`t${index}`, `Row ${index}`)),
     )
     const harness = await renderDashboard(width)
     selectTimeline(harness)
-    await waitFrame("t0: Row 0")
+    await waitFrame("t0:")
     const sidebar = setup?.renderer.root.findDescendantById(DASHBOARD_SIDEBAR_ID)
     const detail = setup?.renderer.root.findDescendantById(DASHBOARD_DETAIL_ID)
     expect(sidebar?.width).toBe(dashboardSidebarWidth(width))
     if (!(detail instanceof ScrollBoxRenderable)) throw new Error("Missing detail scrollbox")
-    // Full-width markdown spans exactly the columns the timeline is laid out for.
+    // Full-width markdown spans exactly the columns the timeline is laid out for, so the
+    // layout's detail padding matches the pane's rendered padding and scrollbar.
     const markdown = detail.content
       .getChildren()
       .filter((child) => child instanceof MarkdownRenderable)
     expect(markdown.length).toBeGreaterThan(0)
     for (const child of markdown) {
-      expect(child.width).toBeGreaterThanOrEqual(detailContentWidth(width))
+      expect(child.width).toBe(detailContentWidth(width))
     }
   })
 }

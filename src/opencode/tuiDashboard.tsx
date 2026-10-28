@@ -25,6 +25,8 @@ import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
   DASHBOARD_TIMELINE_SELECTED_ID,
+  DETAIL_PADDING_LEFT,
+  DETAIL_PADDING_RIGHT,
   dashboardLabelLimit,
   dashboardSidebarWidth,
   detailContentWidth,
@@ -961,8 +963,8 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       flexGrow={1}
       focused={focusedPane() === "details" && !options.timeline.browsing()}
       stickyStart="top"
-      paddingLeft={2}
-      paddingRight={1}
+      paddingLeft={DETAIL_PADDING_LEFT}
+      paddingRight={DETAIL_PADDING_RIGHT}
     >
       <markdown
         content={options.timeline.fileDetail() ?? detail()}

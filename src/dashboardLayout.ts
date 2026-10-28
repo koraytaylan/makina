@@ -4,13 +4,17 @@ const SIDEBAR_MAX_WIDTH = 52
 const SIDEBAR_WIDTH_RATIO = 0.34
 /** Smallest label budget for a sidebar row, even in a clipped sidebar. */
 const SIDEBAR_LABEL_MIN_WIDTH = 12
+/** Sidebar columns reserved outside a row label (selection marker, padding, scroll indicator). */
+const SIDEBAR_LABEL_PADDING = 5
+/** Columns the detail pane's vertical scrollbar takes from its content. */
+const DETAIL_SCROLLBAR_WIDTH = 1
 
 /** Narrowest the dashboard sidebar shrinks while the panel can hold it. */
 export const SIDEBAR_MIN_WIDTH = 28
-/** Sidebar columns reserved outside a row label (selection marker, padding, scroll indicator). */
-export const SIDEBAR_LABEL_PADDING = 5
-/** Detail pane columns outside its content: 2 left padding, 1 right padding, 1 scrollbar. */
-export const DETAIL_PADDING = 4
+/** The detail pane's rendered left padding, in columns. */
+export const DETAIL_PADDING_LEFT = 2
+/** The detail pane's rendered right padding, in columns. */
+export const DETAIL_PADDING_RIGHT = 1
 
 /** Renderable id of the sidebar column, the single owner of its width. */
 export const DASHBOARD_SIDEBAR_ID = "makina.dashboard.sidebar"
@@ -43,5 +47,12 @@ export function dashboardLabelLimit(panelWidth: number): number {
 
 /** Columns available to detail content beside the sidebar, its padding and its scrollbar. */
 export function detailContentWidth(panelWidth: number): number {
-  return Math.max(0, Math.floor(panelWidth) - dashboardSidebarWidth(panelWidth) - DETAIL_PADDING)
+  return Math.max(
+    0,
+    Math.floor(panelWidth) -
+      dashboardSidebarWidth(panelWidth) -
+      DETAIL_PADDING_LEFT -
+      DETAIL_PADDING_RIGHT -
+      DETAIL_SCROLLBAR_WIDTH,
+  )
 }
