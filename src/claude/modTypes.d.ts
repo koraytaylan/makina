@@ -61,7 +61,7 @@ interface ModFs {
 }
 
 /** The `$` object every hook receives; the mod uses only these members. */
-export interface ModHookContext {
+interface ModHookContext {
   readonly plugin: ModPlugin
   readonly clock: ModClock
   readonly mcp: ModMcp
@@ -81,7 +81,9 @@ type ModNext<E> = ((event: E) => Promise<unknown>) & { readonly origin?: ModOrig
 type ModHandler<E> = ($: ModHookContext, event: E, next: ModNext<E>) => Promise<unknown>
 
 /** Registers a handler for one hooked event. */
-export type ModOn = <K extends keyof ModEvents>(event: K, handler: ModHandler<ModEvents[K]>) => void
+type ModOn = <K extends keyof ModEvents>(event: K, handler: ModHandler<ModEvents[K]>) => void
 
 /** The module's exported `register` function, called once per mod load. */
-export type Register = (on: ModOn) => void
+type Register = (on: ModOn) => void
+
+export type { ModHookContext, ModOn, Register }
