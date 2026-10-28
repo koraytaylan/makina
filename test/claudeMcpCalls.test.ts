@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { mcpTextResult } from "../src/claude/contract.ts"
 import { callCoreTool } from "../src/claude/lifecycle.ts"
 import { type FramedLine, JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
@@ -242,7 +243,13 @@ test("a request reusing the id of one still in flight is refused, and the first 
 
 test("the serve loop reads a line only once a slot of the in-flight cap is free", async () => {
   const held = heldCalls()
-  const router: McpRouter = { list: () => [fixtureTool("echo")], call: held.callTool }
+  const router: McpRouter = {
+    list: () => [fixtureTool("echo")],
+    call: (name, args, callSignal) =>
+      held
+        .callTool(name, args, callSignal)
+        .then((output) => mcpTextResult(output.content, output.isError === true)),
+  }
   let pulled = 0
   const queue = [
     INITIALIZE,

@@ -11,7 +11,7 @@ import { idOf, keyOf } from "./jsonToken.ts"
 const MAX_ID_TOKEN_CHARS = 128
 
 /** Where the scanner sits in the top-level object. */
-type ScanPhase = "outside" | "key" | "colon" | "value" | "separator" | "ignored"
+type ScanPhase = "outside" | "key" | "colon" | "value" | "container" | "separator" | "ignored"
 
 /** Why the scanner is inside a string: a top-level key, a top-level value, or anything nested. */
 type StringRole = "key" | "value" | "nested"
