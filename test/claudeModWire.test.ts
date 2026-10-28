@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import {
   BRIDGE_RETRY_BACKOFF_MS,
   BRIDGE_TOKEN_RELATIVE_PATH,
+  MAX_BRIDGE_TOKEN_LENGTH,
 } from "../src/claude/bridgeProtocol.ts"
 import {
   parseHostPollResult,
@@ -106,6 +107,23 @@ test("an empty credential file is reported as a retry, and the loop sends no pol
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
     `makina: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is empty`,
+  )
+  expect(ctx.calls).toEqual([])
+  expect(ctx.replies).toEqual([])
+  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
+})
+
+test("an over-long credential file is refused as a retry, and the loop sends no poll or reply", async () => {
+  const hooks = captureHooks()
+  const ctx = hookContext([pollResult([NOTICE])], "x".repeat(MAX_BRIDGE_TOKEN_LENGTH + 1))
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  const reported = await pollUntil(() => ctx.logs.length > 0, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(reported).toBe(true)
+  expect(ctx.logs[0]).toBe(
+    `makina: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])

@@ -12,6 +12,7 @@ import {
   BRIDGE_TOOL_NAMES,
   type BridgeJson,
   type HostRequest,
+  MAX_BRIDGE_TOKEN_LENGTH,
 } from "./bridgeProtocol.ts"
 import { type ModLoopPorts, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
@@ -92,11 +93,17 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
   })
 }
 
-/** Reads the credential the engine wrote; an empty file is an unusable credential. */
+/**
+ * Reads the credential the engine wrote. The model runs as the same user and can rewrite the
+ * file, so an empty or over-long credential is refused before the loop sends it.
+ */
 async function readBridgeToken($: ModHookContext): Promise<string> {
   const token = (await $.fs.read(`${$.plugin.root}/${BRIDGE_TOKEN_RELATIVE_PATH}`)).trim()
   if (token === "") {
     throw new Error("bridge credential file is empty")
+  }
+  if (token.length > MAX_BRIDGE_TOKEN_LENGTH) {
+    throw new Error(`bridge credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`)
   }
   return token
 }
