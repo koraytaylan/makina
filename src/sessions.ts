@@ -465,8 +465,8 @@ const ACTIVITY_HEARTBEAT_MS =
 /**
  * Keep a long host-owned tool call observable. Progress is reported
  * immediately; with `notify`, a visible milestone follows at each interval tick.
- * Location liveness needs no help here: OpenCode keeps a location loaded while
- * one of its sessions is executing, and a running tool call is execution.
+ * Location liveness needs no help here: a running tool call is execution, which
+ * keeps its host location loaded.
  */
 export function startActivityHeartbeat(
   api: SessionApi,

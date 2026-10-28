@@ -46,5 +46,80 @@
       },
       "suspicious": "error"
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": ["src/**", "!src/opencode/**", "!src/claude/**", "!src/index.ts", "!src/tui.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@opencode/**",
+                      "@opentui/**",
+                      "solid-js",
+                      "solid-js/**",
+                      "**/opencode/**",
+                      "**/claude/**"
+                    ],
+                    "message": "Core modules reach a host only through MakinaHost and SessionApi; move host-specific code into its adapter directory."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/opencode/**", "src/index.ts", "src/tui.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": ["**/claude/**"],
+                    "message": "The OpenCode adapter never imports the second host's adapter."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "includes": ["src/claude/**"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noRestrictedImports": {
+              "level": "error",
+              "options": {
+                "patterns": [
+                  {
+                    "group": [
+                      "@opencode/**",
+                      "@opentui/**",
+                      "solid-js",
+                      "solid-js/**",
+                      "**/opencode/**"
+                    ],
+                    "message": "The second host's adapter never imports the OpenCode adapter or its packages."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
 }

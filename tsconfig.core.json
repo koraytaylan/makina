@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@opencode/*": ["./test/coreHostPackages.d.ts"],
+      "@opentui/*": ["./test/coreHostPackages.d.ts"],
+      "solid-js": ["./test/coreHostPackages.d.ts"],
+      "solid-js/*": ["./test/coreHostPackages.d.ts"]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["src/opencode", "src/claude", "src/index.ts", "src/tui.ts"]
+}

@@ -55,8 +55,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 
 1. **One core with two host adapters (no fork).** Move the host-coupled modules
    to `src/opencode/` and add `src/claude/`. All other modules stay where they
-   are. A test fails if any core module imports from `@opencode/*`, `@opentui/*`,
-   `src/opencode/` or `src/claude/`.
+   are. Biome `noRestrictedImports` overrides (`biome.json`) and a type-check
+   of core with every host package unresolvable (`tsconfig.core.json`, run by
+   `test/hostBoundary.test.ts`) fail if any core module imports from
+   `@opencode/*`, `@opentui/*`, `solid-js`, `src/opencode/` or `src/claude/`;
+   the adapters never import each other.
 2. **Engine lifetime equals plugin-instance lifetime.** The MCP server starts
    with the session. Session exit or `/reload-plugins` is the existing *unload*:
    it aborts runs, saves checkpoints and leaves resume markers. Server start is
@@ -94,10 +97,14 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 5. **OpenCode location workarounds are dropped, not ported.** These exist only
    because OpenCode evicts idle locations: `locationAnchor.ts`, `holdExecution`,
    `move` and the anchor-transcript refusal. Claude roles get their checkout as
-   the spawn `cwd`. The `SessionApi` fields `move`, `holdExecution` and
-   `environment` become optional capabilities. `spawnSession` refuses only when
-   the active adapter cannot bind a checkout, preserving "bind role sessions to
-   the correct checkout before prompting".
+   the spawn `cwd`. `holdExecution` is already confined to the OpenCode
+   adapter's `OpenCodeSessionApi`, so core never holds a session. `move` and
+   `environment` stay enforced until a second binding exists: Phase 3 adds an
+   optional `bindsCheckoutAtCreate` capability and one shared
+   `verifySessionDirectory` check, so `spawnSession` uses `move` when present,
+   otherwise creates and verifies the bound checkout, and otherwise still
+   refuses, preserving "bind role sessions to the correct checkout before
+   prompting". `environment` and `interrupt` stay required.
 6. **The bridge uses bounded long-poll slices.** The mod loops
    `$.mcp.call("makina", "host_poll")` (each slice under `HOST_REQUEST_TIMEOUT_MS`)
    to receive host requests (spawn, send, interrupt, report, notice, UI
@@ -200,13 +207,16 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
    - Mod hooks run under `claude -p`.
 
    Any failure is re-scoped with the user before Phase 1.
-1. **Split** host modules into `src/opencode/`, add the core import-boundary
-   test, and make `move`/`holdExecution`/`environment` optional capabilities.
-   This is a pure refactor, verified by the full suite.
+1. **Split** host modules into `src/opencode/`, run the core through a
+   `MakinaHost` (`startMakina` in `src/plugin.ts`), confine `holdExecution` to
+   the OpenCode adapter, and enforce the core import boundary. The
+   `src/index.ts` and `src/tui.ts` entries stay in place. This is a pure
+   refactor, verified by the full suite.
 2. **Engine:** `src/claude/server.ts` registers the existing tools, the bridge
-   (`host_poll`/`host_reply`), and load/unload wired to the existing
-   `setupMakina` lifecycle.
-3. **Sessions:** `ClaudeSessionApi`, the role agent registry and the
+   (`host_poll`/`host_reply`), and load/unload through a second `MakinaHost`
+   passed to `startMakina`.
+3. **Sessions:** `ClaudeSessionApi`, the create-time checkout binding
+   (decision 5), the role agent registry and the
    `tool.call` permission enforcement. Tests use a fake `$` and the existing
    fake `SessionApi` harness.
 4. **Commands, reports and stop:** markdown and mod commands, `Notifier`
@@ -218,6 +228,11 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
 
 ## Known gaps
 
+- Core still encodes OpenCode shapes the boundary cannot detect: the
+  `provider/model#variant` grammar (`ModelRef`, `parseModelRef`), the session
+  `create` input and `get(...).location` shape, and the transcript message
+  schema. `ClaudeSessionApi` emulates them until decision 9's per-host grammar
+  lands in Phase 3.
 - Mods do not draw in `-p` or the SDK, so the dashboard and pickers are
   interactive-only, like today's TUI-only commands. Headless use goes through
   `makina_config` and the tools, as it does today.
