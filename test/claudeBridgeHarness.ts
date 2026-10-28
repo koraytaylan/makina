@@ -1,3 +1,4 @@
+import type { HostStatusResult } from "../src/claude/bridgeProtocol.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   MAX_BRIDGE_TOKEN_LENGTH,
@@ -15,7 +16,7 @@ export const FIRST_ID = `${NONCE}-1`
 export const SECOND_ID = `${NONCE}-2`
 export const UNISSUED_ID = `${NONCE}-999`
 export const HELD = { waitMs: BRIDGE_POLL_WAIT_MS, loopId: LOOP }
-export const NOTHING = { ok: true, items: [], closed: false }
+export const NOTHING = { ok: true as const, items: [], closed: false }
 export const CLOSED_OUTCOME = "Error: refused: closed"
 /** A hold that expires on its own, well under the suite's await bound. */
 export const SHORT_WAIT_MS = 10
@@ -56,9 +57,17 @@ export function outcomeOf(promise: Promise<unknown>): Promise<string> {
 }
 
 /** The acknowledgement a first reply to `id` returns. */
-export const acked = (id: string) => ({ ok: true, id, status: "acked" })
+export const acked = (id: string) => ({ ok: true as const, id, status: "acked" as const })
 
 export async function closeQueues(): Promise<void> {
   await Promise.all(created.splice(0).map((queue) => queue.close()))
   delete host[QUEUE_KEY]
+}
+
+/** Unwraps a status result, failing the test when the status was refused. */
+export function statusOf(result: HostStatusResult) {
+  if (!result.ok) {
+    throw new Error(`status refused: ${result.reason}`)
+  }
+  return result
 }

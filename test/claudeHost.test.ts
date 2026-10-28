@@ -195,10 +195,12 @@ test("the core registers every tool before every command, and each keyed tool is
       true,
     )
     const permissions: readonly string[] = Object.values(MAKINA_PERMISSIONS)
-    const keyed = [...tools.values()].filter((definition) => definition.permission !== undefined)
-    for (const definition of keyed) {
-      expect(permissions).toContain(definition.permission)
-      expect(definition.permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${definition.name}`)
+    for (const definition of tools.values()) {
+      const permission: string | undefined = definition.permission
+      if (permission !== undefined) {
+        expect(permissions).toContain(permission)
+        expect(permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${definition.name}`)
+      }
     }
   } finally {
     await unload()
@@ -219,8 +221,9 @@ test("the engine serves the core tools plus makina_verify and lists every core c
       [...ENGINE_TOOL_NAMES].sort(compareCodeUnits),
     )
     for (const definition of parts.tools()) {
-      if (definition.permission !== undefined) {
-        expect(definition.permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${definition.name}`)
+      const permission: string | undefined = definition.permission
+      if (permission !== undefined) {
+        expect(permission).toBe(`${MAKINA_TOOL_NAMESPACE.name}_${definition.name}`)
       }
     }
     expect(parts.commands.list().map((entry) => entry.name)).toEqual(CORE_COMMAND_NAMES)

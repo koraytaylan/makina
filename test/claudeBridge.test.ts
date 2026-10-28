@@ -28,6 +28,7 @@ import {
   outcomeOf,
   polled,
   QUOTED_E_ACUTE_BYTES,
+  statusOf,
   TOKEN,
 } from "./claudeBridgeHarness.ts"
 import { within } from "./timing.ts"
@@ -139,7 +140,7 @@ describe("enqueue refusals happen before any mutation", () => {
     await expect(queue.enqueue("report", { index: MAX_QUEUE_LENGTH })).rejects.toThrow(
       "refused: queue-full",
     )
-    expect(queue.status([]).queued).toBe(MAX_QUEUE_LENGTH)
+    expect(statusOf(queue.status([])).queued).toBe(MAX_QUEUE_LENGTH)
     await queue.close()
     expect(await Promise.all(pending)).toEqual(pending.map(() => CLOSED_OUTCOME))
     await expect(queue.enqueue("notice", null)).rejects.toThrow("refused: closed")
@@ -151,7 +152,7 @@ describe("coalesced ui.refresh", () => {
     const queue = newQueue()
     const first = queue.enqueue("ui.refresh", "first")
     const second = queue.enqueue("ui.refresh", "second")
-    expect(queue.status([]).queued).toBe(1)
+    expect(statusOf(queue.status([])).queued).toBe(1)
     const { items } = polled(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"))
     expect(items[0]?.payload).toBe("second")
     expect(queue.reply({ id: FIRST_ID, payload: "refreshed" })).toEqual(acked(FIRST_ID))
@@ -165,7 +166,7 @@ describe("coalesced ui.refresh", () => {
       pending.push(outcomeOf(queue.enqueue("report", { index })))
     }
     pending.push(outcomeOf(queue.enqueue("ui.refresh", null)))
-    expect(queue.status([]).queued).toBe(MAX_QUEUE_LENGTH)
+    expect(statusOf(queue.status([])).queued).toBe(MAX_QUEUE_LENGTH)
     await queue.close()
     expect(await Promise.all(pending)).toEqual(pending.map(() => CLOSED_OUTCOME))
   })

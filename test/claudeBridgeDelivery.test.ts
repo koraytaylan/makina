@@ -20,6 +20,7 @@ import {
   QUEUE_KEY,
   SECOND_ID,
   SHORT_WAIT_MS,
+  statusOf,
   TINY_TIMEOUT_MS,
   UNISSUED_ID,
 } from "./claudeBridgeHarness.ts"
@@ -148,7 +149,7 @@ describe("reply refusals", () => {
     expect(queue.reply({ id: FIRST_ID, payload: undefined })).toMatchObject({
       reason: "invalid-arguments",
     })
-    expect(queue.status([]).queued).toBe(1)
+    expect(statusOf(queue.status([])).queued).toBe(1)
   })
 
   test("a timed-out request is cancelled, and its late reply is refused as cancelled", async () => {
@@ -169,7 +170,7 @@ describe("reply refusals", () => {
     const queue = newQueue({ timeoutMs: SHORT_WAIT_MS })
     let queuedWhenEarlyExpired = -1
     const early = outcomeOf(queue.enqueue("ui.refresh", null)).then((outcome) => {
-      queuedWhenEarlyExpired = queue.status([]).queued
+      queuedWhenEarlyExpired = statusOf(queue.status([])).queued
       return outcome
     })
     const late = outcomeOf(queue.enqueue("ui.refresh", null))
