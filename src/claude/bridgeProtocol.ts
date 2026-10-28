@@ -39,6 +39,8 @@ export const BRIDGE_RETRY_BACKOFF_MS = 1000
 export const BRIDGE_RETRY_BACKOFF_MAX_MS = 30_000
 /** Length of the random boot nonce that prefixes every queue id (128 bits as hex). */
 export const BRIDGE_BOOT_NONCE_BYTES = 16
+/** Bridge credential path relative to the plugin root: the engine writes it, the mod reads it. */
+export const BRIDGE_TOKEN_RELATIVE_PATH = ".makina/bridge-token"
 
 /** Closed set of host request kinds; an unknown kind is refused at enqueue. */
 export const HOST_REQUEST_KINDS = ["ui.refresh", "report", "notice"] as const

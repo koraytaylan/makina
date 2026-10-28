@@ -106,6 +106,30 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   expect(ctx.logs[0]).toBe(`makina notice: {"text":"first"}`)
 })
 
+test("model-origin calls to the bridge tools are denied, while the mod and other tools pass", async () => {
+  const hooks = captureHooks()
+  const toolCall = (tool: string, origin?: { readonly plugin: string }) => {
+    const next = Object.assign((event: unknown) => Promise.resolve(event), { origin })
+    return hooks["tool.call"](hookContext([]).$, { tool }, next) as Promise<unknown>
+  }
+  const bridge = "mcp__plugin_makina_makina__host_poll"
+  const modOrigin = { plugin: "makina" }
+  const denied = { deny: "This is an internal makina bridge tool reserved for the makina mod." }
+  const cases: [Promise<unknown>, unknown][] = [
+    [toolCall(bridge, { plugin: "engine" }), denied],
+    [toolCall("mcp__plugin_makina_makina__host_reply"), denied],
+    [toolCall(bridge, modOrigin), { tool: bridge }],
+    [
+      toolCall("mcp__plugin_makina_makina__makina_plan", { plugin: "engine" }),
+      { tool: "mcp__plugin_makina_makina__makina_plan" },
+    ],
+  ]
+  const results = await Promise.all(cases.map(([result]) => result))
+  for (const [index, [, expected]] of cases.entries()) {
+    expect(results[index]).toEqual(expected)
+  }
+})
+
 test("session.end cancels a pending backoff timer and stops the loop silently", async () => {
   const hooks = captureHooks()
   const ctx = hookContext([])

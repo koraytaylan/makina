@@ -1,29 +1,50 @@
 /**
- * Makina's Claude Code mod. It starts the bridge loop on session.start and aborts
- * it on session.end; every decision stays in the engine. This module is loaded by
+ * Makina's Claude Code mod. It starts the bridge loop on session.start, aborts it
+ * on session.end, and denies model-origin calls to the bridge tools; every decision
+ * stays in the engine. This module is loaded by
  * Claude's own loader, so it imports only relative modules and type declarations.
  */
 
-import type { BridgeJson, HostRequest } from "./bridgeProtocol.ts"
+import {
+  BRIDGE_TOKEN_RELATIVE_PATH,
+  BRIDGE_TOOL_NAMES,
+  type BridgeJson,
+  type HostRequest,
+} from "./bridgeProtocol.ts"
 import { type ModLoopPorts, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
 
 /** MCP server key in .mcp.json; the mod calls it as `plugin:<plugin name>:<key>`. */
 const MAKINA_MCP_SERVER_KEY = "makina"
 
-/** Bridge credential, relative to the plugin root; the engine writes it before the loop starts. */
-const BRIDGE_TOKEN_RELATIVE_PATH = ".makina/bridge-token"
+/** Refusal shown to the model when it calls a host-only bridge tool directly. */
+const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
+
+/** Radix of the random loop id, and the offset that drops the leading "0." of the random fraction. */
+const LOOP_ID_RADIX = 36
+const LOOP_ID_RANDOM_OFFSET = 2
 
 /** Transcript line prefix for everything the mod shows the person. */
 const MOD_LOG_PREFIX = "makina"
 
 /** Starts one bridge loop; a failure that escapes the loop is shown to the person. */
 function startLoop($: ModHookContext, signal: AbortSignal): void {
-  runModLoop({ loopId: crypto.randomUUID(), ports: bridgePorts($), signal }).catch(
-    (error: unknown) => {
-      $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${String(error)}`, { to: "transcript" })
-    },
-  )
+  runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal }).catch((error: unknown) => {
+    $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${String(error)}`, { to: "transcript" })
+  })
+}
+
+/** Identity of one loop: a clock stamp plus a random suffix, unique per session.start. */
+function newLoopId(): string {
+  return `${Date.now().toString(LOOP_ID_RADIX)}-${Math.random()
+    .toString(LOOP_ID_RADIX)
+    .slice(LOOP_ID_RANDOM_OFFSET)}`
+}
+
+/** Whether a tool call names one of this plugin's host-only bridge tools. */
+function isBridgeTool($: ModHookContext, tool: string): boolean {
+  const prefix = `mcp__plugin_${$.plugin.name}_${MAKINA_MCP_SERVER_KEY}__`
+  return BRIDGE_TOOL_NAMES.some((name) => tool === `${prefix}${name}`)
 }
 
 /** Wires the loop to the plugin's MCP server, the credential file, the clock and the transcript. */
@@ -90,6 +111,13 @@ export const register: Register = (on) => {
   })
   on("session.end", (_$, e, next) => {
     unload.abort()
+    return next(e)
+  })
+  on("tool.call", ($, e, next) => {
+    // Fail closed: a bridge call whose origin is not this plugin, or unknown, is denied.
+    if (isBridgeTool($, e.tool) && next.origin?.plugin !== $.plugin.name) {
+      return Promise.resolve({ deny: BRIDGE_DENY_MESSAGE })
+    }
     return next(e)
   })
 }

@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
 import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
+import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import {
   BRIDGE_TOOL_DEFINITIONS,
-  createCommandRegistry,
   type McpToolRouter,
   routeCall,
   startClaudeServer,

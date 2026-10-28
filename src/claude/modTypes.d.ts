@@ -10,6 +10,7 @@
 export interface ModEvents {
   readonly "session.start": ModSessionStart
   readonly "session.end": ModSessionEnd
+  readonly "tool.call": ModToolCall
 }
 
 /** session.start input: the session's launch directory and interactivity. */
@@ -21,6 +22,11 @@ export interface ModSessionStart {
 /** session.end input: why the session ended. */
 export interface ModSessionEnd {
   readonly reason: string
+}
+
+/** tool.call input: the tool's full MCP name, as Claude Code reports it. */
+export interface ModToolCall {
+  readonly tool: string
 }
 
 /** A timer returned by `$.clock.after`; cancelling after it fired is a no-op. */
@@ -64,12 +70,17 @@ export interface ModHookContext {
   readonly fs: ModFs
 }
 
+/** Who issued a tool call: the plugin that owns the tool, or the core engine for model calls. */
+export interface ModOrigin {
+  readonly plugin: string
+  readonly tier?: string
+}
+
+/** Continues the hook chain; `origin` is present on tool.call only. */
+export type ModNext<E> = ((event: E) => Promise<unknown>) & { readonly origin?: ModOrigin }
+
 /** A hook body: it receives `$`, the event, and `next` to continue the hook chain. */
-export type ModHandler<E> = (
-  $: ModHookContext,
-  event: E,
-  next: (event: E) => Promise<unknown>,
-) => Promise<unknown>
+export type ModHandler<E> = ($: ModHookContext, event: E, next: ModNext<E>) => Promise<unknown>
 
 /** Registers a handler for one hooked event. */
 export type ModOn = <K extends keyof ModEvents>(event: K, handler: ModHandler<ModEvents[K]>) => void

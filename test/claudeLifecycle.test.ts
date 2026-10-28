@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test"
-import {
-  callCoreTool,
-  createCommandRegistry,
-  recordingHost,
-  startClaudeServer,
-} from "../src/claude/lifecycle.ts"
+import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
+import { callCoreTool, recordingHost, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { MakinaHost, MakinaTool } from "../src/plugin.ts"
 import {
   coreHost,

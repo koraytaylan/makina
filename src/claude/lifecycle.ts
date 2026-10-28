@@ -9,29 +9,31 @@ import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { errorMessage, isRefusal } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
-import { type MakinaCommand, type MakinaHost, type MakinaTool, startMakina } from "../plugin.ts"
+import { type MakinaHost, type MakinaTool, startMakina } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_TOOL_NAMES,
   type BridgeRefusalReason,
   type BridgeToolName,
-  type HostCommandEntry,
   type HostPollResult,
   type HostReplyResult,
   type HostStatusResult,
   parseHostPollArguments,
   parseHostReplyArguments,
 } from "./bridgeProtocol.ts"
-import type {
-  BridgeQueue,
-  ClaudeEngineConfig,
-  ClaudeServerLifecycle,
-  CommandRegistry,
-  CreateClaudeHost,
-  McpToolCallResult,
-  McpToolDefinition,
+import { createCommandRegistry } from "./commandRegistry.ts"
+import {
+  type BridgeQueue,
+  type ClaudeEngineConfig,
+  type ClaudeServerLifecycle,
+  type CommandRegistry,
+  type CreateClaudeHost,
+  type McpToolCallResult,
+  type McpToolDefinition,
+  SESSION_ID_FIELD,
 } from "./contract.ts"
+import { toMcpTool } from "./toolMapping.ts"
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
@@ -105,24 +107,6 @@ const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   bridgeTool("host_status", {}, []),
 ]
 
-/** Command registry that refuses a duplicate before storing anything and never drops a command. */
-function createCommandRegistry(): CommandRegistry {
-  const entries: HostCommandEntry[] = []
-  return {
-    register(commands: readonly MakinaCommand[]): void {
-      const names = new Set(entries.map((entry) => entry.name))
-      const taken = commands.find((command) => names.has(command.name))
-      if (taken) {
-        throw new Error(`command ${taken.name} is already registered`)
-      }
-      for (const command of commands) {
-        entries.push({ name: command.name, description: command.description })
-      }
-    },
-    list: () => entries.map((entry) => ({ ...entry })),
-  }
-}
-
 /** Constant-time check that the untrusted arguments carry exactly the bridge token. */
 function tokenMatches(args: unknown, expected: string): boolean {
   if (!isPlainRecord(args) || typeof args.token !== "string") {
@@ -184,7 +168,7 @@ async function callCoreTool(
   }
   try {
     const result = await tool.execute(args, {
-      sessionID: session.sessionId,
+      [SESSION_ID_FIELD]: session.sessionId,
       signal: session.signal,
     })
     return { content: [{ type: "text", text: result.content }], isError: isRefusal(result.content) }
@@ -266,7 +250,7 @@ async function startClaudeServer(
   const routerFor = (signal: AbortSignal): McpToolRouter => {
     const session: CoreSession = { tools, sessionId: config.sessionId, signal }
     return {
-      list: () => [...BRIDGE_TOOL_DEFINITIONS, ...[...tools.values()].map(coreDefinition)],
+      list: () => [...BRIDGE_TOOL_DEFINITIONS, ...[...tools.values()].map(toMcpTool)],
       call: (name, args) => routeCall(bridge, session, name, args),
     }
   }
@@ -301,17 +285,5 @@ async function startClaudeServer(
   }
 }
 
-/** The tools/list entry of one installed core tool. */
-function coreDefinition(tool: MakinaTool): McpToolDefinition {
-  return { name: tool.name, description: tool.description, inputSchema: tool.input }
-}
-
 export type { McpToolRouter }
-export {
-  BRIDGE_TOOL_DEFINITIONS,
-  callCoreTool,
-  createCommandRegistry,
-  recordingHost,
-  routeCall,
-  startClaudeServer,
-}
+export { BRIDGE_TOOL_DEFINITIONS, callCoreTool, recordingHost, routeCall, startClaudeServer }

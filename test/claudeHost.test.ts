@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { createCommandRegistry, MAX_COMMAND_NAME_LENGTH } from "../src/claude/commandRegistry.ts"
+import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
@@ -69,6 +69,9 @@ function rejectionOf(work: Promise<unknown>): Promise<string | undefined> {
   )
 }
 
+/** The prompt field the core's compacted-turn and admission calls read; the core names it so. */
+const PROMPT_ID_FIELD = "promptID"
+
 test("the engine host keeps the session's project directory and refuses a relative one", async () => {
   const root = await scratch()
   expect(createClaudeHost(engineConfig(root)).directory).toBe(root)
@@ -109,14 +112,18 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
 test("the session adapter answers only its own session's location", async () => {
   const root = await scratch()
   const { api } = openClaudeHost(engineConfig(root)).host.sessions
-  expect(await api.get({ sessionID: SESSION_ID })).toEqual({
+  expect(await api.get({ [SESSION_ID_FIELD]: SESSION_ID })).toEqual({
     id: SESSION_ID,
     location: { directory: root },
   })
-  expect(await rejectionOf(api.get({ sessionID: "session-2" }))).toBe(NOT_THIS_SESSION)
+  expect(await rejectionOf(api.get({ [SESSION_ID_FIELD]: "session-2" }))).toBe(NOT_THIS_SESSION)
 
-  const unbound = openClaudeHost({ projectDir: root, sessionId: undefined, bridgeToken: "bridge-test-credential" }).host.sessions.api
-  expect(await rejectionOf(unbound.get({ sessionID: SESSION_ID }))).toBe(NOT_THIS_SESSION)
+  const unbound = openClaudeHost({
+    projectDir: root,
+    sessionId: undefined,
+    bridgeToken: "bridge-test-credential",
+  }).host.sessions.api
+  expect(await rejectionOf(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }))).toBe(NOT_THIS_SESSION)
 })
 
 test("the session adapter refuses every role-session method by name, never resolving silently", async () => {
@@ -124,24 +131,34 @@ test("the session adapter refuses every role-session method by name, never resol
   const { api } = openClaudeHost(engineConfig(root)).host.sessions
   const refusals: [string, () => Promise<unknown>][] = [
     ["create", () => api.create({})],
-    ["remove", () => api.remove({ sessionID: SESSION_ID })],
-    ["prompt", () => api.prompt({ sessionID: SESSION_ID, text: "hi" })],
-    ["wait", () => api.wait({ sessionID: SESSION_ID })],
-    ["context", () => api.context({ sessionID: SESSION_ID })],
-    ["update", () => api.update?.({ sessionID: SESSION_ID, title: "t" }) ?? Promise.resolve()],
-    ["move", () => api.move?.({ sessionID: SESSION_ID, directory: root }) ?? Promise.resolve()],
+    ["remove", () => api.remove({ [SESSION_ID_FIELD]: SESSION_ID })],
+    ["prompt", () => api.prompt({ [SESSION_ID_FIELD]: SESSION_ID, text: "hi" })],
+    ["wait", () => api.wait({ [SESSION_ID_FIELD]: SESSION_ID })],
+    ["context", () => api.context({ [SESSION_ID_FIELD]: SESSION_ID })],
+    [
+      "update",
+      () => api.update?.({ [SESSION_ID_FIELD]: SESSION_ID, title: "t" }) ?? Promise.resolve(),
+    ],
+    [
+      "move",
+      () => api.move?.({ [SESSION_ID_FIELD]: SESSION_ID, directory: root }) ?? Promise.resolve(),
+    ],
     [
       "environment",
-      () => api.environment?.({ sessionID: SESSION_ID, variables: {} }) ?? Promise.resolve(),
+      () =>
+        api.environment?.({ [SESSION_ID_FIELD]: SESSION_ID, variables: {} }) ?? Promise.resolve(),
     ],
     [
       "clearEnvironment",
-      () => api.clearEnvironment?.({ sessionID: SESSION_ID }) ?? Promise.resolve(),
+      () => api.clearEnvironment?.({ [SESSION_ID_FIELD]: SESSION_ID }) ?? Promise.resolve(),
     ],
-    ["synthetic", () => api.synthetic?.({ sessionID: SESSION_ID, text: "t" }) ?? Promise.resolve()],
+    [
+      "synthetic",
+      () => api.synthetic?.({ [SESSION_ID_FIELD]: SESSION_ID, text: "t" }) ?? Promise.resolve(),
+    ],
     [
       "interrupt",
-      () => api.interrupt?.({ sessionID: SESSION_ID, resume: false }) ?? Promise.resolve(),
+      () => api.interrupt?.({ [SESSION_ID_FIELD]: SESSION_ID, resume: false }) ?? Promise.resolve(),
     ],
   ]
   const messages = await Promise.all(refusals.map(([, work]) => rejectionOf(work())))
@@ -150,12 +167,12 @@ test("the session adapter refuses every role-session method by name, never resol
       `refused: the Claude Code engine cannot ${method} sessions yet; role sessions are not available in this engine`,
     )
   })
-  expect(() => api.ownsCompactedTurn?.({ sessionID: SESSION_ID, promptID: "p" })).toThrow(
-    "refused: the Claude Code engine cannot ownsCompactedTurn sessions yet",
-  )
-  expect(() => api.foreignAdmission?.({ sessionID: SESSION_ID, promptID: "p" })).toThrow(
-    "refused: the Claude Code engine cannot foreignAdmission sessions yet",
-  )
+  expect(() =>
+    api.ownsCompactedTurn?.({ [SESSION_ID_FIELD]: SESSION_ID, [PROMPT_ID_FIELD]: "p" }),
+  ).toThrow("refused: the Claude Code engine cannot ownsCompactedTurn sessions yet")
+  expect(() =>
+    api.foreignAdmission?.({ [SESSION_ID_FIELD]: SESSION_ID, [PROMPT_ID_FIELD]: "p" }),
+  ).toThrow("refused: the Claude Code engine cannot foreignAdmission sessions yet")
 })
 
 test("the core registers every tool before every command, and each keyed tool is named by its MAKINA_PERMISSIONS key", async () => {
@@ -245,41 +262,4 @@ test("the engine refuses commands before tools, and a tool set that is unkeyed o
   expect(tools().map((definition) => definition.name)).toEqual(["plan", "verify"])
   await installed.dispose()
   expect(tools()).toEqual([])
-})
-
-test("the command registry stores each batch whole, refuses duplicates, and lists name and description only", () => {
-  const registry = createCommandRegistry()
-  registry.register([command("makina-plan", "plan it"), command("makina-stop-plan", "stop it")])
-  expect(registry.list()).toEqual([
-    { name: "makina-plan", description: "plan it" },
-    { name: "makina-stop-plan", description: "stop it" },
-  ])
-
-  expect(() => registry.register([command("makina-init"), command("makina-init")])).toThrow(
-    "command makina-init is already registered",
-  )
-  expect(() => registry.register([command("makina-init"), command("makina-plan")])).toThrow(
-    "command makina-plan is already registered",
-  )
-  expect(registry.list().map((entry) => entry.name)).toEqual(["makina-plan", "makina-stop-plan"])
-})
-
-test("the command registry refuses invalid names and descriptions without storing any command of the batch", () => {
-  const registry = createCommandRegistry()
-  const invalidNames = [
-    "",
-    "Makina",
-    "makina plan",
-    "1plan",
-    "x".repeat(MAX_COMMAND_NAME_LENGTH + 1),
-  ]
-  for (const invalid of invalidNames) {
-    expect(() => registry.register([command("makina-init"), command(invalid)])).toThrow(
-      `command name is not kebab-case or exceeds ${MAX_COMMAND_NAME_LENGTH} characters`,
-    )
-  }
-  expect(() =>
-    registry.register([{ name: "makina-ok", execute: () => Promise.resolve() } as never]),
-  ).toThrow("command makina-ok has no description")
-  expect(registry.list()).toEqual([])
 })

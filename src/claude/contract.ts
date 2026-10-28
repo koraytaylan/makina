@@ -14,6 +14,9 @@ import type {
   HostStatusResult,
 } from "./bridgeProtocol.ts"
 
+/** The execution field the core's tools and SessionApi read the session id from; the core names it so. */
+export const SESSION_ID_FIELD = "sessionID"
+
 /** JSON-RPC 2.0 message shapes the hand-rolled MCP stdio transport reads and writes. */
 export type JsonRpcId = string | number | null
 export interface JsonRpcRequest {
@@ -51,7 +54,7 @@ export interface ClaudeEngineConfig {
   readonly projectDir: string
   /** CLAUDE_CODE_SESSION_ID of the main session, or undefined when Claude did not provide one. */
   readonly sessionId: string | undefined
-  /** Bridge credential shared with the mod through the state home; never sent to the model. */
+  /** Bridge credential the mod reads from <plugin root>/BRIDGE_TOKEN_RELATIVE_PATH; never sent to the model. */
   readonly bridgeToken: string
   /** Optional setup options forwarded to startMakina (autoResumeLockWait, log). */
   readonly setup?: MakinaSetupOptions
