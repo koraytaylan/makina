@@ -28,10 +28,19 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
 /** Plugin root: this file lives at <root>/src/claude, and the mod reads the credential under the root. */
 const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
 
-/** Generate and persist this process's bridge token under the plugin root, replacing any earlier one. */
+/**
+ * Environment variable that moves where this process writes its bridge credential, for tests that
+ * must not touch a live plugin root. Unset in production, where the credential lives under the root.
+ */
+export const BRIDGE_CREDENTIAL_ROOT_VARIABLE = "MAKINA_BRIDGE_CREDENTIAL_ROOT"
+
+/** Generate and persist this process's bridge token under the credential root, replacing any earlier one. */
 async function issueBridgeToken(): Promise<string> {
   const token = randomBytes(BRIDGE_TOKEN_BYTES).toString("hex")
-  const path = join(PLUGIN_ROOT, BRIDGE_TOKEN_RELATIVE_PATH)
+  const path = join(
+    Bun.env[BRIDGE_CREDENTIAL_ROOT_VARIABLE] || PLUGIN_ROOT,
+    BRIDGE_TOKEN_RELATIVE_PATH,
+  )
   await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   await writeFileAtomic(path, token, { mode: PRIVATE_FILE_MODE })
   return token

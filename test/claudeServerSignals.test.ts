@@ -4,11 +4,11 @@ import { join, resolve } from "node:path"
 import process from "node:process"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
+import { BRIDGE_CREDENTIAL_ROOT_VARIABLE } from "../src/claude/server.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
-const PLUGIN_ROOT = resolve(import.meta.dir, "..")
-const SERVER_ENTRY = join(PLUGIN_ROOT, "src", "claude", "server.ts")
+const SERVER_ENTRY = resolve(import.meta.dir, "..", "src", "claude", "server.ts")
 const scratch = scratchDirectories("claude-signal-")
 
 /** Time the held host_poll is given to reach the server before the signal arrives. */
@@ -40,12 +40,14 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   test(`${signal} unloads a served session: a held host_poll is answered closed and the server exits 0`, async () => {
     const project = await scratch()
     const stateHome = await scratch()
+    const credentialRoot = await scratch()
     const server = Bun.spawn([process.execPath, SERVER_ENTRY], {
       env: {
         ...Bun.env,
         [PROJECT_DIR_VARIABLE]: project,
         [SESSION_VARIABLE]: "signal-session",
         [STATE_HOME_VARIABLE]: stateHome,
+        [BRIDGE_CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
       },
       stdin: "pipe",
       stdout: "pipe",
@@ -64,7 +66,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
     })
     await within(replies.next(), "initialize reply", REPLY_TIMEOUT_MS)
     // The credential is written before the server serves its first line, so it is current now.
-    const token = (await readFile(join(PLUGIN_ROOT, BRIDGE_TOKEN_RELATIVE_PATH), "utf8")).trim()
+    const token = (await readFile(join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH), "utf8")).trim()
     send({
       jsonrpc: "2.0",
       id: POLL_ID,
