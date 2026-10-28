@@ -55,8 +55,10 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 
 1. **One core with two host adapters (no fork).** Move the host-coupled modules
    to `src/opencode/` and add `src/claude/`. All other modules stay where they
-   are. Biome `noRestrictedImports` overrides (`biome.json`) and a type-check
-   of core with every host package unresolvable (`tsconfig.core.json`, run by
+   are. Biome `noRestrictedImports` overrides (`biome.json`), the Biome plugin
+   `lint/coreRuntimeRequire.grit` (no `require`-style loader or computed
+   `import()` specifier in core) and a type-check of core with every host
+   package unresolvable (`tsconfig.core.json`, run by
    `test/hostBoundary.test.ts`) fail if any core module imports from
    `@opencode/*`, `@opentui/*`, `solid-js`, `src/opencode/` or `src/claude/`;
    the adapters never import each other.
