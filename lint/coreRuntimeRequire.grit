@@ -48,5 +48,5 @@ or {
   `import($span, $...)` where { $span <: url_specifier() },
   `import($span, $...)` where { $span <: not JsStringLiteralExpression() }
 } where {
-  register_diagnostic(span=$span, message="Core modules never name or import a runtime loader (require, createRequire, Function, constructor, mainModule, a worker, Bun.plugin, node:module, node:vm or node:worker_threads), read globalThis, module, process, Bun or import.meta by a computed key or through Reflect, import a URL-scheme specifier other than node:, declare an ambient module, or compute an import() specifier; they reach other code through static imports, which the import restrictions check.", severity="error")
+  register_diagnostic(span=$span, message="Core modules never reach a runtime loader or loader carrier, a URL-scheme specifier, an ambient module declaration or a computed import() specifier; they reach other code through static imports, which the import restrictions check.", severity="error")
 }
