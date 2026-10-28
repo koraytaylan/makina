@@ -241,9 +241,11 @@ export async function startMakina(
   }
   ignoreRejection(
     lifetime.hold(
-      autoResumeInterruptedRuns({ host, ...workflows, lockWait: autoResumeLockWait }).catch(
-        (error) => log(`makina auto-resume failed: ${errorMessage(error)}`),
-      ),
+      autoResumeInterruptedRuns({
+        ...workflows,
+        directory: host.directory,
+        lockWait: autoResumeLockWait,
+      }).catch((error) => log(`makina auto-resume failed: ${errorMessage(error)}`)),
     ),
   )
   return async () => {
@@ -320,8 +322,8 @@ export interface MakinaSetupOptions {
 }
 
 interface AutoResumeScope {
-  /** The host; its directory names the checkout scanned for interrupted runs. */
-  host: Pick<MakinaHost, "directory">
+  /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
+  directory: string | undefined
   api: SessionApi
   /** Shared host catalog lookup for the resumed runs' role models. */
   modelExists: ReadinessModelLookup
@@ -345,8 +347,7 @@ interface AutoResumeScope {
  * in a subdirectory scans the same root that implementation commands use.
  */
 async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
-  const { log } = scope
-  const { directory } = scope.host
+  const { directory, log } = scope
   if (!directory) return
   // A folder outside Git cannot own a factory run.
   // A factory worktree location resolves to the checkout that owns its factory state.
@@ -408,7 +409,11 @@ async function adoptFailedRun(root: string, slug: string, log: Log): Promise<boo
 }
 
 /** One marked run, with the directory this instance loaded for. */
-type ResumeInput = AutoResumeScope & { directory: string; root: string; slug: string }
+type ResumeInput = Omit<AutoResumeScope, "directory"> & {
+  directory: string
+  root: string
+  slug: string
+}
 
 /**
  * Resume one marked run. The checkpoint is judged only after the predecessor's
