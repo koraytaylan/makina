@@ -1685,16 +1685,24 @@ function taskToolDefinition(api: SessionApi): MakinaTool {
       additionalProperties: false,
     },
     permission: MAKINA_PERMISSIONS.task,
-    execute: (input, execution) =>
-      guardedToolResult("task", () =>
-        withActivity({
-          api,
-          execution,
-          text: "Task workflow is still active; the host is running a role stage.",
-          notify: false,
-          work: () => executeTaskAction(execution.sessionID, input, execution.signal),
-        }),
-      ),
+    execute: async (input, execution) => {
+      try {
+        return toolResult(
+          await withActivity({
+            api,
+            execution,
+            text: "Task workflow is still active; the host is running a role stage.",
+            notify: false,
+            work: () => executeTaskAction(execution.sessionID, input, execution.signal),
+          }),
+        )
+      } catch (error) {
+        // Only a refusal is a tool result; a stop or abort must unwind the caller.
+        const message = errorMessage(error)
+        if (!isRefusal(message)) throw error
+        return toolResult({ ok: false, error: message })
+      }
+    },
   }
 }
 
