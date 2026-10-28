@@ -14,7 +14,7 @@ import type { MakinaHost, MakinaTool } from "../plugin.ts"
 import type { SessionApi } from "../sessions.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
-import type { ClaudeEngineConfig, ClaudeHostParts, CreateClaudeHost } from "./contract.ts"
+import type { ClaudeEngineConfig, ClaudeHostParts } from "./contract.ts"
 
 /** Effort levels a Claude Code `--effort` flag accepts. */
 const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
@@ -68,15 +68,18 @@ const claudeModelLookup: ReadinessModelLookup = (model) => {
   return Promise.resolve(true)
 }
 
-/** Refuses a session method the engine cannot serve yet, so no caller resolves silently. */
-function refusedSessionMethod(method: string): Promise<never> {
-  return Promise.reject(
-    new Error(
-      asRefusal(
-        `the Claude Code engine cannot ${method} sessions yet; role sessions are not available in this engine`,
-      ),
+/** The refusal error of a session method the engine cannot serve yet, naming the method. */
+function refusedSessionError(method: string): Error {
+  return new Error(
+    asRefusal(
+      `the Claude Code engine cannot ${method} sessions yet; role sessions are not available in this engine`,
     ),
   )
+}
+
+/** Refuses a session method the engine cannot serve yet, so no caller resolves silently. */
+function refusedSessionMethod(method: string): Promise<never> {
+  return Promise.reject(refusedSessionError(method))
 }
 
 /**
@@ -104,10 +107,10 @@ function claudeSessionApi(config: ClaudeEngineConfig, directory: string): Sessio
     synthetic: () => refusedSessionMethod("synthetic"),
     interrupt: () => refusedSessionMethod("interrupt"),
     ownsCompactedTurn: () => {
-      throw new Error(asRefusal("the Claude Code engine cannot ownsCompactedTurn sessions yet"))
+      throw refusedSessionError("ownsCompactedTurn")
     },
     foreignAdmission: () => {
-      throw new Error(asRefusal("the Claude Code engine cannot foreignAdmission sessions yet"))
+      throw refusedSessionError("foreignAdmission")
     },
   }
 }
@@ -143,11 +146,12 @@ function engineDirectory(projectDir: string): string {
 }
 
 /**
- * Builds the engine's host and the registries behind it. Tools must register
- * before commands; the engine appends `makina_verify`, which the OpenCode
- * adapter registers outside the core's tool list.
+ * Creates the host parts that startMakina consumes for one Claude Code session, and the
+ * registries behind them. Tools must register before commands; the engine appends
+ * `makina_verify`, which the OpenCode adapter registers outside the core's tool list. The MCP
+ * server serves exactly the tools this host installed, so the two share one registry.
  */
-function openClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
+function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   const directory = engineDirectory(config.projectDir)
   const installed = new Map<string, MakinaTool>()
   const commands = createCommandRegistry()
@@ -185,12 +189,9 @@ function openClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   return { host, tools: () => [...installed.values()], commands }
 }
 
-export { openClaudeHost }
-
-/**
- * Creates the host parts that startMakina consumes for one Claude Code session. The MCP
- * server serves exactly the tools this host installed, so the two share one registry.
- */
-export const createClaudeHost: CreateClaudeHost = (config) => openClaudeHost(config)
-
-export { CLAUDE_MODEL_REFERENCE_MAX_CHARS, claudeModelRefusal, parseClaudeModelReference }
+export {
+  CLAUDE_MODEL_REFERENCE_MAX_CHARS,
+  claudeModelRefusal,
+  createClaudeHost,
+  parseClaudeModelReference,
+}

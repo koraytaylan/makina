@@ -3,10 +3,16 @@ import { mcpTextResult } from "../src/claude/contract.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
-import { fixtureTool, heldCalls, INITIALIZE, POLL_ATTEMPTS, signal } from "./claudeMcpHarness.ts"
+import {
+  fixtureTool,
+  heldCalls,
+  INITIALIZE,
+  POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  signal,
+} from "./claudeMcpHarness.ts"
 import { pollUntil, within } from "./timing.ts"
 
-const POLL_INTERVAL_MS = 2
 /** Calls held at once in the serve-loop test: more than any single lane admits, so reading must not wait. */
 const HELD_CALLS = 16
 /** Id of the ping sent while the calls are held. */

@@ -1,14 +1,14 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import process from "node:process"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
-import { BRIDGE_CREDENTIAL_ROOT_VARIABLE } from "../src/claude/server.ts"
+import { BRIDGE_CREDENTIAL_ROOT_VARIABLE, PLUGIN_ROOT } from "../src/claude/server.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
-const SERVER_ENTRY = resolve(import.meta.dir, "..", "src", "claude", "server.ts")
+const SERVER_ENTRY = join(PLUGIN_ROOT, "src", "claude", "server.ts")
 const scratch = scratchDirectories("claude-signal-")
 
 /** Time the held host_poll is given to reach the server before the signal arrives. */

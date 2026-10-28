@@ -32,7 +32,7 @@ const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
  * Environment variable that moves where this process writes its bridge credential, for tests that
  * must not touch a live plugin root. Unset in production, where the credential lives under the root.
  */
-export const BRIDGE_CREDENTIAL_ROOT_VARIABLE = "MAKINA_BRIDGE_CREDENTIAL_ROOT"
+const BRIDGE_CREDENTIAL_ROOT_VARIABLE = "MAKINA_BRIDGE_CREDENTIAL_ROOT"
 
 /** Generate and persist this process's bridge token under the credential root, replacing any earlier one. */
 async function issueBridgeToken(): Promise<string> {
@@ -87,3 +87,5 @@ if (import.meta.main) {
     process.exitCode = 1
   })
 }
+
+export { BRIDGE_CREDENTIAL_ROOT_VARIABLE, PLUGIN_ROOT }

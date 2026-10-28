@@ -6,6 +6,8 @@ import {
   MCP_PROTOCOL_VERSIONS,
   type McpProtocol,
 } from "../src/claude/mcpProtocol.ts"
+import { compareCodeUnits } from "../src/compare.ts"
+import { bareToolName, MAKINA_PERMISSIONS } from "../src/permissions.ts"
 
 export const SERVER_INFO = ENGINE_SERVER_INFO
 
@@ -14,6 +16,13 @@ export const BRIDGE_TEST_TOKEN = "bridge-token-value"
 export const POLL_ATTEMPTS = 200
 /** Delay between the checks of a bounded poll on the suites' clocks. */
 export const POLL_INTERVAL_MS = 2
+/** Session id the served engine is launched for; the tests' one session fixture. */
+export const SESSION_ID = "session-1"
+/** The model-facing names of the core tools in code-unit order: each permission's bare name, plus validate_plan. */
+export const CORE_TOOL_NAMES = [
+  ...Object.values(MAKINA_PERMISSIONS).map(bareToolName),
+  "validate_plan",
+].sort(compareCodeUnits)
 
 /** The initialize request an MCP client opens with, carrying the given request id. */
 export function initializeRequest(id: number): string {

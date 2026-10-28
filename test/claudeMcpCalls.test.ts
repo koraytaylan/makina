@@ -2,10 +2,16 @@ import { expect, test } from "bun:test"
 import { callCoreTool } from "../src/claude/lifecycle.ts"
 import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
 import type { MakinaTool } from "../src/plugin.ts"
-import { harness, heldCalls, initialize, POLL_ATTEMPTS, signal } from "./claudeMcpHarness.ts"
+import {
+  harness,
+  heldCalls,
+  initialize,
+  POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  SESSION_ID,
+  signal,
+} from "./claudeMcpHarness.ts"
 import { pollUntil, within } from "./timing.ts"
-
-const POLL_INTERVAL_MS = 2
 
 test("tools/call runs a known tool with its object arguments and returns MCP text content", async () => {
   const h = harness()
@@ -113,11 +119,11 @@ test("a core tool call receives the router's abort signal and its session id", a
   }
   const callerSignal = signal()
   const result = await callCoreTool(
-    { tools: () => [tool], sessionId: "session-1", signal: callerSignal },
+    { tools: () => [tool], sessionId: SESSION_ID, signal: callerSignal },
     "plan",
     {},
   )
-  expect(received).toEqual({ signal: callerSignal, session: "session-1" })
+  expect(received).toEqual({ signal: callerSignal, session: SESSION_ID })
   expect(result).toEqual({ content: [{ type: "text", text: "ok" }], isError: false })
 })
 
@@ -130,7 +136,7 @@ test("a core tool answer whose framed ok is false is an isError result", async (
       Promise.resolve({ content: JSON.stringify({ ok: false, error: "no objective" }) }),
   }
   const result = await callCoreTool(
-    { tools: () => [tool], sessionId: "session-1", signal: signal() },
+    { tools: () => [tool], sessionId: SESSION_ID, signal: signal() },
     "plan",
     {},
   )

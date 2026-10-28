@@ -4,14 +4,12 @@ import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
-import { BRIDGE_TEST_TOKEN, initializeRequest } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_TOKEN, initializeRequest, SESSION_ID } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-serve-")
 
-/** Session the served engine is launched for. */
-const SESSION_ID = "session-1"
 /** Request ids of the tools/list and tools/call the served session makes. */
 const LIST_ID = 2
 const CALL_ID = 3

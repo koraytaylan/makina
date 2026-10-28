@@ -5,13 +5,7 @@ import { compareCodeUnits } from "../src/compare.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import { verifyToolDefinition } from "../src/verifyTool.ts"
-import { harness, initialize } from "./claudeMcpHarness.ts"
-
-/** Model-facing names of the core tools, in code-unit order. */
-const CORE_TOOL_NAMES = [
-  ...Object.values(MAKINA_PERMISSIONS).map(mcpToolNameOf),
-  "validate_plan",
-].sort(compareCodeUnits)
+import { CORE_TOOL_NAMES, harness, initialize } from "./claudeMcpHarness.ts"
 
 test("every permission maps to its bare name with no makina prefix", () => {
   const names = Object.values(MAKINA_PERMISSIONS).map((permission) => mcpToolNameOf(permission))

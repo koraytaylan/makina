@@ -4,25 +4,22 @@ import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
   createClaudeHost,
-  openClaudeHost,
   parseClaudeModelReference,
 } from "../src/claude/host.ts"
 import { toMcpTool } from "../src/claude/toolMapping.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage, isRefusal } from "../src/errorMessage.ts"
-import { bareToolName, MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
+import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
 import { type MakinaTool, startMakina } from "../src/plugin.ts"
 import { command, engineConfig } from "./claudeLifecycleFixtures.ts"
+import { CORE_TOOL_NAMES, SESSION_ID } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { makinaHost } from "./pluginHooks.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
 const scratch = scratchDirectories("claude-host-")
-
-/** The MCP names of the eight tools the engine serves: the permission-keyed seven, bare, plus validate_plan, which has no permission. */
-const ENGINE_TOOL_NAMES = [...Object.values(MAKINA_PERMISSIONS).map(bareToolName), "validate_plan"]
 
 /** The commands the core registers, in registration order. */
 const CORE_COMMAND_NAMES = [
@@ -34,7 +31,6 @@ const CORE_COMMAND_NAMES = [
   "makina-stop-plan",
 ]
 
-const SESSION_ID = "session-1"
 const NOT_THIS_SESSION = "refused: session is not this Claude Code session"
 
 function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
@@ -105,7 +101,7 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
 
 test("the session adapter answers only its own session's location", async () => {
   const root = await scratch()
-  const { api } = openClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
+  const { api } = createClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
   expect(await api.get({ [SESSION_ID_FIELD]: SESSION_ID })).toEqual({
     id: SESSION_ID,
     location: { directory: root },
@@ -114,7 +110,7 @@ test("the session adapter answers only its own session's location", async () => 
     NOT_THIS_SESSION,
   )
 
-  const unbound = openClaudeHost(engineConfig(root)).host.sessions.api
+  const unbound = createClaudeHost(engineConfig(root)).host.sessions.api
   expect(await rejectionMessageOf(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }))).toBe(
     NOT_THIS_SESSION,
   )
@@ -122,7 +118,7 @@ test("the session adapter answers only its own session's location", async () => 
 
 test("the session adapter refuses every role-session method by name, never resolving silently", async () => {
   const root = await scratch()
-  const { api } = openClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
+  const { api } = createClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
   const refusals: [string, () => Promise<unknown>][] = [
     ["create", () => api.create({})],
     ["remove", () => api.remove({ [SESSION_ID_FIELD]: SESSION_ID })],
@@ -201,17 +197,15 @@ test("the core registers every tool before every command, and each keyed tool is
   }
 })
 
-test("the engine serves the core tools plus makina_verify and lists every core command for host_status", async () => {
+test("the engine serves the core tools, including verify, and lists every core command for host_status", async () => {
   const root = await scratch()
-  const parts = openClaudeHost(engineConfig(root, SESSION_ID))
+  const parts = createClaudeHost(engineConfig(root, SESSION_ID))
   const unload = await withStateHome("claude-host-state-", () =>
     startMakina(parts.host, { log: () => undefined }),
   )
   try {
     const served = parts.tools().map((definition) => toMcpTool(definition).name)
-    expect([...served].sort(compareCodeUnits)).toEqual(
-      [...ENGINE_TOOL_NAMES].sort(compareCodeUnits),
-    )
+    expect([...served].sort(compareCodeUnits)).toEqual([...CORE_TOOL_NAMES])
     for (const definition of parts.tools()) {
       const permission: string | undefined = definition.permission
       if (permission !== undefined) {
@@ -230,7 +224,7 @@ test("the engine serves the core tools plus makina_verify and lists every core c
 
 test("the engine refuses commands before tools, and a tool set that is unkeyed or repeats a name", async () => {
   const root = await scratch()
-  const { host, tools, commands } = openClaudeHost(engineConfig(root, SESSION_ID))
+  const { host, tools, commands } = createClaudeHost(engineConfig(root, SESSION_ID))
   expect(await rejectionMessageOf(host.registerCommands([command("makina-plan")]))).toBe(
     "commands registered before tools; the core registers tools first",
   )
@@ -265,7 +259,7 @@ test("the engine refuses commands before tools, and a tool set that is unkeyed o
 
 test("the engine's plan tool and planning prompt name direct MCP calls, never the Code Mode wrapper", async () => {
   const root = await scratch()
-  const parts = openClaudeHost(engineConfig(root, SESSION_ID))
+  const parts = createClaudeHost(engineConfig(root, SESSION_ID))
   const unload = await withStateHome("claude-host-state-", () =>
     startMakina(parts.host, { log: () => undefined }),
   )
