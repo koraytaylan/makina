@@ -10,7 +10,7 @@ import { asRefusal } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import type { ReadinessModelLookup } from "../feasibility.ts"
 import { MAKINA_PERMISSION_PREFIX, MAKINA_PERMISSIONS } from "../permissions.ts"
-import type { MakinaHost, MakinaTool } from "../plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
 import type { SessionApi } from "../sessions.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
@@ -145,6 +145,44 @@ function engineDirectory(projectDir: string): string {
   return projectDir
 }
 
+/** The tools and commands one engine instance has installed, and the rules that install them. */
+interface EngineInstallations {
+  /** Installed tools by name; the MCP server serves exactly these. */
+  readonly tools: ReadonlyMap<string, MakinaTool>
+  readonly commands: ReturnType<typeof createCommandRegistry>
+  /** Installs a validated batch; the returned function uninstalls it. */
+  readonly install: (batch: readonly MakinaTool[]) => () => void
+  /** Registers commands; refused until a tool is installed, since the core registers tools first. */
+  readonly registerCommands: (definitions: readonly MakinaCommand[]) => void
+}
+
+/** Creates one engine instance's installed-tool map and command registry with their install rules. */
+function createEngineInstallations(): EngineInstallations {
+  const tools = new Map<string, MakinaTool>()
+  const commands = createCommandRegistry()
+  return {
+    tools,
+    commands,
+    install: (batch) => {
+      validateTools(batch, tools)
+      for (const tool of batch) {
+        tools.set(tool.name, tool)
+      }
+      return () => {
+        for (const tool of batch) {
+          tools.delete(tool.name)
+        }
+      }
+    },
+    registerCommands: (definitions) => {
+      if (tools.size === 0) {
+        throw new Error("commands registered before tools; the core registers tools first")
+      }
+      commands.register(definitions)
+    },
+  }
+}
+
 /**
  * Creates the host parts that startMakina consumes for one Claude Code session, and the
  * registries behind them. Tools must register before commands; the engine appends
@@ -153,8 +191,7 @@ function engineDirectory(projectDir: string): string {
  */
 function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   const directory = engineDirectory(config.projectDir)
-  const installed = new Map<string, MakinaTool>()
-  const commands = createCommandRegistry()
+  const installations = createEngineInstallations()
   const host: MakinaHost = {
     sessions: { api: claudeSessionApi(config, directory), dispose: () => Promise.resolve() },
     directory,
@@ -165,35 +202,31 @@ function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
     modelExists: claudeModelLookup,
     registerTools: (tools) =>
       new Promise((resolve) => {
-        const batch = [...tools, verifyToolDefinition()]
-        validateTools(batch, installed)
-        for (const tool of batch) {
-          installed.set(tool.name, tool)
-        }
+        const uninstall = installations.install([...tools, verifyToolDefinition()])
         resolve({
           dispose: () => {
-            for (const tool of batch) {
-              installed.delete(tool.name)
-            }
+            uninstall()
             return Promise.resolve()
           },
         })
       }),
     registerCommands: (definitions) =>
       new Promise<void>((resolve) => {
-        if (installed.size === 0) {
-          throw new Error("commands registered before tools; the core registers tools first")
-        }
-        commands.register(definitions)
+        installations.registerCommands(definitions)
         resolve()
       }),
   }
-  return { host, tools: () => [...installed.values()], commands }
+  return {
+    host,
+    tools: () => [...installations.tools.values()],
+    commands: installations.commands,
+  }
 }
 
 export {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
   createClaudeHost,
+  createEngineInstallations,
   parseClaudeModelReference,
 }

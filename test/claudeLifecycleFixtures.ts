@@ -1,7 +1,7 @@
 import process from "node:process"
 import type { HostPollResult, HostStatusResult } from "../src/claude/bridgeProtocol.ts"
-import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type { BridgeQueue, ClaudeEngineConfig, ClaudeHostParts } from "../src/claude/contract.ts"
+import { createEngineInstallations } from "../src/claude/host.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
@@ -70,29 +70,26 @@ function fakeQueue(events: string[] = []): { queue: BridgeQueue; calls: string[]
 }
 
 /**
- * Host parts around a test host: every tool it registers is recorded, as the engine's
- * own host does, so the router serves exactly what the host installed.
+ * Host parts around a test host: every tool it registers is installed through the engine's own
+ * bookkeeping, so the router serves exactly what the host installed.
  */
 function partsOf(host: MakinaHost): ClaudeHostParts {
-  const installed = new Map<string, MakinaTool>()
-  const commands = createCommandRegistry()
+  const installations = createEngineInstallations()
   return {
     host: {
       ...host,
       registerTools: async (definitions) => {
         const registered = await host.registerTools(definitions)
-        for (const tool of definitions) {
-          installed.set(tool.name, tool)
-        }
+        installations.install(definitions)
         return registered
       },
       registerCommands: (definitions) => {
-        commands.register(definitions)
+        installations.registerCommands(definitions)
         return host.registerCommands(definitions)
       },
     },
-    tools: () => [...installed.values()],
-    commands,
+    tools: () => [...installations.tools.values()],
+    commands: installations.commands,
   }
 }
 
@@ -154,15 +151,6 @@ function serveUntilAborted(): (
     })
 }
 
-/** An input stream that is already closed. */
-function emptyInput(): AsyncIterable<FramedLine> {
-  return {
-    [Symbol.asyncIterator]: () => ({
-      next: () => Promise.resolve({ done: true, value: undefined }),
-    }),
-  }
-}
-
 /** The parsed JSON text of an MCP tool result. */
 function textOf(result: { content: readonly { text: string }[] }): unknown {
   return JSON.parse(result.content[0]?.text ?? "null")
@@ -188,7 +176,6 @@ export {
   command,
   coreHost,
   coreMakinaHost,
-  emptyInput,
   engineConfig,
   failingDisposeHost,
   fakeQueue,

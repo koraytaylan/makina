@@ -12,7 +12,6 @@ import { serveMcp } from "../src/claude/mcpServe.ts"
 import {
   coreHost,
   coreMakinaHost,
-  emptyInput,
   engineConfig,
   fakeQueue,
   partsOf,
@@ -21,7 +20,7 @@ import {
   textOf,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { BRIDGE_TEST_TOKEN, initializeRequest, signal } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_TOKEN, framedInput, initializeRequest, signal } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 /** Longest the input-end unload may take; a poll held for BRIDGE_POLL_WAIT_MS must not be waited out. */
@@ -58,7 +57,7 @@ async function routedLifecycle(parts: ClaudeHostParts, sessionId: string | undef
     WAIT_LABEL,
   )
   const controller = new AbortController()
-  const running = lifecycle.run(emptyInput(), () => undefined, controller.signal)
+  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
   if (!captured) {
     throw new Error("serve did not receive a router")
   }

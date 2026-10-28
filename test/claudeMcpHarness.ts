@@ -1,5 +1,6 @@
 import type { BridgeJson, HostRequest } from "../src/claude/bridgeProtocol.ts"
 import { type McpToolDefinition, mcpTextResult } from "../src/claude/contract.ts"
+import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import {
   createMcpProtocol,
   ENGINE_SERVER_INFO,
@@ -10,6 +11,22 @@ import { compareCodeUnits } from "../src/compare.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../src/permissions.ts"
 
 export const SERVER_INFO = ENGINE_SERVER_INFO
+
+/** An input stream that yields each line as a framed line in order, then ends. */
+export function framedInput(lines: readonly string[]): AsyncIterable<FramedLine> {
+  const queue = [...lines]
+  return {
+    [Symbol.asyncIterator]: () => ({
+      next: () => {
+        const text = queue.shift()
+        if (text === undefined) {
+          return Promise.resolve({ done: true, value: undefined })
+        }
+        return Promise.resolve({ done: false, value: { kind: "line", text } })
+      },
+    }),
+  }
+}
 
 /** The bridge credential every fixture config carries and every bridge call presents. */
 export const BRIDGE_TEST_TOKEN = "bridge-token-value"

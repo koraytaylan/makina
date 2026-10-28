@@ -2,9 +2,13 @@ import { expect, test } from "bun:test"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
-import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
-import { BRIDGE_TEST_TOKEN, initializeRequest, SESSION_ID } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_TOKEN,
+  framedInput,
+  initializeRequest,
+  SESSION_ID,
+} from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
@@ -25,18 +29,15 @@ test("a served MCP session lists makina_verify and answers its call through the 
   const root = await scratch()
   const queue = createBridgeQueue(() => "servedverifynonce")
   const replies: string[] = []
-  const input: FramedLine[] = [
-    { kind: "line", text: INITIALIZE_REQUEST },
-    { kind: "line", text: JSON.stringify({ jsonrpc: "2.0", id: LIST_ID, method: "tools/list" }) },
-    {
-      kind: "line",
-      text: JSON.stringify({
-        jsonrpc: "2.0",
-        id: CALL_ID,
-        method: "tools/call",
-        params: { name: "verify", arguments: {} },
-      }),
-    },
+  const input = [
+    INITIALIZE_REQUEST,
+    JSON.stringify({ jsonrpc: "2.0", id: LIST_ID, method: "tools/list" }),
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: CALL_ID,
+      method: "tools/call",
+      params: { name: "verify", arguments: {} },
+    }),
   ]
   await withStateHome("claude-serve-state-", async () => {
     const lifecycle = await startClaudeServer(
@@ -45,13 +46,7 @@ test("a served MCP session lists makina_verify and answers its call through the 
       { createHost: createClaudeHost, serve: serveMcp },
     )
     await within(
-      lifecycle.run(
-        (async function* () {
-          yield* input
-        })(),
-        (line) => replies.push(line),
-        new AbortController().signal,
-      ),
+      lifecycle.run(framedInput(input), (line) => replies.push(line), new AbortController().signal),
       "claude server run",
       SERVE_RUN_TIMEOUT_MS,
     )

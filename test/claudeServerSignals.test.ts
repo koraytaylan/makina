@@ -4,6 +4,7 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Subprocess } from "bun"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
+import { frameChunks } from "../src/claude/mcpMessages.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { PLUGIN_ROOT } from "../src/claude/server.ts"
 import { CREDENTIAL_ROOT_VARIABLE } from "./claudeMcpHarness.ts"
@@ -21,18 +22,13 @@ const POLL_ID = 2
 const STATUS_ID = 3
 const scratch = scratchDirectories("claude-signal-")
 
-/** Splits a stream of bytes into its newline-terminated lines, as the MCP client reads them. */
+/** The server's stdout as its newline-framed lines, as the MCP client reads them. */
 async function* linesOf(stream: ReadableStream<Uint8Array>): AsyncGenerator<string> {
-  const decoder = new TextDecoder()
-  let buffered = ""
-  for await (const chunk of stream) {
-    buffered += decoder.decode(chunk, { stream: true })
-    let newline = buffered.indexOf("\n")
-    while (newline !== -1) {
-      yield buffered.slice(0, newline)
-      buffered = buffered.slice(newline + 1)
-      newline = buffered.indexOf("\n")
+  for await (const line of frameChunks(stream)) {
+    if (line.kind !== "line") {
+      throw new Error("server emitted an oversize line")
     }
+    yield line.text
   }
 }
 

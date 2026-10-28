@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test"
 import { mcpTextResult } from "../src/claude/contract.ts"
-import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
 import {
   fixtureTool,
+  framedInput,
   heldCalls,
   INITIALIZE,
   POLL_ATTEMPTS,
@@ -38,17 +38,7 @@ test("the serve loop keeps reading while calls are held, so a ping is answered a
     `{"jsonrpc":"2.0","id":${PING_ID},"method":"ping"}`,
     `{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`,
   ]
-  const lines: AsyncIterable<FramedLine> = {
-    [Symbol.asyncIterator]: () => ({
-      next: () => {
-        const text = queue.shift()
-        if (text === undefined) {
-          return Promise.resolve({ done: true, value: undefined })
-        }
-        return Promise.resolve({ done: false, value: { kind: "line", text } })
-      },
-    }),
-  }
+  const lines = framedInput(queue)
   const replies: string[] = []
   const serving = serveMcp(lines, (line) => replies.push(line), signal(), router)
   expect(
@@ -79,17 +69,7 @@ test("a failed reply write fails the serve loop once its in-flight work settles"
     call: () => Promise.resolve(mcpTextResult("ok", false)),
   }
   const queue = [INITIALIZE, '{"jsonrpc":"2.0","id":1,"method":"ping"}']
-  const lines: AsyncIterable<FramedLine> = {
-    [Symbol.asyncIterator]: () => ({
-      next: () => {
-        const text = queue.shift()
-        if (text === undefined) {
-          return Promise.resolve({ done: true, value: undefined })
-        }
-        return Promise.resolve({ done: false, value: { kind: "line", text } })
-      },
-    }),
-  }
+  const lines = framedInput(queue)
   const serving = serveMcp(
     lines,
     () => {
