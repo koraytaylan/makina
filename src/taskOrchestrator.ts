@@ -14,6 +14,7 @@ import {
 } from "./factoryContext.ts"
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { isPlainRecord } from "./record.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
@@ -336,9 +337,9 @@ async function driveBoundTask(entry: ActiveTask) {
   const prompt =
     task.protocol ??
     `You are the task orchestrator for ${task.slug}, reporting to the main chat; own this task from start to finish in this conversation.
-Call makina_task with action="advance" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
+Call ${MAKINA_PERMISSIONS.task} with action="advance" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
 The tool spawns and awaits YOUR developer/reviewer children, runs gates, and lands accepted work; the main chat only schedules tasks and waits for your final report.
-Before a developer pass, optionally call makina_task with action="architect" and a focused question for one read-only architecture consultation.
+Before a developer pass, optionally call ${MAKINA_PERMISSIONS.task} with action="architect" and a focused question for one read-only architecture consultation.
 When a developer fails, read its reason, attempted approaches, and failed checks, then send a specific corrective direction in instructions for the fresh developer, never blindly repeat the previous request; never copy that evidence, reports, logs or code into instructions, because the host forwards the complete failure history on every retry.
 The host retains and forwards the complete failure history on every retry; stage="architect" means action="advance" delegates implementation directly to the assigned architect (from the start for architect-owned packets, immediately for reported plan/authority blockers, repeated/deadline gate failures or exhausted review delivery, or after developer retries for takeover), who must address the task itself rather than advise or spawn another developer. Architect authority permits in-scope resolution, never plan-record edits, model substitution, self-approval or gate bypass; never direct the architect to edit plan records, because the host restores them. A genuinely contradictory contract must stop with blocker: plan evidence; the host then escalates it once to a plan amendment architect and returns the task to its architect under the amended contract.
 Keep instructions to a short focus on the approved packet and actual findings, at most ${TASK_INSTRUCTIONS_LIMIT} characters; never implement, edit, run shell commands, spawn native subagents, or claim acceptance yourself.
@@ -357,7 +358,7 @@ ${task.brief}`
   if (!entry.progress.done) {
     summary = await coordinatorTurn(
       entry,
-      `Your task is still at ${entry.progress.stage}, not finished; continue calling makina_task(action="advance") until done=true, then report its verified outcome.`,
+      `Your task is still at ${entry.progress.stage}, not finished; continue calling ${MAKINA_PERMISSIONS.task}(action="advance") until done=true, then report its verified outcome.`,
     )
   }
   if (!(entry.progress.done && entry.progress.outcome)) {
@@ -407,11 +408,11 @@ function coordinatorTurn(
       }
       if (restarts >= MAX_IDLE_RESTARTS) {
         throw new Error(
-          `task ${task.slug}: orchestrator made no makina_task call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms, ${restarts + 1} times`,
+          `task ${task.slug}: orchestrator made no ${MAKINA_PERMISSIONS.task} call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms, ${restarts + 1} times`,
           { cause: error },
         )
       }
-      prompt = `You made no makina_task call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms and were interrupted. Your task is at ${entry.progress.stage}; do not wait, poll or sleep: call makina_task(action="advance") now.`
+      prompt = `You made no ${MAKINA_PERMISSIONS.task} call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms and were interrupted. Your task is at ${entry.progress.stage}; do not wait, poll or sleep: call ${MAKINA_PERMISSIONS.task}(action="advance") now.`
       turnAttachments = undefined
       return REPEAT
     } finally {
