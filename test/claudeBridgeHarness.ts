@@ -45,7 +45,10 @@ export function okOrThrow<T extends { readonly ok: boolean }>(
   what: string,
 ): Extract<T, { readonly ok: true }> {
   if (!result.ok) {
-    throw new Error(`${what} refused: ${(result as { readonly reason: string }).reason}`)
+    if ("reason" in result) {
+      throw new Error(`${what} refused: ${String(result.reason)}`)
+    }
+    throw new Error(`${what} refused`)
   }
   return result as Extract<T, { readonly ok: true }>
 }
