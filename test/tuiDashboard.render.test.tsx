@@ -24,10 +24,11 @@ import {
 import { TIMELINE_UNGROUPED_LABEL, truncateLabel } from "../src/dashboardWaves.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { noop } from "../src/noop.ts"
-import { READABLE_TOAST_DURATION_MS, RUN_ADMISSIONS_REGISTRY } from "../src/opencode/tuiCommand.ts"
+import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
 import {
   MakinaDashboard,
   RUN_ADMISSION_GRACE_MS,
+  RUN_ADMISSIONS_REGISTRY,
   registerMakinaDashboard,
 } from "../src/opencode/tuiDashboard.tsx"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"

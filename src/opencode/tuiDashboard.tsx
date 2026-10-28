@@ -67,7 +67,6 @@ import type { ModelRef } from "../types.ts"
 import {
   invokingLocation,
   READABLE_TOAST_DURATION_MS,
-  RUN_ADMISSIONS_REGISTRY,
   registerMakinaCommands,
 } from "./tuiCommand.ts"
 
@@ -1287,6 +1286,9 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
  * queued turn behind an active one without blocking a genuine retry for long.
  */
 export const RUN_ADMISSION_GRACE_MS = 120_000
+
+/** Registry name of the dashboard's run requests being admitted, shared by every reloaded instance. */
+export const RUN_ADMISSIONS_REGISTRY = "dashboard-run-admissions"
 
 /** The checkpoint identity a run request was sent against, to tell a new checkpoint from it. */
 interface CheckpointIdentity {
