@@ -239,7 +239,7 @@ test(
   TYPE_CHECK_TIMEOUT_MS,
 )
 
-test("core holds only plain TypeScript modules, so none escapes the core type-check or compiles JSX, and spans the shared modules", async () => {
+test("core holds only plain TypeScript modules, so none escapes the core type-check or compiles JSX, and is non-vacuous", async () => {
   const boundary = await coreBoundary()
   const modules = await sourceModules()
   expect(boundary.entries).toEqual([...ENTRY_MODULES])
