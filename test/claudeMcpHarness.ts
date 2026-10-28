@@ -134,3 +134,6 @@ export function heldCalls() {
   }
   return { callTool, releases, signals }
 }
+
+/** Environment variable the test server entry reads for its scratch credential root. */
+export const CREDENTIAL_ROOT_VARIABLE = "MAKINA_TEST_CREDENTIAL_ROOT"

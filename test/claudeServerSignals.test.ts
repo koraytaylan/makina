@@ -6,12 +6,11 @@ import type { Subprocess } from "bun"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { PLUGIN_ROOT } from "../src/claude/server.ts"
+import { CREDENTIAL_ROOT_VARIABLE } from "./claudeMcpHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
 const SERVER_ENTRY = join(PLUGIN_ROOT, "test", "claudeServerEntry.ts")
-/** Environment variable the test entry reads for its scratch credential root. */
-const CREDENTIAL_ROOT_VARIABLE = "MAKINA_TEST_CREDENTIAL_ROOT"
 /** Bound on every reply and exit the probe waits for, so a hung server fails instead of stalling. */
 const REPLY_TIMEOUT_MS = 10_000
 const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"

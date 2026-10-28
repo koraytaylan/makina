@@ -1,8 +1,13 @@
 import { expect, test } from "bun:test"
+import { MAX_CORE_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
+import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
+import type { ClaudeHostParts } from "../src/claude/contract.ts"
 import { callCoreTool, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { MakinaTool } from "../src/plugin.ts"
+import { settleTo } from "./claudeBridgeHarness.ts"
 import {
   coreHost,
+  coreMakinaHost,
   emptyInput,
   engineConfig,
   failingDisposeHost,
@@ -18,7 +23,8 @@ import { within } from "./timing.ts"
 /** The rejection an awaited promise settles with, or a marker error when it resolves. */
 function labelledRejectionOf(work: Promise<unknown>, label: string): Promise<unknown> {
   return within(
-    work.then(
+    settleTo(
+      work,
       () => new Error(`${label} resolved`),
       (caught: unknown) => caught,
     ),
@@ -194,6 +200,63 @@ test("a failed host startup releases the bridge queue and rethrows the startup f
   )
   expect(error).toBe(startup)
   expect(events).toEqual(["queue.close"])
+})
+
+test("a core call past its lane limit is refused at once, and the held calls still settle", async () => {
+  const events: string[] = []
+  const { queue } = fakeQueue(events)
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const blocking: MakinaTool = {
+    name: "makina_block",
+    description: "holds until released",
+    input: { type: "object" },
+    execute: async () => {
+      await gate
+      return { content: "released" }
+    },
+  }
+  const base = coreMakinaHost(events)
+  const parts: ClaudeHostParts = {
+    host: base,
+    tools: () => [blocking],
+    commands: createCommandRegistry(),
+  }
+  let refused: unknown
+  let settled: unknown[] = []
+  const lifecycle = await within(
+    startClaudeServer(engineConfig(projectDirectory(), "session-lane"), queue, {
+      createHost: () => parts,
+      serve: async (_input, _output, stop, router) => {
+        const held = Array.from({ length: MAX_CORE_CALLS_IN_FLIGHT }, () =>
+          router.call("makina_block", {}, stop),
+        )
+        refused = await router.call("makina_block", {}, stop)
+        release()
+        settled = await Promise.all(held)
+      },
+    }),
+    WAIT_LABEL,
+  )
+  await within(
+    lifecycle.run(emptyInput(), () => undefined, signal()),
+    "lane run",
+  )
+  expect(refused).toEqual({
+    content: [
+      {
+        type: "text",
+        text: "refused: too many calls to this tool are in flight; retry once one settles",
+      },
+    ],
+    isError: true,
+  })
+  expect(settled).toHaveLength(MAX_CORE_CALLS_IN_FLIGHT)
+  for (const outcome of settled) {
+    expect(outcome).toEqual({ content: [{ type: "text", text: "released" }], isError: false })
+  }
 })
 
 test("a core tool call with a session id runs the tool with that id and its signal", async () => {

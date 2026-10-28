@@ -5,9 +5,7 @@
  */
 
 import { runSession } from "../src/claude/server.ts"
-
-/** Environment variable the signal test sets to its scratch credential root. */
-const CREDENTIAL_ROOT_VARIABLE = "MAKINA_TEST_CREDENTIAL_ROOT"
+import { CREDENTIAL_ROOT_VARIABLE } from "./claudeMcpHarness.ts"
 
 const credentialRoot = Bun.env[CREDENTIAL_ROOT_VARIABLE]
 if (!credentialRoot) {

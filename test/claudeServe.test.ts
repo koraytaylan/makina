@@ -7,6 +7,10 @@ import { serveMcp } from "../src/claude/mcpServe.ts"
 import { BRIDGE_TEST_TOKEN, initializeRequest, SESSION_ID } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
+import { within } from "./timing.ts"
+
+/** Bound on the whole serve run, so a hung server fails at a named limit instead of the runner timeout. */
+const SERVE_RUN_TIMEOUT_MS = 10_000
 
 const scratch = scratchDirectories("claude-serve-")
 
@@ -40,12 +44,16 @@ test("a served MCP session lists makina_verify and answers its call through the 
       queue,
       { createHost: createClaudeHost, serve: serveMcp },
     )
-    await lifecycle.run(
-      (async function* () {
-        yield* input
-      })(),
-      (line) => replies.push(line),
-      new AbortController().signal,
+    await within(
+      lifecycle.run(
+        (async function* () {
+          yield* input
+        })(),
+        (line) => replies.push(line),
+        new AbortController().signal,
+      ),
+      "claude server run",
+      SERVE_RUN_TIMEOUT_MS,
     )
   })
   const byId = new Map(replies.map((line) => [JSON.parse(line).id, JSON.parse(line)]))
