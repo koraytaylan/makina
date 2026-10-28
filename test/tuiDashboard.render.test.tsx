@@ -14,7 +14,6 @@ import {
   stopRequestPath,
   stopRequestReason,
 } from "../src/checkpoint.ts"
-import { RUN_ADMISSIONS_REGISTRY } from "../src/dashboard.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -25,7 +24,7 @@ import {
 import { TIMELINE_UNGROUPED_LABEL, truncateLabel } from "../src/dashboardWaves.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { noop } from "../src/noop.ts"
-import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
+import { READABLE_TOAST_DURATION_MS, RUN_ADMISSIONS_REGISTRY } from "../src/opencode/tuiCommand.ts"
 import {
   MakinaDashboard,
   RUN_ADMISSION_GRACE_MS,

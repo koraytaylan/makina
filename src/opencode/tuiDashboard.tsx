@@ -18,7 +18,6 @@ import {
   type DashboardTask,
   executionMayBeLive,
   loadDashboardPlans,
-  RUN_ADMISSIONS_REGISTRY,
   runReason,
   sameDashboardPlans,
 } from "../dashboard.ts"
@@ -66,6 +65,7 @@ import type { ModelRef } from "../types.ts"
 import {
   invokingLocation,
   READABLE_TOAST_DURATION_MS,
+  RUN_ADMISSIONS_REGISTRY,
   registerMakinaCommands,
 } from "./tuiCommand.ts"
 

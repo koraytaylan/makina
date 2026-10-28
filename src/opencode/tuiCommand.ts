@@ -78,6 +78,9 @@ export function invokingLocation(context: TuiContext): TuiLocation {
  */
 export const READABLE_TOAST_DURATION_MS = 6000
 
+/** Registry name of the dashboard's run requests being admitted, shared by every reloaded instance. */
+export const RUN_ADMISSIONS_REGISTRY = "dashboard-run-admissions"
+
 /**
  * The checkout root a settings command acts on, or undefined after one refusal
  * toast titled `refusalTitle` when the invoking location is not inside a Git
