@@ -22,6 +22,8 @@ import { pollUntil } from "./timing.ts"
 const SECOND: HostRequest = { ...NOTICE, id: "boot-2", payload: { text: "second" } }
 const FAILURE_COUNT = 7
 const DOUBLING = 2
+/** Consecutive unreadable polls before the loop stops, the bound modLoop.ts names. */
+const MALFORMED_RUN = 3
 /** Backoff sleeps after each consecutive poll failure: doubling from the base, then capped. */
 const BACKOFF_SERIES_MS = Array.from({ length: FAILURE_COUNT }, (_, index) =>
   Math.min(BRIDGE_RETRY_BACKOFF_MS * DOUBLING ** index, RETRY_BACKOFF_CEILING_MS),
@@ -190,4 +192,18 @@ test("an unauthorized poll makes the loop read the credential file again before 
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.polls.map((args) => args.token)).toEqual(["stale-token", "rotated-token"])
   expect(h.log.tokenReads).toBe(2)
+})
+
+test("a run of unreadable host_poll replies stops the loop with one report, not an endless retry", async () => {
+  const overLimit = {
+    content: [
+      { type: "text", text: "Error: result (64496 characters) exceeds maximum allowed tokens." },
+    ],
+    isError: true,
+  }
+  const h = scriptedPorts({ polls: [overLimit, overLimit, overLimit, CLOSED] })
+  expect(await run(h.ports)).toBe("malformed")
+  expect(h.log.polls).toHaveLength(MALFORMED_RUN)
+  expect(h.log.sleeps).toEqual(BACKOFF_SERIES_MS.slice(0, MALFORMED_RUN - 1))
+  expect(h.log.reports.at(-1)).toContain("reload the plugin to restart the bridge")
 })

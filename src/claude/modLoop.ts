@@ -49,6 +49,24 @@ interface LoopSession {
   readonly delivery: DeliveryState
 }
 
+/** Consecutive unparseable host_poll replies the loop retries before it stops; the same backlog returns each time. */
+const MAX_MALFORMED_POLL_REPLIES = 3
+
+/**
+ * A host_poll reply the mod cannot parse, such as Claude Code's error text for an over-limit
+ * result. Its backlog returns unchanged, so only a bounded run of them is retried.
+ */
+class MalformedPollReply extends Error {}
+
+/** Parses one host_poll MCP result; any shape or JSON failure is a MalformedPollReply. */
+function parsePollReply(raw: unknown): HostPollResult {
+  try {
+    return parseHostPollResult(parseToolPayload(raw))
+  } catch (error) {
+    throw new MalformedPollReply(errorMessage(error), { cause: error })
+  }
+}
+
 /** One poll and the deliveries it carries; undefined means keep polling. */
 async function pollCycle(
   options: ModLoopOptions,
@@ -57,9 +75,7 @@ async function pollCycle(
   const { loopId, ports } = options
   const token = session.token ?? (await ports.readToken())
   session.token = token
-  const polled = parseHostPollResult(
-    parseToolPayload(await ports.poll({ waitMs: BRIDGE_POLL_WAIT_MS, loopId, token })),
-  )
+  const polled = parsePollReply(await ports.poll({ waitMs: BRIDGE_POLL_WAIT_MS, loopId, token }))
   if (!polled.ok) {
     if (polled.reason === "closed") {
       return "closed"
@@ -197,7 +213,7 @@ interface ModLoopOptions {
 }
 
 /** Why runModLoop returned. */
-export type ModLoopExit = "closed" | "superseded" | "aborted"
+export type ModLoopExit = "closed" | "superseded" | "aborted" | "malformed"
 
 /**
  * Runs the poll loop until it closes, is superseded or aborts. Each cycle is one
@@ -210,6 +226,7 @@ export function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
     delivery: { applied: new Map(), acked: new Set() },
   }
   let failures = 0
+  let malformed = 0
   return repeatSequentially<ModLoopExit>(async () => {
     if (options.signal.aborted) {
       return "aborted"
@@ -217,10 +234,20 @@ export function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
     try {
       const exit = await pollCycle(options, session)
       failures = 0
+      malformed = 0
       if (exit !== undefined) {
         return exit
       }
     } catch (error) {
+      if (error instanceof MalformedPollReply) {
+        malformed += 1
+        if (malformed === MAX_MALFORMED_POLL_REPLIES) {
+          options.ports.report(
+            `host_poll reply is unreadable (${errorMessage(error)}); reload the plugin to restart the bridge`,
+          )
+          return "malformed"
+        }
+      }
       failures += 1
       const delay = retryDelayMs(failures)
       options.ports.report(`bridge loop retrying in ${delay} ms: ${errorMessage(error)}`)
