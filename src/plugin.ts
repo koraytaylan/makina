@@ -324,19 +324,12 @@ export interface MakinaSetupOptions {
   log?: Log
 }
 
-interface AutoResumeScope {
+type AutoResumeScope = Pick<
+  PluginWorkflows,
+  "api" | "modelExists" | "log" | "lifetime" | "repairs" | "keepRunLocationLoaded"
+> & {
   /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
   directory: string | undefined
-  api: SessionApi
-  /** Shared host catalog lookup for the resumed runs' role models. */
-  modelExists: ReadinessModelLookup
-  log: Log
-  /** Plugin lifetime; ending it abandons waits and admissions but never clears a saved marker. */
-  lifetime: PluginLifetime
-  /** Repairs a resumed run that settles failed, as for any background run. */
-  repairs: RepairAgents
-  /** Keeps a resumed run's invoking location loaded, as for any background run. */
-  keepRunLocationLoaded: MakinaHost["keepRunLocationLoaded"]
   /** Backoff budget for a predecessor's still-held run lock. */
   lockWait: LockWaitBudget
 }
