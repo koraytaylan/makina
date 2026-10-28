@@ -56,12 +56,6 @@ export interface SessionApi {
   /** Remove the adapter's variables only after the role has stopped. */
   clearEnvironment?: (input: { sessionID: string }) => Promise<void>
   /**
-   * Plugin-owned adapter capability: hold the session's next model step in the
-   * host's `context` hook, before any model request, until released; the hold
-   * then fails that step, so no request is ever sent.
-   */
-  holdExecution?: (input: { sessionID: string }) => ExecutionHold
-  /**
    * Delete a child role session whose setup failed (see discardFailedRoleSession);
    * finished roles are retained for inspection (see finishRoleSession).
    */
@@ -115,12 +109,6 @@ type PromptInput = Parameters<SessionApi["prompt"]>[0]
 /** A slash-command invocation as core reads it: its session, delivery and prompt. */
 export type CommandRequest = Readonly<Pick<PromptInput, "sessionID" | "delivery">> & {
   readonly prompt: Readonly<Pick<PromptInput, "text">> & PromptAttachments
-}
-
-/** A held session step: `engaged` settles once the host's step reaches the hold. */
-export interface ExecutionHold {
-  engaged: Promise<void>
-  release: () => void
 }
 
 /** Frame stamped on final reports the invoking agent relays to the user. */

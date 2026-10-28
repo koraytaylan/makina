@@ -4,9 +4,9 @@ import {
   isAnchorTranscript,
   type LocationAnchorOptions,
   MAX_ANCHOR_STARTS,
+  type OpenCodeSessionApi,
   startLocationAnchor,
 } from "../src/opencode/locationAnchor.ts"
-import type { SessionApi } from "../src/sessions.ts"
 import { pollUntil, within } from "./timing.ts"
 
 const POLLS = 200
@@ -14,7 +14,7 @@ const POLL_MS = 5
 const PARENT_MODEL = { providerID: "test", id: "chosen" }
 
 interface AnchorHost {
-  api: SessionApi
+  api: OpenCodeSessionApi
   calls: string[]
   created: Record<string, unknown>[]
 }
@@ -70,7 +70,7 @@ function anchorHost(options: { endEarly?: boolean; promptFailure?: Error } = {})
         },
       }
     },
-  } as unknown as SessionApi
+  } as unknown as OpenCodeSessionApi
   return { api, calls, created }
 }
 

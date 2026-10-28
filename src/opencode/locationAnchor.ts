@@ -17,7 +17,6 @@ import { isPlainRecord } from "../record.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
 import {
   boundedHostRequest,
-  type ExecutionHold,
   HOST_REQUEST_TIMEOUT_MS,
   type SessionApi,
   SessionInterruptedError,
@@ -28,7 +27,7 @@ import {
 const ANCHOR_ENGAGE_TIMEOUT_MS = HOST_REQUEST_TIMEOUT_MS
 
 async function keepAnchored(
-  api: SessionApi,
+  api: OpenCodeSessionApi,
   options: LocationAnchorOptions,
   signal: AbortSignal,
 ): Promise<void> {
@@ -62,8 +61,8 @@ async function keepAnchored(
 
 /** Run one anchor until its execution ends or `signal` aborts, then remove it. */
 async function anchorOnce(
-  api: SessionApi,
-  hold: NonNullable<SessionApi["holdExecution"]>,
+  api: OpenCodeSessionApi,
+  hold: NonNullable<OpenCodeSessionApi["holdExecution"]>,
   options: LocationAnchorOptions,
   signal: AbortSignal,
 ): Promise<void> {
@@ -189,6 +188,22 @@ export function anchorTitle(slug: string): string {
 /** Anchor sessions one run may start; an anchor ends early only when something else stops it. */
 export const MAX_ANCHOR_STARTS = 4
 
+/** A held session step: `engaged` settles once the host's step reaches the hold. */
+export interface ExecutionHold {
+  engaged: Promise<void>
+  release: () => void
+}
+
+/** The OpenCode session adapter: the core session API plus execution holds. */
+export interface OpenCodeSessionApi extends SessionApi {
+  /**
+   * Plugin-owned adapter capability: hold the session's next model step in the
+   * host's `context` hook, before any model request, until released; the hold
+   * then fails that step, so no request is ever sent.
+   */
+  holdExecution?: (input: { sessionID: string }) => ExecutionHold
+}
+
 export interface LocationAnchorOptions {
   /** The invoking session; the anchor inherits its location and model. */
   parentID: string
@@ -223,7 +238,7 @@ export function isAnchorTranscript(messages: readonly unknown[]): boolean {
  * resolves once it is gone; it never rejects.
  */
 export function startLocationAnchor(
-  api: SessionApi,
+  api: OpenCodeSessionApi,
   options: LocationAnchorOptions,
 ): () => Promise<void> {
   const controller = new AbortController()

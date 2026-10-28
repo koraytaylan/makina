@@ -9,9 +9,13 @@ import { noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
-import type { ExecutionHold, SessionApi } from "../sessions.ts"
+import type { SessionApi } from "../sessions.ts"
 import { verificationShellRestricted } from "../verification.ts"
-import { isAnchorTranscript } from "./locationAnchor.ts"
+import {
+  type ExecutionHold,
+  isAnchorTranscript,
+  type OpenCodeSessionApi,
+} from "./locationAnchor.ts"
 
 /** Add one core tool under the makina namespace, with its permission when it has one. */
 export function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
@@ -62,7 +66,7 @@ function environmentRegistry(): EnvironmentRegistry {
 
 /** Adapt native sessions using supported tool/shell hooks; native SessionDomain has no environment setter. */
 export async function pluginSessions(context: PluginContext): Promise<{
-  api: SessionApi
+  api: OpenCodeSessionApi
   dispose: () => Promise<void>
 }> {
   const registry = environmentRegistry()
@@ -238,7 +242,7 @@ function sessionAdapter(
   context: PluginContext,
   registry: EnvironmentRegistry,
   owner: symbol,
-): SessionApi {
+): OpenCodeSessionApi {
   return new Proxy(context.session, {
     get(target, key) {
       if (key === "ownsCompactedTurn")
@@ -285,5 +289,5 @@ function sessionAdapter(
       const value: unknown = Reflect.get(target, key, target)
       return typeof value === "function" ? value.bind(target) : value
     },
-  }) satisfies Omit<SessionApi, "prompt"> as SessionApi
+  }) satisfies Omit<SessionApi, "prompt"> as OpenCodeSessionApi
 }
