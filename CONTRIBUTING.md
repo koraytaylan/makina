@@ -240,7 +240,7 @@ reviewers must check these manually:
   harnesses `test/claudeBridgeHarness.ts`, `test/claudeLifecycleFixtures.ts`,
   `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process
   harnesses `test/claudeRoleHarness.ts`, `test/claudeRoleBridgeHarness.ts`,
-  `test/claudeRoleLifecycleFixtures.ts` and `test/fixtures/claudeStub.ts`, the
+  `test/claudeRoleLifecycleFixtures.ts`, `test/claudeRoleProcessHarness.ts`, `test/claudeSessionApiHarness.ts`, the stub fixtures `test/fixtures/claudeStub.ts`, `test/fixtures/claudeStubNames.ts`, `test/fixtures/claudeStubRecords.ts` and `test/fixtures/claudeStubTurns.ts`, the
   host-neutral `test/neutralSession.ts`, and `commitAll` from `src/git.ts`) and
   extend them in place.
 - Stay independent of the developer's machine: never assign `process.env`
