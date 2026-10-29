@@ -248,7 +248,14 @@ async function refusalOf(work: Promise<unknown>): Promise<string> {
 }
 
 function assistant(messageId: string, text: string, stopReason: string | null = "end_turn") {
-  return { kind: "assistant" as const, messageId, text, model: "claude-sonnet-5", stopReason }
+  return {
+    kind: "assistant" as const,
+    messageId,
+    text,
+    model: "claude-sonnet-5",
+    stopReason,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+  }
 }
 
 function turn(

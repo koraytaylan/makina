@@ -53,6 +53,8 @@ export type RoleEvent =
       readonly text: string
       readonly model: string
       readonly stopReason: string | null
+      /** The usage this message reports; a turn that ends without a result total is billed from these. */
+      readonly tokens: TokenTotals
     }
   | {
       readonly kind: "turn"

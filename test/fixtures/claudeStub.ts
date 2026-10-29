@@ -89,14 +89,14 @@ function initRecord(argv: readonly string[], sessionId: string): Json {
   }
 }
 
-function resultRecord(sessionId: string, text: string, subtype: string): Json {
+function resultRecord(sessionId: string, text: string, subtype: string, usage: Json): Json {
   return {
     type: "result",
     subtype,
     is_error: subtype !== "success",
     result: text,
     session_id: sessionId,
-    usage: ZERO_USAGE,
+    usage,
   }
 }
 
@@ -140,7 +140,7 @@ function handleControl(state: StubState, record: Json): void {
           response: { subtype: "success", request_id: requestId, response: {} },
         })
       }, LATE_INTERRUPT_ACK_MS)
-      if (state.turnOpen) finishTurn(state, "error_during_execution", "Request interrupted by user")
+      interruptTurn(state)
       return
     }
     if (state.mode === "interrupt-error") {
@@ -154,17 +154,53 @@ function handleControl(state: StubState, record: Json): void {
       type: "control_response",
       response: { subtype: "success", request_id: requestId, response: {} },
     })
-    if (state.turnOpen) finishTurn(state, "error_during_execution", "Request interrupted by user")
+    interruptTurn(state)
   }
 }
 
-function finishTurn(state: StubState, subtype: string, text: string): void {
+/** Usage an interrupted turn's result reports: none, as Claude Code's does for a stopped turn. */
+const INTERRUPTED_RESULT_USAGE = {
+  input_tokens: 0,
+  output_tokens: 0,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 0,
+  output_tokens_details: { thinking_tokens: 0 },
+}
+
+/** Ends an open turn as interrupted: its partial assistant message carries the billed usage. */
+function interruptTurn(state: StubState): void {
+  if (!state.turnOpen) return
+  emit({
+    type: "assistant",
+    message: {
+      id: "msg_stub_partial",
+      model: "claude-haiku-5-5",
+      stop_reason: null,
+      content: [{ type: "text", text: "" }],
+      usage: ZERO_USAGE,
+    },
+    session_id: state.sessionId,
+  })
+  finishTurn(
+    state,
+    "error_during_execution",
+    "Request interrupted by user",
+    INTERRUPTED_RESULT_USAGE,
+  )
+}
+
+function finishTurn(
+  state: StubState,
+  subtype: string,
+  text: string,
+  usage: Json = ZERO_USAGE,
+): void {
   if (state.turnTimer !== undefined) clearTimeout(state.turnTimer)
   state.turnTimer = undefined
   state.turnOpen = false
   const sessionId = state.mode === "result-session" ? OTHER_SESSION_ID : state.sessionId
-  emit(resultRecord(sessionId, text, subtype))
-  if (state.mode === "double-result") emit(resultRecord(state.sessionId, text, subtype))
+  emit(resultRecord(sessionId, text, subtype, usage))
+  if (state.mode === "double-result") emit(resultRecord(state.sessionId, text, subtype, usage))
 }
 
 function startTurn(state: StubState): void {
@@ -179,7 +215,7 @@ function startTurn(state: StubState): void {
   }
   if (mode === "exit-on-turn") process.exit(EXIT_ON_TURN_CODE)
   if (mode === "unsolicited-result") {
-    emit(resultRecord(sessionId, "unasked", "success"))
+    emit(resultRecord(sessionId, "unasked", "success", ZERO_USAGE))
     return
   }
   if (mode !== "no-init") emit(initRecord(state.argv, sessionId))

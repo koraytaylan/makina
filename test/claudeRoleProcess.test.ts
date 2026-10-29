@@ -149,6 +149,7 @@ test("a started role runs a turn and reports its text, model and per-turn usage"
     text: "ALPHA-7",
     model: "claude-haiku-5-5",
     stopReason: null,
+    tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
   })
   expect(role.sessionId).toBe(spec.sessionId)
   await within(role.close(CLOSE_GRACE_MS), "close")
@@ -283,6 +284,17 @@ test("a start is refused while another live engine supervises the session's reco
     child.kill("SIGKILL")
     owner.kill("SIGKILL")
   }
+})
+
+test("an interrupted turn is billed from its assistant usage, since its result reports none", async () => {
+  const { role } = await startStub({ [STUB_MODE]: "hang-turn" })
+  await within(role.send("admission-1", "long task"), "send")
+  await within(role.interrupt(NO_SIGNAL), "interrupt")
+  const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  expect(turn.outcome).toBe("interrupted")
+  // The stub reports 9 output tokens of which 4 are thinking, so the billed output is 5.
+  expect(turn.tokens).toEqual({ input: 2, output: 5, reasoning: 4, cacheRead: 11, cacheWrite: 14 })
+  await within(role.close(CLOSE_GRACE_MS), "close")
 })
 
 test("interrupt ends the running turn as interrupted and the process stays up", async () => {
@@ -592,11 +604,13 @@ test("send refuses an empty admission, empty text, a reused admission and a seco
   await expect(role.send("admission-2", "again")).rejects.toThrow("a turn is already in flight")
   await within(role.interrupt(NO_SIGNAL), "interrupt")
   await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  const settled = role.events().length
   await expect(role.send("admission-1", "task")).rejects.toThrow(
     "admission admission-1 was already sent",
   )
   expect(turnEventsOf(role).map((event) => event.admissionId)).toEqual(["admission-1"])
-  expect(role.events().length).toBe(before + 1)
+  expect(role.events().length).toBe(settled)
+  expect(settled).toBeGreaterThan(before)
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
 

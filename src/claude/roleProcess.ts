@@ -29,7 +29,7 @@ import { ignoreRejection } from "../noop.ts"
 import { isPlainRecord } from "../record.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
-import { emptyTokens } from "../tokenUsage.ts"
+import { emptyTokens, sumTokens, type TokenTotals, totalTokens } from "../tokenUsage.ts"
 import {
   type CreateRoleProcess,
   ROLE_SESSION_ID_PATTERN,
@@ -91,6 +91,8 @@ const ROLE_RECORD_FILE = "role.json"
 
 interface Turn {
   readonly admissionId: string
+  /** Index in the process's events of the turn's first event; its assistant records are the turn's own. */
+  readonly eventStart: number
   interruptRequested: boolean
   initValidated: boolean
   readonly done: Promise<TurnEvent>
@@ -543,7 +545,7 @@ function completeTurn(session: Session, result: RoleResultLine): void {
   settleTurn(session, turn, {
     outcome: interrupted ? "interrupted" : result.outcome,
     error: result.error,
-    tokens: result.tokens,
+    tokens: settledTokens(session, turn, result.tokens),
   })
 }
 
@@ -611,7 +613,11 @@ function finish(session: Session): void {
   const turn = session.pendingTurn
   if (turn !== undefined) {
     const outcome: TurnOutcome = session.closing ? "interrupted" : "failed"
-    settleTurn(session, turn, { outcome, error: exitMessage(session, exit), tokens: emptyTokens() })
+    settleTurn(session, turn, {
+      outcome,
+      error: exitMessage(session, exit),
+      tokens: settledTokens(session, turn, emptyTokens()),
+    })
   }
   for (const [id, waiter] of session.controls) {
     session.controls.delete(id)
@@ -662,7 +668,7 @@ async function sendTurn(session: Session, admissionId: string, text: string): Pr
     await writeRoleRecord(session.spec, true)
     session.turnSent = true
   }
-  const turn = newTurn(admissionId)
+  const turn = newTurn(admissionId, session.events.length)
   session.turns.set(admissionId, turn)
   session.pendingTurn = turn
   await writeLine(session, {
@@ -673,12 +679,29 @@ async function sendTurn(session: Session, admissionId: string, text: string): Pr
   })
 }
 
-function newTurn(admissionId: string): Turn {
+function newTurn(admissionId: string, eventStart: number): Turn {
   let settle: (event: TurnEvent) => void = () => undefined
   const done = new Promise<TurnEvent>((resolve) => {
     settle = resolve
   })
-  return { admissionId, interruptRequested: false, initValidated: false, done, settle }
+  return { admissionId, eventStart, interruptRequested: false, initValidated: false, done, settle }
+}
+
+/**
+ * The turn's billed usage: the result's total, or, when the result reports none (an interrupted turn
+ * does), the sum of its assistant messages' usage, counting each message once with its last record.
+ */
+function settledTokens(session: Session, turn: Turn, reported: TokenTotals): TokenTotals {
+  if (totalTokens(reported) > 0) {
+    return reported
+  }
+  const perMessage = new Map<string, TokenTotals>()
+  for (const event of session.events.slice(turn.eventStart)) {
+    if (event.kind === "assistant") {
+      perMessage.set(event.messageId, event.tokens)
+    }
+  }
+  return sumTokens(perMessage.values())
 }
 
 /** Resolves with the turn's event; an abort rejects only this wait, and the turn keeps running. */

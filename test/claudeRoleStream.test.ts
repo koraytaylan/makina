@@ -37,6 +37,42 @@ test("an init record is classified with the session, checkout, permission mode, 
   })
 })
 
+test("an assistant record carries its message usage, and a message without usage reports none", () => {
+  const usage = {
+    input_tokens: 2,
+    output_tokens: 9,
+    cache_read_input_tokens: 11,
+    cache_creation_input_tokens: 14,
+    output_tokens_details: { thinking_tokens: 4 },
+  }
+  const withUsage = parseRoleStreamLine(
+    line({
+      type: "assistant",
+      message: { id: "msg_u", model: "claude-haiku-5-5", stop_reason: null, content: [], usage },
+    }),
+  )
+  expect(withUsage).toMatchObject({
+    kind: "event",
+    event: {
+      kind: "assistant",
+      tokens: { input: 2, output: 5, reasoning: 4, cacheRead: 11, cacheWrite: 14 },
+    },
+  })
+  const withoutUsage = parseRoleStreamLine(
+    line({
+      type: "assistant",
+      message: { id: "msg_n", model: "claude-haiku-5-5", stop_reason: null, content: [] },
+    }),
+  )
+  expect(withoutUsage).toMatchObject({
+    kind: "event",
+    event: {
+      kind: "assistant",
+      tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
+    },
+  })
+})
+
 test("an assistant record keeps its text blocks in order and no tool-use text", () => {
   const parsed = parseRoleStreamLine(
     line({
@@ -61,6 +97,7 @@ test("an assistant record keeps its text blocks in order and no tool-use text", 
       text: "ALPHA-7",
       model: "claude-haiku-5-5",
       stopReason: "end_turn",
+      tokens: { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
     },
   })
 })

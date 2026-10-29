@@ -7,7 +7,7 @@
 
 import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
-import type { TokenTotals } from "../tokenUsage.ts"
+import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
 import type { RoleEvent } from "./roleContract.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
@@ -124,7 +124,16 @@ function assistantEvent(record: RecordFields): AssistantEvent {
     text: textOf(message.content),
     model: requiredString(message, "model"),
     stopReason,
+    tokens: messageTokens(message),
   }
+}
+
+/** A message's own usage, or none when the record reports no usage. */
+function messageTokens(message: RecordFields): TokenTotals {
+  if (message.usage === undefined) {
+    return emptyTokens()
+  }
+  return tokensOf(requiredRecord(message, "usage"))
 }
 
 /** Concatenated text blocks; tool-use and other blocks contribute nothing to the text. */
