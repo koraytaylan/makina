@@ -69,8 +69,11 @@ export function fakeRoles(
     const specs: RoleSpec[] = []
     const handle: RoleProcess = {
       sessionId: `fake-${made.length}`,
-      start: (spec) => {
+      start: (spec, signal) => {
         specs.push(spec)
+        if (signal.aborted) {
+          return Promise.reject(new Error("role start was aborted before any process was spawned"))
+        }
         if (options.startError !== undefined) {
           return Promise.reject(options.startError)
         }

@@ -85,6 +85,19 @@ test("a role whose process exits outside a drain restarts with its spec until th
   expect(supervisor.process("resume")).toBeUndefined()
 })
 
+test("a restart after the start's prompt signal aborted still revives the role", async () => {
+  const roles = fakeRoles()
+  const supervisor = supervisorOver(roles.create)
+  const prompt = new AbortController()
+  await within(supervisor.start(lifecycleRoleSpec("revive"), prompt.signal), LABEL)
+  prompt.abort()
+  roles.made[0]?.crash()
+  await pollUntil(() => roles.made.length > 1 || supervisor.size() === 0, POLL)
+  expect(roles.made).toHaveLength(2)
+  expect(supervisor.size()).toBe(1)
+  await within(supervisor.drain(), LABEL)
+})
+
 /** The role process index whose restart is refused in the restart-failure test. */
 const REFUSED_RESTART = 1
 

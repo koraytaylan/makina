@@ -63,7 +63,6 @@ interface Launch {
 /** One role the supervisor holds: its spec, the launch serving it and its restart and drain state. */
 interface LiveRole {
   readonly spec: RoleSpec
-  readonly signal: AbortSignal
   launch: Launch
   restarts: number
   draining: boolean
@@ -120,7 +119,8 @@ async function superviseRole(
     return
   }
   role.restarts += 1
-  const restart = launchRole(options, records, role.spec, role.signal)
+  // A restart has no caller to cancel it: the start's own initialize timeout bounds it, and drain closes it.
+  const restart = launchRole(options, records, role.spec, new AbortController().signal)
   role.launch = restart
   try {
     await restart.started
@@ -175,7 +175,6 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       admitRole(live, spec.sessionId)
       const role: LiveRole = {
         spec,
-        signal,
         launch: launchRole(options, records, spec, signal),
         restarts: 0,
         draining: false,
