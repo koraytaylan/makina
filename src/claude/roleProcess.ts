@@ -75,6 +75,8 @@ const MAX_ROLE_STREAM_LINE_BYTES = 4_194_304
 const MAX_ROLE_TURN_BYTES = 1_048_576
 const ROLE_START_TIMEOUT_MS = 30_000
 const ROLE_CONTROL_TIMEOUT_MS = 30_000
+/** Most events one role process records for its lifetime; past it the process fails closed. */
+export const MAX_ROLE_PROCESS_EVENTS = 100_000
 /** Control requests whose waiter gave up (abort or timeout) and may still be answered; more than this fails the process. */
 const MAX_ABANDONED_CONTROL_REQUESTS = 64
 /** Grace after the process exits for its last stdout records to drain before the process settles. */
@@ -462,7 +464,7 @@ function dispatch(session: Session, line: RoleStreamLine): void {
   } else if (line.kind === "control") {
     answerControl(session, line)
   } else if (line.kind === "event") {
-    session.events.push(line.event)
+    recordEvent(session, line.event)
   }
 }
 
@@ -567,8 +569,20 @@ function settleTurn(session: Session, turn: Turn, result: TurnResult): void {
     session.pendingTurn = undefined
   }
   const event: TurnEvent = { kind: "turn", admissionId: turn.admissionId, ...result }
-  session.events.push(event)
+  recordEvent(session, event)
   turn.settle(event)
+}
+
+/**
+ * Appends one event to the process's record. A process past its bound fails closed: the event is
+ * dropped and the process is killed, so the record never grows without limit.
+ */
+function recordEvent(session: Session, event: RoleEvent): void {
+  if (session.events.length >= MAX_ROLE_PROCESS_EVENTS) {
+    failSession(session, `role process recorded more than ${MAX_ROLE_PROCESS_EVENTS} events`)
+    return
+  }
+  session.events.push(event)
 }
 
 function answerControl(session: Session, line: RoleControlLine): void {
@@ -622,7 +636,7 @@ function finish(session: Session): void {
   session.child?.stdout.destroy()
   session.child?.stderr.destroy()
   const exit = session.exitRecord
-  session.events.push(exit)
+  recordEvent(session, exit)
   const turn = session.pendingTurn
   if (turn !== undefined) {
     const outcome: TurnOutcome = session.closing ? "interrupted" : "failed"

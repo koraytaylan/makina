@@ -13,7 +13,7 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 
-/** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result, ignore-close, ignore-term (ignores SIGTERM and stdin close). */
+/** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result, ignore-close, ignore-term (ignores SIGTERM and stdin close), event-flood. */
 export const STUB_MODE = "STUB_MODE"
 /** How long the late-interrupt-ack scenario delays its interrupt acknowledgement, in milliseconds. */
 export const LATE_INTERRUPT_ACK_MS = 400
@@ -203,11 +203,28 @@ function finishTurn(
   if (state.mode === "double-result") emit(resultRecord(state.sessionId, text, subtype, usage))
 }
 
+/** Assistant records an "event-flood" turn writes: more than a role process may record. */
+const FLOOD_RECORDS = 100_001
+
 function startTurn(state: StubState): void {
   const { mode, sessionId } = state
   if (mode === "garbage") {
     process.stdout.write("this is not json\n")
     return
+  }
+  if (mode === "event-flood") {
+    for (let index = 0; index < FLOOD_RECORDS; index += 1) {
+      emit({
+        type: "assistant",
+        message: {
+          id: `msg_flood_${index}`,
+          model: "claude-haiku-5-5",
+          stop_reason: null,
+          content: [],
+        },
+        session_id: sessionId,
+      })
+    }
   }
   if (mode === "oversize") {
     process.stdout.write("x".repeat(OVERSIZE_RECORD_BYTES))

@@ -6,6 +6,7 @@ import process from "node:process"
 import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContract.ts"
 import {
   createRoleProcessFactory,
+  MAX_ROLE_PROCESS_EVENTS,
   MAX_ABANDONED_CONTROL_REQUESTS,
   MAX_ROLE_TURN_BYTES,
   ROLE_PERMISSION_MODE,
@@ -367,6 +368,25 @@ test("close terminates with SIGTERM when the process ignores stdin close", async
   await within(role.close(SHORT_GRACE_MS), "close")
   expect(await exitOf(role)).toEqual({ kind: "exit", code: null, signal: "SIGTERM" })
 })
+
+/** Longest the event-flood turn may take: its records are written and parsed before the process is killed. */
+const FLOOD_TEST_TIMEOUT_MS = 60_000
+
+test(
+  "a role process that records more events than its bound fails closed",
+  async () => {
+    const { role } = await startStub({ [STUB_MODE]: "event-flood" })
+    await within(role.send("admission-1", "flood"), "send", FLOOD_TEST_TIMEOUT_MS)
+    const turn = await within(
+      role.awaitTurn("admission-1", NO_SIGNAL),
+      "turn",
+      FLOOD_TEST_TIMEOUT_MS,
+    )
+    expect(turn.outcome).toBe("failed")
+    expect(role.events().length).toBeLessThanOrEqual(MAX_ROLE_PROCESS_EVENTS)
+  },
+  FLOOD_TEST_TIMEOUT_MS,
+)
 
 /** Longest a close that must escalate to SIGKILL may take: its grace plus the TERMINATE grace. */
 const ESCALATION_TEST_TIMEOUT_MS = 20_000
