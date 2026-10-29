@@ -7,8 +7,9 @@
  */
 
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
-import { errorMessage } from "../errorMessage.ts"
-import { ignoreRejection } from "../noop.ts"
+import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { ignoreRejection, noop } from "../noop.ts"
+import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
 import { startMakina } from "../plugin.ts"
 import { createCallAdmission } from "./callAdmission.ts"
 import type {
@@ -20,12 +21,20 @@ import type {
   McpToolDefinition,
 } from "./contract.ts"
 import type { serveMcp } from "./mcpServe.ts"
-import type { RoleBridge } from "./roleContract.ts"
+import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
 import { reapOrphanRoles } from "./roleProcessRegistry.ts"
+import { createMainSessionFacts } from "./roleRegistry.ts"
+import { bindClaudeRoleRuntime } from "./sessionApi.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
-import { type RouterContext, serverRouter } from "./toolRouter.ts"
+import { callCoreTool, type RouterContext, serverRouter } from "./toolRouter.ts"
+
+/** The bare MCP names of the core tools a role may reach through the bridge: its task and its verify. */
+const ROLE_BRIDGE_TOOLS: readonly string[] = [
+  bareToolName(MAKINA_PERMISSIONS.task),
+  bareToolName(MAKINA_PERMISSIONS.verify),
+]
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
@@ -49,30 +58,8 @@ interface ClaudeServerDeps {
   readonly roles?: RoleSupervisor
 }
 
-/** The loaded host of one lifecycle: its parts and the unload startMakina returned. */
-interface LoadedHost {
-  readonly parts: ClaudeHostParts
-  readonly unloadMakina: () => Promise<void>
-}
-
 /** The reply writer the MCP loop drives, as the lifecycle contract types it. */
 type LineWriter = Parameters<ClaudeServerLifecycle["run"]>[1]
-
-/**
- * Reaps orphan roles, then loads Makina for this session. Adoption follows the role driver: with no
- * driver this engine could not drive an adopted run, so startup adopts none.
- */
-async function loadHost(config: ClaudeEngineConfig, deps: ClaudeServerDeps): Promise<LoadedHost> {
-  if (deps.roleStateRoot !== undefined) {
-    await reapOrphanRoles(deps.roleStateRoot)
-  }
-  const parts = deps.createHost(config)
-  const unloadMakina = await startMakina({
-    ...parts.host,
-    resumesSavedRuns: deps.roles !== undefined,
-  })
-  return { parts, unloadMakina }
-}
 
 /** Unload is idempotent: the first call runs the ordered teardown, later calls share its promise. */
 function unloadOnce(steps: readonly (() => Promise<unknown>)[]): () => Promise<void> {
@@ -152,13 +139,21 @@ async function startClaudeServer(
   queue: BridgeQueue,
   deps: ClaudeServerDeps,
 ): Promise<ClaudeServerLifecycle> {
-  let loaded: LoadedHost
+  let parts: ClaudeHostParts
+  let unloadMakina: () => Promise<void>
   try {
-    loaded = await loadHost(config, deps)
+    if (deps.roleStateRoot !== undefined) {
+      await reapOrphanRoles(deps.roleStateRoot)
+    }
+    parts = deps.createHost(config)
+    unloadMakina = await startMakina({
+      ...parts.host,
+      resumesSavedRuns: deps.roles !== undefined,
+    })
   } catch (error) {
     return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
   }
-  const { parts, unloadMakina } = loaded
+  const facts = createMainSessionFacts()
   let bridge: RoleBridge | undefined
   try {
     bridge = deps.createRoleBridge?.(() => parts.tools().map(toMcpTool))
@@ -169,17 +164,23 @@ async function startClaudeServer(
       SERVER_CLEANUP_LABEL,
     )
   }
+  // Bound before any role can be prompted; the session API reads it at each call, so no turn runs earlier.
+  const unbindRuntime = bindRoles(deps, bridge, facts.current, parts)
   const context: RouterContext = {
     config,
     parts,
-    bridge: { token: config.bridgeToken, queue, commands: parts.commands },
+    bridge: { token: config.bridgeToken, queue, commands: parts.commands, facts },
     admission: createCallAdmission(),
   }
-  // Unload order mirrors plugin.ts: lifetime end, abort, settle, planning, repairs, drain and sessions
-  // inside unloadMakina. Roles then drain while the bridge still serves them, the bridge closes, and
-  // the queue closes last, after the drain's reports.
+  // Unload order mirrors plugin.ts: lifetime end, abort, settle, planning, repairs, and the sessions
+  // (which end their roles) inside unloadMakina. Then the runtime is unbound, the roles drain while
+  // the bridge still serves them, the bridge closes, and the queue closes last, after the drain's reports.
   const unload = unloadOnce([
     () => unloadMakina(),
+    () => {
+      unbindRuntime()
+      return Promise.resolve()
+    },
     () => drainRoles(deps.roles),
     async () => {
       await bridge?.close()
@@ -190,6 +191,36 @@ async function startClaudeServer(
     run: (input, output, signal) =>
       serveUntilStopped({ serve: deps.serve, context, unload }, input, output, signal),
   }
+}
+
+/**
+ * Binds the role runtime the session API drives, when this engine supervises roles. The returned
+ * function unbinds it; an engine without roles binds nothing.
+ */
+function bindRoles(
+  deps: ClaudeServerDeps,
+  bridge: RoleBridge | undefined,
+  mainFacts: () => MainSessionFacts,
+  parts: ClaudeHostParts,
+): () => void {
+  const { roles, roleStateRoot } = deps
+  if (roles === undefined || bridge === undefined || roleStateRoot === undefined) {
+    return noop
+  }
+  return bindClaudeRoleRuntime({
+    roles,
+    bridge,
+    stateRoot: roleStateRoot,
+    roleTools: ROLE_BRIDGE_TOOLS,
+    invokeTool: (sessionId, name, args, signal) =>
+      callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
+    mainFacts,
+    publish: () => {
+      throw new Error(
+        asRefusal("main-session prompts and notices reach the mod with the Phase 4 notifier"),
+      )
+    },
+  })
 }
 
 export type { ClaudeServerDeps }

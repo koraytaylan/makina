@@ -17,6 +17,7 @@ import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
+import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
 import { BRIDGE_TOOL_DEFINITIONS, routeCall } from "../src/claude/toolRouter.ts"
 import {
   coreHost,
@@ -45,7 +46,12 @@ function bridgeCall(
   args: unknown,
   commands = createCommandRegistry(),
 ): Promise<McpToolCallResult> {
-  const context: BridgeCallContext = { token: BRIDGE_TEST_TOKEN, queue, commands }
+  const context: BridgeCallContext = {
+    token: BRIDGE_TEST_TOKEN,
+    queue,
+    commands,
+    facts: createMainSessionFacts(),
+  }
   return routeCall(
     context,
     { tools: () => [], sessionId: undefined, signal: signal() },

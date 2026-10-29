@@ -127,10 +127,10 @@ function engineHostParts(
   const host: MakinaHost = {
     sessions: createClaudeSessionApi({ sessionId: config.sessionId, projectDir: directory }),
     directory,
-    // Saved-run adoption stays off until the integration step that drives roles end to end enables it.
-    resumesSavedRuns: false,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
+    // Adoption needs a role driver, which startClaudeServer supplies; a host alone adopts nothing.
+    resumesSavedRuns: false,
     modelExists: claudeModelLookup,
     registerTools: (tools) =>
       new Promise((resolve) => {

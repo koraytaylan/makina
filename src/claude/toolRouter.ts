@@ -11,6 +11,7 @@ import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import { parseHostPollArguments, parseHostReplyArguments } from "./bridgeArguments.ts"
 import {
+  BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REPLY_TOOL,
@@ -35,6 +36,7 @@ import {
   SESSION_ID_FIELD,
 } from "./contract.ts"
 import type { McpRouter } from "./mcpProtocol.ts"
+import type { HostFactsResult, MainSessionFactsStore } from "./roleRegistry.ts"
 import { toMcpTool } from "./toolMapping.ts"
 
 /** Refusal text when a bridge call presents no token or a wrong one. */
@@ -49,6 +51,8 @@ interface BridgeContext {
   readonly token: string
   readonly queue: BridgeQueue
   readonly commands: CommandRegistry
+  /** The main session's facts the mod posts through host_facts. */
+  readonly facts: MainSessionFactsStore
 }
 
 /** The state a core tool call reads: the installed tools and this session's id and signal. */
@@ -89,6 +93,11 @@ const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   ),
   bridgeTool(BRIDGE_REPLY_TOOL, { id: { type: "string" }, payload: {} }, ["id", "payload"]),
   bridgeTool(BRIDGE_STATUS_TOOL, {}, []),
+  bridgeTool(
+    BRIDGE_FACTS_TOOL,
+    { model: { type: "string" }, effort: { type: "string" }, token: { type: "string" } },
+    ["model", "effort", "token"],
+  ),
 ]
 
 /** Constant-time check that the untrusted arguments carry exactly the bridge token. */
@@ -112,12 +121,15 @@ function bridgeResult(
   name: BridgeToolName,
   args: unknown,
   cancel: AbortSignal,
-): HostPollResult | HostReplyResult | HostStatusResult | Promise<HostPollResult> {
+): HostPollResult | HostReplyResult | HostStatusResult | HostFactsResult | Promise<HostPollResult> {
   if (!tokenMatches(args, context.token)) {
     return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
   }
   if (name === BRIDGE_STATUS_TOOL) {
     return context.queue.status(context.commands.list())
+  }
+  if (name === BRIDGE_FACTS_TOOL) {
+    return context.facts.record(args, context.token)
   }
   if (name === BRIDGE_POLL_TOOL) {
     const parsed = parseHostPollArguments(args)
