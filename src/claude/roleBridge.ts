@@ -76,10 +76,11 @@ async function serveRole(entry: RoleEntry, request: Request): Promise<Response> 
   if (entry.inFlight >= MAX_ROLE_REQUESTS_IN_FLIGHT) {
     return refusal(ROLE_HTTP_STATUS.tooManyRequests, BUSY_MESSAGE)
   }
+  // The slot is reserved before the body is read, so concurrent requests cannot all pass the check.
   // The server's maxRequestBodySize refuses an over-cap body with 413 before this handler runs.
-  const text = await request.text()
   entry.inFlight += 1
   try {
+    const text = await request.text()
     const line = await entry.protocol.handle({ kind: "line", text })
     if (line === undefined) {
       return new Response(null, { status: ROLE_HTTP_STATUS.accepted })

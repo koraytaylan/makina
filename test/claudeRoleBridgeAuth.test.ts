@@ -251,3 +251,46 @@ test("requests past the role's in-flight bound are 429 until one settles, and th
     Array.from({ length: MAX_ROLE_REQUESTS_IN_FLIGHT }, () => ROLE_HTTP_STATUS.ok),
   )
 })
+
+test("requests whose bodies are still arriving count against the role's in-flight bound", async () => {
+  const bridge = openBridge()
+  const sessionId = crypto.randomUUID()
+  const { token } = bridge.register({ sessionId, tools: ["task"], invoke: recordingInvoker([]) })
+  const role = { sessionId, token }
+  const headers = roleHeaders(token, sessionId)
+  const callBody = (id: number) =>
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "task", arguments: {} },
+    })
+  await initialize(bridge, role)
+  const encoder = new TextEncoder()
+  const controllers: ReadableStreamDefaultController<Uint8Array>[] = []
+  const held: Promise<Response>[] = []
+  try {
+    // Each body stays open, so every request is still reading its body when the next one arrives.
+    for (let id = 1; id <= MAX_ROLE_REQUESTS_IN_FLIGHT; id += 1) {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controllers.push(controller)
+          controller.enqueue(encoder.encode(callBody(id)))
+        },
+      })
+      held.push(fetch(bridge.url, { method: "POST", headers, body, duplex: "half" } as RequestInit))
+    }
+    let refused = false
+    for (let attempt = 0; attempt < POLL_ATTEMPTS && !refused; attempt += 1) {
+      const probe = await send(bridge.url, { method: "POST", headers, body: callBody(0) })
+      refused = probe.status === ROLE_HTTP_STATUS.tooManyRequests
+      await probe.text()
+    }
+    expect(refused).toBe(true)
+  } finally {
+    for (const controller of controllers) {
+      controller.close()
+    }
+  }
+  await within(Promise.all(held), "held bodies", AWAIT_BOUND_MS)
+})
