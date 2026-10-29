@@ -168,7 +168,7 @@ async function deliver(
   if (state.acked.has(item.id)) {
     return undefined
   }
-  const effect = state.applied.get(item.id) ?? { payload: ports.apply(item) }
+  const effect = state.applied.get(item.id) ?? { payload: await ports.apply(item) }
   state.applied.set(item.id, effect)
   const reply = parseHostReplyResult(
     parseToolPayload(await ports.reply({ id: item.id, payload: effect.payload, token })),
@@ -198,8 +198,11 @@ interface ModLoopPorts {
   readonly poll: (args: HostPollArguments) => Promise<unknown>
   /** Resolves with host_reply's MCP tool result; rejects on a transport failure. */
   readonly reply: (args: HostReplyArguments) => Promise<unknown>
-  /** Applies one request on Claude's surface; its return value becomes the reply payload. */
-  readonly apply: (request: HostRequest) => BridgeJson
+  /**
+   * Applies one request on Claude's surface; its resolved value becomes the reply payload. A rejection
+   * caches nothing, so the request is applied again when the server redelivers it.
+   */
+  readonly apply: (request: HostRequest) => BridgeJson | Promise<BridgeJson>
   /** Called after each host_poll answer that neither failed nor superseded this loop. */
   readonly pollCompleted: () => void
   /** Resolves after `ms`, or early once `signal` aborts. */

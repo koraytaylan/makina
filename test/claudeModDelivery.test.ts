@@ -1,0 +1,233 @@
+import { expect, test } from "bun:test"
+import {
+  BRIDGE_RETRY_BACKOFF_MS,
+  type BridgeJson,
+  type HostRequest,
+} from "../src/claude/bridgeProtocol.ts"
+import type { ModHookContext } from "../src/claude/modTypes.js"
+import { applyRequest, MOD_LOG_PREFIX, postFacts, register } from "../src/claude/register.ts"
+import {
+  BRIDGE_TEST_TOKEN,
+  CLOSED,
+  EFFECT,
+  type Json,
+  NOTICE,
+  POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  pollResult,
+  toolResult,
+} from "./claudeMcpHarness.ts"
+import { run, scriptedPorts } from "./claudeModLoopHarness.ts"
+import { pollUntil } from "./timing.ts"
+
+/** The turn.step handler the mod registers, as the test calls it. */
+type TurnStepHandler = (
+  $: ModHookContext,
+  event: { readonly effort: string },
+  next: (event: { readonly effort: string }) => Promise<unknown>,
+) => Promise<unknown>
+
+/** Recording services for applyRequest and the facts post; each surface's calls are kept apart. */
+function deliveryHarness(
+  options: { readonly submitted?: unknown; readonly model?: () => Promise<string> } = {},
+) {
+  const logs: string[] = []
+  const toasts: string[] = []
+  const prompts: string[] = []
+  const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
+  const $ = {
+    plugin: { name: "makina", root: "/plugin/root" },
+    clock: { after: () => ({ cancel: () => undefined }) },
+    mcp: {
+      call: (server: string, tool: string, args: Json) => {
+        calls.push({ server, tool, args })
+        return Promise.resolve(toolResult({ ok: true, changed: true }))
+      },
+    },
+    ui: {
+      log: (text: string) => {
+        logs.push(text)
+      },
+      toast: (text: string) => {
+        toasts.push(text)
+      },
+    },
+    fs: { read: () => Promise.resolve(`${BRIDGE_TEST_TOKEN}\n`) },
+    prompt: {
+      submit: ({ text }: { readonly text: string }) => {
+        prompts.push(text)
+        return Promise.resolve(options.submitted ?? { text })
+      },
+    },
+    session: {
+      model: options.model ?? (() => Promise.resolve(`claude-facts-${crypto.randomUUID()}`)),
+    },
+  }
+  return { $, logs, toasts, prompts, calls }
+}
+
+/** A request as the loop delivers it, carrying a payload of the given shape. */
+function delivered(payload: unknown, id = "req-7"): HostRequest {
+  return { id, payload: payload as BridgeJson }
+}
+
+/** The turn.step handler the mod registers, captured through its register call. */
+function turnStepHandler(): TurnStepHandler {
+  const handlers = new Map<string, unknown>()
+  register((event, handler) => {
+    handlers.set(event, handler)
+  })
+  return handlers.get("turn.step") as TurnStepHandler
+}
+
+test("an apply that rejects is never acked, and the redelivered request is applied again", async () => {
+  const h = scriptedPorts({ polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED] })
+  let attempts = 0
+  const ports = {
+    ...h.ports,
+    apply: () => {
+      attempts += 1
+      if (attempts === 1) {
+        return Promise.reject(new Error("prompt not accepted"))
+      }
+      return Promise.resolve(EFFECT)
+    },
+  }
+  expect(await run(ports)).toBe("closed")
+  expect(attempts).toBe(2)
+  expect(h.log.replies).toEqual([{ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN }])
+  expect(h.log.reports).toEqual([
+    `bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: prompt not accepted`,
+  ])
+})
+
+test("the payload an async apply resolves to is the one acknowledged", async () => {
+  const outcome = { handledBy: "makina-mod", outcome: "submitted" }
+  const h = scriptedPorts({ polls: [pollResult([NOTICE]), CLOSED] })
+  const ports = { ...h.ports, apply: () => Promise.resolve(outcome) }
+  expect(await run(ports)).toBe("closed")
+  expect(h.log.replies).toEqual([{ id: NOTICE.id, payload: outcome, token: BRIDGE_TEST_TOKEN }])
+})
+
+test("a report is submitted as a prompt, and a hook drop is its own outcome", async () => {
+  const submitted = deliveryHarness()
+  expect(await applyRequest(submitted.$, delivered({ kind: "report", text: "final" }))).toEqual({
+    handledBy: "makina-mod",
+    outcome: "submitted",
+  })
+  expect(submitted.prompts).toEqual(["final"])
+  expect(submitted.logs).toEqual([])
+  const dropped = deliveryHarness({ submitted: { drop: "blocked by a hook" } })
+  expect(await applyRequest(dropped.$, delivered({ kind: "report", text: "held" }))).toEqual({
+    handledBy: "makina-mod",
+    outcome: "dropped",
+    reason: "blocked by a hook",
+  })
+  expect(dropped.prompts).toEqual(["held"])
+})
+
+test("a notice is shown on the transcript and as a toast, and starts no prompt", async () => {
+  const h = deliveryHarness()
+  expect(await applyRequest(h.$, delivered({ kind: "notice", text: "heads up" }))).toEqual({
+    handledBy: "makina-mod",
+    outcome: "shown",
+  })
+  expect(h.logs).toEqual([`${MOD_LOG_PREFIX}: heads up`])
+  expect(h.toasts).toEqual(["heads up"])
+  expect(h.prompts).toEqual([])
+})
+
+test("an activity is shown on the transcript only, and a ui.refresh has no visible effect yet", async () => {
+  const h = deliveryHarness()
+  expect(await applyRequest(h.$, delivered({ kind: "activity", text: "step 2" }))).toEqual({
+    handledBy: "makina-mod",
+    outcome: "logged",
+  })
+  expect(await applyRequest(h.$, delivered({ kind: "ui.refresh" }))).toEqual({
+    handledBy: "makina-mod",
+    outcome: "refresh-acknowledged",
+  })
+  expect(h.logs).toEqual([`${MOD_LOG_PREFIX}: step 2`])
+  expect(h.toasts).toEqual([])
+  expect(h.prompts).toEqual([])
+})
+
+test("a payload of no known kind is acknowledged as unrecognized, with nothing applied", async () => {
+  const h = deliveryHarness()
+  const outcome = { handledBy: "makina-mod", outcome: "unrecognized" }
+  expect(await applyRequest(h.$, delivered({ text: "legacy" }, "boot-9"))).toEqual(outcome)
+  expect(await applyRequest(h.$, delivered({ kind: "notice", text: "x", extra: 1 }))).toEqual(
+    outcome,
+  )
+  expect(h.logs).toEqual([
+    `${MOD_LOG_PREFIX}: request boot-9 has no known kind and was not applied`,
+    `${MOD_LOG_PREFIX}: request req-7 has no known kind and was not applied`,
+  ])
+  expect(h.toasts).toEqual([])
+  expect(h.prompts).toEqual([])
+})
+
+test("posting facts skips an unchanged pair and retries a pair the engine refused", async () => {
+  const model = `claude-facts-${crypto.randomUUID()}`
+  const h = deliveryHarness({ model: () => Promise.resolve(model) })
+  await postFacts(h.$, "medium")
+  await postFacts(h.$, "medium")
+  expect(h.calls).toHaveLength(1)
+  await postFacts(h.$, "low")
+  expect(h.calls).toHaveLength(2)
+  expect(h.calls[0]).toEqual({
+    server: "plugin:makina:makina",
+    tool: "host_facts",
+    args: { model, effort: "medium", token: BRIDGE_TEST_TOKEN },
+  })
+  const refusal = toolResult({
+    ok: false,
+    reason: "unauthorized",
+    message: "bridge token missing or wrong",
+  })
+  const refused = deliveryHarness({ model: () => Promise.resolve(`${model}-refused`) })
+  refused.$.mcp.call = (server, tool, args) => {
+    refused.calls.push({ server, tool, args })
+    return Promise.resolve(refusal)
+  }
+  const refusedMessage = "host_facts refused: bridge token missing or wrong"
+  await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
+  await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
+  expect(refused.calls).toHaveLength(2)
+})
+
+test("a turn step posts the session's model and effort to the engine", async () => {
+  const model = `claude-facts-${crypto.randomUUID()}`
+  const h = deliveryHarness({ model: () => Promise.resolve(model) })
+  const continued = await turnStepHandler()(h.$, { effort: "high" }, (event) =>
+    Promise.resolve(event),
+  )
+  expect(continued).toEqual({ effort: "high" })
+  expect(
+    await pollUntil(() => h.calls.length === 1, {
+      attempts: POLL_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS,
+    }),
+  ).toBe(true)
+  expect(h.calls[0]).toEqual({
+    server: "plugin:makina:makina",
+    tool: "host_facts",
+    args: { model, effort: "high", token: BRIDGE_TEST_TOKEN },
+  })
+})
+
+test("a turn step whose facts cannot be read is shown on the transcript and never stops the turn", async () => {
+  const h = deliveryHarness({ model: () => Promise.reject(new Error("model unavailable")) })
+  const continued = await turnStepHandler()(h.$, { effort: "low" }, (event) =>
+    Promise.resolve(event),
+  )
+  expect(continued).toEqual({ effort: "low" })
+  expect(
+    await pollUntil(() => h.logs.length === 1, {
+      attempts: POLL_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS,
+    }),
+  ).toBe(true)
+  expect(h.logs).toEqual([`${MOD_LOG_PREFIX}: host facts not posted: model unavailable`])
+  expect(h.calls).toEqual([])
+})
