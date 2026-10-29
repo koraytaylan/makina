@@ -29,6 +29,8 @@ const HOOK_PROGRAM = fileURLToPath(new URL("./roleHook.ts", import.meta.url))
 const HOOK_EVENT = "PreToolUse"
 /** The hook setting that makes a crashed, unreadable or timed-out run block the call (Claude Code 2.1.295 or later). */
 const HOOK_FAILURE_BLOCKS = "block"
+/** The setting that refuses cross-session messages to a role, so an idle role never starts a turn. */
+const CROSS_SESSION_INBOUND = "refuse"
 const AUTHORIZATION_HEADER = "Authorization"
 /** Claude Code's name for a tool an MCP server contributes is mcp__<server>__<tool>; this is the prefix of the role server's tools. */
 const BRIDGE_TOOL_PREFIX = `mcp__${ROLE_MCP_SERVER}__`
@@ -272,6 +274,8 @@ function isLoopbackUrl(value: string): boolean {
 function hookSettings(): Record<string, unknown> {
   const command = `${shellQuote(process.execPath)} ${shellQuote(HOOK_PROGRAM)}`
   return {
+    // A host message sent to a role must not wake it into an unsolicited turn.
+    crossSessionInbound: CROSS_SESSION_INBOUND,
     hooks: {
       [HOOK_EVENT]: [
         {
@@ -326,6 +330,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
 }
 
 export {
+  CROSS_SESSION_INBOUND,
   AUTHORIZATION_HEADER,
   actionOfTool,
   BUILT_IN_TOOLS,

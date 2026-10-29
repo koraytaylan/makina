@@ -8,6 +8,7 @@ import {
   actionOfTool,
   BUILT_IN_TOOLS,
   HOOK_EVENT,
+  CROSS_SESSION_INBOUND,
   HOOK_FAILURE_BLOCKS,
   HOOK_TIMEOUT_SECONDS,
   MAX_ROLE_RULES,
@@ -217,6 +218,13 @@ test("roleFlags refuses a malformed rule effect and relative confinement paths",
   expect(() => roleFlags(badEffect)).toThrow(RULE_REFUSAL)
   const relative = developerSpec({ confinement: { ...CONFINEMENT, gitDirectory: "wt" } })
   expect(() => roleFlags(relative)).toThrow(CONFINEMENT_REFUSAL)
+})
+
+test("role settings refuse cross-session messages, so an idle role is never woken", () => {
+  const { settings } = roleFlags(developerSpec())
+  expect((settings as { crossSessionInbound?: unknown }).crossSessionInbound).toBe(
+    CROSS_SESSION_INBOUND,
+  )
 })
 
 test("the PreToolUse hook is one command run by this Bun on the hook program, and a failed run blocks the call", () => {
