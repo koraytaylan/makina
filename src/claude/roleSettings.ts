@@ -9,7 +9,12 @@ import { asRefusal } from "../errorMessage.ts"
 import { shellQuote } from "../roleConfinement.ts"
 import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
-import { parseRoleRulesFile, permittedTools, ROLE_MCP_SERVER } from "./roleRules.ts"
+import {
+  MAX_RULES_FILE_BYTES,
+  parseRoleRulesFile,
+  permittedTools,
+  ROLE_MCP_SERVER,
+} from "./roleRules.ts"
 
 /**
  * Seconds Claude Code waits for one PreToolUse hook run. A timed-out or crashed hook would
@@ -70,6 +75,12 @@ function roleFlags(spec: RoleSpec): RoleFlags {
     confinement: spec.confinement ?? null,
     protectedPaths: spec.maskPaths,
   })
+  // The hook reads the rules file whole and refuses a larger one on every call, so a role never starts with one.
+  if (Buffer.byteLength(JSON.stringify(rulesFile), "utf8") > MAX_RULES_FILE_BYTES) {
+    throw new Error(
+      asRefusal(`role ${spec.title} rules exceed ${MAX_RULES_FILE_BYTES} bytes once serialized`),
+    )
+  }
   const { allowed, disallowed } = permittedTools(rulesFile.rules)
   return {
     allowedTools: allowed,

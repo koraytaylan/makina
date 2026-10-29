@@ -20,16 +20,18 @@ import {
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
-import { actionOfTool, parseRoleRulesFile, type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
+import {
+  actionOfTool,
+  BYTES_PER_KIBIBYTE,
+  MAX_RULES_FILE_BYTES,
+  parseRoleRulesFile,
+  type RoleRulesFile,
+  ruleVerdict,
+} from "./roleRules.ts"
 import { HOOK_EVENT } from "./roleSettings.ts"
-
-const BYTES_PER_KIBIBYTE = 1024
 
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
 const MAX_HOOK_INPUT_KIBIBYTES = 4096
-
-/** Bound on the rules file, read once per call; a rule set beyond it is refused, never truncated. */
-const MAX_RULES_FILE_KIBIBYTES = 256
 
 /** The shell a rewritten Bash command runs under, inside the confinement. */
 const ROLE_SHELL = "/bin/bash"
@@ -114,7 +116,7 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
   if (digest === undefined) {
     throw new Error(asRefusal(`${ROLE_RULES_DIGEST_VARIABLE} must seal the role's rules file`))
   }
-  const maxBytes = MAX_RULES_FILE_KIBIBYTES * BYTES_PER_KIBIBYTE
+  const maxBytes = MAX_RULES_FILE_BYTES
   const flags = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
   const handle = await open(path, flags)
   try {
@@ -295,4 +297,4 @@ if (import.meta.main) {
 }
 
 export type { RulesSeal }
-export { hookResponse, MAX_RULES_FILE_KIBIBYTES }
+export { hookResponse }

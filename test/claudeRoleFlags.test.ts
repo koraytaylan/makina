@@ -1,0 +1,33 @@
+import { expect, test } from "bun:test"
+import type { RoleSpec } from "../src/claude/roleContract.ts"
+import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
+import { roleFlags } from "../src/claude/roleSettings.ts"
+import { TOKEN } from "./claudeRoleHarness.ts"
+
+const RULE_TEXT_LENGTH = 4096
+
+function spec(rules: RoleSpec["rules"]): RoleSpec {
+  return {
+    sessionId: "6f1f4c4e-1f0c-4e5d-9a52-3f9c2b1d7a10",
+    title: "developer",
+    cwd: "/checkout",
+    pin: { model: "haiku", effort: "low" },
+    env: {},
+    stateDir: "/state/developer",
+    confinement: undefined,
+    bridge: { url: "http://127.0.0.1:4100/mcp", token: TOKEN },
+    maskPaths: [],
+    rules,
+  }
+}
+
+test("roleFlags refuses a rule set whose rules file the hook could not read, and accepts one under the bound", () => {
+  const rule = { action: "read", resource: "r".repeat(RULE_TEXT_LENGTH), effect: "allow" as const }
+  expect(() => roleFlags(spec(Array.from({ length: 100 }, () => rule)))).toThrow(
+    `refused: role developer rules exceed ${MAX_RULES_FILE_BYTES} bytes once serialized`,
+  )
+  const { rulesFile } = roleFlags(spec(Array.from({ length: 50 }, () => rule)))
+  expect(Buffer.byteLength(JSON.stringify(rulesFile), "utf8")).toBeLessThanOrEqual(
+    MAX_RULES_FILE_BYTES,
+  )
+})

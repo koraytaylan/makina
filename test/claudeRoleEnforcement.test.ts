@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import { hookResponse, MAX_RULES_FILE_KIBIBYTES, type RulesSeal } from "../src/claude/roleHook.ts"
+import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
+import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import {
@@ -20,7 +21,6 @@ import {
 } from "./claudeRoleHarness.ts"
 import { sh } from "./execution.ts"
 
-const KIBIBYTE = 1024
 const READ_SOURCE = { [FILE_PATH]: "src/a.ts" }
 
 test("stdin that is not JSON, or lacks a tool, its input or an absolute cwd, is denied with its reason", async () => {
@@ -98,7 +98,7 @@ test("a rules file that is not a regular file is refused before it is parsed", a
 test("an oversized rules file is refused before it is parsed", async () => {
   const f = await fixture(DEVELOPER_RULES)
   const oversized = join(f.stateDir, "oversized.json")
-  const bytes = MAX_RULES_FILE_KIBIBYTES * KIBIBYTE
+  const bytes = MAX_RULES_FILE_BYTES
   await writeFile(oversized, " ".repeat(bytes + 1))
   const verdict = verdictOf(
     await hookResponse(stdin("Read", READ_SOURCE, f.checkout), sealFor(f, oversized)),

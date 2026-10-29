@@ -15,6 +15,11 @@ import type { PermissionRule } from "../types.ts"
 /** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
 export const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
 const MAX_ROLE_RULES = 512
+/** The unit the rules-file bound is named in. */
+const BYTES_PER_KIBIBYTE = 1024
+/** Bound on the serialized rules file the hook reads whole; a larger file is refused at spawn and by the hook, never truncated. */
+const MAX_RULES_FILE_KIBIBYTES = 256
+const MAX_RULES_FILE_BYTES = MAX_RULES_FILE_KIBIBYTES * BYTES_PER_KIBIBYTE
 const MAX_RULE_TEXT_LENGTH = 4096
 /** Claude Code's name for a tool an MCP server contributes is mcp__<server>__<tool>; this is the prefix of the role server's tools. */
 const BRIDGE_TOOL_PREFIX = `mcp__${ROLE_MCP_SERVER}__`
@@ -248,8 +253,10 @@ function parseRoleRulesFile(value: unknown): RoleRulesFile {
 export {
   actionOfTool,
   BUILT_IN_TOOLS,
+  BYTES_PER_KIBIBYTE,
   bridgeToolNamesOf,
   MAX_ROLE_RULES,
+  MAX_RULES_FILE_BYTES,
   parseRoleRulesFile,
   parseRules,
   permittedTools,
