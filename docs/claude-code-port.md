@@ -357,7 +357,10 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
    Code mod API.
 8. **Built-in plugins in role processes.** The CLI loads its built-in plugins (and
    their hooks) into every role process; `--setting-sources`, `--settings` and
-   `enabledPlugins` do not remove them, and `--bare` requires an API key. Blocker:
+   `enabledPlugins` do not remove them, and `--bare` requires an API key. `--safe-mode`
+   also disables the `--settings` PreToolUse hook: a Haiku probe on 2.1.312 ran
+   `echo hello-probe` through `--safe-mode --settings '{PreToolUse Bash hook: exit 2}'`
+   and the hook's marker never fired, so it would remove role enforcement. Blocker:
    Claude Code platform.
 
 Phases 4 and 5 are not part of Phase 3: the mod's commands, reports and stop
