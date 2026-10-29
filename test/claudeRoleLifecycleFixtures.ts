@@ -118,14 +118,15 @@ export function supervisorOver(create: CreateRoleProcess): RoleSupervisor {
   return createRoleSupervisor({ createProcess: create, executable: "claude", graceMs: 0 })
 }
 
-/** The rejection of `work`; the caller fails when the work resolves instead. */
-export async function failureOf(work: Promise<unknown>): Promise<Error> {
+/** The rejection of `work`, waited for at most `timeoutMs`; the caller fails when the work resolves instead. */
+export async function failureOf(work: Promise<unknown>, timeoutMs?: number): Promise<Error> {
   const outcome = await within(
     work.then(
       () => undefined,
       (error: unknown) => error,
     ),
     LABEL,
+    timeoutMs,
   )
   if (!(outcome instanceof Error)) {
     throw new Error("expected the work to be refused")

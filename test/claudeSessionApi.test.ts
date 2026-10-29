@@ -22,6 +22,7 @@ import {
 import { errorMessage } from "../src/errorMessage.ts"
 import type { SessionSpec, TranscriptMessage } from "../src/sessionShapes.ts"
 import { isSessionLostError, type SessionApi, SessionLostError } from "../src/sessions.ts"
+import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-session-api-")
@@ -239,16 +240,6 @@ async function createRole(api: Api, directory: string, model = SONNET_HIGH): Pro
     rules: [{ action: "allow", resource: "Read", effect: "allow" }],
   })
   return created.id
-}
-
-/** The error a rejected call raised; a call that resolves fails the test. */
-function failureOf(work: Promise<unknown>): Promise<unknown> {
-  return work.then(
-    () => {
-      throw new Error("expected the call to be refused")
-    },
-    (error: unknown) => error,
-  )
 }
 
 /** The refusal text a rejected call raised. */
@@ -671,8 +662,11 @@ test(
     const api = engine(directory, MAIN_SESSION)
     const { sessionId, admissionId } = await promptedRole(api, directory)
     expect(
-      await refusalOf(
-        api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId }) ?? Promise.resolve(),
+      errorMessage(
+        await failureOf(
+          api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId }) ?? Promise.resolve(),
+          CLEAR_TEST_TIMEOUT_MS,
+        ),
       ),
     ).toBe(
       `refused: role session ${sessionId} is still running its turn; interrupt it before clearing its environment`,
