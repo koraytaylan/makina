@@ -1,0 +1,194 @@
+import { afterEach, expect, test } from "bun:test"
+import type { ChildProcess } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import process from "node:process"
+import type { RoleProcess } from "../src/claude/roleContract.ts"
+import {
+  closeLiveRoleProcesses,
+  PID_RECORD_FILE,
+  processIdentity,
+  readPidRecord,
+  reapRecordedRoleProcess,
+  removePidRecord,
+  signalRoleGroup,
+  trackRoleProcess,
+  untrackRoleProcess,
+  writePidRecord,
+} from "../src/claude/roleProcessRegistry.ts"
+import { spawnRoleProcess } from "../src/runShell.ts"
+import { scratchDirectories } from "./execution.ts"
+import { within } from "./timing.ts"
+
+const scratch = scratchDirectories("claude-role-registry-")
+/** A pid no process holds: above the kernel's pid limit on Linux, so kill reports ESRCH. */
+const ABSENT_PID = 2_147_483_646
+/** The low nine permission bits of a file mode, and the mode a private file gets. */
+const OCTAL_MODE_BITS = 0o1000
+const PRIVATE_MODE = 0o600
+const NO_SIGNAL = new AbortController().signal
+const UNUSED = (): never => {
+  throw new Error("not used by this test")
+}
+
+/** A role stand-in: only its session id and close are meaningful to the registry. */
+function fakeRole(
+  sessionId: string,
+  close: (graceMs: number) => Promise<void> = async () => undefined,
+): RoleProcess {
+  return {
+    sessionId,
+    start: UNUSED,
+    send: UNUSED,
+    awaitTurn: UNUSED,
+    events: () => [],
+    interrupt: UNUSED,
+    close,
+    exited: new Promise(() => undefined),
+  }
+}
+
+afterEach(() => closeLiveRoleProcesses(0))
+
+/** A sleeping process whose command line carries `sessionId`, spawned through the production spawner. */
+function sleeper(sessionId: string, cwd: string) {
+  return spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", sessionId], {
+    cwd,
+    env: { PATH: "/usr/bin:/bin" },
+  })
+}
+
+/** The exit status of a spawned process, as Node reports it. */
+function exitOf(child: ChildProcess): Promise<{ code: number | null; signal: string | null }> {
+  return new Promise((resolve) => {
+    child.once("exit", (code, signal) => resolve({ code, signal }))
+  })
+}
+
+test("a second live role for the same session is refused and the first stays tracked", () => {
+  const first = fakeRole(randomUUID())
+  const second = fakeRole(first.sessionId)
+  trackRoleProcess(first)
+  expect(() => trackRoleProcess(second)).toThrow(
+    `refused: a role process is already live for session ${first.sessionId}`,
+  )
+  untrackRoleProcess(second)
+  expect(() => trackRoleProcess(fakeRole(first.sessionId))).toThrow("already live")
+  untrackRoleProcess(first)
+})
+
+test("untracking removes only the role that is tracked under the session", () => {
+  const tracked = fakeRole(randomUUID())
+  const stranger = fakeRole(tracked.sessionId)
+  trackRoleProcess(tracked)
+  untrackRoleProcess(stranger)
+  expect(() => trackRoleProcess(stranger)).toThrow("already live")
+  untrackRoleProcess(tracked)
+  trackRoleProcess(stranger)
+  untrackRoleProcess(stranger)
+})
+
+test("closing live roles closes each one and reports how many failed to close", async () => {
+  const closed: string[] = []
+  const ok = fakeRole(randomUUID(), () => {
+    closed.push("ok")
+    return Promise.resolve()
+  })
+  const broken = fakeRole(randomUUID(), () => Promise.reject(new Error("stuck")))
+  trackRoleProcess(ok)
+  trackRoleProcess(broken)
+  await expect(closeLiveRoleProcesses(0)).rejects.toThrow("1 role process(es) failed to close")
+  expect(closed).toEqual(["ok"])
+  untrackRoleProcess(ok)
+  untrackRoleProcess(broken)
+})
+
+test("a pid record round-trips and is private", async () => {
+  const stateDir = join(await realpath(await scratch()), "state")
+  await mkdir(stateDir)
+  const path = join(stateDir, PID_RECORD_FILE)
+  expect(await readPidRecord(stateDir)).toBeUndefined()
+  const record = { pid: 4242, startTime: "77", sessionId: randomUUID() }
+  await writePidRecord(stateDir, record)
+  expect(await readPidRecord(stateDir)).toEqual(record)
+  expect((await stat(path)).mode % OCTAL_MODE_BITS).toBe(PRIVATE_MODE)
+  await removePidRecord(stateDir)
+  expect(await readPidRecord(stateDir)).toBeUndefined()
+})
+
+test("a malformed pid record is refused and kept unchanged", async () => {
+  const stateDir = join(await realpath(await scratch()), "state")
+  await mkdir(stateDir)
+  await writePidRecord(stateDir, { pid: 1, startTime: "1", sessionId: randomUUID() })
+  const path = join(stateDir, PID_RECORD_FILE)
+  await writeFile(path, "{not json")
+  await expect(readPidRecord(stateDir)).rejects.toThrow("is not JSON")
+  expect(await readFile(path, "utf8")).toBe("{not json")
+  await writeFile(path, JSON.stringify({ pid: -1, startTime: "1", sessionId: "s" }))
+  await expect(readPidRecord(stateDir)).rejects.toThrow("is malformed")
+  expect(await readFile(path, "utf8")).toBe(
+    JSON.stringify({ pid: -1, startTime: "1", sessionId: "s" }),
+  )
+})
+
+test("reaping a state directory with no pid record does nothing", async () => {
+  const stateDir = join(await realpath(await scratch()), "state")
+  expect(await reapRecordedRoleProcess(stateDir)).toBe("none")
+})
+
+test("a pid record whose process is gone is removed without a signal", async () => {
+  const root = await realpath(await scratch())
+  const child = sleeper(randomUUID(), root)
+  const pid = child.pid ?? 0
+  const sessionId = randomUUID()
+  await writePidRecord(root, { pid, startTime: "1", sessionId })
+  child.kill("SIGKILL")
+  await exitOf(child)
+  expect(await reapRecordedRoleProcess(root)).toBe("gone")
+  expect(await readPidRecord(root)).toBeUndefined()
+})
+
+test("a pid record whose process has a different start time is stale: removed, the process left running", async () => {
+  const root = await realpath(await scratch())
+  const identity = await processIdentity(process.pid)
+  expect(identity).toBeDefined()
+  await writePidRecord(root, { pid: process.pid, startTime: "0", sessionId: randomUUID() })
+  expect(await reapRecordedRoleProcess(root)).toBe("stale")
+  expect(await readPidRecord(root)).toBeUndefined()
+  expect(await processIdentity(process.pid)).toBeDefined()
+})
+
+test("a pid record matching a live role process reaps its group and removes the record", async () => {
+  const root = await realpath(await scratch())
+  const sessionId = randomUUID()
+  const child = sleeper(sessionId, root)
+  const pid = child.pid ?? 0
+  const identity = await within(processIdentity(pid), "identity")
+  expect(identity).toBeDefined()
+  await writePidRecord(root, { pid, startTime: identity?.startTime ?? "", sessionId })
+  const exit = within(exitOf(child), "reaped exit")
+  expect(await reapRecordedRoleProcess(root)).toBe("reaped")
+  expect(await exit).toEqual({ code: null, signal: "SIGKILL" })
+  expect(await readPidRecord(root)).toBeUndefined()
+})
+
+test("a pid record that names a live process of another session is stale and is not signalled", async () => {
+  const root = await realpath(await scratch())
+  const child = sleeper(randomUUID(), root)
+  const pid = child.pid ?? 0
+  const identity = await within(processIdentity(pid), "identity")
+  await writePidRecord(root, { pid, startTime: identity?.startTime ?? "", sessionId: randomUUID() })
+  expect(await reapRecordedRoleProcess(root)).toBe("stale")
+  expect(await processIdentity(pid)).toBeDefined()
+  child.kill("SIGKILL")
+  await exitOf(child)
+})
+
+test("signalling a group with no process is success", () => {
+  expect(signalRoleGroup(ABSENT_PID, "SIGKILL")).toBeUndefined()
+})
+
+test("identity of a pid with no process is absent", async () => {
+  expect(await processIdentity(ABSENT_PID)).toBeUndefined()
+})

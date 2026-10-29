@@ -1,0 +1,194 @@
+/**
+ * Process-wide record of live role processes and their on-disk pid records. A pid record names the
+ * process group a role was started in; before a role starts again, a record left by an engine that
+ * died is reaped only when the recorded process still matches its start time and session id, so a
+ * recycled pid is never signalled. Identity is read from Linux `/proc`, so a leftover record on
+ * another platform fails closed.
+ */
+
+import { readFile, rm } from "node:fs/promises"
+import { join } from "node:path"
+import process from "node:process"
+import { settleAll } from "../dispose.ts"
+import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
+import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
+import type { RoleProcess } from "./roleContract.ts"
+
+const REGISTRY_NAME = "claudeRoleProcesses"
+/** The pid record of a role's current process, inside its private state directory. */
+const PID_RECORD_FILE = "pid.json"
+const PROC_ROOT = "/proc"
+/** Field 22 of `/proc/<pid>/stat` (start time in clock ticks), counted from field 3 after the command name. */
+const STAT_START_TIME_INDEX = 19
+const DIGITS = /^\d+$/
+
+/** Identity of a process as Linux reports it: its start time and its full command line. */
+interface ProcessIdentity {
+  readonly startTime: string
+  readonly commandLine: string
+}
+
+/** A role's pid record: the process it started and the session it serves. */
+interface PidRecord {
+  readonly pid: number
+  readonly startTime: string
+  readonly sessionId: string
+}
+
+/** Outcome of reaping a state directory's pid record. */
+type ReapOutcome = "none" | "gone" | "stale" | "reaped"
+
+const liveRegistry = (): Map<string, RoleProcess> =>
+  reloadSafeRegistry(REGISTRY_NAME, () => new Map<string, RoleProcess>())
+
+function pidRecordPath(stateDir: string): string {
+  return join(stateDir, PID_RECORD_FILE)
+}
+
+function isRoleProcessLive(sessionId: string): boolean {
+  return liveRegistry().has(sessionId)
+}
+
+/** Records a started role; a second live process for the same session is refused, changing nothing. */
+function trackRoleProcess(role: RoleProcess): void {
+  const live = liveRegistry()
+  if (live.has(role.sessionId)) {
+    throw new Error(asRefusal(`a role process is already live for session ${role.sessionId}`))
+  }
+  live.set(role.sessionId, role)
+}
+
+function untrackRoleProcess(role: RoleProcess): void {
+  const live = liveRegistry()
+  if (live.get(role.sessionId) === role) {
+    live.delete(role.sessionId)
+  }
+}
+
+/** Closes every live role with the same grace as {@link RoleProcess.close}; failures aggregate. */
+function closeLiveRoleProcesses(graceMs: number): Promise<void> {
+  const roles = [...liveRegistry().values()]
+  return settleAll(
+    roles.map((role) => role.close(graceMs)),
+    (failed) => `${failed} role process(es) failed to close`,
+  )
+}
+
+async function writePidRecord(stateDir: string, record: PidRecord): Promise<void> {
+  await writeFileAtomic(pidRecordPath(stateDir), JSON.stringify(record), {
+    mode: PRIVATE_FILE_MODE,
+  })
+}
+
+async function removePidRecord(stateDir: string): Promise<void> {
+  await rm(pidRecordPath(stateDir), { force: true })
+}
+
+/** The record, or undefined when none exists; an unreadable or malformed record throws and is kept. */
+async function readPidRecord(stateDir: string): Promise<PidRecord | undefined> {
+  const text = await unlessMissing(readFile(pidRecordPath(stateDir), "utf8"))
+  if (text === undefined) {
+    return undefined
+  }
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (error) {
+    throw new Error(asRefusal(`pid record ${pidRecordPath(stateDir)} is not JSON`), {
+      cause: error,
+    })
+  }
+  if (
+    !(isPlainRecord(parsed) && isPositiveSafeInteger(parsed.pid)) ||
+    typeof parsed.startTime !== "string" ||
+    typeof parsed.sessionId !== "string"
+  ) {
+    throw new Error(asRefusal(`pid record ${pidRecordPath(stateDir)} is malformed`))
+  }
+  return { pid: parsed.pid, startTime: parsed.startTime, sessionId: parsed.sessionId }
+}
+
+/** The identity of a live process, or undefined when no process has this pid. */
+async function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
+  if (process.platform !== "linux") {
+    throw new Error(asRefusal("role process identity needs Linux /proc to verify a recorded pid"))
+  }
+  const stat = await unlessMissing(readFile(join(PROC_ROOT, String(pid), "stat"), "utf8"))
+  if (stat === undefined) {
+    return undefined
+  }
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
+  const startTime = fields[STAT_START_TIME_INDEX]
+  if (startTime === undefined || !DIGITS.test(startTime)) {
+    throw new Error(asRefusal(`process ${pid} has an unreadable stat record`))
+  }
+  const command = await unlessMissing(readFile(join(PROC_ROOT, String(pid), "cmdline")))
+  if (command === undefined) {
+    return undefined
+  }
+  return { startTime, commandLine: command.toString("utf8") }
+}
+
+/**
+ * Signals a role's process group. An empty group is success; other failures are returned as text,
+ * so teardown callers keep going and report them.
+ */
+function signalRoleGroup(pid: number, signal: NodeJS.Signals): string | undefined {
+  try {
+    process.kill(-pid, signal)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+      return errorMessage(error)
+    }
+  }
+  return undefined
+}
+
+/**
+ * Reaps the process a state directory's pid record names, when that process is still the one the
+ * record describes. A record whose process is gone or was replaced by another process is removed
+ * without any signal.
+ */
+async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
+  const record = await readPidRecord(stateDir)
+  if (record === undefined) {
+    return "none"
+  }
+  const identity = await processIdentity(record.pid)
+  if (identity === undefined) {
+    await removePidRecord(stateDir)
+    return "gone"
+  }
+  const same =
+    identity.startTime === record.startTime && identity.commandLine.includes(record.sessionId)
+  if (!same) {
+    await removePidRecord(stateDir)
+    return "stale"
+  }
+  const failure = signalRoleGroup(record.pid, "SIGKILL")
+  if (failure !== undefined) {
+    throw new Error(
+      asRefusal(`orphan role process ${record.pid} could not be terminated: ${failure}`),
+    )
+  }
+  await removePidRecord(stateDir)
+  return "reaped"
+}
+
+export type { PidRecord, ProcessIdentity, ReapOutcome }
+export {
+  closeLiveRoleProcesses,
+  isRoleProcessLive,
+  PID_RECORD_FILE,
+  pidRecordPath,
+  processIdentity,
+  readPidRecord,
+  reapRecordedRoleProcess,
+  removePidRecord,
+  signalRoleGroup,
+  trackRoleProcess,
+  untrackRoleProcess,
+  writePidRecord,
+}
