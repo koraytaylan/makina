@@ -1,0 +1,126 @@
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import type { RoleSpec } from "../src/claude/roleContract.ts"
+import { hookResponse } from "../src/claude/roleHook.ts"
+import { roleFlags } from "../src/claude/roleRules.ts"
+import { commitAll, gitOk } from "../src/git.ts"
+import { type Confinement, roleConfinement } from "../src/roleConfinement.ts"
+import type { PermissionRule } from "../src/types.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
+
+/** A role's checkout linked into a repository at `.makina/checkout`, as a task checkout is. */
+async function linkedCheckout(root: string): Promise<string> {
+  await writeFile(join(root, "README.md"), "fixture\n")
+  await writeFile(join(root, ".gitignore"), ".makina/\n")
+  await commitAll(root, "test: seed repository")
+  await mkdir(join(root, ".makina"))
+  const checkout = join(root, ".makina", "checkout")
+  await gitOk(root, ["worktree", "add", "-q", "--detach", checkout])
+  return checkout
+}
+
+/** The confinement a role is given, or none. */
+function confinementFor(confined: boolean, confinement: Confinement): Confinement | undefined {
+  if (!confined) {
+    return undefined
+  }
+  return confinement
+}
+
+/** Fixture directories for the role hook suites, removed after each test. */
+export const scratch = scratchDirectories("makina-role-hook-")
+
+export const TOKEN = "bridge-secret-7f3a"
+export const TOOL_NAME = "tool_name"
+export const TOOL_INPUT = "tool_input"
+export const FILE_PATH = "file_path"
+export const OLD_STRING = "old_string"
+export const NEW_STRING = "new_string"
+export const RUN_IN_BACKGROUND = "run_in_background"
+export const INPUT_REFUSAL =
+  "refused: role enforcement failed: role hook input must name a tool, its input and an absolute cwd"
+export const RULES_ENV_REFUSAL =
+  "refused: role enforcement failed: MAKINA_ROLE_RULES must name the role's rules file"
+
+/** A developer's rules with one task touch, the shape developerRules produces. */
+export const DEVELOPER_RULES: PermissionRule[] = [
+  { action: "*", resource: "*", effect: "deny" },
+  { action: "read", resource: "*", effect: "allow" },
+  { action: "grep", resource: "*", effect: "allow" },
+  { action: "glob", resource: "*", effect: "allow" },
+  { action: "edit", resource: "*", effect: "deny" },
+  { action: "edit", resource: "src/a.ts", effect: "allow" },
+  { action: "shell", resource: "*", effect: "deny" },
+  { action: "makina_verify", resource: "*", effect: "allow" },
+  { action: "subagent", resource: "*", effect: "deny" },
+  { action: "makina_task", resource: "*", effect: "deny" },
+]
+
+/** Claude Code's stdin for one tool call. */
+export function stdin(toolName: string, toolInput: Record<string, unknown>, cwd: string): string {
+  return JSON.stringify({ [TOOL_NAME]: toolName, [TOOL_INPUT]: toolInput, cwd })
+}
+
+/** What Claude Code reads from the hook's answer: the decision, its reason and any rewritten input. */
+export interface Verdict {
+  decision: unknown
+  reason: unknown
+  input?: Record<string, unknown>
+}
+
+/** The verdict inside one hook answer. */
+export function verdictOf(answer: Record<string, unknown>): Verdict {
+  const specific = answer.hookSpecificOutput as Record<string, unknown>
+  return {
+    decision: specific.permissionDecision,
+    reason: specific.permissionDecisionReason,
+    input: specific.updatedInput as Record<string, unknown> | undefined,
+  }
+}
+
+export interface Fixture {
+  checkout: string
+  stateDir: string
+  rulesPath: string
+  root: string
+  confinement: Confinement
+}
+
+/** A role's spec for the given rules; the tests that need a different spec override fields. */
+export function roleSpec(f: Fixture, rules: PermissionRule[], confined = true): RoleSpec {
+  return {
+    sessionId: "6f1f4c4e-1f0c-4e5d-9a52-3f9c2b1d7a10",
+    title: "role",
+    cwd: f.checkout,
+    pin: { model: "haiku", effort: "low" },
+    rules,
+    env: {},
+    stateDir: f.stateDir,
+    confinement: confinementFor(confined, f.confinement),
+    bridge: { url: "http://127.0.0.1:4100/mcp", token: TOKEN },
+    maskPaths: [f.stateDir],
+  }
+}
+
+/** A role with the given rules, its rules file written as the engine writes it. */
+export async function fixture(rules: PermissionRule[], confined = true): Promise<Fixture> {
+  const root = await scratch()
+  await initTestRepository(root)
+  const checkout = await linkedCheckout(root)
+  const stateDir = await scratch()
+  const confinement = await roleConfinement(checkout)
+  const rulesPath = join(stateDir, "rules.json")
+  const made: Fixture = { checkout, stateDir, rulesPath, root, confinement }
+  await writeFile(rulesPath, JSON.stringify(roleFlags(roleSpec(made, rules, confined)).rulesFile))
+  return made
+}
+
+/** Answers one tool call against the fixture's rules, as the hook process does. */
+export async function ask(
+  f: Fixture,
+  toolName: string,
+  toolInput: Record<string, unknown>,
+  cwd = f.checkout,
+): Promise<Verdict> {
+  return verdictOf(await hookResponse(stdin(toolName, toolInput, cwd), f.rulesPath))
+}

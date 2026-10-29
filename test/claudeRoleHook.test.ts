@@ -1,0 +1,158 @@
+import { expect, test } from "bun:test"
+import { access, readFile, symlink } from "node:fs/promises"
+import { join } from "node:path"
+import { RULES_ENVIRONMENT_VARIABLE } from "../src/claude/roleHook.ts"
+import { roleFlags } from "../src/claude/roleRules.ts"
+import { implementingArchitectRules } from "../src/factoryContext.ts"
+import type { PermissionRule } from "../src/types.ts"
+import { readOnlyArchitectRules } from "../src/verification.ts"
+import {
+  ask,
+  DEVELOPER_RULES,
+  FILE_PATH,
+  fixture,
+  NEW_STRING,
+  OLD_STRING,
+  RUN_IN_BACKGROUND,
+  roleSpec,
+  scratch,
+  stdin,
+} from "./claudeRoleHarness.ts"
+
+const PATH = "PATH"
+
+test("a write to a file the rules name is allowed, and the hook writes nothing itself", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  expect((await ask(f, "Write", { [FILE_PATH]: "src/a.ts", content: "x" })).decision).toBe("allow")
+  await expect(access(join(f.checkout, "src", "a.ts"))).rejects.toThrow("ENOENT")
+})
+
+test("a write outside the rules' touches is denied by the rules and creates nothing", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const verdict = await ask(f, "Write", { [FILE_PATH]: "src/other.ts", content: "x" })
+  expect(verdict).toMatchObject({
+    decision: "deny",
+    reason: "refused: Write on src/other.ts is not allowed for this role",
+  })
+  await expect(access(join(f.checkout, "src", "other.ts"))).rejects.toThrow("ENOENT")
+})
+
+test("a write into the main working tree is refused by confinement and creates nothing", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const stray = join(f.root, "stray.txt")
+  const verdict = await ask(f, "Write", { [FILE_PATH]: stray, content: "x" })
+  expect(verdict.decision).toBe("deny")
+  expect(String(verdict.reason)).toContain(
+    `refused: ${stray} is outside your checkout ${f.confinement.checkout}`,
+  )
+  await expect(access(stray)).rejects.toThrow("ENOENT")
+})
+
+test("a write through a link out of the checkout is refused where the link leads", async () => {
+  const f = await fixture(implementingArchitectRules())
+  await symlink(f.root, join(f.checkout, "escape"))
+  const verdict = await ask(f, "Write", { [FILE_PATH]: "escape/stray.txt", content: "x" })
+  expect(String(verdict.reason)).toContain("is outside your checkout")
+  await expect(access(join(f.root, "stray.txt"))).rejects.toThrow("ENOENT")
+})
+
+test("a write outside the repository is allowed for a role the rules permit", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const elsewhere = join(await scratch(), "note.txt")
+  expect((await ask(f, "Write", { [FILE_PATH]: elsewhere, content: "x" })).decision).toBe("allow")
+})
+
+test("a write to role state is refused and the state keeps its content", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const before = await readFile(f.rulesPath, "utf8")
+  const verdict = await ask(f, "Write", { [FILE_PATH]: f.rulesPath, content: '{"rules":[]}' })
+  expect(verdict).toMatchObject({
+    decision: "deny",
+    reason: `refused: ${f.rulesPath} holds role state and is not reachable from this role`,
+  })
+  expect(await readFile(f.rulesPath, "utf8")).toBe(before)
+})
+
+test("a read of role state is refused, so the bridge credential stays with its role", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const verdict = await ask(f, "Read", { [FILE_PATH]: f.rulesPath })
+  expect(verdict.reason).toBe(
+    `refused: ${f.rulesPath} holds role state and is not reachable from this role`,
+  )
+})
+
+test("an edit of a plan record is refused by its own rule while other files stay writable", async () => {
+  const planRules: PermissionRule[] = [
+    { action: "edit", resource: "*", effect: "allow" },
+    { action: "edit", resource: "docs/plans/0001-x/**", effect: "deny" },
+    { action: "edit", resource: "**/docs/plans/0001-x/**", effect: "deny" },
+  ]
+  const f = await fixture(planRules)
+  const edit = { [OLD_STRING]: "a", [NEW_STRING]: "b" }
+  const denied = await ask(f, "Edit", { [FILE_PATH]: "docs/plans/0001-x/PLAN.md", ...edit })
+  expect(denied.reason).toBe(
+    "refused: Edit on docs/plans/0001-x/PLAN.md is not allowed for this role",
+  )
+  expect((await ask(f, "Edit", { [FILE_PATH]: "src/ok.ts", ...edit })).decision).toBe("allow")
+})
+
+test("a read-only architect's Bash is rewritten to run confined, role state masked, in foreground", async () => {
+  const f = await fixture(readOnlyArchitectRules())
+  const verdict = await ask(f, "Bash", { command: "make check", description: "check" })
+  expect(verdict.decision).toBe("allow")
+  expect(verdict.input).toMatchObject({ description: "check", [RUN_IN_BACKGROUND]: false })
+  const command = String(verdict.input?.command)
+  expect(command.startsWith("exec bwrap --dev-bind / / ")).toBe(true)
+  expect(command).toContain(`'--tmpfs' '${f.stateDir}'`)
+  expect(command).toContain("-c 'make check'")
+})
+
+test("Bash is refused for a role whose rules deny it, without any rewrite", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  expect(await ask(f, "Bash", { command: "rm -rf ." })).toEqual({
+    decision: "deny",
+    reason: "refused: Bash is not allowed for this role",
+    input: undefined,
+  })
+})
+
+test("a tool outside the catalogue is refused by name, and ToolSearch is always allowed", async () => {
+  const f = await fixture(readOnlyArchitectRules())
+  expect((await ask(f, "SendMessage", { to: "makina-host", message: "hi" })).reason).toBe(
+    "refused: SendMessage is not a tool of this role",
+  )
+  const empty = await fixture([])
+  expect((await ask(empty, "ToolSearch", { query: "select:Read" })).decision).toBe("allow")
+})
+
+test("a bridge tool is allowed only where the rules allow it", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  expect((await ask(f, "mcp__makina__makina_verify", { check: "unit" })).decision).toBe("allow")
+  expect((await ask(f, "mcp__makina__makina_task", { task: "x" })).reason).toBe(
+    "refused: mcp__makina__makina_task is not allowed for this role",
+  )
+})
+
+test("the settings command from the role flags answers a denial on stdout", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const { settings } = roleFlags(roleSpec(f, DEVELOPER_RULES))
+  const { hooks } = settings as {
+    hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>
+  }
+  const input = stdin("Write", { [FILE_PATH]: "src/other.ts", content: "x" }, f.checkout)
+  const child = Bun.spawn(["/bin/bash", "-c", hooks.PreToolUse[0].hooks[0].command], {
+    cwd: f.checkout,
+    stdin: new Blob([input]),
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { [PATH]: Bun.env[PATH] ?? "/usr/bin:/bin", [RULES_ENVIRONMENT_VARIABLE]: f.rulesPath },
+  })
+  const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
+  expect(code).toBe(0)
+  expect(JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason).toBe(
+    "refused: Write on src/other.ts is not allowed for this role",
+  )
+  expect(await readFile(join(f.checkout, "src", "other.ts"), "utf8").catch(() => "absent")).toBe(
+    "absent",
+  )
+})
