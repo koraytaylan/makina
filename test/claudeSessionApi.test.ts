@@ -878,3 +878,46 @@ test("a role is offered only the bridge tools its rules allow", async () => {
   await api.prompt({ [SESSION_ID_FIELD]: created.id, text: "do the task", id: "msg_1" })
   expect(h.offered).toEqual([["task"]])
 })
+
+test("a prompt queued behind a remove is refused, and it revives neither the process nor the bridge token", async () => {
+  const h = await harness()
+  bind(h)
+  const directory = await checkout()
+  const api = engine(directory, MAIN_SESSION)
+  const { sessionId } = await promptedRole(api, directory)
+  const [fake] = h.processes
+  const sentBefore = fake?.sent.length
+  const removed = api.remove({ [SESSION_ID_FIELD]: sessionId })
+  const queued = api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "late", id: "msg_late" })
+  await removed
+  expect(await refusalOf(queued)).toBe(NOT_THIS)
+  expect(h.processes).toHaveLength(1)
+  expect(fake?.sent.length).toBe(sentBefore)
+  expect(fake?.sent.some((sent) => sent.admissionId === "msg_late")).toBe(false)
+  expect(h.registered).toEqual([sessionId])
+  expect(h.unregistered).toEqual([sessionId])
+})
+
+test("a prompt whose signal aborted before it was sent starts no process and sends nothing", async () => {
+  const h = await harness()
+  bind(h)
+  const directory = await checkout()
+  const api = engine(directory, MAIN_SESSION)
+  const sessionId = await createRole(api, directory)
+  await api.environment?.({
+    [SESSION_ID_FIELD]: sessionId,
+    variables: { [TMP_VARIABLE]: join(directory, "tmp") },
+    checkout: directory,
+  })
+  const aborted = new AbortController()
+  aborted.abort()
+  expect(
+    await refusalOf(
+      api.prompt(
+        { [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_1" },
+        { signal: aborted.signal },
+      ),
+    ),
+  ).toBe(`refused: prompt to role session ${sessionId} was aborted before it was sent`)
+  expect(h.processes).toHaveLength(0)
+})
