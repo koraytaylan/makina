@@ -199,7 +199,12 @@ async function startSession(session: Session, spec: RoleSpec, signal: AbortSigna
   if (isRoleProcessLive(spec.sessionId)) {
     throw new Error(asRefusal(`a role process is already live for session ${spec.sessionId}`))
   }
-  await reapRecordedRoleProcess(spec.stateDir)
+  // A record another live engine supervises is left untouched, so this start must not run beside it.
+  if ((await reapRecordedRoleProcess(spec.stateDir)) === "owned") {
+    throw new Error(
+      asRefusal(`role session ${spec.sessionId} is still supervised by another live engine`),
+    )
+  }
   await mkdir(spec.stateDir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const paths = stateFiles(spec.stateDir)
   await writeFileAtomic(paths.mcp, JSON.stringify(flags.mcpConfig), { mode: PRIVATE_FILE_MODE })

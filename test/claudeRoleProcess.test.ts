@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
 import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContract.ts"
 import {
   createRoleProcessFactory,
@@ -9,7 +10,9 @@ import {
   MAX_ROLE_TURN_BYTES,
   ROLE_PERMISSION_MODE,
 } from "../src/claude/roleProcess.ts"
+import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
 import { settleAll } from "../src/dispose.ts"
+import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
@@ -247,6 +250,39 @@ test("a record without its turn marker is refused as malformed before anything i
   expect(await readFile(join(spec.stateDir, "role.json"), "utf8")).toBe(
     JSON.stringify({ sessionId: SESSION_ID }),
   )
+})
+
+test("a start is refused while another live engine supervises the session's recorded process", async () => {
+  const root = await realpath(await scratch())
+  const spec = stubSpec(root, SESSION_ID)
+  const owner = spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :"], {
+    cwd: root,
+    env: { PATH: "/usr/bin:/bin" },
+  })
+  const child = spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", SESSION_ID], {
+    cwd: root,
+    env: { PATH: "/usr/bin:/bin" },
+  })
+  try {
+    const ownerIdentity = await within(processIdentity(owner.pid ?? 0), "owner identity")
+    const childIdentity = await within(processIdentity(child.pid ?? 0), "child identity")
+    const record = JSON.stringify({
+      pid: child.pid ?? 0,
+      startTime: childIdentity?.startTime ?? "",
+      sessionId: SESSION_ID,
+      owner: { pid: owner.pid ?? 0, startTime: ownerIdentity?.startTime ?? "" },
+    })
+    await mkdir(spec.stateDir, { recursive: true })
+    await writeFile(join(spec.stateDir, PID_RECORD_FILE), record)
+    expect(await startRejection(root, spec)).toBe(
+      `refused: role session ${SESSION_ID} is still supervised by another live engine`,
+    )
+    expect(await readFile(join(spec.stateDir, PID_RECORD_FILE), "utf8")).toBe(record)
+    expect(await treeSnapshot(spec.stateDir)).toEqual([PID_RECORD_FILE])
+  } finally {
+    child.kill("SIGKILL")
+    owner.kill("SIGKILL")
+  }
 })
 
 test("interrupt ends the running turn as interrupted and the process stays up", async () => {
