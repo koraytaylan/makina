@@ -49,7 +49,7 @@ async function replyWithId(
 }
 
 /** Writes one JSON-RPC message to the server's stdin. */
-function sender(server: Subprocess<"pipe", "pipe", "ignore">): (message: unknown) => void {
+function sender(server: Subprocess<"pipe", "pipe", "pipe" | "ignore">): (message: unknown) => void {
   return (message) => {
     server.stdin.write(`${JSON.stringify(message)}\n`)
     server.stdin.flush()
