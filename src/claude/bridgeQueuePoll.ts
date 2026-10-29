@@ -4,14 +4,8 @@
  * loop, the wait bound or close settles.
  */
 
-import { type HostPollResult, pollAnswer } from "./bridgeProtocol.ts"
+import { type HostPollResult, type PollRequest, pollAnswer } from "./bridgeProtocol.ts"
 import { deliverQueued, type QueueState } from "./bridgeQueueState.ts"
-
-/** The arguments host_poll passes to the queue after parsing. */
-interface PollArgs {
-  readonly waitMs: number
-  readonly loopId: string
-}
 
 /** The held poll: its loop identity, and the settle handle that removes it from the state. */
 interface HeldPoll {
@@ -39,7 +33,7 @@ function holdPoll(state: QueueState, waitMs: number, loopId: string): Promise<Ho
 }
 
 /** Answers one host_poll with the queued items now, or a held slice; the arguments are already parsed. */
-function poll(state: QueueState, args: PollArgs): Promise<HostPollResult> {
+function poll(state: QueueState, args: PollRequest): Promise<HostPollResult> {
   if (state.closed) {
     return Promise.resolve(pollAnswer([], true))
   }
@@ -54,5 +48,5 @@ function poll(state: QueueState, args: PollArgs): Promise<HostPollResult> {
   return holdPoll(state, args.waitMs, args.loopId)
 }
 
-export type { HeldPoll, PollArgs }
+export type { HeldPoll }
 export { poll }

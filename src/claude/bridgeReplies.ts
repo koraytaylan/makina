@@ -12,6 +12,7 @@ import {
   type HostReplyResult,
   type HostRequest,
   isBridgeJson,
+  pollAnswer,
 } from "./bridgeProtocol.ts"
 
 /** Validates one queued request as host_poll delivers it. */
@@ -65,10 +66,7 @@ function parseHostPollResult(value: unknown): HostPollResult {
     throw new TypeError("malformed host_poll result")
   }
   const items = success.items.map(parseRequest)
-  if (success.superseded === true) {
-    return { ok: true, items, closed: success.closed, superseded: true }
-  }
-  return { ok: true, items, closed: success.closed }
+  return pollAnswer(items, success.closed, success.superseded === true)
 }
 
 /** Validates host_reply's raw result; throws on any shape it does not recognize. */

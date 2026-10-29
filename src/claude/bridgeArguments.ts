@@ -8,20 +8,15 @@
 import { isPlainJsonObject } from "../record.ts"
 import {
   type BridgeRefusalReason,
-  type HostPollArguments,
-  type HostReplyArguments,
   isBoundedNonEmptyString,
   isBridgeJson,
   isQueueId,
   isValidPollWaitMs,
   isWithinPayloadBound,
   MAX_LOOP_ID_LENGTH,
+  type PollRequest,
+  type ReplyRequest,
 } from "./bridgeProtocol.ts"
-
-/** The poll fields the queue takes, once the credential has been checked. */
-type PollRequest = Omit<HostPollArguments, "token">
-/** The reply fields the queue takes, once the credential has been checked. */
-type ReplyRequest = Omit<HostReplyArguments, "token">
 
 /** Whether an object's own keys are exactly the expected set. */
 function hasExactKeys(input: Record<string, unknown>, keys: readonly string[]): boolean {
@@ -65,5 +60,4 @@ function parseHostReplyArguments(
   return { id, payload }
 }
 
-export type { PollRequest, ReplyRequest }
 export { parseHostPollArguments, parseHostReplyArguments }

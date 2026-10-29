@@ -8,20 +8,15 @@
 
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import {
-  type BridgeJson,
   bridgeRefusal,
   type HostReplyResult,
+  type PollRequest,
   pollAnswer,
+  type ReplyRequest,
 } from "./bridgeProtocol.ts"
-import { type PollArgs, poll } from "./bridgeQueuePoll.ts"
+import { poll } from "./bridgeQueuePoll.ts"
 import { createState, detach, type QueueState } from "./bridgeQueueState.ts"
 import type { BridgeQueue } from "./contract.ts"
-
-/** The arguments host_reply passes to the queue after parsing. */
-interface ReplyArgs {
-  readonly id: string
-  readonly payload: BridgeJson
-}
 
 /** Acks an unacked item, or classifies an id that already left the queue. */
 function settleReply(state: QueueState, id: string): HostReplyResult {
@@ -35,7 +30,7 @@ function settleReply(state: QueueState, id: string): HostReplyResult {
 }
 
 /** Answers one host_reply: the refusal for a closed queue, otherwise the ack; the arguments are already parsed. */
-function reply(state: QueueState, args: ReplyArgs): HostReplyResult {
+function reply(state: QueueState, args: ReplyRequest): HostReplyResult {
   if (state.closed) {
     return bridgeRefusal("closed", "the bridge is closed")
   }
@@ -62,7 +57,7 @@ export function createBridgeQueue(): BridgeQueue {
     Object.assign(state, createState())
   }
   return {
-    poll: (args: PollArgs) => poll(state, args),
+    poll: (args: PollRequest) => poll(state, args),
     reply: (args) => reply(state, args),
     status: (commands) => ({
       ok: true,

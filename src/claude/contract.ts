@@ -5,11 +5,12 @@
 
 import type { MakinaCommand, MakinaHost, MakinaSetupOptions, MakinaTool } from "../plugin.ts"
 import type {
-  BridgeJson,
   HostCommandEntry,
   HostPollResult,
   HostReplyResult,
   HostStatusResult,
+  PollRequest,
+  ReplyRequest,
 } from "./bridgeProtocol.ts"
 import type { FramedLine } from "./mcpMessages.ts"
 
@@ -110,9 +111,9 @@ type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 /** Bridge queue owned by the engine; process-wide state lives in reloadSafeRegistry. */
 interface BridgeQueue {
   /** Long-poll slice behind host_poll; resolves within waitMs. */
-  poll: (args: { readonly waitMs: number; readonly loopId: string }) => Promise<HostPollResult>
+  poll: (args: PollRequest) => Promise<HostPollResult>
   /** Acks one queued id; refuses unknown, invalid and oversize replies. */
-  reply: (args: { readonly id: string; readonly payload: BridgeJson }) => HostReplyResult
+  reply: (args: ReplyRequest) => HostReplyResult
   /** Snapshot for host_status. */
   status: (commands: readonly HostCommandEntry[]) => HostStatusResult
   /** Unload: resolves the held poll with closed:true and discards the queue. */

@@ -101,6 +101,11 @@ interface HostReplyArguments {
   readonly token: string
 }
 
+/** The poll fields the queue takes, once the credential has been checked. */
+type PollRequest = Omit<HostPollArguments, "token">
+/** The reply fields the queue takes, once the credential has been checked. */
+type ReplyRequest = Omit<HostReplyArguments, "token">
+
 /** Result of host_reply. */
 type HostReplyResult =
   | { readonly ok: true; readonly id: string; readonly status: "acked" | "already-acked" }
@@ -242,6 +247,8 @@ export type {
   HostReplyResult,
   HostRequest,
   HostStatusResult,
+  PollRequest,
+  ReplyRequest,
 }
 export {
   BRIDGE_POLL_TOOL,
@@ -255,7 +262,6 @@ export {
   bridgeRefusal,
   encodedByteLength,
   forgetOldestSettled,
-  HOST_REQUEST_ID_PATTERN,
   isBoundedNonEmptyString,
   isBridgeJson,
   isBridgeToolName,
