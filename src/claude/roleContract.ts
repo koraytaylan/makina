@@ -10,6 +10,9 @@ import type { McpToolCallResult } from "./contract.ts"
 
 export const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
 
+/** The one-million-token context suffix a model pin may carry; the init model does not repeat it. */
+export const CONTEXT_WINDOW_SUFFIX = "[1m]"
+
 /** Shape of a role session id: an RFC 4122 version 4 UUID in lower case, as the engine generates it. */
 export const ROLE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u

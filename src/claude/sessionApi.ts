@@ -33,6 +33,7 @@ import {
   CLAUDE_EFFORT_LEVELS,
   type ClaudeEffort,
   type ClaudePin,
+  CONTEXT_WINDOW_SUFFIX,
   type MainSessionFacts,
   type RoleBridge,
   type RoleEvent,
@@ -46,7 +47,12 @@ import { bridgeToolNamesOf } from "./roleRules.ts"
 const CLAUDE_MODEL_REFERENCE_MAX_CHARS = 96
 
 /** Claude model aliases and full ids, with the optional one-million-token context suffix. */
-const CLAUDE_MODEL_PATTERN = /^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku|fable)(?:\[1m\])?$/u
+/** The context suffix as a pattern: every regex metacharacter escaped. */
+const CONTEXT_WINDOW_PATTERN = CONTEXT_WINDOW_SUFFIX.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
+const CLAUDE_MODEL_PATTERN = new RegExp(
+  `^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku|fable)(?:${CONTEXT_WINDOW_PATTERN})?$`,
+  "u",
+)
 
 /** Bound on a closing process and on a stop's wait for its running turn to settle. */
 const ROLE_CLOSE_GRACE_MS = 5000

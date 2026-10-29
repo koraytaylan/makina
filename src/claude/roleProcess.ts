@@ -31,6 +31,7 @@ import { spawnRoleProcess } from "../runShell.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, sumTokens, type TokenTotals, totalTokens } from "../tokenUsage.ts"
 import {
+  CONTEXT_WINDOW_SUFFIX,
   type CreateRoleProcess,
   ROLE_SESSION_ID_PATTERN,
   ROLE_SESSION_ID_REFUSAL,
@@ -83,8 +84,6 @@ const MAX_ABANDONED_CONTROL_REQUESTS = 64
 const STREAM_DRAIN_MS = 2000
 /** Time a SIGTERMed process has to exit before its group is SIGKILLed. */
 const TERMINATE_GRACE_MS = 5000
-/** The one-million-token context suffix a pin may carry, which the init model does not repeat. */
-const CONTEXT_SUFFIX = "[1m]"
 const NEWLINE = 0x0a
 const STREAM_LOG_FILE = "stream.jsonl"
 const MCP_CONFIG_FILE = "mcp.json"
@@ -505,7 +504,9 @@ function initProblem(init: RoleInitLine, spec: RoleSpec, flags: RoleFlags): stri
 }
 
 function modelMatches(reported: string, pinned: string): boolean {
-  const alias = pinned.endsWith(CONTEXT_SUFFIX) ? pinned.slice(0, -CONTEXT_SUFFIX.length) : pinned
+  const alias = pinned.endsWith(CONTEXT_WINDOW_SUFFIX)
+    ? pinned.slice(0, -CONTEXT_WINDOW_SUFFIX.length)
+    : pinned
   return reported === alias || reported.includes(alias)
 }
 
