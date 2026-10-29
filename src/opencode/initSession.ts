@@ -1,11 +1,6 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { errorMessage } from "../errorMessage.ts"
-import {
-  boundedHostRequest,
-  HOST_REQUEST_TIMEOUT_MS,
-  type SessionApi,
-  sessionDirectoryOf,
-} from "../sessions.ts"
+import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "../sessions.ts"
 
 /** The host session API with its `move` capability, bound and known present. */
 export interface InitHost {
@@ -58,7 +53,7 @@ async function applyMove(
   const { sessionId, directory } = target
   await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
   const info = await api.get({ sessionID: sessionId }, { signal })
-  if (sessionDirectoryOf(info.location) === directory) return
+  if (info.directory === directory) return
   // Admission can return before the inbox move reaches its execution boundary;
   // the matching durable event is authoritative even if metadata still lags.
   const error = await confirmation

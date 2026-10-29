@@ -15,7 +15,7 @@ import type { GateResult } from "../src/gates.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
-import { finishRoleSession, promptAndExtract } from "../src/sessions.ts"
+import { finishRoleSession, promptAndExtract, selectedSessionModel } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import {
   CHECK_SELECTION_ERROR,
@@ -93,7 +93,7 @@ test("native admission hooks recover a compacted final report through the real s
     admitted = true
     return Promise.resolve({ id: input.id })
   })
-  const context = spyOn(h.native.api, "context").mockImplementation(() =>
+  const context = spyOn(h.native.api, "context").mockImplementation((() =>
     Promise.resolve(
       admitted
         ? [
@@ -109,11 +109,10 @@ test("native admission hooks recover a compacted final report through the real s
               finish: "stop",
               content: [{ type: "text", text: "repair completed; host must verify" }],
             },
-            { type: "idle", id: "done", outcome: "succeeded" },
+            { type: "idle" as const, id: "done", outcome: "succeeded" as const },
           ]
         : [],
-    ),
-  )
+    )) as never)
   try {
     expect(await promptAndExtract(h.isolated.api, id, "repair", { retries: 0, backoffMs: 1 })).toBe(
       "repair completed; host must verify",
@@ -584,5 +583,82 @@ test("a role's background shell request runs in the foreground so interrupting t
     { command: "true", workdir: undefined, background: false, timeout: 0 },
     { command: "true", workdir: undefined, background: false, timeout: SHELL_TIMEOUT_MS },
     { command: "true", workdir: undefined, background: true },
+  ])
+})
+
+test("the OpenCode adapter binds a create to its checkout and refuses a model OpenCode cannot express", async () => {
+  const h = await fixture()
+  const created = spyOn(h.native.api, "create").mockResolvedValue({ id: "child" } as never)
+  await h.isolated.api.create({
+    title: "dev",
+    parentId: "p",
+    directory: "/wt",
+    rules: [],
+    model: "openrouter/m#high",
+  })
+  expect(created.mock.calls[0]?.[0]).toMatchObject({
+    title: "dev",
+    agent: "build",
+    parentID: "p",
+    location: { directory: "/wt" },
+    model: { providerID: "openrouter", id: "m", variant: "high" },
+  })
+  await expect(
+    h.isolated.api.create({
+      title: "dev",
+      parentId: undefined,
+      directory: "/wt",
+      rules: [],
+      model: "bad",
+    }),
+  ).rejects.toThrow("model must be a provider/model id (optional #variant)")
+  expect(created).toHaveBeenCalledTimes(1)
+})
+
+test("the OpenCode adapter reads sessions and transcripts into the host-neutral shapes", async () => {
+  const h = await fixture()
+  spyOn(h.native.api, "get").mockResolvedValue({
+    id: "x",
+    location: { directory: "/wt" },
+    model: { providerID: "openrouter", id: "m", variant: 3 },
+  } as never)
+  expect(await h.isolated.api.get({ sessionID: "x" })).toEqual({
+    id: "x",
+    directory: "/wt",
+    model: undefined,
+  })
+  await expect(selectedSessionModel(h.isolated.api, "x")).rejects.toThrow(
+    "refused: select a model in the main chat",
+  )
+
+  spyOn(h.native.api, "context").mockResolvedValue([
+    {
+      type: "user",
+      id: "u1",
+      content: [
+        { type: "text", text: "hi" },
+        { type: "text", text: "there" },
+      ],
+    },
+    {
+      type: "assistant",
+      id: "a1",
+      content: [{ type: "text", text: "ok" }],
+      finish: "stop",
+      tokens: { input: 10, output: 2.4, reasoning: 0, cache: { read: 5, write: -1 } },
+    },
+    { type: "unknown", id: "z" },
+    { type: "idle", id: "i1", outcome: "failed", error: { type: "provider.failed" } },
+  ] as never)
+  expect(await h.isolated.api.context({ sessionID: "x" })).toEqual([
+    { type: "user", id: "u1", text: "hi\nthere" },
+    {
+      type: "assistant",
+      id: "a1",
+      text: "ok",
+      finish: "stop",
+      tokens: { input: 10, output: 2, reasoning: 0, cacheRead: 5, cacheWrite: 0 },
+    },
+    { type: "idle", id: "i1", outcome: "failed", error: { type: "provider.failed" } },
   ])
 })

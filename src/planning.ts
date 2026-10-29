@@ -611,7 +611,8 @@ export class Planning {
           next: "Ask only for material choices; otherwise call action=author with the proposed plans.",
         }
         run.discovery = result
-        // Code Mode cannot see a tool value the caller does not return, so publish the
+        // An outer tool wrapper (Code Mode on OpenCode) cannot see a tool value the caller does not
+        // return, so publish the
         // host-owned outcome independently of the outer tool result. A dropped return
         // must not turn a completed discovery into a reported factory failure.
         await roleMilestone(
@@ -698,7 +699,7 @@ export class Planning {
         next: `/makina; /makina-approve ${run.record.branch}`,
         implemented: false,
       }
-      // Keep the reviewed branch visible even when an outer Code Mode wrapper drops
+      // Keep the reviewed branch visible even when an outer tool wrapper drops
       // the returned value; the host, not the model's tool call, owns the outcome.
       await roleMilestone(
         this.api,
@@ -961,7 +962,6 @@ export class Planning {
         parentID: parent,
         title,
         directory,
-        agent: "build",
         model: run.models[reviewerModel ? "reviewer" : "architect"],
         // Only plan owners carry `plan`; packet authors and reviewers never delegate.
         permissions: planningPermissions(directory, files, Boolean(plan)),
@@ -1200,7 +1200,7 @@ function planningPermissions(root: string, paths: string[], delegate: boolean): 
       "websearch",
       "external_directory",
       MAKINA_PERMISSIONS.validatePlan,
-      // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
+      // The host tool wrapper carries plugin tools; nested calls still enforce their permissions.
       "execute",
     ].map((action): PermissionRule => ({ action, resource: "*", effect: "allow" })),
     ...paths.flatMap((path) =>

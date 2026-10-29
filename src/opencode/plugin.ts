@@ -16,10 +16,10 @@ import {
   boundedHostRequest,
   HOST_REQUEST_TIMEOUT_MS,
   notifier,
-  parseModelRef,
   type SessionApi,
 } from "../sessions.ts"
 import { moveInitializedSession } from "./initSession.ts"
+import { parseModelRef } from "./modelGrammar.ts"
 import { addMakinaTool, pluginSessions } from "./pluginSessions.ts"
 import { startRunStatus } from "./runStatus.ts"
 

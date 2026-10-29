@@ -6,6 +6,7 @@ import { isMissingFileError } from "./fsPath.ts"
 import { currentBranch, git, gitOk, MAKINA_DIR, resolveRevision, tryRepositoryRoot } from "./git.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
+import type { ToolCalling } from "./types.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
 const HOME_PREFIX = "~/"
@@ -25,6 +26,7 @@ export function expandInitializationPath(path: string): string {
 export async function initializeMakina(
   directory: string,
   folder = "",
+  toolCalling: ToolCalling,
 ): Promise<{ directory: string; report: string }> {
   const { root, isRoot } = await initializationDirectory(directory, folder)
   // Explicit paths initialize that folder, not an enclosing repository.
@@ -42,8 +44,8 @@ export async function initializeMakina(
   await ensureDirectory(join(root, "docs"))
   await ensureDirectory(plansDirPath(root))
   await ensureDirectory(join(root, MAKINA_DIR))
-  // /makina-init is an OpenCode command, whose tools are Code Mode members.
-  const guide = await createFile(join(plansDirPath(root), PLAN_GUIDE_FILE), planGuide("code-mode"))
+  // The guide names the tool-calling form of the host that ran /makina-init.
+  const guide = await createFile(join(plansDirPath(root), PLAN_GUIDE_FILE), planGuide(toolCalling))
   const ignore = await createFile(
     join(root, MAKINA_DIR, ".gitignore"),
     "# Local Makina runtime state and settings.\n/*\n!/.gitignore\n",

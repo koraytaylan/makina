@@ -1,4 +1,5 @@
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
+import type { TranscriptMessage } from "./sessionShapes.ts"
 
 /** Provider-reported token counts of role turns, summed; cache reads and writes are kept apart. */
 export interface TokenTotals {
@@ -56,30 +57,21 @@ export function tokenRecorder<K extends string>(
   }
 }
 
-/** A usage counter the host reported: only a finite non-negative number counts, rounded to whole tokens. */
-function counter(value: unknown): number {
-  return typeof value === "number" && Number.isFinite(value) && value > 0 ? Math.round(value) : 0
-}
-
 /**
- * Token usage of the host messages whose ids are not in `skip`, adding each
+ * Token usage of the transcript messages whose ids are not in `skip`, adding each
  * counted id to `skip` so a re-read of the same turn never counts a message
- * twice. Assistant and compaction messages carry `tokens`; anything else, or a
- * message without a usable shape, contributes nothing.
+ * twice. Only assistant and compaction messages carry `tokens`; any other message
+ * contributes nothing.
  */
-export function newMessageTokens(messages: readonly unknown[], skip: Set<string>): TokenTotals {
+export function newMessageTokens(
+  messages: readonly TranscriptMessage[],
+  skip: Set<string>,
+): TokenTotals {
   const total = emptyTokens()
-  for (const raw of messages) {
-    if (!isPlainRecord(raw) || typeof raw.id !== "string" || skip.has(raw.id)) continue
-    const usage = raw.tokens
-    if (!isPlainRecord(usage)) continue
-    skip.add(raw.id)
-    const cache = isPlainRecord(usage.cache) ? usage.cache : {}
-    total.input += counter(usage.input)
-    total.output += counter(usage.output)
-    total.reasoning += counter(usage.reasoning)
-    total.cacheRead += counter(cache.read)
-    total.cacheWrite += counter(cache.write)
+  for (const message of messages) {
+    if (!("tokens" in message && message.tokens) || skip.has(message.id)) continue
+    skip.add(message.id)
+    addTokens(total, message.tokens)
   }
   return total
 }

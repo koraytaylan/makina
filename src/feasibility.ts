@@ -27,6 +27,7 @@ import { pendingTasks, verificationIssue } from "./planChecks.ts"
 import { planDirPath } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { verifiedExecutionBaseline } from "./recover.ts"
+import type { ModelGrammar } from "./sessionShapes.ts"
 import { planStatusError, unfinishedDependencyEvidence } from "./status.ts"
 import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
 
@@ -54,8 +55,19 @@ export type ReadinessModelLookup = (
  * Refusal for a factory.toml role model the host catalog lacks; every admission
  * path names the entry with this wording and never substitutes another model.
  */
-export function configuredModelRefusal(role: ModelRole, value: string): string {
-  return `refused: factory.toml models.${role} = "${value}" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own`
+export function configuredModelRefusal(
+  role: ModelRole,
+  value: string,
+  grammar: ModelGrammar,
+): string {
+  return grammar.unavailable(role, value)
+}
+
+/** Host inputs of a configured-model check: the grammar that words a refusal and the catalog lookup. */
+interface ModelIssueOptions {
+  readonly grammar: ModelGrammar
+  readonly modelExists?: ReadinessModelLookup
+  readonly signal?: AbortSignal
 }
 
 /**
@@ -67,8 +79,7 @@ export function configuredModelRefusal(role: ModelRole, value: string): string {
 export async function configuredModelIssue(
   root: string,
   config: FactoryConfig,
-  modelExists?: ReadinessModelLookup,
-  signal?: AbortSignal,
+  { grammar, modelExists, signal }: ModelIssueOptions,
 ): Promise<string | undefined> {
   if (!modelExists) return undefined
   signal?.throwIfAborted()
@@ -82,7 +93,7 @@ export async function configuredModelIssue(
     )
   ).find((result) => result !== undefined)
   signal?.throwIfAborted()
-  return invalidRole && configuredModelRefusal(invalidRole.role, invalidRole.value)
+  return invalidRole && configuredModelRefusal(invalidRole.role, invalidRole.value, grammar)
 }
 
 /** Every runnable packet needs a source-backed compatibility witness, not an escape hatch. */
@@ -293,6 +304,8 @@ export interface AdmissionOptions {
   cleanupLog?: (message: string) => void
   signal?: AbortSignal
   modelExists?: ReadinessModelLookup
+  /** The host grammar that words a configured model the host does not offer. */
+  modelGrammar: ModelGrammar
   /**
    * Enforce {@link feasibilityIssue} for a plan with an unlanded saved run.
    * Plans without a checkpoint stay exempt so older contracts remain loadable and
@@ -380,6 +393,13 @@ async function existingDirectoryIssue(
   return undefined
 }
 
+/** Host inputs of a repair feasibility check: cancellation, the catalog lookup and the grammar. */
+export interface RepairFeasibilityOptions {
+  readonly signal?: AbortSignal
+  readonly modelExists?: ReadinessModelLookup
+  readonly modelGrammar: ModelGrammar
+}
+
 /**
  * Shared read-only implementation admission proof; repair must not maintain a
  * weaker copy. Cheap structural checks run first, then the configured role
@@ -393,7 +413,11 @@ export async function implementationAdmission(
 ): Promise<AdmissionOutcome> {
   const precheck = await implementationPrecheck(root, plan, config)
   if (precheck.kind !== "proceed") return precheck
-  const modelIssue = await configuredModelIssue(root, config, options.modelExists, options.signal)
+  const modelIssue = await configuredModelIssue(root, config, {
+    grammar: options.modelGrammar,
+    modelExists: options.modelExists,
+    signal: options.signal,
+  })
   if (modelIssue) return { kind: "refused", reason: modelIssue }
   return await witnessAdmission(root, plan, config, { ...options, saved: precheck.saved })
 }
@@ -462,8 +486,7 @@ export async function implementationReadiness(
 export async function verifyRepairFeasibility(
   root: string,
   slug: string,
-  signal?: AbortSignal,
-  modelExists?: ReadinessModelLookup,
+  { signal, modelExists, modelGrammar }: RepairFeasibilityOptions,
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
   const waiting = await unfinishedDependencyEvidence(root, plan.slug, plan.dependsOn)
@@ -475,6 +498,7 @@ export async function verifyRepairFeasibility(
       cleanupLog: note,
       signal,
       modelExists,
+      modelGrammar,
       requireFeasibilityForSavedRun: true,
     })
     if (outcome.kind === "refused") throw new Error(outcome.reason)

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { doublingBackoffMs, RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { buildDirectory } from "../src/execution.ts"
+import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
+import type { SessionInfo, TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
 import {
   COMPACTED_REPORT_REQUEST,
   extractReplyAfter,
@@ -11,7 +13,6 @@ import {
   isSessionLostError,
   NOTICE_FRAME,
   notifier,
-  parseModelRef,
   promptAndExtract,
   REPORT_FRAME,
   resolveRoleModels,
@@ -22,7 +23,7 @@ import {
   SessionTurnError,
   selectedSessionModel,
   sessionCheckoutRoot,
-  sessionDirectoryOf,
+  sessionLocation,
   spawnSession,
   startActivityHeartbeat,
   takeActivityWarnings,
@@ -64,12 +65,12 @@ const TRANSIENT_HTTP_STATUSES = [
   HTTP_STATUS.unavailable,
 ]
 
-const conversation = (messages: [string, string][]): unknown[] =>
+const conversation = (messages: [string, string][]): TranscriptMessage[] =>
   messages.map(([type, text], index) => ({
     type,
     id: `msg-${index}`,
-    content: [{ type: "text", text }],
-  }))
+    text,
+  })) as TranscriptMessage[]
 
 describe("reply extraction", () => {
   const prompt = "the packet text"
@@ -127,13 +128,13 @@ test("native user text identifies the packet without an admission ID", () => {
         {
           type: "assistant",
           id: "native-answer",
-          content: [{ type: "text", text: "packet verdict" }],
+          text: "packet verdict",
         },
         { type: "user", id: "interjection", text: "something else" },
         {
           type: "assistant",
           id: "other-answer",
-          content: [{ type: "text", text: "unrelated answer" }],
+          text: "unrelated answer",
         },
       ],
       prompt,
@@ -168,6 +169,7 @@ describe("invoking-chat notifier", () => {
   test("report frames the final report as a prompt with the requested delivery", async () => {
     let prompted: Record<string, unknown> | undefined
     const api = {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
       prompt: (input: Record<string, unknown>) =>
         Promise.resolve().then(() => {
           prompted = input
@@ -203,6 +205,7 @@ describe("invoking-chat notices", () => {
     const synthetic: Record<string, unknown>[] = []
     let prompted = false
     const api = {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
       prompt: () => {
         prompted = true
         return Promise.resolve()
@@ -230,6 +233,7 @@ describe("invoking-chat notices", () => {
   test("a notice falls back to a framed relay prompt when synthetic messages are unavailable", async () => {
     let prompted: Record<string, unknown> | undefined
     const api = {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
       prompt: (input: Record<string, unknown>) => {
         prompted = input
         return Promise.resolve()
@@ -243,6 +247,7 @@ describe("invoking-chat notices", () => {
   test("a stalled notice is bounded and aborts its request", async () => {
     let signal: AbortSignal | undefined
     const api = {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
       prompt: () => Promise.reject(new Error("unexpected prompt")),
       synthetic: (_input: unknown, options?: { signal?: AbortSignal }) => {
         signal = options?.signal
@@ -259,6 +264,7 @@ describe("invoking-chat notices", () => {
 test("a stalled final report admission is bounded and aborts its request", async () => {
   let signal: AbortSignal | undefined
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     prompt: (_input: unknown, options?: { signal?: AbortSignal }) => {
       signal = options?.signal
       return new Promise(() => undefined)
@@ -273,6 +279,7 @@ test("a stalled final report admission is bounded and aborts its request", async
 /** Simulates the invoking session: every prompt lands as a user message,
  *  gets its reply, and a user interjection with its own reply follows. */
 class Fake implements SessionApi {
+  readonly modelGrammar = OPENCODE_MODEL_GRAMMAR
   turns: [string, string][] = []
   prompts: Record<string, unknown>[] = []
   failNext = 0
@@ -285,8 +292,8 @@ class Fake implements SessionApi {
     return Promise.reject(new Error("unexpected remove"))
   }
 
-  get(): Promise<Record<string, unknown>> {
-    return Promise.resolve({})
+  get(): Promise<SessionInfo> {
+    return Promise.resolve({ id: "parent", directory: undefined, model: undefined })
   }
 
   prompt(input: Record<string, unknown>): Promise<unknown> {
@@ -306,7 +313,7 @@ class Fake implements SessionApi {
     return Promise.resolve(undefined)
   }
 
-  context(): Promise<readonly unknown[]> {
+  context(): Promise<readonly TranscriptMessage[]> {
     return Promise.resolve(conversation(this.turns))
   }
 }
@@ -335,14 +342,15 @@ const TURN_USAGE = {
   input: 100,
   output: 20,
   reasoning: 5,
-  cache: { read: 1000, write: 50 },
+  cacheRead: 1000,
+  cacheWrite: 50,
 }
 
 test("reports the tokens a turn's new messages spent exactly once across a re-read", async () => {
   const api = new Fake()
   const baseContext = api.context.bind(api)
   api.context = async () => {
-    const messages = [...(await baseContext())] as Record<string, unknown>[]
+    const messages = [...(await baseContext())] as TranscriptMessage[]
     return messages.map((message, index) =>
       message.type === "assistant" && index === 1
         ? { ...message, id: "msg-reply", tokens: TURN_USAGE }
@@ -368,14 +376,15 @@ test("reports the tokens a turn's new messages spent exactly once across a re-re
 test("reports the tokens of a turn that failed, since the provider still charged them", async () => {
   const api = new Fake()
   api.context = () =>
-    Promise.resolve(
+    Promise.resolve<readonly TranscriptMessage[]>(
       api.prompts.length === 0
         ? []
         : [
-            { id: "u1", type: "user", content: [{ type: "text", text: "do a thing" }] },
+            { id: "u1", type: "user", text: "do a thing" },
             {
               id: "a1",
               type: "assistant",
+              text: "",
               error: { type: "x", message: "boom" },
               tokens: TURN_USAGE,
             },
@@ -447,23 +456,28 @@ test("completion retries do not resubmit already-admitted editing work", async (
 })
 
 /** Recorded failure shape: compaction drops the user request but retains its final answer and idle. */
-function compactedTurn(outcome = "succeeded") {
+function compactedTurn(outcome: TurnOutcome = "succeeded") {
   const api: SessionApi = new Fake()
-  const request = { type: "user", id: "admitted", text: "repair integration" }
-  const answer = {
+  const request: TranscriptMessage = { type: "user", id: "admitted", text: "repair integration" }
+  const answer: TranscriptMessage = {
     type: "assistant",
     id: "final",
     finish: "stop",
-    content: [{ type: "text", text: "verified repair report" }],
+    text: "verified repair report",
   }
-  const idle = {
+  const idle: TranscriptMessage = {
     type: "idle",
     id: "idle",
     outcome,
     error: { type: "provider.invalid-request", message: "context rejected" },
   }
-  const compacted: unknown[] = [
-    { type: "compaction", id: "summary", status: "completed", summary: "ACCEPT is not a verdict" },
+  const compacted: TranscriptMessage[] = [
+    {
+      type: "compaction",
+      id: "summary",
+      status: "completed",
+      summary: "ACCEPT is not a verdict",
+    } as TranscriptMessage,
     answer,
     idle,
   ]
@@ -475,10 +489,8 @@ function compactedTurn(outcome = "succeeded") {
     return Promise.resolve({ id: request.id })
   }
   api.context = () =>
-    Promise.resolve(
-      admitted
-        ? compacted
-        : [{ type: "assistant", id: "old", content: [{ type: "text", text: "stale ACCEPT" }] }],
+    Promise.resolve<readonly TranscriptMessage[]>(
+      admitted ? compacted : [{ type: "assistant", id: "old", text: "stale ACCEPT" }],
     )
   api.ownsCompactedTurn = (input) =>
     admitted && input.sessionID === "architect" && input.promptID === request.id
@@ -515,14 +527,14 @@ function answerReportRecovery(h: ReturnType<typeof compactedTurn>, report: strin
     texts.push(String(input.text))
     if (texts.length > 1) {
       h.compacted.push(
-        { type: "user", id: input.id, text: input.text },
+        { type: "user", id: input.id ?? "", text: input.text },
         {
           type: "assistant",
           id: "report",
           finish: "stop",
-          content: [{ type: "text", text: report }],
+          text: report,
         },
-        { type: "idle", id: "report-idle", outcome: "succeeded" },
+        { type: "idle", id: "report-idle", outcome: "succeeded" as const },
       )
     }
     return { id: input.id }
@@ -670,19 +682,26 @@ test.each(["assistant", "idle"])(
       return Promise.resolve()
     }
     api.context = () =>
-      Promise.resolve(
+      Promise.resolve<readonly TranscriptMessage[]>(
         admitted
           ? [
               { type: "user", id: "submitted", text: "review" },
               {
                 type: "assistant",
                 id: "partial",
-                content: [{ type: "text", text: "ACCEPT" }],
+                text: "ACCEPT",
                 finish: kind === "assistant" ? "error" : "stop",
                 ...(kind === "assistant" ? { error: CONTEXT_ERROR } : {}),
               },
               ...(kind === "idle"
-                ? [{ type: "idle", id: "failed", outcome: "failed", error: CONTEXT_ERROR }]
+                ? [
+                    {
+                      type: "idle" as const,
+                      id: "failed",
+                      outcome: "failed" as const,
+                      error: CONTEXT_ERROR,
+                    },
+                  ]
                 : []),
             ]
           : [],
@@ -760,11 +779,11 @@ test("a native interrupted outcome stops the role without re-admitting its promp
     return Promise.resolve({ id: "submitted" })
   }
   api.context = () =>
-    Promise.resolve(
+    Promise.resolve<readonly TranscriptMessage[]>(
       admitted
         ? [
             { type: "user", id: "submitted", text: "review" },
-            { type: "idle", id: "interrupted", outcome: "interrupted" },
+            { type: "idle" as const, id: "interrupted", outcome: "interrupted" as const },
           ]
         : [],
     )
@@ -782,14 +801,16 @@ test("a native interrupted outcome stops the role without re-admitting its promp
 test("historical errors and later user-turn failures do not poison a successful native-text prompt", async () => {
   const api = new Fake()
   let admitted = false
-  const before = [{ type: "idle", id: "old-error", outcome: "failed", error: CONTEXT_ERROR }]
+  const before: TranscriptMessage[] = [
+    { type: "idle", id: "old-error", outcome: "failed" as const, error: CONTEXT_ERROR },
+  ]
   api.prompt = (input) => {
     api.prompts.push(input)
     admitted = true
     return Promise.resolve({ id: "submitted" })
   }
   api.context = () =>
-    Promise.resolve(
+    Promise.resolve<readonly TranscriptMessage[]>(
       admitted
         ? [
             ...before,
@@ -798,11 +819,16 @@ test("historical errors and later user-turn failures do not poison a successful 
               type: "assistant",
               id: "recovered",
               finish: "stop",
-              content: [{ type: "text", text: "current valid verdict" }],
+              text: "current valid verdict",
             },
-            { type: "idle", id: "success", outcome: "succeeded" },
+            { type: "idle" as const, id: "success", outcome: "succeeded" as const },
             { type: "user", id: "interjection", text: "unrelated turn" },
-            { type: "idle", id: "unrelated-failure", outcome: "failed", error: CONTEXT_ERROR },
+            {
+              type: "idle",
+              id: "unrelated-failure",
+              outcome: "failed" as const,
+              error: CONTEXT_ERROR,
+            },
           ]
         : before,
     )
@@ -821,7 +847,7 @@ function finishedTurnApi(finish: string | undefined): Fake {
     return Promise.resolve({ id: "submitted" })
   }
   api.context = () =>
-    Promise.resolve(
+    Promise.resolve<readonly TranscriptMessage[]>(
       admitted
         ? [
             { type: "user", id: "submitted", text: "review" },
@@ -829,9 +855,9 @@ function finishedTurnApi(finish: string | undefined): Fake {
               type: "assistant",
               id: "reply",
               ...(finish === undefined ? {} : { finish }),
-              content: [{ type: "text", text: '{"verdict":"ACC' }],
+              text: '{"verdict":"ACC',
             },
-            { type: "idle", id: "success", outcome: "succeeded" },
+            { type: "idle" as const, id: "success", outcome: "succeeded" as const },
           ]
         : [],
     )
@@ -869,13 +895,14 @@ function failedTurnApi(error?: unknown): Fake {
     return Promise.resolve({ id: "submitted" })
   }
   api.context = () =>
-    Promise.resolve(
+    Promise.resolve<readonly TranscriptMessage[]>(
       admitted
         ? [
             { type: "user", id: "submitted", text: "review" },
             {
               type: "assistant",
               id: "failed",
+              text: "",
               finish: "error",
               ...(error === undefined ? {} : { error }),
             },
@@ -910,16 +937,16 @@ test("a recovered assistant continuation supersedes an earlier failed provider a
     return Promise.resolve({ id: "submitted" })
   }
   api.context = () =>
-    Promise.resolve(
+    Promise.resolve<readonly TranscriptMessage[]>(
       admitted
         ? [
             { type: "user", id: "submitted", text: "review" },
-            { type: "assistant", id: "attempt", finish: "error", error: CONTEXT_ERROR },
+            { type: "assistant", id: "attempt", text: "", finish: "error", error: CONTEXT_ERROR },
             {
               type: "assistant",
               id: "success",
               finish: "stop",
-              content: [{ type: "text", text: "valid recovery" }],
+              text: "valid recovery",
             },
           ]
         : [],
@@ -1168,6 +1195,7 @@ test("explicit cancellation interrupts unbounded role retry backoff without admi
 test("role milestones steer the existing turn without queuing follow-ups or waking an idle chat", async () => {
   const messages: Record<string, unknown>[] = []
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     synthetic: (input: Record<string, unknown>) => {
       messages.push(input)
       return Promise.resolve(undefined)
@@ -1187,6 +1215,7 @@ test("long tool activity heartbeats report progress and milestones, never renami
   const messages: Record<string, unknown>[] = []
   const progress: Record<string, unknown>[] = []
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     synthetic: async (input: Record<string, unknown>) => {
       messages.push(input)
       await Bun.sleep(HEARTBEAT_QUEUE_MS)
@@ -1220,6 +1249,7 @@ test("long tool activity heartbeats report progress and milestones, never renami
 test("visible activity descriptions preserve multiline task reports rather than a generic label", async () => {
   const messages: Record<string, unknown>[] = []
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     synthetic: (input: Record<string, unknown>) => {
       messages.push(input)
       return Promise.resolve(undefined)
@@ -1236,6 +1266,7 @@ test("visible activity descriptions preserve multiline task reports rather than 
 
 test("activity delivery errors are deduplicated and reported without changing execution", async () => {
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     synthetic: () => Promise.reject(new Error("delivery failed")),
   } as unknown as SessionApi
   await roleMilestone(api, "parent", "started")
@@ -1293,9 +1324,9 @@ test("unavailable cancellation cannot masquerade as successful timeout cleanup",
 
 test("selected parent models preserve variants and refuse missing selection", async () => {
   const api = new Fake()
-  api.get = async () => ({ model: { providerID: "openrouter", id: "org/model", variant: "high" } })
+  api.get = async () => ({ id: "parent", directory: undefined, model: "openrouter/org/model#high" })
   expect(await selectedSessionModel(api, "parent")).toBe("openrouter/org/model#high")
-  api.get = async () => ({})
+  api.get = async () => ({ id: "parent", directory: undefined, model: undefined })
   await expect(selectedSessionModel(api, "parent")).rejects.toThrow("select a model")
 })
 
@@ -1304,7 +1335,7 @@ test("role models read the main-chat selection only for inheriting roles and che
   let reads = 0
   api.get = () => {
     reads += 1
-    return Promise.resolve({})
+    return Promise.resolve({ id: "parent", directory: undefined, model: undefined })
   }
   const checked: string[] = []
   const available = (model: string) => {
@@ -1323,7 +1354,7 @@ test("role models read the main-chat selection only for inheriting roles and che
     resolveRoleModels({ api, sessionId: "parent", roles, overrides: {}, available }),
   ).rejects.toThrow("refused: select a model in the main chat")
   expect(reads).toBe(1)
-  api.get = async () => ({ model: { providerID: "test", id: "missing" } })
+  api.get = async () => ({ id: "parent", directory: undefined, model: "test/missing" })
   await expect(
     resolveRoleModels({
       api,
@@ -1356,7 +1387,7 @@ test("role models read the main-chat selection only for inheriting roles and che
 
 test("a malformed main-chat model is refused with the selection remedy, not a config error", async () => {
   const api = new Fake()
-  api.get = async () => ({ model: { providerID: "bad provider", id: "x" } })
+  api.get = async () => ({ id: "parent", directory: undefined, model: "bad provider/x" })
   const failure = await selectedSessionModel(api, "parent").then(
     () => undefined,
     (error: unknown) => error as Error,
@@ -1431,6 +1462,7 @@ test("spawns a child session with the parsed model ref", async () => {
   const operations: string[] = []
   let variables: Record<string, string> = {}
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: (input?: Record<string, unknown>) =>
       Promise.resolve().then(() => {
         created = input
@@ -1448,7 +1480,7 @@ test("spawns a child session with the parsed model ref", async () => {
     },
     get: () => {
       operations.push("get")
-      return Promise.resolve({ location: { directory } })
+      return Promise.resolve({ directory })
     },
     interrupt: () => Promise.resolve(undefined),
     environment: (input: { variables: Record<string, string> }) => {
@@ -1461,7 +1493,6 @@ test("spawns a child session with the parsed model ref", async () => {
     parentID: "s1",
     title: "dev",
     directory: "/wt",
-    agent: "build",
     permissions: [],
     model: "test/m#high",
   })
@@ -1473,12 +1504,11 @@ test("spawns a child session with the parsed model ref", async () => {
   await access(variables.TMPDIR)
   expect(directory).toBe("/wt")
   expect(created).toMatchObject({
-    parentID: "s1",
+    parentId: "s1",
     title: "dev · test/m#high",
-    agent: "build",
-    location: { directory: "/wt" },
-    permissions: [],
-    model: { providerID: "test", id: "m", variant: "high" },
+    directory: "/wt",
+    rules: [],
+    model: "test/m#high",
   })
   await finishRoleSession(api, "s1", id)
   await expect(access(variables.TMPDIR)).rejects.toThrow()
@@ -1488,6 +1518,7 @@ test("a deleted parent session yields a durable parentless replacement child", a
   const created: Record<string, unknown>[] = []
   let directory = ""
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: (input?: Record<string, unknown>) =>
       Promise.resolve().then(() => {
         created.push(input ?? {})
@@ -1501,7 +1532,7 @@ test("a deleted parent session yields a durable parentless replacement child", a
     get: (input: { sessionID: string }) => {
       if (input.sessionID === "lost-parent")
         return Promise.reject(new Error("Session.NotFoundError: parent deleted"))
-      return Promise.resolve({ location: { directory } })
+      return Promise.resolve({ directory })
     },
     interrupt: () => Promise.resolve(undefined),
     environment: () => Promise.resolve(),
@@ -1510,13 +1541,12 @@ test("a deleted parent session yields a durable parentless replacement child", a
     parentID: "lost-parent",
     title: "developer",
     directory: "/wt",
-    agent: "build",
     permissions: [],
     model: "test/model",
   })
   expect(id).toBe("child-1")
-  expect(created[0]).not.toHaveProperty("parentID")
-  expect(created[0]).toMatchObject({ location: { directory: "/wt" } })
+  expect(created[0]?.parentId).toBeUndefined()
+  expect(created[0]).toMatchObject({ directory: "/wt" })
 })
 
 /** A fake host whose parent read succeeds but whose parented create fails with `createFailure`. */
@@ -1526,17 +1556,18 @@ function parentedCreateFailureApi(createFailure: Error): {
 } {
   const created: Record<string, unknown>[] = []
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: (input?: Record<string, unknown>) =>
       Promise.resolve().then(() => {
         created.push(input ?? {})
-        if (input?.parentID) {
+        if (input?.parentId) {
           throw createFailure
         }
         return { id: `child-${created.length}` }
       }),
     move: () => Promise.resolve(undefined),
     wait: () => Promise.resolve(undefined),
-    get: () => Promise.resolve({ location: { directory: lostParentSpawn.directory } }),
+    get: () => Promise.resolve({ directory: lostParentSpawn.directory }),
     interrupt: () => Promise.resolve(undefined),
     environment: () => Promise.resolve(),
   } as unknown as SessionApi
@@ -1547,7 +1578,6 @@ const lostParentSpawn = {
   parentID: "racing-parent",
   title: "developer",
   directory: "/wt",
-  agent: "build",
   permissions: [],
   model: "test/model#high",
 }
@@ -1558,14 +1588,14 @@ test("a parent lost between the liveness probe and create retries once without a
   )
   const id = await spawnSession(api, lostParentSpawn)
   expect(created).toHaveLength(2)
-  expect(created[0]?.parentID).toBe("racing-parent")
-  expect(created[1]).not.toHaveProperty("parentID")
-  const { parentID: _parent, ...replacement } = created[0] ?? {}
+  expect(created[0]?.parentId).toBe("racing-parent")
+  expect(created[1]?.parentId).toBeUndefined()
+  const { parentId: _parent, ...replacement } = created[0] ?? {}
   expect(created[1]).toEqual(replacement)
   expect(created[1]).toMatchObject({
     title: "developer · test/model#high",
-    location: { directory: "/wt" },
-    model: { providerID: "test", id: "model", variant: "high" },
+    directory: "/wt",
+    model: "test/model#high",
   })
   expect(id).toBe("child-2")
 })
@@ -1578,6 +1608,7 @@ test("a non-loss create failure under a live parent is surfaced without a parent
 
 test("finishing an already-deleted role session does not mask its outcome", async () => {
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     interrupt: () => Promise.reject(new Error("Session.NotFoundError: already gone")),
     environment: () => Promise.resolve(),
     clearEnvironment: () => Promise.resolve(),
@@ -1591,7 +1622,6 @@ const spawnOptions = {
   parentID: "parent",
   title: "developer",
   directory: "/wt",
-  agent: "build",
   permissions: [],
   model: "test/model",
 }
@@ -1601,10 +1631,11 @@ const setupApi = (overrides: Record<string, unknown>): SessionApi =>
     create: () => Promise.resolve({ id: "child" }),
     move: () => Promise.resolve(),
     wait: () => Promise.resolve(),
-    get: () => Promise.resolve({ location: { directory: "/parent" } }),
+    get: () => Promise.resolve({ directory: "/parent" }),
     interrupt: () => Promise.resolve(),
     environment: () => Promise.resolve(),
     remove: () => Promise.resolve(),
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     ...overrides,
   }) as unknown as SessionApi
 
@@ -1621,13 +1652,15 @@ test("refuses a child whose host did not apply its worktree move", async () => {
 })
 
 test("refuses to spawn a model-less child session", async () => {
-  const api = { create: async () => ({ id: "x" }) } as unknown as SessionApi
+  const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    create: async () => ({ id: "x" }),
+  } as unknown as SessionApi
   await expect(
     spawnSession(api, {
       parentID: "s1",
       title: "dev",
       directory: "/wt",
-      agent: "build",
       permissions: [],
       model: "",
     }),
@@ -1684,7 +1717,7 @@ test("environment admission failure removes the child and its private scratch", 
   let scratch = ""
   let removed = false
   const api = setupApi({
-    get: () => Promise.resolve({ location: { directory: "/wt" } }),
+    get: () => Promise.resolve({ directory: "/wt" }),
     environment: (input: { variables: Record<string, string> }) => {
       scratch = input.variables.TMPDIR
       return Promise.reject(new Error("environment unavailable"))
@@ -1780,6 +1813,7 @@ describe("host error diagnostics", () => {
 
   test("activity warnings and interruption failures format tagged host objects", async () => {
     const api = {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
       synthetic: () => Promise.reject({ type: "provider.overloaded", message: "busy" }),
       interrupt: () => Promise.reject({ status: HTTP_STATUS.unavailable, message: "down" }),
     } as unknown as SessionApi
@@ -1875,6 +1909,7 @@ test("starting a heartbeat only reports progress; milestones wait for the first 
   const calls: string[] = []
   const progress: Record<string, unknown>[] = []
   const api = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     synthetic: () => {
       calls.push("synthetic")
       return Promise.resolve()
@@ -1894,13 +1929,13 @@ test("starting a heartbeat only reports progress; milestones wait for the first 
   expect(calls).toEqual([])
 })
 
-test("session locations resolve from the string and struct forms only", () => {
-  expect(sessionDirectoryOf("/wt")).toBe("/wt")
-  expect(sessionDirectoryOf({ directory: "/wt" })).toBe("/wt")
-  expect(sessionDirectoryOf({ directory: 1 })).toBeUndefined()
-  expect(sessionDirectoryOf({})).toBeUndefined()
-  expect(sessionDirectoryOf(null)).toBeUndefined()
-  expect(sessionDirectoryOf(undefined)).toBeUndefined()
+test("a session's directory is the one the host reports, and an absent one is refused", async () => {
+  const reports = (info: Record<string, unknown>) =>
+    ({ modelGrammar: OPENCODE_MODEL_GRAMMAR, get: () => Promise.resolve(info) }) as never
+  expect(await sessionLocation(reports({ directory: "/wt" }), "test-session")).toBe("/wt")
+  await expect(sessionLocation(reports({}), "test-session")).rejects.toThrow(
+    "cannot determine the session's repository directory",
+  )
 })
 
 test("a session's checkout root is the Git top level above its location, and a non-Git location is refused", async () => {
@@ -1913,7 +1948,7 @@ test("a session's checkout root is the Git top level above its location, and a n
     await mkdir(plain)
     await initTestRepository(repo)
     const located = (directory: string) => ({
-      get: () => Promise.resolve({ location: { directory } }),
+      get: () => Promise.resolve({ directory }),
     })
     expect(await sessionCheckoutRoot(located(nested) as never, "test-session")).toBe(repo)
     await expect(sessionCheckoutRoot(located(plain) as never, "test-session")).rejects.toThrow(
@@ -1970,7 +2005,7 @@ test("a caller's own stop is not reported as a turn-limit expiry", async () => {
 test("a failing environment clear still removes the role's private scratch", async () => {
   let scratch = ""
   const api = setupApi({
-    get: () => Promise.resolve({ location: { directory: "/wt" } }),
+    get: () => Promise.resolve({ directory: "/wt" }),
     environment: (input: { variables: Record<string, string> }) => {
       scratch = input.variables.TMPDIR
       return Promise.reject(new Error("environment unavailable"))

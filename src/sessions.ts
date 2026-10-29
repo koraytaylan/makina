@@ -21,24 +21,25 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
-import { modelReferencePattern } from "./patterns.ts"
 import { executionPathVariables } from "./runShell.ts"
+import type { ModelGrammar, SessionInfo, SessionSpec, TranscriptMessage } from "./sessionShapes.ts"
 import { newMessageTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
-import type { Gate, ModelRef, PermissionRule } from "./types.ts"
+import type { Gate, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
 
 /** Host session capabilities used by commands and factory roles; no transport is assumed. */
 export interface SessionApi {
-  /** Create a session with host-defined location, model, parent, and permissions. */
-  create: (
-    input?: Record<string, unknown>,
-    options?: { signal?: AbortSignal },
-  ) => Promise<{ id: string }>
-  /** Read session metadata, including the location used to resolve its repository. */
-  get: (
-    input: { sessionID: string },
-    options?: { signal?: AbortSignal },
-  ) => Promise<Record<string, unknown>>
+  /**
+   * Create a session bound to `spec.directory` with its parent, rules and model. A host
+   * without `move` must set `bindsCheckoutAtCreate`, so the create itself places the session.
+   */
+  create: (input: SessionSpec, options?: { signal?: AbortSignal }) => Promise<{ id: string }>
+  /** Read the session facts core uses: its id, bound directory and model reference. */
+  get: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<SessionInfo>
+  /** The host's model grammar: local syntax checks for role and main-chat model references. */
+  readonly modelGrammar: ModelGrammar
+  /** Whether `create` binds the session to its directory, so no `move` is needed to place it. */
+  readonly bindsCheckoutAtCreate?: boolean
   /** Keep task slugs and current stages visible in the host's subagent list. */
   update?: (
     input: { sessionID: string; title: string },
@@ -78,7 +79,7 @@ export interface SessionApi {
   context: (
     input: { sessionID: string },
     options?: { signal?: AbortSignal },
-  ) => Promise<readonly unknown[]>
+  ) => Promise<readonly TranscriptMessage[]>
   /** Adapter-observed admission evidence, never a model claim or a host session API method. */
   ownsCompactedTurn?: (input: { sessionID: string; promptID: string }) => boolean
   /** Whether the admission hook observed another request than the queried prompt for this session. */
@@ -385,23 +386,17 @@ export async function selectedSessionModel(api: SessionApi, sessionId: string): 
     (signal) => api.get({ sessionID: sessionId }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   )
-  const model = info.model as { providerID?: unknown; id?: unknown; variant?: unknown } | undefined
-  if (
-    typeof model?.providerID !== "string" ||
-    typeof model.id !== "string" ||
-    (model.variant !== undefined && typeof model.variant !== "string")
-  ) {
+  if (info.model === undefined) {
     throw new Error(
       "refused: select a model in the main chat; unset Makina roles inherit that selection",
     )
   }
-  const reference = `${model.providerID}/${model.id}${model.variant ? `#${model.variant}` : ""}`
-  if (!modelReferencePattern.test(reference)) {
+  if (!api.modelGrammar.accepts(info.model)) {
     throw new Error(
-      `refused: the main chat's selected model "${reference}" is not a provider/model id (optional #variant); select a valid model in the main chat — unset Makina roles inherit that selection`,
+      `${api.modelGrammar.invalid("the main chat's selected model", info.model)}; select a valid model in the main chat — unset Makina roles inherit that selection`,
     )
   }
-  return reference
+  return info.model
 }
 
 /**
@@ -430,7 +425,7 @@ export async function resolveRoleModels<Role extends ModelRole>(options: {
     [...new Set(roles.map((role) => models[role]))].map(async (model) => {
       if (!(await options.available(model))) {
         const pinned = roles.find((role) => overrides[role] === model)
-        if (pinned) throw new Error(configuredModelRefusal(pinned, model))
+        if (pinned) throw new Error(configuredModelRefusal(pinned, model, options.api.modelGrammar))
         const named = roles.filter((role) => models[role] === model).join("/")
         throw new Error(
           `refused: ${named} model ${model} is unavailable; select an available main-chat model or ${named} override`,
@@ -552,24 +547,19 @@ export async function taskSessionTitle(
   }
 }
 
-/** Minimal host message shape needed to correlate admitted prompts and completed replies. */
+/** The transcript fields the turn readers inspect; every {@link TranscriptMessage} fits it. */
 interface Message {
   id?: string
   type?: string
-  content?: Array<{ type?: string; text?: string }>
+  text?: string
   finish?: string
   error?: unknown
-  text?: string
   outcome?: string
   status?: string
 }
 
 function messageText(message: Message): string {
-  if (typeof message.text === "string") return message.text
-  return (message.content ?? [])
-    .filter((part) => part?.type === "text")
-    .map((part) => part.text ?? "")
-    .join("\n")
+  return typeof message.text === "string" ? message.text : ""
 }
 
 /** An assistant reply selected for one prompt, with the provider's finish reason when reported. */
@@ -590,7 +580,7 @@ const TRUNCATED_FINISHES: ReadonlySet<string> = new Set(["length", "content-filt
  * Return the latest assistant message's text, ignoring non-text content parts.
  * An errored or tool-call-only latest message yields undefined, not an older reply.
  */
-function extractAssistantText(messages: readonly unknown[]): AssistantReply | undefined {
+function extractAssistantText(messages: readonly TranscriptMessage[]): AssistantReply | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as Message
     if (message.type === "assistant" && message.id) {
@@ -615,7 +605,7 @@ function extractAssistantText(messages: readonly unknown[]): AssistantReply | un
  * found it returns undefined rather than guess.
  */
 export function extractReplyAfter(
-  messages: readonly unknown[],
+  messages: readonly TranscriptMessage[],
   promptText: string,
   promptId?: string,
 ): AssistantReply | undefined {
@@ -629,10 +619,10 @@ export function extractReplyAfter(
  * ID is known and the prompt is not found, undefined when a known ID is not found.
  */
 function turnWindow(
-  messages: readonly unknown[],
+  messages: readonly TranscriptMessage[],
   promptText: string,
   promptId?: string,
-): readonly unknown[] | undefined {
+): readonly TranscriptMessage[] | undefined {
   const at = messages.findLastIndex((raw) => {
     const message = raw as Message
     return (
@@ -648,27 +638,14 @@ function turnWindow(
   return nextUser === -1 ? following : following.slice(0, nextUser)
 }
 
-/** Parse a `provider/model` (optional `#variant`) id into a session Model.Ref. */
-export function parseModelRef(model: string): ModelRef {
-  if (!modelReferencePattern.test(model)) {
-    throw new Error("model must be a provider/model id (optional #variant)")
-  }
-  const slash = model.indexOf("/")
-  const providerId = model.slice(0, slash)
-  const rest = model.slice(slash + 1)
-  const [id, variant] = rest.split("#", 2)
-  return variant ? { providerID: providerId, id, variant } : { providerID: providerId, id }
-}
-
 /** Explicit model, worktree location, and permissions for a host-created child role session. */
 export interface SpawnOptions {
   parentID: string
   title: string
   directory: string
-  agent: string
   permissions: PermissionRule[]
   /**
-   * `provider/model` id (optional `#variant`). Required: a model-less child
+   * Host model reference in the host's grammar (`SessionApi.modelGrammar`). Required: a model-less child
    * session is resolved by the host to an arbitrary catalog default the
    * caller never chose, so every spawn must carry an explicit model — the
    * role's configured override, or the invoking chat's selected model
@@ -690,8 +667,11 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
       "refused: spawning a model-less child session — pass the role's configured model (a model-less session runs on an arbitrary catalog default)",
     )
   }
+  if (!api.modelGrammar.accepts(options.model)) {
+    throw new Error(api.modelGrammar.invalid("role model", options.model))
+  }
   const move = api.move?.bind(api)
-  if (!move) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
+  if (!(move || api.bindsCheckoutAtCreate)) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
   if (!api.interrupt) throw new Error("refused: host cannot cancel role child execution")
   const isolate = api.environment?.bind(api)
   if (!isolate) throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
@@ -735,7 +715,8 @@ async function discardFailedRoleSession(api: SessionApi, sessionId: string): Pro
 
 /** Host capabilities spawnSession verified before creating a role child. */
 interface RoleSetupCapabilities {
-  move: NonNullable<SessionApi["move"]>
+  /** Absent only on a host that binds the checkout at create. */
+  move: NonNullable<SessionApi["move"]> | undefined
   isolate: NonNullable<SessionApi["environment"]>
 }
 
@@ -746,7 +727,14 @@ async function prepareRoleSession(
   options: SpawnOptions,
   sessionId: string,
 ): Promise<void> {
-  await moveSessionToDirectory(api, capabilities.move, sessionId, options.directory)
+  if (capabilities.move) {
+    await moveSessionToDirectory(api, capabilities.move, sessionId, options.directory)
+  } else {
+    await boundedHostRequest(
+      (signal) => verifySessionDirectory(api, sessionId, options.directory, signal),
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+  }
   await isolateRoleEnvironment(api, capabilities.isolate, sessionId, options.directory)
   if (options.verification)
     bindVerification(
@@ -802,15 +790,14 @@ function createChildSession(
   options: SpawnOptions,
   parentId: string | undefined,
 ): Promise<{ id: string }> {
-  const input: Record<string, unknown> = {
+  const spec: SessionSpec = {
     title: `${options.title} · ${options.model}`,
-    agent: options.agent,
-    location: { directory: options.directory },
-    permissions: options.permissions,
-    model: parseModelRef(options.model),
+    parentId,
+    directory: options.directory,
+    rules: options.permissions,
+    model: options.model,
   }
-  if (parentId) input.parentID = parentId
-  return boundedHostRequest((signal) => api.create(input, { signal }), HOST_REQUEST_TIMEOUT_MS)
+  return boundedHostRequest((signal) => api.create(spec, { signal }), HOST_REQUEST_TIMEOUT_MS)
 }
 
 async function isolateRoleEnvironment(
@@ -844,17 +831,6 @@ async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promi
 }
 
 /**
- * Extract the directory from a host session location, accepting both the bare
- * string form and the `{ directory }` struct form; anything else is unknown.
- */
-export function sessionDirectoryOf(location: unknown): string | undefined {
-  if (typeof location === "string") return location
-  if (typeof location !== "object" || location === null) return undefined
-  const { directory } = location as { directory?: unknown }
-  return typeof directory === "string" ? directory : undefined
-}
-
-/**
  * Read the raw session location, including folders that have not been
  * initialized with Git. The host lookup is bounded, so a hung request refuses
  * the command with a timeout instead of blocking it forever.
@@ -866,16 +842,14 @@ export async function sessionLocation(
   signal?: AbortSignal,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
-  const info = (await boundedHostRequest(
+  const info = await boundedHostRequest(
     (requestSignal) => api.get({ sessionID: sessionId }, { signal: requestSignal }),
     timeoutMs,
     "host session lookup timed out",
     signal,
-  )) as { location?: unknown; directory?: unknown }
-  // Older hosts reported the checkout as a legacy `directory.directory` field.
-  const directory = sessionDirectoryOf(info.location) ?? sessionDirectoryOf(info.directory)
-  if (!directory) throw new Error("cannot determine the session's repository directory")
-  return directory
+  )
+  if (!info.directory) throw new Error("cannot determine the session's repository directory")
+  return info.directory
 }
 
 /**
@@ -899,18 +873,32 @@ export async function sessionCheckoutRoot(
  */
 async function moveSessionToDirectory(
   api: SessionApi,
-  move: RoleSetupCapabilities["move"],
+  move: NonNullable<SessionApi["move"]>,
   sessionId: string,
   directory: string,
 ): Promise<void> {
   await boundedHostRequest(async (signal) => {
     await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
     await api.wait({ sessionID: sessionId }, { signal })
-    const child = await api.get({ sessionID: sessionId }, { signal })
-    if (sessionDirectoryOf(child.location) !== directory) {
-      throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
-    }
+    await verifySessionDirectory(api, sessionId, directory, signal)
   }, HOST_REQUEST_TIMEOUT_MS)
+}
+
+/**
+ * Confirm the host reports `sessionId` in `directory`: the one check shared by a moved child and a
+ * child bound at create, so neither is admitted into a checkout the host did not confirm.
+ * @throws {Error} A `refused:` error naming the session when the host reports another directory.
+ */
+export async function verifySessionDirectory(
+  api: Pick<SessionApi, "get">,
+  sessionId: string,
+  directory: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  const info = await api.get({ sessionID: sessionId }, { signal })
+  if (info.directory !== directory) {
+    throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
+  }
 }
 
 /** Stop a child and retain its inspectable transcript before announcing its completion. */
@@ -1158,7 +1146,7 @@ function exhaustedTurn(context: TurnContext, error: unknown): Promise<string> {
 }
 
 /** Hand the tokens a turn's new messages report to `onUsage`, including those of a failed turn. */
-function reportTurnUsage(context: TurnContext, turnMessages?: readonly unknown[]): void {
+function reportTurnUsage(context: TurnContext, turnMessages?: readonly TranscriptMessage[]): void {
   const { onUsage } = context.options
   if (!(onUsage && turnMessages)) return
   const fresh = turnMessages.filter((raw) => !context.state.previousIds.has((raw as Message).id))
@@ -1182,7 +1170,10 @@ function freshReplyText(reply: AssistantReply | undefined, state: TurnContext["s
   throw new SessionNoReplyError("session produced no assistant reply")
 }
 
-function assertTurnSucceeded(context: TurnContext, turnMessages?: readonly unknown[]): void {
+function assertTurnSucceeded(
+  context: TurnContext,
+  turnMessages?: readonly TranscriptMessage[],
+): void {
   if (!turnMessages) return
   const fresh = turnMessages.filter((raw) => !context.state.previousIds.has((raw as Message).id))
   for (const raw of fresh.toReversed()) {
@@ -1278,7 +1269,7 @@ async function readTurnMessages(
   context: TurnContext,
   attempt: number,
   signal: AbortSignal,
-): Promise<readonly unknown[]> {
+): Promise<readonly TranscriptMessage[]> {
   const { api, sessionId, text, options, state } = context
   if (attempt > 0) await sleep(doublingBackoffMs(options.backoffMs, attempt), signal)
   if (!state.baselineCaptured) {
@@ -1335,9 +1326,9 @@ function recoverCompactedReport(context: TurnContext): Promise<string> {
 /** Restore only a host-proven boundary; never treat summary prose or a merely new reply as correlation. */
 function compactedTurnMessages(
   context: TurnContext,
-  messages: readonly unknown[],
+  messages: readonly TranscriptMessage[],
   promptId: string,
-): readonly unknown[] {
+): readonly TranscriptMessage[] {
   const compacted = messages.findIndex((raw) => {
     const message = raw as Message
     return (

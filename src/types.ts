@@ -140,9 +140,6 @@ export interface Gate {
  */
 export type PermissionRule = { action: string; resource: string; effect: "allow" | "deny" }
 
-/** A parsed `provider/model[#variant]` reference, as the host's session-create model field. */
-export type ModelRef = { providerID: string; id: string; variant?: string }
-
 /**
  * Per-role subagent models from `.makina/factory.toml [models]`, as
  * `provider/model[#variant]` ids; unset roles inherit the invoking session's

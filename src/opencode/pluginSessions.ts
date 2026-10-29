@@ -18,7 +18,9 @@ import {
   roleConfinement,
   sandboxAvailable,
 } from "../roleConfinement.ts"
+import type { SessionInfo, SessionSpec, TranscriptMessage, TurnOutcome } from "../sessionShapes.ts"
 import type { PromptInput, SessionApi } from "../sessions.ts"
+import type { TokenTotals } from "../tokenUsage.ts"
 import { verificationShellRestricted } from "../verification.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import {
@@ -26,6 +28,7 @@ import {
   isAnchorTranscript,
   type OpenCodeSessionApi,
 } from "./locationAnchor.ts"
+import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "./modelGrammar.ts"
 
 /** Add one core tool under the makina namespace, with its permission when it has one. */
 export function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
@@ -66,6 +69,12 @@ interface EnvironmentRegistry {
 
 /** Owner named in the aggregated failure of session adapter teardown. */
 const ADAPTER_CLEANUP_LABEL = "makina session adapter"
+
+/** OpenCode's built-in agent, which every role session runs under. */
+const OPENCODE_ROLE_AGENT = "build"
+
+/** The turn outcomes a host idle row may report; any other outcome is not a turn result. */
+const TURN_OUTCOMES: readonly TurnOutcome[] = ["succeeded", "failed", "interrupted"]
 
 function environmentRegistry(): EnvironmentRegistry {
   const registry = reloadSafeRegistry<EnvironmentRegistry>("role-shell-environments", () => ({
@@ -313,16 +322,82 @@ function foreignAdmission(
     [...(registry.prompts.get(input.sessionID)?.observed ?? [])].some((id) => id !== input.promptID)
 }
 
+/** The role-environment members: a role's variables and confinement bound to its checkout, and their clearing. */
+function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
+  return {
+    environment: async (
+      input: { sessionID: string; variables: Record<string, string>; checkout: string },
+      options?: { signal?: AbortSignal },
+    ) => {
+      options?.signal?.throwIfAborted()
+      const [confinement, sandboxed] = await Promise.all([
+        roleConfinement(input.checkout),
+        sandboxAvailable(input.checkout),
+      ])
+      options?.signal?.throwIfAborted()
+      registry.sessions.set(input.sessionID, {
+        owner,
+        variables: { ...input.variables },
+        confinement,
+        sandboxed,
+      })
+    },
+    clearEnvironment: (input: { sessionID: string }) => {
+      if (registry.sessions.get(input.sessionID)?.owner === owner) {
+        registry.sessions.delete(input.sessionID)
+        registry.prompts.delete(input.sessionID)
+      }
+      return Promise.resolve()
+    },
+  }
+}
+
 /**
- * The native session domain with the adapter's capabilities. The native members
- * other than `prompt` are checked for assignability; `prompt` is asserted, since
- * core forwards attachments solely from this host's own command invocations.
+ * The host-neutral members core reads, mapped onto OpenCode's native session records: a create
+ * binds its checkout through the native location, and reads return the neutral session and transcript shapes.
+ */
+function neutralSessionMembers(native: PluginContext["session"]) {
+  return {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    create: async (spec: SessionSpec, options?: { signal?: AbortSignal }) => {
+      const input: Record<string, unknown> = {
+        title: spec.title,
+        agent: OPENCODE_ROLE_AGENT,
+        location: { directory: spec.directory },
+        permissions: spec.rules,
+        model: parseModelRef(spec.model),
+      }
+      if (spec.parentId) {
+        input.parentID = spec.parentId
+      }
+      const created = await native.create(input as Parameters<typeof native.create>[0], options)
+      return created
+    },
+    get: async (input: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+      const record: unknown = await native.get(input, options)
+      return sessionInfoOf(input.sessionID, record)
+    },
+    context: async (input: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+      const messages: unknown = await native.context(input, options)
+      return transcriptOf(messages)
+    },
+  }
+}
+
+/**
+ * The native session domain with the adapter's capabilities. The neutral and role-environment
+ * members are mapped; the other native members pass through unchanged, and `prompt` is
+ * asserted, since core forwards attachments solely from this host's own command invocations.
  */
 function sessionAdapter(
   context: PluginContext,
   registry: EnvironmentRegistry,
   owner: symbol,
 ): OpenCodeSessionApi {
+  const members = new Map<PropertyKey, unknown>([
+    ...Object.entries(neutralSessionMembers(context.session)),
+    ...Object.entries(roleEnvironmentMembers(registry, owner)),
+  ])
   return new Proxy(context.session, {
     get(target, key) {
       if (key === "ownsCompactedTurn")
@@ -349,34 +424,169 @@ function sessionAdapter(
             registry.prompts.set(input.sessionID, { requestID: input.id, observed: new Set() })
           return target.prompt(input as Parameters<typeof target.prompt>[0], options)
         }
-      if (key === "environment")
-        return async (
-          input: { sessionID: string; variables: Record<string, string>; checkout: string },
-          options?: { signal?: AbortSignal },
-        ) => {
-          options?.signal?.throwIfAborted()
-          const [confinement, sandboxed] = await Promise.all([
-            roleConfinement(input.checkout),
-            sandboxAvailable(input.checkout),
-          ])
-          options?.signal?.throwIfAborted()
-          registry.sessions.set(input.sessionID, {
-            owner,
-            variables: { ...input.variables },
-            confinement,
-            sandboxed,
-          })
-        }
-      if (key === "clearEnvironment")
-        return (input: { sessionID: string }) => {
-          if (registry.sessions.get(input.sessionID)?.owner === owner) {
-            registry.sessions.delete(input.sessionID)
-            registry.prompts.delete(input.sessionID)
-          }
-          return Promise.resolve()
-        }
+      if (members.has(key)) return members.get(key)
       const value: unknown = Reflect.get(target, key, target)
       return typeof value === "function" ? value.bind(target) : value
     },
-  }) satisfies Omit<SessionApi, "prompt"> as OpenCodeSessionApi
+  }) as unknown as OpenCodeSessionApi
+}
+
+/** The host-neutral facts of an OpenCode session record: its bound directory and model reference. */
+function sessionInfoOf(sessionId: string, record: unknown): SessionInfo {
+  const info: Record<string, unknown> = {}
+  if (typeof record === "object" && record !== null) {
+    Object.assign(info, record)
+  }
+  return {
+    id: sessionId,
+    directory: locationDirectory(info.location) ?? locationDirectory(info.directory),
+    model: modelReferenceOf(info.model),
+  }
+}
+
+/** The directory of an OpenCode session location, in its struct or legacy bare-string form. */
+function locationDirectory(location: unknown): string | undefined {
+  if (typeof location === "string") {
+    return location
+  }
+  if (typeof location !== "object" || location === null) {
+    return undefined
+  }
+  const { directory } = location as { directory?: unknown }
+  if (typeof directory !== "string") {
+    return undefined
+  }
+  return directory
+}
+
+/** An OpenCode model record as its `provider/model[#variant]` reference, or undefined when malformed. */
+function modelReferenceOf(model: unknown): string | undefined {
+  if (typeof model !== "object" || model === null) {
+    return undefined
+  }
+  const { providerID, id, variant } = model as Record<string, unknown>
+  if (typeof providerID !== "string" || typeof id !== "string") {
+    return undefined
+  }
+  if (variant !== undefined && typeof variant !== "string") {
+    return undefined
+  }
+  let suffix = ""
+  if (variant) {
+    suffix = `#${variant}`
+  }
+  return `${providerID}/${id}${suffix}`
+}
+
+/** The OpenCode message rows core's turn readers consume, in order; unrecognised rows are dropped. */
+function transcriptOf(messages: unknown): readonly TranscriptMessage[] {
+  if (!Array.isArray(messages)) {
+    return []
+  }
+  const transcript: TranscriptMessage[] = []
+  for (const raw of messages) {
+    const message = transcriptMessageOf(raw)
+    if (message) {
+      transcript.push(message)
+    }
+  }
+  return transcript
+}
+
+function transcriptMessageOf(raw: unknown): TranscriptMessage | undefined {
+  if (!isPlainRecord(raw) || typeof raw.id !== "string") {
+    return undefined
+  }
+  const { id, type } = raw
+  if (type === "user") {
+    return { type, id, text: messageTextOf(raw) }
+  }
+  if (type === "assistant") {
+    return assistantMessageOf(raw, id)
+  }
+  if (type === "compaction") {
+    return compactionMessageOf(raw, id)
+  }
+  if (type === "idle") {
+    return idleMessageOf(raw, id)
+  }
+  return undefined
+}
+
+function assistantMessageOf(raw: Record<string, unknown>, id: string): TranscriptMessage {
+  return {
+    type: "assistant",
+    id,
+    text: messageTextOf(raw),
+    finish: stringOrUndefined(raw.finish),
+    error: raw.error || undefined,
+    tokens: tokenTotalsOf(raw.tokens),
+  }
+}
+
+function compactionMessageOf(raw: Record<string, unknown>, id: string): TranscriptMessage {
+  return {
+    type: "compaction",
+    id,
+    status: raw.status === "completed" ? "completed" : "running",
+    tokens: tokenTotalsOf(raw.tokens),
+  }
+}
+
+/** An idle row is a turn result only when it names one of the turn outcomes. */
+function idleMessageOf(raw: Record<string, unknown>, id: string): TranscriptMessage | undefined {
+  const outcome = TURN_OUTCOMES.find((candidate) => candidate === raw.outcome)
+  if (outcome === undefined) {
+    return undefined
+  }
+  return { type: "idle", id, outcome, error: raw.error || undefined }
+}
+
+function stringOrUndefined(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined
+}
+
+/** A message's text: its `text` field, else its text parts joined by newlines. */
+function messageTextOf(raw: Record<string, unknown>): string {
+  if (typeof raw.text === "string") {
+    return raw.text
+  }
+  const texts: string[] = []
+  if (Array.isArray(raw.content)) {
+    for (const part of raw.content) {
+      if (isPlainRecord(part) && part.type === "text" && typeof part.text === "string") {
+        texts.push(part.text)
+      }
+    }
+  }
+  return texts.join("\n")
+}
+
+/** A message's OpenCode token usage as host-neutral totals, or undefined when it reports none. */
+function tokenTotalsOf(usage: unknown): TokenTotals | undefined {
+  if (!isPlainRecord(usage)) {
+    return undefined
+  }
+  return {
+    input: counter(usage.input),
+    output: counter(usage.output),
+    reasoning: counter(usage.reasoning),
+    cacheRead: cacheCounter(usage.cache, "read"),
+    cacheWrite: cacheCounter(usage.cache, "write"),
+  }
+}
+
+function cacheCounter(cache: unknown, key: "read" | "write"): number {
+  if (!isPlainRecord(cache)) {
+    return 0
+  }
+  return counter(cache[key])
+}
+
+/** A usage counter the host reported: only a finite non-negative number counts, rounded to whole tokens. */
+function counter(value: unknown): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return 0
+  }
+  return Math.round(value)
 }

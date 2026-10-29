@@ -285,12 +285,11 @@ export class RepairDriver implements TaskDriver {
     await forEachSequentially(targets, async (target) => {
       await verifyFactoryRunRecovery(this.options.root, target)
       evidence.push(
-        ...(await verifyRepairFeasibility(
-          this.options.root,
-          target,
+        ...(await verifyRepairFeasibility(this.options.root, target, {
           signal,
-          this.options.modelExists,
-        )),
+          modelExists: this.options.modelExists,
+          modelGrammar: this.api.modelGrammar,
+        })),
       )
     })
     return evidence
@@ -331,7 +330,6 @@ export class RepairDriver implements TaskDriver {
       parentID: parentId,
       title: `Architect${role === "reviewer" ? " review" : ""}: Makina repair`,
       directory: this.checkout,
-      agent: "build",
       model: models.architect,
       permissions: repairPermissions(role),
       verification: this.options.config.gates,
@@ -400,7 +398,7 @@ export class RepairDriver implements TaskDriver {
 
 /**
  * Repair coordinators may only read and call makina_task to delegate: every action is denied
- * first, then read-only inspection and the Code Mode transport that carries makina_task are
+ * first, then read-only inspection and the host tool wrapper that carries makina_task are
  * allowed, and the side effects a coordinator must never take are denied again explicitly.
  * Repair architects keep the factory implementing architect's verification and edit authority
  * and its host-enforced denial of nested lifecycle runs (makina_implement, makina_plan and
@@ -419,7 +417,7 @@ export function repairPermissions(role: RepairRole): PermissionRule[] {
   if (role === "reviewer") return readOnlyArchitectRules()
   return [
     { action: "*", resource: "*", effect: "deny" },
-    // Code Mode is the transport for plugin tools; nested calls still enforce their permissions.
+    // The host tool wrapper carries plugin tools; nested calls still enforce their permissions.
     ...["read", "grep", "glob", "external_directory", "execute"].map(
       (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
     ),
