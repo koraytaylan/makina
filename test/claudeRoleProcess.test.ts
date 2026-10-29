@@ -220,6 +220,35 @@ test("a restart of the same session resumes it with --resume", async () => {
   await within(again.close(CLOSE_GRACE_MS), "close")
 })
 
+test("a restart before any turn was written starts the session with --session-id, since no transcript exists to resume", async () => {
+  const recordPath = join(await realpath(await scratch()), "resume.json")
+  const { spec, role, root } = await startStub({ [STUB_RECORD]: recordPath })
+  await within(role.close(CLOSE_GRACE_MS), "close")
+  const executable = await writeClaudeLauncher(root)
+  const again = createRoleProcessFactory(() => stubFlags())(executable)
+  await within(
+    startRole(again, { ...spec, env: { ...spec.env, [STUB_RECORD]: recordPath } }, NO_SIGNAL),
+    "restart",
+  )
+  const launch = await launchRecord(recordPath)
+  expect(launch.argv).toContain("--session-id")
+  expect(launch.argv).not.toContain("--resume")
+  await within(again.close(CLOSE_GRACE_MS), "close")
+})
+
+test("a record without its turn marker is refused as malformed before anything is written", async () => {
+  const root = await realpath(await scratch())
+  const spec = stubSpec(root, SESSION_ID)
+  await mkdir(spec.stateDir, { recursive: true })
+  await writeFile(join(spec.stateDir, "role.json"), JSON.stringify({ sessionId: SESSION_ID }))
+  expect(await startRejection(root, spec)).toBe(
+    "refused: role record in the state directory is malformed",
+  )
+  expect(await readFile(join(spec.stateDir, "role.json"), "utf8")).toBe(
+    JSON.stringify({ sessionId: SESSION_ID }),
+  )
+})
+
 test("interrupt ends the running turn as interrupted and the process stays up", async () => {
   const { role } = await startStub({ [STUB_MODE]: "hang-turn" })
   await within(role.send("admission-1", "long task"), "send")

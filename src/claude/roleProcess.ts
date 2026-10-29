@@ -120,6 +120,8 @@ interface Session {
   child: ChildProcess | undefined
   streamLog: WriteStream | undefined
   pendingTurn: Turn | undefined
+  /** Whether a user turn was written, so Claude holds a transcript that only `--resume` can continue. */
+  turnSent: boolean
   failure: string | undefined
   closing: boolean
   exitRecord: ExitEvent | undefined
@@ -158,6 +160,7 @@ function newRoleProcess(executable: string, flagsOf: RoleFlagsOf): RoleProcess {
     child: undefined,
     streamLog: undefined,
     pendingTurn: undefined,
+    turnSent: false,
     failure: undefined,
     closing: false,
     exitRecord: undefined,
@@ -191,7 +194,8 @@ async function startSession(session: Session, spec: RoleSpec, signal: AbortSigna
     throw new Error("role start was aborted before any process was spawned")
   }
   const flags = session.flagsOf(spec)
-  const resuming = await roleRecordExists(spec)
+  const record = await readRoleRecord(spec)
+  const resuming = record?.turnSent === true
   if (isRoleProcessLive(spec.sessionId)) {
     throw new Error(asRefusal(`a role process is already live for session ${spec.sessionId}`))
   }
@@ -200,12 +204,11 @@ async function startSession(session: Session, spec: RoleSpec, signal: AbortSigna
   const paths = stateFiles(spec.stateDir)
   await writeFileAtomic(paths.mcp, JSON.stringify(flags.mcpConfig), { mode: PRIVATE_FILE_MODE })
   await writeFileAtomic(paths.rules, JSON.stringify(flags.rulesFile), { mode: PRIVATE_FILE_MODE })
-  if (!resuming) {
-    await writeFileAtomic(paths.role, JSON.stringify({ sessionId: spec.sessionId }), {
-      mode: PRIVATE_FILE_MODE,
-    })
+  if (record === undefined) {
+    await writeRoleRecord(spec, false)
   }
   session.spec = spec
+  session.turnSent = resuming
   session.flags = flags
   session.child = spawnChild(session.executable, spec, flags, resuming)
   session.streamLog = createWriteStream(paths.stream, { flags: "a", mode: PRIVATE_FILE_MODE })
@@ -278,13 +281,13 @@ function stateFiles(stateDir: string) {
 }
 
 /**
- * Whether the state directory was already started. A record naming another session refuses the
- * start before anything is written.
+ * The state directory's record: undefined when the role never started, else whether a turn was
+ * written. A record naming another session refuses the start before anything is written.
  */
-async function roleRecordExists(spec: RoleSpec): Promise<boolean> {
+async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: boolean } | undefined> {
   const text = await unlessMissing(readFile(stateFiles(spec.stateDir).role, "utf8"))
   if (text === undefined) {
-    return false
+    return undefined
   }
   let record: unknown
   try {
@@ -298,7 +301,23 @@ async function roleRecordExists(spec: RoleSpec): Promise<boolean> {
   if (record.sessionId !== spec.sessionId) {
     throw new Error(asRefusal(`state directory belongs to role session ${record.sessionId}`))
   }
-  return true
+  if (typeof record.turnSent !== "boolean") {
+    throw new Error(asRefusal("role record in the state directory is malformed"))
+  }
+  return { turnSent: record.turnSent }
+}
+
+/**
+ * Writes the record before the state it describes changes. A turn-less start is restarted with
+ * `--session-id` (Claude has no transcript to resume), a start after a written turn with `--resume`
+ * (its transcript exists, so `--session-id` would be refused as in use).
+ */
+function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void> {
+  return writeFileAtomic(
+    stateFiles(spec.stateDir).role,
+    JSON.stringify({ sessionId: spec.sessionId, turnSent }),
+    { mode: PRIVATE_FILE_MODE },
+  )
 }
 
 function spawnChild(
@@ -630,6 +649,13 @@ async function sendTurn(session: Session, admissionId: string, text: string): Pr
   }
   if (session.pendingTurn !== undefined) {
     throw new Error(asRefusal("a turn is already in flight; one turn runs at a time"))
+  }
+  if (!session.turnSent) {
+    if (session.spec === undefined) {
+      throw new Error(asRefusal("role process was not started"))
+    }
+    await writeRoleRecord(session.spec, true)
+    session.turnSent = true
   }
   const turn = newTurn(admissionId)
   session.turns.set(admissionId, turn)
