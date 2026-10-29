@@ -339,23 +339,24 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
    so `/makina-stop` works only inside the session that owns the run. Blocker:
    Claude Code platform.
 3. **Session end and the held poll.** Claude Code waits for an in-flight `host_poll`
-   before it sends SIGINT. Measured on 2.1.312, a trivial `claude -p` prompt takes
-   25.7 s with the plugin against 2.8 s without it. A shorter hold ends the wait but
-   raises the poll rate. Blocker: a decision on that trade-off from the user.
-4. **Subagent alias item.** `AgentSpec.model` is on no Claude path, because roles
-   are processes. Blocker: the user confirms that the spike item can be removed.
-5. **Bridge credential scope and the session id after `/clear`.** The mod API
+   before it sends SIGINT, so the hold sets the exit delay. The shipped hold is 250 ms
+   (`BRIDGE_POLL_WAIT_MS`; each hold ends in one empty reply, so the loop polls about four
+   times a second). Measured on 2.1.312 with a trivial print-mode prompt, median of five
+   wall times: 25.9 s at the former 25 s hold, 5.3 s at 1 s, 4.6 s at 250 ms, against 4.7 s
+   with no makina plugin on the same machine. Blocker: the 3 s exit target is below the
+   no-plugin baseline measured here, so the user must confirm or re-scope that target.
+4. **Bridge credential scope and the session id after `/clear`.** The mod API
    exposes no session id, so the engine reads `CLAUDE_CODE_SESSION_ID` once, and
    the main model can read `<plugin root>/.makina/bridge-token`. Roles cannot read
    it. Blocker: Claude Code mod API.
-6. **Advertised bridge tools.** `tools/list` advertises `host_poll`, `host_reply`,
+5. **Advertised bridge tools.** `tools/list` advertises `host_poll`, `host_reply`,
    `host_status` and `host_facts`. The mod API cannot hide a tool, so the
    `tool.call` deny and the credential are the only gates. Blocker: Claude Code mod
    API.
-7. **Credential read bound.** `$.fs.read` takes no limit and the mod API has no
+6. **Credential read bound.** `$.fs.read` takes no limit and the mod API has no
    `stat`, so the length check after the read is the only gate. Blocker: Claude
    Code mod API.
-8. **Built-in plugins in role processes.** The CLI loads its built-in plugins (and
+7. **Built-in plugins in role processes.** The CLI loads its built-in plugins (and
    their hooks) into every role process; `--setting-sources`, `--settings` and
    `enabledPlugins` do not remove them, and `--bare` requires an API key. `--safe-mode`
    also disables the `--settings` PreToolUse hook: a Haiku probe on 2.1.312 ran
