@@ -8,7 +8,7 @@ import { type JsonRpcId, MAX_MCP_LINE_BYTES } from "./contract.ts"
 import { idOf, keyOf } from "./jsonToken.ts"
 
 /** Where the scanner sits in the top-level object. */
-type ScanPhase = "outside" | "key" | "colon" | "value" | "container" | "separator" | "ignored"
+type ScanPhase = "outside" | "key" | "colon" | "value" | "separator" | "ignored"
 
 /** Why the scanner is inside a string: a top-level key, a top-level value, or anything nested. */
 type StringRole = "key" | "value" | "nested"
@@ -192,7 +192,6 @@ function scanValue(state: ScanState, char: string): void {
   } else if (char === "{" || char === "[") {
     recordId(state, null)
     state.depth = 2
-    state.phase = "container"
   } else {
     startLiteral(state, char)
   }
