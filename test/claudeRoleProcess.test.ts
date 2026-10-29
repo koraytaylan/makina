@@ -6,6 +6,7 @@ import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
 import {
   AUTO_MEMORY_VARIABLE,
+  MAX_ROLE_RECORD_BYTES,
   ROLE_RECORD_FILE,
   ROLE_RECORD_MALFORMED,
   RULES_FILE,
@@ -164,6 +165,19 @@ test("a record without its turn marker is refused as malformed before anything i
   expect(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8")).toBe(
     JSON.stringify({ sessionId: SESSION_ID }),
   )
+})
+
+test("an oversize role record is refused as unreadable before anything is written, and kept unchanged", async () => {
+  const root = await realpath(await scratch())
+  const spec = stubSpec(root, SESSION_ID)
+  await mkdir(spec.stateDir, { recursive: true })
+  const path = join(spec.stateDir, ROLE_RECORD_FILE)
+  const oversize = `{"sessionId":"${"x".repeat(MAX_ROLE_RECORD_BYTES)}"}`
+  await writeFile(path, oversize)
+  expect(await startRejection(root, spec)).toBe(
+    `refused: ${path} exceeds ${MAX_ROLE_RECORD_BYTES} bytes`,
+  )
+  expect(await readFile(path, "utf8")).toBe(oversize)
 })
 
 test("a start is refused while another live engine supervises the session's recorded process", async () => {

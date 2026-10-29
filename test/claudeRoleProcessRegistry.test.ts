@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test"
-import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
@@ -7,6 +6,7 @@ import process from "node:process"
 import type { RoleProcess } from "../src/claude/roleContract.ts"
 import {
   killOwnedRoleGroups,
+  MAX_PID_RECORD_BYTES,
   PID_RECORD_FILE,
   processIdentity,
   readPidRecord,
@@ -19,6 +19,7 @@ import {
 } from "../src/claude/roleProcessRegistry.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
+import { childExit } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -67,13 +68,6 @@ function sleeper(sessionId: string, cwd: string) {
   return spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", sessionId], {
     cwd,
     env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
-  })
-}
-
-/** The exit status of a spawned process, as Node reports it. */
-function exitOf(child: ChildProcess): Promise<{ code: number | null; signal: string | null }> {
-  return new Promise((resolve) => {
-    child.once("exit", (code, signal) => resolve({ code, signal }))
   })
 }
 
@@ -132,6 +126,15 @@ test("a malformed pid record is refused and kept unchanged", async () => {
   )
 })
 
+test("a pid record over its byte bound is refused and kept unchanged", async () => {
+  const root = await realpath(await scratch())
+  const path = join(root, PID_RECORD_FILE)
+  const oversize = `{"pid":${"1".repeat(MAX_PID_RECORD_BYTES)}}`
+  await writeFile(path, oversize)
+  await expect(readPidRecord(root)).rejects.toThrow(`${path} exceeds ${MAX_PID_RECORD_BYTES} bytes`)
+  expect(await readFile(path, "utf8")).toBe(oversize)
+})
+
 test("reaping a state directory with no pid record does nothing", async () => {
   const stateDir = join(await realpath(await scratch()), "state")
   expect(await reapRecordedRoleProcess(stateDir)).toBe("none")
@@ -156,7 +159,7 @@ test("a role whose owning engine is still live is left running and its record ke
   expect(await readPidRecord(root)).toEqual(record)
   child.kill("SIGKILL")
   engine.kill("SIGKILL")
-  await Promise.all([exitOf(child), exitOf(engine)])
+  await Promise.all([childExit(child), childExit(engine)])
 })
 
 test("a role whose owning engine died is an orphan: its group is reaped", async () => {
@@ -164,7 +167,7 @@ test("a role whose owning engine died is an orphan: its group is reaped", async 
   const engine = sleeper(randomUUID(), root)
   const engineIdentity = await within(processIdentity(engine.pid ?? 0), "engine identity")
   engine.kill("SIGKILL")
-  await exitOf(engine)
+  await childExit(engine)
   const sessionId = randomUUID()
   const child = sleeper(sessionId, root)
   const identity = await within(processIdentity(child.pid ?? 0), "role identity")
@@ -177,7 +180,7 @@ test("a role whose owning engine died is an orphan: its group is reaped", async 
       owner: { pid: engine.pid ?? 0, startTime: engineIdentity?.startTime ?? "" },
     }),
   )
-  const exit = within(exitOf(child), "orphan exit")
+  const exit = within(childExit(child), "orphan exit")
   expect(await reapRecordedRoleProcess(root)).toBe("reaped")
   expect(await exit).toEqual({ code: null, signal: "SIGKILL" })
 })
@@ -192,7 +195,7 @@ test("a pid record whose process and group are both gone is removed without a si
   const sessionId = randomUUID()
   await writePidRecord(root, { pid, startTime: "1", sessionId })
   child.kill("SIGKILL")
-  await exitOf(child)
+  await childExit(child)
   expect(await reapRecordedRoleProcess(root)).toBe("gone")
   expect(await readPidRecord(root)).toBeUndefined()
 })
@@ -215,7 +218,7 @@ test("a pid record matching a live role process reaps its group and removes the 
   const identity = await within(processIdentity(pid), "identity")
   expect(identity).toBeDefined()
   await writePidRecord(root, { pid, startTime: identity?.startTime ?? "", sessionId })
-  const exit = within(exitOf(child), "reaped exit")
+  const exit = within(childExit(child), "reaped exit")
   expect(await reapRecordedRoleProcess(root)).toBe("reaped")
   expect(await exit).toEqual({ code: null, signal: "SIGKILL" })
   expect(await readPidRecord(root)).toBeUndefined()
@@ -230,7 +233,7 @@ test("a pid record that names a live process of another session is stale and is 
   expect(await reapRecordedRoleProcess(root)).toBe("stale")
   expect(await processIdentity(pid)).toBeDefined()
   child.kill("SIGKILL")
-  await exitOf(child)
+  await childExit(child)
 })
 
 test("a forced exit kills the role groups this engine owns and leaves another engine's role running", async () => {
@@ -259,12 +262,12 @@ test("a forced exit kills the role groups this engine owns and leaves another en
       owner: { pid: 1, startTime: "1" },
     }),
   )
-  const ownExit = within(exitOf(own), "own exit")
+  const ownExit = within(childExit(own), "own exit")
   await killOwnedRoleGroups(stateRoot)
   expect(await ownExit).toEqual({ code: null, signal: "SIGKILL" })
   expect(await processIdentity(other.pid ?? 0)).toBeDefined()
   other.kill("SIGKILL")
-  await exitOf(other)
+  await childExit(other)
 })
 
 test("a forced exit skips a recorded process whose identity no longer matches, and reports a record it cannot read", async () => {
@@ -277,7 +280,7 @@ test("a forced exit skips a recorded process whose identity no longer matches, a
   await killOwnedRoleGroups(stateRoot)
   expect(await processIdentity(child.pid ?? 0)).toBeDefined()
   child.kill("SIGKILL")
-  await exitOf(child)
+  await childExit(child)
   const malformed = join(stateRoot, randomUUID())
   await mkdir(malformed)
   await writeFile(join(malformed, PID_RECORD_FILE), "{not json")

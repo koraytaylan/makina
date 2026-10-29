@@ -6,12 +6,17 @@
  * another platform fails closed.
  */
 
-import { readdir, readFile, rm } from "node:fs/promises"
+import { readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { settleAll } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
-import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
+import {
+  PRIVATE_FILE_MODE,
+  readBoundedStateFile,
+  unlessMissing,
+  writeFileAtomic,
+} from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
@@ -22,6 +27,10 @@ const REGISTRY_NAME = "claudeRoleProcesses"
 /** The pid record of a role's current process, inside its private state directory. */
 const PID_RECORD_FILE = "pid.json"
 const PROC_ROOT = "/proc"
+/** Byte bounds for the pid record and the `/proc` files read for identity; a larger file fails the read closed. */
+const MAX_PID_RECORD_BYTES = 4096
+const MAX_PROC_STAT_BYTES = 4096
+const MAX_PROC_CMDLINE_BYTES = 1_048_576
 /** Field 22 of `/proc/<pid>/stat` (start time in clock ticks), counted from field 3 after the command name. */
 const STAT_START_TIME_INDEX = 19
 const DIGITS = /^\d+$/
@@ -101,7 +110,7 @@ async function removePidRecord(stateDir: string): Promise<void> {
 
 /** The record, or undefined when none exists; an unreadable or malformed record throws and is kept. */
 async function readPidRecord(stateDir: string): Promise<PidRecord | undefined> {
-  const text = await unlessMissing(readFile(pidRecordPath(stateDir), "utf8"))
+  const text = await readBoundedStateFile(pidRecordPath(stateDir), MAX_PID_RECORD_BYTES)
   if (text === undefined) {
     return undefined
   }
@@ -143,7 +152,7 @@ async function processIdentity(pid: number): Promise<ProcessIdentity | undefined
   if (process.platform !== "linux") {
     throw new Error(asRefusal("role process identity needs Linux /proc to verify a recorded pid"))
   }
-  const stat = await unlessMissing(readFile(join(PROC_ROOT, String(pid), "stat"), "utf8"))
+  const stat = await readBoundedStateFile(join(PROC_ROOT, String(pid), "stat"), MAX_PROC_STAT_BYTES)
   if (stat === undefined) {
     return undefined
   }
@@ -152,11 +161,14 @@ async function processIdentity(pid: number): Promise<ProcessIdentity | undefined
   if (startTime === undefined || !DIGITS.test(startTime)) {
     throw new Error(asRefusal(`process ${pid} has an unreadable stat record`))
   }
-  const command = await unlessMissing(readFile(join(PROC_ROOT, String(pid), "cmdline")))
+  const command = await readBoundedStateFile(
+    join(PROC_ROOT, String(pid), "cmdline"),
+    MAX_PROC_CMDLINE_BYTES,
+  )
   if (command === undefined) {
     return undefined
   }
-  return { startTime, commandLine: command.toString("utf8") }
+  return { startTime, commandLine: command }
 }
 
 /**
@@ -297,6 +309,7 @@ export type { OwnerRecord, PidRecord, ProcessIdentity, ReapOutcome }
 export {
   isRoleProcessLive,
   killOwnedRoleGroups,
+  MAX_PID_RECORD_BYTES,
   PID_RECORD_FILE,
   processIdentity,
   readPidRecord,

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import type { Stats } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import {
   chmod,
   type FileHandle,
@@ -13,6 +13,8 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
+import { failAfterCleanup } from "./dispose.ts"
+import { asRefusal } from "./errorMessage.ts"
 
 /** Owner read/write only, for host state that other local users must not read. */
 export const PRIVATE_FILE_MODE = 0o600
@@ -71,6 +73,42 @@ export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): 
     if (!isAbsentPathError(error)) throw error
     return fallback as F
   })
+}
+
+/**
+ * Open flags for reading an untrusted host file: a symbolic link is refused and a FIFO cannot block.
+ */
+const BOUNDED_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+
+/**
+ * Reads a host state file of at most `maxBytes` UTF-8 bytes: undefined when the file is missing
+ * (ENOENT, per {@link unlessMissing}), and a refusal when the path is not a regular file or holds more
+ * than the bound. Any other open or read failure propagates, and a symbolic link is never followed.
+ */
+export async function readBoundedStateFile(
+  path: string,
+  maxBytes: number,
+): Promise<string | undefined> {
+  const handle = await unlessMissing(open(path, BOUNDED_READ_FLAGS))
+  if (handle === undefined) {
+    return undefined
+  }
+  let text: string
+  try {
+    if (!(await handle.stat()).isFile()) {
+      throw new Error(asRefusal(`${path} is not a regular file`))
+    }
+    const buffer = Buffer.alloc(maxBytes + 1)
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    if (bytesRead > maxBytes) {
+      throw new Error(asRefusal(`${path} exceeds ${maxBytes} bytes`))
+    }
+    text = buffer.toString("utf8", 0, bytesRead)
+  } catch (error) {
+    return failAfterCleanup(error, [() => handle.close()], `reading ${path}`)
+  }
+  await handle.close()
+  return text
 }
 
 /** Symbolic links followed in one canonicalization before it fails closed (a dangling chain). */

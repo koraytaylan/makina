@@ -18,6 +18,7 @@ import {
   MAX_SYMLINK_HOPS,
   PRIVATE_FILE_MODE,
   pathPresent,
+  readBoundedStateFile,
   unlessAbsent,
   unlessMissing,
   writeFileAtomic,
@@ -26,6 +27,8 @@ import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-fs-path-")
 
+/** A byte bound generous enough that only the symbolic link, not its size, can fail a read. */
+const LINK_READ_BOUND_BYTES = 64
 /** Permission bits that deny every access to a directory's entries. */
 const NO_ACCESS_MODE = 0o000
 /** Permission bits that restore owner access for cleanup. */
@@ -222,4 +225,24 @@ test("canonicalPath caps a dangling chain of links at its hop bound", async () =
   ]
   await Promise.all(shortTargets.map((next, index) => symlink(next, join(root, `short${index}`))))
   expect(await canonicalPath(join(root, "short0"))).toBe(join(await realpath(root), "end"))
+})
+
+test("a bounded state read returns a file within its bound and undefined when it is missing", async () => {
+  const root = await realpath(await scratch())
+  const path = join(root, "record.json")
+  await writeFile(path, "{}")
+  expect(await readBoundedStateFile(path, 2)).toBe("{}")
+  expect(await readBoundedStateFile(join(root, "absent.json"), 2)).toBeUndefined()
+})
+
+test("a bounded state read refuses a file over its bound, a directory and a symbolic link", async () => {
+  const root = await realpath(await scratch())
+  const path = join(root, "record.json")
+  await writeFile(path, "{}!")
+  await expect(readBoundedStateFile(path, 2)).rejects.toThrow(`${path} exceeds 2 bytes`)
+  await expect(readBoundedStateFile(root, 2)).rejects.toThrow(`${root} is not a regular file`)
+  await symlink(path, join(root, "linked.json"))
+  await expect(
+    readBoundedStateFile(join(root, "linked.json"), LINK_READ_BOUND_BYTES),
+  ).rejects.toThrow()
 })

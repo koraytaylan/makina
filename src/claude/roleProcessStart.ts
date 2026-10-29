@@ -3,14 +3,14 @@
  */
 
 import { createWriteStream } from "node:fs"
-import { mkdir, readFile } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 import { env as hostEnvironment } from "node:process"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
-  unlessMissing,
+  readBoundedStateFile,
   writeFileAtomic,
 } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
@@ -54,6 +54,8 @@ const MCP_CONFIG_FILE = "mcp.json"
 const RULES_FILE = "rules.json"
 
 const ROLE_RECORD_FILE = "role.json"
+/** Largest role record read back: the record is a few keys, so this bound only refuses a runaway file. */
+const MAX_ROLE_RECORD_BYTES = 65_536
 
 /** The refusal for a state directory whose role record lacks a string session id or a boolean turn marker. */
 const ROLE_RECORD_MALFORMED = "role record in the state directory is malformed"
@@ -118,7 +120,7 @@ function stateFiles(stateDir: string) {
  * written. A record naming another session refuses the start before anything is written.
  */
 async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: boolean } | undefined> {
-  const text = await unlessMissing(readFile(stateFiles(spec.stateDir).role, "utf8"))
+  const text = await readBoundedStateFile(stateFiles(spec.stateDir).role, MAX_ROLE_RECORD_BYTES)
   if (text === undefined) {
     return undefined
   }
@@ -273,6 +275,7 @@ export function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void
 
 export {
   AUTO_MEMORY_VARIABLE,
+  MAX_ROLE_RECORD_BYTES,
   MCP_CONFIG_FILE,
   ROLE_RECORD_FILE,
   ROLE_RECORD_MALFORMED,
