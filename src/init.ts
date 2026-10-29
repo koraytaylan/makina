@@ -2,7 +2,7 @@ import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { DEFAULT_BASE_BRANCH } from "./config.ts"
-import { isMissingFileError } from "./fsPath.ts"
+import { canonicalPath } from "./fsPath.ts"
 import { currentBranch, git, gitOk, MAKINA_DIR, resolveRevision, tryRepositoryRoot } from "./git.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
@@ -101,21 +101,12 @@ async function initializationDirectory(
     )
   }
   const base = await realpath(directory)
-  const root = await canonicalTarget(resolve(base, expandInitializationPath(folder)))
+  const root = await canonicalPath(resolve(base, expandInitializationPath(folder)))
   if (root.split(sep).includes(".git")) throw new Error("refused: cannot initialize inside .git")
   await mkdir(root, { recursive: true })
   const found = await tryRepositoryRoot(root)
   const target = !folder && found !== undefined ? found : root
   return { root: target, isRoot: found === target }
-}
-
-async function canonicalTarget(path: string): Promise<string> {
-  try {
-    return await realpath(path)
-  } catch (error) {
-    if (!isMissingFileError(error)) throw error
-    return join(await canonicalTarget(dirname(path)), basename(path))
-  }
 }
 
 async function ensureDirectory(path: string): Promise<void> {

@@ -9,12 +9,11 @@ import { open } from "node:fs/promises"
 import { relative, resolve } from "node:path"
 import process from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { lstatIfPresent } from "../fsPath.ts"
+import { canonicalPath, lstatIfPresent } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   type ConfinementMask,
-  canonicalTarget,
   confinedCommand,
   confinedWriteAllowed,
   confinementRefusal,
@@ -181,8 +180,8 @@ async function decideFileUse(
   action: string,
 ): Promise<HookVerdict> {
   const path = pathArgument(input.toolName, input.toolInput, input.cwd)
-  const target = await canonicalTarget(resolve(input.cwd, path))
-  const protectedPaths = await Promise.all(file.protectedPaths.map((p) => canonicalTarget(p)))
+  const target = await canonicalPath(resolve(input.cwd, path))
+  const protectedPaths = await Promise.all(file.protectedPaths.map((p) => canonicalPath(p)))
   if (protectedPaths.some((protectedPath) => inPathTree(target, protectedPath))) {
     return refuse(`${path} holds role state and is not reachable from this role`)
   }
@@ -190,7 +189,7 @@ async function decideFileUse(
   if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
     return refuse(`${path} contains role state and is not searchable from this role`)
   }
-  const root = file.confinement?.checkout ?? (await canonicalTarget(input.cwd))
+  const root = file.confinement?.checkout ?? (await canonicalPath(input.cwd))
   const candidates = [target]
   if (inPathTree(target, root)) {
     candidates.push(relative(root, target) || ".")

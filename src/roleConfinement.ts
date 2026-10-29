@@ -6,8 +6,8 @@
  * records into the user's main working tree, which the next run then refused.
  */
 import { realpath } from "node:fs/promises"
-import { basename, dirname, join, resolve } from "node:path"
-import { isAbsentPathError } from "./fsPath.ts"
+import { resolve } from "node:path"
+import { canonicalPath } from "./fsPath.ts"
 import { gitOk, owningCheckoutRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
@@ -27,22 +27,6 @@ function maskBinds(mask: ConfinementMask): string[] {
 /** `value` as one single-quoted POSIX shell word. */
 export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", () => `'\\''`)}'`
-}
-
-/**
- * The canonical form of a path that may not exist yet: its deepest existing
- * ancestor resolved through links, with the remaining segments appended, so a
- * link inside the checkout cannot smuggle a write into the repository.
- */
-export async function canonicalTarget(path: string, missing: string[] = []): Promise<string> {
-  try {
-    return join(await realpath(path), ...missing)
-  } catch (error) {
-    if (!isAbsentPathError(error) || dirname(path) === path) {
-      throw error
-    }
-    return canonicalTarget(dirname(path), [basename(path), ...missing])
-  }
 }
 
 /** Process-wide registry key of the memoized sandbox probe. */
@@ -82,7 +66,7 @@ export async function confinedWriteAllowed(
   cwd: string,
   confinement: Confinement,
 ): Promise<boolean> {
-  const target = await canonicalTarget(resolve(cwd, path))
+  const target = await canonicalPath(resolve(cwd, path))
   return inPathTree(target, confinement.checkout) || !inPathTree(target, confinement.repository)
 }
 

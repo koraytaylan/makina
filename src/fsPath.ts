@@ -1,7 +1,17 @@
 import { randomUUID } from "node:crypto"
 import type { Stats } from "node:fs"
-import { chmod, type FileHandle, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises"
-import { dirname } from "node:path"
+import {
+  chmod,
+  type FileHandle,
+  lstat,
+  open,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
+import { basename, dirname, join } from "node:path"
 
 /** Owner read/write only, for host state that other local users must not read. */
 export const PRIVATE_FILE_MODE = 0o600
@@ -67,6 +77,22 @@ export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): 
  * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
  * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
  */
+/**
+ * The canonical form of a path that may not exist: its deepest existing ancestor resolved through
+ * links, with the missing segments appended, so a link inside a checkout cannot smuggle a write out
+ * of it. Only an absent path walks upward; every other failure propagates.
+ */
+export async function canonicalPath(path: string, missing: string[] = []): Promise<string> {
+  try {
+    return join(await realpath(path), ...missing)
+  } catch (error) {
+    if (!isAbsentPathError(error) || dirname(path) === path) {
+      throw error
+    }
+    return canonicalPath(dirname(path), [basename(path), ...missing])
+  }
+}
+
 export function lstatIfPresent(path: string): Promise<Stats | undefined> {
   return unlessAbsent(lstat(path))
 }
