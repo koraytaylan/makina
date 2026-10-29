@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import { hookResponse, MAX_RULES_FILE_KIBIBYTES } from "../src/claude/roleHook.ts"
+import { hookResponse, MAX_RULES_FILE_KIBIBYTES, type RulesSeal } from "../src/claude/roleHook.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
+import { sha256Hex } from "../src/sha256.ts"
 import {
   ask,
   DEVELOPER_RULES,
@@ -11,6 +12,7 @@ import {
   fixture,
   INPUT_REFUSAL,
   RULES_ENV_REFUSAL,
+  sealFor,
   stdin,
   TOOL_INPUT,
   TOOL_NAME,
@@ -30,7 +32,9 @@ test("stdin that is not JSON, or lacks a tool, its input or an absolute cwd, is 
     stdin("Read", {}, "relative"),
   ]
   const reasons = await Promise.all(
-    malformed.map(async (input) => verdictOf(await hookResponse(input, f.rulesPath)).reason),
+    malformed.map(
+      async (input) => verdictOf(await hookResponse(input, sealFor(f, f.rulesPath))).reason,
+    ),
   )
   expect(reasons).toEqual([
     "refused: role enforcement failed: role hook input is not JSON",
@@ -49,7 +53,7 @@ test("a file tool with no path is refused rather than judged against the checkou
 
 test("a search of a tree that holds role state is refused, so the state cannot be read through it", async () => {
   const f = await fixture(DEVELOPER_RULES)
-  const tree = dirname(f.stateDir)
+  const tree = dirname(f.stateRoot)
   const verdict = await ask(f, "Grep", { pattern: "bridge", path: tree })
   expect(verdict).toMatchObject({
     decision: "deny",
@@ -60,19 +64,21 @@ test("a search of a tree that holds role state is refused, so the state cannot b
 test("an unset or relative rules environment variable is denied", async () => {
   const f = await fixture(DEVELOPER_RULES)
   const input = stdin("Read", READ_SOURCE, f.checkout)
-  expect(verdictOf(await hookResponse(input, undefined)).reason).toBe(RULES_ENV_REFUSAL)
-  expect(verdictOf(await hookResponse(input, "rules.json")).reason).toBe(RULES_ENV_REFUSAL)
+  expect(verdictOf(await hookResponse(input, sealFor(f, undefined))).reason).toBe(RULES_ENV_REFUSAL)
+  expect(verdictOf(await hookResponse(input, sealFor(f, "rules.json"))).reason).toBe(
+    RULES_ENV_REFUSAL,
+  )
 })
 
 test("a missing or symbolically linked rules file is denied, never allowed or followed", async () => {
   const f = await fixture(DEVELOPER_RULES)
   const input = stdin("Read", READ_SOURCE, f.checkout)
-  const missing = verdictOf(await hookResponse(input, join(f.stateDir, "absent.json")))
+  const missing = verdictOf(await hookResponse(input, sealFor(f, join(f.stateDir, "absent.json"))))
   expect(missing.decision).toBe("deny")
   expect(String(missing.reason)).toContain("ENOENT")
   const link = join(f.stateDir, "linked.json")
   await symlink(f.rulesPath, link)
-  const linked = verdictOf(await hookResponse(input, link))
+  const linked = verdictOf(await hookResponse(input, sealFor(f, link)))
   expect(linked.decision).toBe("deny")
   expect(String(linked.reason)).toContain("ELOOP")
 })
@@ -81,7 +87,9 @@ test("a rules file that is not a regular file is refused before it is parsed", a
   const f = await fixture(DEVELOPER_RULES)
   const directory = join(f.stateDir, "rules-dir")
   await mkdir(directory)
-  const verdict = verdictOf(await hookResponse(stdin("Read", READ_SOURCE, f.checkout), directory))
+  const verdict = verdictOf(
+    await hookResponse(stdin("Read", READ_SOURCE, f.checkout), sealFor(f, directory)),
+  )
   expect(verdict.reason).toBe(
     "refused: role enforcement failed: role rules file must be a regular file",
   )
@@ -92,7 +100,9 @@ test("an oversized rules file is refused before it is parsed", async () => {
   const oversized = join(f.stateDir, "oversized.json")
   const bytes = MAX_RULES_FILE_KIBIBYTES * KIBIBYTE
   await writeFile(oversized, " ".repeat(bytes + 1))
-  const verdict = verdictOf(await hookResponse(stdin("Read", READ_SOURCE, f.checkout), oversized))
+  const verdict = verdictOf(
+    await hookResponse(stdin("Read", READ_SOURCE, f.checkout), sealFor(f, oversized)),
+  )
   expect(verdict.reason).toBe(
     `refused: role enforcement failed: role rules file exceeds ${bytes} bytes`,
   )
@@ -108,11 +118,56 @@ test("a rules file with an unknown key is refused and keeps its content", async 
     extra: true,
   })
   await writeFile(tampered, body)
-  const verdict = verdictOf(await hookResponse(stdin("Read", READ_SOURCE, f.checkout), tampered))
+  const seal: RulesSeal = { path: tampered, digest: sha256Hex(body) }
+  const verdict = verdictOf(await hookResponse(stdin("Read", READ_SOURCE, f.checkout), seal))
   expect(verdict.reason).toBe(
     "refused: role enforcement failed: role rules file must hold exactly rules, confinement and protectedPaths",
   )
   expect(await readFile(tampered, "utf8")).toBe(body)
+})
+
+test("a rules file rewritten after the engine sealed it is refused, and its content is kept", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const widened = JSON.stringify({
+    rules: [{ action: "*", resource: "*", effect: "allow" }],
+    confinement: null,
+    protectedPaths: [],
+  })
+  await writeFile(f.rulesPath, widened)
+  const verdict = await ask(f, "Read", { [FILE_PATH]: "src/a.ts" })
+  expect(verdict).toMatchObject({
+    decision: "deny",
+    reason:
+      "refused: role enforcement failed: role rules file does not match the digest the engine sealed it with",
+  })
+  expect(await readFile(f.rulesPath, "utf8")).toBe(widened)
+})
+
+test("a hook whose environment carries no rules digest is refused, even for an intact rules file", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const verdict = verdictOf(
+    await hookResponse(stdin("Read", READ_SOURCE, f.checkout), {
+      path: f.rulesPath,
+      digest: undefined,
+    }),
+  )
+  expect(verdict).toMatchObject({
+    decision: "deny",
+    reason:
+      "refused: role enforcement failed: MAKINA_ROLE_RULES_SHA256 must seal the role's rules file",
+  })
+})
+
+test("a read of a sibling role's state under the shared state root is refused, so its tokens stay with it", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const sibling = join(f.stateRoot, "sibling")
+  await mkdir(sibling)
+  const mcp = join(sibling, "mcp.json")
+  await writeFile(mcp, "{}")
+  expect(await ask(f, "Read", { [FILE_PATH]: mcp })).toMatchObject({
+    decision: "deny",
+    reason: `refused: ${mcp} holds role state and is not reachable from this role`,
+  })
 })
 
 test("Bash is refused when the role has no confinement to run it under", async () => {

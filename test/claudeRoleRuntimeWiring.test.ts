@@ -74,6 +74,45 @@ test("the lifecycle binds the role runtime until unload, so a role prompt reache
   expect(unbound.message).toContain("the Claude Code role runtime is not running")
 })
 
+test("a role's mask covers the whole role state root and the bridge credential, not only its own directory", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  const events: string[] = []
+  const roles = fakeRoles(() => ({}), events)
+  const supervisor = supervisorOver(roles.create)
+  let parts: ClaudeHostParts | undefined
+  const lifecycle = await within(
+    withStateHome("claude-role-wiring-", () =>
+      startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
+        createHost: (config) => {
+          parts = createClaudeHost(config)
+          return parts
+        },
+        serve: serveUntilAborted(),
+        createRoleBridge: () => fakeBridge(events),
+        roles: supervisor,
+        roleStateRoot: join(root, "roles"),
+        credentialPath: join(root, "credential", "bridge-token"),
+      }),
+    ),
+    WAIT_LABEL,
+  )
+  const api = parts?.host.sessions.api
+  if (api === undefined) {
+    throw new Error("the engine host exposed no session API")
+  }
+  const created = await createPromptableRole(api, root)
+  await failureOf(api.prompt({ [SESSION_ID_FIELD]: created.id, text: "task", id: "msg_1" }))
+  expect(roles.made[0]?.specs()[0]?.maskPaths).toEqual([
+    join(root, "roles"),
+    join(root, "credential", "bridge-token"),
+  ])
+  const controller = new AbortController()
+  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
+  controller.abort()
+  await within(running, WAIT_LABEL)
+})
+
 test("host_facts stores the main session's model and effort, and refuses a wrong bridge token", async () => {
   const facts = createMainSessionFacts()
   const bridge: BridgeContext = {

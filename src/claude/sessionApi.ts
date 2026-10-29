@@ -69,6 +69,11 @@ interface ClaudeRoleRuntime {
   readonly bridge: RoleBridge
   /** Absolute parent of each role's private state directory, which holds its stream log and bridge token file. */
   readonly stateRoot: string
+  /**
+   * Absolute paths no role may read, write or reach through its shell: the state root, which holds
+   * every role's bridge token and rules file, and the main session's bridge credential.
+   */
+  readonly protectedPaths: readonly string[]
   /** Runs one role-visible tool for the role session that called it. */
   readonly invokeTool: (
     sessionId: string,
@@ -463,7 +468,7 @@ async function ensureProcess(
     stateDir,
     confinement: role.confinement,
     bridge: { url: role.bridge.url, token: role.bridgeToken },
-    maskPaths: [stateDir],
+    maskPaths: runtime.protectedPaths,
   }
   await runtime.roles.start(spec, signal)
   role.roles = runtime.roles

@@ -1,8 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
-import { hookResponse } from "../src/claude/roleHook.ts"
-import { roleFlags } from "../src/claude/roleRules.ts"
+import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
+import { roleFlags, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { type Confinement, roleConfinement } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
@@ -80,8 +80,12 @@ export function verdictOf(answer: Record<string, unknown>): Verdict {
 
 export interface Fixture {
   checkout: string
+  /** The shared state root every role's directory sits under, which the role's mask covers. */
+  stateRoot: string
   stateDir: string
   rulesPath: string
+  /** The digest the engine seals the rules file with; the hook refuses the file without it. */
+  digest: string
   root: string
   confinement: Confinement
 }
@@ -98,7 +102,7 @@ export function roleSpec(f: Fixture, rules: PermissionRule[], confined = true): 
     stateDir: f.stateDir,
     confinement: confinementFor(confined, f.confinement),
     bridge: { url: "http://127.0.0.1:4100/mcp", token: TOKEN },
-    maskPaths: [f.stateDir],
+    maskPaths: [f.stateRoot],
   }
 }
 
@@ -107,12 +111,20 @@ export async function fixture(rules: PermissionRule[], confined = true): Promise
   const root = await scratch()
   await initTestRepository(root)
   const checkout = await linkedCheckout(root)
-  const stateDir = await scratch()
+  const stateRoot = await scratch()
+  const stateDir = join(stateRoot, "role")
+  await mkdir(stateDir)
   const confinement = await roleConfinement(checkout)
   const rulesPath = join(stateDir, "rules.json")
-  const made: Fixture = { checkout, stateDir, rulesPath, root, confinement }
-  await writeFile(rulesPath, JSON.stringify(roleFlags(roleSpec(made, rules, confined)).rulesFile))
-  return made
+  const made: Fixture = { checkout, stateRoot, stateDir, rulesPath, digest: "", root, confinement }
+  const { rulesFile } = roleFlags(roleSpec(made, rules, confined))
+  await writeFile(rulesPath, JSON.stringify(rulesFile))
+  return { ...made, digest: rulesFileDigest(rulesFile) }
+}
+
+/** The seal the hook receives for a rules path: the fixture's engine-written digest. */
+export function sealFor(f: Fixture, path: string | undefined): RulesSeal {
+  return { path, digest: f.digest }
 }
 
 /** Answers one tool call against the fixture's rules, as the hook process does. */
@@ -122,5 +134,7 @@ export async function ask(
   toolInput: Record<string, unknown>,
   cwd = f.checkout,
 ): Promise<Verdict> {
-  return verdictOf(await hookResponse(stdin(toolName, toolInput, cwd), f.rulesPath))
+  return verdictOf(
+    await hookResponse(stdin(toolName, toolInput, cwd), { path: f.rulesPath, digest: f.digest }),
+  )
 }

@@ -1,10 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
+import { ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES, type McpToolCallResult } from "../src/claude/contract.ts"
 import {
   MAX_ROLE_REQUESTS_IN_FLIGHT,
   ROLE_HTTP_STATUS,
   ROLE_MCP_PATH,
-  ROLE_SESSION_HEADER,
   SESSION_MISMATCH_MESSAGE,
 } from "../src/claude/roleBridge.ts"
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"

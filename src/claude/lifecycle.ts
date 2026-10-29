@@ -39,6 +39,8 @@ interface ClaudeServerDeps {
   readonly serve: typeof serveMcp
   /** Directory whose per-role subdirectories hold the pid records reaped before adoption; absent reaps nothing. */
   readonly roleStateRoot?: string
+  /** The main session's bridge credential file, which role shells and reads must never reach. */
+  readonly credentialPath?: string
   /**
    * Starts the role bridge, serving the tools `definitions` returns at each role registration; absent
    * when the engine serves no roles (its tests and headless startup), so no bridge listens.
@@ -196,7 +198,7 @@ function bindRoles(
   mainFacts: () => MainSessionFacts,
   parts: ClaudeHostParts,
 ): () => void {
-  const { roles, roleStateRoot } = deps
+  const { roles, roleStateRoot, credentialPath } = deps
   if (roles === undefined || bridge === undefined || roleStateRoot === undefined) {
     return noop
   }
@@ -204,6 +206,7 @@ function bindRoles(
     roles,
     bridge,
     stateRoot: roleStateRoot,
+    protectedPaths: [roleStateRoot, ...(credentialPath === undefined ? [] : [credentialPath])],
     invokeTool: (sessionId, name, args, signal) =>
       callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
     mainFacts,

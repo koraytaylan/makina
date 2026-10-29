@@ -1,5 +1,6 @@
+import { ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import type { McpToolCallResult, McpToolDefinition } from "../src/claude/contract.ts"
-import { createRoleBridge, ROLE_SESSION_HEADER } from "../src/claude/roleBridge.ts"
+import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { within } from "./timing.ts"
 

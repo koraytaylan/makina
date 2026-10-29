@@ -19,6 +19,8 @@ import {
   confinedWriteAllowed,
   confinementRefusal,
 } from "../roleConfinement.ts"
+import { sha256Hex } from "../sha256.ts"
+import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { actionOfTool, parseRoleRulesFile, type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
 
 const BYTES_PER_KIBIBYTE = 1024
@@ -28,9 +30,6 @@ const MAX_HOOK_INPUT_KIBIBYTES = 4096
 
 /** Bound on the rules file, read once per call; a rule set beyond it is refused, never truncated. */
 const MAX_RULES_FILE_KIBIBYTES = 256
-
-/** Environment variable naming the absolute path of the rules file the engine wrote for this role. */
-const RULES_ENVIRONMENT_VARIABLE = "MAKINA_ROLE_RULES"
 
 /** The shell a rewritten Bash command runs under, inside the confinement. */
 const ROLE_SHELL = "/bin/bash"
@@ -95,10 +94,26 @@ function parseHookInput(text: string): HookInput {
   return { toolName: value.tool_name, toolInput: value.tool_input, cwd: value.cwd }
 }
 
-/** Reads the rules file the engine wrote, through a no-follow, bounded, regular-file read. */
-async function readRulesFile(path: string | undefined): Promise<RoleRulesFile> {
+/**
+ * Where the role's rules file is and the digest the engine sealed it with. The engine passes both in
+ * the role's environment, which the role's own shell cannot change.
+ */
+interface RulesSeal {
+  readonly path: string | undefined
+  readonly digest: string | undefined
+}
+
+/**
+ * Reads the rules file the engine wrote, through a no-follow, bounded, regular-file read, and refuses
+ * any content whose SHA-256 is not the sealed digest, so a rewritten file never takes effect.
+ */
+async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
+  const { path, digest } = seal
   if (path === undefined || !path.startsWith("/")) {
-    throw new Error(asRefusal(`${RULES_ENVIRONMENT_VARIABLE} must name the role's rules file`))
+    throw new Error(asRefusal(`${ROLE_RULES_VARIABLE} must name the role's rules file`))
+  }
+  if (digest === undefined) {
+    throw new Error(asRefusal(`${ROLE_RULES_DIGEST_VARIABLE} must seal the role's rules file`))
   }
   const maxBytes = MAX_RULES_FILE_KIBIBYTES * BYTES_PER_KIBIBYTE
   const flags = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
@@ -112,7 +127,13 @@ async function readRulesFile(path: string | undefined): Promise<RoleRulesFile> {
     if (bytesRead > maxBytes) {
       throw new Error(asRefusal(`role rules file exceeds ${maxBytes} bytes`))
     }
-    return parseRoleRulesFile(JSON.parse(buffer.subarray(0, bytesRead).toString("utf8")))
+    const bytes = buffer.subarray(0, bytesRead)
+    if (sha256Hex(bytes) !== digest) {
+      throw new Error(
+        asRefusal("role rules file does not match the digest the engine sealed it with"),
+      )
+    }
+    return parseRoleRulesFile(JSON.parse(bytes.toString("utf8")))
   } finally {
     await handle.close()
   }
@@ -231,13 +252,10 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
  * The hook's stdout for one stdin payload. Every failure, including an unreadable rules file, is
  * answered as a deny whose reason names it, never thrown.
  */
-async function hookResponse(
-  inputText: string,
-  rulesPath: string | undefined,
-): Promise<Record<string, unknown>> {
+async function hookResponse(inputText: string, seal: RulesSeal): Promise<Record<string, unknown>> {
   try {
     const input = parseHookInput(inputText)
-    const file = await readRulesFile(rulesPath)
+    const file = await readRulesFile(seal)
     return hookOutput(await decideToolUse(input, file))
   } catch (error) {
     return hookOutput(refuse(`role enforcement failed: ${refusalReason(errorMessage(error))}`))
@@ -263,7 +281,11 @@ async function readStdin(): Promise<string> {
 /** Answers one tool call on stdout; an unreadable stdin is itself answered as a deny. */
 async function answerStdin(): Promise<void> {
   const response = await readStdin().then(
-    (text) => hookResponse(text, Bun.env[RULES_ENVIRONMENT_VARIABLE]),
+    (text) =>
+      hookResponse(text, {
+        path: Bun.env[ROLE_RULES_VARIABLE],
+        digest: Bun.env[ROLE_RULES_DIGEST_VARIABLE],
+      }),
     (error: unknown) => hookOutput(refuse(errorMessage(error))),
   )
   process.stdout.write(JSON.stringify(response))
@@ -273,4 +295,5 @@ if (import.meta.main) {
   await answerStdin()
 }
 
-export { hookResponse, MAX_RULES_FILE_KIBIBYTES, RULES_ENVIRONMENT_VARIABLE }
+export type { RulesSeal }
+export { hookResponse, MAX_RULES_FILE_KIBIBYTES }

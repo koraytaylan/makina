@@ -184,6 +184,7 @@ async function harness(): Promise<Harness> {
       close: () => Promise.resolve(),
     },
     stateRoot,
+    protectedPaths: [stateRoot],
     invokeTool: (): Promise<McpToolCallResult> =>
       Promise.resolve({ content: [{ type: "text", text: "{}" }], isError: false }),
     mainFacts: () => facts.value,
@@ -446,7 +447,7 @@ test("the first prompt starts the role lazily with its pinned model, checkout, t
   expect(spec?.env).toEqual({ [TMP_VARIABLE]: join(directory, "tmp") })
   expect(spec?.bridge).toEqual({ url: "http://127.0.0.1:1/mcp", token: `token-${sessionId}` })
   expect(spec?.stateDir).toBe(join(h.stateRoot, sessionId))
-  expect(spec?.maskPaths).toEqual([join(h.stateRoot, sessionId)])
+  expect(spec?.maskPaths).toEqual([h.stateRoot])
   expect((await stat(join(h.stateRoot, sessionId))).isDirectory()).toBe(true)
   expect(h.registered).toEqual([sessionId])
   expect(fake?.sent).toEqual([{ admissionId, text: "do it" }])

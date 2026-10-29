@@ -103,6 +103,7 @@ async function serveSession(credentialRoot: string): Promise<void> {
     createHost: createClaudeHost,
     serve: serveMcp,
     roleStateRoot: join(makinaStateHome(), ROLE_STATE_DIRECTORY),
+    credentialPath: join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH),
     createRoleBridge,
     roles: createRoleSupervisor({
       createProcess: createRoleProcessFactory(roleFlags),

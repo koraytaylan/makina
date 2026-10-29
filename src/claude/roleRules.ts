@@ -10,8 +10,10 @@ import { asRefusal } from "../errorMessage.ts"
 import { bareToolName, MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { hasExactKeys, isPlainRecord } from "../record.ts"
 import { type Confinement, shellQuote } from "../roleConfinement.ts"
+import { sha256Hex } from "../sha256.ts"
 import { touchCovers } from "../touchClaims.ts"
 import type { PermissionRule } from "../types.ts"
+import { LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 
 /** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
@@ -62,6 +64,14 @@ interface RoleRulesFile {
   confinement: Confinement | null
   /** Role state the role may not read, write or see: state directories and the bridge credential. */
   protectedPaths: string[]
+}
+
+/**
+ * The SHA-256 the engine seals a role's rules file with: the digest of the exact text it writes, which
+ * the hook verifies before it judges any call.
+ */
+function rulesFileDigest(rulesFile: Readonly<Record<string, unknown>>): string {
+  return sha256Hex(JSON.stringify(rulesFile))
 }
 
 /**
@@ -247,7 +257,7 @@ function parseRoleRulesFile(value: unknown): RoleRulesFile {
 function isLoopbackUrl(value: string): boolean {
   try {
     const url = new URL(value)
-    return url.protocol === "http:" && url.hostname === "127.0.0.1"
+    return url.protocol === "http:" && url.hostname === LOOPBACK_HOST
   } catch {
     return false
   }
@@ -289,7 +299,11 @@ function roleFlags(spec: RoleSpec): RoleFlags {
         [ROLE_MCP_SERVER]: {
           type: "http",
           url: spec.bridge.url,
-          headers: { [AUTHORIZATION_HEADER]: `Bearer ${spec.bridge.token}` },
+          // The bridge requires the session header to name the token's own role, so both travel together.
+          headers: {
+            [AUTHORIZATION_HEADER]: `Bearer ${spec.bridge.token}`,
+            [ROLE_SESSION_HEADER]: spec.sessionId,
+          },
         },
       },
     },
@@ -309,6 +323,7 @@ export {
   permittedTools,
   type RoleRulesFile,
   roleFlags,
+  rulesFileDigest,
   ruleVerdict,
   TOOL_ACTIONS,
 }

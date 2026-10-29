@@ -6,6 +6,7 @@
  * Only the role's own tools are advertised and callable, through the registered invoker.
  */
 
+import { LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES, type McpToolDefinition } from "./contract.ts"
 import type { RoleBridge } from "./roleContract.ts"
 import {
@@ -17,11 +18,6 @@ import {
 
 /** Path of the role endpoint's MCP route on the loopback bridge. */
 const ROLE_MCP_PATH = "/mcp"
-/** Request header a role process sends its session id in, which must match its token's role. */
-const ROLE_SESSION_HEADER = "x-makina-session"
-
-/** The only address the endpoint binds; a role reaches it on loopback and nothing else can. */
-const LOOPBACK_HOST = "127.0.0.1"
 /** Port 0 asks the OS for a free port, so no fixed port can collide with another process. */
 const EPHEMERAL_PORT = 0
 /** Longest a connection may sit idle, in seconds (Bun's maximum), so a slow tool call is not cut off. */
@@ -148,6 +144,5 @@ export {
   MAX_ROLE_REQUESTS_IN_FLIGHT,
   ROLE_HTTP_STATUS,
   ROLE_MCP_PATH,
-  ROLE_SESSION_HEADER,
   SESSION_MISMATCH_MESSAGE,
 }

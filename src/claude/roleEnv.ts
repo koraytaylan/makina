@@ -12,6 +12,8 @@ const SCRUBBED_NAMES: ReadonlySet<string> = new Set(["CLAUDECODE", "ANTHROPIC_AP
 const SCRUBBED_PREFIX = "CLAUDE_"
 /** The variable through which the role-enforcement hook reads its rule file. */
 const ROLE_RULES_VARIABLE = "MAKINA_ROLE_RULES"
+/** The variable carrying the SHA-256 the engine sealed the rule file with; the hook refuses any other file. */
+const ROLE_RULES_DIGEST_VARIABLE = "MAKINA_ROLE_RULES_SHA256"
 
 function isScrubbedName(name: string): boolean {
   return SCRUBBED_NAMES.has(name) || name.startsWith(SCRUBBED_PREFIX)
@@ -55,6 +57,7 @@ function roleEnvironment(
 
 export {
   isScrubbedName,
+  ROLE_RULES_DIGEST_VARIABLE,
   ROLE_RULES_VARIABLE,
   roleEnvironment,
   SCRUBBED_NAMES,

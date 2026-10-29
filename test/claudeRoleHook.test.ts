@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { access, readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
-import { RULES_ENVIRONMENT_VARIABLE } from "../src/claude/roleHook.ts"
+import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { roleFlags } from "../src/claude/roleRules.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import type { PermissionRule } from "../src/types.ts"
@@ -103,7 +103,7 @@ test("a read-only architect's Bash is rewritten to run confined, role state mask
   expect(verdict.input).toMatchObject({ description: "check", [RUN_IN_BACKGROUND]: false })
   const command = String(verdict.input?.command)
   expect(command.startsWith("exec bwrap --dev-bind / / ")).toBe(true)
-  expect(command).toContain(`'--tmpfs' '${f.stateDir}'`)
+  expect(command).toContain(`'--tmpfs' '${f.stateRoot}'`)
   expect(command).toContain("-c 'make check'")
 })
 
@@ -145,7 +145,11 @@ test("the settings command from the role flags answers a denial on stdout", asyn
     stdin: new Blob([input]),
     stdout: "pipe",
     stderr: "pipe",
-    env: { [PATH]: Bun.env[PATH] ?? "/usr/bin:/bin", [RULES_ENVIRONMENT_VARIABLE]: f.rulesPath },
+    env: {
+      [PATH]: Bun.env[PATH] ?? "/usr/bin:/bin",
+      [ROLE_RULES_VARIABLE]: f.rulesPath,
+      [ROLE_RULES_DIGEST_VARIABLE]: f.digest,
+    },
   })
   const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
   expect(code).toBe(0)

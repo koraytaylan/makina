@@ -31,6 +31,10 @@ const MAX_SETTLED_IDS = 256
 const BRIDGE_RETRY_BACKOFF_MS = 1000
 /** Bridge credential path relative to the plugin root: the engine writes it, the mod reads it. */
 const BRIDGE_TOKEN_RELATIVE_PATH = ".makina/bridge-token"
+/** The only address the role endpoint binds; a role reaches it on loopback and nothing else can. */
+const LOOPBACK_HOST = "127.0.0.1"
+/** Request header a role process sends its session id in, which must match its token's role. */
+const ROLE_SESSION_HEADER = "x-makina-session"
 
 /** JSON value that may cross the bridge. */
 type BridgeJson =
@@ -277,6 +281,7 @@ export {
   isQueueId,
   isValidPollWaitMs,
   isWithinPayloadBound,
+  LOOPBACK_HOST,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_BRIDGE_TOKEN_LENGTH,
   MAX_LOOP_ID_LENGTH,
@@ -286,4 +291,5 @@ export {
   MAX_SETTLED_IDS,
   POLL_REPLY_ENVELOPE_BYTES,
   pollAnswer,
+  ROLE_SESSION_HEADER,
 }

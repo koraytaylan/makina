@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import { ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES } from "../src/claude/contract.ts"
-import { createRoleBridge, ROLE_SESSION_HEADER } from "../src/claude/roleBridge.ts"
+import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { fixtureTool, initializeRequest } from "./claudeMcpHarness.ts"
 import { LABEL, recordingInvoker, textAnswer } from "./claudeRoleLifecycleFixtures.ts"

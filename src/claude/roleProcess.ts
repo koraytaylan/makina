@@ -39,7 +39,7 @@ import {
   type RoleProcess,
   type RoleSpec,
 } from "./roleContract.ts"
-import { ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
+import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
 import {
   isRoleProcessLive,
   processIdentity,
@@ -50,6 +50,7 @@ import {
   untrackRoleProcess,
   writePidRecord,
 } from "./roleProcessRegistry.ts"
+import { rulesFileDigest } from "./roleRules.ts"
 import {
   parseRoleStreamLine,
   type RoleControlLine,
@@ -309,6 +310,7 @@ function spawnChild(
   const paths = stateFiles(spec.stateDir)
   const environment = roleEnvironment(hostEnvironment, spec.env, {
     [ROLE_RULES_VARIABLE]: paths.rules,
+    [ROLE_RULES_DIGEST_VARIABLE]: rulesFileDigest(flags.rulesFile),
   })
   const args = roleArguments(spec, flags, paths.mcp, resuming)
   try {

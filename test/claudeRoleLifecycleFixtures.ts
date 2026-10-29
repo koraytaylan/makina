@@ -38,6 +38,8 @@ export interface FakeRole {
   readonly handle: RoleProcess
   readonly crash: () => void
   readonly closes: () => number
+  /** The specs the role was started with, oldest first. */
+  readonly specs: () => readonly RoleSpec[]
 }
 
 /** How one fake role process behaves: its start and close failures. */
@@ -64,9 +66,11 @@ export function fakeRoles(
       }
     })
     const unused = (): Promise<never> => Promise.reject(new Error("role turns are not used here"))
+    const specs: RoleSpec[] = []
     const handle: RoleProcess = {
       sessionId: `fake-${made.length}`,
-      start: () => {
+      start: (spec) => {
+        specs.push(spec)
         if (options.startError !== undefined) {
           return Promise.reject(options.startError)
         }
@@ -87,7 +91,7 @@ export function fakeRoles(
       },
       exited,
     }
-    made.push({ handle, crash: finish, closes: () => closed })
+    made.push({ handle, crash: finish, closes: () => closed, specs: () => [...specs] })
     return handle
   }
   return { create, made }
