@@ -7,7 +7,7 @@
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal } from "../errorMessage.ts"
-import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
+import { bareToolName, MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { hasExactKeys, isPlainRecord } from "../record.ts"
 import { type Confinement, shellQuote } from "../roleConfinement.ts"
 import { touchCovers } from "../touchClaims.ts"
@@ -23,6 +23,8 @@ const HOOK_TIMEOUT_SECONDS = 30
 const HOOK_PROGRAM = fileURLToPath(new URL("./roleHook.ts", import.meta.url))
 const HOOK_EVENT = "PreToolUse"
 const AUTHORIZATION_HEADER = "Authorization"
+/** Claude Code's name for a tool an MCP server contributes is mcp__<server>__<tool>; this is the prefix of the role server's tools. */
+const BRIDGE_TOOL_PREFIX = `mcp__${ROLE_MCP_SERVER}__`
 const RULE_KEYS = ["action", "resource", "effect"]
 const CONFINEMENT_KEYS = ["checkout", "repository", "gitDirectory"]
 const RULES_FILE_KEYS = ["rules", "confinement", "protectedPaths"]
@@ -62,9 +64,12 @@ interface RoleRulesFile {
   protectedPaths: string[]
 }
 
-/** The Claude tool name of a role's bridge tool, which is named by its permission. */
+/**
+ * The Claude tool name of a role's bridge tool. The engine serves each tool under its bare MCP name
+ * (toMcpTool), so the name Claude Code reports is the permission without its namespace prefix.
+ */
 function bridgeToolName(permission: string): string {
-  return `mcp__${ROLE_MCP_SERVER}__${permission}`
+  return `${BRIDGE_TOOL_PREFIX}${bareToolName(permission)}`
 }
 
 /** The rule action a Claude tool call exercises, or undefined for a tool no rule covers. */
@@ -73,12 +78,11 @@ function actionOfTool(toolName: string): string | undefined {
   if (builtIn !== undefined) {
     return builtIn
   }
-  const prefix = bridgeToolName("")
-  if (!toolName.startsWith(prefix)) {
+  if (!toolName.startsWith(BRIDGE_TOOL_PREFIX)) {
     return undefined
   }
-  const permission = toolName.slice(prefix.length)
-  return MAKINA_PERMISSION_NAMES.find((name) => name === permission)
+  const bare = toolName.slice(BRIDGE_TOOL_PREFIX.length)
+  return MAKINA_PERMISSION_NAMES.find((name) => bareToolName(name) === bare)
 }
 
 /** Whether a rule's action text covers `action`; `*` covers every action. */

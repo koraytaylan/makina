@@ -111,7 +111,7 @@ export interface RoleBridge {
 
 /** Pure mapping of one role's rules to the claude command line and its files (built in roleRules.ts). */
 export interface RoleFlags {
-  /** e.g. mcp__makina__makina_task, ToolSearch, Read, Grep, Glob. */
+  /** e.g. mcp__makina__task, ToolSearch, Read, Grep, Glob. */
   readonly allowedTools: readonly string[]
   /** Every built-in tool not allowed, taken from BUILT_IN_TOOLS. */
   readonly disallowedTools: readonly string[]

@@ -63,20 +63,12 @@ test("a developer's rules allow its file tools and verify, never Bash, delegatio
       "Glob",
       "Write",
       "Edit",
-      "mcp__makina__makina_verify",
+      "mcp__makina__verify",
     ]),
   )
-  expect(allowedTools).not.toEqual(
-    expect.arrayContaining(["Bash", "Task", "mcp__makina__makina_task"]),
-  )
+  expect(allowedTools).not.toEqual(expect.arrayContaining(["Bash", "Task", "mcp__makina__task"]))
   expect(disallowedTools).toEqual(
-    expect.arrayContaining([
-      "Bash",
-      "Task",
-      "SendMessage",
-      "ListAgents",
-      "mcp__makina__makina_task",
-    ]),
+    expect.arrayContaining(["Bash", "Task", "SendMessage", "ListAgents", "mcp__makina__task"]),
   )
 })
 
@@ -92,17 +84,17 @@ test("every built-in tool is allowed or disallowed, never both, and the catalogu
 
 test("a read-only architect keeps shell and verification but loses edits, delegation and lifecycle tools", () => {
   const { allowed, disallowed } = permittedTools(readOnlyArchitectRules())
-  expect(allowed).toEqual(expect.arrayContaining(["Bash", "Read", "mcp__makina__makina_verify"]))
+  expect(allowed).toEqual(expect.arrayContaining(["Bash", "Read", "mcp__makina__verify"]))
   expect(disallowed).toEqual(
     expect.arrayContaining([
       "Write",
       "Edit",
       "NotebookEdit",
       "Task",
-      "mcp__makina__makina_implement",
-      "mcp__makina__makina_plan",
-      "mcp__makina__makina_config",
-      "mcp__makina__makina_task",
+      "mcp__makina__implement",
+      "mcp__makina__plan",
+      "mcp__makina__config",
+      "mcp__makina__task",
     ]),
   )
 })
@@ -111,7 +103,7 @@ test("an implementing architect may edit and run shell but never start a nested 
   const { allowed, disallowed } = permittedTools(implementingArchitectRules())
   expect(allowed).toEqual(expect.arrayContaining(["Bash", "Write", "Edit"]))
   expect(disallowed).toEqual(
-    expect.arrayContaining(["mcp__makina__makina_implement", "mcp__makina__makina_repair"]),
+    expect.arrayContaining(["mcp__makina__implement", "mcp__makina__repair"]),
   )
 })
 
@@ -141,12 +133,12 @@ test("actionOfTool names each built-in and bridge tool and leaves unknown tools 
   for (const [tool, action] of TOOL_ACTIONS) {
     expect(actionOfTool(tool)).toBe(action)
   }
-  expect(actionOfTool("mcp__makina__makina_verify")).toBe("makina_verify")
+  expect(actionOfTool("mcp__makina__verify")).toBe("makina_verify")
   for (const tool of [
     "SendMessage",
     "ToolSearch",
     "mcp__other__makina_verify",
-    "mcp__makina__makina_nothing",
+    "mcp__makina__nothing",
   ]) {
     expect(actionOfTool(tool)).toBeUndefined()
   }

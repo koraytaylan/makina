@@ -127,9 +127,9 @@ test("a tool outside the catalogue is refused by name, and ToolSearch is always 
 
 test("a bridge tool is allowed only where the rules allow it", async () => {
   const f = await fixture(DEVELOPER_RULES)
-  expect((await ask(f, "mcp__makina__makina_verify", { check: "unit" })).decision).toBe("allow")
-  expect((await ask(f, "mcp__makina__makina_task", { task: "x" })).reason).toBe(
-    "refused: mcp__makina__makina_task is not allowed for this role",
+  expect((await ask(f, "mcp__makina__verify", { check: "unit" })).decision).toBe("allow")
+  expect((await ask(f, "mcp__makina__task", { task: "x" })).reason).toBe(
+    "refused: mcp__makina__task is not allowed for this role",
   )
 })
 
