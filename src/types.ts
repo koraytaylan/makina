@@ -141,9 +141,10 @@ export interface Gate {
 export type PermissionRule = { action: string; resource: string; effect: "allow" | "deny" }
 
 /**
- * Per-role subagent models from `.makina/factory.toml [models]`, as
- * `provider/model[#variant]` ids; unset roles inherit the invoking session's
- * selected model, but still execute in isolated child sessions.
+ * Per-role subagent models from `.makina/factory.toml [models]`. Each host's grammar
+ * (`provider/model[#variant]` on OpenCode, `model#effort` on Claude Code) is checked where the
+ * reference is used, never here. Unset roles inherit the invoking session's selected model, but
+ * still execute in isolated child sessions.
  */
 export interface FactoryModels {
   /** Task orchestrator subagents; defaults to the invoking session's model. */
