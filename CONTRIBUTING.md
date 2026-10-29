@@ -238,8 +238,11 @@ reviewers must check these manually:
   `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts`,
   `test/developerReport.ts`, `test/taskModel.ts`, `test/moveEvents.ts`, the engine
   harnesses `test/claudeBridgeHarness.ts`, `test/claudeLifecycleFixtures.ts`,
-  `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, and `commitAll`
-  from `src/git.ts`) and extend them in place.
+  `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process
+  harnesses `test/claudeRoleHarness.ts`, `test/claudeRoleBridgeHarness.ts`,
+  `test/claudeRoleLifecycleFixtures.ts` and `test/fixtures/claudeStub.ts`, the
+  host-neutral `test/neutralSession.ts`, and `commitAll` from `src/git.ts`) and
+  extend them in place.
 - Stay independent of the developer's machine: never assign `process.env`
   directly or `mkdtemp` ad hoc, isolate `XDG_STATE_HOME` with `withStateHome`,
   create repositories with a pinned identity and `commit.gpgsign=false`, remove
