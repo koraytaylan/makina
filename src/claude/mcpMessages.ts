@@ -9,7 +9,6 @@ import { isPlainRecord } from "../record.ts"
 import {
   isJsonRpcId,
   type JsonRpcId,
-  type JsonRpcResponse,
   MAX_MCP_LINE_BYTES,
 } from "./contract.ts"
 import { createIdScanner, type IdScanner, scanTopLevelId } from "./requestIdScanner.ts"
@@ -209,12 +208,7 @@ function refusal(id: JsonRpcId, code: number, message: string): ParsedLine {
 
 /** Serializes a JSON-RPC error response. */
 function errorLine(id: JsonRpcId, code: number, message: string): string {
-  return serialize({ jsonrpc: "2.0", id, error: { code, message } })
-}
-
-/** Serializes one JSON-RPC response without its newline. */
-function serialize(response: JsonRpcResponse): string {
-  return JSON.stringify(response)
+  return JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } })
 }
 
 /** The message's own id when it is a valid JSON-RPC id, so its refusal reaches the caller waiting on it. */
@@ -234,5 +228,4 @@ export {
   JSON_RPC_ERRORS,
   type ParsedRequest,
   parseLine,
-  serialize,
 }

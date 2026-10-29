@@ -25,7 +25,6 @@ import {
   JSON_RPC_ERRORS,
   type ParsedRequest,
   parseLine,
-  serialize,
 } from "./mcpMessages.ts"
 import { scanTopLevelId } from "./requestIdScanner.ts"
 
@@ -199,7 +198,7 @@ async function respond(
 function outcomeLine(id: JsonRpcId, outcome: DispatchOutcome): string {
   if ("result" in outcome) {
     const response: JsonRpcResponse = { jsonrpc: "2.0", id, result: outcome.result }
-    return serialize(response)
+    return JSON.stringify(response)
   }
   return errorLine(id, outcome.code, outcome.message)
 }
