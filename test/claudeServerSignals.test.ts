@@ -5,10 +5,10 @@ import process from "node:process"
 import type { Subprocess } from "bun"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { frameChunks } from "../src/claude/mcpMessages.ts"
-import { PLUGIN_ROOT } from "../src/claude/server.ts"
+import { PLUGIN_ROOT, stopSignalHandler } from "../src/claude/server.ts"
 import { CREDENTIAL_ROOT_VARIABLE, initializeRequest } from "./claudeMcpHarness.ts"
 import { scratchDirectories } from "./execution.ts"
-import { within } from "./timing.ts"
+import { pollUntil, within } from "./timing.ts"
 
 const SERVER_ENTRY = join(PLUGIN_ROOT, "test", "claudeMcpHarness.ts")
 /** Bound on every reply and exit the probe waits for, so a hung server fails instead of stalling. */
@@ -147,3 +147,28 @@ async function drain(replies: AsyncGenerator<string>, into: string[]): Promise<v
     into.push(line)
   }
 }
+
+/** Drain bound the unit test passes, so the forced exit arrives within the test's own wait. */
+const TEST_DRAIN_MS = 1
+
+test("a stalled drain exits once a repeated stop signal's bounded drain elapses, never on the first signal", async () => {
+  let unloads = 0
+  let exits = 0
+  // The first signal starts an unload that never settles, as a stalled run or session would.
+  const onStop = stopSignalHandler(
+    () => {
+      unloads += 1
+    },
+    () => {
+      exits += 1
+    },
+    TEST_DRAIN_MS,
+  )
+  onStop()
+  expect({ unloads, exits }).toEqual({ unloads: 1, exits: 0 })
+  onStop()
+  onStop()
+  const forced = await pollUntil(() => exits > 0, { attempts: REPLY_TIMEOUT_MS, intervalMs: 1 })
+  expect(forced).toBe(true)
+  expect({ unloads, exits }).toEqual({ unloads: 1, exits: 1 })
+})

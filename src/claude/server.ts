@@ -2,7 +2,8 @@
 /**
  * Stdio entry of the Claude Code engine, the command `.mcp.json` runs for each
  * session. It issues this process's bridge token, then serves MCP over stdin and
- * stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the lifecycle's one unload.
+ * stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the lifecycle's one unload,
+ * and a repeated stop signal forces the exit once a bounded drain elapses.
  */
 
 import { randomBytes } from "node:crypto"
@@ -22,8 +23,32 @@ import { serveMcp } from "./mcpServe.ts"
 /** Length of the random bridge credential in bytes (256 bits as hex). */
 const BRIDGE_TOKEN_BYTES = 32
 
-/** Signals that end the session the way input end does: each one starts the same unload. */
+/** Signals that end the session the way input end does: the first one starts the same unload. */
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+
+/** Bounded drain a repeated stop signal allows the unload before the process exits regardless. */
+const REPEATED_STOP_DRAIN_MS = 5000
+
+/**
+ * The stop-signal policy: the first signal calls `onFirstStop`, which starts the unload. The second
+ * arms one forced `exit` after `drainMs`, so a stalled drain cannot hold the process past it; later
+ * signals join that pending exit. The timer is unref'd, so a drain that finishes exits on its own.
+ */
+function stopSignalHandler(
+  onFirstStop: () => void,
+  exit: () => void,
+  drainMs = REPEATED_STOP_DRAIN_MS,
+): () => void {
+  let stops = 0
+  return () => {
+    stops += 1
+    if (stops === 1) {
+      onFirstStop()
+    } else if (stops === 2) {
+      setTimeout(exit, drainMs).unref()
+    }
+  }
+}
 
 /** Plugin root: this file lives at <root>/src/claude, and the mod reads the credential under the root. */
 const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
@@ -57,9 +82,12 @@ async function serveSession(credentialRoot: string): Promise<void> {
   }
   const controller = new AbortController()
   // Installed before startup, so a signal during startup still reaches the one unload that run() starts.
-  // process.on keeps the handler, so a repeated signal joins the unload already in progress.
+  const onStopSignal = stopSignalHandler(
+    () => controller.abort(),
+    () => process.exit(),
+  )
   for (const name of STOP_SIGNALS) {
-    process.on(name, () => controller.abort())
+    process.on(name, onStopSignal)
   }
   const bridgeToken = await issueBridgeToken(credentialRoot)
   const queue = createBridgeQueue()
@@ -104,4 +132,4 @@ export function runSession(credentialRoot: string): void {
   })
 }
 
-export { PLUGIN_ROOT }
+export { PLUGIN_ROOT, stopSignalHandler }
