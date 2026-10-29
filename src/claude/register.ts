@@ -6,8 +6,8 @@
  */
 
 import { errorMessage } from "../errorMessage.ts"
-import { ignoreRejection } from "../noop.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { ignoreRejection } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import {
   BRIDGE_POLL_TOOL,

@@ -7,7 +7,12 @@
  */
 
 import { reloadSafeRegistry } from "../hostRegistry.ts"
-import { bridgeRefusal, type BridgeJson, type HostReplyResult, pollAnswer } from "./bridgeProtocol.ts"
+import {
+  type BridgeJson,
+  bridgeRefusal,
+  type HostReplyResult,
+  pollAnswer,
+} from "./bridgeProtocol.ts"
 import { type PollArgs, poll } from "./bridgeQueuePoll.ts"
 import { createState, detach, type QueueState } from "./bridgeQueueState.ts"
 import type { BridgeQueue } from "./contract.ts"

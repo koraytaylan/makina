@@ -135,7 +135,11 @@ test("malformed poll results are retried, and a malformed request delivers nothi
 })
 
 test("a refused reply is reported, and the item is not applied or acked again", async () => {
-  const refused = toolResult({ ok: false, reason: "unknown-id", message: "no queued request has this id" })
+  const refused = toolResult({
+    ok: false,
+    reason: "unknown-id",
+    message: "no queued request has this id",
+  })
   const h = scriptedPorts({ polls: [pollResult([NOTICE]), CLOSED], replies: [refused] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toHaveLength(1)

@@ -29,7 +29,9 @@ function hasExactKeys(input: Record<string, unknown>, keys: readonly string[]): 
 }
 
 /** Parses untrusted host_poll arguments; returns a refusal instead of throwing. */
-function parseHostPollArguments(input: unknown): PollRequest | { readonly refusal: BridgeRefusalReason } {
+function parseHostPollArguments(
+  input: unknown,
+): PollRequest | { readonly refusal: BridgeRefusalReason } {
   if (!(isPlainJsonObject(input) && hasExactKeys(input, ["waitMs", "loopId", "token"]))) {
     return { refusal: "invalid-arguments" }
   }
@@ -44,7 +46,9 @@ function parseHostPollArguments(input: unknown): PollRequest | { readonly refusa
 }
 
 /** Parses untrusted host_reply arguments; returns a refusal instead of throwing. */
-function parseHostReplyArguments(input: unknown): ReplyRequest | { readonly refusal: BridgeRefusalReason } {
+function parseHostReplyArguments(
+  input: unknown,
+): ReplyRequest | { readonly refusal: BridgeRefusalReason } {
   if (!(isPlainJsonObject(input) && hasExactKeys(input, ["id", "payload", "token"]))) {
     return { refusal: "invalid-arguments" }
   }

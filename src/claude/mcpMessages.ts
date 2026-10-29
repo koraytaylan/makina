@@ -6,11 +6,7 @@
 
 import { Buffer } from "node:buffer"
 import { isPlainRecord } from "../record.ts"
-import {
-  isJsonRpcId,
-  type JsonRpcId,
-  MAX_MCP_LINE_BYTES,
-} from "./contract.ts"
+import { isJsonRpcId, type JsonRpcId, MAX_MCP_LINE_BYTES } from "./contract.ts"
 import { createIdScanner, type IdScanner, scanTopLevelId } from "./requestIdScanner.ts"
 
 /** Longest pending partial line kept before it is discarded: the cap plus the CR of a CRLF terminator. */

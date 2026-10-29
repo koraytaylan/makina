@@ -17,8 +17,8 @@ import {
   newQueue,
   okOrThrow,
   SECOND_ID,
-  seedItem,
   SHORT_WAIT_MS,
+  seedItem,
   UNISSUED_ID,
 } from "./claudeBridgeHarness.ts"
 import { within } from "./timing.ts"
@@ -60,8 +60,14 @@ describe("at-least-once delivery", () => {
   test("an unacked item is redelivered after a lost poll until its reply arrives", async () => {
     const queue = newQueue()
     seedItem(FIRST_ID, { phase: "done" })
-    const first = okOrThrow(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "first poll"), "poll")
-    const lost = okOrThrow(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll after loss"), "poll")
+    const first = okOrThrow(
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "first poll"),
+      "poll",
+    )
+    const lost = okOrThrow(
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll after loss"),
+      "poll",
+    )
     expect(lost.items).toEqual(first.items)
     expect(queue.reply({ id: FIRST_ID, payload: { acked: true } })).toEqual(acked(FIRST_ID))
     expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")).toEqual(NOTHING)
@@ -71,7 +77,10 @@ describe("at-least-once delivery", () => {
     const queue = newQueue()
     seedItem(FIRST_ID, "a")
     seedItem(SECOND_ID, "b")
-    const { items } = okOrThrow(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"), "poll")
+    const { items } = okOrThrow(
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"),
+      "poll",
+    )
     expect(items.map((item) => item.id)).toEqual([FIRST_ID, SECOND_ID])
     expect(items.map((item) => item.payload)).toEqual(["a", "b"])
   })
@@ -81,7 +90,10 @@ describe("at-least-once delivery", () => {
     for (let index = 1; index <= MAX_POLL_ITEMS + 1; index += 1) {
       seedItem(`${NONCE}-${index}`, index)
     }
-    const { items } = okOrThrow(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"), "poll")
+    const { items } = okOrThrow(
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"),
+      "poll",
+    )
     expect(items).toHaveLength(MAX_POLL_ITEMS)
     expect(okOrThrow(queue.status([]), "status").queued).toBe(MAX_POLL_ITEMS + 1)
   })
@@ -156,5 +168,7 @@ test("a poll reply stays within MAX_POLL_BYTES, and an unacked item is redeliver
   expect(encodedByteLength(first)).toBeLessThanOrEqual(MAX_POLL_BYTES)
   expect(okOrThrow(first, "poll").items.map((item) => item.id)).toEqual([FIRST_ID])
   queue.reply({ id: FIRST_ID, payload: null })
-  expect(okOrThrow(await queue.poll({ waitMs: 0, loopId: LOOP }), "poll").items.map((item) => item.id)).toEqual([SECOND_ID])
+  expect(
+    okOrThrow(await queue.poll({ waitMs: 0, loopId: LOOP }), "poll").items.map((item) => item.id),
+  ).toEqual([SECOND_ID])
 })

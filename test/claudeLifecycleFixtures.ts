@@ -1,10 +1,6 @@
 import process from "node:process"
 import type { HostPollResult, HostStatusResult } from "../src/claude/bridgeProtocol.ts"
-import type {
-  BridgeQueue,
-  ClaudeEngineConfig,
-  CreateClaudeHost,
-} from "../src/claude/contract.ts"
+import type { BridgeQueue, ClaudeEngineConfig, CreateClaudeHost } from "../src/claude/contract.ts"
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"

@@ -197,7 +197,10 @@ function engineHostParts(
 ): ClaudeHostParts {
   const directory = engineDirectory(config.projectDir)
   const host: MakinaHost = {
-    sessions: sessions ?? { api: claudeSessionApi(config, directory), dispose: () => Promise.resolve() },
+    sessions: sessions ?? {
+      api: claudeSessionApi(config, directory),
+      dispose: () => Promise.resolve(),
+    },
     directory,
     // Until role sessions exist, startup must not adopt or resume a run it cannot drive.
     resumesSavedRuns: false,

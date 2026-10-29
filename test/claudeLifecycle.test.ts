@@ -61,7 +61,6 @@ test("a run that starts with an aborted signal unloads at once and resolves", as
   expect(events).toEqual(["sessions.dispose:start", "sessions.dispose:end", "queue.close"])
 })
 
-
 test("a failed reply write unloads once, aborts the run and rethrows the write failure", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)

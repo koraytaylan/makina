@@ -130,6 +130,9 @@ test("an over-long credential file is refused as a retry, and the loop sends no 
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
 })
 
+/** Polls a restart test sees: the superseded poll, the restarted loop's poll and its closing poll. */
+const RESTART_POLL_COUNT = 3
+
 test("a poll from another caller that supersedes the loop restarts it under a new loop id", async () => {
   const hooks = captureHooks()
   const superseded = toolResult({ ok: true, items: [], closed: false, superseded: true })
@@ -141,8 +144,10 @@ test("a poll from another caller that supersedes the loop restarts it under a ne
     intervalMs: POLL_INTERVAL_MS,
   })
   expect(delivered).toBe(true)
-  const loopIds = ctx.calls.filter((call) => call.tool === "host_poll").map((call) => call.args.loopId)
-  expect(loopIds).toHaveLength(3)
+  const loopIds = ctx.calls
+    .filter((call) => call.tool === "host_poll")
+    .map((call) => call.args.loopId)
+  expect(loopIds).toHaveLength(RESTART_POLL_COUNT)
   expect(loopIds[1]).not.toBe(loopIds[0])
   expect(ctx.logs[0]).toBe("makina: bridge loop superseded by another poll; restarting")
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
@@ -152,7 +157,10 @@ test("session.end settles the held poll with a zero-wait poll under a new loop i
   const hooks = captureHooks()
   const ctx = hookContext([CLOSED])
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
-  await pollUntil(() => ctx.calls.length === 1, { attempts: POLL_ATTEMPTS, intervalMs: POLL_INTERVAL_MS })
+  await pollUntil(() => ctx.calls.length === 1, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
   const settled = await pollUntil(() => ctx.calls.length === 2, {
     attempts: POLL_ATTEMPTS,

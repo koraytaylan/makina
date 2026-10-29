@@ -4,7 +4,11 @@ import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
 import { BRIDGE_POLL_WAIT_MS } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
-import type { ClaudeHostParts, CreateClaudeHost, McpToolCallResult } from "../src/claude/contract.ts"
+import type {
+  ClaudeHostParts,
+  CreateClaudeHost,
+  McpToolCallResult,
+} from "../src/claude/contract.ts"
 import { BRIDGE_TOOL_DEFINITIONS, routeCall, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"

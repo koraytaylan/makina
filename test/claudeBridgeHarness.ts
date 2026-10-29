@@ -1,6 +1,6 @@
 import {
-  type BridgeJson,
   BRIDGE_POLL_WAIT_MS,
+  type BridgeJson,
   MAX_LOOP_ID_LENGTH,
 } from "../src/claude/bridgeProtocol.ts"
 import { BRIDGE_QUEUE_REGISTRY_NAME, createBridgeQueue } from "../src/claude/bridgeQueue.ts"
