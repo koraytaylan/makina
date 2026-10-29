@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
-import { callCoreTool } from "../src/claude/lifecycle.ts"
 import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
+import { callCoreTool } from "../src/claude/toolRouter.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import {
   type HarnessToolOutput,

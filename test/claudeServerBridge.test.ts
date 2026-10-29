@@ -13,10 +13,11 @@ import type {
   CreateClaudeHost,
   McpToolCallResult,
 } from "../src/claude/contract.ts"
-import { BRIDGE_TOOL_DEFINITIONS, routeCall, startClaudeServer } from "../src/claude/lifecycle.ts"
+import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
+import { BRIDGE_TOOL_DEFINITIONS, routeCall } from "../src/claude/toolRouter.ts"
 import {
   coreHost,
   engineConfig,

@@ -4,7 +4,8 @@ import { parseHostPollResult, parseToolPayload } from "../src/claude/bridgeRepli
 import { MAX_CORE_CALLS_IN_FLIGHT, MAX_POLL_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
 import type { BridgeQueue } from "../src/claude/contract.ts"
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
-import { callCoreTool, startClaudeServer } from "../src/claude/lifecycle.ts"
+import { startClaudeServer } from "../src/claude/lifecycle.ts"
+import { callCoreTool } from "../src/claude/toolRouter.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import {
   engineConfig,
