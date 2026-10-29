@@ -5,7 +5,10 @@ import { join } from "node:path"
 import process from "node:process"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
-import { MAX_ROLE_PROCESS_EVENTS } from "../src/claude/roleSession.ts"
+import {
+  MAX_ROLE_PROCESS_EVENTS,
+  MAX_TERMINAL_EVENTS_PAST_BOUND,
+} from "../src/claude/roleSession.ts"
 import { TURN_INTERRUPTED_MESSAGE } from "../src/sessions.ts"
 import {
   ABORT_AFTER_MS,
@@ -68,7 +71,11 @@ test(
       FLOOD_TEST_TIMEOUT_MS,
     )
     expect(turn.outcome).toBe("failed")
-    expect(role.events().length).toBeLessThanOrEqual(MAX_ROLE_PROCESS_EVENTS)
+    expect(role.events().length).toBeLessThanOrEqual(
+      MAX_ROLE_PROCESS_EVENTS + MAX_TERMINAL_EVENTS_PAST_BOUND,
+    )
+    // The terminal events past the bound still record, so the process reads as exited and its turn as settled.
+    expect(role.events().some((event) => event.kind === "exit")).toBe(true)
   },
   FLOOD_TEST_TIMEOUT_MS,
 )

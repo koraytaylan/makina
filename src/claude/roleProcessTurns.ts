@@ -9,11 +9,11 @@ import { writeRoleRecord } from "./roleProcessStart.ts"
 import {
   MAX_ROLE_TURN_BYTES,
   ROLE_CONTROL_TIMEOUT_MS,
-  recordGroupSignal,
   requireLive,
   type Session,
   sendControl,
   settlesWithin,
+  signalGroupRecorded,
   TERMINATE_GRACE_MS,
   type Turn,
   type TurnEvent,
@@ -37,11 +37,11 @@ async function terminateGroup(session: Session, pid: number | undefined): Promis
   if (pid === undefined) {
     return
   }
-  recordGroupSignal(session, session.signalGroup(pid, "SIGTERM"))
+  signalGroupRecorded(session, pid, "SIGTERM")
   if (await settlesWithin(session.exited, TERMINATE_GRACE_MS)) {
     return
   }
-  const killFailure = session.signalGroup(pid, "SIGKILL")
+  const killFailure = signalGroupRecorded(session, pid, "SIGKILL")
   if (!(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
     let detail = ""
     if (killFailure !== undefined) {
@@ -147,13 +147,7 @@ export async function closeSession(session: Session, graceMs: number): Promise<v
   }
   session.closing = true
   if (session.pendingTurn !== undefined) {
-    const interrupt = sendControl(
-      session,
-      { subtype: "interrupt" },
-      AbortSignal.timeout(graceMs),
-      graceMs,
-    )
-    ignoreRejection(interrupt)
+    ignoreRejection(sendControl(session, { subtype: "interrupt" }, undefined, graceMs))
   }
   child.stdin.end()
   if (!(await settlesWithin(session.exited, graceMs))) {

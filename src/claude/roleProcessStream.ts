@@ -16,9 +16,9 @@ import {
   MAX_ROLE_STREAM_LINE_BYTES,
   NEWLINE,
   recordEvent,
-  recordGroupSignal,
   type Session,
   STREAM_DRAIN_MS,
+  signalGroupRecorded,
   type Turn,
   type TurnEvent,
   type TurnResult,
@@ -34,6 +34,11 @@ import {
 function readStdout(session: Session, stdout: Readable): void {
   let pending: Buffer = Buffer.alloc(0)
   stdout.on("data", (chunk: Buffer) => {
+    // A failed process is being killed: its remaining output is drained and dropped, never buffered.
+    if (session.failure !== undefined) {
+      pending = Buffer.alloc(0)
+      return
+    }
     pending = Buffer.concat([pending, chunk])
     let newline = pending.indexOf(NEWLINE)
     while (newline !== -1 && session.failure === undefined) {
@@ -44,6 +49,9 @@ function readStdout(session: Session, stdout: Readable): void {
     }
     if (session.failure === undefined && pending.length > MAX_ROLE_STREAM_LINE_BYTES) {
       failSession(session, `role stream record exceeded ${MAX_ROLE_STREAM_LINE_BYTES} bytes`)
+    }
+    if (session.failure !== undefined) {
+      pending = Buffer.alloc(0)
     }
   })
 }
@@ -138,7 +146,7 @@ function onExit(
 ): void {
   session.exitRecord = { kind: "exit", code, signal }
   if (child.pid !== undefined) {
-    recordGroupSignal(session, session.signalGroup(child.pid, "SIGKILL"))
+    signalGroupRecorded(session, child.pid, "SIGKILL")
   }
   session.drainTimer = setTimeout(() => finish(session), STREAM_DRAIN_MS)
 }

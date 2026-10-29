@@ -55,6 +55,9 @@ export const ROLE_CONTROL_TIMEOUT_MS = 30_000
 /** Most events one role process records for its lifetime; past it the process fails closed. */
 export const MAX_ROLE_PROCESS_EVENTS = 100_000
 
+/** Terminal events (a turn's settlement and the exit) recorded past the bound: at most one turn is in flight, plus the exit. */
+export const MAX_TERMINAL_EVENTS_PAST_BOUND = 2
+
 /** Control requests whose waiter gave up (abort or timeout) and may still be answered; more than this fails the process. */
 export const MAX_ABANDONED_CONTROL_REQUESTS = 64
 
@@ -76,9 +79,10 @@ export interface Turn {
   readonly settle: (event: TurnEvent) => void
 }
 
-/** Mutable state of one role process; every transition goes through the functions below. */
 /** Signals a process group; returns the failure text, or undefined when the signal was delivered or the group is gone. */
 export type GroupSignal = (pid: number, signal: NodeJS.Signals) => string | undefined
+
+/** Mutable state of one role process; every transition goes through the functions below. */
 
 export interface Session {
   readonly executable: string
@@ -110,11 +114,13 @@ export interface Session {
 }
 
 /**
- * Appends one event to the process's record. A process past its bound fails closed: the event is
- * dropped and the process is killed, so the record never grows without limit.
+ * Appends one event to the process's record. Past its bound a process fails closed: the event is dropped
+ * and the process is killed. A turn settlement and the exit still record, since the in-flight turn and
+ * the process's exit must stay visible; only {@link MAX_TERMINAL_EVENTS_PAST_BOUND} of them can follow.
  */
 export function recordEvent(session: Session, event: RoleEvent): void {
-  if (session.events.length >= MAX_ROLE_PROCESS_EVENTS) {
+  const terminal = event.kind === "turn" || event.kind === "exit"
+  if (session.events.length >= MAX_ROLE_PROCESS_EVENTS && !terminal) {
     failSession(session, `role process recorded more than ${MAX_ROLE_PROCESS_EVENTS} events`)
     return
   }
@@ -125,14 +131,15 @@ export function recordEvent(session: Session, event: RoleEvent): void {
 export function failSession(session: Session, message: string): void {
   session.failure ??= message
   if (session.child?.pid !== undefined && session.exitRecord === undefined) {
-    recordGroupSignal(session, session.signalGroup(session.child.pid, "SIGKILL"))
+    signalGroupRecorded(session, session.child.pid, "SIGKILL")
   }
 }
 
+/** One control request, bounded by `timeoutMs`; a `signal`, when given, also abandons the wait. */
 export async function sendControl(
   session: Session,
   request: JsonRecord,
-  signal: AbortSignal,
+  signal: AbortSignal | undefined,
   timeoutMs: number,
 ): Promise<JsonRecord> {
   const requestId = randomUUID()
@@ -147,7 +154,11 @@ export async function sendControl(
   })
   try {
     await writeLine(session, { type: "control_request", requestId, request })
-    return await untilAborted(Promise.race([reply, deadline]), signal)
+    const answer = Promise.race([reply, deadline])
+    if (signal === undefined) {
+      return await answer
+    }
+    return await untilAborted(answer, signal)
   } finally {
     clearTimeout(timer)
     // A waiter still pending here gave up; its acknowledgement may still arrive, so it is remembered.
@@ -194,11 +205,20 @@ export function requireLive(session: Session): void {
   }
 }
 
-/** Keeps a failed group signal on the session, so the teardown outcome names it instead of dropping it. */
-export function recordGroupSignal(session: Session, failure: string | undefined): void {
+/**
+ * Signals a role's process group. A failed signal is kept on the session, so the teardown outcome names
+ * it instead of dropping it; returns the failure text, or undefined when the signal was delivered.
+ */
+export function signalGroupRecorded(
+  session: Session,
+  pid: number,
+  signal: NodeJS.Signals,
+): string | undefined {
+  const failure = session.signalGroup(pid, signal)
   if (failure !== undefined) {
     session.failure ??= asRefusal(`role process group could not be signalled: ${failure}`)
   }
+  return failure
 }
 
 /** True when `work` settles within `timeoutMs`; the timer is always cleared. */
