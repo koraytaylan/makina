@@ -13,6 +13,7 @@ import { settleAll } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
 import type { RoleProcess } from "./roleContract.ts"
@@ -104,13 +105,9 @@ async function readPidRecord(stateDir: string): Promise<PidRecord | undefined> {
   if (text === undefined) {
     return undefined
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch (error) {
-    throw new Error(asRefusal(`pid record ${pidRecordPath(stateDir)} is not JSON`), {
-      cause: error,
-    })
+  const parsed = parseJsonText(text)
+  if (parsed === undefined) {
+    throw new Error(asRefusal(`pid record ${pidRecordPath(stateDir)} is not JSON`))
   }
   if (
     !(isPlainRecord(parsed) && isPositiveSafeInteger(parsed.pid)) ||

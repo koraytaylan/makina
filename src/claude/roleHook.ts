@@ -10,6 +10,7 @@ import { relative, resolve } from "node:path"
 import process from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { canonicalPath, lstatIfPresent } from "../fsPath.ts"
+import { parseJsonText } from "../jsonSpans.ts"
 import { inPathTree } from "../planPaths.ts"
 import { isPlainRecord } from "../record.ts"
 import {
@@ -75,11 +76,9 @@ function hookOutput(verdict: HookVerdict): Record<string, unknown> {
 
 /** Parses the hook's stdin as one tool call, refusing anything that is not that shape. */
 function parseHookInput(text: string): HookInput {
-  let value: unknown
-  try {
-    value = JSON.parse(text)
-  } catch (error) {
-    throw new Error(asRefusal("role hook input is not JSON"), { cause: error })
+  const value = parseJsonText(text)
+  if (value === undefined) {
+    throw new Error(asRefusal("role hook input is not JSON"))
   }
   if (
     !(

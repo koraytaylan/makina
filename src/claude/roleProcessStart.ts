@@ -13,6 +13,7 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "../fsPath.ts"
+import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import {
@@ -118,11 +119,9 @@ async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: bool
   if (text === undefined) {
     return undefined
   }
-  let record: unknown
-  try {
-    record = JSON.parse(text)
-  } catch (error) {
-    throw new Error(asRefusal("role record in the state directory is not JSON"), { cause: error })
+  const record = parseJsonText(text)
+  if (record === undefined) {
+    throw new Error(asRefusal("role record in the state directory is not JSON"))
   }
   if (!isPlainRecord(record) || typeof record.sessionId !== "string") {
     throw new Error(asRefusal("role record in the state directory is malformed"))
