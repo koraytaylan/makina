@@ -132,6 +132,16 @@ function actionAllowedAnywhere(rules: readonly PermissionRule[], action: string)
   )
 }
 
+/**
+ * The bare MCP names of the core tools a role's rules allow, which its bridge registration offers.
+ * Only the names; the enforcement of each call stays with the rules and the role hook.
+ */
+function bridgeToolNamesOf(rules: readonly PermissionRule[]): string[] {
+  return MAKINA_PERMISSION_NAMES.filter((permission) =>
+    actionAllowedAnywhere(rules, permission),
+  ).map(bareToolName)
+}
+
 /** The Claude tools a role's rules allow, and the built-in and bridge tools they leave disallowed. */
 function permittedTools(rules: readonly PermissionRule[]): {
   allowed: string[]
@@ -290,6 +300,7 @@ export {
   AUTHORIZATION_HEADER,
   actionOfTool,
   BUILT_IN_TOOLS,
+  bridgeToolNamesOf,
   HOOK_EVENT,
   HOOK_TIMEOUT_SECONDS,
   MAX_ROLE_RULES,

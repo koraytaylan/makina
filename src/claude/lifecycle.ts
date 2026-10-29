@@ -9,7 +9,6 @@
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { ignoreRejection, noop } from "../noop.ts"
-import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
 import { startMakina } from "../plugin.ts"
 import { createCallAdmission } from "./callAdmission.ts"
 import type {
@@ -29,12 +28,6 @@ import { bindClaudeRoleRuntime } from "./sessionApi.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 import { callCoreTool, type RouterContext, serverRouter } from "./toolRouter.ts"
-
-/** The bare MCP names of the core tools a role may reach through the bridge: its task and its verify. */
-const ROLE_BRIDGE_TOOLS: readonly string[] = [
-  bareToolName(MAKINA_PERMISSIONS.task),
-  bareToolName(MAKINA_PERMISSIONS.verify),
-]
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
@@ -211,7 +204,6 @@ function bindRoles(
     roles,
     bridge,
     stateRoot: roleStateRoot,
-    roleTools: ROLE_BRIDGE_TOOLS,
     invokeTool: (sessionId, name, args, signal) =>
       callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
     mainFacts,

@@ -139,6 +139,8 @@ interface Harness {
   readonly processes: FakeRoleProcess[]
   readonly published: BridgePayload[]
   readonly registered: string[]
+  /** The bridge tool names each role registration offered, in registration order. */
+  readonly offered: (readonly string[])[]
   readonly unregistered: string[]
   readonly facts: { value: MainSessionFacts | undefined }
   readonly stateRoot: string
@@ -151,6 +153,7 @@ async function harness(): Promise<Harness> {
   const processes: FakeRoleProcess[] = []
   const published: BridgePayload[] = []
   const registered: string[] = []
+  const offered: (readonly string[])[] = []
   const unregistered: string[] = []
   const facts: { value: MainSessionFacts | undefined } = { value: undefined }
   const pendingStarts: Error[] = []
@@ -170,8 +173,9 @@ async function harness(): Promise<Harness> {
     }),
     bridge: {
       url: "http://127.0.0.1:1/mcp",
-      register: ({ sessionId }) => {
+      register: ({ sessionId, tools }) => {
         registered.push(sessionId)
+        offered.push(tools)
         return { token: `token-${sessionId}` }
       },
       unregister: (sessionId) => {
@@ -180,7 +184,6 @@ async function harness(): Promise<Harness> {
       close: () => Promise.resolve(),
     },
     stateRoot,
-    roleTools: ["makina_task", "makina_verify"],
     invokeTool: (): Promise<McpToolCallResult> =>
       Promise.resolve({ content: [{ type: "text", text: "{}" }], isError: false }),
     mainFacts: () => facts.value,
@@ -193,6 +196,7 @@ async function harness(): Promise<Harness> {
     processes,
     published,
     registered,
+    offered,
     unregistered,
     facts,
     stateRoot,
@@ -875,4 +879,25 @@ test("model references are parsed only as <model>#<effort> with a named effort",
   expect(parseClaudeModelReference("sonnet#turbo")).toBeUndefined()
   expect(parseClaudeModelReference("gpt-4o#high")).toBeUndefined()
   expect(claudeModelRefusal("sonnet")).toContain("Claude Code model reference")
+})
+
+test("a role is offered only the bridge tools its rules allow", async () => {
+  const h = await harness()
+  bind(h)
+  const directory = await checkout()
+  const api = engine(directory, MAIN_SESSION)
+  const created = await api.create({
+    title: "developer",
+    parentId: undefined,
+    directory,
+    model: SONNET_HIGH,
+    rules: [{ action: "makina_task", resource: "*", effect: "allow" }],
+  })
+  await api.environment?.({
+    [SESSION_ID_FIELD]: created.id,
+    variables: { [TMP_VARIABLE]: join(directory, "tmp") },
+    checkout: directory,
+  })
+  await api.prompt({ [SESSION_ID_FIELD]: created.id, text: "do the task", id: "msg_1" })
+  expect(h.offered).toEqual([["task"]])
 })

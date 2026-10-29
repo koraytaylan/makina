@@ -39,6 +39,7 @@ import {
   type RoleSpec,
 } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
+import { bridgeToolNamesOf } from "./roleRules.ts"
 
 /** Longest `<model>#<effort>` reference the grammar accepts or echoes in a refusal. */
 const CLAUDE_MODEL_REFERENCE_MAX_CHARS = 96
@@ -68,8 +69,6 @@ interface ClaudeRoleRuntime {
   readonly bridge: RoleBridge
   /** Absolute parent of each role's private state directory, which holds its stream log and bridge token file. */
   readonly stateRoot: string
-  /** Tool names a role's bridge registration lists. */
-  readonly roleTools: readonly string[]
   /** Runs one role-visible tool for the role session that called it. */
   readonly invokeTool: (
     sessionId: string,
@@ -444,7 +443,7 @@ async function ensureProcess(
   if (role.bridge === undefined || role.bridgeToken === undefined) {
     const token = runtime.bridge.register({
       sessionId: role.sessionId,
-      tools: runtime.roleTools,
+      tools: bridgeToolNamesOf(role.rules),
       invoke: (name, args, invokeSignal) =>
         runtime.invokeTool(role.sessionId, name, args, invokeSignal),
     })
