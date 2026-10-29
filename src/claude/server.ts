@@ -1,9 +1,9 @@
 #!/usr/bin/env bun
 /**
  * Stdio entry of the Claude Code engine, the command `.mcp.json` runs for each
- * session. It issues this process's bridge token, then serves MCP over stdin and
- * stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the lifecycle's one unload,
- * and a repeated stop signal forces the exit once a bounded drain elapses.
+ * session. It issues this process's bridge token, starts the role bridge, then serves MCP over stdin
+ * and stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the
+ * lifecycle's one unload, and a repeated stop signal forces the exit once a bounded drain elapses.
  */
 
 import { randomBytes } from "node:crypto"
@@ -12,6 +12,7 @@ import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { errorMessage } from "../errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "../fsPath.ts"
+import { makinaStateHome } from "../stateHome.ts"
 import { BRIDGE_TOKEN_RELATIVE_PATH } from "./bridgeProtocol.ts"
 import { createBridgeQueue } from "./bridgeQueue.ts"
 import type { ClaudeEngineConfig } from "./contract.ts"
@@ -19,6 +20,7 @@ import { createClaudeHost } from "./host.ts"
 import { startClaudeServer } from "./lifecycle.ts"
 import { frameChunks } from "./mcpMessages.ts"
 import { serveMcp } from "./mcpServe.ts"
+import { createRoleBridge } from "./roleBridge.ts"
 
 /** Length of the random bridge credential in bytes (256 bits as hex). */
 const BRIDGE_TOKEN_BYTES = 32
@@ -28,6 +30,9 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
 
 /** Bounded drain a repeated stop signal allows the unload before the process exits regardless. */
 const REPEATED_STOP_DRAIN_MS = 5000
+
+/** Directory under the state home whose per-role subdirectories hold role pid records. */
+const ROLE_STATE_DIRECTORY = "claude-roles"
 
 /**
  * The stop-signal policy: the first signal calls `onFirstStop`, which starts the unload. The second
@@ -94,6 +99,8 @@ async function serveSession(credentialRoot: string): Promise<void> {
   const lifecycle = await startClaudeServer(engineConfig(projectDir, bridgeToken), queue, {
     createHost: createClaudeHost,
     serve: serveMcp,
+    roleStateRoot: join(makinaStateHome(), ROLE_STATE_DIRECTORY),
+    createRoleBridge,
   })
   // A closed reader makes stdout emit 'error' as well as failing the write callback. Both report to
   // the latest write's failure callback, so neither escapes as an uncaught exception.
