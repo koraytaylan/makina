@@ -327,8 +327,8 @@ another live engine's process is refused; a prompt queued behind a remove or an
 aborted prompt starts nothing; an interrupted turn is billed from its assistant
 usage; the close escalation is bounded and reports a failed group signal; each
 role process's event record is bounded; skills and auto memory are disabled in
-role processes; and the constitution's JSDoc, duplication and file-size rules are
-met for the Phase 3 files.
+role processes; and the constitution's JSDoc and duplication rules are met for
+the Phase 3 files.
 
 Open items, each with the blocker that keeps it open. None waives a Safety article.
 
