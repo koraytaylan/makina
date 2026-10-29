@@ -40,7 +40,7 @@ const ENV_PROBE = 'printf "%s|%s" "$TMPDIR" "$CARGO_TARGET_DIR"'
 
 test("a native plugin without session.environment starts roles and isolates real shell subprocesses", async () => {
   const h = await fixture()
-  expect("environment" in h.native.api).toBe(false)
+  expect("environment" in h.native.native).toBe(false)
   const id = await h.spawn()
   const result = await h.hooks.shell(id, ENV_PROBE)
   const [scratch, target] = result.content.split("|")
@@ -59,8 +59,8 @@ test("compaction correlation requires the exact latest native admission and name
   const owns = h.isolated.api.ownsCompactedTurn!
   const foreign = h.isolated.api.foreignAdmission ?? (() => false)
   const request = { sessionID: id, promptID: "request" }
-  const prompt = spyOn(h.native.api, "prompt").mockImplementation((input) =>
-    Promise.resolve({ id: input.id }),
+  const prompt = spyOn(h.native.native, "prompt").mockImplementation(
+    (input) => Promise.resolve({ id: input.id }) as never,
   )
   cleanups.push(() => {
     prompt.mockRestore()
@@ -89,11 +89,11 @@ test("native admission hooks recover a compacted final report through the real s
   const h = await fixture()
   const id = await h.spawn()
   let admitted = false
-  const prompt = spyOn(h.native.api, "prompt").mockImplementation((input) => {
+  const prompt = spyOn(h.native.native, "prompt").mockImplementation((input) => {
     admitted = true
-    return Promise.resolve({ id: input.id })
+    return Promise.resolve({ id: input.id }) as never
   })
-  const context = spyOn(h.native.api, "context").mockImplementation((() =>
+  const context = spyOn(h.native.native, "context").mockImplementation((() =>
     Promise.resolve(
       admitted
         ? [
@@ -588,7 +588,7 @@ test("a role's background shell request runs in the foreground so interrupting t
 
 test("the OpenCode adapter binds a create to its checkout and refuses a model OpenCode cannot express", async () => {
   const h = await fixture()
-  const created = spyOn(h.native.api, "create").mockResolvedValue({ id: "child" } as never)
+  const created = spyOn(h.native.native, "create").mockResolvedValue({ id: "child" } as never)
   await h.isolated.api.create({
     title: "dev",
     parentId: "p",
@@ -617,7 +617,7 @@ test("the OpenCode adapter binds a create to its checkout and refuses a model Op
 
 test("the OpenCode adapter reads sessions and transcripts into the host-neutral shapes", async () => {
   const h = await fixture()
-  spyOn(h.native.api, "get").mockResolvedValue({
+  spyOn(h.native.native, "get").mockResolvedValue({
     id: "x",
     location: { directory: "/wt" },
     model: { providerID: "openrouter", id: "m", variant: 3 },
@@ -631,7 +631,7 @@ test("the OpenCode adapter reads sessions and transcripts into the host-neutral 
     "refused: select a model in the main chat",
   )
 
-  spyOn(h.native.api, "context").mockResolvedValue([
+  spyOn(h.native.native, "context").mockResolvedValue([
     {
       type: "user",
       id: "u1",

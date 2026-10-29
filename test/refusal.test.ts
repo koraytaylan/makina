@@ -3,6 +3,7 @@
  * clear message, before any session turn is submitted (no model spend) and
  * before any raw git error escapes.
  */
+
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, rm } from "node:fs/promises"
@@ -14,6 +15,7 @@ import { parseFactoryConfig } from "../src/config.ts"
 import { draftsDir } from "../src/drafts.ts"
 import { runFactory } from "../src/factory.ts"
 import { noop } from "../src/noop.ts"
+import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan } from "../src/types.ts"
@@ -60,6 +62,7 @@ function guardApi(): SessionApi & { touched: string[] } {
     throw new Error(`session api was touched in a non-repo: ${method}`)
   }
   const api: SessionApi & { touched: string[] } = {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     touched,
     create: async () => fail("create"),
     get: async () => fail("get"),

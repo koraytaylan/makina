@@ -37,6 +37,7 @@ import {
   WITNESS_SCOPE,
 } from "../src/lifecycle.ts"
 import { noop } from "../src/noop.ts"
+import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"
 import { pendingTasks, taskChecks } from "../src/planChecks.ts"
 import { initialPlanningIssues } from "../src/planningBranch.ts"
@@ -169,7 +170,9 @@ async function fixture() {
 test("repair proves bootstrap, sibling worktree setup and integration without retaining artifacts", async () => {
   const { root, plan } = await fixture()
   expect(executionIssue(plan)).toBeUndefined()
-  const evidence = await verifyRepairFeasibility(root, SLUG)
+  const evidence = await verifyRepairFeasibility(root, SLUG, {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+  })
   expect(evidence).toHaveLength(PREFLIGHT_EVIDENCE + EXPECTED_EXECUTION_ROUTES)
   expect(evidence[0]).toStartWith(`Preflight '${SLUG}'`)
   expect(evidence[0]).toContain("gate 'baseline' (git diff --check) -> exit 0")
@@ -195,7 +198,9 @@ test("green baseline and warm dependencies cannot hide missing preparation in a 
     '{"type":"module","exports":"./index.js"}',
   )
   await writeFile(join(root, "node_modules/fixture-dependency/index.js"), "export const ready = 42")
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("fixture-dependency")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("fixture-dependency")
 })
 
 test("execution witnesses do not borrow hidden setup from machine-local checkout hooks", async () => {
@@ -517,9 +522,9 @@ test("planning and repair execute source-specific frozen-policy constraints behi
   await expect(verifyPlanningExecution(root, plan)).rejects.toThrow(
     "Frozen naming policy rejects required Node property: bigint",
   )
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow(
-    "Frozen naming policy rejects required Node property: bigint",
-  )
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("Frozen naming policy rejects required Node property: bigint")
   expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
 })
 
@@ -530,7 +535,9 @@ test("legacy execution records remain loadable and lifecycle-recoverable but not
   await manifest(root, checks)
   expect((await validatePlan(join(root, REL))).plan).toBeDefined()
   expect(await recoverFactoryRun(root, SLUG)).toContain("implementation was not started")
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("authoring operations")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("authoring operations")
 })
 
 test("new-plan feasibility does not require future task or full integration implementations", async () => {
@@ -571,9 +578,9 @@ test("new-plan feasibility does not require future task or full integration impl
   const plan = await loadPlan(join(root, REL))
   plan.relPath = REL
   expect((await verifyPlanningExecution(root, plan)).join("\n")).toContain("baseline-sample")
-  expect(await verifyRepairFeasibility(root, SLUG)).toHaveLength(
-    PREFLIGHT_EVIDENCE + EXPECTED_EXECUTION_ROUTES,
-  )
+  expect(
+    await verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).toHaveLength(PREFLIGHT_EVIDENCE + EXPECTED_EXECUTION_ROUTES)
   expect(plan.tasks.every((task) => task.status === "todo")).toBe(true)
   const acceptance = await runGates(plan.checks!, root, () => undefined)
   expect(acceptance[0]?.passed).toBe(false)
@@ -744,7 +751,7 @@ test("saved readiness excludes verified accepted tasks and uses integration code
   ).toEqual(["consumer"])
   expect(baseline.ref).toBe(await revParse(path, "HEAD"))
   expect(baseline.approvalRef).toBe(await revParse(root, "HEAD"))
-  const proof = await verifyRepairFeasibility(root, SLUG)
+  const proof = await verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR })
   expect(proof).toHaveLength(PREFLIGHT_EVIDENCE + 2)
   expect(proof.join("\n")).toContain("approved integration baseline verified")
   expect(proof.join("\n")).not.toContain("Execution 'bootstrap-route'")
@@ -938,7 +945,9 @@ test("repair must clear the actual preserved blocker even when all prototype wit
   await savedBlocker(root)
   await runExecutionChecks(root, plan, () => undefined)
   const before = await loadCheckpoint(root, SLUG)
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("original proof still fails")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("original proof still fails")
   expect(await loadCheckpoint(root, SLUG)).toEqual(before)
 })
 
@@ -948,7 +957,9 @@ test("repair replays failed tasks after architect escalation without relying on 
   const checkpoint = (await loadCheckpoint(root, SLUG))!
   checkpoint.tasks.bootstrap!.failureReason = "Architect takeover failed at gate"
   await saveCheckpoint(root, checkpoint)
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("original proof still fails")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("original proof still fails")
 })
 
 test("independent ACCEPT and green prototypes cannot bypass the host's original-failure replay", async () => {
@@ -997,7 +1008,9 @@ test("a preserved bootstrap missing dependencies is proved with architect action
   const saved = (await loadCheckpoint(root, SLUG))!
   await writeFile(join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"), PROBE)
   await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
-  const evidence = await verifyRepairFeasibility(root, SLUG)
+  const evidence = await verifyRepairFeasibility(root, SLUG, {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+  })
   expect(evidence.join("\n")).toContain("actual task gates passed against preserved implementation")
   expect(await Bun.file(join(saved.tasks.bootstrap!.worktree, "bun.lock")).exists()).toBe(false)
 })
@@ -1011,9 +1024,9 @@ test("replayed task gates may write only ignored output, like the real task gate
     `import { writeFileSync } from 'node:fs'; writeFileSync('generated.txt', 'gate output'); ${PROBE}`,
   )
   await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow(
-    "changed project files or Git state; gates may write only ignored output",
-  )
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("changed project files or Git state; gates may write only ignored output")
 })
 
 async function snapshotRepository(): Promise<string> {
@@ -1273,7 +1286,7 @@ test("replayed architect actions cannot overwrite the preserved implementation u
   )
   await manifest(root, checks)
   await savedBlocker(root)
-  const failure = verifyRepairFeasibility(root, SLUG)
+  const failure = verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR })
   await expect(failure).rejects.toThrow(
     `Original plan blocker 'bootstrap' (branch makina/${SLUG}/bootstrap): Replay action changed the preserved implementation: tests/bootstrap.test.ts`,
   )
@@ -1945,7 +1958,9 @@ test("replay and repair witness cleanup failures reach their sinks without chang
     expect(reported).toHaveLength(1)
     expect(reported[0]).toStartWith("execution witness checkout cleanup could not delete scratch: ")
     // Repair has no run log, so its witness and replay cleanup failures join its host evidence.
-    const evidence = await verifyRepairFeasibility(root, SLUG)
+    const evidence = await verifyRepairFeasibility(root, SLUG, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    })
     expect(evidence.at(-2)).toStartWith("Original plan blocker 'bootstrap'")
     const cleanup = evidence.at(-1)!.split("\n")
     expect(cleanup[0]).toBe("Disposable checkout cleanup failed (proof results unchanged):")

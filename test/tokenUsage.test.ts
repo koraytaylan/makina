@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import {
   addTokens,
   emptyTokens,
@@ -22,17 +23,19 @@ const MILLIONS = 4_500_000
 describe("newMessageTokens", () => {
   test("sums assistant and compaction usage once per message id", () => {
     const skip = new Set<string>()
-    const messages = [
-      { id: "u", type: "user" },
+    const messages: TranscriptMessage[] = [
+      { id: "u", type: "user", text: "prompt" },
       {
         id: "a1",
         type: "assistant",
-        tokens: { input: 1, output: 2, reasoning: 3, cache: { read: 4, write: 5 } },
+        text: "reply",
+        tokens: { input: 1, output: 2, reasoning: 3, cacheRead: 4, cacheWrite: 5 },
       },
       {
         id: "c1",
         type: "compaction",
-        tokens: { input: 10, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+        status: "completed",
+        tokens: { input: 10, output: 20, reasoning: 0, cacheRead: 0, cacheWrite: 0 },
       },
     ]
     expect(newMessageTokens(messages, skip)).toEqual({
@@ -47,17 +50,18 @@ describe("newMessageTokens", () => {
   })
 
   test("ignores unusable shapes instead of counting guesses", () => {
+    // Hosts or fixtures can hand over malformed rows; the reader counts none of them.
     const messages = [
       { type: "assistant", tokens: { input: 5 } },
       { id: "a", type: "assistant", tokens: "many" },
       {
         id: "b",
         type: "assistant",
-        tokens: { input: -4, output: Number.NaN, reasoning: "2", cache: 7 },
+        tokens: { input: -4, output: Number.NaN, reasoning: "2", cacheRead: 7 },
       },
       "not a record",
       null,
-    ]
+    ] as unknown as TranscriptMessage[]
     expect(newMessageTokens(messages, new Set())).toEqual(emptyTokens())
   })
 })

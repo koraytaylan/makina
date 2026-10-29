@@ -39,12 +39,13 @@ import { runGates } from "../src/gates.ts"
 import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
+import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
 import { acceptanceChecks, architectTaskChecks, taskChecks } from "../src/planChecks.ts"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
-import { parseModelRef, type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
+import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
 import { emptyTokens, totalTokens } from "../src/tokenUsage.ts"
@@ -52,6 +53,7 @@ import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures, sh } from "./execution.ts"
+import { neutralView } from "./neutralSession.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -345,7 +347,8 @@ function integrationDispatch(
   return undefined
 }
 
-class FakeApi implements SessionApi {
+class FakeApi {
+  readonly modelGrammar = OPENCODE_MODEL_GRAMMAR
   /** Every packet submitted, in order, across every session. */
   readonly prompts: string[] = []
   /** Session creations: title, model, directory, permissions. */
@@ -746,7 +749,7 @@ async function harness(
     logs,
     run: () =>
       runFactory({
-        api,
+        api: neutralView(api),
         root,
         plan,
         config,
@@ -2138,7 +2141,7 @@ test(
       },
     })
     const report = await runFactory({
-      api,
+      api: neutralView(api),
       root,
       plan,
       config: parseFactoryConfig('base_branch="main"'),
@@ -2692,7 +2695,7 @@ test("failed baseline feasibility refuses before dispatch or repository mutation
   const api = new FakeApi({})
   const head = await gitOk(root, ["rev-parse", "HEAD"])
   const result = await runFactory({
-    api,
+    api: neutralView(api),
     root,
     plan,
     config: parseFactoryConfig('base_branch="main"'),
@@ -4294,7 +4297,7 @@ test(
         ? [{ type: "compaction", id: "compacted", status: "completed" }, ...messages.slice(1)]
         : messages
     })
-    const api: SessionApi = h.api
+    const api: SessionApi = neutralView(h.api)
     api.ownsCompactedTurn = (input) =>
       repairSessions.has(input.sessionID) && input.promptID === "msg-0"
     try {
@@ -6357,7 +6360,15 @@ async function dependencyHarness(name: string, dependency: string | undefined): 
     config,
     plan,
     logs: [],
-    run: () => runFactory({ api, root, plan, config, invokingSessionID: "fake-parent", log: noop }),
+    run: () =>
+      runFactory({
+        api: neutralView(api),
+        root,
+        plan,
+        config,
+        invokingSessionID: "fake-parent",
+        log: noop,
+      }),
   }
 }
 

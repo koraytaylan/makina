@@ -7,6 +7,7 @@ import {
   protectedFindingsTitle,
   protectedRecordBlock,
 } from "../src/planAmendment.ts"
+import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint, IntegrationProgress } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
@@ -115,7 +116,7 @@ async function authorizedCheckout(): Promise<string> {
 
 /** A host session API whose one architect turn runs `edit` in the checkout before replying. */
 function architectApi(worktree: string, edit: () => Promise<void>): SessionApi {
-  const turns: unknown[] = []
+  const turns: TranscriptMessage[] = []
   return retainingSessionApi(worktree, {
     create: () => Promise.resolve({ id: "architect" }),
     prompt: async (input) => {

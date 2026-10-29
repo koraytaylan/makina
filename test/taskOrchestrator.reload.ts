@@ -5,7 +5,9 @@
  * query-suffixed copy makes Bun report that copy's unexecuted lines against
  * `src/taskOrchestrator.ts`. Exits non-zero, naming the failure, on any error.
  */
+
 import process from "node:process"
+import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import {
   driveTaskOrchestrator,
@@ -27,12 +29,12 @@ const COMPLETE = {
 
 /** A host whose orchestrator turn calls the task tool through the reloaded instance. */
 function reloadedToolApi(execute: ExecuteTaskAction): SessionApi {
-  const messages = new Map<string, unknown[]>()
+  const messages = new Map<string, TranscriptMessage[]>()
   return retainingSessionApi("/owned/worktree", {
     create: () => Promise.resolve({ id: "unused" }),
     prompt: async (input) => {
       await execute(input.sessionID, { action: "advance" }, new AbortController().signal)
-      const turns: unknown[] = []
+      const turns: TranscriptMessage[] = []
       recordTurn(turns, input, "done")
       messages.set(input.sessionID, turns)
       return { id: input.id }
@@ -53,7 +55,6 @@ function boundTask(api: SessionApi): TaskOrchestrator {
       parentID: "main",
       title: "Task orchestrator",
       directory: "/owned",
-      agent: "build",
       model: "test/m",
       permissions: [],
     },

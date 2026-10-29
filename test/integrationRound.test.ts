@@ -7,6 +7,7 @@ import { parseFactoryConfig } from "../src/config.ts"
 import type { FactoryDeps, IntegrationRoundOptions } from "../src/factoryContext.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { integrationReviewRound } from "../src/integrationRound.ts"
+import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
@@ -51,6 +52,7 @@ function noSessionApi(spawned: string[]): SessionApi {
     return Promise.reject(new Error(`unexpected session request: ${name}`))
   }
   return {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: refuse("create"),
     get: refuse("get"),
     remove: refuse("remove"),

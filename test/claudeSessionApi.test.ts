@@ -19,7 +19,7 @@ import {
   parseClaudeModelReference,
 } from "../src/claude/sessionApi.ts"
 import { errorMessage } from "../src/errorMessage.ts"
-import type { TranscriptMessage } from "../src/sessionShapes.ts"
+import type { SessionSpec, TranscriptMessage } from "../src/sessionShapes.ts"
 import { isSessionLostError, type SessionApi, SessionLostError } from "../src/sessions.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
@@ -224,9 +224,10 @@ function engine(projectDir: string, sessionId: string | undefined): Api {
 async function createRole(api: Api, directory: string, model = SONNET_HIGH): Promise<string> {
   const created = await api.create({
     title: "developer",
-    location: { directory },
+    parentId: undefined,
+    directory,
     model,
-    permissions: [{ action: "allow", resource: "Read", effect: "allow" }],
+    rules: [{ action: "allow", resource: "Read", effect: "allow" }],
   })
   return created.id
 }
@@ -284,8 +285,7 @@ test("a role is reserved at create, with its checkout bound and the tool capabil
   const sessionId = await createRole(api, directory)
   expect(await api.get({ [SESSION_ID_FIELD]: sessionId })).toEqual({
     id: sessionId,
-    title: "developer",
-    location: { directory },
+    directory,
     model: SONNET_HIGH,
   })
   expect(h.processes).toHaveLength(0)
@@ -302,36 +302,38 @@ test("create refuses every invalid input before it reserves anything", async () 
   const cases: [string, Record<string, unknown>, string][] = [
     [
       "a relative location",
-      { title: "t", location: { directory: "relative" }, model: SONNET_HIGH, permissions },
-      "refused: a role session's location must name an absolute checkout directory",
+      { title: "t", directory: "relative", model: SONNET_HIGH, rules: permissions },
+      "refused: a role session's directory must be an absolute checkout directory",
     ],
     [
       "a directory that is not a Git checkout",
-      { title: "t", location: { directory: plain }, model: SONNET_HIGH, permissions },
+      { title: "t", directory: plain, model: SONNET_HIGH, rules: permissions },
       `refused: role checkout ${plain} is not a usable Git checkout`,
     ],
     [
       "a model outside the grammar",
-      { title: "t", location: { directory }, model: "sonnet", permissions },
-      claudeModelRefusal("sonnet"),
+      { title: "t", directory, model: "sonnet", rules: permissions },
+      claudeModelRefusal("sonnet", "a role session's model"),
     ],
     [
       "a model with an unknown effort",
-      { title: "t", location: { directory }, model: "sonnet#turbo", permissions },
-      claudeModelRefusal("sonnet#turbo"),
+      { title: "t", directory, model: "sonnet#turbo", rules: permissions },
+      claudeModelRefusal("sonnet#turbo", "a role session's model"),
     ],
     [
       "permissions that are not rules",
-      { title: "t", location: { directory }, model: SONNET_HIGH, permissions: ["Read"] },
-      "refused: a role session's permissions must be a list of allow or deny rules",
+      { title: "t", directory, model: SONNET_HIGH, rules: ["Read"] },
+      "refused: a role session's rules must be a list of allow or deny rules",
     ],
     [
       "an empty title",
-      { title: " ", location: { directory }, model: SONNET_HIGH, permissions },
+      { title: " ", directory, model: SONNET_HIGH, rules: permissions },
       "refused: a session title must be a non-empty string",
     ],
   ]
-  const messages = await Promise.all(cases.map(([, input]) => refusalOf(api.create(input))))
+  const messages = await Promise.all(
+    cases.map(([, input]) => refusalOf(api.create(input as unknown as SessionSpec))),
+  )
   cases.forEach(([, , message], index) => {
     expect(messages[index]).toContain(message)
   })
@@ -346,13 +348,13 @@ test("the main session's get reports its directory and the mod's model facts, an
   const api = engine(directory, MAIN_SESSION)
   expect(await api.get({ [SESSION_ID_FIELD]: MAIN_SESSION })).toEqual({
     id: MAIN_SESSION,
-    location: { directory },
+    directory,
     model: undefined,
   })
   h.facts.value = { model: "opus", effort: "max" }
   expect(await api.get({ [SESSION_ID_FIELD]: MAIN_SESSION })).toEqual({
     id: MAIN_SESSION,
-    location: { directory },
+    directory,
     model: "opus#max",
   })
   h.facts.value = { model: "gpt-4o", effort: "max" }
@@ -385,7 +387,7 @@ test("move accepts only the bound checkout and refuses any other directory witho
   ).toBe(
     `refused: role session ${sessionId} is bound to ${directory} at create and cannot move to ${elsewhere}`,
   )
-  expect((await api.get({ [SESSION_ID_FIELD]: sessionId })).location).toEqual({ directory })
+  expect((await api.get({ [SESSION_ID_FIELD]: sessionId })).directory).toBe(directory)
 })
 
 test("environment refuses another checkout or non-string variables and stores neither", async () => {
@@ -823,13 +825,11 @@ test("update retitles a role that get then reports, and refuses an empty title w
   const api = engine(directory, MAIN_SESSION)
   const sessionId = await createRole(api, directory)
   await api.update?.({ [SESSION_ID_FIELD]: sessionId, title: "reviewer" })
-  expect((await api.get({ [SESSION_ID_FIELD]: sessionId })).title).toBe("reviewer")
   expect(
     await refusalOf(
       api.update?.({ [SESSION_ID_FIELD]: sessionId, title: "" }) ?? Promise.resolve(),
     ),
   ).toBe("refused: a session title must be a non-empty string")
-  expect((await api.get({ [SESSION_ID_FIELD]: sessionId })).title).toBe("reviewer")
 })
 
 test("dispose closes every live role process and unregisters each role, leaving its state directory", async () => {

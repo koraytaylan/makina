@@ -27,8 +27,10 @@ import {
   writeRunActivity,
 } from "../src/factoryContext.ts"
 import { gitOk } from "../src/git.ts"
+import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { parentAbortCause } from "../src/runControl.ts"
+import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
@@ -228,21 +230,19 @@ test("an integration stop names itself in logs and persisted failure reasons", (
 
 /** A session API whose single conversation answers each prompt with the next scripted reply. */
 function scriptedReplies(replies: string[], prompts: string[]): SessionApi {
-  const turns: unknown[] = []
+  const turns: TranscriptMessage[] = []
   return {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: () => Promise.resolve({ id: "reviewer" }),
-    get: () => Promise.resolve({}),
+    get: ({ sessionID }) =>
+      Promise.resolve({ id: sessionID, directory: undefined, model: undefined }),
     remove: () => Promise.resolve(),
     prompt: (input) => {
       prompts.push(input.text)
-      turns.push({ id: input.id, type: "user", content: [{ type: "text", text: input.text }] })
+      turns.push({ id: input.id ?? "", type: "user", text: input.text })
       const reply = replies.shift()
       if (reply === undefined) return Promise.reject(new SessionNoReplyError("no scripted reply"))
-      turns.push({
-        id: `${input.id}-reply`,
-        type: "assistant",
-        content: [{ type: "text", text: reply }],
-      })
+      turns.push({ id: `${input.id}-reply`, type: "assistant", text: reply, finish: "stop" })
       return Promise.resolve({ id: input.id })
     },
     wait: () => Promise.resolve(),

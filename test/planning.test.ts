@@ -37,6 +37,7 @@ import type { KeyedSerializer } from "../src/sequential.ts"
 import type { PromptInput, SessionApi } from "../src/sessions.ts"
 import { captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
+import { neutralView } from "./neutralSession.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository, taskFixture } from "./planFixture.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { pollUntil } from "./timing.ts"
@@ -112,7 +113,7 @@ interface FakeSession {
 }
 
 /** Offline models drive real nested tools, file writes, scoped commits and Git landing. */
-class PlanningApi implements SessionApi {
+class PlanningApi {
   readonly sessions = new Map<string, FakeSession>()
   readonly prompts: string[] = []
   readonly files: unknown[] = []
@@ -517,7 +518,7 @@ test(
 
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
   const api = new PlanningApi(root)
-  const planner = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
+  const planner = new Planning(neutralView(api), () => Promise.resolve(true), noop, "code-mode")
   api.planner = planner
   planners.push(planner)
   return { api, planner }
@@ -1073,7 +1074,7 @@ test("discovery rejection, cached duplicate and model unavailability create no b
     planner.execute("main", { action: "discover", objective: "" }, signal()),
   ).rejects.toThrow("objective")
   const unavailable = new Planning(
-    new PlanningApi(root),
+    neutralView(new PlanningApi(root)),
     () => Promise.resolve(false),
     noop,
     "code-mode",
@@ -1127,14 +1128,19 @@ class LocationShapeApi extends PlanningApi {
 test("discovery accepts the string session location and refuses a missing one", async () => {
   const root = await fixture()
   const stringApi = new LocationShapeApi(root, "string-location", root)
-  const accepted = new Planning(stringApi, () => Promise.resolve(true), noop, "code-mode")
+  const accepted = new Planning(
+    neutralView(stringApi),
+    () => Promise.resolve(true),
+    noop,
+    "code-mode",
+  )
   planners.push(accepted)
   await expect(
     accepted.execute("string-location", { action: "discover", objective: "math" }, signal()),
   ).resolves.toBeDefined()
   expect(stringApi.discoveryDirectory).toBeDefined()
   const missing = new Planning(
-    new LocationShapeApi(root, "missing-location", { directory: 1 }),
+    neutralView(new LocationShapeApi(root, "missing-location", { directory: 1 })),
     () => Promise.resolve(true),
     noop,
     "code-mode",
@@ -1149,7 +1155,12 @@ test("discovery accepts the string session location and refuses a missing one", 
 test("discovery falls back to an older host's legacy session directory field", async () => {
   const root = await fixture()
   const legacyApi = new LocationShapeApi(root, "legacy-directory", undefined, { directory: root })
-  const planner = new Planning(legacyApi, () => Promise.resolve(true), noop, "code-mode")
+  const planner = new Planning(
+    neutralView(legacyApi),
+    () => Promise.resolve(true),
+    noop,
+    "code-mode",
+  )
   planners.push(planner)
   await expect(
     planner.execute("legacy-directory", { action: "discover", objective: "math" }, signal()),
@@ -1450,7 +1461,7 @@ test(
   async () => {
     const root = await fixture()
     const { planner, api } = plannerFor(root)
-    const peer = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
+    const peer = new Planning(neutralView(api), () => Promise.resolve(true), noop, "code-mode")
     planners.push(peer)
     const started = Promise.withResolvers<void>()
     const hold = Promise.withResolvers<void>()
@@ -1464,7 +1475,7 @@ test(
       hold.resolve()
       await pending
       const role = [...api.sessions.values()][0]
-      const router = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
+      const router = new Planning(neutralView(api), () => Promise.resolve(true), noop, "code-mode")
       planners.push(router)
       await expect(router.execute(role.id, { action: "checkpoint" }, signal())).rejects.toThrow(
         "not authorized",
@@ -1489,7 +1500,12 @@ test(
     const reloaded = (await import(
       new URL(`../src/planning.ts?instance=${crypto.randomUUID()}`, import.meta.url).href
     )) as typeof import("../src/planning.ts")
-    const peer = new reloaded.Planning(api, () => Promise.resolve(true), noop, "code-mode")
+    const peer = new reloaded.Planning(
+      neutralView(api),
+      () => Promise.resolve(true),
+      noop,
+      "code-mode",
+    )
     planners.push(peer)
     api.planner = peer
     await planner.execute("main", { action: "discover", objective: "math" }, signal())
@@ -2162,7 +2178,7 @@ test("a discovery role's untracked file fails closed even when status hides untr
 test("a failed discovery keeps routing a begin-admitted retry to the instance holding its files", async () => {
   const root = await fixture()
   const { planner, api } = plannerFor(root)
-  const peer = new Planning(api, () => Promise.resolve(true), noop, "code-mode")
+  const peer = new Planning(neutralView(api), () => Promise.resolve(true), noop, "code-mode")
   planners.push(peer)
   planner.begin("main", { files: [{ uri: "file:///source/goal.md" }] })
   api.controls.add("mutateDiscovery")
@@ -2787,7 +2803,7 @@ test("discovery hands the caller's signal to the self-bounded model lookup and k
   const received: (AbortSignal | undefined)[] = []
   const outage = new Error("model catalog lookup failed: host down")
   const failing = new Planning(
-    new PlanningApi(root),
+    neutralView(new PlanningApi(root)),
     (_model, _root, lookupSignal) => {
       received.push(lookupSignal)
       return Promise.reject(outage)
@@ -2824,7 +2840,7 @@ test("discovery looks up each distinct role model once before any branch exists"
     return info
   }
   const separate = new Planning(
-    unselected,
+    neutralView(unselected),
     (model) => {
       distinct.push(model)
       return Promise.resolve(true)
@@ -2842,7 +2858,7 @@ test("discovery looks up each distinct role model once before any branch exists"
   await gitOk(plain, ["commit", "-qam", "chore: drop role overrides"])
   const shared: string[] = []
   const inherited = new Planning(
-    new PlanningApi(plain),
+    neutralView(new PlanningApi(plain)),
     (model) => {
       shared.push(model)
       return Promise.resolve(true)

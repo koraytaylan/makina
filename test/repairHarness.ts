@@ -18,6 +18,7 @@ import {
 import type { Gate } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
+import { neutralView } from "./neutralSession.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 
@@ -110,25 +111,49 @@ function modelInfo(directory: string): Record<string, unknown> {
   }
 }
 
-function repairMockApi(
-  root: string,
-  state: MockRepairState,
-  methods: Omit<SessionApi, "get" | "move" | "remove">,
-): SessionApi {
+/** The OpenCode-native session fake: its records are OpenCode's, mapped to the core shapes by the adapter. */
+type NativeSession = PluginContext["session"]
+
+function repairMockApi(root: string, state: MockRepairState, methods: object): NativeSession {
   return {
     ...methods,
-    get: ({ sessionID }) =>
+    get: ({ sessionID }: { sessionID: string }) =>
       Promise.resolve(
         state.sessions.has(sessionID)
           ? { location: { directory: state.locations.get(sessionID) ?? root } }
           : state.info,
       ),
-    move: ({ sessionID, directory }) => {
+    move: ({ sessionID, directory }: { sessionID: string; directory: string }) => {
       state.locations.set(sessionID, directory)
       return Promise.resolve()
     },
     remove: () => Promise.resolve(),
-  }
+  } as unknown as NativeSession
+}
+
+/** The session mocks the repair fake records: each call is observable, and prompts run a scripted turn. */
+function repairMethodMocks(
+  sessions: Map<string, Record<string, unknown>>,
+  messages: Map<string, unknown[]>,
+  state: MockRepairState,
+) {
+  const create = mock((input: Record<string, unknown> = {}) => {
+    const id = sessions.size ? `repair-role-${sessions.size}` : "repair-child"
+    sessions.set(id, input)
+    return Promise.resolve({ id })
+  })
+  const prompt = mock((input: PromptInput, options?: { signal?: AbortSignal }) =>
+    simulateRepairTurn(state, input, options?.signal ?? new AbortController().signal),
+  )
+  const wait = mock((_input: { sessionID: string }) => Promise.resolve())
+  const interrupt = mock((_input: { sessionID: string }) => Promise.resolve())
+  const synthetic = mock((_input: { sessionID: string; text: string; description?: string }) =>
+    Promise.resolve(),
+  )
+  const contextMessages = mock(({ sessionID }: { sessionID: string }) =>
+    Promise.resolve(messages.get(sessionID) ?? []),
+  )
+  return { create, prompt, wait, interrupt, synthetic, contextMessages }
 }
 
 export function repairSessionHarness(root: string) {
@@ -143,19 +168,10 @@ export function repairSessionHarness(root: string) {
     takeover: false,
     locations: new Map(),
   }
-  const create = mock<SessionApi["create"]>((input) => {
-    const id = sessions.size ? `repair-role-${sessions.size}` : "repair-child"
-    sessions.set(id, input ?? {})
-    return Promise.resolve({ id })
-  })
-  const prompt = mock<SessionApi["prompt"]>((input, options) =>
-    simulateRepairTurn(state, input, options?.signal ?? new AbortController().signal),
-  )
-  const wait = mock<SessionApi["wait"]>(() => Promise.resolve())
-  const interrupt = mock<NonNullable<SessionApi["interrupt"]>>(() => Promise.resolve())
-  const synthetic = mock<NonNullable<SessionApi["synthetic"]>>(() => Promise.resolve())
-  const contextMessages = mock<SessionApi["context"]>(({ sessionID }) =>
-    Promise.resolve(messages.get(sessionID) ?? []),
+  const { create, prompt, wait, interrupt, synthetic, contextMessages } = repairMethodMocks(
+    sessions,
+    messages,
+    state,
   )
   const methods = {
     create,
@@ -165,9 +181,12 @@ export function repairSessionHarness(root: string) {
     synthetic,
     context: contextMessages,
   }
-  const api = repairMockApi(root, state, methods)
+  // The core-facing api is the host-neutral view of the native fake, as the OpenCode adapter maps it.
+  const native = repairMockApi(root, state, methods)
+  const api = neutralView(native)
   return {
     api,
+    native,
     ...methods,
     contextMessages,
     sessions,
@@ -193,7 +212,7 @@ export function repairSessionHarness(root: string) {
   }
 }
 
-function repairRegistry(api: SessionApi) {
+function repairRegistry(api: NativeSession) {
   const models = mock(() =>
     Promise.resolve({
       data: ["main", "orchestrator", "developer", "reviewer", "architect"].map((id) => ({
@@ -218,7 +237,7 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
     await mkdir(join(root, "src"))
     h.setInfo(modelInfo(join(root, "src")))
   }
-  const { context, models, commands, tools } = repairRegistry(h.api)
+  const { context, models, commands, tools } = repairRegistry(h.native)
   const hooks = withPluginHooks(context)
   h.setProbe((sessionId) => hooks.shell(sessionId, 'printf "%s" "$TMPDIR"'))
   const dispose = await setupMakina(hooks.context)
@@ -303,7 +322,7 @@ export async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>
   const tools = new Map<string, Info>()
   const namespaces: unknown[] = []
   const context = {
-    session: native.api,
+    session: native.native,
     tool: {
       transform: (callback: (editor: unknown) => void) => {
         callback({
@@ -335,7 +354,6 @@ export async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>
         parentID: "parent",
         directory,
         title: "Role environment regression",
-        agent: "build",
         model: "test/main",
         permissions: [],
         verification,

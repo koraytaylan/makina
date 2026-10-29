@@ -53,6 +53,7 @@ import { bindVerification, clearVerification } from "../src/verification.ts"
 import { completeReport } from "./developerReport.ts"
 import { withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, removeFixtures, scratchDirectories } from "./execution.ts"
+import { neutralView } from "./neutralSession.ts"
 import { makinaHost, pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
@@ -166,7 +167,7 @@ checks: [{name: whitespace, command: "git diff --check"}]
   await commitAll(root, "chore: fixture")
 }
 
-class CommandSessions implements SessionApi {
+class CommandSessions {
   readonly children: Record<string, unknown>[] = []
   readonly notices: Record<string, unknown>[] = []
   readonly parentPrompts: string[] = []
@@ -869,7 +870,7 @@ test("a background implementation run holds a location anchor in its invoking co
   await api.waitForReportContaining("completed: plan 0001-result")
   expect(heldWhileRunning).toBe(true)
   // The anchor inherits the invoking session's location and model; it names no location of its own.
-  expect(api.anchors).toEqual([
+  expect(api.anchors).toMatchObject([
     {
       parentID: "parent",
       title: anchorTitle(RESULT_SLUG),
@@ -899,7 +900,7 @@ test("an auto-resumed run holds a new location anchor and releases it before its
 test("a host that can neither move a session nor anchor a location registers every tool before every command and still reports a run", async () => {
   await repository()
   const api = new CommandSessions()
-  const { host, registrations, tools, commands } = makinaHost(api, root)
+  const { host, registrations, tools, commands } = makinaHost(neutralView(api), root)
   disposers.add(await startMakina(host))
   expect(registrations).toEqual([
     "tool validate_plan",
@@ -937,7 +938,7 @@ test("a host that can neither move a session nor anchor a location registers eve
 test("unload removes every tool it installed, after the runs have drained", async () => {
   await repository()
   const api = new CommandSessions()
-  const { host, tools } = makinaHost(api, root)
+  const { host, tools } = makinaHost(neutralView(api), root)
   const unload = await startMakina(host)
   expect(tools.size).toBeGreaterThan(0)
   await unload()

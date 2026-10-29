@@ -1,3 +1,5 @@
+import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
+import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
 /**
@@ -11,7 +13,8 @@ export function retainingSessionApi(
   overrides: Pick<SessionApi, "create" | "prompt"> & Partial<SessionApi>,
 ): SessionApi {
   return {
-    get: () => Promise.resolve({ location: { directory } }),
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    get: ({ sessionID }) => Promise.resolve({ id: sessionID, directory, model: undefined }),
     move: () => Promise.resolve(),
     environment: () => Promise.resolve(),
     remove: () => Promise.reject(new Error("must retain transcripts")),
@@ -26,12 +29,12 @@ export function retainingSessionApi(
 
 /** Append one prompt and its assistant `reply` (id `<prompt id>-reply`) to a fake transcript. */
 export function recordTurn(
-  turns: unknown[],
+  turns: TranscriptMessage[],
   input: { id?: string; text: string },
   reply: string,
 ): void {
   turns.push(
-    { id: input.id, type: "user", content: [{ type: "text", text: input.text }] },
-    { id: `${input.id}-reply`, type: "assistant", content: [{ type: "text", text: reply }] },
+    { id: input.id ?? "", type: "user", text: input.text },
+    { id: `${input.id}-reply`, type: "assistant", text: reply, finish: "stop" },
   )
 }

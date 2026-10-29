@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { commitAll, gitOk, revParse, statusClean } from "../src/git.ts"
 import { startStopMonitor } from "../src/runControl.ts"
+import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import { type SessionApi, takeActivityWarnings } from "../src/sessions.ts"
 import {
   driveTaskOrchestrator,
@@ -56,10 +57,10 @@ function fixture(
   const notices: Record<string, unknown>[] = []
   const titles: Array<{ sessionID: string; title: string }> = []
   const interrupted: string[] = []
-  const messages = new Map<string, unknown[]>()
+  const messages = new Map<string, TranscriptMessage[]>()
   const api = retainingSessionApi(worktree, {
     create: (input) => {
-      created.push(input ?? {})
+      created.push(input as unknown as Record<string, unknown>)
       return Promise.resolve({ id: "architect" })
     },
     prompt: async (input) => {
@@ -101,7 +102,6 @@ function taskFor(api: SessionApi): TaskOrchestrator {
       parentID: "main",
       title: "Task orchestrator: 0101-add-result",
       directory: "/stable/repository",
-      agent: "build",
       model: "test/main#high",
       permissions: [
         { action: "edit", resource: "*", effect: "deny" },
@@ -485,12 +485,12 @@ test("architect consultation is a nested, read-only action requested by the task
   h.task.architectGates = [{ name: "heavy", command: "true", scope: "integration" }]
   await driveTaskOrchestrator(h.task, driver())
   expect(h.created[0]).toMatchObject({
-    parentID: "orchestrator",
+    parentId: "orchestrator",
     title: "Architect: 0101-add-result · test/architect",
-    location: { directory: worktree },
+    directory: worktree,
   })
   // The read-only consultation keeps verification authority but every side effect is denied.
-  expect(h.created[0]?.permissions).toEqual([
+  expect(h.created[0]?.rules).toEqual([
     { action: "*", resource: "*", effect: "allow" },
     ...[
       "edit",

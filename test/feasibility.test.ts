@@ -23,6 +23,7 @@ import {
   verifyRepairFeasibility,
 } from "../src/feasibility.ts"
 import { commitAll, gitOk } from "../src/git.ts"
+import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
@@ -222,9 +223,9 @@ test("preflight returns its command output as evidence and never borrows warm ig
   await expect(runPlanPreflight(strict.plan, strict.root, () => undefined)).rejects.toThrow(
     "Plan feasibility failed",
   )
-  await expect(verifyRepairFeasibility(strict.root, SLUG)).rejects.toThrow(
-    "Plan feasibility failed",
-  )
+  await expect(
+    verifyRepairFeasibility(strict.root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("Plan feasibility failed")
   expect(
     await runPlanPreflight({ ...plan, preflightChecks: undefined }, root, () => undefined),
   ).toEqual([])
@@ -293,12 +294,15 @@ test("preflight cleanup failures reach planning, repair and admission sinks with
     expect(planning.at(-1)).toStartWith(
       `Disposable checkout cleanup failed (proof results unchanged):\n${cleanupLine}`,
     )
-    const repair = await verifyRepairFeasibility(root, SLUG)
+    const repair = await verifyRepairFeasibility(root, SLUG, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    })
     expect(repair[0]).toStartWith(`Preflight '${SLUG}'`)
     expect(repair.at(-1)).toContain(cleanupLine)
     const logged: string[] = []
     const config = parseFactoryConfig('base_branch="main"')
     const outcome = await implementationAdmission(root, plan, config, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
       log: (line) => logged.push(line),
     })
     expect(outcome.kind).toBe("ready")
@@ -315,7 +319,7 @@ test("a failed planning or repair proof also names its failed checkout cleanup",
   try {
     const proofs = [
       () => verifyPlanningExecution(root, plan),
-      () => verifyRepairFeasibility(root, SLUG),
+      () => verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
     ]
     await forEachSequentially(proofs, async (proof) => {
       const rejected = await proof().then(
@@ -338,19 +342,31 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
   const { root, plan } = await fixture()
   const config = parseFactoryConfig('base_branch="main"')
   await writeFile(join(root, "user.txt"), "preserve me\n")
-  const refused = await implementationAdmission(root, plan, config, { log: () => undefined })
+  const refused = await implementationAdmission(root, plan, config, {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+    log: () => undefined,
+  })
   expect(refused).toMatchObject({ kind: "refused" })
-  expect(await implementationReadiness(root, plan, config, { log: () => undefined })).toContain(
-    "working tree is not clean",
-  )
+  expect(
+    await implementationReadiness(root, plan, config, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
+      log: () => undefined,
+    }),
+  ).toContain("working tree is not clean")
   await rm(join(root, "user.txt"))
   const done = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, status: "done" as const })) }
-  expect(await implementationAdmission(root, done, config, { log: () => undefined })).toEqual({
+  expect(
+    await implementationAdmission(root, done, config, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
+      log: () => undefined,
+    }),
+  ).toEqual({
     kind: "nothing",
     reason: `nothing to run: every task of ${SLUG} is already done or gated`,
   })
   const logged: string[] = []
   const ready = await implementationAdmission(root, plan, config, {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     log: (line) => logged.push(line),
   })
   expect(ready).toMatchObject({ kind: "ready" })
@@ -404,9 +420,12 @@ test("a configured model issue names the first missing role in role order and sk
     lookups.push(`${model} in ${root}`)
     return Promise.resolve(model === "test/present")
   }
-  expect(await configuredModelIssue("/repository", config, modelExists)).toBe(
-    configuredModelRefusal("developer", "test/missing-developer"),
-  )
+  expect(
+    await configuredModelIssue("/repository", config, {
+      grammar: OPENCODE_MODEL_GRAMMAR,
+      modelExists,
+    }),
+  ).toBe(configuredModelRefusal("developer", "test/missing-developer", OPENCODE_MODEL_GRAMMAR))
   // Every configured role is looked up exactly once; unset roles never are.
   const expected = [
     "test/missing-developer in /repository",
@@ -415,9 +434,14 @@ test("a configured model issue names the first missing role in role order and sk
   ]
   expect(lookups).toHaveLength(expected.length)
   expect(new Set(lookups)).toEqual(new Set(expected))
-  expect(await configuredModelIssue("/repository", config)).toBeUndefined()
   expect(
-    await configuredModelIssue("/repository", config, () => Promise.resolve(true)),
+    await configuredModelIssue("/repository", config, { grammar: OPENCODE_MODEL_GRAMMAR }),
+  ).toBeUndefined()
+  expect(
+    await configuredModelIssue("/repository", config, {
+      grammar: OPENCODE_MODEL_GRAMMAR,
+      modelExists: () => Promise.resolve(true),
+    }),
   ).toBeUndefined()
 })
 
@@ -433,21 +457,29 @@ test("admission checks the cheap structure before configured models, then refuse
   }
   await writeFile(join(root, "user.txt"), "preserve me\n")
   expect(
-    await implementationAdmission(root, plan, config, { log: () => undefined, modelExists }),
+    await implementationAdmission(root, plan, config, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
+      log: () => undefined,
+      modelExists,
+    }),
   ).toMatchObject({ kind: "refused", reason: expect.stringContaining("working tree is not clean") })
   expect(lookups).toEqual([])
   await rm(join(root, "user.txt"))
   const logged: string[] = []
   expect(
     await implementationAdmission(root, plan, config, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
       log: (line) => logged.push(line),
       modelExists,
     }),
-  ).toEqual({ kind: "refused", reason: configuredModelRefusal("reviewer", "test/missing") })
+  ).toEqual({
+    kind: "refused",
+    reason: configuredModelRefusal("reviewer", "test/missing", OPENCODE_MODEL_GRAMMAR),
+  })
   expect(lookups).toEqual(["test/missing"])
   // The model refusal precedes every witness.
   expect(logged).toEqual([])
-  expect(configuredModelRefusal("reviewer", "test/missing")).toBe(
+  expect(configuredModelRefusal("reviewer", "test/missing", OPENCODE_MODEL_GRAMMAR)).toBe(
     'refused: factory.toml models.reviewer = "test/missing" is not an available model in this opencode — fix or remove it; the factory never substitutes a model on its own',
   )
 })
@@ -475,7 +507,9 @@ test("repair cannot accept a consistent saved run whose unstarted task remains i
   const { root } = await fixture("test 24 -ge 31")
   await savedRun(root)
   await verifyFactoryRunRecovery(root, SLUG)
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("Plan feasibility failed")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("Plan feasibility failed")
   const h = repairSessionHarness(root)
   h.api.environment = () => Promise.resolve()
   h.sessions.set("coordinator", { title: "coordinator" })
@@ -499,14 +533,16 @@ test("repair cannot accept a consistent saved run whose unstarted task remains i
 test("repair executes passing baseline witnesses without pretending pending product work is done", async () => {
   const { root } = await fixture("test 55 -ge 31")
   // Repair keeps the admission's returned evidence blocks, never log text matched by prefix.
-  const evidence = await verifyRepairFeasibility(root, SLUG)
+  const evidence = await verifyRepairFeasibility(root, SLUG, {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+  })
   expect(evidence.map((block) => block.split(" ", 2).join(" "))).toEqual([
     `Preflight '${SLUG}'`,
     "Execution 'execution':",
     "Execution 'integration-execution':",
   ])
   await savedRun(root)
-  await verifyRepairFeasibility(root, SLUG)
+  await verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR })
   const plan = await loadPlan(join(root, "docs/plans", SLUG))
   expect(plan.tasks[0].status).toBe("todo")
   expect(plan.tasks[0].mergedAs).toBe("")
@@ -585,9 +621,9 @@ test.each([
   expect(refusal).toContain(message)
   expect(h.create).not.toHaveBeenCalled()
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow(
-    refusal.replace(REFUSAL_PREFIX, ""),
-  )
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow(refusal.replace(REFUSAL_PREFIX, ""))
   h.sessions.set("coordinator", { title: "coordinator" })
   const driver = new RepairDriver({
     api: h.api,
@@ -649,7 +685,9 @@ test(
 
 test("repair refuses nonexistent targets rather than treating absent run state as readiness", async () => {
   const { root } = await fixture()
-  await expect(verifyRepairFeasibility(root, "0005-missing")).rejects.toThrow()
+  await expect(
+    verifyRepairFeasibility(root, "0005-missing", { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow()
 })
 
 test("admission catches ignored, uncommitted packets before startup or repair acceptance", async () => {
@@ -660,7 +698,9 @@ test("admission catches ignored, uncommitted packets before startup or repair ac
   await gitOk(root, ["add", ".gitignore"])
   await gitOk(root, ["commit", "-qm", "test: ignored packet is absent from baseline"])
   expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("document is not committed")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("document is not committed")
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
 })
 
@@ -671,7 +711,9 @@ test("ordinary admission refuses a stale saved baseline without changing its che
   await writeFile(join(root, "user.txt"), "new baseline\n")
   await gitOk(root, ["add", "user.txt"])
   await gitOk(root, ["commit", "-qm", "test: advance baseline"])
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("repair its saved run first")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("repair its saved run first")
   expect(await loadCheckpoint(root, SLUG)).toEqual(before)
 })
 
@@ -681,7 +723,9 @@ test("admission refuses a hijacked preserved checkout before any work is dispatc
   const checkpoint = await loadCheckpoint(root, SLUG)
   if (!checkpoint) throw new Error("missing fixture checkpoint")
   await gitOk(checkpoint.integrationWorktree, ["switch", "-c", "user-branch"])
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("outside factory ownership")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("outside factory ownership")
   expect(await gitOk(checkpoint.integrationWorktree, ["branch", "--show-current"])).toBe(
     "user-branch\n",
   )
@@ -723,7 +767,9 @@ test("repair feasibility of a plan with nothing left to run proves nothing and r
     `status: done\nmerged_as: '${landing}'`,
   )
   const head = await gitOk(root, ["rev-parse", "HEAD"])
-  expect(await verifyRepairFeasibility(root, SLUG)).toEqual([])
+  expect(
+    await verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).toEqual([])
   expect(await loadCheckpoint(root, SLUG)).toBeUndefined()
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
   expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
@@ -750,6 +796,7 @@ test("admission cancellation reaches pending configured-model catalog lookups", 
   }
   const stop = new Error("stopped by the dashboard")
   const admission = implementationAdmission(root, plan, config, {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
     log: () => undefined,
     signal: controller.signal,
     modelExists,
@@ -759,9 +806,13 @@ test("admission cancellation reaches pending configured-model catalog lookups", 
   await expect(admission).rejects.toBe(stop)
   expect(received).toEqual([controller.signal])
   // An already-aborted signal rejects before any lookup instead of refusing.
-  await expect(configuredModelIssue(root, config, modelExists, controller.signal)).rejects.toBe(
-    stop,
-  )
+  await expect(
+    configuredModelIssue(root, config, {
+      grammar: OPENCODE_MODEL_GRAMMAR,
+      modelExists,
+      signal: controller.signal,
+    }),
+  ).rejects.toBe(stop)
   expect(received).toHaveLength(1)
 })
 
@@ -797,12 +848,16 @@ test("a repair defers a target waiting on an unfinished dependency, and refuses 
   const { root } = await fixture()
   const dependency = "0003-dep"
   await withDependency(root, dependency, "📋 Planned", "todo")
-  const deferred = await verifyRepairFeasibility(root, SLUG)
+  const deferred = await verifyRepairFeasibility(root, SLUG, {
+    modelGrammar: OPENCODE_MODEL_GRAMMAR,
+  })
   expect(deferred).toHaveLength(1)
   expect(deferred[0]).toContain(`${SLUG} waits on ${dependency}`)
   expect(deferred[0]).toContain("runs when they complete")
 
   // A dependency whose own and roll-up records disagree is not provably unfinished, so it stays refused.
   await withDependency(root, dependency, "📋 Planned", "completed")
-  await expect(verifyRepairFeasibility(root, SLUG)).rejects.toThrow("cannot start yet")
+  await expect(
+    verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
+  ).rejects.toThrow("cannot start yet")
 })

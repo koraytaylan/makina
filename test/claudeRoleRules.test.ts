@@ -240,7 +240,7 @@ test("roleFlags refuses a malformed rule effect and relative confinement paths",
 
 test("the PreToolUse hook is one command run by this Bun on the hook program", () => {
   const { settings } = roleFlags(roleSpec())
-  const groups = (settings as PreToolUseSettings).hooks[PRE_TOOL_USE]
+  const groups = (settings as unknown as PreToolUseSettings).hooks[PRE_TOOL_USE]
   expect(groups).toHaveLength(1)
   expect(groups[0].matcher).toBe("*")
   const [hook] = groups[0].hooks as { type: string; command: string; timeout: number }[]

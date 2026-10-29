@@ -14,7 +14,7 @@ const fixture = scratchDirectories("makina-init-")
 test("initializes a plain folder with an empty conventional commit and develop from main", async () => {
   const root = await fixture()
   await writeFile(join(root, "keep.txt"), "user work")
-  expect((await initializeMakina(root)).report).toContain("Makina initialized")
+  expect((await initializeMakina(root, "", "code-mode")).report).toContain("Makina initialized")
   expect(await currentBranch(root)).toBe("develop")
   expect(await revParse(root, "main")).toBe(await revParse(root, "develop^"))
   expect((await gitOk(root, ["log", "-1", "--format=%s", "main"])).trim()).toBe(
@@ -51,27 +51,31 @@ test("initializes a plain folder with an empty conventional commit and develop f
 test("creates a named child with its own repository even inside an existing repository", async () => {
   const root = await fixture()
   await initTestRepository(root, "feature")
-  await initializeMakina(root, "new project")
+  await initializeMakina(root, "new project", "code-mode")
   expect(await currentBranch(root)).toBe("feature")
   expect(await currentBranch(join(root, "new project"))).toBe("develop")
-  expect((await initializeMakina(root, "new project")).directory).toBe(join(root, "new project"))
+  expect((await initializeMakina(root, "new project", "code-mode")).directory).toBe(
+    join(root, "new project"),
+  )
   await Promise.all(
     [".git", "nested/.git/repo", ".git/../escape", "bad\\path", "bad\nname"].map((folder) =>
-      expect(initializeMakina(root, folder)).rejects.toThrow("initialization path"),
+      expect(initializeMakina(root, folder, "code-mode")).rejects.toThrow("initialization path"),
     ),
   )
 })
 
 test("existing history, active branch, index, and custom scaffold survive repeated initialization", async () => {
   const root = await fixture()
-  await initializeMakina(root)
+  await initializeMakina(root, "", "code-mode")
   const head = await revParse(root, "HEAD")
   await writeFile(join(root, "staged.txt"), "keep")
   await gitOk(root, ["add", "staged.txt"])
   await writeFile(join(root, "docs/plans/README.md"), "custom guide")
   await writeFile(join(root, ".makina/.gitignore"), "custom ignores")
   await mkdir(join(root, "nested"))
-  expect((await initializeMakina(join(root, "nested"))).report).toContain("preserved")
+  expect((await initializeMakina(join(root, "nested"), "", "code-mode")).report).toContain(
+    "preserved",
+  )
   expect(await revParse(root, "HEAD")).toBe(head)
   expect(await currentBranch(root)).toBe("develop")
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
@@ -82,22 +86,32 @@ test("existing history, active branch, index, and custom scaffold survive repeat
 test("relative, absolute, and existing non-Git paths initialize the exact target", async () => {
   const root = await fixture()
   await mkdir(join(root, "session"))
-  const relativeResult = await initializeMakina(join(root, "session"), "../nested/project")
+  const relativeResult = await initializeMakina(
+    join(root, "session"),
+    "../nested/project",
+    "code-mode",
+  )
   expect(relativeResult.directory).toBe(join(root, "nested/project"))
   expect(await currentBranch(relativeResult.directory)).toBe("develop")
-  const absolute = await initializeMakina(join(root, "session"), join(root, "absolute/project"))
+  const absolute = await initializeMakina(
+    join(root, "session"),
+    join(root, "absolute/project"),
+    "code-mode",
+  )
   expect(absolute.directory).toBe(join(root, "absolute/project"))
   expect(await currentBranch(absolute.directory)).toBe("develop")
   await writeFile(join(root, "session/keep"), "user data")
-  expect((await initializeMakina(root, "./session")).directory).toBe(join(root, "session"))
+  expect((await initializeMakina(root, "./session", "code-mode")).directory).toBe(
+    join(root, "session"),
+  )
   expect(await readFile(join(root, "session/keep"), "utf8")).toBe("user data")
 })
 
 test("explicit dot paths work and file targets are refused", async () => {
   const root = await fixture()
-  expect((await initializeMakina(root, ".")).directory).toBe(root)
+  expect((await initializeMakina(root, ".", "code-mode")).directory).toBe(root)
   await writeFile(join(root, "file"), "keep")
-  await expect(initializeMakina(root, "file")).rejects.toThrow()
+  await expect(initializeMakina(root, "file", "code-mode")).rejects.toThrow()
   expect(await readFile(join(root, "file"), "utf8")).toBe("keep")
 })
 
@@ -106,24 +120,28 @@ test("home-prefixed paths initialize under home rather than a literal tilde in t
   const session = join(root, "session")
   await mkdir(session)
   const path = `~/${relative(homedir(), root)}/home project`
-  const result = await initializeMakina(session, path)
+  const result = await initializeMakina(session, path, "code-mode")
   expect(result.directory).toBe(join(root, "home project"))
   expect(await currentBranch(result.directory)).toBe("develop")
   await expect(lstat(join(session, "~"))).rejects.toThrow()
   expect(expandInitializationPath("~")).toBe(homedir())
   expect(expandInitializationPath("./~/literal")).toBe("./~/literal")
-  await expect(initializeMakina(session, "~someone/project")).rejects.toThrow("not ~user paths")
+  await expect(initializeMakina(session, "~someone/project", "code-mode")).rejects.toThrow(
+    "not ~user paths",
+  )
 })
 
 test("canonicalizes directory aliases and refuses Git metadata aliases before creating paths", async () => {
   const root = await fixture()
   await mkdir(join(root, "target"))
   await symlink(join(root, "target"), join(root, "alias"))
-  expect((await initializeMakina(root, "alias/new project")).directory).toBe(
+  expect((await initializeMakina(root, "alias/new project", "code-mode")).directory).toBe(
     join(root, "target/new project"),
   )
   await symlink(join(root, "target/new project/.git"), join(root, "metadata"))
-  await expect(initializeMakina(root, "metadata/forbidden")).rejects.toThrow("inside .git")
+  await expect(initializeMakina(root, "metadata/forbidden", "code-mode")).rejects.toThrow(
+    "inside .git",
+  )
   await expect(lstat(join(root, "metadata/forbidden"))).rejects.toThrow()
 })
 
@@ -132,7 +150,7 @@ test("unborn repositories get an empty commit without consuming staged files", a
   await initTestRepository(root, "old-default")
   await writeFile(join(root, "staged.txt"), "keep")
   await gitOk(root, ["add", "staged.txt"])
-  await initializeMakina(root)
+  await initializeMakina(root, "", "code-mode")
   expect(await currentBranch(root)).toBe("develop")
   expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "main"])).toBe("")
   expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe(
@@ -146,7 +164,7 @@ test("existing repositories on other branches refuse without scaffold changes", 
   await initTestRepository(root, "feature")
   await gitOk(root, ["commit", "--allow-empty", "-m", "chore: initial commit"])
   const head = await revParse(root, "HEAD")
-  await expect(initializeMakina(root)).rejects.toThrow("switch to develop")
+  await expect(initializeMakina(root, "", "code-mode")).rejects.toThrow("switch to develop")
   expect(await revParse(root, "HEAD")).toBe(head)
   expect(await currentBranch(root)).toBe("feature")
   expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
@@ -159,7 +177,7 @@ test("scaffold commits on existing develop exclude unrelated staged and unstaged
   await writeFile(join(root, "staged.txt"), "staged")
   await writeFile(join(root, "untracked.txt"), "untracked")
   await gitOk(root, ["add", "staged.txt"])
-  await initializeMakina(root)
+  await initializeMakina(root, "", "code-mode")
   expect(await gitOk(root, ["ls-tree", "-r", "--name-only", "HEAD"])).toBe(
     ".makina/.gitignore\ndocs/plans/README.md\n",
   )
@@ -178,13 +196,13 @@ test("a rejected scaffold commit leaves nothing behind, so a rerun commits the s
   await gitOk(root, ["config", "core.hooksPath", hooks])
   await writeFile(join(root, "staged.txt"), "staged")
   await gitOk(root, ["add", "staged.txt"])
-  await expect(initializeMakina(root)).rejects.toThrow()
+  await expect(initializeMakina(root, "", "code-mode")).rejects.toThrow()
   expect(await revParse(root, "HEAD")).toBe(head)
   await expect(lstat(join(root, "docs/plans/README.md"))).rejects.toThrow()
   await expect(lstat(join(root, ".makina/.gitignore"))).rejects.toThrow()
   expect(await gitOk(root, ["diff", "--cached", "--name-only"])).toBe("staged.txt\n")
   await gitOk(root, ["config", "--unset", "core.hooksPath"])
-  const { report } = await initializeMakina(root)
+  const { report } = await initializeMakina(root, "", "code-mode")
   expect(report).toContain(
     'committed docs/plans/README.md and .makina/.gitignore on develop as "chore(makina): initialize plan scaffold"',
   )
@@ -192,7 +210,7 @@ test("a rejected scaffold commit leaves nothing behind, so a rerun commits the s
     ".makina/.gitignore\ndocs/plans/README.md\n",
   )
   const scaffold = await revParse(root, "HEAD")
-  const rerun = await initializeMakina(root)
+  const rerun = await initializeMakina(root, "", "code-mode")
   expect(rerun.report).toContain("preserved (already exists)")
   expect(rerun.report).toEndWith("; nothing new to commit.")
   expect(rerun.report).not.toContain("committed")
@@ -203,11 +221,11 @@ test("refuses symlinked scaffold directories and files without touching their ta
   const root = await fixture()
   const outside = await fixture()
   await symlink(outside, join(root, "docs"))
-  await expect(initializeMakina(root)).rejects.toThrow("not a directory")
+  await expect(initializeMakina(root, "", "code-mode")).rejects.toThrow("not a directory")
   await rm(join(root, "docs"))
   await mkdir(join(root, "docs/plans"), { recursive: true })
   await writeFile(join(outside, "guide"), "private")
   await symlink(join(outside, "guide"), join(root, "docs/plans/README.md"))
-  await expect(initializeMakina(root)).rejects.toThrow("not a regular file")
+  await expect(initializeMakina(root, "", "code-mode")).rejects.toThrow("not a regular file")
   expect(await readFile(join(outside, "guide"), "utf8")).toBe("private")
 })

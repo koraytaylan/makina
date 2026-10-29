@@ -89,12 +89,13 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
   })
 })
 
-test("the session adapter answers only its own session's location and reports no model before the mod has reported facts", async () => {
+test("the session adapter answers only its own session's directory and reports no model before the mod has reported facts", async () => {
   const root = await scratch()
   const { api } = createClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
   expect(await api.get({ [SESSION_ID_FIELD]: SESSION_ID })).toEqual({
     id: SESSION_ID,
-    location: { directory: root },
+    directory: root,
+    model: undefined,
   })
   expect(
     await settleTo(api.get({ [SESSION_ID_FIELD]: "session-2" }), () => undefined, errorMessage),
