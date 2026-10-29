@@ -286,12 +286,15 @@ async function assertRecordPinned(directory: string, recordPrefix: string, ref: 
 /**
  * Tagged admission outcome; thrown errors remain proof or record failures. A
  * ready outcome carries the host evidence blocks its preflight and execution
- * witnesses returned, so callers never reconstruct evidence from log text.
+ * witnesses returned, so callers never reconstruct evidence from log text. A
+ * refusal is `repairable` when it names a defect of the plan itself, which the
+ * repair workflow may correct, rather than of the repository, its other plans
+ * or the user's settings.
  */
 export type AdmissionOutcome =
   | { kind: "ready"; evidence: string[] }
   | { kind: "nothing"; reason: string }
-  | { kind: "refused"; reason: string }
+  | { kind: "refused"; reason: string; repairable: boolean }
 
 /** Options shared by both admission entry points. */
 export interface AdmissionOptions {
@@ -334,7 +337,11 @@ export async function implementationPrecheck(
   plan: Plan,
   config: FactoryConfig,
 ): Promise<AdmissionPrecheck> {
-  const refused = (reason: string): AdmissionPrecheck => ({ kind: "refused", reason })
+  const refused = (reason: string): AdmissionPrecheck => ({
+    kind: "refused",
+    reason,
+    repairable: false,
+  })
   if ((await tryRepositoryRoot(root)) === undefined) {
     return refused(
       `refused: ${root} is not a git repository — the makina factory works inside git repositories only (it creates per-task worktrees, branches, and landings)`,
@@ -355,9 +362,11 @@ export async function implementationPrecheck(
   if (dependencyError) return refused(dependencyError)
   const bounds = await juniorBoundIssues(root, pendingTasks(plan))
   if (bounds.length > 0) {
-    return refused(
-      `refused: pending tasks exceed the junior-task bounds: ${bounds.join("; ")}; re-plan them as smaller tasks with exact file touches`,
-    )
+    return {
+      kind: "refused",
+      reason: `refused: pending tasks exceed the junior-task bounds: ${bounds.join("; ")}; re-plan them as smaller tasks with exact file touches`,
+      repairable: true,
+    }
   }
   const saved = await loadCheckpoint(root, plan.slug)
   if ((!saved || saved.phase === "landed") && pendingTasks(plan).length === 0) {
@@ -418,7 +427,7 @@ export async function implementationAdmission(
     modelExists: options.modelExists,
     signal: options.signal,
   })
-  if (modelIssue) return { kind: "refused", reason: modelIssue }
+  if (modelIssue) return { kind: "refused", reason: modelIssue, repairable: false }
   return await witnessAdmission(root, plan, config, { ...options, saved: precheck.saved })
 }
 
@@ -429,7 +438,11 @@ async function witnessAdmission(
   config: FactoryConfig,
   options: AdmissionOptions & { saved: Checkpoint | undefined },
 ): Promise<AdmissionOutcome> {
-  const refused = (reason: string): AdmissionOutcome => ({ kind: "refused", reason })
+  const refused = (reason: string): AdmissionOutcome => ({
+    kind: "refused",
+    reason,
+    repairable: true,
+  })
   const { saved, cleanupLog = options.log } = options
   await verifyPlanRecordReadiness(root, plan)
   const baseline = await verifiedExecutionBaseline(root, plan, config, cleanupLog)
@@ -459,20 +472,6 @@ async function witnessAdmission(
   })
   await baseline.unchanged()
   return { kind: "ready", evidence: [...preflight, ...execution] }
-}
-
-/**
- * Factory admission contract: a refusal or "nothing to run" message, or
- * undefined when the run may start.
- */
-export async function implementationReadiness(
-  root: string,
-  plan: Plan,
-  config: FactoryConfig,
-  options: AdmissionOptions,
-): Promise<string | undefined> {
-  const outcome = await implementationAdmission(root, plan, config, options)
-  return outcome.kind === "ready" ? undefined : outcome.reason
 }
 
 /**

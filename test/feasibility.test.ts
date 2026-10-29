@@ -17,7 +17,6 @@ import {
   feasibilityIssue,
   implementationAdmission,
   implementationPrecheck,
-  implementationReadiness,
   runPlanPreflight,
   verifyPlanningExecution,
   verifyRepairFeasibility,
@@ -346,13 +345,10 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
     modelGrammar: OPENCODE_MODEL_GRAMMAR,
     log: () => undefined,
   })
-  expect(refused).toMatchObject({ kind: "refused" })
-  expect(
-    await implementationReadiness(root, plan, config, {
-      modelGrammar: OPENCODE_MODEL_GRAMMAR,
-      log: () => undefined,
-    }),
-  ).toContain("working tree is not clean")
+  expect(refused).toMatchObject({
+    kind: "refused",
+    reason: expect.stringContaining("working tree is not clean"),
+  })
   await rm(join(root, "user.txt"))
   const done = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, status: "done" as const })) }
   expect(
@@ -380,6 +376,32 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
   expect(evidence.every((block) => logged.includes(block))).toBe(true)
 })
 
+test("only a plan's own defect makes an admission refusal repairable", async () => {
+  const { root, plan } = await fixture()
+  const config = parseFactoryConfig('base_branch="main"')
+  const broad = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, touches: ["src/**"] })) }
+  expect(await implementationPrecheck(root, broad, config)).toMatchObject({
+    kind: "refused",
+    reason: expect.stringContaining("pending tasks exceed the junior-task bounds"),
+    repairable: true,
+  })
+  // The repository's own state is the user's to fix, even when the plan is defective too.
+  expect(
+    await implementationPrecheck(root, broad, parseFactoryConfig('base_branch="trunk"')),
+  ).toMatchObject({ kind: "refused", repairable: false })
+  // A pending task without any proof is a witness-stage defect of the plan.
+  const unchecked = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, checks: [] })) }
+  expect(
+    await implementationAdmission(root, unchecked, config, {
+      modelGrammar: OPENCODE_MODEL_GRAMMAR,
+      log: () => undefined,
+    }),
+  ).toMatchObject({
+    kind: "refused",
+    repairable: true,
+  })
+})
+
 test("the structural precheck refuses, finds nothing, or proceeds without any witness", async () => {
   const { root, plan } = await fixture()
   const config = parseFactoryConfig('base_branch="main"')
@@ -395,6 +417,7 @@ test("the structural precheck refuses, finds nothing, or proceeds without any wi
   expect(await implementationPrecheck(root, plan, config)).toMatchObject({
     kind: "refused",
     reason: expect.stringContaining("working tree is not clean"),
+    repairable: false,
   })
   await rm(join(root, "user.txt"))
   const done = { ...plan, tasks: plan.tasks.map((task) => ({ ...task, status: "done" as const })) }
@@ -475,6 +498,7 @@ test("admission checks the cheap structure before configured models, then refuse
   ).toEqual({
     kind: "refused",
     reason: configuredModelRefusal("reviewer", "test/missing", OPENCODE_MODEL_GRAMMAR),
+    repairable: false,
   })
   expect(lookups).toEqual(["test/missing"])
   // The model refusal precedes every witness.

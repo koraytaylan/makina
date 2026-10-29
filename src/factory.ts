@@ -30,9 +30,11 @@ import {
   stoppedReport,
 } from "./factoryFinalize.ts"
 import {
+  type AdmissionOutcome,
+  type AdmissionPrecheck,
   configuredModelIssue,
+  implementationAdmission,
   implementationPrecheck,
-  implementationReadiness,
 } from "./feasibility.ts"
 import { pathPresent } from "./fsPath.ts"
 import {
@@ -49,6 +51,7 @@ import { INTEGRATION_CHECKOUT_NAME, loadPlan } from "./plan.ts"
 import { preserveIntegrationEdits } from "./recover.ts"
 import { committedTaskLanding } from "./repair.ts"
 import { parentAbortCause, type StopMonitor, startStopMonitor } from "./runControl.ts"
+import { isFatalRunFault } from "./selfRepair.ts"
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
 import { resolveRoleModels, roleMilestone, takeActivityWarnings } from "./sessions.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
@@ -68,10 +71,23 @@ export const INTERRUPTED_BEFORE_START =
  */
 export const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
 
+/**
+ * A run refused before admission; `repairable` when the refusal names a defect
+ * of the plan that the repair workflow may correct (see {@link AdmissionOutcome}).
+ */
+export interface AdmissionRefusal {
+  kind: "refused"
+  message: string
+  repairable: boolean
+}
+
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
-export type FactoryStart =
-  | { kind: "refused"; message: string }
-  | { kind: "started"; outcome: Promise<string> }
+export type FactoryStart = AdmissionRefusal | { kind: "started"; outcome: Promise<string> }
+
+/** A refusal no plan repair can correct. */
+function unrepairable(message: string): AdmissionRefusal {
+  return { kind: "refused", message, repairable: false }
+}
 
 /** Make the resolved role models and a shared-reviewer blind spot visible before work starts. */
 function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
@@ -96,7 +112,7 @@ function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
  * {@link resolveRoleDependencies}; the ignore-rule commit belongs to the later
  * `migrateLocalSettings`.
  */
-function preflightRefusal(deps: FactoryDeps): Promise<string | undefined> {
+function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
   ignoreRejection(
     roleMilestone(
       deps.api,
@@ -106,21 +122,38 @@ function preflightRefusal(deps: FactoryDeps): Promise<string | undefined> {
     ),
   )
   const { root, plan, config, log, signal } = deps
-  return refusalOf(() =>
-    implementationReadiness(root, plan, config, {
-      log,
-      signal,
-      modelGrammar: deps.api.modelGrammar,
-    }),
+  // A failed proof or plan record is the plan's defect; a fatal host fault is not.
+  return refusalOf(
+    () =>
+      implementationAdmission(root, plan, config, {
+        log,
+        signal,
+        modelGrammar: deps.api.modelGrammar,
+      }),
+    (error) => !isFatalRunFault(error),
   )
 }
 
-/** The refusal `work` returns, or a refusal naming the error it throws. */
-async function refusalOf(work: () => Promise<string | undefined>): Promise<string | undefined> {
+/**
+ * The refusal or "nothing to run" outcome `work` returns, or a refusal naming
+ * the error it throws, repairable as `thrownRepairable` judges that error.
+ */
+async function refusalOf(
+  work: () => Promise<AdmissionOutcome | AdmissionPrecheck>,
+  thrownRepairable: (error: unknown) => boolean,
+): Promise<AdmissionRefusal | undefined> {
   try {
-    return await work()
+    const outcome = await work()
+    if (outcome.kind === "refused") {
+      return { kind: "refused", message: outcome.reason, repairable: outcome.repairable }
+    }
+    return outcome.kind === "nothing" ? unrepairable(outcome.reason) : undefined
   } catch (error) {
-    return asRefusal(errorMessage(error))
+    return {
+      kind: "refused",
+      message: asRefusal(errorMessage(error)),
+      repairable: thrownRepairable(error),
+    }
   }
 }
 
@@ -142,7 +175,7 @@ async function refusalOf(work: () => Promise<string | undefined>): Promise<strin
  */
 export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
-    return { kind: "refused", message: INTERRUPTED_BEFORE_START }
+    return unrepairable(INTERRUPTED_BEFORE_START)
   }
   const release = await acquireLock(deps.root, deps.plan.slug)
   // acquireLock already cleared any leftover stop marker before run.lock became
@@ -162,7 +195,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     const admission = await admissionDecision(deps, monitor.controller.signal)
     if (admission.kind === "refused") {
       await abandonAdmission(deps, monitor, release)
-      return { kind: "refused", message: await recordedAdmissionRefusal(deps, admission.message) }
+      return { ...admission, message: await recordedAdmissionRefusal(deps, admission.message) }
     }
     runDeps = await admitLockedRun(deps, admission.roleDeps, monitor, sessions)
   } catch (error) {
@@ -266,28 +299,24 @@ async function admissionDecision(
   signal: AbortSignal,
 ): Promise<RoleModelResolution> {
   const reserved = reservedTaskIdRefusal(deps.plan)
-  if (reserved !== undefined) return { kind: "refused", message: reserved }
+  if (reserved !== undefined) return { kind: "refused", message: reserved, repairable: true }
   const structural = await structuralRefusal(deps)
-  if (structural !== undefined) return { kind: "refused", message: structural }
+  if (structural !== undefined) return structural
   const resolution = await resolveRoleDependencies(deps)
   if (resolution.kind === "refused") return resolution
   const refusal = await preflightRefusal({ ...deps, signal })
   if (signal.aborted) {
-    return {
-      kind: "refused",
-      message: `stopped safely before admission: ${parentAbortCause(signal.reason)}`,
-    }
+    return unrepairable(`stopped safely before admission: ${parentAbortCause(signal.reason)}`)
   }
-  if (refusal !== undefined) return { kind: "refused", message: refusal }
-  return resolution
+  return refusal ?? resolution
 }
 
-/** The cheap structural admission refusal or "nothing to run" message; a failed read refuses too. */
-function structuralRefusal(deps: FactoryDeps): Promise<string | undefined> {
-  return refusalOf(async () => {
-    const precheck = await implementationPrecheck(deps.root, deps.plan, deps.config)
-    return precheck.kind === "proceed" ? undefined : precheck.reason
-  })
+/** The cheap structural admission refusal or "nothing to run" outcome; a failed read refuses too. */
+function structuralRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
+  return refusalOf(
+    () => implementationPrecheck(deps.root, deps.plan, deps.config),
+    () => false,
+  )
 }
 
 /**
@@ -370,9 +399,7 @@ export async function runFactory(deps: FactoryDeps): Promise<string> {
 }
 
 /** Pinned role dependencies, or the refusal of a configured model the catalog lacks. */
-type RoleModelResolution =
-  | { kind: "refused"; message: string }
-  | { kind: "admitted"; roleDeps: FactoryDeps }
+type RoleModelResolution = AdmissionRefusal | { kind: "admitted"; roleDeps: FactoryDeps }
 
 /** Roles whose unset model inherits the main-chat selection, in refusal-precedence order. */
 const INHERITING_ROLES = ["orchestrator", "developer", "reviewer", "architect"] as const
@@ -412,7 +439,7 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
     modelExists: (model) => available(model),
   })
   if (refusal) {
-    return { kind: "refused", message: refusal }
+    return unrepairable(refusal)
   }
   const models = await resolveRoleModels({
     api: deps.api,

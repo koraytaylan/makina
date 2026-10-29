@@ -814,6 +814,11 @@ async function startResumedRun(
     }
     return "abandoned"
   }
+  if (admission.kind === "refused" && admission.repairable) {
+    clearAutoResumeMarker(root, slug)
+    repairRefusedAdmission(dependencies, admission.message, input, priorAttempts)
+    return "started"
+  }
   if (admission.kind === "refused") {
     // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
     const refused = isRetainableRefusal(admission.message)
@@ -995,13 +1000,14 @@ async function selfRepairCause(
  * Repair a failed run until an admission resumes it, under the plan's
  * kill-switch marker and the plugin lifetime, holding the plan's self-repair
  * lock so stop routes reach the repair. An unload leaves a resume marker so the
- * next makina load continues the repair.
+ * next makina load continues the repair, unless `priorAttempts` is undefined:
+ * a plan refused at a manual start has no saved run a reload could continue.
  */
 async function repairFailedRun(
   deps: RunDependencies,
   cause: string,
   supervision: RunSupervision,
-  priorAttempts: number,
+  priorAttempts: number | undefined,
 ): Promise<{ outcome: Promise<string> } | RepairEnd> {
   const { api, log, root, invokingSessionID } = deps
   const { slug, relPath: planPath } = deps.plan
@@ -1045,6 +1051,9 @@ async function repairFailedRun(
       return resumed
     }
     if (lifetime.signal.aborted) {
+      if (priorAttempts === undefined) {
+        return { kind: "unloaded" }
+      }
       const marker = { at: Date.now(), attempts: priorAttempts + 1, reason: SELF_REPAIR_REASON }
       if (!writeAutoResumeMarker(root, slug, marker)) {
         log(`makina could not record the self-repair resume marker for ${slug}`)
@@ -1058,6 +1067,64 @@ async function repairFailedRun(
       log(`makina could not release the self-repair lock of ${slug}: ${errorMessage(error)}`),
     )
   }
+}
+
+/**
+ * Repair a plan whose admission was refused for a defect of the plan itself,
+ * then start it, in the background: the refusal is the blocker the automatic
+ * repair removes, and the run it starts is supervised and reported like any
+ * other. The invoking location stays loaded and unload waits until the repair
+ * either hands its run over or ends; a repair a stop or unload ended is
+ * reported with the refusal it was repairing. `priorAttempts` is as in
+ * {@link repairFailedRun}.
+ */
+function repairRefusedAdmission(
+  deps: RunDependencies,
+  refusal: string,
+  supervision: RunSupervision,
+  priorAttempts: number | undefined,
+): void {
+  const { api, log } = deps
+  const { relPath: planPath } = deps.plan
+  const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
+  const repair = async (): Promise<void> => {
+    try {
+      const repaired = await repairFailedRun(deps, refusal, supervision, priorAttempts)
+      if ("outcome" in repaired) {
+        deliverRunReport(deps, repaired.outcome, supervision, priorAttempts ?? 0)
+        return
+      }
+      if (repaired.kind === "yielded") {
+        return
+      }
+      const notify = notifier(api, deps.invokingSessionID)
+      if (repaired.kind === "unloaded" && priorAttempts === undefined) {
+        await notify.notice(admissionRepairUnloadedNotice(planPath))
+        return
+      }
+      if (repaired.kind === "unloaded") {
+        await notify.notice(selfRepairUnloadedNotice(planPath))
+        return
+      }
+      await notify.report(
+        `Makina factory report for ${planPath}:\n\n${refusal}\n\nAutomatic repair stopped: ${repaired.reason}`,
+      )
+    } finally {
+      await releaseLocation()
+    }
+  }
+  ignoreRejection(
+    supervision.lifetime.hold(
+      repair().catch((error: unknown) =>
+        log(`makina admission repair of ${planPath} failed: ${errorMessage(error)}`),
+      ),
+    ),
+  )
+}
+
+/** The notice for a refused plan whose automatic repair a host unload interrupted before any run was saved. */
+function admissionRepairUnloadedNotice(planPath: string): string {
+  return `Makina's automatic repair of ${planPath} was interrupted by a host plugin reload before the run started; run /makina-implement ${planPath} to repair and start it again.`
 }
 
 /** Admit a repaired run again with its plan and settings reloaded, since the repair may have amended them. */
@@ -1826,7 +1893,7 @@ async function implementTool(
     if (await selfRepairIsLive(root, deps.plan.slug).catch(() => true)) {
       return failedStart(
         new Error(
-          `refused: makina is repairing the failed run of ${planPath} automatically and resumes it itself; stop the repair with /makina-stop-plan ${planPath} to take over`,
+          `refused: makina is repairing ${planPath} automatically and starts it itself; stop the repair with /makina-stop-plan ${planPath} to take over`,
         ),
       )
     }
@@ -1841,6 +1908,12 @@ async function implementTool(
       case "failed":
         return failedStart(admission.error)
       case "refused":
+        if (admission.repairable) {
+          repairRefusedAdmission(deps, admission.message, dependencies, undefined)
+          return {
+            content: `Makina could not start ${planPath} yet: ${refusalReason(admission.message)}. Makina is repairing the plan automatically and starts the run once an independent review accepts the repair; repair progress and the verified final report will arrive in this conversation, and /makina-stop-plan ${planPath} stops the repair.`,
+          }
+        }
         return refusedStart(admission.message, framed)
       case "cancelled":
         return cancelledStart(admission, framed)

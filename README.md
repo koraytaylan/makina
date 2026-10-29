@@ -567,6 +567,16 @@ failed run. A failed run that no makina instance is repairing — one that faile
 while its host was closed, or before automatic repair existed — is adopted the
 same way when makina next loads for that conversation's location, unless a stop
 ended its earlier repair.
+A start refused for a defect of the plan itself — a task outside the
+junior-task bounds, a reserved task id, a missing feasibility row, proof or
+execution witness, or a failing preflight or witness — is repaired the same way
+instead of being reported as refused: `makina_implement` returns that it is
+repairing the plan, the refusal is the blocker the repair removes, and the run
+starts once the repair is accepted, delivering its final report as usual. A
+refusal the user must resolve (outside Git, the wrong branch, a dirty tree, an
+unfinished dependency plan or an unavailable model) is still reported at once.
+A stop during that repair reports the refusal and the stop, and a plugin unload
+before any run was saved asks for `/makina-implement` again.
 
 `/makina-config` runs from the plugin's TUI entry (`src/tui.ts`, loaded via
 `tui.ts` beside `index.ts`): a base branch prompt, a land strategy select,

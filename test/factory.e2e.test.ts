@@ -8808,7 +8808,7 @@ test("a live run lock refuses before any preflight or execution witness runs", a
     integration: ACCEPT,
   })
   const feasibility = await import("../src/feasibility.ts")
-  const readiness = spyOn(feasibility, "implementationReadiness")
+  const readiness = spyOn(feasibility, "implementationAdmission")
   const release = await acquireLock(h.root, "0001-add-math-module")
   try {
     const refused = await h.run().then(

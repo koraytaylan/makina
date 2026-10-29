@@ -20,6 +20,7 @@ import {
 import {
   acquireLock,
   LOCK_STALE_MS,
+  loadCheckpoint,
   requestStop,
   slugDir,
   stopRequestPath,
@@ -34,6 +35,7 @@ import {
   MAX_ANCHOR_STARTS,
 } from "../src/opencode/locationAnchor.ts"
 import { anchorFailureNotice, setupMakina } from "../src/opencode/plugin.ts"
+import { MAX_TASK_TOUCHES } from "../src/plan.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,
@@ -995,7 +997,7 @@ test("a manual start is refused while an automatic repair owns the failed run", 
     JSON.stringify({ pid: process.pid }),
   )
   expect(await executeFactory(tool)).toBe(
-    "Makina factory refused to start: makina is repairing the failed run of docs/plans/0001-result automatically and resumes it itself; stop the repair with /makina-stop-plan docs/plans/0001-result to take over",
+    "Makina factory refused to start: makina is repairing docs/plans/0001-result automatically and starts it itself; stop the repair with /makina-stop-plan docs/plans/0001-result to take over",
   )
   expect(api.children).toEqual([])
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
@@ -1145,6 +1147,73 @@ test("a failed run is repaired automatically, resumed, and reported once, when i
   expect(await Bun.file(join(root, "docs/plans/0001-result/STATUS.md")).text()).toContain(
     "status: completed",
   )
+})
+
+/** The fixture's task record, and its touches widened past the junior-task bounds. */
+const RESULT_TASK_PATH = "docs/plans/0001-result/tasks/0101-result.md"
+const EXACT_TOUCH = "touches: [src/result.ts]"
+const BROAD_TOUCHES = `touches: [${Array.from({ length: MAX_TASK_TOUCHES + 1 }, (_, index) => `src/result${index}.ts`).join(", ")}]`
+
+/** Commit too many touches into the fixture task, so admission refuses the plan for its own defect. */
+async function commitBroadTouches(): Promise<void> {
+  const path = join(root, RESULT_TASK_PATH)
+  await writeFile(path, (await readFile(path, "utf8")).replace(EXACT_TOUCH, BROAD_TOUCHES))
+  await commitAll(root, "docs: broaden the task touches")
+}
+
+test("a start refused for a defect of the plan is repaired automatically, then started and reported once", async () => {
+  await repository(PASSING_PROOF_SETTINGS, {
+    preflight: READY_PREFLIGHT,
+    architecture: READY_ARCHITECTURE,
+  })
+  await commitBroadTouches()
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  api.repairWorker = async (role) => {
+    if (role === "reviewer") {
+      return JSON.stringify({
+        verdict: "ACCEPT",
+        findings: [],
+        targets: [RESULT_SLUG],
+        checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
+      })
+    }
+    // The repair narrows the task to the one file it edits and commits the corrected record.
+    const path = join(root, RESULT_TASK_PATH)
+    await writeFile(path, (await readFile(path, "utf8")).replace(BROAD_TOUCHES, EXACT_TOUCH))
+    await commitAll(root, "docs: name the task's exact touch")
+    return completeReport("Narrowed the task's touches to the one file it edits.")
+  }
+  const started = await executeFactory(tool)
+  expect(started).toStartWith(
+    "Makina could not start docs/plans/0001-result yet: pending tasks exceed the junior-task bounds",
+  )
+  expect(started).toContain("Makina is repairing the plan automatically")
+  const notice = await api.waitForNoticeContaining("is repairing the run of docs/plans/0001-result")
+  expect(String(notice.description)).toContain("junior-task bounds")
+  const report = await api.waitForReportContaining("completed: plan 0001-result")
+  expect(factoryReports(api)).toEqual([report])
+  expect(
+    api.children.filter((child) => String(child.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)),
+  ).toHaveLength(1)
+})
+
+test("a stopped repair of a refused start reports the refusal and the stop without starting the run", async () => {
+  await repository()
+  await commitBroadTouches()
+  const before = await gitOk(root, ["rev-parse", "HEAD"])
+  const api = new CommandSessions()
+  const { tool } = await command(api)
+  api.onRepair = () => requestStop(root, RESULT_SLUG, "dashboard")
+  expect(await executeFactory(tool)).toContain("Makina is repairing the plan automatically")
+  const report = await api.waitForReportContaining("Automatic repair stopped:")
+  expect(report).toContain(
+    "Makina factory report for docs/plans/0001-result:\n\nrefused: pending tasks exceed the junior-task bounds",
+  )
+  expect(factoryReports(api)).toEqual([report])
+  expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
+  expect(await loadCheckpoint(root, RESULT_SLUG)).toBeUndefined()
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
 test("a dashboard stop request stops the background run and resume completes", async () => {
@@ -1357,6 +1426,22 @@ test("a refused auto-resume names its cause to the invoking conversation", async
     attempts: 2,
     reason: "plugin unloaded",
   })
+})
+
+test("an auto-resume refused for a defect of the plan is repaired instead of reported as refused", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  await commitBroadTouches()
+  api.onRepair = () => requestStop(root, RESULT_SLUG, "dashboard")
+  await command(api)
+  const notice = await api.waitForNoticeContaining("is repairing the run of docs/plans/0001-result")
+  expect(String(notice.description)).toContain("junior-task bounds")
+  const report = await api.waitForReportContaining("Automatic repair stopped:")
+  expect(report).toContain("refused: pending tasks exceed the junior-task bounds")
+  expect(resumeNotice(api)).toBeUndefined()
+  // The repair took the resume over, so no marker restarts it on the next load.
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
 test("a refused implementation admission is durably recorded under its plan with the same reason", async () => {
