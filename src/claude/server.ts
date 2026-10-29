@@ -73,20 +73,23 @@ async function serveSession(credentialRoot: string): Promise<void> {
   process.stdout.on("error", (error: unknown) => {
     reportWriteFailure?.(error)
   })
-  await lifecycle.run(
-    frameChunks(process.stdin),
-    (line, onFailure) => {
-      reportWriteFailure = onFailure
-      process.stdout.write(`${line}\n`, (error) => {
-        if (error) {
-          onFailure(error)
-        }
-      })
-    },
-    controller.signal,
-  )
-  // Release stdin so a pending read cannot keep the process alive after the unload.
-  process.stdin.destroy()
+  try {
+    await lifecycle.run(
+      frameChunks(process.stdin),
+      (line, onFailure) => {
+        reportWriteFailure = onFailure
+        process.stdout.write(`${line}\n`, (error) => {
+          if (error) {
+            onFailure(error)
+          }
+        })
+      },
+      controller.signal,
+    )
+  } finally {
+    // Release stdin on every exit, including a failed run, so a pending read cannot keep the process alive.
+    process.stdin.destroy()
+  }
 }
 
 if (import.meta.main) {

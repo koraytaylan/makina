@@ -56,6 +56,44 @@ function sender(server: Subprocess<"pipe", "pipe", "ignore">): (message: unknown
   }
 }
 
+test("a failed reply write unloads the served session and exits the server with a failure", async () => {
+  const project = await scratch()
+  const stateHome = await scratch()
+  const credentialRoot = await scratch()
+  const server = Bun.spawn([process.execPath, SERVER_ENTRY], {
+    env: {
+      ...Bun.env,
+      [PROJECT_DIR_VARIABLE]: project,
+      [SESSION_VARIABLE]: "write-failure-session",
+      [STATE_HOME_VARIABLE]: stateHome,
+      [CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
+    },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  try {
+    // Closing the read end makes the initialize reply's write fail, which owes one unload and a failure exit.
+    await server.stdout.cancel()
+    sender(server)({
+      jsonrpc: "2.0",
+      id: INITIALIZE_ID,
+      method: "initialize",
+      params: { protocolVersion: MCP_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: {} },
+    })
+    const stderr = new Response(server.stderr).text()
+    expect(await within(server.exited, "server exit after a failed write", REPLY_TIMEOUT_MS)).toBe(
+      1,
+    )
+    expect(await within(stderr, "server stderr", REPLY_TIMEOUT_MS)).toContain(
+      "claude server could not write a reply",
+    )
+  } finally {
+    server.kill()
+    await server.exited
+  }
+})
+
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   test(`${signal} unloads a served session: a held host_poll is answered closed and the server exits 0`, async () => {
     const project = await scratch()
