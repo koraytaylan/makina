@@ -1,0 +1,134 @@
+import { afterEach, expect, test } from "bun:test"
+import { realpath, stat } from "node:fs/promises"
+import { join } from "node:path"
+import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
+import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import {
+  CLOSE_GRACE_MS,
+  closeStartedRoles,
+  exitOf,
+  NO_SIGNAL,
+  OCTAL_MODE_BITS,
+  runTurn,
+  startStub,
+  treeSnapshot,
+  turnEventsOf,
+} from "./claudeRoleProcessHarness.ts"
+import { scratchDirectories } from "./execution.ts"
+import { stubFlags } from "./fixtures/claudeStub.ts"
+import { STUB_INIT, STUB_MODE } from "./fixtures/claudeStubNames.ts"
+import { within } from "./timing.ts"
+
+const scratch = scratchDirectories("claude-role-process-")
+afterEach(closeStartedRoles)
+
+test("a turn whose init omits a configured MCP server fails", async () => {
+  const { role } = await startStub(scratch, { [STUB_INIT]: '{"mcp_servers":[]}' })
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.error).toBe("role init does not report MCP server makina")
+})
+
+test("a result that arrives before its turn's init fails the turn", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "no-init" })
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.error).toBe("role result arrived before its init was validated")
+})
+
+test("a result that names another session fails the turn", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "result-session" })
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.error).toBe("role result reports session 00000000-0000-4000-8000-000000000000")
+})
+
+test("a second result with no turn in flight fails the process", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "double-result" })
+  expect((await runTurn(role, "admission-1", "task")).outcome).toBe("succeeded")
+  expect((await exitOf(role)).signal).toBe("SIGKILL")
+})
+
+test("a malformed stream record fails the turn in flight", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "garbage" })
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.outcome).toBe("failed")
+  expect(turn.error).toContain("role stream record is malformed")
+})
+
+test("an oversized stream record fails the turn in flight", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "oversize" })
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.error).toContain("exceeded")
+})
+
+test("a process that exits mid-turn fails the turn with its exit code", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "exit-on-turn" })
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.outcome).toBe("failed")
+  expect(turn.error).toContain("exited with code 3 before its turn result")
+})
+
+test("send refuses an empty admission, empty text, a reused admission and a second turn in flight", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "hang-turn" })
+  const before = role.events().length
+  await expect(role.send("", "task")).rejects.toThrow("turn admission id is empty")
+  await expect(role.send("admission-1", "")).rejects.toThrow("turn text is empty")
+  await within(role.send("admission-1", "task"), "send")
+  await expect(role.send("admission-2", "again")).rejects.toThrow("a turn is already in flight")
+  await within(role.interrupt(NO_SIGNAL), "interrupt")
+  await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  const settled = role.events().length
+  await expect(role.send("admission-1", "task")).rejects.toThrow(
+    "admission admission-1 was already sent",
+  )
+  expect(turnEventsOf(role).map((event) => event.admissionId)).toEqual(["admission-1"])
+  expect(role.events().length).toBe(settled)
+  expect(settled).toBeGreaterThan(before)
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
+test("send refuses text over the turn bound and leaves the role idle", async () => {
+  const { role } = await startStub(scratch)
+  await expect(role.send("admission-1", "x".repeat(MAX_ROLE_TURN_BYTES + 1))).rejects.toThrow(
+    `turn text exceeds ${MAX_ROLE_TURN_BYTES} bytes`,
+  )
+  expect((await runTurn(role, "admission-2", "fits")).outcome).toBe("succeeded")
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
+test("send and interrupt refuse a role that was never started", async () => {
+  const root = await realpath(await scratch())
+  const role = createRoleProcessFactory(() => stubFlags())(join(root, "unused"))
+  await expect(role.send("admission-1", "task")).rejects.toThrow(
+    "role process has not been started",
+  )
+  await expect(role.interrupt(NO_SIGNAL)).rejects.toThrow("role process has not been started")
+  await expect(role.awaitTurn("admission-1", NO_SIGNAL)).rejects.toThrow(
+    "no turn was admitted as admission-1",
+  )
+  expect(role.events()).toEqual([])
+})
+
+test("send refuses a role whose process has exited", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "exit-on-turn" })
+  await runTurn(role, "admission-1", "task")
+  await expect(role.send("admission-2", "again")).rejects.toThrow("is no longer running")
+})
+
+test("a missing turn admission is refused with its id", async () => {
+  const { role } = await startStub(scratch)
+  await expect(role.awaitTurn("never-sent", NO_SIGNAL)).rejects.toThrow(
+    "no turn was admitted as never-sent",
+  )
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
+test("a started role's state directory holds private files and no pid record once closed", async () => {
+  const { spec, role } = await startStub(scratch)
+  const names = ["mcp.json", "rules.json", "role.json", "stream.jsonl"]
+  const entries = await Promise.all(names.map((name) => stat(join(spec.stateDir, name))))
+  for (const entry of entries) {
+    expect(entry.mode % OCTAL_MODE_BITS).toBe(PRIVATE_FILE_MODE)
+  }
+  await within(role.close(CLOSE_GRACE_MS), "close")
+  expect(await treeSnapshot(spec.stateDir)).not.toContain("pid.json")
+})

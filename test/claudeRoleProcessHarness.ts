@@ -1,0 +1,159 @@
+/**
+ * Shared fixtures of the role process suites: a stub launcher, the start and turn helpers, and the
+ * process-tree and record readers.
+ */
+
+import { randomUUID } from "node:crypto"
+import { readdir, readFile, realpath } from "node:fs/promises"
+import { join } from "node:path"
+import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContract.ts"
+import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { settleAll } from "../src/dispose.ts"
+import { errorMessage } from "../src/errorMessage.ts"
+import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
+import { within } from "./timing.ts"
+
+/** Every role a test started successfully, closed after it so a failed test cannot block the next one's session. */
+const startedRoles = new Set<RoleProcess>()
+/** Closes every role a finished test started; each test file runs it after every test. */
+async function closeStartedRoles(): Promise<void> {
+  const roles = [...startedRoles]
+  startedRoles.clear()
+  await settleAll(
+    roles.map((role) => role.close(SHORT_GRACE_MS)),
+    (failed) => `${failed} role process(es) failed to close`,
+  )
+}
+
+const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
+const OTHER_SESSION_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
+const NO_SIGNAL = new AbortController().signal
+const EXIT_WAIT_MS = 10_000
+/** The low nine permission bits of a file mode, and the mode a private file gets. */
+const TMP_VARIABLE = "TMPDIR"
+const PATH_VARIABLE = "PATH"
+const OCTAL_MODE_BITS = 0o1000
+
+const CLOSE_GRACE_MS = 1000
+/** How long the abandoned-interrupt test waits before its interrupt's own signal gives up. */
+const ABANDON_AFTER_MS = 100
+const SHORT_GRACE_MS = 100
+const IDLE_GRACE_MS = 5000
+const INTERRUPT_GRACE_MS = 2000
+const ABORT_AFTER_MS = 50
+const COMPACT_PRE_TOKENS = 25_563
+
+/** Starts `role` and records it for the afterEach close once the start has succeeded. */
+async function startRole(role: RoleProcess, spec: RoleSpec, signal: AbortSignal): Promise<void> {
+  await role.start(spec, signal)
+  startedRoles.add(role)
+}
+
+interface Harness {
+  readonly root: string
+  readonly spec: RoleSpec
+  readonly role: RoleProcess
+}
+
+/** A role on the stub, started in a fresh checkout; `env` sets the stub's scenario. */
+async function startStub(
+  makeScratch: () => Promise<string>,
+  env: Record<string, string> = {},
+  overrides: Partial<RoleSpec> = {},
+  sessionId = randomUUID(),
+): Promise<Harness> {
+  const root = await realpath(await makeScratch())
+  const executable = await writeClaudeLauncher(root)
+  const spec = stubSpec(root, sessionId, {
+    env: { [TMP_VARIABLE]: join(root, "tmp"), ...env },
+    ...overrides,
+  })
+  const role = createRoleProcessFactory(() => stubFlags())(executable)
+  await within(startRole(role, spec, NO_SIGNAL), "start")
+  return { root, spec, role }
+}
+
+async function runTurn(role: RoleProcess, admissionId: string, text: string) {
+  await within(role.send(admissionId, text), "send")
+  return within(role.awaitTurn(admissionId, NO_SIGNAL), `turn ${admissionId}`)
+}
+
+function turnEventsOf(role: RoleProcess): Extract<RoleEvent, { kind: "turn" }>[] {
+  return role
+    .events()
+    .filter((event): event is Extract<RoleEvent, { kind: "turn" }> => event.kind === "turn")
+}
+
+/** Settles the role's exit; the bounded wait fails the test instead of hanging. */
+function exitOf(role: RoleProcess) {
+  return within(role.exited, "exit", EXIT_WAIT_MS)
+}
+
+/** The launch record the stub writes when it starts. */
+interface LaunchRecord {
+  readonly argv: string[]
+  readonly cwd: string
+  readonly pid: number
+  readonly env: Record<string, string>
+}
+
+async function launchRecord(path: string): Promise<LaunchRecord> {
+  return JSON.parse(await readFile(path, "utf8"))
+}
+
+/** Starts a role whose start must be refused, returning the rejection message. */
+async function startRejection(root: string, spec: RoleSpec): Promise<string> {
+  const executable = await writeClaudeLauncher(root)
+  const role = createRoleProcessFactory(() => stubFlags())(executable)
+  return within(
+    startRole(role, spec, NO_SIGNAL).then(
+      () => "started",
+      (error: unknown) => errorMessage(error),
+    ),
+    "refused start",
+  )
+}
+
+/** Entries of a directory, or none when it does not exist. */
+async function treeSnapshot(directory: string): Promise<string[]> {
+  return (await readdir(directory).catch(() => [])).sort()
+}
+
+/** Longest the event-flood turn may take: its records are written and parsed before the process is killed. */
+
+const FLOOD_TEST_TIMEOUT_MS = 60_000
+
+/** Longest a close that must escalate to SIGKILL may take: its grace plus the TERMINATE grace. */
+
+const ESCALATION_TEST_TIMEOUT_MS = 20_000
+
+export {
+  ABANDON_AFTER_MS,
+  ABORT_AFTER_MS,
+  CLOSE_GRACE_MS,
+  COMPACT_PRE_TOKENS,
+  closeStartedRoles,
+  ESCALATION_TEST_TIMEOUT_MS,
+  EXIT_WAIT_MS,
+  exitOf,
+  FLOOD_TEST_TIMEOUT_MS,
+  type Harness,
+  IDLE_GRACE_MS,
+  INTERRUPT_GRACE_MS,
+  type LaunchRecord,
+  launchRecord,
+  NO_SIGNAL,
+  OCTAL_MODE_BITS,
+  OTHER_SESSION_ID,
+  PATH_VARIABLE,
+  runTurn,
+  SESSION_ID,
+  SHORT_GRACE_MS,
+  startedRoles,
+  startRejection,
+  startRole,
+  startStub,
+  TMP_VARIABLE,
+  treeSnapshot,
+  turnEventsOf,
+}
