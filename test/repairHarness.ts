@@ -3,10 +3,19 @@ import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
+import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { Info } from "@opencode/plugin/promise/tool"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
+import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
-import type { PromptInput, SessionApi } from "../src/sessions.ts"
+import {
+  finishRoleSession,
+  type PromptInput,
+  type SessionApi,
+  spawnSession,
+} from "../src/sessions.ts"
+import type { Gate } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
@@ -269,4 +278,71 @@ async function seedRepairPlan(root: string): Promise<void> {
   )
   await gitOk(root, ["add", "--", "docs/plans"])
   await gitOk(root, ["commit", "-qm", "test: seed published repair target"])
+}
+
+/** A committed Git checkout, the kind of directory every factory role works in; removed by `cleanups`. */
+export async function roleCheckout(cleanups: Array<() => Promise<void>>): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "makina-role-checkout-"))
+  cleanups.push(() => removeFixtures([root]))
+  await initTestRepository(root)
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
+  return root
+}
+
+/**
+ * A native-shaped plugin host over the repair session harness with the makina
+ * session adapter installed, in a committed checkout; `spawn` starts a role
+ * session there or in another directory. Everything is disposed by `cleanups`.
+ */
+export async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
+  const root = await mkdtemp(join(tmpdir(), "makina-native-plugin-"))
+  // Roles verify in a Git checkout, whose state the checked sweep guards.
+  await initTestRepository(root)
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
+  const native = repairSessionHarness(root)
+  const tools = new Map<string, Info>()
+  const namespaces: unknown[] = []
+  const context = {
+    session: native.api,
+    tool: {
+      transform: (callback: (editor: unknown) => void) => {
+        callback({
+          namespace: (info: unknown) => namespaces.push(info),
+          add: (tool: Info) => tools.set(tool.name, tool),
+        })
+        return Promise.resolve({ dispose: () => Promise.resolve() })
+      },
+    },
+  } as unknown as PluginContext
+  const hooks = withPluginHooks(context)
+  const isolated = await pluginSessions(hooks.context)
+  const children: string[] = []
+  cleanups.push(async () => {
+    await Promise.all(children.map((id) => finishRoleSession(isolated.api, "parent", id)))
+    await isolated.dispose()
+    await removeFixtures([root])
+  })
+  return {
+    root,
+    native,
+    hooks,
+    isolated,
+    tools,
+    namespaces,
+    spawn: async (directory = root, verification?: Gate[], unrestrictedVerification = false) => {
+      await mkdir(directory, { recursive: true })
+      const id = await spawnSession(isolated.api, {
+        parentID: "parent",
+        directory,
+        title: "Role environment regression",
+        agent: "build",
+        model: "test/main",
+        permissions: [],
+        verification,
+        unrestrictedVerification,
+      })
+      children.push(id)
+      return id
+    },
+  }
 }

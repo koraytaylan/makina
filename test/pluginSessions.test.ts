@@ -1,10 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
-import { access, mkdir, mkdtemp } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { access, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
+import type { ToolContext } from "@opencode/plugin/promise/tool"
 import {
   CLEARED_TOOL_OUTPUT,
   CONTEXT_CLEAR_TRIGGER_BYTES,
@@ -13,11 +12,10 @@ import {
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
 import type { GateResult } from "../src/gates.ts"
-import { gitOk } from "../src/git.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
-import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
+import { finishRoleSession, promptAndExtract } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import {
   CHECK_SELECTION_ERROR,
@@ -26,9 +24,8 @@ import {
   UNBOUND_VERIFICATION_ERROR,
   unapprovedGateError,
 } from "../src/verification.ts"
-import { initTestRepository, removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
-import { repairSessionHarness } from "./repairHarness.ts"
+import { pluginSessionsFixture, roleCheckout } from "./repairHarness.ts"
 import { within } from "./timing.ts"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -36,58 +33,8 @@ afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((close) => close()))
 })
 
-async function fixture() {
-  const root = await mkdtemp(join(tmpdir(), "makina-native-plugin-"))
-  // Roles verify in a Git checkout, whose state the checked sweep guards.
-  await initTestRepository(root)
-  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
-  const native = repairSessionHarness(root)
-  const tools = new Map<string, Info>()
-  const namespaces: unknown[] = []
-  const context = {
-    session: native.api,
-    tool: {
-      transform: (callback: (editor: unknown) => void) => {
-        callback({
-          namespace: (info: unknown) => namespaces.push(info),
-          add: (tool: Info) => tools.set(tool.name, tool),
-        })
-        return Promise.resolve({ dispose: () => Promise.resolve() })
-      },
-    },
-  } as unknown as PluginContext
-  const hooks = withPluginHooks(context)
-  const isolated = await pluginSessions(hooks.context)
-  const children: string[] = []
-  cleanups.push(async () => {
-    await Promise.all(children.map((id) => finishRoleSession(isolated.api, "parent", id)))
-    await isolated.dispose()
-    await removeFixtures([root])
-  })
-  return {
-    root,
-    native,
-    hooks,
-    isolated,
-    tools,
-    namespaces,
-    spawn: async (directory = root, verification?: Gate[], unrestrictedVerification = false) => {
-      await mkdir(directory, { recursive: true })
-      const id = await spawnSession(isolated.api, {
-        parentID: "parent",
-        directory,
-        title: "Role environment regression",
-        agent: "build",
-        model: "test/main",
-        permissions: [],
-        verification,
-        unrestrictedVerification,
-      })
-      children.push(id)
-      return id
-    },
-  }
-}
+const committedCheckout = () => roleCheckout(cleanups)
+const fixture = () => pluginSessionsFixture(cleanups)
 
 const ENV_PROBE = 'printf "%s|%s" "$TMPDIR" "$CARGO_TARGET_DIR"'
 
@@ -232,9 +179,10 @@ test("bound factory roles run their whole catalog but cannot launch shells or un
 
 test("a host failure running a role's catalog is refused as ok:false rather than thrown", async () => {
   const h = await fixture()
-  const outside = await mkdtemp(join(tmpdir(), "makina-not-a-checkout-"))
-  cleanups.push(() => removeFixtures([outside]))
+  const outside = await committedCheckout()
   const worker = await h.spawn(outside, [{ name: "focused", command: "true", scope: "task" }])
+  // The checkout stops being a repository after the role started, so the checked sweep cannot run.
+  await rm(join(outside, ".git"), { recursive: true, force: true })
   const execution = { sessionID: worker, signal: new AbortController().signal } as ToolContext
   const refused = JSON.parse(
     String((await h.tools.get("verify")?.execute({ all: true }, execution))?.content),
@@ -362,7 +310,9 @@ interface RegistryView {
 function registryView(): RegistryView {
   const host = globalThis as typeof globalThis & Record<symbol, RegistryView | undefined>
   const registry = host[Symbol.for("opencode-makina.role-shell-environments")]
-  if (!registry) throw new Error("session environment registry is not initialized")
+  if (!registry) {
+    throw new Error("session environment registry is not initialized")
+  }
   return registry
 }
 
@@ -398,9 +348,10 @@ test("a rejected tool disposal still releases every hook and purges only this ad
   const other = await pluginSessions(disposalContext([]))
   cleanups.push(other.dispose)
   const variables = { TMPDIR: "/scratch/owned" }
-  await owned.api.environment?.({ sessionID: "owned-role", variables })
+  const checkout = await committedCheckout()
+  await owned.api.environment?.({ sessionID: "owned-role", variables, checkout })
   await owned.api.prompt({ sessionID: "owned-role", text: "work", id: "admission" })
-  await other.api.environment?.({ sessionID: "other-role", variables })
+  await other.api.environment?.({ sessionID: "other-role", variables, checkout })
   await other.api.prompt({ sessionID: "other-role", text: "work", id: "admission" })
   const registry = registryView()
   expect(registry.prompts.has("owned-role")).toBe(true)
@@ -541,7 +492,11 @@ function oversizedRequest(): Array<{ content: unknown[] }> {
 test("a factory role's requests clear old tool outputs, while other sessions' requests are untouched", async () => {
   const { adapter, step } = await holdingAdapter()
   cleanups.push(adapter.dispose)
-  await adapter.api.environment?.({ sessionID: "role", variables: {} })
+  await adapter.api.environment?.({
+    sessionID: "role",
+    variables: {},
+    checkout: await committedCheckout(),
+  })
   const role = oversizedRequest()
   const other = oversizedRequest()
   const untouched = JSON.stringify(other)

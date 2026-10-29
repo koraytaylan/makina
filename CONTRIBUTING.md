@@ -443,6 +443,11 @@ reviewers must check these manually:
   pre-existing only when the gate's own command also fails on the task's review
   base in a disposable checkout; a timeout, failed setup or host-detected
   violation, on the task or the base, is never excused or remembered.
+- A factory role writes only inside its own checkout: on OpenCode its file tools
+  refuse a path elsewhere in the repository, and its shell runs in a bubblewrap
+  sandbox with the repository read-only except that checkout and its own Git
+  directory; where no sandbox is available, a shell command that changed the
+  repository's main working tree fails instead.
 - A factory role's model request may clear only its oldest tool outputs, never
   its most recent ones, a prompt, a reply or the stored transcript, and an
   output once cleared stays cleared for the turn so the request prefix only

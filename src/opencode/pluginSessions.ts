@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
+import { checkoutSnapshot } from "../checkoutSnapshot.ts"
 import { clearOldToolOutputs } from "../contextBudget.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
@@ -9,6 +10,14 @@ import { noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
+import {
+  type Confinement,
+  confinedCommand,
+  confinedWriteAllowed,
+  confinementRefusal,
+  roleConfinement,
+  sandboxAvailable,
+} from "../roleConfinement.ts"
 import type { PromptInput, SessionApi } from "../sessions.ts"
 import { verificationShellRestricted } from "../verification.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
@@ -33,6 +42,10 @@ export function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
 interface RoleEnvironment {
   owner: symbol
   variables: Record<string, string>
+  /** Where the role may write; absent for an environment registered before confinement existed. */
+  confinement?: Confinement
+  /** Whether its shell commands run in a bubblewrap sandbox enforcing the confinement. */
+  sandboxed?: boolean
   /** Tool call ids whose outputs this role's requests no longer resend. */
   clearedToolOutputs?: Set<string>
 }
@@ -46,7 +59,7 @@ interface HeldExecution {
 
 interface EnvironmentRegistry {
   sessions: Map<string, RoleEnvironment>
-  execution: AsyncLocalStorage<Record<string, string> | undefined>
+  execution: AsyncLocalStorage<RoleEnvironment | undefined>
   prompts: Map<string, { requestID?: string; observed: Set<string> }>
   holds: Map<string, HeldExecution & { release: () => void }>
 }
@@ -75,8 +88,14 @@ export async function pluginSessions(context: PluginContext): Promise<{
   const registry = environmentRegistry()
   const owner = Symbol("makina-plugin-session-owner")
   const shell = await context.shell.hook("create.before", (event) => {
-    const variables = registry.execution.getStore()
-    if (variables) Object.assign(event.env, variables)
+    const role = registry.execution.getStore()
+    if (!role) {
+      return
+    }
+    Object.assign(event.env, role.variables)
+    if (role.confinement && role.sandboxed) {
+      event.command = confinedCommand(event.command, event.shell, role.confinement)
+    }
   })
   let admissions: Awaited<ReturnType<typeof registerAdmissions>>
   try {
@@ -119,7 +138,10 @@ export async function pluginSessions(context: PluginContext): Promise<{
   }
 }
 
-/** Register the makina verification tool and the role-scoped shell wrapper. */
+/** Native file tools whose path argument writes; a confined role may write only inside its checkout. */
+const WRITING_FILE_TOOLS = ["edit", "write"] as const
+
+/** Register the makina verification tool and the role-scoped shell and file-tool wrappers. */
 function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
   return context.tool.transform((editor) => {
     editor.namespace(MAKINA_TOOL_NAMESPACE)
@@ -132,12 +154,61 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
             "factory workers cannot run raw shell; use makina_verify for an approved lightweight check",
           )
         const role = registry.sessions.get(execution.sessionID)
-        return registry.execution.run(role?.variables, () =>
-          execute(role ? foregroundShell(input) : input, execution),
-        )
+        if (!role) {
+          return registry.execution.run(undefined, () => execute(input, execution))
+        }
+        const run = () =>
+          registry.execution.run(role, () => execute(foregroundShell(input), execution))
+        if (role.confinement && !role.sandboxed) {
+          return detectedShell(role.confinement, run)
+        }
+        return run()
       }
     })
+    for (const name of WRITING_FILE_TOOLS) {
+      editor.update(name, (tool) => {
+        const { execute } = tool
+        tool.execute = async (input, execution) => {
+          const confinement = registry.sessions.get(execution.sessionID)?.confinement
+          if (confinement) {
+            await assertConfinedWrite(input, confinement)
+          }
+          return execute(input, execution)
+        }
+      })
+    }
   })
+}
+
+/** Refuse a file-tool write whose path lies in the repository outside the role's checkout. */
+async function assertConfinedWrite(input: unknown, confinement: Confinement): Promise<void> {
+  if (!isPlainRecord(input)) {
+    return
+  }
+  const path = input.path ?? input.filePath
+  if (typeof path !== "string") {
+    return
+  }
+  if (!(await confinedWriteAllowed(path, confinement.checkout, confinement))) {
+    throw new Error(confinementRefusal(path, confinement))
+  }
+}
+
+/**
+ * Without a sandbox, detect instead of prevent: a role shell command that
+ * changed the repository's main working tree fails, naming the confinement, so
+ * the role restores what it wrote rather than leaving it for the next run.
+ */
+async function detectedShell<T>(confinement: Confinement, run: () => Promise<T>): Promise<T> {
+  if (confinement.repository === confinement.checkout) {
+    return run()
+  }
+  const before = await checkoutSnapshot(confinement.repository)
+  const result = await run()
+  if ((await checkoutSnapshot(confinement.repository)) !== before) {
+    throw new Error(confinementRefusal(confinement.repository, confinement))
+  }
+  return result
 }
 
 /**
@@ -279,13 +350,22 @@ function sessionAdapter(
           return target.prompt(input as Parameters<typeof target.prompt>[0], options)
         }
       if (key === "environment")
-        return (
-          input: { sessionID: string; variables: Record<string, string> },
+        return async (
+          input: { sessionID: string; variables: Record<string, string>; checkout: string },
           options?: { signal?: AbortSignal },
         ) => {
           options?.signal?.throwIfAborted()
-          registry.sessions.set(input.sessionID, { owner, variables: { ...input.variables } })
-          return Promise.resolve()
+          const [confinement, sandboxed] = await Promise.all([
+            roleConfinement(input.checkout),
+            sandboxAvailable(input.checkout),
+          ])
+          options?.signal?.throwIfAborted()
+          registry.sessions.set(input.sessionID, {
+            owner,
+            variables: { ...input.variables },
+            confinement,
+            sandboxed,
+          })
         }
       if (key === "clearEnvironment")
         return (input: { sessionID: string }) => {

@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { writeFile } from "node:fs/promises"
 import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -39,6 +40,20 @@ function nativeShell(callbacks: Set<ShellCallback>, environments: ShellEnvironme
         input: { ...(raw as Record<string, unknown>) },
       })
       return { content: await executeShell(event) }
+    },
+  }
+}
+
+/** A native `write` file tool: writes `content` to `path`, as the host's file tool does. */
+function nativeWrite(): MutableTool {
+  return {
+    name: "write",
+    description: "Native write fixture",
+    input: { type: "object" },
+    execute: async (raw) => {
+      const input = raw as { path: string; content: string }
+      await writeFile(input.path, input.content)
+      return { content: `wrote ${input.path}` }
     },
   }
 }
@@ -220,12 +235,54 @@ function nativeShellRunner(shellTool: MutableTool) {
   }
 }
 
+/**
+ * The host tool domain with the native `shell` and `write` tools a transform's
+ * `update` reaches; disposing a registration restores their original executes.
+ */
+function nativeToolDomain(tool: PluginContext["tool"], natives: Record<string, MutableTool>) {
+  return {
+    ...tool,
+    transform: async (callback: (editor: ToolEditor) => void) => {
+      const originals = Object.entries(natives).map(([id, native]) => [id, native.execute] as const)
+      const registration = await tool.transform((editor) =>
+        callback(
+          new Proxy(editor, {
+            get(original, property) {
+              if (property === "update") {
+                return (id: string, update: (info: Info) => void) => {
+                  const native = natives[id]
+                  if (native) {
+                    update(native)
+                  }
+                }
+              }
+              return Reflect.get(original, property, original)
+            },
+          }),
+        ),
+      )
+      return {
+        dispose: async () => {
+          for (const [id, execute] of originals) {
+            const native = natives[id]
+            if (native) {
+              native.execute = execute
+            }
+          }
+          await registration?.dispose()
+        },
+      }
+    },
+  }
+}
+
 /** A native-shaped plugin host: environment changes must flow through public hooks and a real shell. */
 export function withPluginHooks(context: PluginContext) {
   const callbacks = new Set<ShellCallback>()
   const { session, admit } = nativeAdmissions(context.session)
   const environments: ShellEnvironment[] = []
   const shellTool = nativeShell(callbacks, environments)
+  const writeTool = nativeWrite()
   const nativeContext = new Proxy(context, {
     get(target, key) {
       if (key === "session") return session
@@ -245,31 +302,7 @@ export function withPluginHooks(context: PluginContext) {
           },
         }
       if (key === "tool")
-        return {
-          ...target.tool,
-          transform: async (callback: (editor: ToolEditor) => void) => {
-            const previous = shellTool.execute
-            const registration = await target.tool.transform((editor) =>
-              callback(
-                new Proxy(editor, {
-                  get(original, property) {
-                    if (property === "update")
-                      return (id: string, update: (info: Info) => void) => {
-                        if (id === "shell") update(shellTool)
-                      }
-                    return Reflect.get(original, property, original)
-                  },
-                }),
-              ),
-            )
-            return {
-              dispose: async () => {
-                shellTool.execute = previous
-                await registration?.dispose()
-              },
-            }
-          },
-        }
+        return nativeToolDomain(target.tool, { shell: shellTool, write: writeTool })
       return Reflect.get(target, key, target)
     },
   })
@@ -278,6 +311,9 @@ export function withPluginHooks(context: PluginContext) {
     environments,
     admit,
     shell: nativeShellRunner(shellTool),
+    /** Write through the native file tool as the role session `sessionId` would. */
+    write: (sessionId: string, path: string, content: string) =>
+      writeTool.execute({ path, content }, { sessionID: sessionId } as ToolContext),
   }
 }
 

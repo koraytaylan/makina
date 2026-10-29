@@ -765,6 +765,37 @@ the `index.ts` and `tui.ts` loader entries under
 the one it replaced. Each deploy reloads the plugin exactly once, under new
 module paths, so it never mixes versions; edits in between stay inert.
 
+### Recommended: bubblewrap
+
+On Linux, install [bubblewrap](https://github.com/containers/bubblewrap)
+(`bwrap`) so factory roles' shell commands are sandboxed to their own checkout
+(see [Role confinement](#role-confinement)):
+
+```sh
+sudo apt install bubblewrap   # Debian, Ubuntu
+sudo dnf install bubblewrap   # Fedora, RHEL
+sudo pacman -S bubblewrap     # Arch
+```
+
+Check that it can create its sandbox for your user with the exact probe Makina
+runs:
+
+```sh
+bwrap --dev-bind / / --ro-bind / / -- /bin/true && echo sandbox available
+```
+
+If the probe fails although `bwrap` is installed, the host forbids the
+unprivileged user namespaces bubblewrap needs: on Ubuntu 24.04 and later this is
+AppArmor's `kernel.apparmor_restrict_unprivileged_userns = 1`, from which the
+distribution exempts its own `/usr/bin/bwrap` through the
+`/etc/apparmor.d/bwrap-userns-restrict` profile (a `bwrap` built or installed
+elsewhere is not exempt, and the probe fails for it); on other systems check
+`kernel.unprivileged_userns_clone` or `user.max_user_namespaces`. Makina probes
+once per OpenCode process and remembers the answer across plugin reloads, so
+restart OpenCode after installing or enabling bubblewrap. Without it Makina
+still works, with the weaker fallback that [Role confinement](#role-confinement)
+describes; on macOS and other non-Linux hosts the fallback always applies.
+
 ## Factory config
 
 `.makina/factory.toml` (absent → defaults) is local repository configuration and
@@ -836,7 +867,8 @@ takeovers, integration reviews, and integration fixes may use shell diagnostics
 and heavy/full suites when the failure requires them, and `makina_verify` exposes
 all configured gates to them.
 Architect sessions carry only an all-tools allow rule, with no Git, edit,
-delegation, or lifecycle-tool denials imposed by this plugin.
+delegation, or lifecycle-tool denials imposed by this plugin, but every role
+writes only inside its own checkout (see [Role confinement](#role-confinement)).
 Role scope, bounded execution, memory checks, and independent host acceptance
 remain workflow contracts; tool access never marks work accepted or landed.
 
@@ -915,6 +947,54 @@ requests (which run checked, like host sweeps), host verification, and reviews o
 the same checkout. Failures, cancellations, and runs whose inputs change during
 execution are never cached. Integration retries and resumes rerun only the
 proofs whose inputs changed.
+
+### Role confinement
+
+Every factory role session Makina starts on OpenCode (developers, reviewers,
+task and integration architects, plan amendment and repair architects) may
+write only inside its own checkout: the task worktree, the integration
+worktree, a disposable review checkout, or, for a repair architect, the main
+working tree it repairs. The rest of the repository is read-only to it: your
+main working tree, every other worktree, the factory state under `.makina/`,
+and Git's shared objects and refs. This keeps a role from, for example, copying
+amended plan records into your `develop` checkout, which would make the next
+`/makina-implement` refuse a dirty tree. The main chat and your own shells are
+never confined.
+
+Two mechanisms enforce it:
+
+- **File tools.** The `edit` and `write` tools refuse a path inside the
+  repository but outside the role's checkout, after resolving `..` steps and
+  symbolic links, with `refused: <path> is outside your checkout <checkout>`.
+  This needs nothing installed.
+- **Shell commands.** With bubblewrap available (see
+  [Recommended: bubblewrap](#recommended-bubblewrap)), each role shell command
+  runs as `bwrap --dev-bind / / --ro-bind <repository> … --bind <checkout> …
+  --bind <checkout's Git directory> … --die-with-parent -- <shell> -c
+  <command>`: the whole filesystem stays as it was except that the repository
+  is mounted read-only with the role's checkout and that checkout's own Git
+  directory (`.git/worktrees/<name>` for a linked worktree) writable again. A
+  write there fails with `Read-only file system`. Git still reads history,
+  objects and refs and updates the checkout's own index, so `git status`,
+  `git diff` and `git log` work, while `git commit`, `git stash` or any other
+  write to shared objects or refs fails, as the host owns those. Build
+  directories, `TMPDIR` scratch, package caches and everything else outside the
+  repository stay writable, and the network, processes and environment are
+  unchanged.
+
+Without bubblewrap the shell is not sandboxed. Instead Makina fingerprints
+the main working tree (HEAD plus staged, unstaged and untracked files; ignored
+paths such as `.makina/` are not covered) before and after each role shell
+command; when it changed, the command fails with the same `refused: …` message
+after it ran, so the role is told to restore what it wrote. This detects rather
+than prevents, does not undo the write, and cannot see ignored paths or other
+worktrees, so a missed restore still leaves the next run refusing a dirty tree.
+A role whose directory is not a Git checkout cannot have its confinement
+resolved, so that role session fails to start.
+
+Confinement is a guardrail against a model writing in the wrong place, not a
+security boundary: a role still has your user's access to everything outside
+the repository and to the network. It applies to the OpenCode host only.
 
 ## Model
 

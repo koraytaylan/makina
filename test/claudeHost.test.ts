@@ -129,7 +129,8 @@ test("the session adapter refuses every role-session method by name, never resol
     [
       "environment",
       () =>
-        api.environment?.({ [SESSION_ID_FIELD]: SESSION_ID, variables: {} }) ?? Promise.resolve(),
+        api.environment?.({ [SESSION_ID_FIELD]: SESSION_ID, variables: {}, checkout: root }) ??
+        Promise.resolve(),
     ],
     [
       "clearEnvironment",

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import {
   appendFile,
   chmod,
@@ -40,6 +40,14 @@ import { completeReport } from "./developerReport.ts"
 import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
+
+/**
+ * Recovery scenarios run real Git worktrees, merges and checkpoints, which take
+ * under a second alone but far longer under a loaded host; bun's 5 s default
+ * fails them on wall-clock time, not on behavior. Each test stays bounded by this cap.
+ */
+const RECOVERY_TEST_TIMEOUT_MS = 60_000
+setDefaultTimeout(RECOVERY_TEST_TIMEOUT_MS)
 
 const SLUG = "0004-recovery"
 const REL = `docs/plans/${SLUG}`

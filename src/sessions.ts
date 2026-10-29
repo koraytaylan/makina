@@ -51,7 +51,8 @@ export interface SessionApi {
   ) => Promise<unknown>
   /** Adapter-provided capability; no host session API is assumed to have it. */
   environment?: (
-    input: { sessionID: string; variables: Record<string, string> },
+    /** `checkout` is the role's own checkout, the one part of the repository it may write. */
+    input: { sessionID: string; variables: Record<string, string>; checkout: string },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Remove the adapter's variables only after the role has stopped. */
@@ -825,7 +826,7 @@ async function isolateRoleEnvironment(
   // Role shells search the same login-shell PATH as host gates, so a proof a role reruns finds the same tools.
   const variables = { ...environment.variables, ...(await executionPathVariables()) }
   await boundedHostRequest(
-    (signal) => isolate({ sessionID: sessionId, variables }, { signal }),
+    (signal) => isolate({ sessionID: sessionId, variables, checkout: directory }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   )
 }
