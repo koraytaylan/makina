@@ -128,7 +128,6 @@ interface RoleSession extends RoleReservation {
   bridge: RoleBridge | undefined
   bridgeToken: string | undefined
   stateDir: string | undefined
-  /** Every process this role has started, oldest first; their events together form the transcript. */
   /** The supervisor that launched this role's processes, once one has started it. */
   roles: RoleSupervisor | undefined
   readonly admissions: Admission[]

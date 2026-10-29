@@ -130,9 +130,7 @@ function engineHostParts(
     directory,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
-    // Adoption needs a role driver, which startClaudeServer supplies; a host alone adopts nothing.
-    resumesSavedRuns: false,
-    // Each role runs as a subagent process; config refuses a concurrency the host cannot start.
+    // Each role runs as a headless Claude Code process; config refuses a concurrency the host cannot start.
     concurrencyCeiling: MAX_CONCURRENT_ROLE_PROCESSES,
     modelExists: claudeModelLookup,
     registerTools: (tools) =>

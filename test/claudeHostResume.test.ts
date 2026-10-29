@@ -57,7 +57,7 @@ test("an engine that cannot drive role sessions neither marks nor locks another 
   await saveCheckpoint(root, checkpoint)
   const parts = createClaudeHost(engineConfig(root, SESSION_ID))
   const unload = await withStateHome("claude-host-state-", () =>
-    startMakina(parts.host, { log: () => undefined }),
+    startMakina({ ...parts.host, resumesSavedRuns: false }, { log: () => undefined }),
   )
   await unload()
   expect(readAutoResumeMarker(root, slug)).toBeUndefined()

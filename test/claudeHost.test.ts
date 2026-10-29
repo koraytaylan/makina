@@ -232,5 +232,4 @@ test("the engine's plan tool and planning prompt name direct MCP calls, never th
 test("the Claude host declares its role-process cap as the concurrent subagent ceiling", () => {
   const { host } = createClaudeHost(engineConfig("/repo"))
   expect(host.concurrencyCeiling).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
-  expect(host.resumesSavedRuns).toBe(false)
 })
