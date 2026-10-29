@@ -34,16 +34,23 @@ import { within } from "./timing.ts"
 
 afterEach(closeQueues)
 
-/** Exit budget for a session whose held poll is in flight; the poll hold must fit inside it. */
-const SESSION_EXIT_BUDGET_MS = 3000
+/** Timer slack a hold may finish early by, since timers can fire a few milliseconds before their delay. */
+const HOLD_TIMER_SLACK_MS = 10
+/** Longest a held poll may overrun its hold before the test reports the timer as broken. */
+const HOLD_OVERRUN_BUDGET_MS = 1000
 
 describe("contract, constants and JSON guard", () => {
   test("the poll hold stays below the request timeout", () => {
     expect(BRIDGE_POLL_WAIT_MS).toBeLessThan(HOST_REQUEST_TIMEOUT_MS)
   })
 
-  test("the poll hold keeps session exit within the exit budget, since exit waits for a held poll", () => {
-    expect(BRIDGE_POLL_WAIT_MS).toBeLessThanOrEqual(SESSION_EXIT_BUDGET_MS)
+  test("a held poll with nothing queued ends after the shipped hold, which bounds how long session exit waits on it", async () => {
+    const queue = newQueue()
+    const started = performance.now()
+    expect(await within(queue.poll(HELD, UNCANCELLED), "held poll", AWAIT_MS)).toEqual(NOTHING)
+    const elapsed = performance.now() - started
+    expect(elapsed).toBeGreaterThanOrEqual(BRIDGE_POLL_WAIT_MS - HOLD_TIMER_SLACK_MS)
+    expect(elapsed).toBeLessThan(BRIDGE_POLL_WAIT_MS + HOLD_OVERRUN_BUDGET_MS)
   })
 
   test("encodedByteLength counts UTF-8 bytes, and isBridgeJson refuses non-JSON and over-deep values", () => {
