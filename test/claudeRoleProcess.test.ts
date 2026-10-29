@@ -6,8 +6,8 @@ import process from "node:process"
 import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContract.ts"
 import {
   createRoleProcessFactory,
-  MAX_ROLE_PROCESS_EVENTS,
   MAX_ABANDONED_CONTROL_REQUESTS,
+  MAX_ROLE_PROCESS_EVENTS,
   MAX_ROLE_TURN_BYTES,
   ROLE_PERMISSION_MODE,
 } from "../src/claude/roleProcess.ts"
@@ -17,6 +17,7 @@ import {
   signalRoleGroup,
 } from "../src/claude/roleProcessRegistry.ts"
 import { settleAll } from "../src/dispose.ts"
+import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -41,7 +42,6 @@ const NO_SIGNAL = new AbortController().signal
 const EXIT_WAIT_MS = 10_000
 /** The low nine permission bits of a file mode, and the mode a private file gets. */
 const OCTAL_MODE_BITS = 0o1000
-const PRIVATE_MODE = 0o600
 
 const CLOSE_GRACE_MS = 1000
 /** How long the abandoned-interrupt test waits before its interrupt's own signal gives up. */
@@ -719,7 +719,7 @@ test("a started role's state directory holds private files and no pid record onc
   const names = ["mcp.json", "rules.json", "role.json", "stream.jsonl"]
   const entries = await Promise.all(names.map((name) => stat(join(spec.stateDir, name))))
   for (const entry of entries) {
-    expect(entry.mode % OCTAL_MODE_BITS).toBe(PRIVATE_MODE)
+    expect(entry.mode % OCTAL_MODE_BITS).toBe(PRIVATE_FILE_MODE)
   }
   await within(role.close(CLOSE_GRACE_MS), "close")
   expect(await treeSnapshot(spec.stateDir)).not.toContain("pid.json")

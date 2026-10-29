@@ -1,3 +1,4 @@
+import { join } from "node:path"
 import type { BridgeJson, HostRequest } from "../src/claude/bridgeProtocol.ts"
 import { type McpToolDefinition, mcpTextResult } from "../src/claude/contract.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
@@ -47,6 +48,10 @@ export function framedInput(lines: readonly string[]): AsyncIterable<FramedLine>
 
 /** The bridge credential every fixture config carries and every bridge call presents. */
 export const BRIDGE_TEST_TOKEN = "bridge-token-value"
+/** The environment variable the server reads for the project it serves. */
+export const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
+/** This harness module, the entry the server tests spawn as the MCP server. */
+export const MCP_HARNESS_ENTRY = join(import.meta.dir, "claudeMcpHarness.ts")
 export const POLL_ATTEMPTS = 200
 /** Delay between the checks of a bounded poll on the suites' clocks. */
 export const POLL_INTERVAL_MS = 2

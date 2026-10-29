@@ -16,6 +16,7 @@ import {
   untrackRoleProcess,
   writePidRecord,
 } from "../src/claude/roleProcessRegistry.ts"
+import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
@@ -25,7 +26,6 @@ const scratch = scratchDirectories("claude-role-registry-")
 const ABSENT_PID = 2_147_483_646
 /** The low nine permission bits of a file mode, and the mode a private file gets. */
 const OCTAL_MODE_BITS = 0o1000
-const PRIVATE_MODE = 0o600
 const UNUSED = (): never => {
   throw new Error("not used by this test")
 }
@@ -111,7 +111,7 @@ test("a pid record round-trips and is private", async () => {
     ...record,
     owner: { pid: process.pid, startTime: self?.startTime ?? "" },
   })
-  expect((await stat(path)).mode % OCTAL_MODE_BITS).toBe(PRIVATE_MODE)
+  expect((await stat(path)).mode % OCTAL_MODE_BITS).toBe(PRIVATE_FILE_MODE)
   await removePidRecord(stateDir)
   expect(await readPidRecord(stateDir)).toBeUndefined()
 })

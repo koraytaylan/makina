@@ -5,15 +5,19 @@ import process from "node:process"
 import type { Subprocess } from "bun"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { frameChunks } from "../src/claude/mcpMessages.ts"
-import { PLUGIN_ROOT, stopSignalHandler } from "../src/claude/server.ts"
-import { CREDENTIAL_ROOT_VARIABLE, initializeRequest } from "./claudeMcpHarness.ts"
+import { stopSignalHandler } from "../src/claude/server.ts"
+import {
+  CREDENTIAL_ROOT_VARIABLE,
+  initializeRequest,
+  MCP_HARNESS_ENTRY,
+  PROJECT_DIR_VARIABLE,
+} from "./claudeMcpHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pollUntil, within } from "./timing.ts"
 
-const SERVER_ENTRY = join(PLUGIN_ROOT, "test", "claudeMcpHarness.ts")
+const SERVER_ENTRY = MCP_HARNESS_ENTRY
 /** Bound on every reply and exit the probe waits for, so a hung server fails instead of stalling. */
 const REPLY_TIMEOUT_MS = 10_000
-const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
 const SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
 const STATE_HOME_VARIABLE = "XDG_STATE_HOME"
 const INITIALIZE_ID = 1

@@ -3,13 +3,15 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import process from "node:process"
 import { BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
-import { CREDENTIAL_ROOT_VARIABLE } from "./claudeMcpHarness.ts"
+import {
+  CREDENTIAL_ROOT_VARIABLE,
+  MCP_HARNESS_ENTRY,
+  PROJECT_DIR_VARIABLE,
+} from "./claudeMcpHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-project-dir-")
-const SERVER_ENTRY = join(import.meta.dir, "claudeMcpHarness.ts")
-const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
 /** Bound on the server process exiting, so a hung entry fails at a named limit. */
 const EXIT_BOUND_MS = 20_000
 
@@ -30,7 +32,7 @@ test("the server refuses to start without CLAUDE_PROJECT_DIR, before it writes a
 async function runServerEntry(
   env: Record<string, string>,
 ): Promise<{ stderr: string; code: number }> {
-  const server = Bun.spawn([process.execPath, SERVER_ENTRY], {
+  const server = Bun.spawn([process.execPath, MCP_HARNESS_ENTRY], {
     env,
     stdin: "ignore",
     stdout: "ignore",
