@@ -26,6 +26,8 @@ const gateIterationsCapRefusal = /caps\.gate_iterations must be an integer >= 1/
 const emptyGatesRefusal = /\[\[gates\]\] must be a non-empty array/u
 const landStrategyRefusal = /land_strategy must be 'squash' or 'merge'/u
 const modelsTableRefusal = /models must be a table/u
+/** One character past the longest model reference a [models] entry may hold. */
+const OVER_LONG_MODEL_LENGTH = 97
 const developerModelRefusal =
   /models\.developer must be a model reference of 1 to 96 printable characters/u
 const gateCommandRefusal = /needs a non-empty command/u
@@ -289,7 +291,8 @@ test("[models] fails closed on bad values, ignores unknown roles", () => {
   expect(() => parseFactoryConfig('[models]\ndeveloper = "has space"')).toThrow(
     developerModelRefusal,
   )
-  expect(() => parseFactoryConfig(`[models]\ndeveloper = "${"a".repeat(97)}"`)).toThrow(
+  const overLongModel = "a".repeat(OVER_LONG_MODEL_LENGTH)
+  expect(() => parseFactoryConfig(`[models]\ndeveloper = "${overLongModel}"`)).toThrow(
     developerModelRefusal,
   )
   expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(developerModelRefusal)
