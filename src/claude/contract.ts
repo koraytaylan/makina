@@ -110,7 +110,7 @@ type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 interface BridgeQueue {
   /** Long-poll slice behind host_poll; resolves within waitMs, or at once when `cancel` aborts first. */
   poll: (args: PollRequest, cancel: AbortSignal) => Promise<HostPollResult>
-  /** Acks one queued id; refuses unknown, invalid and oversize replies. */
+  /** Acks one queued id; refuses a closed queue or an unknown id. The router validates the arguments first. */
   reply: (args: ReplyRequest) => HostReplyResult
   /** Snapshot for host_status. */
   status: (commands: readonly HostCommandEntry[]) => HostStatusResult
