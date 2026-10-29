@@ -68,8 +68,10 @@ export function newMessageTokens(
   skip: Set<string>,
 ): TokenTotals {
   const total = emptyTokens()
-  for (const message of messages) {
-    if (!("tokens" in message && message.tokens) || skip.has(message.id)) continue
+  // Rows come from host transcripts, so each one is checked as an unknown record before it is read.
+  for (const message of messages as readonly unknown[]) {
+    if (!(isPlainRecord(message) && validTokenTotals(message.tokens))) continue
+    if (typeof message.id !== "string" || skip.has(message.id)) continue
     skip.add(message.id)
     addTokens(total, message.tokens)
   }

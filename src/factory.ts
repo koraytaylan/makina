@@ -106,7 +106,13 @@ function preflightRefusal(deps: FactoryDeps): Promise<string | undefined> {
     ),
   )
   const { root, plan, config, log, signal } = deps
-  return refusalOf(() => implementationReadiness(root, plan, config, { log, signal }))
+  return refusalOf(() =>
+    implementationReadiness(root, plan, config, {
+      log,
+      signal,
+      modelGrammar: deps.api.modelGrammar,
+    }),
+  )
 }
 
 /** The refusal `work` returns, or a refusal naming the error it throws. */
@@ -401,7 +407,10 @@ function catalogLookup(deps: FactoryDeps): (model: string) => Promise<boolean> {
 async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelResolution> {
   const configured = deps.config.models
   const available = catalogLookup(deps)
-  const refusal = await configuredModelIssue(deps.root, deps.config, (model) => available(model))
+  const refusal = await configuredModelIssue(deps.root, deps.config, {
+    grammar: deps.api.modelGrammar,
+    modelExists: (model) => available(model),
+  })
   if (refusal) {
     return { kind: "refused", message: refusal }
   }

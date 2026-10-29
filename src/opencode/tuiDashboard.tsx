@@ -63,7 +63,7 @@ import { errorMessage } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection } from "../noop.ts"
 import { formatTokenBreakdown } from "../tokenUsage.ts"
-import type { ModelRef } from "../types.ts"
+import type { ModelRef } from "./modelGrammar.ts"
 import {
   invokingLocation,
   READABLE_TOAST_DURATION_MS,

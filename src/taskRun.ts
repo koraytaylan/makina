@@ -294,7 +294,6 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     parentID: deps.invokingSessionID,
     title: `Task orchestrator: ${task.file}`,
     directory: deps.root,
-    agent: "build",
     permissions: [
       ...reviewerRules(deps.plan),
       { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "allow" },
@@ -603,7 +602,6 @@ async function developTask(
       parentID: invokingSessionID,
       title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" && task.role !== "architect" ? " — takeover" : "")}`,
       directory: worktree,
-      agent: "build",
       permissions: implementationPermissions(role, plan, task),
       verification: implementationChecks(context, role),
       unrestrictedVerification: role === "architect",
@@ -1488,7 +1486,6 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     parentID: invokingSessionID,
     title: `Reviewer: ${task.file}`,
     directory: worktree,
-    agent: "build",
     permissions: reviewerRules(plan),
     verification: taskChecks(task, config),
     model,

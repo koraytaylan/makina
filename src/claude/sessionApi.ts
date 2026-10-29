@@ -16,7 +16,7 @@ import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { isPlainRecord } from "../record.ts"
 import { type Confinement, roleConfinement } from "../roleConfinement.ts"
 import { createKeyedSerializer } from "../sequential.ts"
-import type { TranscriptMessage } from "../sessionShapes.ts"
+import type { ModelGrammar, SessionInfo, SessionSpec, TranscriptMessage } from "../sessionShapes.ts"
 import {
   HOST_REQUEST_TIMEOUT_MS,
   type PromptInput,
@@ -152,21 +152,27 @@ function parseClaudeModelReference(value: string): ClaudePin | undefined {
 }
 
 /** The refusal for a model reference outside the `<model>#<effort>` grammar, naming Claude. */
-function claudeModelRefusal(value: string): string {
+function claudeModelRefusal(value: string, role = "the model"): string {
   return asRefusal(
-    `"${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not a Claude Code model reference; write it as <model>#<effort>, for example sonnet#high, with effort low, medium, high, xhigh or max`,
+    `${role} "${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not a Claude Code model reference; write it as <model>#<effort>, for example sonnet#high, with effort low, medium, high, xhigh or max`,
   )
+}
+
+/**
+ * The Claude Code model grammar the core checks references through: `<model>#<effort>`, checked
+ * locally against the pattern, never against a catalog.
+ */
+const CLAUDE_MODEL_GRAMMAR: ModelGrammar = {
+  accepts: (reference) => parseClaudeModelReference(reference) !== undefined,
+  invalid: (role, value) => claudeModelRefusal(value, role),
+  unavailable: (role, value) =>
+    asRefusal(
+      `${role} "${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not available to Claude Code`,
+    ),
 }
 
 function formatModel(pin: ClaudePin): string {
   return `${pin.model}#${pin.effort}`
-}
-
-function locationDirectory(value: unknown): unknown {
-  if (!isPlainRecord(value)) {
-    return undefined
-  }
-  return value.directory
 }
 
 function refusal(message: string): Error {
@@ -246,24 +252,24 @@ async function confinementOf(directory: string): Promise<Confinement> {
 }
 
 /** Validates a create input completely, so a refusal reserves nothing. */
-async function reserveRole(input: Record<string, unknown>): Promise<RoleReservation> {
+async function reserveRole(input: SessionSpec): Promise<RoleReservation> {
   const title = requireTitle(input.title)
-  const directory = locationDirectory(input.location)
+  const directory: unknown = input.directory
   if (typeof directory !== "string" || !isAbsolute(directory)) {
-    throw refusal("a role session's location must name an absolute checkout directory")
+    throw refusal("a role session's directory must be an absolute checkout directory")
   }
   if (typeof input.model !== "string") {
     throw refusal("a role session's model must be a <model>#<effort> reference")
   }
   const pin = parseClaudeModelReference(input.model)
   if (pin === undefined) {
-    throw refusal(claudeModelRefusal(input.model))
+    throw refusal(claudeModelRefusal(input.model, "a role session's model"))
   }
-  if (!(Array.isArray(input.permissions) && input.permissions.every(isPermissionRule))) {
-    throw refusal("a role session's permissions must be a list of allow or deny rules")
+  if (!(Array.isArray(input.rules) && input.rules.every(isPermissionRule))) {
+    throw refusal("a role session's rules must be a list of allow or deny rules")
   }
   const confinement = await confinementOf(directory)
-  return { title, checkout: directory, confinement, pin, rules: input.permissions }
+  return { title, checkout: directory, confinement, pin, rules: input.rules }
 }
 
 function hasExited(process: RoleProcess): boolean {
@@ -584,10 +590,7 @@ function mainTranscriptRefusal(method: string): Error {
   )
 }
 
-async function createSession(
-  context: SessionContext,
-  input: Record<string, unknown>,
-): Promise<{ id: string }> {
+async function createSession(context: SessionContext, input: SessionSpec): Promise<{ id: string }> {
   const reservation = await reserveRole(input)
   const sessionId = randomUUID()
   context.roles.set(sessionId, {
@@ -603,21 +606,16 @@ async function createSession(
   return { id: sessionId }
 }
 
-function getSession(context: SessionContext, sessionId: string): Record<string, unknown> {
+function getSession(context: SessionContext, sessionId: string): SessionInfo {
   if (isMainSession(context, sessionId)) {
     return {
       id: sessionId,
-      location: { directory: context.config.projectDir },
+      directory: context.config.projectDir,
       model: mainModel(runtimeRegistry().runtime?.mainFacts()),
     }
   }
   const role = ownedRole(context, sessionId)
-  return {
-    id: role.sessionId,
-    title: role.title,
-    location: { directory: role.checkout },
-    model: formatModel(role.pin),
-  }
+  return { id: role.sessionId, directory: role.checkout, model: formatModel(role.pin) }
 }
 
 /** Accepts a move only to the checkout the role was bound to at create; nothing moves. */
@@ -779,7 +777,8 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
   }
   const api: ClaudeSessionApi = {
     bindsCheckoutAtCreate: true,
-    create: (input = {}) => attempt(() => createSession(context, input)),
+    modelGrammar: CLAUDE_MODEL_GRAMMAR,
+    create: (input) => attempt(() => createSession(context, input)),
     get: ({ sessionID }) => attempt(() => getSession(context, sessionID)),
     update: ({ sessionID, title }) =>
       attempt(() => {

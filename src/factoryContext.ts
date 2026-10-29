@@ -513,7 +513,6 @@ export function runArchitectScope<T, R>(
       parentID: invokingSessionID,
       title: scope.title,
       directory: scope.directory,
-      agent: "build",
       permissions: scope.permissions,
       model: scope.model,
       verification: integrationChecks(deps.plan, deps.config),

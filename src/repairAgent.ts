@@ -179,7 +179,6 @@ export class RepairAgents {
       parentID: parentId,
       title: "Repair orchestrator: Makina repair",
       directory: checkoutOf(run),
-      agent: "build",
       model: models.orchestrator,
       permissions: repairPermissions("orchestrator"),
       startedMessage:

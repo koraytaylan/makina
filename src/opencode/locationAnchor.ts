@@ -15,6 +15,7 @@
 import { errorMessage } from "../errorMessage.ts"
 import { isPlainRecord } from "../record.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
+import type { SessionSpec } from "../sessionShapes.ts"
 import {
   boundedHostRequest,
   HOST_REQUEST_TIMEOUT_MS,
@@ -79,24 +80,6 @@ async function anchorOnce(
   } finally {
     await releaseHeldSession(api, id, held, { report: options.onLost })
   }
-}
-
-/** The parent's model, so the anchor's turn resolves the same model; without one the host default applies. */
-async function parentModel(
-  api: SessionApi,
-  parentId: string,
-  signal?: AbortSignal,
-): Promise<Record<string, unknown> | undefined> {
-  const info = await boundedHostRequest(
-    (request) => api.get({ sessionID: parentId }, { signal: request }),
-    HOST_REQUEST_TIMEOUT_MS,
-    undefined,
-    signal,
-  )
-  if (isPlainRecord(info.model)) {
-    return info.model
-  }
-  return undefined
 }
 
 /** Wait, unbounded but abortable, until the anchor's execution ends. */
@@ -178,13 +161,26 @@ export async function openHeldSession(
   },
 ): Promise<{ id: string; held: ExecutionHold }> {
   const { parentID, title, frame, report, signal } = options
-  const input: Record<string, unknown> = { parentID, title }
-  const model = await parentModel(api, parentID, signal)
-  if (model) {
-    input.model = model
+  // The anchor takes the parent's bound checkout and model, so its turn resolves the same model;
+  // without a parent model the host default applies, as the OpenCode adapter maps an empty model.
+  const parent = await boundedHostRequest(
+    (request) => api.get({ sessionID: parentID }, { signal: request }),
+    HOST_REQUEST_TIMEOUT_MS,
+    undefined,
+    signal,
+  )
+  if (parent.directory === undefined) {
+    throw new Error(`parent session ${parentID} has no bound checkout for its anchor`)
+  }
+  const spec: SessionSpec = {
+    title,
+    parentId: parentID,
+    directory: parent.directory,
+    rules: [],
+    model: parent.model ?? "",
   }
   const { id } = await boundedHostRequest(
-    (request) => api.create(input, { signal: request }),
+    (request) => api.create(spec, { signal: request }),
     HOST_REQUEST_TIMEOUT_MS,
     undefined,
     signal,

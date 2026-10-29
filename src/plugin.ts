@@ -1859,7 +1859,7 @@ function failedStart(error: unknown): MakinaToolResult {
 function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCommand[] {
   const { api, repairs } = workflows
   return [
-    initCommandDefinition(api, host.moveSession),
+    initCommandDefinition(api, host.moveSession, toolCallingOf(host)),
     implementCommandDefinition(api, toolCallingOf(host)),
     planCommandDefinition({ ...workflows, toolCalling: toolCallingOf(host) }),
     approvalCommandDefinition(workflows),
@@ -1871,6 +1871,7 @@ function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCom
 function initCommandDefinition(
   api: SessionApi,
   moveSession: MakinaHost["moveSession"],
+  toolCalling: ToolCalling,
 ): MakinaCommand {
   return {
     name: "makina-init",
@@ -1882,7 +1883,11 @@ function initCommandDefinition(
       let initialized: Awaited<ReturnType<typeof initializeMakina>>
       try {
         if (!moveSession) throw new Error(INIT_MOVE_UNAVAILABLE_REFUSAL)
-        initialized = await initializeMakina(await sessionLocation(api, input.sessionID), folder)
+        initialized = await initializeMakina(
+          await sessionLocation(api, input.sessionID),
+          folder,
+          toolCalling,
+        )
       } catch (error) {
         await notify.notice(`Makina initialization failed: ${errorMessage(error)}`)
         return

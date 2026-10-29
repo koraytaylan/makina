@@ -356,7 +356,7 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
  * The host-neutral members core reads, mapped onto OpenCode's native session records: a create
  * binds its checkout through the native location, and reads return the neutral session and transcript shapes.
  */
-function neutralSessionMembers(native: PluginContext["session"]) {
+export function neutralSessionMembers(native: PluginContext["session"]) {
   return {
     modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: async (spec: SessionSpec, options?: { signal?: AbortSignal }) => {
@@ -365,7 +365,8 @@ function neutralSessionMembers(native: PluginContext["session"]) {
         agent: OPENCODE_ROLE_AGENT,
         location: { directory: spec.directory },
         permissions: spec.rules,
-        model: parseModelRef(spec.model),
+        // An empty model leaves the host default in place, as an anchor with no parent model does.
+        model: spec.model === "" ? undefined : parseModelRef(spec.model),
       }
       if (spec.parentId) {
         input.parentID = spec.parentId
