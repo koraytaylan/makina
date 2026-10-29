@@ -14,16 +14,23 @@ export function neutralView<T extends object>(native: T): SessionApi {
   )
   return new Proxy(native, {
     get(target, key) {
-      if (typeof key === "string" && key in neutral) return neutral[key]
+      if (typeof key === "string" && key in neutral) {
+        return neutral[key]
+      }
       const value: unknown = Reflect.get(target, key, target)
-      return typeof value === "function" ? value.bind(target) : value
+      if (typeof value === "function") {
+        return value.bind(target)
+      }
+      return value
     },
     has(target, key) {
       return (typeof key === "string" && key in neutral) || Reflect.has(target, key)
     },
     ownKeys(target) {
       const keys = new Set<string | symbol>(Reflect.ownKeys(target))
-      for (const key of Object.keys(neutral)) keys.add(key)
+      for (const key of Object.keys(neutral)) {
+        keys.add(key)
+      }
       return [...keys]
     },
     getOwnPropertyDescriptor(target, key) {
