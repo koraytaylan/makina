@@ -7,15 +7,15 @@
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal } from "../errorMessage.ts"
-import { MAKINA_PERMISSIONS } from "../permissions.ts"
-import { isPlainRecord } from "../record.ts"
+import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
+import { hasExactKeys, isPlainRecord } from "../record.ts"
 import { type Confinement, shellQuote } from "../roleConfinement.ts"
 import { touchCovers } from "../touchClaims.ts"
 import type { PermissionRule } from "../types.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 
 /** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
-const ROLE_MCP_SERVER = "makina"
+const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
 const MAX_ROLE_RULES = 512
 const MAX_RULE_TEXT_LENGTH = 4096
 /** Seconds Claude Code waits for one PreToolUse hook run before it fails the call. */
@@ -149,11 +149,6 @@ function permittedTools(rules: readonly PermissionRule[]): {
     ...MAKINA_PERMISSION_NAMES.map(bridgeToolName).filter((tool) => !allowed.has(tool)),
   ]
   return { allowed: [...allowed], disallowed }
-}
-
-/** Whether an object's own keys are exactly `keys`, so a misspelled key is refused rather than ignored. */
-function hasExactKeys(input: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(input).length === keys.length && keys.every((key) => Object.hasOwn(input, key))
 }
 
 /** Whether `value` is a non-empty string within the rule text bound. */

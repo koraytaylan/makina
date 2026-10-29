@@ -12,6 +12,11 @@ export function isPlainJsonObject(value: unknown): value is Record<string, unkno
   return prototype === Object.prototype || prototype === null
 }
 
+/** Whether an object's own keys are exactly `keys`, so a misspelled key is refused rather than ignored. */
+export function hasExactKeys(input: Record<string, unknown>, keys: readonly string[]): boolean {
+  return Object.keys(input).length === keys.length && keys.every((key) => Object.hasOwn(input, key))
+}
+
 /** Whether a value is a safe non-negative integer, as every persisted counter must be. */
 export function isNonNegativeSafeInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0

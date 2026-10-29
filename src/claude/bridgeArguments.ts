@@ -5,7 +5,7 @@
  * checked by the lifecycle before any parser runs.
  */
 
-import { isPlainJsonObject } from "../record.ts"
+import { hasExactKeys, isPlainJsonObject } from "../record.ts"
 import {
   type BridgeRefusalReason,
   isBoundedNonEmptyString,
@@ -17,11 +17,6 @@ import {
   type PollRequest,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
-
-/** Whether an object's own keys are exactly the expected set. */
-function hasExactKeys(input: Record<string, unknown>, keys: readonly string[]): boolean {
-  return Object.keys(input).length === keys.length && keys.every((key) => Object.hasOwn(input, key))
-}
 
 /** Parses untrusted host_poll arguments; returns a refusal instead of throwing. */
 function parseHostPollArguments(
