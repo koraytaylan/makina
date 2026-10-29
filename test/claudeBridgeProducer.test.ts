@@ -7,14 +7,19 @@ import {
   MAX_ACK_WAIT_MS,
 } from "../src/claude/bridgeQueue.ts"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
-import { AWAIT_MS, closeQueues, created, UNCANCELLED } from "./claudeBridgeHarness.ts"
+import {
+  AWAIT_MS,
+  closeQueues,
+  created,
+  FRACTIONAL_WAIT_MS,
+  UNCANCELLED,
+} from "./claudeBridgeHarness.ts"
 import { within } from "./timing.ts"
 
 /** Loop identity the held polls use. */
 const LOOP = "producer-loop"
 /** Wait bounds the RangeError test names: below zero, not an integer, and one past the cap. */
 const NEGATIVE_WAIT_MS = -1
-const FRACTIONAL_WAIT_MS = 1.5
 const OVER_CAP_WAIT_MS = MAX_ACK_WAIT_MS + 1
 /** A request id the producer never issued. */
 const NEVER_ISSUED_ID = "req-999"
