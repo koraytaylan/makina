@@ -15,7 +15,6 @@ import {
   NONCE,
   NOTHING,
   newQueue,
-  OUT_OF_RANGE_WAIT_MS,
   okOrThrow,
   SECOND_ID,
   seedItem,
@@ -32,19 +31,6 @@ const TEXT_HEADROOM_BYTES = 64
 const OVERSIZED_ITEM_COUNT = 3
 
 describe("poll", () => {
-  test("refuses an out-of-range waitMs or an empty loopId with ok:false instead of clamping", async () => {
-    const queue = newQueue()
-    expect(await queue.poll({ waitMs: OUT_OF_RANGE_WAIT_MS, loopId: LOOP })).toMatchObject({
-      reason: "invalid-arguments",
-    })
-    expect(await queue.poll({ waitMs: -1, loopId: LOOP })).toMatchObject({
-      reason: "invalid-arguments",
-    })
-    expect(await queue.poll({ waitMs: 0, loopId: "" })).toMatchObject({
-      reason: "invalid-arguments",
-    })
-  })
-
   test("returns empty at once for waitMs 0, and empty after a short hold when nothing is queued", async () => {
     const queue = newQueue()
     expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")).toEqual(NOTHING)
@@ -130,23 +116,10 @@ describe("reply acknowledgements", () => {
 })
 
 describe("reply refusals", () => {
-  test("an unissued id is unknown-id, and a malformed id is invalid-arguments", () => {
-    const queue = newQueue()
-    expect(queue.reply({ id: UNISSUED_ID, payload: null })).toMatchObject({ reason: "unknown-id" })
-    expect(queue.reply({ id: "not an id", payload: null })).toMatchObject({
-      reason: "invalid-arguments",
-    })
-  })
-
-  test("an oversize or non-JSON reply is refused and keeps the item queued", () => {
+  test("an unissued id is unknown-id and leaves the queue unchanged", () => {
     const queue = newQueue()
     seedItem(FIRST_ID, null)
-    expect(queue.reply({ id: FIRST_ID, payload: "x".repeat(MAX_PAYLOAD_BYTES) })).toMatchObject({
-      reason: "payload-too-large",
-    })
-    expect(queue.reply({ id: FIRST_ID, payload: undefined })).toMatchObject({
-      reason: "invalid-arguments",
-    })
+    expect(queue.reply({ id: UNISSUED_ID, payload: null })).toMatchObject({ reason: "unknown-id" })
     expect(okOrThrow(queue.status([]), "status").queued).toBe(1)
   })
 })

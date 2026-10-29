@@ -7,14 +7,7 @@
  */
 
 import { reloadSafeRegistry } from "../hostRegistry.ts"
-import {
-  bridgeRefusal,
-  type HostReplyResult,
-  isBridgeJson,
-  isQueueId,
-  isWithinPayloadBound,
-  pollAnswer,
-} from "./bridgeProtocol.ts"
+import { bridgeRefusal, type BridgeJson, type HostReplyResult, pollAnswer } from "./bridgeProtocol.ts"
 import { type PollArgs, poll } from "./bridgeQueuePoll.ts"
 import { createState, detach, type QueueState } from "./bridgeQueueState.ts"
 import type { BridgeQueue } from "./contract.ts"
@@ -22,7 +15,7 @@ import type { BridgeQueue } from "./contract.ts"
 /** The arguments host_reply passes to the queue after parsing. */
 interface ReplyArgs {
   readonly id: string
-  readonly payload: unknown
+  readonly payload: BridgeJson
 }
 
 /** Acks an unacked item, or classifies an id that already left the queue. */
@@ -36,17 +29,8 @@ function settleReply(state: QueueState, id: string): HostReplyResult {
   return bridgeRefusal("unknown-id", "no queued request has this id")
 }
 
-/** Answers one host_reply: refusals for bad arguments or a closed queue, otherwise the ack. */
+/** Answers one host_reply: the refusal for a closed queue, otherwise the ack; the arguments are already parsed. */
 function reply(state: QueueState, args: ReplyArgs): HostReplyResult {
-  if (!isQueueId(args.id)) {
-    return bridgeRefusal("invalid-arguments", "id is not a queue id")
-  }
-  if (!isBridgeJson(args.payload)) {
-    return bridgeRefusal("invalid-arguments", "payload is not a bridge JSON value")
-  }
-  if (!isWithinPayloadBound(args.payload)) {
-    return bridgeRefusal("payload-too-large", "reply payload exceeds the bridge bound")
-  }
   if (state.closed) {
     return bridgeRefusal("closed", "the bridge is closed")
   }

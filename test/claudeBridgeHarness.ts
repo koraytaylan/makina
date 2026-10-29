@@ -1,7 +1,6 @@
 import {
   type BridgeJson,
   BRIDGE_POLL_WAIT_MS,
-  MAX_BRIDGE_TOKEN_LENGTH,
   MAX_LOOP_ID_LENGTH,
 } from "../src/claude/bridgeProtocol.ts"
 import { BRIDGE_QUEUE_REGISTRY_NAME, createBridgeQueue } from "../src/claude/bridgeQueue.ts"
@@ -29,7 +28,6 @@ export const NULL_JSON_BYTES = 4
 export const FRACTIONAL_WAIT_MS = 1.5
 export const OVERSIZE_ID_LENGTH = 70
 export const OVERSIZE_LOOP_ID_LENGTH = MAX_LOOP_ID_LENGTH + 1
-export const OVERSIZE_TOKEN_LENGTH = MAX_BRIDGE_TOKEN_LENGTH + 1
 export const OUT_OF_RANGE_WAIT_MS = BRIDGE_POLL_WAIT_MS + 1
 
 export const created: BridgeQueue[] = []

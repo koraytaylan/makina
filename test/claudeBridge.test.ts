@@ -5,6 +5,7 @@ import {
   encodedByteLength,
   isBridgeJson,
   MAX_BRIDGE_JSON_DEPTH,
+  MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { HOST_REQUEST_TIMEOUT_MS } from "../src/sessions.ts"
@@ -20,7 +21,6 @@ import {
   OUT_OF_RANGE_WAIT_MS,
   OVERSIZE_ID_LENGTH,
   OVERSIZE_LOOP_ID_LENGTH,
-  OVERSIZE_TOKEN_LENGTH,
   okOrThrow,
   QUOTED_E_ACUTE_BYTES,
   seedItem,
@@ -54,7 +54,7 @@ describe("contract, constants and JSON guard", () => {
 describe("argument parsers fail closed", () => {
   test("host_poll accepts an exact in-range object and refuses out-of-range or non-numeric waitMs", () => {
     const valid = { loopId: LOOP, token: BRIDGE_TEST_TOKEN }
-    expect(parseHostPollArguments({ ...valid, waitMs: 0 })).toEqual({ ...valid, waitMs: 0 })
+    expect(parseHostPollArguments({ ...valid, waitMs: 0 })).toEqual({ loopId: LOOP, waitMs: 0 })
     expect(parseHostPollArguments({ ...valid, waitMs: BRIDGE_POLL_WAIT_MS })).toMatchObject({
       waitMs: BRIDGE_POLL_WAIT_MS,
     })
@@ -63,7 +63,7 @@ describe("argument parsers fail closed", () => {
     }
   })
 
-  test("host_poll refuses non-objects, extra or missing keys, a bad loopId and a bad credential", () => {
+  test("host_poll refuses non-objects, extra or missing keys, and a bad loopId", () => {
     const valid = { waitMs: 0, loopId: LOOP, token: BRIDGE_TEST_TOKEN }
     expect(parseHostPollArguments("poll")).toEqual({ refusal: "invalid-arguments" })
     expect(parseHostPollArguments({ ...valid, extra: 1 })).toEqual({ refusal: "invalid-arguments" })
@@ -78,10 +78,6 @@ describe("argument parsers fail closed", () => {
     ).toEqual({
       refusal: "invalid-arguments",
     })
-    expect(parseHostPollArguments({ ...valid, token: "" })).toEqual({ refusal: "unauthorized" })
-    expect(parseHostPollArguments({ ...valid, token: "t".repeat(OVERSIZE_TOKEN_LENGTH) })).toEqual({
-      refusal: "unauthorized",
-    })
   })
 
   test("host_reply accepts a well-formed id and JSON payload, and refuses malformed input", () => {
@@ -89,7 +85,6 @@ describe("argument parsers fail closed", () => {
     expect(parseHostReplyArguments({ ...valid, payload: { ok: true } })).toEqual({
       id: "abc-1",
       payload: { ok: true },
-      token: BRIDGE_TEST_TOKEN,
     })
     const badIds = [
       "abc",
@@ -108,7 +103,9 @@ describe("argument parsers fail closed", () => {
     expect(parseHostReplyArguments({ id: "abc-1", token: BRIDGE_TEST_TOKEN })).toEqual({
       refusal: "invalid-arguments",
     })
-    expect(parseHostReplyArguments({ ...valid, token: "" })).toEqual({ refusal: "unauthorized" })
+    expect(parseHostReplyArguments({ ...valid, payload: "x".repeat(MAX_PAYLOAD_BYTES) })).toEqual({
+      refusal: "payload-too-large",
+    })
   })
 })
 

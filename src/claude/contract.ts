@@ -5,6 +5,7 @@
 
 import type { MakinaCommand, MakinaHost, MakinaSetupOptions, MakinaTool } from "../plugin.ts"
 import type {
+  BridgeJson,
   HostCommandEntry,
   HostPollResult,
   HostReplyResult,
@@ -111,7 +112,7 @@ interface BridgeQueue {
   /** Long-poll slice behind host_poll; resolves within waitMs. */
   poll: (args: { readonly waitMs: number; readonly loopId: string }) => Promise<HostPollResult>
   /** Acks one queued id; refuses unknown, invalid and oversize replies. */
-  reply: (args: { readonly id: string; readonly payload: unknown }) => HostReplyResult
+  reply: (args: { readonly id: string; readonly payload: BridgeJson }) => HostReplyResult
   /** Snapshot for host_status. */
   status: (commands: readonly HostCommandEntry[]) => HostStatusResult
   /** Unload: resolves the held poll with closed:true and discards the queue. */
