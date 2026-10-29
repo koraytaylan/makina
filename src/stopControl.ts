@@ -1,0 +1,306 @@
+/**
+ * Host-neutral kill-switch model: which Makina runs and plan approvals a stop targets, the stop
+ * markers that request each stop and re-probe it, the confirmation text, and the outcome report.
+ * The OpenCode adapter (src/opencode/tuiStop.ts) supplies only the session discovery and the
+ * interrupts; any host reuses this model to stop the same runs and approvals.
+ */
+
+import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
+import {
+  factoryStateSlugs,
+  loadCheckpoint,
+  requestStop,
+  runIsStoppable,
+  runLockIsLive,
+  selfRepairIsLive,
+} from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
+
+const MAX_LISTED_SESSIONS = 20
+
+/**
+ * One stop operation paired with its settled result. `ended` records that a
+ * rejected request's target was re-probed afterwards and proven to be no
+ * longer running.
+ */
+export interface StopOperation {
+  label: string
+  result: PromiseSettledResult<unknown>
+  ended?: boolean
+}
+
+/**
+ * Whether a rejected marker's target ended while the confirmation was open:
+ * only an explicit re-probe that proves the run or approval is no longer live
+ * counts, so an indeterminate probe, a probe failure or a fulfilled request
+ * never hides a failed stop.
+ */
+export async function markerTargetEnded(
+  marker: StopMarker,
+  result: PromiseSettledResult<unknown>,
+): Promise<boolean> {
+  if (result.status !== "rejected" || !marker.ended) return false
+  return await marker.ended().catch(() => false)
+}
+
+/** A live run whose owning session family could not be resolved, so its sessions were not interrupted. */
+export interface UnresolvedFamily {
+  label: string
+  cause: string
+}
+
+/**
+ * Build the completion toast from per-operation results so it names exactly
+ * which runs were asked to stop and which markers or interrupts failed, and
+ * why; the title and variant reflect whether everything, something or nothing
+ * succeeded. A rejected marker whose target was proven to have ended is named
+ * as already finished and counts as neither a success nor a failure, because
+ * nothing is left running. Every unresolved run family counts as a failure
+ * because its role sessions could not be identified and interrupted.
+ */
+export function stopOutcome(
+  markers: readonly StopOperation[],
+  interrupts: readonly StopOperation[],
+  unresolved: readonly UnresolvedFamily[] = [],
+): { title: string; message: string; variant: "success" | "error" } {
+  const requested = markers.filter((marker) => marker.result.status === "fulfilled")
+  const finished = markers.filter(
+    (marker) => marker.result.status === "rejected" && marker.ended === true,
+  )
+  const failedMarkers = rejectedOperations(markers)
+  const stopped = interrupts.filter((session) => session.result.status === "fulfilled")
+  const failedInterrupts = rejectedOperations(interrupts)
+  const parts = [`${stopped.length} session(s) interrupted immediately`]
+  if (requested.length > 0) {
+    parts.push(`stop requested for ${requested.map((marker) => marker.label).join(", ")}`)
+  }
+  if (finished.length > 0) {
+    parts.push(`already finished: ${finished.map((marker) => marker.label).join(", ")}`)
+  }
+  for (const marker of failedMarkers) {
+    parts.push(`stop marker failed for ${marker.label}: ${marker.reason}`)
+  }
+  for (const session of failedInterrupts) {
+    parts.push(`interrupt failed for ${session.label}: ${session.reason}`)
+  }
+  for (const family of unresolved) {
+    parts.push(`session family unresolved for ${family.label}: ${family.cause}`)
+  }
+  const failures = failedMarkers.length + failedInterrupts.length + unresolved.length
+  const successes = requested.length + stopped.length
+  return {
+    title: stopOutcomeTitle(successes, failures),
+    message: parts.join("; "),
+    variant: failures > 0 ? "error" : "success",
+  }
+}
+
+function stopOutcomeTitle(successes: number, failures: number): string {
+  if (failures === 0) {
+    return "Makina stopped"
+  }
+  return successes === 0 ? "Makina stop failed" : "Makina partially stopped"
+}
+
+/** Rejected operations whose target was not proven to have ended, with their causes. */
+
+function rejectedOperations(
+  operations: readonly StopOperation[],
+): { label: string; reason: string }[] {
+  return operations.flatMap(({ label, result, ended }) =>
+    result.status === "rejected" && ended !== true
+      ? [{ label, reason: errorMessage(result.reason) }]
+      : [],
+  )
+}
+
+export function sessionLabel(session: { id: string; title?: string }): string {
+  const title = session.title?.trim()
+  return title ? `${title} (${session.id})` : session.id
+}
+
+export function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
+  return plans.flatMap((plan) =>
+    plan.familyError === undefined ? [] : [{ label: plan.slug, cause: plan.familyError }],
+  )
+}
+
+/**
+ * Confirm title naming every non-empty scope the kill switch will stop: the
+ * relevant running sessions, the Makina runs (including an unlistable run
+ * state) and the plan approvals proving in the background (including an
+ * unreadable approval registry), so no stopped category is hidden behind
+ * another's count.
+ */
+export function stopTitle(counts: { sessions: number; runs: number; approvals: number }): string {
+  const parts = [
+    counts.sessions > 0 ? `${counts.sessions} relevant running session(s)` : undefined,
+    counts.runs > 0 ? `${counts.runs} Makina run(s)` : undefined,
+    counts.approvals > 0 ? `${counts.approvals} plan approval(s)` : undefined,
+  ].filter((part) => part !== undefined)
+  const last = parts.pop()
+  return parts.length === 0 ? `Stop ${last}?` : `Stop ${parts.join(", ")} and ${last}?`
+}
+
+export function stopMessage(
+  sessions: readonly { id: string; title?: string }[],
+  markers: readonly StopMarker[],
+): string {
+  const markerLine = `Makina stop markers will be written for: ${markers.map((marker) => marker.detail).join(", ")}`
+  if (sessions.length === 0) {
+    return markerLine
+  }
+  const listed = sessions
+    .slice(0, MAX_LISTED_SESSIONS)
+    .map((session) => `- ${sessionLabel(session)}`)
+  const remaining = sessions.length - listed.length
+  const lines = [
+    `These ${sessions.length} relevant running session(s) will be stopped immediately:`,
+    ...listed,
+    ...(remaining > 0 ? [`- and ${remaining} more`] : []),
+    ...(markers.length > 0 ? ["", markerLine] : []),
+  ]
+  return lines.join("\n")
+}
+
+/**
+ * One stop marker the kill switch writes: its outcome label, confirmation
+ * detail and write, plus an optional re-probe resolving true only when the
+ * target is proven to be no longer running.
+ */
+export interface StopMarker {
+  label: string
+  detail: string
+  request: () => Promise<void>
+  ended?: () => Promise<boolean>
+}
+
+/**
+ * The stop marker for one live run; its detail names an unverified lock and an
+ * unreadable checkpoint or unexpandable session family, if any.
+ */
+export function runMarker(
+  root: string,
+  plan: StopPlan,
+  unexpanded: readonly UnresolvedFamily[],
+): StopMarker {
+  const familyCauses = [
+    ...(plan.familyError === undefined ? [] : [plan.familyError]),
+    ...unexpanded.filter((family) => family.label === plan.slug).map((family) => family.cause),
+  ]
+  return {
+    label: plan.slug,
+    detail: familyCauses.reduce(familyDetail, lockDetail(plan.slug, plan.lockError)),
+    request: () => requestStop(root, plan.slug, "kill-switch"),
+    ended: async () => !(await runIsStoppable(root, plan.slug)),
+  }
+}
+
+/**
+ * Markers for plan approvals proving in the background. An approval registry
+ * that cannot be listed becomes one marker whose write fails with that cause,
+ * so the failure is named in the outcome instead of silently skipped.
+ */
+export async function approvalMarkers(root: string): Promise<StopMarker[]> {
+  try {
+    return (await liveApprovals(root)).map((approval) => {
+      const label = `plan approval ${approval.token}`
+      return {
+        label,
+        detail: lockDetail(label, approval.lockError),
+        request: () => requestApprovalStop(root, approval.token),
+        ended: async () =>
+          !(await liveApprovals(root)).some((live) => live.token === approval.token),
+      }
+    })
+  } catch (error) {
+    return [failedMarker("plan approvals", "registry unreadable", errorMessage(error))]
+  }
+}
+
+function lockDetail(label: string, lockError: string | undefined): string {
+  return lockError === undefined ? label : `${label} (lock unverified: ${lockError})`
+}
+
+function familyDetail(detail: string, familyError: string): string {
+  return `${detail} (session family unresolved: ${familyError})`
+}
+
+/**
+ * The marker standing in for stop targets that could not be enumerated: its
+ * detail names `label` with the `condition` and `cause`, and its write always
+ * fails with that condition and cause, so the outcome names what the kill
+ * switch could not stop and never counts it as stopped or as nothing running.
+ */
+export function failedMarker(label: string, condition: string, cause: string): StopMarker {
+  return {
+    label,
+    detail: `${label} (${condition}: ${cause})`,
+    request: () => Promise.reject(new Error(`${condition}: ${cause}`)),
+  }
+}
+
+/**
+ * A Makina run the kill switch targets. `lockError` records why its lock could
+ * not be judged; such a run is still treated as possibly live.
+ * `invokingSessionID` names the session family that owns the run, and
+ * `familyError` records why its checkpoint could not be read, in which case
+ * the run's role sessions cannot be identified for interruption.
+ */
+export interface StopPlan {
+  slug: string
+  lockError?: string
+  invokingSessionID?: string
+  familyError?: string
+}
+
+/**
+ * Runs whose lock, or whose automatic repair's lock, is live or cannot be judged. Each lock is probed on its own,
+ * and a probe failure (corrupt, ownerless or unreadable lock) fails toward
+ * stopping, so one bad lock can never keep the kill switch from interrupting
+ * the remaining sessions and runs. A missing state directory means no runs; a
+ * state directory that cannot be listed becomes one marker whose write fails
+ * with that cause, so possibly live runs are named in the outcome instead of
+ * the kill switch reporting that nothing is running.
+ */
+export async function liveFactoryPlans(
+  root: string,
+): Promise<{ plans: StopPlan[]; markers: StopMarker[] }> {
+  let slugs: string[]
+  try {
+    slugs = await factoryStateSlugs(root)
+  } catch (error) {
+    return {
+      plans: [],
+      markers: [failedMarker("Makina runs", "state unreadable", errorMessage(error))],
+    }
+  }
+  const probed = await Promise.all(
+    slugs.map(async (slug): Promise<StopPlan | undefined> => {
+      try {
+        const live = (await runLockIsLive(root, slug)) || (await selfRepairIsLive(root, slug))
+        return live ? { slug } : undefined
+      } catch (error) {
+        return { slug, lockError: errorMessage(error) }
+      }
+    }),
+  )
+  const live = probed.filter((plan): plan is StopPlan => plan !== undefined)
+  return { plans: await Promise.all(live.map((plan) => withRunFamily(root, plan))), markers: [] }
+}
+
+/**
+ * Attach the run's owning session family from its checkpoint, loaded once. A
+ * missing checkpoint names no family; an unreadable one records its cause so
+ * the confirmation and outcome name the sessions that could not be resolved.
+ */
+async function withRunFamily(root: string, plan: StopPlan): Promise<StopPlan> {
+  try {
+    const checkpoint = await loadCheckpoint(root, plan.slug)
+    return checkpoint?.invokingSessionID === undefined
+      ? plan
+      : { ...plan, invokingSessionID: checkpoint.invokingSessionID }
+  } catch (error) {
+    return { ...plan, familyError: errorMessage(error) }
+  }
+}

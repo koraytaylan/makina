@@ -5,6 +5,7 @@ import { dirname, join } from "node:path"
 import process from "node:process"
 import { registeredTask, requestStop } from "../src/checkpoint.ts"
 import {
+  canRequestStop,
   checkoutRoot,
   type DashboardPlan,
   type DashboardTask,
@@ -13,6 +14,7 @@ import {
   readPlanTasks,
   runElapsedMs,
   runReason,
+  runRefusal,
   runTokens,
   sameDashboardPlans,
   taskCompletionCounts,
@@ -1114,4 +1116,67 @@ test("a run's reason prefers the lock error, then stop, failure and checkpoint-r
   expect(runReason(undefined, {}, "checkpoint unreadable")).toBe("checkpoint unreadable")
   expect(runReason(undefined, undefined, "checkpoint unreadable")).toBe("checkpoint unreadable")
   expect(runReason(undefined, undefined)).toBeUndefined()
+})
+
+/** A dashboard plan with the given execution state and no staged proposal, for the refusal tests. */
+function refusalPlan(
+  execution: DashboardPlan["execution"],
+  overrides: Partial<DashboardPlan> = {},
+): DashboardPlan {
+  return {
+    slug: "refusal-plan",
+    tasks: [],
+    title: "refusal-plan",
+    status: "planned",
+    progress: "ready",
+    outcome: "—",
+    scope: "Scope",
+    staged: false,
+    execution,
+    files: [],
+    ...overrides,
+  }
+}
+
+test("a dashboard run is refused with the reason for each state that cannot start one", () => {
+  expect(runRefusal(refusalPlan("not started"))).toBeUndefined()
+  expect(runRefusal(refusalPlan("lock unverified", { lockError: "owner pid unknown" }))).toEqual({
+    title: "Run lock unverified",
+    message: "refusal-plan cannot start: owner pid unknown",
+  })
+  expect(runRefusal(refusalPlan("stop requested"))).toEqual({
+    message: "refusal-plan is stopping; wait for the stop to finish.",
+  })
+  expect(runRefusal(refusalPlan("running"))).toEqual({
+    message: "refusal-plan is already running.",
+  })
+  expect(runRefusal(refusalPlan("complete"))).toEqual({
+    title: "Nothing to run",
+    message: "refusal-plan has already landed.",
+  })
+})
+
+test("a staged proposal names the exact approval command, or why its record cannot run", () => {
+  const staged = (overrides: Partial<DashboardPlan>) =>
+    runRefusal(refusalPlan("not started", { staged: true, ...overrides }))
+  expect(staged({ planningBranch: "plans/math" })).toEqual({
+    title: "Proposal not runnable",
+    message: "Pending approval: run /makina-approve plans/math",
+  })
+  expect(staged({ checkpointError: "checkpoint is malformed" })).toEqual({
+    title: "Proposal not runnable",
+    message: "Not runnable: checkpoint is malformed",
+  })
+  expect(staged({})).toEqual({
+    title: "Proposal not runnable",
+    message: "Legacy draft pending approval: run /makina-approve legacy/refusal-plan",
+  })
+})
+
+test("only a live, repairing or unverified run offers a stop", () => {
+  expect(canRequestStop(undefined)).toBe(false)
+  expect(canRequestStop(refusalPlan("running"))).toBe(true)
+  expect(canRequestStop(refusalPlan("repairing"))).toBe(true)
+  expect(canRequestStop(refusalPlan("lock unverified"))).toBe(true)
+  expect(canRequestStop(refusalPlan("complete"))).toBe(false)
 })

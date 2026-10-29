@@ -13,12 +13,14 @@ import {
 } from "solid-js"
 import { requestStop, runLockIsLive } from "../checkpoint.ts"
 import {
+  canRequestStop,
   checkoutRoot,
   type DashboardPlan,
   type DashboardTask,
   executionMayBeLive,
   loadDashboardPlans,
   runReason,
+  runRefusal,
   sameDashboardPlans,
 } from "../dashboard.ts"
 import {
@@ -1451,49 +1453,6 @@ async function requestDashboardRun(
     })
   }
   return sent
-}
-
-/** A stop marker is useful while a run is live or its lock owner cannot be verified. */
-function canRequestStop(plan: DashboardPlan | undefined): boolean {
-  return (
-    plan?.execution === "running" ||
-    plan?.execution === "repairing" ||
-    plan?.execution === "lock unverified"
-  )
-}
-
-/** Why `plan` cannot be run from the dashboard, or undefined when a run may be requested. */
-function runRefusal(plan: DashboardPlan): { title?: string; message: string } | undefined {
-  if (plan.staged) {
-    return { title: "Proposal not runnable", message: proposalRefusal(plan) }
-  }
-  if (plan.execution === "lock unverified") {
-    return {
-      title: "Run lock unverified",
-      message: `${plan.slug} cannot start: ${truncateReason(plan.lockError ?? "lock owner could not be verified")}`,
-    }
-  }
-  if (plan.execution === "stop requested") {
-    return { message: `${plan.slug} is stopping; wait for the stop to finish.` }
-  }
-  if (executionMayBeLive(plan.execution)) {
-    return { message: `${plan.slug} is already running.` }
-  }
-  if (plan.execution === "complete") {
-    return { title: "Nothing to run", message: `${plan.slug} has already landed.` }
-  }
-  return undefined
-}
-
-/** Name the exact approval command for a proposal, or why an invalid record cannot run. */
-function proposalRefusal(plan: DashboardPlan): string {
-  if (plan.planningBranch) {
-    return `Pending approval: run /makina-approve ${plan.planningBranch}`
-  }
-  if (plan.checkpointError) {
-    return `Not runnable: ${truncateReason(plan.checkpointError)}`
-  }
-  return `Legacy draft pending approval: run /makina-approve legacy/${plan.slug}`
 }
 
 /**

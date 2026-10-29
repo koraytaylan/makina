@@ -324,3 +324,26 @@ export function editedConfig(
   }
   return { text: next, config }
 }
+
+/**
+ * The settings the config editor dialog changed relative to the current config: a base branch that
+ * differs after trimming, a land strategy that differs, and a concurrency that differs.
+ */
+export function changedSettings(
+  config: FactoryConfig,
+  baseBranch: string,
+  land: LandStrategy,
+  concurrency: number | null,
+): ConfigValues {
+  const values: ConfigValues = {}
+  if (baseBranch.trim() !== "" && baseBranch.trim() !== config.baseBranch) {
+    values.base_branch = baseBranch.trim()
+  }
+  if (land !== config.landStrategy) {
+    values.land_strategy = land
+  }
+  if (concurrency !== null && concurrency !== config.concurrency) {
+    values.concurrency = concurrency
+  }
+  return values
+}

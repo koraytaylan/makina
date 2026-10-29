@@ -9,6 +9,7 @@ import {
   writeFactoryConfigText,
 } from "../config.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
+import { INHERIT_MODEL, ROLE_LABELS, searchModelOptions } from "../modelPicker.ts"
 import {
   invokingLocation,
   type MakinaCommandSpec,
@@ -16,14 +17,6 @@ import {
   requireRepositoryRoot,
   showCancelledToast,
 } from "./tuiCommand.ts"
-
-const INHERIT_MODEL = "inherit"
-const ROLE_LABELS: Record<ModelRole, string> = {
-  architect: "Architect",
-  developer: "Developer",
-  orchestrator: "Orchestrator",
-  reviewer: "Reviewer",
-}
 
 /** The documented model catalog fields needed by the role picker. */
 interface CatalogModel {
@@ -126,7 +119,7 @@ async function pickRoleModel(
     placeholder: "Search models or providers…",
     current: current?.split("#")[0] ?? INHERIT_MODEL,
     options: modelOptions(models),
-    search: searchModels,
+    search: searchModelOptions,
   })
   if (selected === undefined) {
     return undefined
@@ -167,18 +160,6 @@ function modelOptions(models: readonly CatalogModel[]): DialogSelectOption<strin
       category: model.providerID,
     })),
   ]
-}
-
-function searchModels(
-  query: string,
-  options: readonly DialogSelectOption<string>[],
-): readonly DialogSelectOption<string>[] {
-  const search = query.trim().toLowerCase()
-  return options.filter((option) =>
-    `${option.title} ${option.description ?? ""} ${option.category ?? ""}`
-      .toLowerCase()
-      .includes(search),
-  )
 }
 
 async function pickVariant(

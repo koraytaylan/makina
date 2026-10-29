@@ -10,7 +10,7 @@ import {
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../config.ts"
-import { type ConfigValues, editedConfig } from "../configEdit.ts"
+import { type ConfigValues, changedSettings, editedConfig } from "../configEdit.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { isPositiveSafeInteger } from "../record.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "../types.ts"
@@ -153,25 +153,6 @@ async function promptConcurrency(
         : `No valid concurrency after ${MAX_CONCURRENCY_PROMPTS} attempts — nothing will be written.`,
   })
   return remaining > 0 ? promptConcurrency(context, current, remaining) : undefined
-}
-
-function changedSettings(
-  config: FactoryConfig,
-  baseBranch: string,
-  land: LandStrategy,
-  concurrency: number | null,
-): ConfigValues {
-  const values: ConfigValues = {}
-  if (baseBranch.trim() !== "" && baseBranch.trim() !== config.baseBranch) {
-    values.base_branch = baseBranch.trim()
-  }
-  if (land !== config.landStrategy) {
-    values.land_strategy = land
-  }
-  if (concurrency !== null && concurrency !== config.concurrency) {
-    values.concurrency = concurrency
-  }
-  return values
 }
 
 /** Marker for a confirmed edit that the current file already satisfies. */

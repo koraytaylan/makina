@@ -4,6 +4,7 @@ import {
   applyConfigValues,
   CONFIG_EDIT_KEYS,
   ConfigEditError,
+  changedSettings,
   editedConfig,
   tableBoundary,
   validatedConfigValues,
@@ -271,4 +272,17 @@ test("a table boundary is the first header at or after the start line", () => {
   expect(tableBoundary(lines, caps + 1)).toBe(gates)
   expect(tableBoundary(lines, lines.length)).toBe(lines.length)
   expect(tableBoundary(['base_branch = "main"'])).toBe(1)
+})
+
+test("changedSettings reports only the settings that differ from the current config", () => {
+  const config = parseFactoryConfig(
+    'base_branch = "main"\nland_strategy = "squash"\nconcurrency = 2\n',
+  )
+  expect(changedSettings(config, " main ", "merge", 2)).toEqual({ land_strategy: "merge" })
+  expect(changedSettings(config, "develop", "squash", null)).toEqual({ base_branch: "develop" })
+  const RaisedConcurrency = 3
+  expect(changedSettings(config, "   ", "squash", RaisedConcurrency)).toEqual({
+    concurrency: RaisedConcurrency,
+  })
+  expect(changedSettings(config, "main", "squash", 2)).toEqual({})
 })
