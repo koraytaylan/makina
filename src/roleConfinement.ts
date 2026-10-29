@@ -16,8 +16,16 @@ import { runShell } from "./runShell.ts"
 /** Bound on the one-time probe of whether the host can sandbox role shells. */
 const SANDBOX_PROBE_TIMEOUT_MS = 10_000
 
+/** The bubblewrap words hiding one mask: an empty tmpfs over a directory, /dev/null over a file. */
+function maskBinds(mask: ConfinementMask): string[] {
+  if (mask.kind === "directory") {
+    return ["--tmpfs", mask.path].map(shellQuote)
+  }
+  return ["--ro-bind", "/dev/null", mask.path].map(shellQuote)
+}
+
 /** `value` as one single-quoted POSIX shell word. */
-function shellQuote(value: string): string {
+export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", () => `'\\''`)}'`
 }
 
@@ -26,7 +34,7 @@ function shellQuote(value: string): string {
  * ancestor resolved through links, with the remaining segments appended, so a
  * link inside the checkout cannot smuggle a write into the repository.
  */
-async function canonicalTarget(path: string, missing: string[] = []): Promise<string> {
+export async function canonicalTarget(path: string, missing: string[] = []): Promise<string> {
   try {
     return join(await realpath(path), ...missing)
   } catch (error) {
@@ -84,18 +92,35 @@ export function confinementRefusal(path: string, confinement: Confinement): stri
 }
 
 /**
+ * A path the sandboxed shell must not see: a directory is hidden behind an empty tmpfs, a file
+ * behind /dev/null. Both must exist when the command runs.
+ */
+export interface ConfinementMask {
+  readonly path: string
+  readonly kind: "directory" | "file"
+}
+
+/**
  * `command` rewritten to run under bubblewrap with the repository bound
  * read-only and only the role's checkout and Git directory writable again;
- * everything outside the repository keeps its normal access.
+ * everything outside the repository keeps its normal access. Each mask is
+ * applied after those binds, so it hides its path even inside a writable tree.
  */
-export function confinedCommand(command: string, shell: string, confinement: Confinement): string {
+export function confinedCommand(
+  command: string,
+  shell: string,
+  confinement: Confinement,
+  masks: readonly ConfinementMask[] = [],
+): string {
   const { checkout, repository, gitDirectory } = confinement
   const binds = [
     ["--ro-bind", repository, repository],
     ["--bind", checkout, checkout],
     ["--bind", gitDirectory, gitDirectory],
   ].flatMap((bind) => bind.map(shellQuote))
-  return `exec bwrap --dev-bind / / ${binds.join(" ")} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+  const hides = masks.flatMap(maskBinds)
+  const words = [...binds, ...hides].join(" ")
+  return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
 }
 
 /**
