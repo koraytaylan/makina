@@ -53,4 +53,11 @@ function roleEnvironment(
   return { ...scrubbedEnvironment(host), ...roleVariables, ...spawnerVariables }
 }
 
-export { isScrubbedName, ROLE_RULES_VARIABLE, roleEnvironment, scrubbedEnvironment }
+export {
+  isScrubbedName,
+  ROLE_RULES_VARIABLE,
+  roleEnvironment,
+  SCRUBBED_NAMES,
+  SCRUBBED_PREFIX,
+  scrubbedEnvironment,
+}

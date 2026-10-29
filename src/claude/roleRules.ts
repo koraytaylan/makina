@@ -283,8 +283,11 @@ function roleFlags(spec: RoleSpec): RoleFlags {
 }
 
 export {
+  AUTHORIZATION_HEADER,
   actionOfTool,
   BUILT_IN_TOOLS,
+  HOOK_EVENT,
+  HOOK_TIMEOUT_SECONDS,
   MAX_ROLE_RULES,
   parseRoleRulesFile,
   parseRules,

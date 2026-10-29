@@ -3,8 +3,11 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import {
+  AUTHORIZATION_HEADER,
   actionOfTool,
   BUILT_IN_TOOLS,
+  HOOK_EVENT,
+  HOOK_TIMEOUT_SECONDS,
   MAX_ROLE_RULES,
   parseRoleRulesFile,
   parseRules,
@@ -22,9 +25,6 @@ import { DEVELOPER_RULES, TOKEN } from "./claudeRoleHarness.ts"
 const CHECKOUT = "/repo/.makina/checkout"
 const CONFINEMENT = { checkout: CHECKOUT, repository: "/repo", gitDirectory: "/repo/.git/wt" }
 const STATE_DIR = "/state/role"
-const AUTHORIZATION = "Authorization"
-const PRE_TOOL_USE = "PreToolUse"
-const HOOK_TIMEOUT_SECONDS = 30
 const RULE_REFUSAL =
   "refused: role rule 0 must name an action, a resource and an allow or deny effect"
 const BRIDGE_REFUSAL = "refused: role developer needs a loopback bridge URL and a bearer token"
@@ -227,7 +227,7 @@ test("roleFlags refuses a malformed rule effect and relative confinement paths",
 
 test("the PreToolUse hook is one command run by this Bun on the hook program", () => {
   const { settings } = roleFlags(developerSpec())
-  const groups = (settings as unknown as PreToolUseSettings).hooks[PRE_TOOL_USE]
+  const groups = (settings as unknown as PreToolUseSettings).hooks[HOOK_EVENT]
   expect(groups).toHaveLength(1)
   expect(groups[0].matcher).toBe("*")
   const [hook] = groups[0].hooks as { type: string; command: string; timeout: number }[]
@@ -245,7 +245,7 @@ test("the MCP config points only at the loopback bridge with the role's bearer t
       makina: {
         type: "http",
         url: "http://127.0.0.1:4100/mcp",
-        headers: { [AUTHORIZATION]: `Bearer ${TOKEN}` },
+        headers: { [AUTHORIZATION_HEADER]: `Bearer ${TOKEN}` },
       },
     },
   })

@@ -3,6 +3,8 @@ import {
   isScrubbedName,
   ROLE_RULES_VARIABLE,
   roleEnvironment,
+  SCRUBBED_NAMES,
+  SCRUBBED_PREFIX,
   scrubbedEnvironment,
 } from "../src/claude/roleEnv.ts"
 
@@ -24,7 +26,7 @@ test("the scrubbed environment keeps the host's own variables and drops every Cl
 
 test("a name is scrubbed when it is CLAUDECODE, ANTHROPIC_API_KEY or starts with CLAUDE_", () => {
   expect(
-    ["CLAUDECODE", "ANTHROPIC_API_KEY", "CLAUDE_PID", "CLAUDE_CODE_ENTRYPOINT"].every(
+    [...SCRUBBED_NAMES, `${SCRUBBED_PREFIX}PID`, `${SCRUBBED_PREFIX}CODE_ENTRYPOINT`].every(
       isScrubbedName,
     ),
   ).toBe(true)
