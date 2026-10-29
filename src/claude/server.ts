@@ -6,7 +6,6 @@
  * lifecycle's one unload, and a repeated stop signal forces the exit once a bounded drain elapses.
  */
 
-import { randomBytes } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import process from "node:process"
@@ -16,14 +15,12 @@ import { makinaStateHome } from "../stateHome.ts"
 import { BRIDGE_TOKEN_RELATIVE_PATH } from "./bridgeProtocol.ts"
 import { createBridgeQueue } from "./bridgeQueue.ts"
 import type { ClaudeEngineConfig } from "./contract.ts"
+import { newCredential } from "./credential.ts"
 import { createClaudeHost } from "./host.ts"
 import { startClaudeServer } from "./lifecycle.ts"
 import { frameChunks } from "./mcpMessages.ts"
 import { serveMcp } from "./mcpServe.ts"
 import { createRoleBridge } from "./roleBridge.ts"
-
-/** Length of the random bridge credential in bytes (256 bits as hex). */
-const BRIDGE_TOKEN_BYTES = 32
 
 /** Signals that end the session the way input end does: the first one starts the same unload. */
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
@@ -60,7 +57,7 @@ const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
 
 /** Generate and persist this process's bridge token under the credential root, replacing any earlier one. */
 async function issueBridgeToken(credentialRoot: string): Promise<string> {
-  const token = randomBytes(BRIDGE_TOKEN_BYTES).toString("hex")
+  const token = newCredential()
   const path = join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH)
   await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   await writeFileAtomic(path, token, { mode: PRIVATE_FILE_MODE })

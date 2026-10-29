@@ -6,15 +6,14 @@
  * node:crypto, so it is engine-only and the mod never imports it.
  */
 
-import { randomBytes, timingSafeEqual } from "node:crypto"
+import { timingSafeEqual } from "node:crypto"
 import { isPlainRecord } from "../record.ts"
 import { BRIDGE_TOOL_NAMES, type BridgeRefusal, bridgeRefusal } from "./bridgeProtocol.ts"
 import { assertUniqueNames, type McpToolDefinition } from "./contract.ts"
+import { newCredential } from "./credential.ts"
 import { createMcpProtocol, ENGINE_SERVER_INFO, type McpProtocol } from "./mcpProtocol.ts"
 import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
 
-/** Random bytes behind each role's bearer token. */
-const ROLE_TOKEN_BYTES = 32
 /** Shape of a role session id: an RFC 4122 version 4 UUID in lower case. */
 const ROLE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
@@ -109,7 +108,7 @@ function createRoleRegistry(definitions: () => readonly McpToolDefinition[]): Ro
   return {
     add: (registration) => {
       const offered = validateRegistration(registration, definitions(), entries)
-      const token = randomBytes(ROLE_TOKEN_BYTES).toString("hex")
+      const token = newCredential()
       const stop = new AbortController()
       const { invoke, sessionId } = registration
       const protocol = createMcpProtocol({
