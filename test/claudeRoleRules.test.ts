@@ -8,6 +8,7 @@ import {
   actionOfTool,
   BUILT_IN_TOOLS,
   HOOK_EVENT,
+  HOOK_FAILURE_BLOCKS,
   HOOK_TIMEOUT_SECONDS,
   MAX_ROLE_RULES,
   parseRoleRulesFile,
@@ -218,14 +219,20 @@ test("roleFlags refuses a malformed rule effect and relative confinement paths",
   expect(() => roleFlags(relative)).toThrow(CONFINEMENT_REFUSAL)
 })
 
-test("the PreToolUse hook is one command run by this Bun on the hook program", () => {
+test("the PreToolUse hook is one command run by this Bun on the hook program, and a failed run blocks the call", () => {
   const { settings } = roleFlags(developerSpec())
   const groups = (settings as unknown as PreToolUseSettings).hooks[HOOK_EVENT]
   expect(groups).toHaveLength(1)
   expect(groups[0].matcher).toBe("*")
-  const [hook] = groups[0].hooks as { type: string; command: string; timeout: number }[]
+  const [hook] = groups[0].hooks as {
+    type: string
+    command: string
+    timeout: number
+    onFailure: string
+  }[]
   expect(hook.type).toBe("command")
   expect(hook.timeout).toBe(HOOK_TIMEOUT_SECONDS)
+  expect(hook.onFailure).toBe(HOOK_FAILURE_BLOCKS)
   expect(hook.command).toBe(
     `'${process.execPath}' '${fileURLToPath(new URL("../src/claude/roleHook.ts", import.meta.url))}'`,
   )

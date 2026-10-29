@@ -20,10 +20,15 @@ import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
 const MAX_ROLE_RULES = 512
 const MAX_RULE_TEXT_LENGTH = 4096
-/** Seconds Claude Code waits for one PreToolUse hook run before it fails the call. */
+/**
+ * Seconds Claude Code waits for one PreToolUse hook run. A timed-out or crashed hook would
+ * otherwise let the call through, so the hook is registered with `onFailure: "block"`.
+ */
 const HOOK_TIMEOUT_SECONDS = 30
 const HOOK_PROGRAM = fileURLToPath(new URL("./roleHook.ts", import.meta.url))
 const HOOK_EVENT = "PreToolUse"
+/** The hook setting that makes a crashed, unreadable or timed-out run block the call (Claude Code 2.1.295 or later). */
+const HOOK_FAILURE_BLOCKS = "block"
 const AUTHORIZATION_HEADER = "Authorization"
 /** Claude Code's name for a tool an MCP server contributes is mcp__<server>__<tool>; this is the prefix of the role server's tools. */
 const BRIDGE_TOOL_PREFIX = `mcp__${ROLE_MCP_SERVER}__`
@@ -269,7 +274,17 @@ function hookSettings(): Record<string, unknown> {
   return {
     hooks: {
       [HOOK_EVENT]: [
-        { matcher: "*", hooks: [{ type: "command", command, timeout: HOOK_TIMEOUT_SECONDS }] },
+        {
+          matcher: "*",
+          hooks: [
+            {
+              type: "command",
+              command,
+              timeout: HOOK_TIMEOUT_SECONDS,
+              onFailure: HOOK_FAILURE_BLOCKS,
+            },
+          ],
+        },
       ],
     },
   }
@@ -316,6 +331,7 @@ export {
   BUILT_IN_TOOLS,
   bridgeToolNamesOf,
   HOOK_EVENT,
+  HOOK_FAILURE_BLOCKS,
   HOOK_TIMEOUT_SECONDS,
   MAX_ROLE_RULES,
   parseRoleRulesFile,
