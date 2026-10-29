@@ -15,6 +15,7 @@ import type { GateResult } from "../src/gates.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import { finishRoleSession, promptAndExtract, selectedSessionModel } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import {
@@ -613,6 +614,24 @@ test("the OpenCode adapter binds a create to its checkout and refuses a model Op
     }),
   ).rejects.toThrow("model must be a provider/model id (optional #variant)")
   expect(created).toHaveBeenCalledTimes(1)
+})
+
+test("the OpenCode adapter maps every native location shape to the neutral directory", async () => {
+  const h = await fixture()
+  const get = spyOn(h.native.native, "get")
+  const shapes = [
+    { location: { directory: "/wt/struct" } },
+    { location: "/wt/bare" },
+    { directory: "/wt/legacy" },
+  ]
+  for (const record of shapes) {
+    get.mockResolvedValueOnce({ id: "x", ...record } as never)
+  }
+  const resolved: (string | undefined)[] = []
+  await forEachSequentially(shapes, async () => {
+    resolved.push((await h.isolated.api.get({ sessionID: "x" })).directory)
+  })
+  expect(resolved).toEqual(["/wt/struct", "/wt/bare", "/wt/legacy"])
 })
 
 test("the OpenCode adapter reads sessions and transcripts into the host-neutral shapes", async () => {

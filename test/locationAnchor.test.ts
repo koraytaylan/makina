@@ -12,6 +12,7 @@ import { pollUntil, within } from "./timing.ts"
 const POLLS = 200
 const POLL_MS = 5
 const PARENT_MODEL = { providerID: "test", id: "chosen" }
+const PARENT_DIRECTORY = "/repo/parent"
 
 interface AnchorHost {
   api: OpenCodeSessionApi
@@ -29,7 +30,7 @@ function anchorHost(options: { endEarly?: boolean; promptFailure?: Error } = {})
   const engagements = new Map<string, () => void>()
   const endings = new Map<string, () => void>()
   const api = {
-    get: () => Promise.resolve({ model: PARENT_MODEL }),
+    get: () => Promise.resolve({ model: PARENT_MODEL, directory: PARENT_DIRECTORY }),
     create: (input: Record<string, unknown>) => {
       created.push(input)
       return Promise.resolve({ id: `anchor-${created.length}` })
@@ -96,7 +97,13 @@ test("an anchor holds its parent's location until stopped, then is interrupted, 
     await pollUntil(() => events.held.length === 1, { attempts: POLLS, intervalMs: POLL_MS }),
   ).toBe(true)
   expect(host.created).toEqual([
-    { parentID: "parent", title: events.options.title, model: PARENT_MODEL },
+    {
+      title: events.options.title,
+      parentId: "parent",
+      directory: PARENT_DIRECTORY,
+      rules: [],
+      model: PARENT_MODEL,
+    },
   ])
   expect(host.calls).toEqual(["prompt anchor-1"])
   await within(stop(), "the anchor to stop")

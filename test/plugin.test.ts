@@ -551,24 +551,18 @@ test("a hung host session lookup refuses with a timeout instead of hanging the c
   expect(cancelled).toBe(true)
 })
 
-test("a session lookup honours caller cancellation and supported location shapes", async () => {
+test("a session lookup honours caller cancellation and reads the neutral directory", async () => {
   const caller = new AbortController()
   caller.abort()
   const never = { get: () => new Promise<never>(() => undefined) }
   await expect(sessionLocation(never as never, "test-session", caller.signal)).rejects.toThrow(
     "interrupted",
   )
-  const shapes = [
-    { location: { directory: "/checkout/a" } },
-    { location: "/checkout/b" },
-    { directory: { directory: "/checkout/c" } },
-  ]
-  const resolved = await Promise.all(
-    shapes.map((info) =>
-      sessionLocation({ get: () => Promise.resolve(info) } as never, "test-session"),
-    ),
+  const resolved = await sessionLocation(
+    { get: () => Promise.resolve({ directory: "/checkout/a" }) } as never,
+    "test-session",
   )
-  expect(resolved).toEqual(["/checkout/a", "/checkout/b", "/checkout/c"])
+  expect(resolved).toBe("/checkout/a")
   await expect(
     sessionLocation({ get: () => Promise.resolve({}) } as never, "test-session"),
   ).rejects.toThrow("cannot determine the session's repository directory")

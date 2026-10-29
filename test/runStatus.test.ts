@@ -36,7 +36,8 @@ function statusHost() {
   const engagements = new Map<string, () => void>()
   const endings = new Map<string, () => void>()
   const api = {
-    get: () => Promise.resolve({ model: { providerID: "test", id: "chosen" } }),
+    get: () =>
+      Promise.resolve({ directory: "/repo/invoking", model: { providerID: "test", id: "chosen" } }),
     create: (input: Record<string, unknown>) => {
       created.push(input)
       const id = `held-${created.length}`
@@ -111,13 +112,13 @@ const until = (condition: () => boolean, what: string) =>
 test("the run anchor is the live status session and each host sweep gets an executing child", async () => {
   const h = await runStatusFixture()
   await until(() => h.host.created.length === 1, "the run status session")
-  expect(h.host.created[0]).toMatchObject({ parentID: "invoking", title: anchorTitle(SLUG) })
+  expect(h.host.created[0]).toMatchObject({ parentId: "invoking", title: anchorTitle(SLUG) })
   expect(h.host.calls).toContain(`prompt held-1 ${ANCHOR_FRAME}`)
   const started = Date.now()
   await h.gate("check", 0, started)
   // The sweep opens its own held child of the invoking chat, framed so a resumed turn never reaches a model.
   await until(() => h.host.created.length === 2, "the sweep's status session")
-  expect(h.host.created[1]).toMatchObject({ parentID: "invoking" })
+  expect(h.host.created[1]).toMatchObject({ parentId: "invoking" })
   await until(() => h.host.calls.includes(`prompt held-2 ${STATUS_FRAME}`), "the sweep's held turn")
   await h.gate("fast-proof", 1, started)
   await h.gate("slow-proof", 2, started)

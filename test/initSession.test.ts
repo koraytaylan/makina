@@ -31,7 +31,7 @@ test("a matching durable move confirms admission despite stale metadata and unre
           data: { sessionID: "test", location: { directory: TARGET } },
         })
       })
-      return Promise.resolve({ location: { directory: "/old" } })
+      return Promise.resolve({ directory: "/old" })
     },
   } as unknown as SessionApi
   await moveInitializedSession(initHost(api), events.event, {
@@ -45,7 +45,7 @@ test("an already visible move succeeds without requiring another move event", as
   const events = moveEvents()
   const api = {
     move: () => Promise.resolve(),
-    get: () => Promise.resolve({ location: TARGET }),
+    get: () => Promise.resolve({ directory: TARGET }),
   } as unknown as SessionApi
   await moveInitializedSession(initHost(api), events.event, {
     sessionId: "test",
@@ -67,7 +67,7 @@ test("unrelated move events cannot confirm a move and its timeout disposes the s
         type: "session.moved",
         data: { sessionID: "test", location: { directory: "/wrong" } },
       })
-      return Promise.resolve({ location: { directory: "/old" } })
+      return Promise.resolve({ directory: "/old" })
     },
   } as unknown as SessionApi
   await expect(
@@ -132,7 +132,7 @@ test("a matching event is retained when emitted before move admission returns", 
       })
       return Promise.resolve()
     },
-    get: () => Promise.resolve({ location: { directory: "/old" } }),
+    get: () => Promise.resolve({ directory: "/old" }),
   } as unknown as SessionApi
   await moveInitializedSession(initHost(api), events.event, {
     sessionId: "test",
