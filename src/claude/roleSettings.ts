@@ -6,14 +6,10 @@
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal } from "../errorMessage.ts"
-import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { shellQuote } from "../roleConfinement.ts"
 import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
-import { parseRoleRulesFile, permittedTools } from "./roleRules.ts"
-
-/** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
-const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
+import { parseRoleRulesFile, permittedTools, ROLE_MCP_SERVER } from "./roleRules.ts"
 
 /**
  * Seconds Claude Code waits for one PreToolUse hook run. A timed-out or crashed hook would

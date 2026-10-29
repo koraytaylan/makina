@@ -13,7 +13,7 @@ import { touchCovers } from "../touchClaims.ts"
 import type { PermissionRule } from "../types.ts"
 
 /** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
-const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
+export const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
 const MAX_ROLE_RULES = 512
 const MAX_RULE_TEXT_LENGTH = 4096
 /** Claude Code's name for a tool an MCP server contributes is mcp__<server>__<tool>; this is the prefix of the role server's tools. */
