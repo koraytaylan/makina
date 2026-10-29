@@ -4,7 +4,6 @@
  * session's id and signal. Each stdio loop serves through one router, and a full lane is refused at once.
  */
 
-import { timingSafeEqual } from "node:crypto"
 import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import type { MakinaTool } from "../plugin.ts"
@@ -39,6 +38,7 @@ import type { McpRouter } from "./mcpProtocol.ts"
 import {
   type HostFactsResult,
   type MainSessionFactsStore,
+  tokensEqual,
   UNAUTHORIZED_MESSAGE,
 } from "./roleRegistry.ts"
 import { toMcpTool } from "./toolMapping.ts"
@@ -107,9 +107,7 @@ function tokenMatches(args: unknown, expected: string): boolean {
   if (!isPlainRecord(args) || typeof args.token !== "string") {
     return false
   }
-  const given = new TextEncoder().encode(args.token)
-  const want = new TextEncoder().encode(expected)
-  return given.length === want.length && timingSafeEqual(given, want)
+  return tokensEqual(args.token, expected)
 }
 
 /** The refusal of a bridge call whose arguments did not parse, named for the tool it reached. */

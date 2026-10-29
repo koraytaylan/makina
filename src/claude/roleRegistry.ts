@@ -201,5 +201,6 @@ export {
   createRoleRegistry,
   FACTS_INVALID_MESSAGE,
   MAX_FACT_LENGTH,
+  tokensEqual,
   UNAUTHORIZED_MESSAGE,
 }
