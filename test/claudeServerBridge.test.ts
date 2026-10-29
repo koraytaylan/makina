@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test"
 import { Readable } from "node:stream"
 import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
-import { BRIDGE_POLL_WAIT_MS } from "../src/claude/bridgeProtocol.ts"
+import {
+  BRIDGE_POLL_WAIT_MS,
+  BRIDGE_REPLY_TOOL,
+  MAX_PAYLOAD_BYTES,
+} from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type {
@@ -53,7 +57,7 @@ function bridgeCall(
  * lists the core tools the host installed at startup.
  */
 async function routedLifecycle(createHost: CreateClaudeHost, sessionId: string | undefined) {
-  const { queue } = fakeQueue()
+  const { queue, calls } = fakeQueue()
   let captured: McpRouter | undefined
   let parts: ClaudeHostParts | undefined
   const lifecycle = await within(
@@ -76,6 +80,7 @@ async function routedLifecycle(createHost: CreateClaudeHost, sessionId: string |
   }
   return {
     router: captured,
+    queueCalls: calls,
     tools: () => parts?.tools() ?? [],
     finish: async () => {
       controller.abort()
@@ -176,6 +181,71 @@ test("an unknown tool name is refused as an isError result, never thrown", async
     content: [{ type: "text", text: "unknown tool makina_nope" }],
     isError: true,
   })
+  await finish()
+})
+
+test("host_reply through the router acks a well-formed reply and hands it to the queue", async () => {
+  const { router, queueCalls, finish } = await routedLifecycle(coreHost([]), "session-11")
+  const outcome = await within(
+    router.call(
+      BRIDGE_REPLY_TOOL,
+      { id: "0-1", payload: { handledBy: "makina-mod" }, token: BRIDGE_TEST_TOKEN },
+      signal(),
+    ),
+    "host_reply ack",
+  )
+  expect(outcome.isError).toBe(false)
+  expect(textOf(outcome)).toEqual({ ok: true, id: "0-1", status: "acked" })
+  expect(queueCalls).toEqual(["reply:0-1"])
+  await finish()
+})
+
+test("host_reply through the router refuses malformed arguments and never reaches the queue", async () => {
+  const { router, queueCalls, finish } = await routedLifecycle(coreHost([]), "session-12")
+  const outcome = await within(
+    router.call(
+      BRIDGE_REPLY_TOOL,
+      { id: "not a queue id", payload: null, token: BRIDGE_TEST_TOKEN },
+      signal(),
+    ),
+    "malformed host_reply refusal",
+  )
+  expect(outcome.isError).toBe(true)
+  expect(outcome.content).toEqual([
+    {
+      type: "text",
+      text: JSON.stringify({
+        ok: false,
+        reason: "invalid-arguments",
+        message: "refused: host_reply arguments invalid-arguments",
+      }),
+    },
+  ])
+  expect(queueCalls).toEqual([])
+  await finish()
+})
+
+test("host_reply through the router refuses an oversize payload and never reaches the queue", async () => {
+  const { router, queueCalls, finish } = await routedLifecycle(coreHost([]), "session-13")
+  const outcome = await within(
+    router.call(
+      BRIDGE_REPLY_TOOL,
+      {
+        id: "0-2",
+        payload: { text: "x".repeat(MAX_PAYLOAD_BYTES) },
+        token: BRIDGE_TEST_TOKEN,
+      },
+      signal(),
+    ),
+    "oversize host_reply refusal",
+  )
+  expect(outcome.isError).toBe(true)
+  expect(textOf(outcome)).toEqual({
+    ok: false,
+    reason: "payload-too-large",
+    message: "refused: host_reply arguments payload-too-large",
+  })
+  expect(queueCalls).toEqual([])
   await finish()
 })
 
