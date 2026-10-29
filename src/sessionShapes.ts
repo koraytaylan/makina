@@ -1,0 +1,62 @@
+/**
+ * Host-neutral session shapes the core uses in place of OpenCode's session, message and model
+ * records. Each host maps its own records onto these types at its SessionApi boundary.
+ */
+
+import type { TokenTotals } from "./tokenUsage.ts"
+import type { PermissionRule } from "./types.ts"
+
+/** How one turn ended; `interrupted` only when this engine asked for the interrupt. */
+export type TurnOutcome = "succeeded" | "failed" | "interrupted"
+
+/** Everything a host needs to create a session bound to one checkout. */
+export interface SessionSpec {
+  readonly title: string
+  readonly parentId: string | undefined
+  /** The checkout the session must run in, bound at create. */
+  readonly directory: string
+  readonly rules: readonly PermissionRule[]
+  /** Host grammar string, always explicit, never a catalog default. */
+  readonly model: string
+}
+
+/** The session facts the core reads back; `directory` replaces the OpenCode `location`. */
+export interface SessionInfo {
+  readonly id: string
+  readonly directory: string | undefined
+  readonly model: string | undefined
+}
+
+/** One transcript row, in the host-neutral form the core's context and token readers consume. */
+export type TranscriptMessage =
+  | { readonly type: "user"; readonly id: string; readonly text: string }
+  | {
+      readonly type: "assistant"
+      readonly id: string
+      readonly text: string
+      readonly model?: string
+      readonly finish?: string
+      readonly error?: unknown
+      readonly tokens?: TokenTotals
+    }
+  | {
+      readonly type: "compaction"
+      readonly id: string
+      readonly status: "completed" | "running"
+      readonly tokens?: TokenTotals
+    }
+  | {
+      readonly type: "idle"
+      readonly id?: string
+      readonly outcome: TurnOutcome
+      readonly error?: unknown
+    }
+
+/** A host's model grammar: local syntax checks only, never a catalog lookup. */
+export interface ModelGrammar {
+  readonly accepts: (reference: string) => boolean
+  /** Refusal naming the host's own accepted form. */
+  readonly invalid: (role: string, value: string) => string
+  /** Host-neutral wording for a model the host does not offer. */
+  readonly unavailable: (role: string, value: string) => string
+}

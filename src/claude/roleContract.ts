@@ -1,0 +1,131 @@
+/**
+ * Contract of a Claude Code role process: one headless `claude -p` per role session, driven by the
+ * engine over stream-json, with its tools reached through the engine's loopback MCP bridge.
+ */
+
+import type { TurnOutcome } from "../sessionShapes.ts"
+import type { TokenTotals } from "../tokenUsage.ts"
+import type { PermissionRule } from "../types.ts"
+import type { McpToolCallResult } from "./contract.ts"
+
+export const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
+export type ClaudeEffort = (typeof CLAUDE_EFFORT_LEVELS)[number]
+
+/** `model` is an alias (opus, sonnet, haiku, fable, optionally with [1m]) or a full id, passed as --model. */
+export interface ClaudePin {
+  readonly model: string
+  /** Passed as --effort. */
+  readonly effort: ClaudeEffort
+}
+
+export interface RoleSpec {
+  /** RFC 4122 v4. The first start passes --session-id; restarts pass --resume. */
+  readonly sessionId: string
+  readonly title: string
+  /** Realpath of the role checkout; the spawn cwd, never the engine's cwd. */
+  readonly cwd: string
+  readonly pin: ClaudePin
+  /** Core rules, mapped to flags by roleFlags(). */
+  readonly rules: readonly PermissionRule[]
+  /** executionEnvironment variables and the PATH overlay; the spawner adds the scrubbed base. */
+  readonly env: Readonly<Record<string, string>>
+  /** Private (0700) per-role directory: mcp config, rules file, stream log, pid record. */
+  readonly stateDir: string
+  readonly confinement:
+    | { readonly checkout: string; readonly repository: string; readonly gitDirectory: string }
+    | undefined
+  /** Role HTTP MCP endpoint and its bearer token. */
+  readonly bridge: { readonly url: string; readonly token: string }
+  /** State dirs and the bridge token file: tmpfs-masked inside a sandboxed Bash. */
+  readonly maskPaths: readonly string[]
+}
+
+export type RoleEvent =
+  | {
+      readonly kind: "assistant"
+      readonly messageId: string
+      readonly text: string
+      readonly model: string
+      readonly stopReason: string | null
+    }
+  | {
+      readonly kind: "turn"
+      readonly admissionId: string
+      readonly outcome: TurnOutcome
+      readonly error: string | undefined
+      readonly tokens: TokenTotals
+    }
+  | {
+      readonly kind: "compaction"
+      readonly eventId: string
+      readonly trigger: "auto" | "manual"
+      readonly preTokens: number | undefined
+    }
+  | { readonly kind: "exit"; readonly code: number | null; readonly signal: string | null }
+
+export interface RoleProcess {
+  readonly sessionId: string
+  /** Spawns claude -p in a detached process group; resolves once system.init is validated. */
+  start: (spec: RoleSpec, signal: AbortSignal) => Promise<void>
+  /** Writes one stdin user message; one turn is in flight at a time. */
+  send: (admissionId: string, text: string) => Promise<void>
+  awaitTurn: (
+    admissionId: string,
+    signal: AbortSignal,
+  ) => Promise<Extract<RoleEvent, { kind: "turn" }>>
+  /** Append-only; the source of context() and of the stream log. */
+  events: () => readonly RoleEvent[]
+  /** control_request interrupt; resolves on a successful control_response. */
+  interrupt: (signal: AbortSignal) => Promise<void>
+  /** Idle: stdin close. A running tool is interrupted, then SIGTERM after graceMs; the group is killed. */
+  close: (graceMs: number) => Promise<void>
+  readonly exited: Promise<Extract<RoleEvent, { kind: "exit" }>>
+}
+
+/** Tests inject a stub for the executable; production passes "claude". */
+export type CreateRoleProcess = (executable: string) => RoleProcess
+
+/** Invokes one role-visible tool with the role's arguments and abort signal. */
+export type RoleToolInvoker = (
+  name: string,
+  args: unknown,
+  signal: AbortSignal,
+) => Promise<McpToolCallResult>
+
+/** Role HTTP MCP endpoint, served by the engine on 127.0.0.1 (random port), one bearer per role. */
+export interface RoleBridge {
+  readonly url: string
+  /** The token maps to sessionId; tools/list shows only `tools`, and tools/call on any other name is refused. */
+  register: (entry: { sessionId: string; tools: readonly string[]; invoke: RoleToolInvoker }) => {
+    token: string
+  }
+  unregister: (sessionId: string) => void
+  close: () => Promise<void>
+}
+
+/** Pure mapping of one role's rules to the claude command line and its files (built in roleRules.ts). */
+export interface RoleFlags {
+  /** e.g. mcp__makina__makina_task, ToolSearch, Read, Grep, Glob. */
+  readonly allowedTools: readonly string[]
+  /** Every built-in tool not allowed, taken from BUILT_IN_TOOLS. */
+  readonly disallowedTools: readonly string[]
+  /** --settings content: the PreToolUse command hook only. */
+  readonly settings: Readonly<Record<string, unknown>>
+  /** Read by the hook through the MAKINA_ROLE_RULES environment variable. */
+  readonly rulesFile: Readonly<Record<string, unknown>>
+  /** {"mcpServers":{"makina":{"type":"http",...}}} */
+  readonly mcpConfig: Readonly<Record<string, unknown>>
+}
+
+export declare function roleFlags(spec: RoleSpec): RoleFlags
+
+/** The full built-in tool catalogue the init check compares against. */
+export declare const BUILT_IN_TOOLS: readonly string[]
+
+/** Main-session facts the mod posts over the bridge (host_facts). */
+export interface MainSessionFacts {
+  /** $.session.model() in the host grammar. */
+  readonly model: string | undefined
+  /** turn.step effort. */
+  readonly effort: string | undefined
+}
