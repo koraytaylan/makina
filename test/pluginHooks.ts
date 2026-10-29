@@ -203,7 +203,15 @@ export function makinaHost(api: SessionApi, directory: string) {
         registrations.push(`tool ${tool.name}`)
         tools.set(tool.name, tool)
       }
-      return Promise.resolve({ dispose })
+      const names = definitions.map((tool) => tool.name)
+      return Promise.resolve({
+        dispose: () => {
+          for (const name of names) {
+            tools.delete(name)
+          }
+          return Promise.resolve()
+        },
+      })
     },
     registerCommands: (definitions) => {
       for (const command of definitions) {

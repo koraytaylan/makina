@@ -261,8 +261,9 @@ export async function startMakina(
     lifetime,
     keepRunLocationLoaded: host.keepRunLocationLoaded,
   }
+  let tools: Awaited<ReturnType<MakinaHost["registerTools"]>>
   try {
-    await registerWorkflows(host, workflows)
+    tools = await registerWorkflows(host, workflows)
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
@@ -283,11 +284,13 @@ export async function startMakina(
     await lifetime.settled()
     // Session hooks outlive the drain: an aborted run's roles keep the raw-shell
     // restriction and their environments until every one of them has stopped.
+    // The tools go only after the drain, so no in-flight run loses its tool mid-settle.
     await disposeInOrder(
       [
         () => planning.dispose(),
         () => repairs.dispose(),
         () => drainBackgroundRuns(lifetime),
+        () => tools.dispose(),
         () => sessions.dispose(),
       ],
       PLUGIN_CLEANUP_LABEL,
@@ -307,18 +310,22 @@ function holdAutoResume(scope: AutoResumeScope, log: Log): void {
 }
 
 /**
- * Register the server tools, then the commands. When the commands fail, the
- * already-installed tools are removed before the failure propagates, so a
+ * Register the server tools, then the commands, and return the tools' disposer for unload. When the
+ * commands fail, the already-installed tools are removed before the failure propagates, so a
  * failed setup leaves no Makina tool behind.
  * @throws {unknown} The registration failure, or it aggregated with a failed tool removal.
  */
-async function registerWorkflows(host: MakinaHost, workflows: PluginWorkflows): Promise<void> {
+async function registerWorkflows(
+  host: MakinaHost,
+  workflows: PluginWorkflows,
+): Promise<Awaited<ReturnType<MakinaHost["registerTools"]>>> {
   const tools = await host.registerTools(makinaTools(workflows, toolCallingOf(host)))
   try {
     await host.registerCommands(makinaCommands(workflows, host))
   } catch (error) {
     return failAfterCleanup(error, [() => tools.dispose()], PLUGIN_CLEANUP_LABEL)
   }
+  return tools
 }
 
 /** Host capabilities one plugin instance binds to its tools and commands. */

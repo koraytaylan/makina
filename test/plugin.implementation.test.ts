@@ -910,6 +910,16 @@ test("a host that can neither move a session nor anchor a location registers eve
   expect(await revParse(root, "HEAD")).toBe(head)
 })
 
+test("unload removes every tool it installed, after the runs have drained", async () => {
+  await repository()
+  const api = new CommandSessions()
+  const { host, tools } = makinaHost(api, root)
+  const unload = await startMakina(host)
+  expect(tools.size).toBeGreaterThan(0)
+  await unload()
+  expect([...tools.keys()]).toEqual([])
+})
+
 test("a run whose location cannot be anchored still completes and tells the conversation why", async () => {
   await repository()
   const api = new CommandSessions()
