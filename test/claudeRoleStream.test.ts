@@ -38,7 +38,7 @@ test("an init record is classified with the session, checkout, permission mode, 
 })
 
 test("an assistant record carries its message usage, and a message without usage reports none", () => {
-  const usage = {
+  const messageUsage = {
     input_tokens: 2,
     output_tokens: 9,
     cache_read_input_tokens: 11,
@@ -48,7 +48,13 @@ test("an assistant record carries its message usage, and a message without usage
   const withUsage = parseRoleStreamLine(
     line({
       type: "assistant",
-      message: { id: "msg_u", model: "claude-haiku-5-5", stop_reason: null, content: [], usage },
+      message: {
+        id: "msg_u",
+        model: "claude-haiku-5-5",
+        stop_reason: null,
+        content: [],
+        usage: messageUsage,
+      },
     }),
   )
   expect(withUsage).toMatchObject({

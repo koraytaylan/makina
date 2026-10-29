@@ -330,11 +330,11 @@ function roleFlags(spec: RoleSpec): RoleFlags {
 }
 
 export {
-  CROSS_SESSION_INBOUND,
   AUTHORIZATION_HEADER,
   actionOfTool,
   BUILT_IN_TOOLS,
   bridgeToolNamesOf,
+  CROSS_SESSION_INBOUND,
   HOOK_EVENT,
   HOOK_FAILURE_BLOCKS,
   HOOK_TIMEOUT_SECONDS,

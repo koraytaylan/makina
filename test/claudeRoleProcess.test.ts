@@ -415,8 +415,8 @@ test(
     const spec = stubSpec(root, randomUUID(), {
       env: { TMPDIR: join(root, "tmp"), [STUB_MODE]: "ignore-term", [STUB_RECORD]: recordPath },
     })
-    const undeliverable = (pid: number, signal: NodeJS.Signals): string | undefined =>
-      signal === "SIGKILL" ? "EPERM: injected" : signalRoleGroup(pid, signal)
+    const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined =>
+      signal === "SIGKILL" ? "EPERM: injected" : signalRoleGroup(groupPid, signal)
     const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
     await within(startRole(role, spec, NO_SIGNAL), "start")
     const { pid } = await launchRecord(recordPath)

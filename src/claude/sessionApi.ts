@@ -744,13 +744,15 @@ function promptSession(
   const role = ownedRole(context, input.sessionID)
   // Queued behind a remove or an environment clear, the prompt re-checks ownership and its signal
   // before it can start a process, so a removed role is never revived.
-  return context.serial.run(role.sessionId, async () => {
+  return context.serial.run(role.sessionId, () => {
     if (context.roles.get(role.sessionId) !== role) {
-      throw notThisSession()
+      return Promise.reject(notThisSession())
     }
     const promptSignal = signal ?? AbortSignal.timeout(HOST_REQUEST_TIMEOUT_MS)
     if (promptSignal.aborted) {
-      throw refusal(`prompt to role session ${role.sessionId} was aborted before it was sent`)
+      return Promise.reject(
+        refusal(`prompt to role session ${role.sessionId} was aborted before it was sent`),
+      )
     }
     return promptRole(boundRuntime(), role, input, promptSignal)
   })

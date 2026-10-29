@@ -858,19 +858,28 @@ async function closeSession(session: Session, graceMs: number): Promise<void> {
   }
   child.stdin.end()
   if (!(await settlesWithin(session.exited, graceMs))) {
-    const pid = child.pid
-    if (pid !== undefined) {
-      recordGroupSignal(session, session.signalGroup(pid, "SIGTERM"))
-    }
-    if (pid !== undefined && !(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
-      const killFailure = session.signalGroup(pid, "SIGKILL")
-      if (!(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
-        const detail = killFailure === undefined ? "" : `: ${killFailure}`
-        throw new Error(asRefusal(`role process ${pid} did not exit after SIGKILL${detail}`))
-      }
-    }
+    await terminateGroup(session, child.pid)
   }
   await session.exited
+}
+
+/**
+ * Terminates a role's group after its stdin close went unanswered: SIGTERM, then SIGKILL after the
+ * terminate grace. A SIGKILL that still leaves the process running is refused with its failure.
+ */
+async function terminateGroup(session: Session, pid: number | undefined): Promise<void> {
+  if (pid === undefined) {
+    return
+  }
+  recordGroupSignal(session, session.signalGroup(pid, "SIGTERM"))
+  if (await settlesWithin(session.exited, TERMINATE_GRACE_MS)) {
+    return
+  }
+  const killFailure = session.signalGroup(pid, "SIGKILL")
+  if (!(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
+    const detail = killFailure === undefined ? "" : `: ${killFailure}`
+    throw new Error(asRefusal(`role process ${pid} did not exit after SIGKILL${detail}`))
+  }
 }
 
 /** Keeps a failed group signal on the session, so the teardown outcome names it instead of dropping it. */
