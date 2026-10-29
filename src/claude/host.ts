@@ -19,6 +19,7 @@ import {
   type ClaudeHostParts,
   type CommandRegistry,
 } from "./contract.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcesses.ts"
 import {
   claudeModelRefusal,
   createClaudeSessionApi,
@@ -131,6 +132,8 @@ function engineHostParts(
     toolCalling: "direct",
     // Adoption needs a role driver, which startClaudeServer supplies; a host alone adopts nothing.
     resumesSavedRuns: false,
+    // Each role runs as a subagent process; config refuses a concurrency the host cannot start.
+    concurrencyCeiling: MAX_CONCURRENT_ROLE_PROCESSES,
     modelExists: claudeModelLookup,
     registerTools: (tools) =>
       new Promise((resolve) => {

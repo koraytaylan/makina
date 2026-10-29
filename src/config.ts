@@ -4,6 +4,7 @@ import { parse } from "smol-toml"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
@@ -203,12 +204,39 @@ function applyLandStrategy(value: unknown, config: FactoryConfig): void {
   config.landStrategy = value
 }
 
+/** The most concurrent subagents the running host allows, or undefined when it sets no ceiling. */
+interface ConcurrencyCeilingRegistry {
+  ceiling: number | undefined
+}
+
+const CONCURRENCY_CEILING_REGISTRY = "factoryConcurrencyCeiling"
+
+/**
+ * Sets the concurrent subagent ceiling `concurrency` may not exceed for the running host. The host
+ * that runs roles as subagents (Claude Code's default is 20) sets it at load; an absent ceiling
+ * imposes no limit, so a host with no such cap accepts any positive integer.
+ */
+export function setHostConcurrencyCeiling(ceiling: number | undefined): void {
+  reloadSafeRegistry<ConcurrencyCeilingRegistry>(CONCURRENCY_CEILING_REGISTRY, () => ({
+    ceiling: undefined,
+  })).ceiling = ceiling
+}
+
 function applyConcurrency(value: unknown, config: FactoryConfig): void {
   if (value === undefined) {
     return
   }
   if (!isPositiveSafeInteger(value)) {
     throw new Error("factory.toml: concurrency must be an integer >= 1")
+  }
+  const { ceiling } = reloadSafeRegistry<ConcurrencyCeilingRegistry>(
+    CONCURRENCY_CEILING_REGISTRY,
+    () => ({ ceiling: undefined }),
+  )
+  if (ceiling !== undefined && value > ceiling) {
+    throw new Error(
+      `factory.toml: concurrency ${value} is above the host's ${ceiling} concurrent subagent ceiling`,
+    )
   }
   config.concurrency = value
 }

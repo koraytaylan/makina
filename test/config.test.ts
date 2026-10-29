@@ -11,6 +11,7 @@ import {
   parseFactoryConfig,
   parseGate,
   readFactoryConfigText,
+  setHostConcurrencyCeiling,
   writeFactoryConfigText,
 } from "../src/config.ts"
 import { GATE_TIMEOUT_RULE } from "../src/runShell.ts"
@@ -394,4 +395,17 @@ test("an array gate is refused as a non-table, not as a nameless gate", () => {
   expect(() => parseGate(["a", "b"], 0)).toThrow(gateTableRefusal)
   expect(() => parseGate(null, 0)).toThrow(gateTableRefusal)
   expect(() => parseGate([], 0)).toThrow(gateTableRefusal)
+})
+
+test("concurrency above the running host's subagent ceiling is refused, and no ceiling imposes none", () => {
+  setHostConcurrencyCeiling(2)
+  try {
+    expect(parseFactoryConfig("concurrency = 2\n").concurrency).toBe(2)
+    expect(() => parseFactoryConfig("concurrency = 3\n")).toThrow(
+      "factory.toml: concurrency 3 is above the host's 2 concurrent subagent ceiling",
+    )
+  } finally {
+    setHostConcurrencyCeiling(undefined)
+  }
+  expect(parseFactoryConfig("concurrency = 3\n").concurrency).toBe(3)
 })

@@ -35,6 +35,7 @@ import {
   parseFactoryConfig,
   readFactoryConfig,
   writeFactoryConfigText,
+  setHostConcurrencyCeiling,
 } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
@@ -165,6 +166,8 @@ export interface MakinaHost {
    * prompt role sessions sets this false, so it never takes over a run it cannot drive; undefined means true.
    */
   readonly resumesSavedRuns?: boolean
+  /** The most concurrent subagents the host runs; `concurrency` above it is refused. Absent means no ceiling. */
+  readonly concurrencyCeiling?: number
   /** Keep a background run's invoking location loaded until the returned release settles. */
   readonly keepRunLocationLoaded?: (
     run: Pick<RunDependencies, "invokingSessionID" | "log" | "plan" | "root">,
@@ -297,6 +300,7 @@ export async function startMakina(
 ): Promise<() => Promise<void>> {
   const { sessions, modelExists } = host
   const api = sessions.api
+  setHostConcurrencyCeiling(host.concurrencyCeiling)
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
   const chat = chatWorkflows(host, log)

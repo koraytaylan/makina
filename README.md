@@ -863,7 +863,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | --- | --- | --- |
 | `base_branch` | `"develop"` | fork source and land target |
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
-| `concurrency` | `1` | parallel dependency-ready tasks |
+| `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed 20, the host's concurrent subagent ceiling, and a larger value is refused with the ceiling named |
 | `task_grain` | — | legacy key validated for compatibility but has no effect; must be `intern`, `standard`, or `coarse` |
 | `caps.gate_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.reviewer_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |

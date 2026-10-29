@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcesses.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
@@ -226,4 +227,10 @@ test("the engine's plan tool and planning prompt name direct MCP calls, never th
   expect(planningCoordinator("ship it", "direct")).not.toContain("Code Mode")
   expect(planningCoordinator("ship it", "code-mode")).toContain("Code Mode rule")
   expect(planningCoordinator("ship it", "code-mode")).toContain("tools.makina.plan(")
+})
+
+test("the Claude host declares its role-process cap as the concurrent subagent ceiling", () => {
+  const { host } = createClaudeHost(engineConfig("/repo"))
+  expect(host.concurrencyCeiling).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
+  expect(host.resumesSavedRuns).toBe(false)
 })
