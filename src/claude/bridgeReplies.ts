@@ -12,7 +12,6 @@ import {
   type HostReplyResult,
   type HostRequest,
   isBridgeJson,
-  isHostRequestKind,
 } from "./bridgeProtocol.ts"
 
 /** Validates one queued request as host_poll delivers it. */
@@ -20,15 +19,10 @@ function parseRequest(value: unknown): HostRequest {
   if (!isPlainRecord(value) || typeof value.id !== "string") {
     throw new TypeError("malformed host request")
   }
-  const { kind } = value
-  if (
-    !isHostRequestKind(kind) ||
-    typeof value.enqueuedAt !== "number" ||
-    !isBridgeJson(value.payload)
-  ) {
+  if (!isBridgeJson(value.payload)) {
     throw new TypeError("malformed host request")
   }
-  return { id: value.id, kind, payload: value.payload, enqueuedAt: value.enqueuedAt }
+  return { id: value.id, payload: value.payload }
 }
 
 /** Validates the ok:false arm of a bridge result. */

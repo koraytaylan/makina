@@ -57,13 +57,8 @@ export function initializeRequest(id: number): string {
 export const INITIALIZE = initializeRequest(0)
 
 /** The queued host request the mod suites deliver, and the effect the mod's apply reports for it. */
-export const NOTICE: HostRequest = {
-  id: "boot-1",
-  kind: "notice",
-  payload: { text: "first" },
-  enqueuedAt: 1,
-}
-export const EFFECT: BridgeJson = { handledBy: "makina-mod", kind: "notice" }
+export const NOTICE: HostRequest = { id: "boot-1", payload: { text: "first" } }
+export const EFFECT: BridgeJson = { handledBy: "makina-mod" }
 
 /** A host_poll MCP tool result carrying the given items and closed flag. */
 export function pollResult(items: readonly HostRequest[], closed = false): Json {

@@ -97,14 +97,14 @@ function bridgePorts($: ModHookContext): ModLoopPorts {
 }
 
 /**
- * Shows one host request on the transcript. The UI and report kinds get their own
- * surfaces in later phases; until then the effect is this visible line.
+ * Shows one host request on the transcript. Its surfaces (UI, reports, notices) arrive with the
+ * Phase 4 notifier; until then the effect is this visible line.
  */
 function applyRequest($: ModHookContext, request: HostRequest): BridgeJson {
-  $.ui.log(`${MOD_LOG_PREFIX} ${request.kind}: ${JSON.stringify(request.payload)}`, {
+  $.ui.log(`${MOD_LOG_PREFIX} request ${request.id}: ${JSON.stringify(request.payload)}`, {
     to: "transcript",
   })
-  return { handledBy: "makina-mod", kind: request.kind }
+  return { handledBy: "makina-mod" }
 }
 
 /** Resolves after `ms`, or as soon as `signal` aborts, cancelling the clock timer. */

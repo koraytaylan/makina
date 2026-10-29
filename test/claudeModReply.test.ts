@@ -26,10 +26,10 @@ test("an unauthorized reply is not an ack: the effect stays cached and is re-ack
 })
 
 test("a refused reply that is not a credential refusal keeps the item for redelivery under the same credential", async () => {
-  const cancelled = toolResult({ ok: false, reason: "cancelled", message: "request was cancelled" })
+  const unknown = toolResult({ ok: false, reason: "unknown-id", message: "no queued request has this id" })
   const h = scriptedPorts({
     polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
-    replies: [cancelled],
+    replies: [unknown],
   })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toEqual([NOTICE])

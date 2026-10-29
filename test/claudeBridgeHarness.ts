@@ -1,14 +1,17 @@
 import {
+  type BridgeJson,
   BRIDGE_POLL_WAIT_MS,
   MAX_BRIDGE_TOKEN_LENGTH,
   MAX_LOOP_ID_LENGTH,
 } from "../src/claude/bridgeProtocol.ts"
 import { BRIDGE_QUEUE_REGISTRY_NAME, createBridgeQueue } from "../src/claude/bridgeQueue.ts"
+import { createState } from "../src/claude/bridgeQueueState.ts"
 import type { BridgeQueue } from "../src/claude/contract.ts"
-import { registryKey } from "../src/hostRegistry.ts"
+import { registryKey, reloadSafeRegistry } from "../src/hostRegistry.ts"
 
 export const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
 export const host = globalThis as typeof globalThis & Record<symbol, unknown>
+/** Prefix of the queue ids the suite seeds, standing in for the id a producer would issue. */
 export const NONCE = "testnonce"
 export const LOOP = "loop"
 export const FIRST_ID = `${NONCE}-1`
@@ -16,10 +19,8 @@ export const SECOND_ID = `${NONCE}-2`
 export const UNISSUED_ID = `${NONCE}-999`
 export const HELD = { waitMs: BRIDGE_POLL_WAIT_MS, loopId: LOOP }
 export const NOTHING = { ok: true as const, items: [], closed: false }
-export const CLOSED_OUTCOME = "Error: refused: closed"
 /** A hold that expires on its own, well under the suite's await bound. */
 export const SHORT_WAIT_MS = 10
-export const TINY_TIMEOUT_MS = 5
 /** Bound on any promise the suite awaits, so a hung queue fails instead of stalling. */
 export const AWAIT_MS = 2000
 /** `"é"` is four UTF-8 bytes of JSON text. */
@@ -33,10 +34,15 @@ export const OUT_OF_RANGE_WAIT_MS = BRIDGE_POLL_WAIT_MS + 1
 
 export const created: BridgeQueue[] = []
 
-export function newQueue(options?: { readonly timeoutMs?: number }): BridgeQueue {
-  const queue = createBridgeQueue(() => NONCE, options)
+export function newQueue(): BridgeQueue {
+  const queue = createBridgeQueue()
   created.push(queue)
   return queue
+}
+
+/** Adds an unacked item the way a producer would, so the delivery and ack paths have one to carry. */
+export function seedItem(id: string, payload: BridgeJson): void {
+  reloadSafeRegistry(BRIDGE_QUEUE_REGISTRY_NAME, createState).unacked.set(id, { id, payload })
 }
 
 /** Unwraps a bridge result, failing the test with `what` and the refusal reason when it was refused. */

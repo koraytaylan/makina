@@ -93,7 +93,7 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: "host_poll" })
   expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
-  expect(ctx.logs[0]).toBe(`makina notice: {"text":"first"}`)
+  expect(ctx.logs[0]).toBe(`makina request boot-1: {"text":"first"}`)
 })
 
 test("an empty credential file is reported as a retry, and the loop sends no poll or reply", async () => {
@@ -224,7 +224,7 @@ test("host_poll results are validated, refusals keep their reason, and unknown s
     { ok: true, items: [], closed: "no" },
     { ok: true, items: [], closed: false, superseded: false },
     { ok: false, reason: "not-a-reason", message: "x" },
-    { ok: true, items: [{ ...NOTICE, kind: "unknown-kind" }], closed: false },
+    { ok: true, items: [{ id: 7, payload: null }], closed: false },
   ]
   for (const value of malformed) {
     expect(() => parseHostPollResult(value)).toThrow(TypeError)

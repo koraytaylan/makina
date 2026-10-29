@@ -45,7 +45,6 @@ function inertSessionApi(): SessionApi {
 function fakeQueue(events: string[] = []): { queue: BridgeQueue; calls: string[] } {
   const calls: string[] = []
   const queue: BridgeQueue = {
-    enqueue: () => Promise.reject(new Error("enqueue is not used here")),
     poll: (args) => {
       calls.push(`poll:${args.loopId}`)
       const result: HostPollResult = { ok: true, items: [], closed: false }

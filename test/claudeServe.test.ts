@@ -27,7 +27,7 @@ const INITIALIZE_REQUEST = initializeRequest(1)
 
 test("a served MCP session lists makina_verify and answers its call through the production engine path", async () => {
   const root = await scratch()
-  const queue = createBridgeQueue(() => "servedverifynonce")
+  const queue = createBridgeQueue()
   const replies: string[] = []
   const input = [
     INITIALIZE_REQUEST,

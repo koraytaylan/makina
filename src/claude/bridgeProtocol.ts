@@ -13,11 +13,9 @@ function isBoundedNonEmptyString(value: unknown, max: number): value is string {
 
 /** Longest a held host_poll waits before returning empty; must stay below HOST_REQUEST_TIMEOUT_MS. */
 const BRIDGE_POLL_WAIT_MS = 25_000
-/** Unacked items the queue holds; enqueue into a full queue refuses with "queue-full". */
-const MAX_QUEUE_LENGTH = 64
-/** Items one host_poll returns at most, below the queue bound so one reply stays within MAX_POLL_BYTES. */
-const MAX_POLL_ITEMS = MAX_QUEUE_LENGTH
-/** UTF-8 byte bound of JSON.stringify(payload), checked on enqueue and on reply. */
+/** Items one host_poll returns at most; the byte budget in deliverQueued is the tighter limit for large items. */
+const MAX_POLL_ITEMS = 64
+/** UTF-8 byte bound of JSON.stringify(payload), checked on reply. */
 const MAX_PAYLOAD_BYTES = 16_384
 /**
  * UTF-8 byte bound of one whole host_poll reply. It stays under the MCP result limit Claude Code
@@ -27,18 +25,12 @@ const MAX_PAYLOAD_BYTES = 16_384
 const MAX_POLL_BYTES = 24_576
 /** Reserve for the reply envelope around its items, so the items alone never fill MAX_POLL_BYTES. */
 const POLL_REPLY_ENVELOPE_BYTES = 256
-/** Acked and cancelled ids remembered so a repeated reply is idempotent. */
+/** Acked ids remembered so a repeated reply is idempotent. */
 const MAX_SETTLED_IDS = 256
 /** First retry delay after a mod poll error; doubles per consecutive failure, up to RETRY_BACKOFF_CEILING_MS. */
 const BRIDGE_RETRY_BACKOFF_MS = 1000
-/** Length of the random boot nonce that prefixes every queue id (128 bits as hex). */
-const BRIDGE_BOOT_NONCE_BYTES = 16
 /** Bridge credential path relative to the plugin root: the engine writes it, the mod reads it. */
 const BRIDGE_TOKEN_RELATIVE_PATH = ".makina/bridge-token"
-
-/** Closed set of host request kinds; an unknown kind is refused at enqueue. */
-const HOST_REQUEST_KINDS = ["ui.refresh", "report", "notice"] as const
-type HostRequestKind = (typeof HOST_REQUEST_KINDS)[number]
 
 /** JSON value that may cross the bridge. */
 type BridgeJson =
@@ -51,22 +43,17 @@ type BridgeJson =
 
 /** One queued host request as delivered by host_poll. */
 interface HostRequest {
-  /** `${bootNonce}-${seq}`; unique per server process lifetime. */
+  /** Queue id, unique per server process lifetime; HOST_REQUEST_ID_PATTERN names its shape. */
   readonly id: string
-  readonly kind: HostRequestKind
   readonly payload: BridgeJson
-  readonly enqueuedAt: number
 }
 
 /** Refusal reasons the bridge can return with ok:false. */
 const BRIDGE_REFUSAL_REASONS = [
   "invalid-arguments",
   "unauthorized",
-  "unknown-kind",
   "payload-too-large",
-  "queue-full",
   "unknown-id",
-  "cancelled",
   "closed",
 ] as const
 type BridgeRefusalReason = (typeof BRIDGE_REFUSAL_REASONS)[number]
@@ -156,7 +143,7 @@ const MAX_LOOP_ID_LENGTH = 128
 const MAX_BRIDGE_TOKEN_LENGTH = 256
 /** Deepest nesting a bridge payload may have; deeper values are refused, never walked further. */
 const MAX_BRIDGE_JSON_DEPTH = 32
-/** Shape of a queue id: a boot nonce, a hyphen and a positive decimal sequence. */
+/** Shape of a queue id: an alphanumeric prefix, a hyphen and a positive decimal sequence. */
 const HOST_REQUEST_ID_PATTERN = /^[0-9A-Za-z]{1,64}-[1-9][0-9]{0,15}$/u
 
 /** Whether a value is a queue id the bridge can have issued. */
@@ -243,11 +230,6 @@ function encodedByteLength(value: unknown): number {
   return new TextEncoder().encode(JSON.stringify(value)).byteLength
 }
 
-/** Whether a value names a host request kind the closed HOST_REQUEST_KINDS set admits. */
-function isHostRequestKind(value: unknown): value is HostRequestKind {
-  return (HOST_REQUEST_KINDS as readonly unknown[]).includes(value)
-}
-
 export type {
   BridgeJson,
   BridgeRefusal,
@@ -259,11 +241,9 @@ export type {
   HostReplyArguments,
   HostReplyResult,
   HostRequest,
-  HostRequestKind,
   HostStatusResult,
 }
 export {
-  BRIDGE_BOOT_NONCE_BYTES,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REFUSAL_REASONS,
@@ -279,7 +259,6 @@ export {
   isBoundedNonEmptyString,
   isBridgeJson,
   isBridgeToolName,
-  isHostRequestKind,
   isQueueId,
   isValidPollWaitMs,
   isWithinPayloadBound,
@@ -289,7 +268,6 @@ export {
   MAX_PAYLOAD_BYTES,
   MAX_POLL_BYTES,
   MAX_POLL_ITEMS,
-  MAX_QUEUE_LENGTH,
   MAX_SETTLED_IDS,
   POLL_REPLY_ENVELOPE_BYTES,
   pollAnswer,

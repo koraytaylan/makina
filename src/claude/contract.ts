@@ -8,7 +8,6 @@ import type {
   HostCommandEntry,
   HostPollResult,
   HostReplyResult,
-  HostRequestKind,
   HostStatusResult,
 } from "./bridgeProtocol.ts"
 import type { FramedLine } from "./mcpMessages.ts"
@@ -109,20 +108,15 @@ type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 
 /** Bridge queue owned by the engine; process-wide state lives in reloadSafeRegistry. */
 interface BridgeQueue {
-  /** Enqueues one request and resolves to the mod's reply payload; bounded by HOST_REQUEST_TIMEOUT_MS. */
-  enqueue: (kind: HostRequestKind, payload: unknown) => Promise<unknown>
   /** Long-poll slice behind host_poll; resolves within waitMs. */
   poll: (args: { readonly waitMs: number; readonly loopId: string }) => Promise<HostPollResult>
-  /** Acks one queued id; refuses unknown, cancelled and oversize replies. */
+  /** Acks one queued id; refuses unknown, invalid and oversize replies. */
   reply: (args: { readonly id: string; readonly payload: unknown }) => HostReplyResult
   /** Snapshot for host_status. */
   status: (commands: readonly HostCommandEntry[]) => HostStatusResult
-  /** Unload: resolves the held poll, rejects unacked enqueues with "closed", discards the queue. */
+  /** Unload: resolves the held poll with closed:true and discards the queue. */
   close: () => Promise<void>
 }
-
-/** Creates a queue whose boot nonce is random per server process. */
-type CreateBridgeQueue = (random: () => string) => BridgeQueue
 
 /** Registry for commands registered by the core until Phase 4 consumes them. */
 interface CommandRegistry {
@@ -155,7 +149,6 @@ export type {
   ClaudeHostParts,
   ClaudeServerLifecycle,
   CommandRegistry,
-  CreateBridgeQueue,
   CreateClaudeHost,
   JsonRpcId,
   JsonRpcResponse,

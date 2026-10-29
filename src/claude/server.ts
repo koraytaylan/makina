@@ -11,7 +11,7 @@ import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { errorMessage } from "../errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "../fsPath.ts"
-import { BRIDGE_BOOT_NONCE_BYTES, BRIDGE_TOKEN_RELATIVE_PATH } from "./bridgeProtocol.ts"
+import { BRIDGE_TOKEN_RELATIVE_PATH } from "./bridgeProtocol.ts"
 import { createBridgeQueue } from "./bridgeQueue.ts"
 import type { ClaudeEngineConfig } from "./contract.ts"
 import { createClaudeHost } from "./host.ts"
@@ -62,7 +62,7 @@ async function serveSession(credentialRoot: string): Promise<void> {
     process.on(name, () => controller.abort())
   }
   const bridgeToken = await issueBridgeToken(credentialRoot)
-  const queue = createBridgeQueue(() => randomBytes(BRIDGE_BOOT_NONCE_BYTES).toString("hex"))
+  const queue = createBridgeQueue()
   const lifecycle = await startClaudeServer(engineConfig(projectDir, bridgeToken), queue, {
     createHost: createClaudeHost,
     serve: serveMcp,

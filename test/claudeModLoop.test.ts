@@ -120,11 +120,11 @@ test("a refusal other than closed is retried and never delivers anything", async
   expect(h.log.reports[0]).toContain("unauthorized")
 })
 
-test("malformed poll results are retried, and an unknown request kind delivers nothing", async () => {
+test("malformed poll results are retried, and a malformed request delivers nothing", async () => {
   const h = scriptedPorts({
     polls: [
       toolResult({ ok: true, items: "none", closed: false }),
-      toolResult({ ok: true, items: [{ ...NOTICE, kind: "unknown-kind" }], closed: false }),
+      toolResult({ ok: true, items: [{ id: 7, payload: null }], closed: false }),
       CLOSED,
     ],
   })
@@ -135,12 +135,12 @@ test("malformed poll results are retried, and an unknown request kind delivers n
 })
 
 test("a refused reply is reported, and the item is not applied or acked again", async () => {
-  const refused = toolResult({ ok: false, reason: "cancelled", message: "request was cancelled" })
+  const refused = toolResult({ ok: false, reason: "unknown-id", message: "no queued request has this id" })
   const h = scriptedPorts({ polls: [pollResult([NOTICE]), CLOSED], replies: [refused] })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toHaveLength(1)
   expect(h.log.replies).toHaveLength(1)
-  expect(h.log.reports[0]).toContain("cancelled")
+  expect(h.log.reports[0]).toContain("unknown-id")
 })
 
 test("a missing credential is retried until it can be read", async () => {

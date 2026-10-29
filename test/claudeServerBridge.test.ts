@@ -191,7 +191,7 @@ test("host_poll with an out-of-range wait is refused by the parser, not clamped"
 })
 
 test("input end starts the unload, so a held host_poll is answered closed well inside its wait", async () => {
-  const queue = createBridgeQueue(() => "inputendnonce")
+  const queue = createBridgeQueue()
   const replies: string[] = []
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory(), "session-5"), queue, {
