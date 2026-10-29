@@ -27,7 +27,7 @@ import {
 import { parseToolPayload } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
-import type { ModHookContext, ModOn, Register } from "./modTypes.js"
+import type { ModHookContext, Register } from "./modTypes.js"
 
 /** MCP server key in .mcp.json, the tool namespace; the mod calls it as `plugin:<plugin name>:<key>`. */
 const MAKINA_MCP_SERVER_KEY = MAKINA_TOOL_NAMESPACE.name

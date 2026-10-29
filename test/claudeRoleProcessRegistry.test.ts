@@ -27,7 +27,6 @@ const ABSENT_PID = 2_147_483_646
 /** The low nine permission bits of a file mode, and the mode a private file gets. */
 const OCTAL_MODE_BITS = 0o1000
 const PRIVATE_MODE = 0o600
-const NO_SIGNAL = new AbortController().signal
 const UNUSED = (): never => {
   throw new Error("not used by this test")
 }
