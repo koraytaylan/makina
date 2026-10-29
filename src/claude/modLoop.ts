@@ -5,8 +5,9 @@
  * Delivery is at-least-once: the server keeps a request queued until its
  * host_reply arrives, so a request is applied once and acked only after its
  * effect resolves; a redelivery re-acks the cached payload instead of applying
- * the effect again. The dedupe state is injected by the caller, so successive
- * loops of one mod instance share it. The loop ends when the queue closes, a
+ * the effect again. Queue ids are unique per server process, so the dedupe state is
+ * scoped to one bridge credential. The dedupe state is injected by the caller, so
+ * successive loops of one mod instance share it. The loop ends when the queue closes, a
  * newer loop supersedes it, or its signal aborts.
  */
 
@@ -32,6 +33,8 @@ function retryDelayMs(failures: number): number {
 
 /** Applied-but-unacked requests and acked ids, the mod's dedupe state across its loops. */
 interface DeliveryState {
+  /** The bridge credential the ids below belong to; a different one clears them. */
+  token: string | undefined
   /** Effect resolved, reply not yet acked: the payload to re-reply on redelivery. */
   readonly applied: Map<string, { readonly payload: BridgeJson }>
   /** Acked ids, bounded by MAX_SETTLED_IDS, so a redelivery is never re-applied. */
@@ -40,7 +43,19 @@ interface DeliveryState {
 
 /** A fresh dedupe state with nothing applied or acked. */
 function newDeliveryState(): DeliveryState {
-  return { applied: new Map(), acked: new Set() }
+  return { token: undefined, applied: new Map(), acked: new Set() }
+}
+
+/**
+ * Binds the dedupe state to the credential a poll uses. A different credential means a restarted
+ * server, whose ids restart too, so the state it cannot match is cleared rather than reused.
+ */
+function bindDeliveryToken(state: DeliveryState, token: string): void {
+  if (state.token !== token) {
+    state.applied.clear()
+    state.acked.clear()
+    state.token = token
+  }
 }
 
 /** Mutable per-loop state: the credential once read, and the delivery dedupe state. */
@@ -75,6 +90,7 @@ async function pollCycle(
   const { loopId, ports } = options
   const token = session.token ?? (await ports.readToken())
   session.token = token
+  bindDeliveryToken(options.delivery, token)
   const polled = parsePollReply(await ports.poll({ waitMs: BRIDGE_POLL_WAIT_MS, loopId, token }))
   if (!polled.ok) {
     if (polled.reason === "closed") {
@@ -185,8 +201,8 @@ interface ModLoopOptions {
   readonly ports: ModLoopPorts
   /** Aborted by unload; the loop exits after its current poll or apply settles. */
   readonly signal: AbortSignal
-  /** Dedupe state shared with the mod's other loops; a fresh state when omitted. */
-  readonly delivery?: DeliveryState
+  /** Dedupe state shared with the mod's other loops. */
+  readonly delivery: DeliveryState
 }
 
 /** Why runModLoop returned. */
@@ -200,7 +216,7 @@ type ModLoopExit = "closed" | "superseded" | "aborted" | "malformed"
 function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
   const session: LoopSession = {
     token: undefined,
-    delivery: options.delivery ?? newDeliveryState(),
+    delivery: options.delivery,
   }
   let failures = 0
   let malformed = 0

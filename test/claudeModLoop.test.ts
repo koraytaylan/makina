@@ -212,6 +212,21 @@ test("a run of unreadable host_poll replies stops the loop with one report, not 
   expect(h.log.reports.at(-1)).toContain("reload the plugin to restart the bridge")
 })
 
+test("a loop under a new bridge credential clears the dedupe state, so a restarted server's ids are applied afresh", async () => {
+  const RestartedToken = "restarted-bridge-token"
+  const delivery = newDeliveryState()
+  const first = scriptedPorts({ polls: [pollResult([NOTICE]), CLOSED] })
+  expect(await run(first.ports, new AbortController(), delivery)).toBe("closed")
+  expect(first.log.applied).toEqual([NOTICE])
+  const restarted = scriptedPorts({
+    polls: [pollResult([NOTICE]), CLOSED],
+    tokens: [RestartedToken],
+  })
+  expect(await run(restarted.ports, new AbortController(), delivery)).toBe("closed")
+  expect(restarted.log.applied).toEqual([NOTICE])
+  expect(restarted.log.replies).toEqual([{ id: NOTICE.id, payload: EFFECT, token: RestartedToken }])
+})
+
 test("a successor loop sharing the delivery state re-acks an item the first loop applied, never re-applying it", async () => {
   const delivery = newDeliveryState()
   const first = scriptedPorts({

@@ -7,6 +7,7 @@ import {
   type DeliveryState,
   type ModLoopExit,
   type ModLoopPorts,
+  newDeliveryState,
   runModLoop,
 } from "../src/claude/modLoop.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, type Json, toolResult } from "./claudeMcpHarness.ts"
@@ -91,7 +92,7 @@ export function scriptedPorts(script: Script) {
 export function run(
   ports: ModLoopPorts,
   controller = new AbortController(),
-  delivery?: DeliveryState,
+  delivery = newDeliveryState(),
 ): Promise<ModLoopExit> {
   return within(
     runModLoop({ loopId: LOOP_ID, ports, signal: controller.signal, delivery }),
