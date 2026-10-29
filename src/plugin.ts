@@ -85,12 +85,13 @@ import { isPlainRecord } from "./record.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
-import { parentAbortCause, startStopMonitor } from "./runControl.ts"
+import { interruptSession, parentAbortCause, startStopMonitor } from "./runControl.ts"
 import { isFatalRunFault, repairUntilResumed, type SelfRepairAdmission } from "./selfRepair.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   admitSessionPrompt,
   type CommandRequest,
+  HOST_REQUEST_TIMEOUT_MS,
   notifier,
   type ProgressUpdate,
   type SessionApi,
@@ -237,6 +238,56 @@ function autoResumeGuard(): Set<string> {
 }
 
 /**
+ * The repairs and planning a chat starts, and the session set they record into. Unload interrupts any
+ * session in that set that its owner's finish did not release.
+ */
+function chatWorkflows(host: MakinaHost, log: Log) {
+  const chatSessions = new Set<string>()
+  const tracking = trackingInto(chatSessions)
+  const repairs = new RepairAgents(host.sessions.api, host.modelExists, tracking)
+  const planning = new Planning(host.sessions.api, host.modelExists, log, {
+    toolCalling: toolCallingOf(host),
+    tracking,
+  })
+  return {
+    repairs,
+    planning,
+    /** Planning and repairs stop their own sessions, then any session a finish left live is interrupted. */
+    dispose: () =>
+      disposeInOrder(
+        [
+          () => planning.dispose(),
+          () => repairs.dispose(),
+          () => interruptLiveSessions(host.sessions.api, chatSessions, log),
+        ],
+        PLUGIN_CLEANUP_LABEL,
+      ),
+  }
+}
+
+/** Tracking that records each spawned session in `sessions` until its finish removes it. */
+function trackingInto(sessions: Set<string>): {
+  trackSession: (id: string) => void
+  untrackSession: (id: string) => void
+} {
+  return {
+    trackSession: (id) => {
+      sessions.add(id)
+    },
+    untrackSession: (id) => {
+      sessions.delete(id)
+    },
+  }
+}
+
+/** Interrupts each session still recorded after its owner's teardown; a session its finish released is gone. */
+function interruptLiveSessions(api: SessionApi, sessions: Set<string>, log: Log): Promise<void> {
+  return Promise.all(
+    [...sessions].map((id) => interruptSession(api, id, HOST_REQUEST_TIMEOUT_MS, log)),
+  ).then(noop)
+}
+
+/**
  * Install Makina's tools and commands on `host`, then auto-resume its
  * interrupted runs; the returned unload aborts and drains this instance's work.
  */
@@ -248,16 +299,15 @@ export async function startMakina(
   const api = sessions.api
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
-  const repairs = new RepairAgents(api, modelExists)
-  const planning = new Planning(api, modelExists, log, toolCallingOf(host))
+  const chat = chatWorkflows(host, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
   const workflows: PluginWorkflows = {
     api,
     log,
     modelExists,
-    repairs,
-    planning,
+    repairs: chat.repairs,
+    planning: chat.planning,
     lifetime,
     keepRunLocationLoaded: host.keepRunLocationLoaded,
   }
@@ -269,7 +319,7 @@ export async function startMakina(
     lifetime.end()
     return failAfterCleanup(
       error,
-      [() => planning.dispose(), () => repairs.dispose(), () => sessions.dispose()],
+      [() => chat.dispose(), () => sessions.dispose()],
       PLUGIN_CLEANUP_LABEL,
     )
   }
@@ -287,8 +337,7 @@ export async function startMakina(
     // The tools go only after the drain, so no in-flight run loses its tool mid-settle.
     await disposeInOrder(
       [
-        () => planning.dispose(),
-        () => repairs.dispose(),
+        () => chat.dispose(),
         () => drainBackgroundRuns(lifetime),
         () => tools.dispose(),
         () => sessions.dispose(),
@@ -963,11 +1012,13 @@ async function repairFailedRun(
     }
     return { kind: "stopped", reason: errorMessage(error) }
   }
+  // The repair's own sessions: a stop interrupts exactly the ones this repair spawned.
+  const repairSessions = new Set<string>()
   const monitor = startStopMonitor({
     root,
     slug,
     api,
-    sessions: new Set(),
+    sessions: repairSessions,
     parentSignal: lifetime.signal,
     log,
   })
@@ -976,7 +1027,10 @@ async function repairFailedRun(
       planPath,
       cause,
       repair: (instructions, signal) =>
-        repairs.repairAutomatically(root, invokingSessionID, instructions, signal),
+        repairs.repairAutomatically(root, invokingSessionID, instructions, {
+          signal,
+          tracking: trackingInto(repairSessions),
+        }),
       resume: () => resumeRepairedRun(deps, supervision),
       notice: (text) => notifier(api, invokingSessionID).notice(text),
       log,

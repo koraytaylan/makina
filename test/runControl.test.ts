@@ -3,7 +3,12 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequestPath } from "../src/checkpoint.ts"
 import { compareCodeUnits } from "../src/compare.ts"
-import { parentAbortCause, type StopMonitor, startStopMonitor } from "../src/runControl.ts"
+import {
+  interruptSession,
+  parentAbortCause,
+  type StopMonitor,
+  startStopMonitor,
+} from "../src/runControl.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
@@ -114,6 +119,29 @@ test("disposing a settled run stops observing new stop markers", async () => {
 const HUNG_INTERRUPT_TIMEOUT_MS = 50
 /** Observation window long enough for every bounded interrupt to time out. */
 const HUNG_INTERRUPT_SETTLE_MS = 200
+
+test("a refused host interrupt is logged and never throws, so a stop continues past it", async () => {
+  const logged: string[] = []
+  const api = {
+    interrupt: () => Promise.reject(new Error("host refused the interrupt")),
+  } as unknown as SessionApi
+  await expect(
+    interruptSession(api, "session-1", HUNG_INTERRUPT_TIMEOUT_MS, (message) =>
+      logged.push(message),
+    ),
+  ).resolves.toBeUndefined()
+  expect(logged).toEqual(["stop interrupt for session-1 failed: host refused the interrupt"])
+})
+
+test("a session without an interrupt capability is skipped without a log line", async () => {
+  const logged: string[] = []
+  await expect(
+    interruptSession({} as SessionApi, "session-2", HUNG_INTERRUPT_TIMEOUT_MS, (m) =>
+      logged.push(m),
+    ),
+  ).resolves.toBeUndefined()
+  expect(logged).toEqual([])
+})
 
 test("a hung host interrupt never defers aborting the run signal", async () => {
   const root = await fixture()

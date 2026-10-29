@@ -13,7 +13,14 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
 import { markDraftReviewed, verifyDraftRepair } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { finishAfterTurn, implementingArchitectRules, settled } from "./factoryContext.ts"
+import {
+  finishAfterTurn,
+  finishTrackedSession,
+  implementingArchitectRules,
+  settled,
+  spawnTrackedSession,
+  type TrackedSessionDeps,
+} from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
 import {
   FACTORY_STATE_PATH,
@@ -33,14 +40,7 @@ import { isOptionalString, isPlainRecord } from "./record.ts"
 import { verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
-import {
-  finishRoleSession,
-  type PromptOptions,
-  promptAndExtract,
-  type SessionApi,
-  spawnSession,
-  taskRoleApi,
-} from "./sessions.ts"
+import { type PromptOptions, promptAndExtract, type SessionApi, taskRoleApi } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
 import type { FactoryConfig, PermissionRule, Verdict } from "./types.ts"
@@ -78,6 +78,8 @@ export interface RepairDriverOptions {
    * workers run in its planning checkout, and an ACCEPT marks that commit reviewed.
    */
   draft?: PlanningRecord
+  /** Records each worker this driver spawns, so a stop interrupts it immediately; absent records nothing. */
+  tracking?: Omit<TrackedSessionDeps, "api">
 }
 
 /**
@@ -326,7 +328,7 @@ export class RepairDriver implements TaskDriver {
     signal: AbortSignal,
   ): Promise<string> {
     const { parentId, models, brief, turns } = this.options
-    const id = await spawnSession(this.api, {
+    const id = await spawnTrackedSession(this.trackedDeps(), {
       parentID: parentId,
       title: `Architect${role === "reviewer" ? " review" : ""}: Makina repair`,
       directory: this.checkout,
@@ -350,7 +352,7 @@ export class RepairDriver implements TaskDriver {
       })(),
     )
     // A failed finish leaves the id in `children`, so advance() fails closed naming both causes.
-    await finishAfterTurn({ api: this.api }, parentId, id, outcome)
+    await finishAfterTurn(this.trackedDeps(), parentId, id, outcome)
     this.children.delete(id)
     if ("error" in outcome) throw outcome.error
     return outcome.value
@@ -379,6 +381,11 @@ export class RepairDriver implements TaskDriver {
     return corrected
   }
 
+  /** The API and tracking every worker of this driver is spawned and finished through. */
+  private trackedDeps(): TrackedSessionDeps {
+    return { api: this.api, ...this.options.tracking }
+  }
+
   /**
    * Stop every nested worker on cancellation or plugin unload; transcripts remain inspectable.
    * Every child is attempted even when another fails; only confirmed finishes are released.
@@ -387,7 +394,7 @@ export class RepairDriver implements TaskDriver {
   async dispose(): Promise<void> {
     await settleAll(
       [...this.children].map((id) =>
-        finishRoleSession(this.api, this.options.parentId, id).then(() => {
+        finishTrackedSession(this.trackedDeps(), this.options.parentId, id).then(() => {
           this.children.delete(id)
         }),
       ),

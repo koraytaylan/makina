@@ -3,6 +3,30 @@ import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection } from "./noop.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
 
+/**
+ * Interrupts one tracked session through the host within `timeoutMs`. A failed or late interrupt is
+ * reported to `log` and never throws, so one hung session cannot defer the rest of a stop.
+ */
+export function interruptSession(
+  api: SessionApi,
+  sessionId: string,
+  timeoutMs: number,
+  log: (message: string) => void,
+): Promise<void> {
+  const request = api.interrupt?.bind(api)
+  if (!request) return Promise.resolve()
+  return boundedHostRequest(
+    (signal) => request({ sessionID: sessionId, resume: false }, { signal }),
+    timeoutMs,
+    `host interrupt for ${sessionId} timed out`,
+  ).then(
+    () => undefined,
+    (error: unknown) => {
+      log(`stop interrupt for ${sessionId} failed: ${errorMessage(error)}`)
+    },
+  )
+}
+
 const STOP_POLL_INTERVAL_MS = 500
 /** Stop cause recorded when the caller's signal aborts without a usable reason. */
 const PARENT_ABORT_FALLBACK = "parent signal aborted"
@@ -48,18 +72,9 @@ export function startStopMonitor(options: {
   let disposed = false
   let stopping = false
 
-  const interrupt = (sessionId: string): Promise<unknown> => {
-    const request = options.api.interrupt?.bind(options.api)
-    if (!request) return Promise.resolve()
-    return boundedHostRequest(
-      (signal) => request({ sessionID: sessionId, resume: false }, { signal }),
-      interruptTimeoutMs,
-      `host interrupt for ${sessionId} timed out`,
-    ).catch((error: unknown) => {
-      // The run signal is already aborted, so factory work stops even if this turn cannot be interrupted.
-      options.log(`stop interrupt for ${sessionId} failed: ${errorMessage(error)}`)
-    })
-  }
+  // The run signal is already aborted, so factory work stops even if a turn cannot be interrupted.
+  const interrupt = (sessionId: string): Promise<void> =>
+    interruptSession(options.api, sessionId, interruptTimeoutMs, options.log)
 
   const stop = async (reason: string): Promise<void> => {
     if (stopping || disposed) return

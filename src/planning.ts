@@ -11,6 +11,11 @@ import {
   EXECUTION_FIXTURE_DIRECTORY,
   planRecordPrefix,
 } from "./executionContract.ts"
+import {
+  finishTrackedSession,
+  spawnTrackedSession,
+  type TrackedSessionDeps,
+} from "./factoryContext.ts"
 import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
 import { lstatIfPresent, unlessMissing } from "./fsPath.ts"
 import { gitCommonDir, gitOk, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
@@ -48,14 +53,12 @@ import {
 import { isPlainRecord } from "./record.ts"
 import { createKeyedSerializer, foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
-  finishRoleSession,
   type PromptAttachments,
   promptAndExtract,
   resolveRoleModels,
   roleMilestone,
   type SessionApi,
   sessionCheckoutRoot,
-  spawnSession,
   taskRoleApi,
 } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
@@ -408,6 +411,12 @@ export function planningFindings(text: string, plans: PlanBrief[]): PlanningFind
 }
 
 /** Host-managed planning lifecycle; the invoking chat remains the only orchestrator. */
+/** How a host builds a Planning: how it names the core tools, and where its sessions are tracked. */
+export interface PlanningOptions {
+  readonly toolCalling: ToolCalling
+  readonly tracking?: Omit<TrackedSessionDeps, "api">
+}
+
 export class Planning {
   private readonly runs = new Map<string, PlanningRun>()
   private readonly bindings = new Map<string, PlanningBinding>()
@@ -420,14 +429,20 @@ export class Planning {
   private readonly lifetime = new AbortController()
   private readonly requests = new Map<string, PromptAttachments>()
 
+  private readonly toolCalling: ToolCalling
+  /** Records every planning session this host spawns, so unload interrupts any that is still live. */
+  private readonly tracking: Omit<TrackedSessionDeps, "api">
+
   constructor(
     private readonly api: SessionApi,
     private readonly modelExists: ReadinessModelLookup,
     /** Receives host diagnostics, such as a discovery checkout cleanup step that failed. */
     private readonly log: (message: string) => void,
-    /** How this host's model names the core tools in the prompts it sends. */
-    private readonly toolCalling: ToolCalling,
-  ) {}
+    options: PlanningOptions,
+  ) {
+    this.toolCalling = options.toolCalling
+    this.tracking = options.tracking ?? {}
+  }
 
   /** A new explicit command replaces only an idle decomposition, never active work or its branch. */
   begin(sessionId: string, attachments?: PromptAttachments): void {
@@ -958,14 +973,17 @@ export class Planning {
     const api = taskRoleApi(this.api, parent)
     let id: string | undefined
     try {
-      id = await spawnSession(api, {
-        parentID: parent,
-        title,
-        directory,
-        model: run.models[reviewerModel ? "reviewer" : "architect"],
-        // Only plan owners carry `plan`; packet authors and reviewers never delegate.
-        permissions: planningPermissions(directory, files, Boolean(plan)),
-      })
+      id = await spawnTrackedSession(
+        { api, ...this.tracking },
+        {
+          parentID: parent,
+          title,
+          directory,
+          model: run.models[reviewerModel ? "reviewer" : "architect"],
+          // Only plan owners carry `plan`; packet authors and reviewers never delegate.
+          permissions: planningPermissions(directory, files, Boolean(plan)),
+        },
+      )
       this.bindings.set(id, binding)
       planningRegistry().owners.set(id, this)
       const reply = await promptAndExtract(api, id, prompt, {
@@ -997,7 +1015,7 @@ export class Planning {
     binding: PlanningBinding,
   ): Promise<void> {
     try {
-      await finishRoleSession(api, parent, id)
+      await finishTrackedSession({ api, ...this.tracking }, parent, id)
     } catch (error) {
       binding.run.controller.abort(error)
       throw error

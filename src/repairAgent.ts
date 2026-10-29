@@ -2,6 +2,11 @@ import { loadFactoryConfig } from "./config.ts"
 import { settleAll } from "./dispose.ts"
 import { draftRepairScope } from "./draftRepair.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
+import {
+  finishTrackedSession,
+  spawnTrackedSession,
+  type TrackedSessionDeps,
+} from "./factoryContext.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
@@ -18,11 +23,9 @@ import { outcomePhase, recordOutcome, refusedRepairWithRecord, withNote } from "
 import {
   admitSessionPrompt,
   type CommandRequest,
-  finishRoleSession,
   resolveRoleModels,
   type SessionApi,
   type SpawnOptions,
-  spawnSession,
 } from "./sessions.ts"
 import {
   driveTaskOrchestrator,
@@ -32,12 +35,16 @@ import {
 } from "./taskOrchestrator.ts"
 import type { FactoryConfig } from "./types.ts"
 
+/** Where a repair records the role sessions it spawns; a stop interrupts the ones still recorded. */
+type RepairTracking = Omit<TrackedSessionDeps, "api">
+
 interface RepairRun {
   child?: string
   busy: boolean
   cancellation: AbortController
   root: string
   prompt: CommandRequest["prompt"]
+  tracking: RepairTracking
   config?: FactoryConfig
   models?: Record<RepairModelRole, string>
   /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
@@ -64,10 +71,13 @@ export class RepairAgents {
   private readonly api: SessionApi
   private readonly modelExists: ReadinessModelLookup
   private readonly shutdown = new AbortController()
+  private readonly chatTracking: RepairTracking
 
-  constructor(api: SessionApi, modelExists: ReadinessModelLookup) {
+  /** `chatTracking` records the sessions of repairs a chat command starts. */
+  constructor(api: SessionApi, modelExists: ReadinessModelLookup, chatTracking: RepairTracking) {
     this.api = api
     this.modelExists = modelExists
+    this.chatTracking = chatTracking
   }
 
   /**
@@ -87,6 +97,7 @@ export class RepairAgents {
       prompt: input.prompt,
       busy: false,
       cancellation: new AbortController(),
+      tracking: this.chatTracking,
     }
     // Claim the slot before any await so a racing feedback call cannot claim the superseded run.
     this.runs.set(input.sessionID, run)
@@ -117,7 +128,7 @@ export class RepairAgents {
     root: string,
     parentId: string,
     instructions: string,
-    signal: AbortSignal,
+    { signal, tracking }: { readonly signal: AbortSignal; readonly tracking: RepairTracking },
   ): Promise<string> {
     this.shutdown.signal.throwIfAborted()
     if (this.runs.has(parentId)) {
@@ -128,6 +139,7 @@ export class RepairAgents {
       prompt: { text: instructions },
       busy: false,
       cancellation: new AbortController(),
+      tracking,
     }
     this.runs.set(parentId, run)
     const cancel = (): void => run.cancellation.abort()
@@ -185,9 +197,9 @@ export class RepairAgents {
         "A repair orchestrator has been spawned; an architect will repair the targeted plans and another architect will independently review them; this conversation will update you based on verified feedback.",
     }
     run.cancellation.signal.throwIfAborted()
-    run.child = await spawnSession(this.api, run.spawn)
+    run.child = await spawnTrackedSession(this.runDeps(run), run.spawn)
     if (run.cancellation.signal.aborted) {
-      await finishRoleSession(this.api, parentId, run.child)
+      await finishTrackedSession(this.runDeps(run), parentId, run.child)
       run.child = undefined
       run.cancellation.signal.throwIfAborted()
     }
@@ -289,6 +301,7 @@ export class RepairAgents {
       modelExists: this.modelExists,
       requiredTargets: run.targets,
       draft: run.draft,
+      tracking: run.tracking,
     })
     run.driver = driver
     const task: TaskOrchestrator = {
@@ -335,12 +348,20 @@ export class RepairAgents {
     run.child = undefined
     try {
       await settleAll(
-        [run.driver?.dispose(), child ? finishRoleSession(this.api, parentId, child) : undefined],
+        [
+          run.driver?.dispose(),
+          child ? finishTrackedSession(this.runDeps(run), parentId, child) : undefined,
+        ],
         "repair subagent cleanup failed",
       )
     } finally {
       if (this.runs.get(parentId) === run) this.runs.delete(parentId)
     }
+  }
+
+  /** The API and tracking one run's coordinator is spawned and finished through. */
+  private runDeps(run: RepairRun): TrackedSessionDeps {
+    return { api: this.api, ...run.tracking }
   }
 
   /** Stop coordinators and every nested role on plugin unload, retaining all transcripts. */
