@@ -5,13 +5,14 @@ import {
   type FileHandle,
   lstat,
   open,
+  readlink,
   realpath,
   rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 
 /** Owner read/write only, for host state that other local users must not read. */
 export const PRIVATE_FILE_MODE = 0o600
@@ -72,27 +73,50 @@ export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): 
   })
 }
 
-/**
- * Status of `path` without following a final link, or undefined only when an
- * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
- * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
- */
+/** Symbolic links followed in one canonicalization before it fails closed (a dangling chain). */
+export const MAX_SYMLINK_HOPS = 40
+
 /**
  * The canonical form of a path that may not exist: its deepest existing ancestor resolved through
  * links, with the missing segments appended, so a link inside a checkout cannot smuggle a write out
- * of it. Only an absent path walks upward; every other failure propagates.
+ * of it. A dangling link is followed to its target, which may lie outside the checkout. Only an
+ * absent path walks upward; every other failure propagates.
+ * @throws {Error} The failure of a non-absent path, or an `ELOOP` error once the chain exceeds
+ * {@link MAX_SYMLINK_HOPS}.
  */
-export async function canonicalPath(path: string, missing: string[] = []): Promise<string> {
+export async function canonicalPath(
+  path: string,
+  missing: string[] = [],
+  hops = 0,
+): Promise<string> {
   try {
     return join(await realpath(path), ...missing)
   } catch (error) {
     if (!isAbsentPathError(error) || dirname(path) === path) {
       throw error
     }
-    return canonicalPath(dirname(path), [basename(path), ...missing])
+    const link = await lstatIfPresent(path)
+    if (link?.isSymbolicLink()) {
+      if (hops >= MAX_SYMLINK_HOPS) {
+        throw Object.assign(
+          new Error(`${path} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`),
+          {
+            code: "ELOOP",
+          },
+        )
+      }
+      const target = resolve(dirname(path), await readlink(path))
+      return canonicalPath(target, missing, hops + 1)
+    }
+    return canonicalPath(dirname(path), [basename(path), ...missing], hops)
   }
 }
 
+/**
+ * Status of `path` without following a final link, or undefined only when an
+ * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
+ * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
+ */
 export function lstatIfPresent(path: string): Promise<Stats | undefined> {
   return unlessAbsent(lstat(path))
 }

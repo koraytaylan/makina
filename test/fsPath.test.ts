@@ -1,10 +1,21 @@
 import { expect, test } from "bun:test"
-import { chmod, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import {
+  canonicalPath,
   isAbsentPathError,
   isMissingFileError,
+  MAX_SYMLINK_HOPS,
   PRIVATE_FILE_MODE,
   pathPresent,
   unlessAbsent,
@@ -162,4 +173,53 @@ test("unlessAbsent falls back for a missing file or a non-directory parent and r
   expect(await unlessAbsent(readdir(join(root, "present", "child")), [])).toEqual([])
   const denied = codedError("EACCES")
   await expect(unlessAbsent(Promise.reject(denied), "")).rejects.toBe(denied)
+})
+
+test("canonicalPath follows a dangling link to its target so a write cannot escape through it", async () => {
+  const root = await scratch()
+  const checkout = join(root, "checkout")
+  const outside = join(root, "outside")
+  await mkdir(checkout)
+  await mkdir(outside)
+  const realOutside = await realpath(outside)
+  await symlink(join(outside, "newfile"), join(checkout, "absolute-link"))
+  await symlink("../outside/relative-file", join(checkout, "relative-link"))
+  expect(await canonicalPath(join(checkout, "absolute-link"))).toBe(join(realOutside, "newfile"))
+  expect(await canonicalPath(join(checkout, "relative-link"))).toBe(
+    join(realOutside, "relative-file"),
+  )
+  // A missing segment below a dangling link keeps resolving through its target.
+  expect(await canonicalPath(join(checkout, "absolute-link", "deeper"))).toBe(
+    join(realOutside, "newfile", "deeper"),
+  )
+  // Absent plain paths still walk up to their existing ancestor.
+  expect(await canonicalPath(join(checkout, "plain", "missing"))).toBe(
+    join(await realpath(checkout), "plain", "missing"),
+  )
+})
+
+test("canonicalPath fails closed with ELOOP on a dangling link chain it cannot resolve", async () => {
+  const root = await scratch()
+  await symlink(join(root, "b"), join(root, "a"))
+  await symlink(join(root, "a"), join(root, "b"))
+  await expect(canonicalPath(join(root, "a"))).rejects.toMatchObject({ code: "ELOOP" })
+})
+
+test("canonicalPath caps a dangling chain of links at its hop bound", async () => {
+  const root = await scratch()
+  // A chain one hop longer than the cap, ending at a path that does not exist.
+  const chainLength = MAX_SYMLINK_HOPS + 1
+  await Promise.all(
+    Array.from({ length: chainLength }, (_, index) =>
+      symlink(join(root, `link${index + 1}`), join(root, `link${index}`)),
+    ),
+  )
+  await expect(canonicalPath(join(root, "link0"))).rejects.toMatchObject({ code: "ELOOP" })
+  // A chain at the cap resolves to its missing target.
+  const shortTargets = [
+    ...Array.from({ length: MAX_SYMLINK_HOPS - 1 }, (_, index) => join(root, `short${index + 1}`)),
+    join(root, "end"),
+  ]
+  await Promise.all(shortTargets.map((next, index) => symlink(next, join(root, `short${index}`))))
+  expect(await canonicalPath(join(root, "short0"))).toBe(join(await realpath(root), "end"))
 })
