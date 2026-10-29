@@ -8,11 +8,12 @@
 import { randomUUID } from "node:crypto"
 import { mkdir, rm } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
-import { disposeInOrder, failAfterCleanup, settleAll } from "../dispose.ts"
+import { disposeInOrder, settleAll } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { noop } from "../noop.ts"
 import { isPlainRecord } from "../record.ts"
 import { type Confinement, roleConfinement } from "../roleConfinement.ts"
 import { createKeyedSerializer } from "../sequential.ts"
@@ -31,13 +32,13 @@ import {
   CLAUDE_EFFORT_LEVELS,
   type ClaudeEffort,
   type ClaudePin,
-  type CreateRoleProcess,
   type MainSessionFacts,
   type RoleBridge,
   type RoleEvent,
   type RoleProcess,
   type RoleSpec,
 } from "./roleContract.ts"
+import type { RoleSupervisor } from "./roleProcesses.ts"
 
 /** Longest `<model>#<effort>` reference the grammar accepts or echoes in a refusal. */
 const CLAUDE_MODEL_REFERENCE_MAX_CHARS = 96
@@ -62,9 +63,8 @@ type BridgePayload = Readonly<Record<string, BridgeJson>>
 
 /** Process-wide wiring of the role runtime: processes, bridge, tool routing and main-session facts. */
 interface ClaudeRoleRuntime {
-  /** The executable each role start spawns; production passes "claude". */
-  readonly executable: string
-  readonly createProcess: CreateRoleProcess
+  /** Starts, ends and records every role process; the engine's single owner of role processes. */
+  readonly roles: RoleSupervisor
   readonly bridge: RoleBridge
   /** Absolute parent of each role's private state directory, which holds its stream log and bridge token file. */
   readonly stateRoot: string
@@ -106,6 +106,8 @@ interface Admission {
   readonly text: string
   /** Index in allEvents() of this turn's first event; the turn's events run to the next admission's start. */
   readonly start: number
+  /** The process the turn was sent to; a restart after it exits leaves this turn with its process. */
+  readonly process: RoleProcess
 }
 
 /** The validated fields a create reserves, before the role has any process or registration. */
@@ -125,7 +127,8 @@ interface RoleSession extends RoleReservation {
   bridgeToken: string | undefined
   stateDir: string | undefined
   /** Every process this role has started, oldest first; their events together form the transcript. */
-  readonly processes: RoleProcess[]
+  /** The supervisor that launched this role's processes, once one has started it. */
+  roles: RoleSupervisor | undefined
   readonly admissions: Admission[]
 }
 
@@ -276,8 +279,13 @@ function hasExited(process: RoleProcess): boolean {
   return process.events().some((event) => event.kind === "exit")
 }
 
+/** Every process the role has launched, oldest first; restarts keep their predecessors' events. */
+function processesOf(role: RoleSession): readonly RoleProcess[] {
+  return role.roles?.handles(role.sessionId) ?? []
+}
+
 function allEvents(role: RoleSession): RoleEvent[] {
-  return role.processes.flatMap((process) => [...process.events()])
+  return processesOf(role).flatMap((process) => [...process.events()])
 }
 
 function turnEventOf(events: readonly RoleEvent[], admissionId: string): TurnEvent | undefined {
@@ -291,14 +299,13 @@ function runningTurn(
   role: RoleSession,
 ): { readonly admission: Admission; readonly process: RoleProcess } | undefined {
   const admission = role.admissions.at(-1)
-  const process = role.processes.at(-1)
-  if (admission === undefined || process === undefined || hasExited(process)) {
+  if (admission === undefined || hasExited(admission.process)) {
     return undefined
   }
-  if (turnEventOf(process.events(), admission.id) !== undefined) {
+  if (turnEventOf(allEvents(role), admission.id) !== undefined) {
     return undefined
   }
-  return { admission, process }
+  return { admission, process: admission.process }
 }
 
 /** Maps the process's stop reason onto the finish reasons the core reads; an absent reason stays absent. */
@@ -400,15 +407,38 @@ function mainModel(facts: MainSessionFacts | undefined): string | undefined {
   return formatModel(pin)
 }
 
-/** Starts the role's process, or returns the live one; a start that fails closes its process first. */
+/**
+ * The role's live process, or undefined when none is running. A process that just exited is awaited so
+ * the supervisor's restart, if any, has run before the answer is read.
+ */
+async function liveProcess(
+  runtime: ClaudeRoleRuntime,
+  role: RoleSession,
+): Promise<RoleProcess | undefined> {
+  const current = runtime.roles.process(role.sessionId)
+  if (current === undefined || !hasExited(current)) {
+    return current
+  }
+  await current.exited.catch(noop)
+  const relaunched = runtime.roles.process(role.sessionId)
+  if (relaunched === undefined || hasExited(relaunched)) {
+    return undefined
+  }
+  return relaunched
+}
+
+/**
+ * Starts the role's process through the supervisor, or returns the live one. A start the supervisor
+ * refuses or fails leaves no process behind, since the supervisor closes its own failed start.
+ */
 async function ensureProcess(
   runtime: ClaudeRoleRuntime,
   role: RoleSession,
   env: Readonly<Record<string, string>>,
   signal: AbortSignal,
 ): Promise<RoleProcess> {
-  const current = role.processes.at(-1)
-  if (current !== undefined && !hasExited(current)) {
+  const current = await liveProcess(runtime, role)
+  if (current !== undefined) {
     return current
   }
   if (role.bridge === undefined || role.bridgeToken === undefined) {
@@ -436,14 +466,13 @@ async function ensureProcess(
     bridge: { url: role.bridge.url, token: role.bridgeToken },
     maskPaths: [stateDir],
   }
-  const process = runtime.createProcess(runtime.executable)
-  try {
-    await process.start(spec, signal)
-  } catch (error) {
-    return failAfterCleanup(error, [() => process.close(ROLE_CLOSE_GRACE_MS)], ROLE_CLEANUP_LABEL)
+  await runtime.roles.start(spec, signal)
+  role.roles = runtime.roles
+  const started = runtime.roles.process(role.sessionId)
+  if (started === undefined) {
+    throw refusal(`role session ${role.sessionId} exited while it started`)
   }
-  role.processes.push(process)
-  return process
+  return started
 }
 
 /**
@@ -474,23 +503,22 @@ async function promptRole(
   const process = await ensureProcess(runtime, role, env, signal)
   const start = allEvents(role).length
   await process.send(admissionId, input.text)
-  role.admissions.push({ id: admissionId, text: input.text, start })
+  role.admissions.push({ id: admissionId, text: input.text, start, process })
   return { id: admissionId }
 }
 
 /** Waits for the last admission's turn; a process that exits first loses the turn, which the core retries in a fresh session. */
 async function waitRole(role: RoleSession, signal: AbortSignal): Promise<void> {
   const admission = role.admissions.at(-1)
-  const process = role.processes.at(-1)
-  if (admission === undefined || process === undefined) {
+  if (admission === undefined) {
     return
   }
   if (turnEventOf(allEvents(role), admission.id) !== undefined) {
     return
   }
   await Promise.race([
-    process.awaitTurn(admission.id, signal),
-    process.exited.then(() => {
+    admission.process.awaitTurn(admission.id, signal),
+    admission.process.exited.then(() => {
       throw new SessionLostError(
         asRefusal(`role session ${role.sessionId} exited before its turn finished`),
       )
@@ -500,7 +528,7 @@ async function waitRole(role: RoleSession, signal: AbortSignal): Promise<void> {
 
 /** Interrupts the live turn; a role with no live process has no turn to interrupt. */
 async function interruptRole(role: RoleSession, signal: AbortSignal): Promise<void> {
-  const process = role.processes.at(-1)
+  const process = processesOf(role).at(-1)
   if (process === undefined || hasExited(process)) {
     return
   }
@@ -528,12 +556,13 @@ async function settleRunningTurn(role: RoleSession): Promise<void> {
   }
 }
 
-/** Closes every process of the role that is still alive, each bounded by the close grace. */
+/** Ends the role's live process without a restart, closing it within the close grace. */
 function closeLiveProcesses(role: RoleSession): Promise<void> {
+  if (role.roles === undefined) {
+    return Promise.resolve()
+  }
   return settleAll(
-    role.processes
-      .filter((process) => !hasExited(process))
-      .map((process) => process.close(ROLE_CLOSE_GRACE_MS)),
+    [role.roles.end(role.sessionId)],
     `${ROLE_CLEANUP_LABEL} ${role.sessionId} close failed`,
   )
 }
@@ -600,7 +629,7 @@ async function createSession(context: SessionContext, input: SessionSpec): Promi
     bridge: undefined,
     bridgeToken: undefined,
     stateDir: undefined,
-    processes: [],
+    roles: undefined,
     admissions: [],
   })
   return { id: sessionId }
@@ -673,7 +702,14 @@ async function removeSession(context: SessionContext, sessionId: string): Promis
   }
   context.roles.delete(sessionId)
   await disposeInOrder(
-    [() => closeRole(role), () => removeStateDirectory(role)],
+    [
+      () => closeRole(role),
+      () => removeStateDirectory(role),
+      () => {
+        role.roles?.forget(sessionId)
+        return Promise.resolve()
+      },
+    ],
     `${ROLE_CLEANUP_LABEL} ${role.sessionId} removal`,
   )
 }
@@ -830,4 +866,5 @@ export {
   claudeModelRefusal,
   createClaudeSessionApi,
   parseClaudeModelReference,
+  ROLE_CLOSE_GRACE_MS,
 }

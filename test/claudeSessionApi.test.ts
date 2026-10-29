@@ -10,6 +10,7 @@ import type {
   RoleProcess,
   RoleSpec,
 } from "../src/claude/roleContract.ts"
+import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import {
   type BridgePayload,
   bindClaudeRoleRuntime,
@@ -154,16 +155,19 @@ async function harness(): Promise<Harness> {
   const facts: { value: MainSessionFacts | undefined } = { value: undefined }
   const pendingStarts: Error[] = []
   const runtime: ClaudeRoleRuntime = {
-    executable: "claude",
-    createProcess: () => {
-      const fake = new FakeRoleProcess()
-      const failure = pendingStarts.shift()
-      if (failure !== undefined) {
-        fake.failStart = failure
-      }
-      processes.push(fake)
-      return fake
-    },
+    roles: createRoleSupervisor({
+      executable: "claude",
+      graceMs: 0,
+      createProcess: () => {
+        const fake = new FakeRoleProcess()
+        const failure = pendingStarts.shift()
+        if (failure !== undefined) {
+          fake.failStart = failure
+        }
+        processes.push(fake)
+        return fake
+      },
+    }),
     bridge: {
       url: "http://127.0.0.1:1/mcp",
       register: ({ sessionId }) => {
