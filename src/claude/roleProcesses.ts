@@ -50,7 +50,7 @@ interface RoleSupervisor {
   readonly forget: (sessionId: string) => void
   /** Roles held, including ones still starting. */
   readonly size: () => number
-  /** Closes every role and waits for each close. */
+  /** Refuses every later start, then closes every role and waits for each close. */
   readonly drain: () => Promise<void>
 }
 
@@ -165,8 +165,13 @@ async function drainLive(
 function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
   const live = new Map<string, LiveRole>()
   const records: LaunchRecords = new Map()
+  // Set by drain before its snapshot, so every admitted role is in the snapshot and none is admitted after it.
+  let draining = false
   return {
     start: async (spec, signal) => {
+      if (draining) {
+        throw new Error(asRefusal("the role supervisor is draining; no role may start"))
+      }
       admitRole(live, spec.sessionId)
       const role: LiveRole = {
         spec,
@@ -211,7 +216,10 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       }
     },
     size: () => live.size,
-    drain: () => drainLive(live, options),
+    drain: () => {
+      draining = true
+      return drainLive(live, options)
+    },
   }
 }
 

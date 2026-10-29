@@ -74,6 +74,8 @@ const MAX_ROLE_STREAM_LINE_BYTES = 4_194_304
 const MAX_ROLE_TURN_BYTES = 1_048_576
 const ROLE_START_TIMEOUT_MS = 30_000
 const ROLE_CONTROL_TIMEOUT_MS = 30_000
+/** Control requests whose waiter gave up (abort or timeout) and may still be answered; more than this fails the process. */
+const MAX_ABANDONED_CONTROL_REQUESTS = 64
 /** Grace after the process exits for its last stdout records to drain before the process settles. */
 const STREAM_DRAIN_MS = 2000
 /** Time a SIGTERMed process has to exit before its group is SIGKILLed. */
@@ -106,6 +108,8 @@ interface Session {
   readonly events: RoleEvent[]
   readonly turns: Map<string, Turn>
   readonly controls: Map<string, ControlWaiter>
+  /** Request ids whose waiter gave up while the process may still acknowledge them; their late reply is accepted. */
+  readonly abandoned: Set<string>
   readonly exited: Promise<ExitEvent>
   readonly resolveExited: (event: ExitEvent) => void
   readonly rejectExited: (error: Error) => void
@@ -143,6 +147,7 @@ function newRoleProcess(executable: string, flagsOf: RoleFlagsOf): RoleProcess {
     events: [],
     turns: new Map(),
     controls: new Map(),
+    abandoned: new Set(),
     exited,
     resolveExited,
     rejectExited,
@@ -526,6 +531,10 @@ function settleTurn(session: Session, turn: Turn, result: TurnResult): void {
 }
 
 function answerControl(session: Session, line: RoleControlLine): void {
+  if (session.abandoned.delete(line.requestId)) {
+    // The interrupt was delivered; its waiter had already given up, and the process stays usable.
+    return
+  }
   const waiter = session.controls.get(line.requestId)
   if (waiter === undefined) {
     failSession(session, "role control response answers no request the engine sent")
@@ -677,8 +686,23 @@ async function sendControl(
     return await untilAborted(Promise.race([reply, deadline]), signal)
   } finally {
     clearTimeout(timer)
-    session.controls.delete(requestId)
+    // A waiter still pending here gave up; its acknowledgement may still arrive, so it is remembered.
+    if (session.controls.delete(requestId)) {
+      abandonControl(session, requestId)
+    }
   }
+}
+
+/** Remembers a control request whose waiter gave up; too many fail the process rather than grow without bound. */
+function abandonControl(session: Session, requestId: string): void {
+  if (session.abandoned.size >= MAX_ABANDONED_CONTROL_REQUESTS) {
+    failSession(
+      session,
+      `role process abandoned more than ${MAX_ABANDONED_CONTROL_REQUESTS} control requests`,
+    )
+    return
+  }
+  session.abandoned.add(requestId)
 }
 
 function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -775,6 +799,7 @@ async function settlesWithin(work: Promise<unknown>, timeoutMs: number): Promise
 export type { RoleFlagsOf }
 export {
   createRoleProcessFactory,
+  MAX_ABANDONED_CONTROL_REQUESTS,
   MAX_ROLE_STREAM_LINE_BYTES,
   MAX_ROLE_TURN_BYTES,
   ROLE_CONTROL_TIMEOUT_MS,

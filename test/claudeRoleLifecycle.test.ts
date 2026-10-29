@@ -136,6 +136,18 @@ test("a role drained while it starts is closed and its start is refused", async 
   expect(supervisor.size()).toBe(0)
 })
 
+test("a start after the drain began is refused before any role process is spawned", async () => {
+  const roles = fakeRoles()
+  const supervisor = supervisorOver(roles.create)
+  await within(supervisor.start(lifecycleRoleSpec("drained"), signal()), LABEL)
+  const drained = within(supervisor.drain(), LABEL)
+  const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("late"), signal()))
+  expect(refusal.message).toBe("refused: the role supervisor is draining; no role may start")
+  await drained
+  expect(roles.made).toHaveLength(1)
+  expect(supervisor.size()).toBe(0)
+})
+
 test("a drain closes every role and restarts none of them", async () => {
   const roles = fakeRoles()
   const supervisor = supervisorOver(roles.create)

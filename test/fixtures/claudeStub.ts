@@ -15,6 +15,8 @@ import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 
 /** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result. */
 export const STUB_MODE = "STUB_MODE"
+/** How long the late-interrupt-ack scenario delays its interrupt acknowledgement, in milliseconds. */
+export const LATE_INTERRUPT_ACK_MS = 400
 export const STUB_RECORD = "STUB_RECORD"
 export const STUB_INIT = "STUB_INIT"
 export const STUB_INITIALIZE = "STUB_INITIALIZE"
@@ -127,6 +129,20 @@ function handleControl(state: StubState, record: Json): void {
     return
   }
   if (request.subtype === "interrupt") {
+    if (state.mode === "silent-interrupt") {
+      return
+    }
+    if (state.mode === "late-interrupt-ack") {
+      // The turn stops now, but the acknowledgement arrives only after the host's waiter has given up.
+      setTimeout(() => {
+        emit({
+          type: "control_response",
+          response: { subtype: "success", request_id: requestId, response: {} },
+        })
+      }, LATE_INTERRUPT_ACK_MS)
+      if (state.turnOpen) finishTurn(state, "error_during_execution", "Request interrupted by user")
+      return
+    }
     if (state.mode === "interrupt-error") {
       emit({
         type: "control_response",

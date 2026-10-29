@@ -3,10 +3,16 @@ import { randomUUID } from "node:crypto"
 import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContract.ts"
-import { createRoleProcessFactory, MAX_ROLE_TURN_BYTES } from "../src/claude/roleProcess.ts"
+import {
+  createRoleProcessFactory,
+  MAX_ABANDONED_CONTROL_REQUESTS,
+  MAX_ROLE_TURN_BYTES,
+} from "../src/claude/roleProcess.ts"
 import { closeLiveRoleProcesses } from "../src/claude/roleProcessRegistry.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
+  LATE_INTERRUPT_ACK_MS,
   STUB_INIT,
   STUB_INITIALIZE,
   STUB_MCP_STATUS,
@@ -29,6 +35,8 @@ const OCTAL_MODE_BITS = 0o1000
 const PRIVATE_MODE = 0o600
 
 const CLOSE_GRACE_MS = 1000
+/** How long the abandoned-interrupt test waits before its interrupt's own signal gives up. */
+const ABANDON_AFTER_MS = 100
 const SHORT_GRACE_MS = 100
 const IDLE_GRACE_MS = 5000
 const INTERRUPT_GRACE_MS = 2000
@@ -207,6 +215,28 @@ test("interrupt ends the running turn as interrupted and the process stays up", 
   const exit = role.events().find((event) => event.kind === "exit")
   expect(exit).toBeUndefined()
   await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
+test("an interrupt whose waiter gave up keeps the process up when its late acknowledgement arrives", async () => {
+  const { role } = await startStub({ [STUB_MODE]: "late-interrupt-ack" })
+  await within(role.send("admission-1", "long task"), "send")
+  const gaveUp = AbortSignal.timeout(ABANDON_AFTER_MS)
+  await expect(within(role.interrupt(gaveUp), "abandoned interrupt")).rejects.toThrow()
+  const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  expect(turn.outcome).toBe("interrupted")
+  await Bun.sleep(LATE_INTERRUPT_ACK_MS * 2)
+  expect(role.events().some((event) => event.kind === "exit")).toBe(false)
+  await within(role.interrupt(NO_SIGNAL), "usable interrupt")
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
+test("a process that abandons more control requests than its bound fails closed", async () => {
+  const { role } = await startStub({ [STUB_MODE]: "silent-interrupt" })
+  const gone = AbortSignal.abort()
+  await forEachSequentially(Array.from({ length: MAX_ABANDONED_CONTROL_REQUESTS + 1 }), () =>
+    role.interrupt(gone).catch(() => undefined),
+  )
+  expect((await exitOf(role)).kind).toBe("exit")
 })
 
 test("a refused interrupt rejects with the refusal and leaves the turn running", async () => {
