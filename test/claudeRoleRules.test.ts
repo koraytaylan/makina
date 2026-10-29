@@ -4,21 +4,23 @@ import { fileURLToPath } from "node:url"
 import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import {
-  AUTHORIZATION_HEADER,
   actionOfTool,
   BUILT_IN_TOOLS,
-  CROSS_SESSION_INBOUND,
-  HOOK_EVENT,
-  HOOK_FAILURE_BLOCKS,
-  HOOK_TIMEOUT_SECONDS,
   MAX_ROLE_RULES,
   parseRoleRulesFile,
   parseRules,
   permittedTools,
-  roleFlags,
   ruleVerdict,
   TOOL_ACTIONS,
 } from "../src/claude/roleRules.ts"
+import {
+  AUTHORIZATION_HEADER,
+  CROSS_SESSION_INBOUND,
+  HOOK_EVENT,
+  HOOK_FAILURE_BLOCKS,
+  HOOK_TIMEOUT_SECONDS,
+  roleFlags,
+} from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { confinedCommand } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
