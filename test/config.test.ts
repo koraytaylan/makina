@@ -397,15 +397,19 @@ test("an array gate is refused as a non-table, not as a nameless gate", () => {
   expect(() => parseGate([], 0)).toThrow(gateTableRefusal)
 })
 
+/** A host ceiling for the test, and one concurrency above it. */
+const CEILING = 2
+const OVER_CEILING = 3
+
 test("concurrency above the running host's subagent ceiling is refused, and no ceiling imposes none", () => {
-  setHostConcurrencyCeiling(2)
+  setHostConcurrencyCeiling(CEILING)
   try {
-    expect(parseFactoryConfig("concurrency = 2\n").concurrency).toBe(2)
-    expect(() => parseFactoryConfig("concurrency = 3\n")).toThrow(
-      "factory.toml: concurrency 3 is above the host's 2 concurrent subagent ceiling",
+    expect(parseFactoryConfig(`concurrency = ${CEILING}\n`).concurrency).toBe(CEILING)
+    expect(() => parseFactoryConfig(`concurrency = ${OVER_CEILING}\n`)).toThrow(
+      `factory.toml: concurrency ${OVER_CEILING} is above the host's ${CEILING} concurrent subagent ceiling`,
     )
   } finally {
     setHostConcurrencyCeiling(undefined)
   }
-  expect(parseFactoryConfig("concurrency = 3\n").concurrency).toBe(3)
+  expect(parseFactoryConfig(`concurrency = ${OVER_CEILING}\n`).concurrency).toBe(OVER_CEILING)
 })

@@ -34,8 +34,8 @@ import {
   loadFactoryConfig,
   parseFactoryConfig,
   readFactoryConfig,
-  writeFactoryConfigText,
   setHostConcurrencyCeiling,
+  writeFactoryConfigText,
 } from "./config.ts"
 import { editedConfig } from "./configEdit.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
