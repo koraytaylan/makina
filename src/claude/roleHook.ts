@@ -118,14 +118,6 @@ async function readRulesFile(path: string | undefined): Promise<RoleRulesFile> {
   }
 }
 
-/** An optional trailing slash, which a directory prefix must end with exactly one of. */
-const TRAILING_SLASH = /\/?$/u
-
-/** Whether `child` is `parent` or lies beneath it, for any absolute parent, the root included. */
-function isWithin(child: string, parent: string): boolean {
-  return child === parent || child.startsWith(parent.replace(TRAILING_SLASH, "/"))
-}
-
 /**
  * The path a file tool names: file_path or notebook_path, else for a search (Grep, Glob) its
  * optional path, which defaults to the working directory.
@@ -174,7 +166,7 @@ async function decideFileUse(
     return refuse(`${path} holds role state and is not reachable from this role`)
   }
   // A search of a tree that holds role state would read the state through the search itself.
-  if (protectedPaths.some((protectedPath) => isWithin(protectedPath, target))) {
+  if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
     return refuse(`${path} contains role state and is not searchable from this role`)
   }
   const root = file.confinement?.checkout ?? (await canonicalTarget(input.cwd))

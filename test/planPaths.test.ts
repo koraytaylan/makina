@@ -164,6 +164,10 @@ test("inPathTree matches the root and paths beneath it by whole segments only", 
   expect(inPathTree("docs/plans/a-b/STATUS.md", root)).toBe(false)
   expect(inPathTree("docs/plans/ab", root)).toBe(false)
   expect(inPathTree("docs/plans", root)).toBe(false)
+  expect(inPathTree("/", "/")).toBe(true)
+  expect(inPathTree("/etc/hosts", "/")).toBe(true)
+  expect(inPathTree("/etc", "/etc/")).toBe(false)
+  expect(inPathTree("/etc/hosts", "/etc/")).toBe(true)
 })
 
 test("only the canonical published plan directory is admitted, naming the refused purpose", async () => {

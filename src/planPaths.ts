@@ -109,12 +109,16 @@ export function planAuthorizationPath(root: string, relPath: string): string {
   return join(root, relPath, PLAN_AUTHORIZATION_RECORD)
 }
 
+/** An optional trailing slash, which a directory prefix must end with exactly one of. */
+const TRAILING_SLASH = /\/?$/u
+
 /**
  * Whether the `/`-separated path `path` is `root` itself or lies beneath it,
  * comparing whole path segments: `docs/plans/a-b` is not inside `docs/plans/a`.
+ * A root that already ends in `/` (the filesystem root `/`) is a prefix as written.
  */
 export function inPathTree(path: string, root: string): boolean {
-  return path === root || path.startsWith(`${root}/`)
+  return path === root || path.startsWith(root.replace(TRAILING_SLASH, "/"))
 }
 
 /** Absolute path of a checkout's cross-plan completion roll-up board. */
