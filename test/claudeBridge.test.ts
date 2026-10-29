@@ -34,9 +34,16 @@ import { within } from "./timing.ts"
 
 afterEach(closeQueues)
 
+/** Exit budget for a session whose held poll is in flight; the poll hold must fit inside it. */
+const SESSION_EXIT_BUDGET_MS = 3000
+
 describe("contract, constants and JSON guard", () => {
   test("the poll hold stays below the request timeout", () => {
     expect(BRIDGE_POLL_WAIT_MS).toBeLessThan(HOST_REQUEST_TIMEOUT_MS)
+  })
+
+  test("the poll hold keeps session exit within the exit budget, since exit waits for a held poll", () => {
+    expect(BRIDGE_POLL_WAIT_MS).toBeLessThanOrEqual(SESSION_EXIT_BUDGET_MS)
   })
 
   test("encodedByteLength counts UTF-8 bytes, and isBridgeJson refuses non-JSON and over-deep values", () => {
