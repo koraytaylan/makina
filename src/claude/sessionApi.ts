@@ -26,7 +26,8 @@ import {
 } from "../sessions.ts"
 import { totalTokens } from "../tokenUsage.ts"
 import type { PermissionRule } from "../types.ts"
-import { type BridgeJson, encodedByteLength, MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
+import { encodedByteLength, MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
+import type { HostRequestPayload } from "./bridgeRequests.ts"
 import type { McpToolCallResult } from "./contract.ts"
 import {
   CLAUDE_EFFORT_LEVELS,
@@ -59,9 +60,6 @@ const NOT_THIS_SESSION = "session is not this Claude Code session"
 /** Suffix of the usage-only assistant message a turn without a reply carries its tokens on. */
 const USAGE_MESSAGE_SUFFIX = ":usage"
 
-/** One bridge payload: a JSON object the producer queues for the mod. */
-type BridgePayload = Readonly<Record<string, BridgeJson>>
-
 /** Process-wide wiring of the role runtime: processes, bridge, tool routing and main-session facts. */
 interface ClaudeRoleRuntime {
   /** Starts, ends and records every role process; the engine's single owner of role processes. */
@@ -83,8 +81,8 @@ interface ClaudeRoleRuntime {
   ) => Promise<McpToolCallResult>
   /** The main session's model and effort as the mod last reported them. */
   readonly mainFacts: () => MainSessionFacts | undefined
-  /** Queues one payload for the mod's bridge poll. */
-  readonly publish: (payload: BridgePayload) => void
+  /** Queues one payload for the mod's bridge poll; throws when the queue refuses it. */
+  readonly publish: (payload: HostRequestPayload) => void
 }
 
 /** The main session this engine answers for and the directory it reports. */
@@ -588,7 +586,7 @@ function closeRole(role: RoleSession): Promise<void> {
 }
 
 /** Queues one payload, refusing a payload over the bridge bound before it reaches the queue. */
-function publishPayload(payload: BridgePayload, label: string): void {
+function publishPayload(payload: HostRequestPayload, label: string): void {
   const bytes = encodedByteLength(payload)
   if (bytes > MAX_PAYLOAD_BYTES) {
     throw refusal(
@@ -734,16 +732,8 @@ function promptSession(
     throw refusal("the Claude Code engine does not forward prompt attachments")
   }
   if (isMainSession(context, input.sessionID)) {
-    publishPayload(
-      {
-        kind: "prompt",
-        sessionId: input.sessionID,
-        text: input.text,
-        delivery: input.delivery ?? null,
-        id: input.id ?? null,
-      },
-      "the main session prompt",
-    )
+    // The mod submits a report as a prompt: it starts a turn when the chat is idle and queues otherwise.
+    publishPayload({ kind: "report", text: input.text }, "the main session prompt")
     return Promise.resolve(undefined)
   }
   const role = ownedRole(context, input.sessionID)
@@ -759,18 +749,8 @@ function notifySession(
   if (!(isMainSession(context, input.sessionID) || context.roles.has(input.sessionID))) {
     throw notThisSession()
   }
-  publishPayload(
-    {
-      kind: "notice",
-      sessionId: input.sessionID,
-      text: input.text,
-      description: input.description ?? null,
-      metadata: { ...input.metadata },
-      delivery: input.delivery ?? null,
-      resume: input.resume ?? null,
-    },
-    "the notice",
-  )
+  // The mod shows a notice on the transcript and as a toast; it starts no model turn.
+  publishPayload({ kind: "notice", text: input.text }, "the notice")
 }
 
 function waitSession(
@@ -857,13 +837,7 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
   }
 }
 
-export type {
-  BridgePayload,
-  ClaudeRoleRuntime,
-  ClaudeSessionApi,
-  ClaudeSessionConfig,
-  ClaudeSessionHost,
-}
+export type { ClaudeRoleRuntime, ClaudeSessionApi, ClaudeSessionConfig, ClaudeSessionHost }
 export {
   bindClaudeRoleRuntime,
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,

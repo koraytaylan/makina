@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { realpath, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
+import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import type {
@@ -12,7 +13,6 @@ import type {
 } from "../src/claude/roleContract.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import {
-  type BridgePayload,
   bindClaudeRoleRuntime,
   type ClaudeRoleRuntime,
   claudeModelRefusal,
@@ -137,7 +137,7 @@ class FakeRoleProcess implements RoleProcess {
 interface Harness {
   readonly runtime: ClaudeRoleRuntime
   readonly processes: FakeRoleProcess[]
-  readonly published: BridgePayload[]
+  readonly published: HostRequestPayload[]
   readonly registered: string[]
   /** The bridge tool names each role registration offered, in registration order. */
   readonly offered: (readonly string[])[]
@@ -151,7 +151,7 @@ interface Harness {
 async function harness(): Promise<Harness> {
   const stateRoot = await scratch()
   const processes: FakeRoleProcess[] = []
-  const published: BridgePayload[] = []
+  const published: HostRequestPayload[] = []
   const registered: string[] = []
   const offered: (readonly string[])[] = []
   const unregistered: string[] = []
@@ -740,24 +740,8 @@ test("synthetic notices are published for the main session and its roles, and re
   })
   await api.synthetic?.({ [SESSION_ID_FIELD]: sessionId, text: "role note" })
   expect(h.published).toEqual([
-    {
-      kind: "notice",
-      sessionId: MAIN_SESSION,
-      text: "milestone",
-      description: "milestone",
-      metadata: { stage: "started" },
-      delivery: "steer",
-      resume: false,
-    },
-    {
-      kind: "notice",
-      sessionId,
-      text: "role note",
-      description: null,
-      metadata: {},
-      delivery: null,
-      resume: null,
-    },
+    { kind: "notice", text: "milestone" },
+    { kind: "notice", text: "role note" },
   ])
   expect(
     await refusalOf(
@@ -773,9 +757,7 @@ test("a main-session prompt is published to the mod, and a payload over the brid
   const directory = await checkout()
   const api = engine(directory, MAIN_SESSION)
   await api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: "report", delivery: "queue" })
-  expect(h.published).toEqual([
-    { kind: "prompt", sessionId: MAIN_SESSION, text: "report", delivery: "queue", id: null },
-  ])
+  expect(h.published).toEqual([{ kind: "report", text: "report" }])
   const oversized = "x".repeat(MAX_PAYLOAD_BYTES)
   const message = await refusalOf(api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: oversized }))
   expect(message).toContain(`over the ${MAX_PAYLOAD_BYTES} byte bridge payload bound`)

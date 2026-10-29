@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
+import type { BridgeProducer } from "../src/claude/bridgeQueue.ts"
 import { parseHostPollResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { MAX_CORE_CALLS_IN_FLIGHT, MAX_POLL_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
-import type { BridgeQueue } from "../src/claude/contract.ts"
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import { callCoreTool } from "../src/claude/toolRouter.ts"
@@ -76,7 +76,7 @@ test("a host_poll past its lane limit is refused in the bridge shape, so the mod
   const gate = new Promise<void>((resolve) => {
     release = resolve
   })
-  const gated: BridgeQueue = {
+  const gated: BridgeProducer = {
     ...queue,
     poll: async () => {
       await gate

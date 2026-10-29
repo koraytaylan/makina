@@ -113,6 +113,50 @@ test("a role's mask covers the whole role state root and the bridge credential, 
   await within(running, WAIT_LABEL)
 })
 
+test("a notice the bridge queue refuses reaches the core as that refusal, not as a silent drop", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  const events: string[] = []
+  const queue = eventQueue(events)
+  const refusing = {
+    ...queue,
+    enqueue: () => ({
+      ok: false as const,
+      reason: "closed" as const,
+      message: "bridge queue is closed",
+    }),
+  }
+  const sessionId = "session-notice-refusal"
+  let parts: ClaudeHostParts | undefined
+  const lifecycle = await within(
+    withStateHome("claude-role-wiring-", () =>
+      startClaudeServer(engineConfig(projectDirectory(), sessionId), refusing, {
+        createHost: (config) => {
+          parts = createClaudeHost(config)
+          return parts
+        },
+        serve: serveUntilAborted(),
+        createRoleBridge: () => fakeBridge(events),
+        roles: supervisorOver(fakeRoles().create),
+        roleStateRoot: join(root, "roles"),
+      }),
+    ),
+    WAIT_LABEL,
+  )
+  const api = parts?.host.sessions.api
+  if (api === undefined) {
+    throw new Error("the engine host exposed no session API")
+  }
+  const refused = await failureOf(
+    api.synthetic?.({ [SESSION_ID_FIELD]: sessionId, text: "milestone" }) ?? Promise.resolve(),
+  )
+  expect(refused.message).toContain("bridge queue is closed")
+  const controller = new AbortController()
+  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
+  controller.abort()
+  await within(running, WAIT_LABEL)
+})
+
 test("host_facts stores the main session's model and effort, and refuses a wrong bridge token", async () => {
   const facts = createMainSessionFacts()
   const bridge: BridgeContext = {

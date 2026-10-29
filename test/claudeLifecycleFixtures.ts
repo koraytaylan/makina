@@ -1,7 +1,7 @@
 import process from "node:process"
 import type { HostPollResult, HostStatusResult } from "../src/claude/bridgeProtocol.ts"
+import type { BridgeProducer } from "../src/claude/bridgeQueue.ts"
 import type {
-  BridgeQueue,
   ClaudeEngineConfig,
   ClaudeHostParts,
   CreateClaudeHost,
@@ -47,9 +47,17 @@ function inertSessionApi(): SessionApi {
 }
 
 /** Fake bridge queue that records each call; `events` receives every close in order. */
-function fakeQueue(events: string[] = []): { queue: BridgeQueue; calls: string[] } {
+function fakeQueue(events: string[] = []): { queue: BridgeProducer; calls: string[] } {
   const calls: string[] = []
-  const queue: BridgeQueue = {
+  const queue: BridgeProducer = {
+    enqueue: (payload) => {
+      calls.push(`enqueue:${payload.kind}`)
+      return { ok: true, id: `queued-${calls.length}`, status: "queued" }
+    },
+    awaitAck: () => {
+      calls.push("awaitAck")
+      return Promise.resolve("acked")
+    },
     poll: (args) => {
       calls.push(`poll:${args.loopId}`)
       const result: HostPollResult = { ok: true, items: [], closed: false }

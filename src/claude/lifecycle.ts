@@ -10,9 +10,9 @@ import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { startMakina } from "../plugin.ts"
+import type { BridgeProducer } from "./bridgeQueue.ts"
 import { createCallAdmission } from "./callAdmission.ts"
 import type {
-  BridgeQueue,
   ClaudeEngineConfig,
   ClaudeHostParts,
   ClaudeServerLifecycle,
@@ -131,7 +131,7 @@ async function drainRoles(roles: RoleSupervisor | undefined): Promise<void> {
  */
 async function startClaudeServer(
   config: ClaudeEngineConfig,
-  queue: BridgeQueue,
+  queue: BridgeProducer,
   deps: ClaudeServerDeps,
 ): Promise<ClaudeServerLifecycle> {
   let parts: ClaudeHostParts
@@ -160,7 +160,7 @@ async function startClaudeServer(
     )
   }
   // Bound before any role can be prompted; the session API reads it at each call, so no turn runs earlier.
-  const unbindRuntime = bindRoles(deps, bridge, facts.current, parts)
+  const unbindRuntime = bindRoles(deps, { bridge, mainFacts: facts.current, parts, queue })
   const context: RouterContext = {
     config,
     parts,
@@ -194,11 +194,16 @@ async function startClaudeServer(
  */
 function bindRoles(
   deps: ClaudeServerDeps,
-  bridge: RoleBridge | undefined,
-  mainFacts: () => MainSessionFacts,
-  parts: ClaudeHostParts,
+  wiring: {
+    readonly bridge: RoleBridge | undefined
+    readonly mainFacts: () => MainSessionFacts
+    readonly parts: ClaudeHostParts
+    /** Where the main session's prompts and notices are queued for the mod. */
+    readonly queue: BridgeProducer
+  },
 ): () => void {
   const { roles, roleStateRoot, credentialPath } = deps
+  const { bridge, mainFacts, parts, queue } = wiring
   if (roles === undefined || bridge === undefined || roleStateRoot === undefined) {
     return noop
   }
@@ -210,10 +215,11 @@ function bindRoles(
     invokeTool: (sessionId, name, args, signal) =>
       callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
     mainFacts,
-    publish: () => {
-      throw new Error(
-        asRefusal("main-session prompts and notices reach the mod with the Phase 4 notifier"),
-      )
+    publish: (payload) => {
+      const accepted = queue.enqueue(payload)
+      if (!accepted.ok) {
+        throw new Error(asRefusal(accepted.message))
+      }
     },
   })
 }
