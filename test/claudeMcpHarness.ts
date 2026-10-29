@@ -7,8 +7,25 @@ import {
   MCP_PROTOCOL_VERSIONS,
   type McpProtocol,
 } from "../src/claude/mcpProtocol.ts"
+import { runSession } from "../src/claude/server.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../src/permissions.ts"
+
+/** Environment variable the test server entry reads for its scratch credential root. */
+const CREDENTIAL_ROOT_VARIABLE = "MAKINA_TEST_CREDENTIAL_ROOT"
+
+/**
+ * The test server entry: `bun test/claudeMcpHarness.ts` serves the engine exactly as the production
+ * entry does, but writes the bridge credential under the scratch root the test names, so no test
+ * touches a live plugin root.
+ */
+if (import.meta.main) {
+  const credentialRoot = Bun.env[CREDENTIAL_ROOT_VARIABLE]
+  if (!credentialRoot) {
+    throw new Error(`${CREDENTIAL_ROOT_VARIABLE} is not set`)
+  }
+  runSession(credentialRoot)
+}
 
 export const SERVER_INFO = ENGINE_SERVER_INFO
 
@@ -147,5 +164,4 @@ export function heldCalls() {
   return { callTool, releases, signals }
 }
 
-/** Environment variable the test server entry reads for its scratch credential root. */
-export const CREDENTIAL_ROOT_VARIABLE = "MAKINA_TEST_CREDENTIAL_ROOT"
+export { CREDENTIAL_ROOT_VARIABLE }

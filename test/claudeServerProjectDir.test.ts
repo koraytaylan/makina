@@ -8,7 +8,7 @@ import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-project-dir-")
-const SERVER_ENTRY = join(import.meta.dir, "claudeServerEntry.ts")
+const SERVER_ENTRY = join(import.meta.dir, "claudeMcpHarness.ts")
 const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
 /** Bound on the server process exiting, so a hung entry fails at a named limit. */
 const EXIT_BOUND_MS = 20_000

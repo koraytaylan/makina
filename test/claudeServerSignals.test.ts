@@ -5,13 +5,12 @@ import process from "node:process"
 import type { Subprocess } from "bun"
 import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
 import { frameChunks } from "../src/claude/mcpMessages.ts"
-import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { PLUGIN_ROOT } from "../src/claude/server.ts"
-import { CREDENTIAL_ROOT_VARIABLE } from "./claudeMcpHarness.ts"
+import { CREDENTIAL_ROOT_VARIABLE, initializeRequest } from "./claudeMcpHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
-const SERVER_ENTRY = join(PLUGIN_ROOT, "test", "claudeServerEntry.ts")
+const SERVER_ENTRY = join(PLUGIN_ROOT, "test", "claudeMcpHarness.ts")
 /** Bound on every reply and exit the probe waits for, so a hung server fails instead of stalling. */
 const REPLY_TIMEOUT_MS = 10_000
 const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
@@ -56,7 +55,13 @@ function sender(server: Subprocess<"pipe", "pipe", "pipe" | "ignore">): (message
   }
 }
 
-test("a failed reply write unloads the served session and exits the server with a failure", async () => {
+type ServerProcess = Subprocess<"pipe", "pipe", "pipe" | "ignore">
+
+/** Spawns the test server entry for one session in fresh scratch roots, returning the credential root it writes to. */
+async function spawnEntry(
+  sessionId: string,
+  stderr: "pipe" | "ignore",
+): Promise<{ server: ServerProcess; credentialRoot: string }> {
   const project = await scratch()
   const stateHome = await scratch()
   const credentialRoot = await scratch()
@@ -64,23 +69,23 @@ test("a failed reply write unloads the served session and exits the server with 
     env: {
       ...Bun.env,
       [PROJECT_DIR_VARIABLE]: project,
-      [SESSION_VARIABLE]: "write-failure-session",
+      [SESSION_VARIABLE]: sessionId,
       [STATE_HOME_VARIABLE]: stateHome,
       [CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
     },
     stdin: "pipe",
     stdout: "pipe",
-    stderr: "pipe",
+    stderr,
   })
+  return { server, credentialRoot }
+}
+
+test("a failed reply write unloads the served session and exits the server with a failure", async () => {
+  const { server } = await spawnEntry("write-failure-session", "pipe")
   try {
     // Closing the read end makes the initialize reply's write fail, which owes one unload and a failure exit.
     await server.stdout.cancel()
-    sender(server)({
-      jsonrpc: "2.0",
-      id: INITIALIZE_ID,
-      method: "initialize",
-      params: { protocolVersion: MCP_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: {} },
-    })
+    sender(server)(JSON.parse(initializeRequest(INITIALIZE_ID)))
     const stderr = new Response(server.stderr).text()
     expect(await within(server.exited, "server exit after a failed write", REPLY_TIMEOUT_MS)).toBe(
       1,
@@ -96,30 +101,11 @@ test("a failed reply write unloads the served session and exits the server with 
 
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
   test(`${signal} unloads a served session: a held host_poll is answered closed and the server exits 0`, async () => {
-    const project = await scratch()
-    const stateHome = await scratch()
-    const credentialRoot = await scratch()
-    const server = Bun.spawn([process.execPath, SERVER_ENTRY], {
-      env: {
-        ...Bun.env,
-        [PROJECT_DIR_VARIABLE]: project,
-        [SESSION_VARIABLE]: "signal-session",
-        [STATE_HOME_VARIABLE]: stateHome,
-        [CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
-      },
-      stdin: "pipe",
-      stdout: "pipe",
-      stderr: "ignore",
-    })
+    const { server, credentialRoot } = await spawnEntry("signal-session", "ignore")
     try {
       const replies = linesOf(server.stdout)
       const send = sender(server)
-      send({
-        jsonrpc: "2.0",
-        id: INITIALIZE_ID,
-        method: "initialize",
-        params: { protocolVersion: MCP_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: {} },
-      })
+      send(JSON.parse(initializeRequest(INITIALIZE_ID)))
       await within(replies.next(), "initialize reply", REPLY_TIMEOUT_MS)
       // The credential is written before the server serves its first line, so it is current now.
       const token = (
