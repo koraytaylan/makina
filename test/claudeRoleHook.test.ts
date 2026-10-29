@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { unlessMissing } from "../src/fsPath.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import {
@@ -156,7 +157,7 @@ test("the settings command from the role flags answers a denial on stdout", asyn
   expect(JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason).toBe(
     "refused: Write on src/other.ts is not allowed for this role",
   )
-  expect(await readFile(join(f.checkout, "src", "other.ts"), "utf8").catch(() => "absent")).toBe(
+  expect(await unlessMissing(readFile(join(f.checkout, "src", "other.ts"), "utf8"), "absent")).toBe(
     "absent",
   )
 })

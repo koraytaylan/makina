@@ -10,6 +10,7 @@ import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContrac
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { settleAll } from "../src/dispose.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { unlessMissing } from "../src/fsPath.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { within } from "./timing.ts"
 
@@ -116,7 +117,7 @@ async function startRejection(root: string, spec: RoleSpec): Promise<string> {
 
 /** Entries of a directory, or none when it does not exist. */
 async function treeSnapshot(directory: string): Promise<string[]> {
-  return (await readdir(directory).catch(() => [])).sort()
+  return (await unlessMissing(readdir(directory), [] as string[])).sort()
 }
 
 /** Longest the event-flood turn may take: its records are written and parsed before the process is killed. */
