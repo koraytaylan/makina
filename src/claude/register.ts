@@ -26,18 +26,17 @@ import type { ModHookContext, Register } from "./modTypes.js"
 const MAKINA_MCP_SERVER_KEY = MAKINA_TOOL_NAMESPACE.name
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
-export const BRIDGE_DENY_MESSAGE =
-  "This is an internal makina bridge tool reserved for the makina mod."
+const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
 
 /** Transcript text of a loop that another poll superseded; the mod restarts it under a new id. */
-export const SUPERSEDED_LOOP_TEXT = "bridge loop superseded by another poll; restarting"
+const SUPERSEDED_LOOP_TEXT = "bridge loop superseded by another poll; restarting"
 
 /** Radix of the random loop id, and the offset that drops the leading "0." of the random fraction. */
 const LOOP_ID_RADIX = 36
 const LOOP_ID_RANDOM_OFFSET = 2
 
 /** Transcript line prefix for everything the mod shows the person. */
-export const MOD_LOG_PREFIX = "makina"
+const MOD_LOG_PREFIX = "makina"
 
 /** Shows one line on the transcript, the only surface the mod writes to, with the mod's prefix. */
 function logTranscript($: ModHookContext, text: string): void {
@@ -48,7 +47,7 @@ function logTranscript($: ModHookContext, text: string): void {
  * The namespaced name the model sees for one of this plugin's MCP tools, as Claude Code spells
  * it: `mcp__plugin_<plugin>_<server key>__<tool>`.
  */
-export function mcpToolName(pluginName: string, tool: string): string {
+function mcpToolName(pluginName: string, tool: string): string {
   return `mcp__plugin_${pluginName}_${MAKINA_MCP_SERVER_KEY}__${tool}`
 }
 
@@ -188,3 +187,5 @@ export const register: Register = (on) => {
     return next(e)
   })
 }
+
+export { BRIDGE_DENY_MESSAGE, MOD_LOG_PREFIX, mcpToolName, SUPERSEDED_LOOP_TEXT }

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
-import { MAX_CORE_CALLS_IN_FLIGHT, MAX_POLL_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
 import { BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { parseHostPollResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
+import { MAX_CORE_CALLS_IN_FLIGHT, MAX_POLL_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
 import type { BridgeQueue } from "../src/claude/contract.ts"
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import { callCoreTool, startClaudeServer } from "../src/claude/lifecycle.ts"
