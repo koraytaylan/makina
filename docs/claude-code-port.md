@@ -143,7 +143,10 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 
    The static `--allowedTools` and `--disallowedTools` lists are a second fence.
    The original design put this in a `--plugin-dir` mod; the documented command
-   hook enforces the same rules, so no mod is loaded into a role.
+   hook enforces the same rules. The mod is loaded into a role process too, but
+   its bridge work (the poll loop, the posted facts and the session end settle)
+   runs only in the main chat, which a role process is not (the engine seals each
+   role with `MAKINA_ROLE_RULES`; `src/claude/register.ts` fails closed).
 
 5. **OpenCode location workarounds are dropped, not ported.** These exist only
    because OpenCode evicts idle locations: `locationAnchor.ts`, `holdExecution`,
@@ -311,7 +314,19 @@ refusal, the config diff and the picker data are host-neutral in core
 at config parse; a role's shell and reads cannot reach another role's state or the
 bridge credential; a role's rules are sealed by digest; a dead engine's roles are
 reaped and a live engine's are not; a start after drain is refused; a late
-interrupt acknowledgement no longer kills a role.
+interrupt acknowledgement no longer kills a role. The completion review of Phase 3
+closed these as well: a role process never runs the mod's bridge work; the
+PreToolUse hook is registered with `onFailure: "block"`, so a crashed or
+timed-out hook blocks the call; a role's `--settings` refuse cross-session
+messages; a restart after an unattended start is not bound to the prompt's
+signal; a role resumes only after a turn was written (`turnSent` in the role
+record); the in-flight bound is reserved before the body is read; a start beside
+another live engine's process is refused; a prompt queued behind a remove or an
+aborted prompt starts nothing; an interrupted turn is billed from its assistant
+usage; the close escalation is bounded and reports a failed group signal; each
+role process's event record is bounded; skills and auto memory are disabled in
+role processes; and the constitution's JSDoc, duplication and file-size rules are
+met for the Phase 3 files.
 
 Open items, each with the blocker that keeps it open. None waives a Safety article.
 
@@ -338,6 +353,10 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
 7. **Credential read bound.** `$.fs.read` takes no limit and the mod API has no
    `stat`, so the length check after the read is the only gate. Blocker: Claude
    Code mod API.
+8. **Built-in plugins in role processes.** The CLI loads its built-in plugins (and
+   their hooks) into every role process; `--setting-sources`, `--settings` and
+   `enabledPlugins` do not remove them, and `--bare` requires an API key. Blocker:
+   Claude Code platform.
 
 Phases 4 and 5 are not part of Phase 3: the mod's commands, reports and stop
 surfaces, and the dashboard pane, progress band and pickers, remain to be built on
