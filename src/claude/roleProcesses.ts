@@ -8,10 +8,12 @@ import { appendDiagnostic } from "../diagnostics.ts"
 import { failAfterCleanup, settleAll } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { noop } from "../noop.ts"
-import type { CreateRoleProcess, RoleProcess, RoleSpec } from "./roleContract.ts"
-
-/** Owner named in the aggregated failure of a role's cleanup. */
-const ROLE_CLEANUP_LABEL = "claude roles"
+import {
+  type CreateRoleProcess,
+  ROLE_CLEANUP_LABEL,
+  type RoleProcess,
+  type RoleSpec,
+} from "./roleContract.ts"
 
 /**
  * Named cap on live role processes. It equals the host's default concurrent subagent ceiling, so a

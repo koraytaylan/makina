@@ -12,7 +12,7 @@ import { noop } from "../noop.ts"
 import { type Confinement, roleConfinement } from "../roleConfinement.ts"
 import type { SessionSpec } from "../sessionShapes.ts"
 import { type PromptInput, SessionLostError } from "../sessions.ts"
-import type { RoleProcess, RoleSpec } from "./roleContract.ts"
+import { ROLE_CLEANUP_LABEL, type RoleProcess, type RoleSpec } from "./roleContract.ts"
 import { bridgeToolNamesOf } from "./roleRules.ts"
 import { refusal } from "./sessionErrors.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
@@ -149,9 +149,6 @@ function removeStateDirectory(role: RoleSession): Promise<void> {
 
 /** Bound on a closing process and on a stop's wait for its running turn to settle. */
 export const ROLE_CLOSE_GRACE_MS = 5000
-
-/** Names the owner in aggregated teardown failures. */
-export const ROLE_CLEANUP_LABEL = "claude role session"
 
 /** Validates a create input completely, so a refusal reserves nothing. */
 export async function reserveRole(input: SessionSpec): Promise<RoleReservation> {

@@ -18,6 +18,8 @@ export const ROLE_SESSION_ID_PATTERN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
 /** Refusal text for a session id outside ROLE_SESSION_ID_PATTERN; every check names the session id this way. */
 export const ROLE_SESSION_ID_REFUSAL = "role session id is not an RFC 4122 v4 UUID"
+/** Names the role session owner in aggregated teardown failures, whether the supervisor or the session API raises them. */
+export const ROLE_CLEANUP_LABEL = "claude role session"
 export type ClaudeEffort = (typeof CLAUDE_EFFORT_LEVELS)[number]
 
 /** `model` is an alias (opus, sonnet, haiku, fable, optionally with [1m]) or a full id, passed as --model. */

@@ -13,7 +13,7 @@ import type { SessionInfo, SessionSpec, TranscriptMessage } from "../sessionShap
 import { HOST_REQUEST_TIMEOUT_MS, type PromptInput, type SessionApi } from "../sessions.ts"
 import { encodedByteLength, MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
 import type { HostRequestPayload } from "./bridgeRequests.ts"
-import type { MainSessionFacts } from "./roleContract.ts"
+import { type MainSessionFacts, ROLE_CLEANUP_LABEL } from "./roleContract.ts"
 import { attempt, notThisSession, refusal } from "./sessionErrors.ts"
 import { CLAUDE_MODEL_GRAMMAR, formatModel, parseClaudeModelReference } from "./sessionModel.ts"
 import {
@@ -21,7 +21,6 @@ import {
   closeRole,
   interruptRole,
   promptRole,
-  ROLE_CLEANUP_LABEL,
   removeSession,
   reserveRole,
   setEnvironment,
