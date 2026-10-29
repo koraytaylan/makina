@@ -20,8 +20,8 @@ import {
   fakeBridge,
   fakeRoles,
   LABEL,
+  lifecycleRoleSpec,
   recordText,
-  roleSpec,
   supervisorOver,
   writePidRecord,
 } from "./claudeRoleLifecycleFixtures.ts"
@@ -43,7 +43,7 @@ test("unload drains a running role after the sessions, before the bridge and the
     }),
     WAIT_LABEL,
   )
-  await within(supervisor.start(roleSpec("running"), signal()), LABEL)
+  await within(supervisor.start(lifecycleRoleSpec("running"), signal()), LABEL)
   const controller = new AbortController()
   const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
   controller.abort()

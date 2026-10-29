@@ -17,11 +17,11 @@ import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { confinedCommand } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
+import { DEVELOPER_RULES, TOKEN } from "./claudeRoleHarness.ts"
 
 const CHECKOUT = "/repo/.makina/checkout"
 const CONFINEMENT = { checkout: CHECKOUT, repository: "/repo", gitDirectory: "/repo/.git/wt" }
 const STATE_DIR = "/state/role"
-const TOKEN = "bridge-secret-7f3a"
 const AUTHORIZATION = "Authorization"
 const PRE_TOOL_USE = "PreToolUse"
 const HOOK_TIMEOUT_SECONDS = 30
@@ -36,22 +36,8 @@ interface PreToolUseSettings {
 const CONFINEMENT_REFUSAL =
   "refused: role confinement must name absolute checkout, repository and gitDirectory paths"
 
-/** A developer's rules with one task touch, the shape developerRules produces. */
-const DEVELOPER_RULES: PermissionRule[] = [
-  { action: "*", resource: "*", effect: "deny" },
-  { action: "read", resource: "*", effect: "allow" },
-  { action: "grep", resource: "*", effect: "allow" },
-  { action: "glob", resource: "*", effect: "allow" },
-  { action: "edit", resource: "*", effect: "deny" },
-  { action: "edit", resource: "src/a.ts", effect: "allow" },
-  { action: "shell", resource: "*", effect: "deny" },
-  { action: "makina_verify", resource: "*", effect: "allow" },
-  { action: "subagent", resource: "*", effect: "deny" },
-  { action: "makina_task", resource: "*", effect: "deny" },
-]
-
 /** A role spec with every field valid, overridden per test. */
-function roleSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
+function developerSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
   return {
     sessionId: "6f1f4c4e-1f0c-4e5d-9a52-3f9c2b1d7a10",
     title: "developer",
@@ -68,7 +54,7 @@ function roleSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
 }
 
 test("a developer's rules allow its file tools and verify, never Bash, delegation or task", () => {
-  const { allowedTools, disallowedTools } = roleFlags(roleSpec())
+  const { allowedTools, disallowedTools } = roleFlags(developerSpec())
   expect(allowedTools).toEqual(
     expect.arrayContaining([
       "ToolSearch",
@@ -222,8 +208,8 @@ test("parseRoleRulesFile refuses unknown keys, relative confinement and relative
 })
 
 test("roleFlags refuses a non-loopback bridge or an empty token and leaves the spec unchanged", () => {
-  const remote = roleSpec({ bridge: { url: "http://example.com/mcp", token: TOKEN } })
-  const tokenless = roleSpec({ bridge: { url: "http://127.0.0.1:4100/mcp", token: "" } })
+  const remote = developerSpec({ bridge: { url: "http://example.com/mcp", token: TOKEN } })
+  const tokenless = developerSpec({ bridge: { url: "http://127.0.0.1:4100/mcp", token: "" } })
   const before = JSON.stringify(remote)
   expect(() => roleFlags(remote)).toThrow(BRIDGE_REFUSAL)
   expect(() => roleFlags(tokenless)).toThrow(BRIDGE_REFUSAL)
@@ -231,16 +217,16 @@ test("roleFlags refuses a non-loopback bridge or an empty token and leaves the s
 })
 
 test("roleFlags refuses a malformed rule effect and relative confinement paths", () => {
-  const badEffect = roleSpec({
+  const badEffect = developerSpec({
     rules: [{ action: "read", resource: "*", effect: "maybe" as "allow" }],
   })
   expect(() => roleFlags(badEffect)).toThrow(RULE_REFUSAL)
-  const relative = roleSpec({ confinement: { ...CONFINEMENT, gitDirectory: "wt" } })
+  const relative = developerSpec({ confinement: { ...CONFINEMENT, gitDirectory: "wt" } })
   expect(() => roleFlags(relative)).toThrow(CONFINEMENT_REFUSAL)
 })
 
 test("the PreToolUse hook is one command run by this Bun on the hook program", () => {
-  const { settings } = roleFlags(roleSpec())
+  const { settings } = roleFlags(developerSpec())
   const groups = (settings as unknown as PreToolUseSettings).hooks[PRE_TOOL_USE]
   expect(groups).toHaveLength(1)
   expect(groups[0].matcher).toBe("*")
@@ -253,7 +239,7 @@ test("the PreToolUse hook is one command run by this Bun on the hook program", (
 })
 
 test("the MCP config points only at the loopback bridge with the role's bearer token", () => {
-  const { mcpConfig } = roleFlags(roleSpec())
+  const { mcpConfig } = roleFlags(developerSpec())
   expect(mcpConfig).toEqual({
     mcpServers: {
       makina: {
@@ -266,14 +252,14 @@ test("the MCP config points only at the loopback bridge with the role's bearer t
 })
 
 test("the rules file carries the rules, the confinement and the protected paths, never the bridge token", () => {
-  const { rulesFile } = roleFlags(roleSpec())
+  const { rulesFile } = roleFlags(developerSpec())
   expect(rulesFile).toEqual({
     rules: DEVELOPER_RULES,
     confinement: CONFINEMENT,
     protectedPaths: [STATE_DIR],
   })
   expect(JSON.stringify(rulesFile)).not.toContain(TOKEN)
-  expect(roleFlags(roleSpec({ confinement: undefined })).rulesFile).toMatchObject({
+  expect(roleFlags(developerSpec({ confinement: undefined })).rulesFile).toMatchObject({
     confinement: null,
   })
 })

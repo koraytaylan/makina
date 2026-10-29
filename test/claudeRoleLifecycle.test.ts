@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { join } from "node:path"
 import process from "node:process"
 import type { Subprocess } from "bun"
 import { MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS } from "../src/claude/roleProcesses.ts"
@@ -15,9 +14,9 @@ import {
   failureOf,
   fakeRoles,
   LABEL,
+  lifecycleRoleSpec,
   POLL,
   recordText,
-  roleSpec,
   SETTLE_MS,
   supervisorOver,
   writePidRecord,
@@ -33,17 +32,17 @@ const SESSION_ID = crypto.randomUUID()
 /** The refusal of a start once the cap is full. */
 const CAP_REFUSAL = `refused: ${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`
 
-/** A single check or poll, for a reap whose outcome is decided by its first look. */
-const ONE_POLL = 1
+/** Reaping waits up to the registry's own 5 s group settle, so this test outlasts it and fails there first. */
+const REAP_TEST_TIMEOUT_MS = 15_000
 
 test("a start beyond the role cap is refused before any process spawns", async () => {
   const roles = fakeRoles()
   const supervisor = supervisorOver(roles.create)
   const indices = Array.from({ length: MAX_CONCURRENT_ROLE_PROCESSES }, (_, index) => index)
   await forEachSequentially(indices, (index) =>
-    within(supervisor.start(roleSpec(`role-${index}`), signal()), LABEL),
+    within(supervisor.start(lifecycleRoleSpec(`role-${index}`), signal()), LABEL),
   )
-  const refusal = await failureOf(supervisor.start(roleSpec("overflow"), signal()))
+  const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("overflow"), signal()))
   expect(refusal.message).toBe(CAP_REFUSAL)
   expect(roles.made).toHaveLength(MAX_CONCURRENT_ROLE_PROCESSES)
   expect(supervisor.size()).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
@@ -54,8 +53,8 @@ test("a start beyond the role cap is refused before any process spawns", async (
 test("a second start of a live session is refused before any process spawns", async () => {
   const roles = fakeRoles()
   const supervisor = supervisorOver(roles.create)
-  await within(supervisor.start(roleSpec("dup"), signal()), LABEL)
-  const refusal = await failureOf(supervisor.start(roleSpec("dup"), signal()))
+  await within(supervisor.start(lifecycleRoleSpec("dup"), signal()), LABEL)
+  const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("dup"), signal()))
   expect(refusal.message).toBe("refused: role dup is already running")
   expect(roles.made).toHaveLength(1)
   expect(supervisor.size()).toBe(1)
@@ -65,7 +64,7 @@ test("a second start of a live session is refused before any process spawns", as
 test("a failed role start closes its process and frees its slot", async () => {
   const roles = fakeRoles(() => ({ startError: new Error("claude did not start") }))
   const supervisor = supervisorOver(roles.create)
-  const failure = await failureOf(supervisor.start(roleSpec("broken"), signal()))
+  const failure = await failureOf(supervisor.start(lifecycleRoleSpec("broken"), signal()))
   expect(failure.message).toBe("claude did not start")
   expect(roles.made[0]?.closes()).toBe(1)
   expect(supervisor.size()).toBe(0)
@@ -75,7 +74,7 @@ test("a failed role start closes its process and frees its slot", async () => {
 test("a role whose process exits outside a drain restarts with its spec until the budget ends", async () => {
   const roles = fakeRoles()
   const supervisor = supervisorOver(roles.create)
-  await within(supervisor.start(roleSpec("resume"), signal()), LABEL)
+  await within(supervisor.start(lifecycleRoleSpec("resume"), signal()), LABEL)
   const crashes = Array.from({ length: MAX_ROLE_RESTARTS + 1 }, (_, index) => index)
   await forEachSequentially(crashes, async (crash) => {
     roles.made[crash]?.crash()
@@ -111,7 +110,7 @@ function stuckClose(index: number): FakeRoleOptions {
 test("a restart whose start fails closes its process and ends the role", async () => {
   const roles = fakeRoles(refusedRestart)
   const supervisor = supervisorOver(roles.create)
-  await within(supervisor.start(roleSpec("refused"), signal()), LABEL)
+  await within(supervisor.start(lifecycleRoleSpec("refused"), signal()), LABEL)
   roles.made[0]?.crash()
   await pollUntil(() => supervisor.size() === 0, POLL)
   expect(roles.made).toHaveLength(REFUSED_RESTART + 1)
@@ -126,7 +125,7 @@ test("a role drained while it starts is closed and its start is refused", async 
   })
   const roles = fakeRoles(() => ({ startGate: gate }))
   const supervisor = supervisorOver(roles.create)
-  const started = supervisor.start(roleSpec("late"), signal())
+  const started = supervisor.start(lifecycleRoleSpec("late"), signal())
   const drained = within(supervisor.drain(), LABEL)
   openGate()
   const refusal = await failureOf(started)
@@ -140,7 +139,7 @@ test("a role drained while it starts is closed and its start is refused", async 
 test("a drain closes every role and restarts none of them", async () => {
   const roles = fakeRoles()
   const supervisor = supervisorOver(roles.create)
-  await within(supervisor.start(roleSpec("drained"), signal()), LABEL)
+  await within(supervisor.start(lifecycleRoleSpec("drained"), signal()), LABEL)
   await within(supervisor.drain(), LABEL)
   await Bun.sleep(SETTLE_MS)
   expect(roles.made).toHaveLength(1)
@@ -151,8 +150,8 @@ test("a drain closes every role and restarts none of them", async () => {
 test("a drain reports each role whose close failed and still closes the rest", async () => {
   const roles = fakeRoles(stuckClose)
   const supervisor = supervisorOver(roles.create)
-  await within(supervisor.start(roleSpec("stuck"), signal()), LABEL)
-  await within(supervisor.start(roleSpec("free"), signal()), LABEL)
+  await within(supervisor.start(lifecycleRoleSpec("stuck"), signal()), LABEL)
+  await within(supervisor.start(lifecycleRoleSpec("free"), signal()), LABEL)
   const failure = await failureOf(supervisor.drain())
   expect(failure.message).toBe("1 role process(es) failed to close: stuck")
   expect(roles.made.map((role) => role.closes())).toEqual([1, 1])
@@ -174,31 +173,35 @@ test("a record whose pid now belongs to another process is removed without signa
   expect(process.exitCode).toBeUndefined()
 })
 
-test("a live role group whose record matches is killed and its record removed", async () => {
-  const root = await scratchRoot()
-  const child: Subprocess = Bun.spawn(["setsid", "sh", "-c", `sleep 30; : ${SESSION_ID}`], {
-    stdout: "ignore",
-    stderr: "ignore",
-  })
-  try {
-    const { pid } = child
-    const started = await pollUntil(() => existsSync(`/proc/${pid}/stat`), POLL)
-    expect(started).toBe(true)
-    const identity = await within(processIdentity(pid), LABEL)
-    expect(identity?.startTime).toBeDefined()
-    const path = await writePidRecord(
-      root,
-      "live",
-      recordText(pid, identity?.startTime ?? "", SESSION_ID),
-    )
-    await within(reapOrphanRoles(root), LABEL)
-    expect(existsSync(path)).toBe(false)
-    await within(child.exited, LABEL)
-    expect(child.signalCode).toBe("SIGKILL")
-  } finally {
-    child.kill()
-  }
-})
+test(
+  "a live role group whose record matches is killed and its record removed",
+  async () => {
+    const root = await scratchRoot()
+    const child: Subprocess = Bun.spawn(["setsid", "sh", "-c", `sleep 30; : ${SESSION_ID}`], {
+      stdout: "ignore",
+      stderr: "ignore",
+    })
+    try {
+      const { pid } = child
+      const started = await pollUntil(() => existsSync(`/proc/${pid}/stat`), POLL)
+      expect(started).toBe(true)
+      const identity = await within(processIdentity(pid), LABEL)
+      expect(identity?.startTime).toBeDefined()
+      const path = await writePidRecord(
+        root,
+        "live",
+        recordText(pid, identity?.startTime ?? "", SESSION_ID),
+      )
+      await within(reapOrphanRoles(root), LABEL, REAP_TEST_TIMEOUT_MS)
+      expect(existsSync(path)).toBe(false)
+      await within(child.exited, LABEL, REAP_TEST_TIMEOUT_MS)
+      expect(child.signalCode).toBe("SIGKILL")
+    } finally {
+      child.kill()
+    }
+  },
+  REAP_TEST_TIMEOUT_MS,
+)
 
 test("a malformed pid record refuses startup and is kept", async () => {
   const root = await scratchRoot()

@@ -21,9 +21,6 @@ import { fakeQueue } from "./claudeLifecycleFixtures.ts"
 import { initTestRepository } from "./execution.ts"
 import { within } from "./timing.ts"
 
-/** Fields after the state field and before starttime in /proc/<pid>/stat. */
-const STAT_FIELDS_BEFORE_START = 18
-
 /** Label of every bounded wait in the role lifecycle suites. */
 export const LABEL = "claude role lifecycle step"
 
@@ -97,7 +94,7 @@ export function fakeRoles(
 }
 
 /** A role spec for one session, carrying no rules and no confinement. */
-export function roleSpec(sessionId: string): RoleSpec {
+export function lifecycleRoleSpec(sessionId: string): RoleSpec {
   return {
     sessionId,
     title: `role ${sessionId}`,
