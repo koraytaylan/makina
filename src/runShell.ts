@@ -1,7 +1,7 @@
 import { ChildProcess, type ChildProcessByStdio, spawn } from "node:child_process"
 import { constants, homedir } from "node:os"
 import process from "node:process"
-import type { Readable } from "node:stream"
+import type { Readable, Writable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
@@ -94,6 +94,25 @@ export async function runShell(
   } finally {
     await environment.dispose()
   }
+}
+
+/**
+ * Start a role's headless Claude process in its own process group, with piped stdin and stdout
+ * for a caller that drives its stream protocol. `env` is the caller's complete role environment;
+ * inherited Git repository overrides are still removed. The caller owns the protocol, the group
+ * reaping and the exit, and a synchronous spawn refusal throws to that caller.
+ */
+export function spawnRoleProcess(
+  executable: string,
+  args: readonly string[],
+  options: { cwd: string; env: Readonly<Record<string, string>> },
+): ChildProcessByStdio<Writable, Readable, Readable> {
+  return spawn(executable, [...args], {
+    cwd: options.cwd,
+    detached: true,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: withoutGitOverrides(options.env),
+  })
 }
 
 /** The `PATH` overlay for gates and role shells; see {@link loginPathVariables}. */
