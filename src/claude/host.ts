@@ -14,7 +14,12 @@ import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
 import type { SessionApi } from "../sessions.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
-import { assertUniqueNames, type ClaudeEngineConfig, type ClaudeHostParts } from "./contract.ts"
+import {
+  assertUniqueNames,
+  type ClaudeEngineConfig,
+  type ClaudeHostParts,
+  type CommandRegistry,
+} from "./contract.ts"
 
 /** Effort levels a Claude Code `--effort` flag accepts. */
 const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
@@ -149,7 +154,7 @@ function engineDirectory(projectDir: string): string {
 interface EngineInstallations {
   /** Installed tools by name; the MCP server serves exactly these. */
   readonly tools: ReadonlyMap<string, MakinaTool>
-  readonly commands: ReturnType<typeof createCommandRegistry>
+  readonly commands: CommandRegistry
   /** Installs a validated batch; the returned function uninstalls it. */
   readonly install: (batch: readonly MakinaTool[]) => () => void
   /** Registers commands; refused until a tool is installed, since the core registers tools first. */
