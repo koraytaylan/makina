@@ -12,8 +12,8 @@ import { join } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
-import { ROLE_PERMISSION_MODE } from "../../src/claude/roleProcess.ts"
-import { wireLine } from "../../src/claude/roleStream.ts"
+import { ROLE_PERMISSION_MODE } from "../../src/claude/roleSession.ts"
+import { wireLine } from "../../src/claude/roleWire.ts"
 
 /** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result, ignore-close, ignore-term (ignores SIGTERM and stdin close), event-flood. */
 export const STUB_MODE = "STUB_MODE"

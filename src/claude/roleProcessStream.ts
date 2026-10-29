@@ -1,0 +1,251 @@
+/**
+ * Reads one role process stream: dispatches each record, validates init and results, settles turns and control requests, and finishes the process when it exits.
+ */
+
+import type { Readable } from "node:stream"
+import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../excerpt.ts"
+import type { TurnOutcome } from "../sessionShapes.ts"
+import { emptyTokens, sumTokens, type TokenTotals, totalTokens } from "../tokenUsage.ts"
+import { checkInit } from "./roleProcessInit.ts"
+import { removePidRecord, untrackRoleProcess } from "./roleProcessRegistry.ts"
+import {
+  type ChildProcess,
+  type ExitEvent,
+  failSession,
+  MAX_ROLE_STREAM_LINE_BYTES,
+  NEWLINE,
+  recordEvent,
+  recordGroupSignal,
+  type Session,
+  STREAM_DRAIN_MS,
+  type Turn,
+  type TurnEvent,
+  type TurnResult,
+} from "./roleSession.ts"
+import {
+  parseRoleStreamLine,
+  type RoleControlLine,
+  type RoleResultLine,
+  type RoleStreamLine,
+} from "./roleStream.ts"
+
+/** Splits stdout on newlines by bytes, so each record decodes whole; an oversized record fails the process. */
+function readStdout(session: Session, stdout: Readable): void {
+  let pending: Buffer = Buffer.alloc(0)
+  stdout.on("data", (chunk: Buffer) => {
+    pending = Buffer.concat([pending, chunk])
+    let newline = pending.indexOf(NEWLINE)
+    while (newline !== -1 && session.failure === undefined) {
+      const line = pending.subarray(0, newline).toString("utf8")
+      pending = pending.subarray(newline + 1)
+      handleLine(session, line)
+      newline = pending.indexOf(NEWLINE)
+    }
+    if (session.failure === undefined && pending.length > MAX_ROLE_STREAM_LINE_BYTES) {
+      failSession(session, `role stream record exceeded ${MAX_ROLE_STREAM_LINE_BYTES} bytes`)
+    }
+  })
+}
+
+function handleLine(session: Session, raw: string): void {
+  const line = raw.trim()
+  if (line === "") {
+    return
+  }
+  session.streamLog?.write(`${line}\n`)
+  let parsed: RoleStreamLine
+  try {
+    parsed = parseRoleStreamLine(line)
+  } catch (error) {
+    failSession(session, `role stream record is malformed: ${errorMessage(error)}`)
+    return
+  }
+  dispatch(session, parsed)
+}
+
+function dispatch(session: Session, line: RoleStreamLine): void {
+  if (line.kind === "init") {
+    checkInit(session, line)
+  } else if (line.kind === "result") {
+    completeTurn(session, line)
+  } else if (line.kind === "control") {
+    answerControl(session, line)
+  } else if (line.kind === "event") {
+    recordEvent(session, line.event)
+  }
+}
+
+function completeTurn(session: Session, result: RoleResultLine): void {
+  const turn = session.pendingTurn
+  if (turn === undefined) {
+    failSession(session, "role result arrived with no turn in flight")
+    return
+  }
+  if (session.spec?.sessionId !== result.sessionId) {
+    failSession(session, `role result reports session ${result.sessionId}`)
+    return
+  }
+  if (!turn.initValidated) {
+    failSession(session, "role result arrived before its init was validated")
+    return
+  }
+  const interrupted = (turn.interruptRequested || session.closing) && result.outcome !== "succeeded"
+  let outcome: TurnOutcome = result.outcome
+  if (interrupted) {
+    outcome = "interrupted"
+  }
+  settleTurn(session, turn, {
+    outcome,
+    error: result.error,
+    tokens: settledTokens(session, turn, result.tokens),
+  })
+}
+
+function settleTurn(session: Session, turn: Turn, result: TurnResult): void {
+  if (session.pendingTurn === turn) {
+    session.pendingTurn = undefined
+  }
+  const event: TurnEvent = { kind: "turn", admissionId: turn.admissionId, ...result }
+  recordEvent(session, event)
+  turn.settle(event)
+}
+
+function answerControl(session: Session, line: RoleControlLine): void {
+  if (session.abandoned.delete(line.requestId)) {
+    // The interrupt was delivered; its waiter had already given up, and the process stays usable.
+    return
+  }
+  const waiter = session.controls.get(line.requestId)
+  if (waiter === undefined) {
+    failSession(session, "role control response answers no request the engine sent")
+    return
+  }
+  session.controls.delete(line.requestId)
+  if (line.error === undefined) {
+    waiter.resolve(line.response)
+  } else {
+    waiter.reject(new Error(asRefusal(`role control request refused: ${line.error}`)))
+  }
+}
+
+/** Reaps leftovers in the group the moment the leader exits, then waits a bounded time for stdio to drain. */
+function onExit(
+  session: Session,
+  child: ChildProcess,
+  code: number | null,
+  signal: NodeJS.Signals | null,
+): void {
+  session.exitRecord = { kind: "exit", code, signal }
+  if (child.pid !== undefined) {
+    recordGroupSignal(session, session.signalGroup(child.pid, "SIGKILL"))
+  }
+  session.drainTimer = setTimeout(() => finish(session), STREAM_DRAIN_MS)
+}
+
+/** Settles the process once: the turn in flight, pending controls, the pid record and the exit. */
+function finish(session: Session): void {
+  if (session.finished || session.exitRecord === undefined) {
+    return
+  }
+  session.finished = true
+  clearTimeout(session.drainTimer)
+  session.streamLog?.end()
+  session.child?.stdout.destroy()
+  session.child?.stderr.destroy()
+  const exit = session.exitRecord
+  recordEvent(session, exit)
+  const turn = session.pendingTurn
+  if (turn !== undefined) {
+    let outcome: TurnOutcome = "failed"
+    if (session.closing) {
+      outcome = "interrupted"
+    }
+    settleTurn(session, turn, {
+      outcome,
+      error: exitMessage(session, exit),
+      tokens: settledTokens(session, turn, emptyTokens()),
+    })
+  }
+  for (const [id, waiter] of session.controls) {
+    session.controls.delete(id)
+    waiter.reject(new Error(asRefusal("role process exited before answering a control request")))
+  }
+  if (session.handle !== undefined && session.child !== undefined) {
+    untrackRoleProcess(session.handle)
+  }
+  removeRecordOf(session).then(
+    () => session.resolveExited(exit),
+    (error: unknown) => session.rejectExited(new Error(errorMessage(error))),
+  )
+}
+
+function exitMessage(session: Session, exit: ExitEvent): string {
+  if (session.failure !== undefined) {
+    return session.failure
+  }
+  const status = exitStatusOf(exit)
+  const tail = session.stderrTail.trim()
+  return `role process exited with ${status} before its turn result${tailDetailOf(tail)}`
+}
+
+/** Removes the pid record of a session that started, and settles at once for one that never did. */
+function removeRecordOf(session: Session): Promise<void> {
+  if (session.spec === undefined) {
+    return Promise.resolve()
+  }
+  return removePidRecord(session.spec.stateDir)
+}
+
+/** How a process exit ended: its signal, or else its exit code. */
+function exitStatusOf(exit: ExitEvent): string {
+  if (exit.signal !== null) {
+    return `signal ${exit.signal}`
+  }
+  return `code ${String(exit.code)}`
+}
+
+/** The stderr tail appended to an exit message, empty when there is none. */
+function tailDetailOf(tail: string): string {
+  if (tail === "") {
+    return ""
+  }
+  return `: ${tail}`
+}
+
+/**
+ * The turn's billed usage: the result's total, or, when the result reports none (an interrupted turn
+ * does), the sum of its assistant messages' usage, counting each message once with its last record.
+ */
+function settledTokens(session: Session, turn: Turn, reported: TokenTotals): TokenTotals {
+  if (totalTokens(reported) > 0) {
+    return reported
+  }
+  const perMessage = new Map<string, TokenTotals>()
+  for (const event of session.events.slice(turn.eventStart)) {
+    if (event.kind === "assistant") {
+      perMessage.set(event.messageId, event.tokens)
+    }
+  }
+  return sumTokens(perMessage.values())
+}
+
+export function attachListeners(session: Session, child: ChildProcess): void {
+  readStdout(session, child.stdout)
+  child.stderr.on("data", (chunk: Buffer) => {
+    session.stderrTail = excerpt(
+      session.stderrTail + chunk.toString("utf8"),
+      MAX_ROLE_SUMMARY_CHARACTERS,
+    )
+  })
+  child.once("error", (error) => failSession(session, `role process error: ${errorMessage(error)}`))
+  child.stdin.on("error", (error) =>
+    failSession(session, `role stdin failed: ${errorMessage(error)}`),
+  )
+  child.once("exit", (code, signal) => onExit(session, child, code, signal))
+  // "close" follows every exit and every spawn error, so it always settles the process.
+  child.once("close", (code, signal) => {
+    session.exitRecord ??= { kind: "exit", code, signal }
+    finish(session)
+  })
+}

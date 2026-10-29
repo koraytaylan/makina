@@ -20,13 +20,8 @@ import {
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
-import {
-  actionOfTool,
-  HOOK_EVENT,
-  parseRoleRulesFile,
-  type RoleRulesFile,
-  ruleVerdict,
-} from "./roleRules.ts"
+import { actionOfTool, parseRoleRulesFile, type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
+import { HOOK_EVENT } from "./roleSettings.ts"
 
 const BYTES_PER_KIBIBYTE = 1024
 

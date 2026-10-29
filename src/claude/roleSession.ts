@@ -1,0 +1,219 @@
+/**
+ * Shared state of one role process: its session record, the turn and control waiters, the event bound and the group-signal and abort helpers that every role-process path uses.
+ */
+
+import type { ChildProcessByStdio } from "node:child_process"
+import { randomUUID } from "node:crypto"
+import type { WriteStream } from "node:fs"
+import type { Readable, Writable } from "node:stream"
+import { asRefusal, errorMessage } from "../errorMessage.ts"
+import type { RoleEvent, RoleFlags, RoleProcess, RoleSpec } from "./roleContract.ts"
+import { wireLine } from "./roleWire.ts"
+
+interface ControlWaiter {
+  readonly resolve: (response: JsonRecord) => void
+  readonly reject: (error: Error) => void
+}
+
+/** Remembers a control request whose waiter gave up; too many fail the process rather than grow without bound. */
+function abandonControl(session: Session, requestId: string): void {
+  if (session.abandoned.size >= MAX_ABANDONED_CONTROL_REQUESTS) {
+    failSession(
+      session,
+      `role process abandoned more than ${MAX_ABANDONED_CONTROL_REQUESTS} control requests`,
+    )
+    return
+  }
+  session.abandoned.add(requestId)
+}
+
+/** Derives a role's flags from its spec; production passes the rules module's roleFlags. */
+export type RoleFlagsOf = (spec: RoleSpec) => RoleFlags
+
+export type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
+
+export type ExitEvent = Extract<RoleEvent, { kind: "exit" }>
+
+export type ChildProcess = ChildProcessByStdio<Writable, Readable, Readable>
+
+export type TurnResult = Pick<TurnEvent, "outcome" | "error" | "tokens">
+
+export type JsonRecord = Record<string, unknown>
+
+export const ROLE_PERMISSION_MODE = "dontAsk"
+
+/** Bound on one stream-json record read from the process's stdout. */
+export const MAX_ROLE_STREAM_LINE_BYTES = 4_194_304
+
+/** Bound on one turn's text written to the process's stdin. */
+export const MAX_ROLE_TURN_BYTES = 1_048_576
+
+export const ROLE_START_TIMEOUT_MS = 30_000
+
+export const ROLE_CONTROL_TIMEOUT_MS = 30_000
+
+/** Most events one role process records for its lifetime; past it the process fails closed. */
+export const MAX_ROLE_PROCESS_EVENTS = 100_000
+
+/** Control requests whose waiter gave up (abort or timeout) and may still be answered; more than this fails the process. */
+export const MAX_ABANDONED_CONTROL_REQUESTS = 64
+
+/** Grace after the process exits for its last stdout records to drain before the process settles. */
+export const STREAM_DRAIN_MS = 2000
+
+/** Time a SIGTERMed process has to exit before its group is SIGKILLed. */
+export const TERMINATE_GRACE_MS = 5000
+
+export const NEWLINE = 0x0a
+
+export interface Turn {
+  readonly admissionId: string
+  /** Index in the process's events of the turn's first event; its assistant records are the turn's own. */
+  readonly eventStart: number
+  interruptRequested: boolean
+  initValidated: boolean
+  readonly done: Promise<TurnEvent>
+  readonly settle: (event: TurnEvent) => void
+}
+
+/** Mutable state of one role process; every transition goes through the functions below. */
+/** Signals a process group; returns the failure text, or undefined when the signal was delivered or the group is gone. */
+export type GroupSignal = (pid: number, signal: NodeJS.Signals) => string | undefined
+
+export interface Session {
+  readonly executable: string
+  readonly flagsOf: RoleFlagsOf
+  /** Delivers a signal to the role's process group; a failure is its text. */
+  readonly signalGroup: GroupSignal
+  readonly events: RoleEvent[]
+  readonly turns: Map<string, Turn>
+  readonly controls: Map<string, ControlWaiter>
+  /** Request ids whose waiter gave up while the process may still acknowledge them; their late reply is accepted. */
+  readonly abandoned: Set<string>
+  readonly exited: Promise<ExitEvent>
+  readonly resolveExited: (event: ExitEvent) => void
+  readonly rejectExited: (error: Error) => void
+  handle: RoleProcess | undefined
+  spec: RoleSpec | undefined
+  flags: RoleFlags | undefined
+  child: ChildProcess | undefined
+  streamLog: WriteStream | undefined
+  pendingTurn: Turn | undefined
+  /** Whether a user turn was written, so Claude holds a transcript that only `--resume` can continue. */
+  turnSent: boolean
+  failure: string | undefined
+  closing: boolean
+  exitRecord: ExitEvent | undefined
+  finished: boolean
+  drainTimer: ReturnType<typeof setTimeout> | undefined
+  stderrTail: string
+}
+
+/**
+ * Appends one event to the process's record. A process past its bound fails closed: the event is
+ * dropped and the process is killed, so the record never grows without limit.
+ */
+export function recordEvent(session: Session, event: RoleEvent): void {
+  if (session.events.length >= MAX_ROLE_PROCESS_EVENTS) {
+    failSession(session, `role process recorded more than ${MAX_ROLE_PROCESS_EVENTS} events`)
+    return
+  }
+  session.events.push(event)
+}
+
+/** Records the first failure and kills the group; the exit then settles the turn in flight. */
+export function failSession(session: Session, message: string): void {
+  session.failure ??= message
+  if (session.child?.pid !== undefined && session.exitRecord === undefined) {
+    recordGroupSignal(session, session.signalGroup(session.child.pid, "SIGKILL"))
+  }
+}
+
+export async function sendControl(
+  session: Session,
+  request: JsonRecord,
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<JsonRecord> {
+  const requestId = randomUUID()
+  const reply = new Promise<JsonRecord>((resolve, reject) => {
+    session.controls.set(requestId, { resolve, reject })
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(asRefusal(`role control request timed out after ${timeoutMs} ms`)))
+    }, timeoutMs)
+  })
+  try {
+    await writeLine(session, { type: "control_request", requestId, request })
+    return await untilAborted(Promise.race([reply, deadline]), signal)
+  } finally {
+    clearTimeout(timer)
+    // A waiter still pending here gave up; its acknowledgement may still arrive, so it is remembered.
+    if (session.controls.delete(requestId)) {
+      abandonControl(session, requestId)
+    }
+  }
+}
+
+export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason)
+  }
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason)
+    signal.addEventListener("abort", onAbort, { once: true })
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort))
+  })
+}
+
+export function writeLine(session: Session, record: JsonRecord): Promise<void> {
+  const stdin = session.child?.stdin
+  if (stdin === undefined || stdin.destroyed || stdin.writableEnded) {
+    return Promise.reject(new Error(asRefusal("role stdin is closed")))
+  }
+  return new Promise((resolve, reject) => {
+    stdin.write(`${wireLine(record)}\n`, (error) => {
+      if (error) {
+        failSession(session, `role stdin write failed: ${errorMessage(error)}`)
+        reject(error)
+        return
+      }
+      resolve()
+    })
+  })
+}
+
+export function requireLive(session: Session): void {
+  if (session.spec === undefined) {
+    throw new Error(asRefusal("role process has not been started"))
+  }
+  if (session.exitRecord !== undefined || session.failure !== undefined) {
+    throw new Error(asRefusal(`role process ${session.spec.sessionId} is no longer running`))
+  }
+}
+
+/** Keeps a failed group signal on the session, so the teardown outcome names it instead of dropping it. */
+export function recordGroupSignal(session: Session, failure: string | undefined): void {
+  if (failure !== undefined) {
+    session.failure ??= asRefusal(`role process group could not be signalled: ${failure}`)
+  }
+}
+
+/** True when `work` settles within `timeoutMs`; the timer is always cleared. */
+export async function settlesWithin(work: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<false>((resolve) => {
+    timer = setTimeout(() => resolve(false), timeoutMs)
+  })
+  const settled = work.then(
+    () => true,
+    () => true,
+  )
+  try {
+    return await Promise.race([settled, deadline])
+  } finally {
+    clearTimeout(timer)
+  }
+}

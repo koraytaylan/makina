@@ -4,18 +4,18 @@ import { mkdir, readdir, readFile, realpath, stat, writeFile } from "node:fs/pro
 import { join } from "node:path"
 import process from "node:process"
 import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContract.ts"
-import {
-  createRoleProcessFactory,
-  MAX_ABANDONED_CONTROL_REQUESTS,
-  MAX_ROLE_PROCESS_EVENTS,
-  MAX_ROLE_TURN_BYTES,
-  ROLE_PERMISSION_MODE,
-} from "../src/claude/roleProcess.ts"
+import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import {
   PID_RECORD_FILE,
   processIdentity,
   signalRoleGroup,
 } from "../src/claude/roleProcessRegistry.ts"
+import {
+  MAX_ABANDONED_CONTROL_REQUESTS,
+  MAX_ROLE_PROCESS_EVENTS,
+  MAX_ROLE_TURN_BYTES,
+  ROLE_PERMISSION_MODE,
+} from "../src/claude/roleSession.ts"
 import { settleAll } from "../src/dispose.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
