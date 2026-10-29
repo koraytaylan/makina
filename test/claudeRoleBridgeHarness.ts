@@ -13,7 +13,6 @@ const DEFINITIONS: readonly McpToolDefinition[] = [
 
 /** Bound on any promise a test awaits, so a hung endpoint fails the test instead of stalling it. */
 const AWAIT_BOUND_MS = 2000
-/** Attempts and interval of the polls that wait for a role's invoker to start. */
 /** Protocol revisions: the newest one the server speaks, an older one it speaks, and one it does not. */
 const NEWEST_REVISION = "2025-06-18"
 const OLDER_REVISION = "2024-11-05"
