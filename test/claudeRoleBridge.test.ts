@@ -4,6 +4,7 @@ import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { mapSequentially } from "../src/sequential.ts"
+import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
   AWAIT_BOUND_MS,
   advertisedNames,
@@ -16,8 +17,6 @@ import {
   NEWEST_REVISION,
   OLDER_REVISION,
   openBridge,
-  POLL_ATTEMPTS,
-  POLL_INTERVAL_MS,
   recordingInvoker,
   rpc,
   UNKNOWN_REVISION,

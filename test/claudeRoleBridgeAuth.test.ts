@@ -9,7 +9,8 @@ import {
 } from "../src/claude/roleBridge.ts"
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
-import { forEachSequentially } from "../src/sequential.ts"
+import { findSequentially, forEachSequentially } from "../src/sequential.ts"
+import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
   AWAIT_BOUND_MS,
   type Call,
@@ -17,8 +18,6 @@ import {
   initialize,
   LIST_BODY,
   openBridge,
-  POLL_ATTEMPTS,
-  POLL_INTERVAL_MS,
   recordingInvoker,
   roleHeaders,
   send,
@@ -280,12 +279,11 @@ test("requests whose bodies are still arriving count against the role's in-fligh
       })
       held.push(fetch(bridge.url, { method: "POST", headers, body, duplex: "half" } as RequestInit))
     }
-    let refused = false
-    for (let attempt = 0; attempt < POLL_ATTEMPTS && !refused; attempt += 1) {
+    const refused = await findSequentially(Array.from({ length: POLL_ATTEMPTS }), async () => {
       const probe = await send(bridge.url, { method: "POST", headers, body: callBody(0) })
-      refused = probe.status === ROLE_HTTP_STATUS.tooManyRequests
       await probe.text()
-    }
+      return probe.status === ROLE_HTTP_STATUS.tooManyRequests || undefined
+    })
     expect(refused).toBe(true)
   } finally {
     for (const controller of controllers) {
