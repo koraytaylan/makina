@@ -260,19 +260,39 @@ async function readBridgeToken($: ModHookContext): Promise<string> {
   return token
 }
 
+/**
+ * Whether this process is the main chat, which alone may use the bridge. The engine seals every
+ * role process with `MAKINA_ROLE_RULES`, and a role must never hold the main credential, so an
+ * unreadable environment counts as a role (fail closed). The name is a literal because the mod API
+ * lists the variables a module reads by literal name; the role side spells the same name in
+ * `roleEnv.ts`, which the tests pin.
+ */
+async function isMainChatSession($: ModHookContext): Promise<boolean> {
+  try {
+    const roleRules = await $.env.get("MAKINA_ROLE_RULES")
+    return roleRules === undefined || roleRules === ""
+  } catch {
+    return false
+  }
+}
+
 export const register: Register = (on) => {
   const unload = new AbortController()
   let started = false
-  on("session.start", ($, e, next) => {
+  on("session.start", async ($, e, next) => {
     if (!started) {
       started = true
-      startLoop($, unload.signal)
+      if (await isMainChatSession($)) {
+        startLoop($, unload.signal)
+      }
     }
     return next(e)
   })
-  on("session.end", ($, e, next) => {
+  on("session.end", async ($, e, next) => {
     unload.abort()
-    settleHeldPoll($)
+    if (await isMainChatSession($)) {
+      settleHeldPoll($)
+    }
     return next(e)
   })
   on("tool.call", ($, e, next) => {
@@ -282,8 +302,10 @@ export const register: Register = (on) => {
     }
     return next(e)
   })
-  on("turn.step", ($, e, next) => {
-    postFactsForStep($, e.effort)
+  on("turn.step", async ($, e, next) => {
+    if (await isMainChatSession($)) {
+      postFactsForStep($, e.effort)
+    }
     return next(e)
   })
 }

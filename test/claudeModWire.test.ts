@@ -18,6 +18,7 @@ import {
   mcpToolName,
   SUPERSEDED_LOOP_TEXT,
 } from "../src/claude/register.ts"
+import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -223,4 +224,41 @@ test("host_reply results are acked or refused, and tool results carry one JSON t
   expect(() => parseToolPayload({ content: [{ type: "text", text: "not json" }] })).toThrow(
     SyntaxError,
   )
+})
+
+/** Bounded window in which a role process would have reached the bridge, had it wrongly started. */
+const ROLE_WINDOW_ATTEMPTS = 20
+const ROLE_WINDOW_INTERVAL_MS = 2
+const ROLE_ENVIRONMENT = { [ROLE_RULES_VARIABLE]: "/state/rules.json" }
+
+test("a role process never starts the bridge loop, reads the main credential, or posts facts", async () => {
+  const ctx = hookContext([pollResult([NOTICE]), CLOSED], undefined, ROLE_ENVIRONMENT)
+  const hooks = captureHooks()
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  await hooks["turn.step"](ctx.$, { effort: "high" }, passThrough)
+  await hooks["session.end"](ctx.$, {}, passThrough)
+  const reached = await pollUntil(() => ctx.calls.length > 0 || ctx.reads.length > 0, {
+    attempts: ROLE_WINDOW_ATTEMPTS,
+    intervalMs: ROLE_WINDOW_INTERVAL_MS,
+  })
+  expect(reached).toBe(false)
+  expect(ctx.calls).toEqual([])
+  expect(ctx.reads).toEqual([])
+  expect(ctx.replies).toEqual([])
+})
+
+test("a main chat whose environment cannot be read fails closed and never starts the bridge loop", async () => {
+  const ctx = hookContext([pollResult([NOTICE]), CLOSED])
+  const unreadable = { ...ctx.$, env: { get: () => Promise.reject(new Error("env unavailable")) } }
+  await captureHooks()["session.start"](
+    unreadable,
+    { cwd: "/work", isInteractive: false },
+    passThrough,
+  )
+  const reached = await pollUntil(() => ctx.calls.length > 0 || ctx.reads.length > 0, {
+    attempts: ROLE_WINDOW_ATTEMPTS,
+    intervalMs: ROLE_WINDOW_INTERVAL_MS,
+  })
+  expect(reached).toBe(false)
+  expect(ctx.reads).toEqual([])
 })

@@ -37,6 +37,7 @@ function deliveryHarness(
   const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
   const $ = {
     plugin: { name: "makina", root: "/plugin/root" },
+    env: { get: () => Promise.resolve(undefined) },
     clock: { after: () => ({ cancel: () => undefined }) },
     mcp: {
       call: (server: string, tool: string, args: Json) => {

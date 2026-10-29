@@ -104,7 +104,11 @@ export function run(
 }
 
 /** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
-export function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_TEST_TOKEN}\n`) {
+export function hookContext(
+  polls: readonly Json[],
+  credentialFile = `${BRIDGE_TEST_TOKEN}\n`,
+  environment: Readonly<Record<string, string>> = {},
+) {
   const queue = [...polls]
   const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
   const replies: Json[] = []
@@ -118,6 +122,7 @@ export function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_T
       submit: ({ text }: { readonly text: string }) => Promise.resolve({ text }),
     },
     session: { model: () => Promise.resolve("test/main#high") },
+    env: { get: (name: string) => Promise.resolve(environment[name]) },
     clock: {
       after: (ms: number, fn: () => void) => {
         const timer = { ms, cancelled: false, fire: fn }

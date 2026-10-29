@@ -81,6 +81,11 @@ interface ModFs {
 }
 
 /** The `$` object every hook receives; the mod uses only these members. */
+/** Process environment: `get` resolves the variable's value, or undefined when it is unset. */
+interface ModEnv {
+  readonly get: (name: string) => Promise<string | undefined>
+}
+
 interface ModHookContext {
   readonly plugin: ModPlugin
   readonly clock: ModClock
@@ -89,6 +94,7 @@ interface ModHookContext {
   readonly fs: ModFs
   readonly prompt: ModPrompt
   readonly session: ModSession
+  readonly env: ModEnv
 }
 
 /** Who issued a tool call: the plugin that owns the tool, or the core engine for model calls. */
