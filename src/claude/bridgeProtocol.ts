@@ -87,7 +87,10 @@ function bridgeRefusal(reason: BridgeRefusalReason, message: string): BridgeRefu
 interface HostPollArguments {
   /** Integer in [0, BRIDGE_POLL_WAIT_MS]; out-of-range values are refused, never clamped. */
   readonly waitMs: number
-  /** Identity of the polling mod loop; a different loopId supersedes the held poll. */
+  /**
+   * Identity of the polling mod loop. A poll from a different loopId supersedes the held poll; a poll
+   * repeating the held poll's loopId answers at once without holding or superseding it.
+   */
   readonly loopId: string
   /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
   readonly token: string

@@ -20,16 +20,18 @@ interface PollArgs {
   readonly loopId: string
 }
 
-/** The settle handle of one held poll; settling it removes it from the state. */
+/** The held poll: its loop identity, and the settle handle that removes it from the state. */
 interface HeldPoll {
+  readonly loopId: string
   readonly settle: (result: HostPollResult) => void
 }
 
-/** Holds a poll until an item arrives, its wait elapses, or a newer poll or close settles it. */
-function holdPoll(state: QueueState, waitMs: number): Promise<HostPollResult> {
+/** Holds a poll until an item arrives, its wait elapses, or a newer loop's poll or close settles it. */
+function holdPoll(state: QueueState, waitMs: number, loopId: string): Promise<HostPollResult> {
   return new Promise<HostPollResult>((resolve) => {
     let timer: ReturnType<typeof setTimeout> | undefined
     const held: HeldPoll = {
+      loopId,
       settle: (result) => {
         clearTimeout(timer)
         if (state.held === held) {
@@ -54,12 +56,15 @@ function poll(state: QueueState, args: PollArgs): Promise<HostPollResult> {
   if (state.closed) {
     return Promise.resolve(pollAnswer([], true))
   }
-  state.held?.settle(pollAnswer([], false, true))
+  // A repeat of the held poll's loop never supersedes it; only a different loop does.
+  if (state.held?.loopId !== args.loopId) {
+    state.held?.settle(pollAnswer([], false, true))
+  }
   const items = deliverQueued(state)
-  if (items.length > 0 || args.waitMs === 0) {
+  if (items.length > 0 || args.waitMs === 0 || state.held !== undefined) {
     return Promise.resolve(pollAnswer(items, false))
   }
-  return holdPoll(state, args.waitMs)
+  return holdPoll(state, args.waitMs, args.loopId)
 }
 
 export type { HeldPoll, PollArgs }
