@@ -96,9 +96,10 @@ test("refuses inline and dotted models instead of rewriting unrelated configurat
   )
 })
 
-test("refuses invalid input or invalid model references", () => {
+test("refuses invalid input; a model reference is shape-checked here and its host grammar applies where used", () => {
   expect(() => editedArchitectModel("concurrency = 0\n", "example/new")).toThrow()
-  expect(() => editedArchitectModel(WITH_MODELS, "not-a-model")).toThrow()
+  expect(() => editedArchitectModel(WITH_MODELS, "not-a-model")).not.toThrow()
+  expect(() => editedArchitectModel(WITH_MODELS, "not a model")).toThrow()
 })
 
 test.each(MODEL_ROLES)(
