@@ -1,7 +1,7 @@
 /**
  * Server lifecycle of the Claude Code engine: one startMakina load per MCP server
  * process, the token-checked bridge and core tool router, and one idempotent unload
- * shared by input end, SIGINT and transport close.
+ * shared by input end, the stop signal and a failed reply write.
  */
 
 import { timingSafeEqual } from "node:crypto"
@@ -303,7 +303,6 @@ async function startClaudeServer(
         )
       }
     },
-    unload,
   }
 }
 

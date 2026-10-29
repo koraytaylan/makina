@@ -61,24 +61,6 @@ test("a run that starts with an aborted signal unloads at once and resolves", as
   expect(events).toEqual(["sessions.dispose:start", "sessions.dispose:end", "queue.close"])
 })
 
-test("an unload called twice shares one teardown and runs it once", async () => {
-  const events: string[] = []
-  const { queue } = fakeQueue(events)
-  const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory()), queue, {
-      createHost: () => coreHost(events),
-      serve: serveUntilAborted(),
-    }),
-    WAIT_LABEL,
-  )
-  const first = lifecycle.unload()
-  const second = lifecycle.unload()
-  expect(second).toBe(first)
-  await within(first, "first unload")
-  await within(lifecycle.unload(), "repeated unload")
-  expect(events.filter((event) => event === "sessions.dispose:start")).toHaveLength(1)
-  expect(events.filter((event) => event === "queue.close")).toHaveLength(1)
-})
 
 test("a failed reply write unloads once, aborts the run and rethrows the write failure", async () => {
   const events: string[] = []

@@ -140,8 +140,6 @@ interface ClaudeServerLifecycle {
    * unload, which closes held polls and aborts runs. Resolves after the unload drained.
    */
   run: (input: AsyncIterable<FramedLine>, output: LineWriter, signal: AbortSignal) => Promise<void>
-  /** Idempotent unload, shared by input end, SIGINT and transport close. */
-  unload: () => Promise<void>
 }
 
 export type {
