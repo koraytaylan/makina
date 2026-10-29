@@ -9,7 +9,6 @@
 import { readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { settleAll } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
@@ -77,15 +76,6 @@ function untrackRoleProcess(role: RoleProcess): void {
   if (live.get(role.sessionId) === role) {
     live.delete(role.sessionId)
   }
-}
-
-/** Closes every live role with the same grace as {@link RoleProcess.close}; failures aggregate. */
-function closeLiveRoleProcesses(graceMs: number): Promise<void> {
-  const roles = [...liveRegistry().values()]
-  return settleAll(
-    roles.map((role) => role.close(graceMs)),
-    (failed) => `${failed} role process(es) failed to close`,
-  )
 }
 
 /**
@@ -262,7 +252,6 @@ async function reapOrphanRoles(stateRoot: string): Promise<void> {
 
 export type { OwnerRecord, PidRecord, ProcessIdentity, ReapOutcome }
 export {
-  closeLiveRoleProcesses,
   isRoleProcessLive,
   PID_RECORD_FILE,
   pidRecordPath,

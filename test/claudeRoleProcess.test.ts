@@ -8,7 +8,7 @@ import {
   MAX_ABANDONED_CONTROL_REQUESTS,
   MAX_ROLE_TURN_BYTES,
 } from "../src/claude/roleProcess.ts"
-import { closeLiveRoleProcesses } from "../src/claude/roleProcessRegistry.ts"
+import { settleAll } from "../src/dispose.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
@@ -44,8 +44,22 @@ const ABORT_AFTER_MS = 50
 const COMPACT_PRE_TOKENS = 25_563
 
 const scratch = scratchDirectories("claude-role-process-")
-/** Every role a test leaves running is closed, so a failed test cannot block the next one's session. */
-afterEach(() => closeLiveRoleProcesses(SHORT_GRACE_MS))
+/** Every role a test started successfully, closed after it so a failed test cannot block the next one's session. */
+const startedRoles = new Set<RoleProcess>()
+afterEach(async () => {
+  const roles = [...startedRoles]
+  startedRoles.clear()
+  await settleAll(
+    roles.map((role) => role.close(SHORT_GRACE_MS)),
+    (failed) => `${failed} role process(es) failed to close`,
+  )
+})
+
+/** Starts `role` and records it for the afterEach close once the start has succeeded. */
+async function startRole(role: RoleProcess, spec: RoleSpec, signal: AbortSignal): Promise<void> {
+  await role.start(spec, signal)
+  startedRoles.add(role)
+}
 
 interface Harness {
   readonly root: string
@@ -66,7 +80,7 @@ async function startStub(
     ...overrides,
   })
   const role = createRoleProcessFactory(() => stubFlags())(executable)
-  await within(role.start(spec, NO_SIGNAL), "start")
+  await within(startRole(role, spec, NO_SIGNAL), "start")
   return { root, spec, role }
 }
 
@@ -102,7 +116,7 @@ async function startRejection(root: string, spec: RoleSpec): Promise<string> {
   const executable = await writeClaudeLauncher(root)
   const role = createRoleProcessFactory(() => stubFlags())(executable)
   return within(
-    role.start(spec, NO_SIGNAL).then(
+    startRole(role, spec, NO_SIGNAL).then(
       () => "started",
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     ),
@@ -155,7 +169,7 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
     env: { TMPDIR: join(root, "tmp"), [STUB_RECORD]: join(root, recordPath) },
   })
   const role = createRoleProcessFactory(() => stubFlags())(executable)
-  await within(role.start(spec, NO_SIGNAL), "start")
+  await within(startRole(role, spec, NO_SIGNAL), "start")
   const launch = await launchRecord(join(root, recordPath))
   expect(launch.cwd).toBe(root)
   expect(launch.argv).toEqual(
@@ -196,7 +210,7 @@ test("a restart of the same session resumes it with --resume", async () => {
   const executable = await writeClaudeLauncher(root)
   const again = createRoleProcessFactory(() => stubFlags())(executable)
   await within(
-    again.start({ ...spec, env: { ...spec.env, [STUB_RECORD]: recordPath } }, NO_SIGNAL),
+    startRole(again, { ...spec, env: { ...spec.env, [STUB_RECORD]: recordPath } }, NO_SIGNAL),
     "restart",
   )
   const launch = await launchRecord(recordPath)
@@ -373,7 +387,7 @@ test("a malformed role record in the state directory is refused before anything 
 
 test("a second start of the same process is refused", async () => {
   const { spec, role } = await startStub()
-  await expect(role.start(spec, NO_SIGNAL)).rejects.toThrow(
+  await expect(startRole(role, spec, NO_SIGNAL)).rejects.toThrow(
     `role process for ${spec.sessionId} was already started`,
   )
   await within(role.close(CLOSE_GRACE_MS), "close")
@@ -386,7 +400,7 @@ test("a start whose initialize reply names another permission mode fails and kil
     env: { [STUB_INITIALIZE]: '{"current_permission_mode":"default"}' },
   })
   const role = createRoleProcessFactory(() => stubFlags())(executable)
-  await expect(role.start(spec, NO_SIGNAL)).rejects.toThrow(
+  await expect(startRole(role, spec, NO_SIGNAL)).rejects.toThrow(
     "refused: role initialize reports permission mode default, not dontAsk",
   )
   expect((await exitOf(role)).signal).toBe("SIGKILL")
@@ -398,7 +412,7 @@ test("a start whose initialize reply names another pid is refused", async () => 
   const executable = await writeClaudeLauncher(root)
   const spec = stubSpec(root, SESSION_ID, { env: { [STUB_INITIALIZE]: '{"pid":1}' } })
   const role = createRoleProcessFactory(() => stubFlags())(executable)
-  await expect(role.start(spec, NO_SIGNAL)).rejects.toThrow(
+  await expect(startRole(role, spec, NO_SIGNAL)).rejects.toThrow(
     "refused: role initialize reports pid 1",
   )
   expect((await exitOf(role)).signal).toBe("SIGKILL")
@@ -408,7 +422,7 @@ test("a start whose executable does not exist is refused without a recorded proc
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
   const role = createRoleProcessFactory(() => stubFlags())(join(root, "no-such-claude"))
-  await expect(role.start(spec, NO_SIGNAL)).rejects.toThrow("no pid after spawn")
+  await expect(startRole(role, spec, NO_SIGNAL)).rejects.toThrow("no pid after spawn")
   expect(await treeSnapshot(spec.stateDir)).not.toContain("pid.json")
 })
 

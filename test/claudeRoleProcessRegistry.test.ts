@@ -6,7 +6,6 @@ import { join } from "node:path"
 import process from "node:process"
 import type { RoleProcess } from "../src/claude/roleContract.ts"
 import {
-  closeLiveRoleProcesses,
   PID_RECORD_FILE,
   processIdentity,
   readPidRecord,
@@ -48,7 +47,19 @@ function fakeRole(
   }
 }
 
-afterEach(() => closeLiveRoleProcesses(0))
+/** Roles a test tracked, untracked after it so a failed test cannot leave a live session id behind. */
+const trackedRoles: RoleProcess[] = []
+afterEach(() => {
+  for (const role of trackedRoles.splice(0)) {
+    untrackRoleProcess(role)
+  }
+})
+
+/** Tracks `role` in the live registry and records it for the afterEach untrack. */
+function track(role: RoleProcess): void {
+  trackRoleProcess(role)
+  trackedRoles.push(role)
+}
 
 /** A sleeping process whose command line carries `sessionId`, spawned through the production spawner. */
 function sleeper(sessionId: string, cwd: string) {
@@ -68,7 +79,7 @@ function exitOf(child: ChildProcess): Promise<{ code: number | null; signal: str
 test("a second live role for the same session is refused and the first stays tracked", () => {
   const first = fakeRole(randomUUID())
   const second = fakeRole(first.sessionId)
-  trackRoleProcess(first)
+  track(first)
   expect(() => trackRoleProcess(second)).toThrow(
     `refused: a role process is already live for session ${first.sessionId}`,
   )
@@ -80,27 +91,12 @@ test("a second live role for the same session is refused and the first stays tra
 test("untracking removes only the role that is tracked under the session", () => {
   const tracked = fakeRole(randomUUID())
   const stranger = fakeRole(tracked.sessionId)
-  trackRoleProcess(tracked)
+  track(tracked)
   untrackRoleProcess(stranger)
   expect(() => trackRoleProcess(stranger)).toThrow("already live")
   untrackRoleProcess(tracked)
   trackRoleProcess(stranger)
   untrackRoleProcess(stranger)
-})
-
-test("closing live roles closes each one and reports how many failed to close", async () => {
-  const closed: string[] = []
-  const ok = fakeRole(randomUUID(), () => {
-    closed.push("ok")
-    return Promise.resolve()
-  })
-  const broken = fakeRole(randomUUID(), () => Promise.reject(new Error("stuck")))
-  trackRoleProcess(ok)
-  trackRoleProcess(broken)
-  await expect(closeLiveRoleProcesses(0)).rejects.toThrow("1 role process(es) failed to close")
-  expect(closed).toEqual(["ok"])
-  untrackRoleProcess(ok)
-  untrackRoleProcess(broken)
 })
 
 test("a pid record round-trips and is private", async () => {
