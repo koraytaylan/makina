@@ -71,6 +71,45 @@ interface LiveRole {
 /** Every launch of each role, keyed by session id, until the role is forgotten. */
 type LaunchRecords = Map<string, RoleProcess[]>
 
+/**
+ * A role close in flight. `settled` never rejects, so a waiter that did not start the close only waits
+ * for it; the caller that started it still receives the close's own failure.
+ */
+interface RoleClose {
+  readonly sessionId: string
+  readonly settled: Promise<void>
+}
+
+/** Every role close still in flight, from an `end` or a drain, until its process has been closed. */
+type RoleCloses = Set<RoleClose>
+
+/** Closes one live role's process once its start has settled, so the close never races its spawn. */
+async function closeRoleProcess(role: LiveRole, graceMs: number): Promise<void> {
+  await role.launch.started.catch(noop)
+  await role.launch.handle.close(graceMs)
+}
+
+/** Registers a close in flight until it settles, and returns the close for its starter to await. */
+function beginClose(closes: RoleCloses, sessionId: string, close: Promise<void>): Promise<void> {
+  const entry: RoleClose = { sessionId, settled: close.then(noop, noop) }
+  closes.add(entry)
+  entry.settled.then(() => {
+    closes.delete(entry)
+  })
+  return close
+}
+
+/** The settlements of every close in flight for one session id. */
+function closesOf(closes: RoleCloses, sessionId: string): Promise<void>[] {
+  const settlements: Promise<void>[] = []
+  for (const close of closes) {
+    if (close.sessionId === sessionId) {
+      settlements.push(close.settled)
+    }
+  }
+  return settlements
+}
+
 /** Spawns a fresh process for one role, records it and starts it. */
 function launchRole(
   options: RoleSupervisorOptions,
@@ -85,12 +124,22 @@ function launchRole(
   return { handle, started: handle.start(spec, signal) }
 }
 
-/** Refuses a start whose session is already live or whose cap is full, before anything spawns. */
-function admitRole(live: ReadonlyMap<string, LiveRole>, sessionId: string): void {
+/**
+ * Refuses a start whose session is live or still closing, or whose cap is full, before anything spawns.
+ * A closing role still holds its process until its close settles, so it counts against the cap.
+ */
+function admitRole(
+  live: ReadonlyMap<string, LiveRole>,
+  closes: RoleCloses,
+  sessionId: string,
+): void {
   if (live.has(sessionId)) {
     throw new Error(asRefusal(`role ${sessionId} is already running`))
   }
-  if (live.size >= MAX_CONCURRENT_ROLE_PROCESSES) {
+  if (closesOf(closes, sessionId).length > 0) {
+    throw new Error(asRefusal(`role ${sessionId} is still closing; wait for it to finish`))
+  }
+  if (live.size + closes.size >= MAX_CONCURRENT_ROLE_PROCESSES) {
     throw new Error(
       asRefusal(
         `${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`,
@@ -135,35 +184,37 @@ async function superviseRole(
   return superviseRole(role, live, records, options)
 }
 
-/** Closes every live role at once, marking each so no exit restarts it, and removes the ones that closed. */
+/**
+ * Closes every live role at once, marking each so no exit restarts it and taking each out of the live
+ * map first, so a concurrent `end` cannot close it twice. It then waits for every close in flight,
+ * including ones an earlier `end` started, so no role process outlives the drain.
+ */
 async function drainLive(
   live: Map<string, LiveRole>,
+  closes: RoleCloses,
   options: RoleSupervisorOptions,
 ): Promise<void> {
   const roles = [...live.values()]
   for (const role of roles) {
     role.draining = true
+    live.delete(role.spec.sessionId)
   }
   try {
     await settleAll(
-      roles.map(async (role) => {
-        await role.launch.started.catch(noop)
-        await role.launch.handle.close(options.graceMs)
-      }),
+      roles.map((role) =>
+        beginClose(closes, role.spec.sessionId, closeRoleProcess(role, options.graceMs)),
+      ),
       (failed) => `${failed} role process(es) failed to close`,
     )
   } finally {
-    for (const role of roles) {
-      if (live.get(role.spec.sessionId) === role) {
-        live.delete(role.spec.sessionId)
-      }
-    }
+    await Promise.all([...closes].map((close) => close.settled))
   }
 }
 
 /** Creates the supervisor of one engine's roles over a process driver. */
 function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
   const live = new Map<string, LiveRole>()
+  const closes: RoleCloses = new Set()
   const records: LaunchRecords = new Map()
   // Set by drain before its snapshot, so every admitted role is in the snapshot and none is admitted after it.
   let draining = false
@@ -172,7 +223,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       if (draining) {
         throw new Error(asRefusal("the role supervisor is draining; no role may start"))
       }
-      admitRole(live, spec.sessionId)
+      admitRole(live, closes, spec.sessionId)
       const role: LiveRole = {
         spec,
         launch: launchRole(options, records, spec, signal),
@@ -199,15 +250,15 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
     },
     process: (sessionId) => live.get(sessionId)?.launch.handle,
     handles: (sessionId) => records.get(sessionId) ?? [],
-    end: async (sessionId) => {
+    end: (sessionId) => {
       const role = live.get(sessionId)
       if (role === undefined) {
-        return
+        // Already ending or drained: wait for that close rather than returning while the process lives.
+        return Promise.all(closesOf(closes, sessionId)).then(noop)
       }
       role.draining = true
       live.delete(sessionId)
-      await role.launch.started.catch(noop)
-      await role.launch.handle.close(options.graceMs)
+      return beginClose(closes, sessionId, closeRoleProcess(role, options.graceMs))
     },
     forget: (sessionId) => {
       if (!live.has(sessionId)) {
@@ -217,7 +268,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
     size: () => live.size,
     drain: () => {
       draining = true
-      return drainLive(live, options)
+      return drainLive(live, closes, options)
     },
   }
 }

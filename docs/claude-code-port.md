@@ -314,7 +314,9 @@ refusal, the config diff and the picker data are host-neutral in core
 at config parse; a role's shell and reads cannot reach another role's state or the
 bridge credential; a role's rules are sealed by digest; a dead engine's roles are
 reaped and a live engine's are not; a start after drain is refused; a late
-interrupt acknowledgement no longer kills a role. The completion review of Phase 3
+interrupt acknowledgement no longer kills a role; an end or drain that meets a role
+already closing waits for that close, which still counts against the role cap, and a
+start of that session is refused until the close settles. The completion review of Phase 3
 closed these as well: a role process never runs the mod's bridge work; the
 PreToolUse hook is registered with `onFailure: "block"`, so a crashed or
 timed-out hook blocks the call; a role's `--settings` refuse cross-session
