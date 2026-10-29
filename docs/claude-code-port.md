@@ -40,7 +40,7 @@ OpenCode-specific (see Known gaps).
 Claude Code session
 ├─ mod (hooks/register.ts)       thin host adapter, no Node APIs
 │   ├─ commands, panes, band, status line, toasts, dialogs
-│   ├─ role subagents: $.agent.register / spawn / session.send / TaskStop
+│   ├─ role control: interrupt and stop markers for engine-spawned roles
 │   ├─ tool.call hook: per-role permission enforcement
 │   └─ bridge client ── $.mcp.call("makina", "host_*") ──┐
 └─ stdio MCP server (bun src/claude/server.ts)            │
@@ -78,34 +78,63 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    the existing *load*: it adopts and auto-resumes runs. No new daemon is added,
    so the "runs, stops and resume" articles hold unchanged. The resume path
    absorbs the fact that stdio MCP background work does not survive exit.
-3. **Role sessions are native subagents, not Agent SDK sessions.**
-   - Native subagents bill through the user's own Claude Code login. The Agent
-     SDK requires API-key billing and cannot reuse a subscription login.
-   - They appear in Claude Code's agent list with transcripts, as OpenCode child
-     sessions do today.
-   - Mapping:
-     - Role definition: `$.agent.register` with `tools`, `disallowedTools`,
-       `model`, `effort` and `omitClaudeMd`. Types are registered per
-       (role, model, effort) and hidden from the model via `agent.offer`.
-     - Spawn: `$.agent.spawn({ subagentType, prompt, cwd })`.
-     - Follow-up turns: `$.session.send` to the idle named agent.
-     - Wait: `turn.complete` filtered by `agentId`.
-     - Transcript and context: `$.session.messages({ agentId })`.
-     - Interrupt: `$.tool.call("TaskStop", { task_id })`.
-   - An Agent SDK adapter remains possible later for headless CI. It is not part
-     of this port.
-4. **Permissions are enforced in the host, before a tool runs.** A mod
-   `tool.call` hook maps `agentId` to its role and denies outside the role's
-   rules. This replaces OpenCode permission rules, the `shell` hook,
-   `verificationShellRestricted` and `foregroundShell`. In detail:
-   - Bash `run_in_background` is rewritten to foreground.
-   - Raw Bash is denied for developer and reviewer roles.
-   - Read-only architects get `readOnlyArchitectRules()` translated to tool
-     names, never a bare allow-all.
-   - Role environment variables (`TMPDIR`, build dirs) are injected by
-     rewriting the Bash input (**spike**).
+3. **Role sessions are headless Claude Code processes, not subagents.** The
+   first spike's subagent route works, but it fails the "child sessions never
+   wake the parent" requirement unless invasive workarounds are added: every
+   role completion is handed back to the main loop, suppressing that needs a
+   `prompt.submit` drop (a notice line per role) and a `session.append` scrub
+   whose leftovers can still reach the model, `$.agent.spawn` ignores `cwd`, and
+   a hook can only run for 10 s. Each role session is therefore a `claude -p`
+   process that the engine spawns through `runShell`-style process management:
 
-   The agent type's `tools` allowlist is a second, static fence.
+   ```text
+   claude -p --input-format stream-json --output-format stream-json --verbose
+     --model <id> --effort <level> --permission-mode dontAsk
+     --allowedTools=... --disallowedTools=SendMessage,ListAgents,...
+     --settings '{"crossSessionInbound":"refuse"}'
+     --strict-mcp-config --mcp-config <role config>
+     --plugin-dir <role-enforcement mod>
+   ```
+
+   - The working directory is the role's checkout.
+   - The environment is scrubbed of `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`,
+     `CLAUDE_CODE_*` and `ANTHROPIC_API_KEY`, then carries the role environment
+     (`TMPDIR`, build directories) and `MAKINA_ROLE` with its token.
+   - It bills through the same Claude Code login (confirmed).
+   - Mapping to `SessionApi`:
+
+     | Operation | Mechanism |
+     | --- | --- |
+     | Turn | stdin user message |
+     | Wait | `result` event |
+     | Context | stream log plus transcript |
+     | Usage and model | `result.usage` and `assistant.message.model` |
+     | Interrupt | `control_request` interrupt (about 0.3 s, kills the Bash tree; the process stays usable) |
+     | Shutdown | stdin close, then SIGTERM |
+     | Resume | `--resume <session_id>` |
+     | Compaction | `system/compact_boundary`, automatic and manual |
+
+   - Each live role uses about 250-310 MB RSS and 0.3-1 s to start. The count is
+     bounded by `concurrency` plus suspended parents, the same pool as today.
+   - Roles still appear in other sessions' peer listings, which is unavoidable
+     without `--bare` (that requires an API key). Roles show in the Makina
+     dashboard pane and progress band, not in Claude Code's agent list.
+4. **Enforcement lives inside each role process.** A small role-enforcement
+   mod, shipped in the repository and loaded with `--plugin-dir`, reads the
+   role's rule set from a file the engine writes, named by an environment
+   variable. It:
+   - denies tools outside the rules in `tool.call`;
+   - rewrites Bash to the foreground and injects the role environment
+     (confirmed);
+   - grants allowed calls in `tool.check` (confirmed).
+
+   The static allow and deny lists on the command line are a second fence. Mod
+   denials do not appear in `permission_denials`, so the mod logs them to a file
+   the engine reads. Raw Bash is denied for developer and reviewer roles, and
+   read-only architects get `readOnlyArchitectRules()` translated to tool names,
+   never a bare allow-all. This replaces the OpenCode permission rules, the
+   `shell` hook, `verificationShellRestricted` and `foregroundShell`.
+
 5. **OpenCode location workarounds are dropped, not ported.** These exist only
    because OpenCode evicts idle locations: `locationAnchor.ts`, `holdExecution`,
    `move` and the anchor-transcript refusal. Claude roles get their checkout as
@@ -117,13 +146,22 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    otherwise creates and verifies the bound checkout, and otherwise still
    refuses, preserving "bind role sessions to the correct checkout before
    prompting". `environment` and `interrupt` stay required.
-6. **The bridge uses bounded long-poll slices.** The mod loops
-   `$.mcp.call("makina", "host_poll")` (each slice under `HOST_REQUEST_TIMEOUT_MS`)
-   to receive host requests (spawn, send, interrupt, report, notice, UI
-   refresh). It answers with `host_reply`. The mod API cannot hide a tool from
-   the model, so host-only tools stay advertised; the `tool.call` deny and the
-   loop-restart rule in Known gaps bound that risk. This reuses the core's
-   existing request bounds; no socket or file queue is needed.
+6. **Two bridges.**
+   - **Role to engine.** The engine serves a loopback HTTP MCP endpoint
+     (127.0.0.1, random port). Each role process gets a per-role bearer token in
+     its `--mcp-config`, and the token maps to the role session ID, standing in
+     for OpenCode's `execution.sessionID`. It exposes only `makina_task` and
+     `makina_verify` (and whatever the role's rules allow). `--strict-mcp-config`
+     keeps the user's claude.ai connectors away from roles.
+   - **Main session mod to engine.** The mod loops `$.mcp.call("makina",
+     "host_poll")` with bounded long-poll slices (each under
+     `HOST_REQUEST_TIMEOUT_MS`) and answers with `host_reply`. The bridge now
+     carries only UI refreshes, reports and commands. An item stays queued until
+     `host_reply` acks it (at-least-once). The model cannot hide host tools, so
+     a `tool.describe` "internal, never call" description and a `tool.call` deny
+     for engine-origin calls guard them. This reuses the core's existing request
+     bounds, and no socket or file queue is needed.
+
 7. **Reports and notices map to their exact semantics.**
    - `Notifier.report` uses `$.prompt.submit` with `REPORT_FRAME`. It starts a
      turn when the session is idle and queues otherwise, matching OpenCode's
@@ -162,11 +200,12 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
     | `ui.dialog.prompt` (base branch, concurrency) | `$.ui.ask` "Other" free text, validated by the existing config editor |
     | `ui.toast` | `$.ui.toast` |
 
-11. **Stop maps onto Claude cancellation.**
-    - `/makina-stop` lists families from `$.agent.list()` plus live run locks.
-    - It confirms through `$.ui.ask` and writes stop markers first.
-    - It then aborts the main turn with `$.turn.abort` and stops every role with
-      `TaskStop`.
+11. **Stop maps onto process control.**
+    - Roles stop through the engine's `control_request` interrupt, which the
+      role process survives.
+    - `$.turn.abort` stops the main turn but not its running Bash. After an
+      abort, `TaskStop` stops the moved shell from outside the turn.
+    - No single "stop all" exists, so the engine iterates its tracked roles.
     - The core's ordering does not change: abort the signal, then interrupt
       tracked sessions, gates and prompts.
 12. **Concurrency respects the host cap.** Claude Code runs at most
@@ -297,10 +336,15 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
   queued item. The mod restarts its loop when another poll supersedes it, so the
   bridge survives, but the `tool.call` deny and the readable credential are the
   only gates. Revisit when the mod API can hide a tool.
-- **Session end settles the held poll.** The mod sends a zero-wait `host_poll`
-  under a new loop id at `session.end`, so the held call returns at once. Its
-  effect on how fast a `claude -p` session closes has not been measured in a live
-  process yet.
+- **Session end does not settle the held poll (measured, unresolved).** The mod
+  sends a zero-wait `host_poll` at `session.end`, but Claude Code runs `session.end`
+  after the plugin's MCP connection has closed, so the settle never reaches the
+  server: `$.mcp.call` reports that no session is bound. Measured on 2.1.312 with
+  `--plugin-dir` and `claude --debug-file`, a trivial `claude -p` prompt takes
+  25.7 s, 25.7 s and 25.8 s with the plugin, against 2.8 s without it, because
+  Claude Code waits for the in-flight 25 s `host_poll` before it sends SIGINT. A
+  shorter hold would end the wait but raises the poll rate, so the trade-off
+  needs a decision before this gap closes.
 - **Credential read has no byte bound in the mod API.** `$.fs.read` takes no
   limit (`src/claude/modTypes.d.ts`), so the length check after the read is the
   only gate on the model-writable credential file.
