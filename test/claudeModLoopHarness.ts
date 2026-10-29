@@ -173,3 +173,22 @@ export function captureHooks(): Record<string, (...args: unknown[]) => unknown> 
 }
 
 export const passThrough = (event: unknown) => event
+
+/** The streaming counterpart of passThrough: a chain end that yields nothing and returns the event. */
+export async function* streamPassThrough(
+  event: unknown,
+): AsyncGenerator<never, unknown, undefined> {
+  await Promise.resolve()
+  yield* []
+  return event
+}
+/** Runs a streaming hook to its end, as the host does, and returns the value it returns. */
+export async function drainStream(
+  stream: AsyncGenerator<unknown, unknown, undefined>,
+): Promise<unknown> {
+  const step = await stream.next()
+  if (step.done === true) {
+    return step.value
+  }
+  return drainStream(stream)
+}

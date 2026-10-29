@@ -17,15 +17,15 @@ import {
   pollResult,
   toolResult,
 } from "./claudeMcpHarness.ts"
-import { run, scriptedPorts } from "./claudeModLoopHarness.ts"
+import { drainStream, run, scriptedPorts, streamPassThrough } from "./claudeModLoopHarness.ts"
 import { pollUntil } from "./timing.ts"
 
 /** The turn.step handler the mod registers, as the test calls it. */
 type TurnStepHandler = (
   $: ModHookContext,
   event: { readonly effort: string },
-  next: (event: { readonly effort: string }) => Promise<unknown>,
-) => Promise<unknown>
+  next: (event: { readonly effort: string }) => AsyncGenerator<unknown, unknown, undefined>,
+) => AsyncGenerator<unknown, unknown, undefined>
 
 /** Recording services for applyRequest and the facts post; each surface's calls are kept apart. */
 function deliveryHarness(
@@ -75,7 +75,7 @@ function delivered(payload: unknown, id = "req-7"): HostRequest {
 /** The turn.step handler the mod registers, captured through its register call. */
 function turnStepHandler(): TurnStepHandler {
   const handlers = new Map<string, unknown>()
-  register((event, handler) => {
+  register((event: string, handler: unknown) => {
     handlers.set(event, handler)
   })
   return handlers.get("turn.step") as TurnStepHandler
@@ -197,12 +197,14 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
   expect(refused.calls).toHaveLength(2)
 })
 
+test("the turn.step hook is an async generator, the only form the host loader accepts for a streaming event", () => {
+  expect(turnStepHandler().constructor.name).toBe("AsyncGeneratorFunction")
+})
+
 test("a turn step posts the session's model and effort to the engine", async () => {
   const model = `claude-facts-${crypto.randomUUID()}`
   const h = deliveryHarness({ model: () => Promise.resolve(model) })
-  const continued = await turnStepHandler()(h.$, { effort: "high" }, (event) =>
-    Promise.resolve(event),
-  )
+  const continued = await drainStream(turnStepHandler()(h.$, { effort: "high" }, streamPassThrough))
   expect(continued).toEqual({ effort: "high" })
   expect(
     await pollUntil(() => h.calls.length === 1, {
@@ -219,9 +221,7 @@ test("a turn step posts the session's model and effort to the engine", async () 
 
 test("a turn step whose facts cannot be read is shown on the transcript and never stops the turn", async () => {
   const h = deliveryHarness({ model: () => Promise.reject(new Error("model unavailable")) })
-  const continued = await turnStepHandler()(h.$, { effort: "low" }, (event) =>
-    Promise.resolve(event),
-  )
+  const continued = await drainStream(turnStepHandler()(h.$, { effort: "low" }, streamPassThrough))
   expect(continued).toEqual({ effort: "low" })
   expect(
     await pollUntil(() => h.logs.length === 1, {

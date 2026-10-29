@@ -29,7 +29,13 @@ import {
   pollResult,
   toolResult,
 } from "./claudeMcpHarness.ts"
-import { captureHooks, hookContext, passThrough } from "./claudeModLoopHarness.ts"
+import {
+  captureHooks,
+  drainStream,
+  hookContext,
+  passThrough,
+  streamPassThrough,
+} from "./claudeModLoopHarness.ts"
 import { pollUntil } from "./timing.ts"
 
 test("session.start runs the bridge loop on the plugin server and shows each request", async () => {
@@ -235,7 +241,13 @@ test("a role process never starts the bridge loop, reads the main credential, or
   const ctx = hookContext([pollResult([NOTICE]), CLOSED], undefined, ROLE_ENVIRONMENT)
   const hooks = captureHooks()
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
-  await hooks["turn.step"](ctx.$, { effort: "high" }, passThrough)
+  await drainStream(
+    hooks["turn.step"](ctx.$, { effort: "high" }, streamPassThrough) as AsyncGenerator<
+      unknown,
+      unknown,
+      undefined
+    >,
+  )
   await hooks["session.end"](ctx.$, {}, passThrough)
   const reached = await pollUntil(() => ctx.calls.length > 0 || ctx.reads.length > 0, {
     attempts: ROLE_WINDOW_ATTEMPTS,

@@ -306,11 +306,11 @@ export const register: Register = (on) => {
     }
     return next(e)
   })
-  on("turn.step", async ($, e, next) => {
+  on("turn.step", async function* ($, e, next) {
     if (await isMainChatSession($)) {
       postFactsForStep($, e.effort)
     }
-    return next(e)
+    return yield* next(e)
   })
 }
 

@@ -108,8 +108,27 @@ type ModNext<E> = ((event: E) => Promise<unknown>) & { readonly origin?: ModOrig
 /** A hook body: it receives `$`, the event, and `next` to continue the hook chain. */
 type ModHandler<E> = ($: ModHookContext, event: E, next: ModNext<E>) => Promise<unknown>
 
-/** Registers a handler for one hooked event. */
-type ModOn = <K extends keyof ModEvents>(event: K, handler: ModHandler<ModEvents[K]>) => void
+/** Events whose hook streams: the loader requires an async generator that yields the chunks and returns the result. */
+type ModStreamEvent = "turn.step"
+
+/** Continues a streaming hook chain; the chunks it yields and its return value come back through `yield*`. */
+type ModStreamNext<E> = (event: E) => AsyncGenerator<unknown, unknown, undefined>
+
+/** A streaming hook body, an async generator over the chain's chunks. */
+type ModStreamHandler<E> = (
+  $: ModHookContext,
+  event: E,
+  next: ModStreamNext<E>,
+) => AsyncGenerator<unknown, unknown, undefined>
+
+/** Registers a handler for one hooked event: a streaming event takes a generator handler, every other a promise handler. */
+interface ModOn {
+  <K extends Exclude<keyof ModEvents, ModStreamEvent>>(
+    event: K,
+    handler: ModHandler<ModEvents[K]>,
+  ): void
+  <K extends ModStreamEvent>(event: K, handler: ModStreamHandler<ModEvents[K]>): void
+}
 
 /** The module's exported `register` function, called once per mod load. */
 type Register = (on: ModOn) => void
