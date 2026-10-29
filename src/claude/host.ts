@@ -20,11 +20,8 @@ import {
   type CommandRegistry,
 } from "./contract.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcesses.ts"
-import {
-  claudeModelRefusal,
-  createClaudeSessionApi,
-  parseClaudeModelReference,
-} from "./sessionApi.ts"
+import { createClaudeSessionApi } from "./sessionApi.ts"
+import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
 
 /**
  * The Claude Code `<model>#<effort>` grammar, checked locally: it never calls a

@@ -6,7 +6,7 @@ import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
   parseClaudeModelReference,
-} from "../src/claude/sessionApi.ts"
+} from "../src/claude/sessionModel.ts"
 import { toMcpTool } from "../src/claude/toolMapping.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage, isRefusal } from "../src/errorMessage.ts"

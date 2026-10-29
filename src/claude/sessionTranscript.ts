@@ -1,0 +1,132 @@
+/**
+ * Reads a role session's transcript: its turns, assistant messages, usage and stop reasons, over the processes that served it.
+ */
+
+import type { TranscriptMessage } from "../sessionShapes.ts"
+import { totalTokens } from "../tokenUsage.ts"
+import type { RoleEvent, RoleProcess } from "./roleContract.ts"
+import type { Admission, RoleSession } from "./sessionState.ts"
+
+/** Suffix of the usage-only assistant message a turn without a reply carries its tokens on. */
+const USAGE_MESSAGE_SUFFIX = ":usage"
+
+type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
+
+/** Maps the process's stop reason onto the finish reasons the core reads; an absent reason stays absent. */
+function finishOf(stopReason: string | null): string | undefined {
+  switch (stopReason) {
+    case null:
+      return undefined
+    case "end_turn":
+    case "stop_sequence":
+      return "stop"
+    case "max_tokens":
+      return "length"
+    case "tool_use":
+      return "tool-calls"
+    case "refusal":
+      return "content-filter"
+    default:
+      return "unknown"
+  }
+}
+
+/**
+ * The transcript messages of one admission's events. A turn's tokens are carried once, on its last
+ * assistant message, or on a usage-only assistant message when the turn produced none.
+ */
+function segmentMessages(admissionId: string, events: readonly RoleEvent[]): TranscriptMessage[] {
+  const messages: TranscriptMessage[] = []
+  for (const event of events) {
+    if (event.kind === "assistant") {
+      messages.push({
+        type: "assistant",
+        id: event.messageId,
+        text: event.text,
+        model: event.model,
+        finish: finishOf(event.stopReason),
+      })
+    } else if (event.kind === "compaction") {
+      messages.push({ type: "compaction", id: event.eventId, status: "completed" })
+    } else if (event.kind === "turn") {
+      if (event.admissionId !== admissionId) {
+        throw new Error(
+          `role turn ${event.admissionId} was reported inside the events of admission ${admissionId}`,
+        )
+      }
+      attachTurnUsage(messages, admissionId, event)
+      messages.push({ type: "idle", id: admissionId, outcome: event.outcome, error: event.error })
+    }
+  }
+  return messages
+}
+
+function attachTurnUsage(
+  messages: TranscriptMessage[],
+  admissionId: string,
+  turn: TurnEvent,
+): void {
+  if (totalTokens(turn.tokens) === 0) {
+    return
+  }
+  const last = messages.findLastIndex((message) => message.type === "assistant")
+  const target = messages[last]
+  if (last !== -1 && target?.type === "assistant") {
+    messages[last] = { ...target, tokens: turn.tokens }
+    return
+  }
+  messages.push({
+    type: "assistant",
+    id: `${admissionId}${USAGE_MESSAGE_SUFFIX}`,
+    text: "",
+    finish: "error",
+    error: turn.error,
+    tokens: turn.tokens,
+  })
+}
+
+export function hasExited(process: RoleProcess): boolean {
+  return process.events().some((event) => event.kind === "exit")
+}
+
+/** Every process the role has launched, oldest first; restarts keep their predecessors' events. */
+export function processesOf(role: RoleSession): readonly RoleProcess[] {
+  return role.roles?.handles(role.sessionId) ?? []
+}
+
+export function allEvents(role: RoleSession): RoleEvent[] {
+  return processesOf(role).flatMap((process) => [...process.events()])
+}
+
+export function turnEventOf(
+  events: readonly RoleEvent[],
+  admissionId: string,
+): TurnEvent | undefined {
+  return events.find(
+    (event): event is TurnEvent => event.kind === "turn" && event.admissionId === admissionId,
+  )
+}
+
+/** The last admission's turn with the live process running it; undefined when the role is idle or its process is gone. */
+export function runningTurn(
+  role: RoleSession,
+): { readonly admission: Admission; readonly process: RoleProcess } | undefined {
+  const admission = role.admissions.at(-1)
+  if (admission === undefined || hasExited(admission.process)) {
+    return undefined
+  }
+  if (turnEventOf(allEvents(role), admission.id) !== undefined) {
+    return undefined
+  }
+  return { admission, process: admission.process }
+}
+
+/** The role's transcript: each admission's user message followed by its events, in admission order. */
+export function transcriptOf(role: RoleSession): TranscriptMessage[] {
+  const events = allEvents(role)
+  return role.admissions.flatMap((admission, index) => {
+    const end = role.admissions[index + 1]?.start ?? events.length
+    const user: TranscriptMessage = { type: "user", id: admission.id, text: admission.text }
+    return [user, ...segmentMessages(admission.id, events.slice(admission.start, end))]
+  })
+}

@@ -24,7 +24,7 @@ import { createRoleBridge } from "./roleBridge.ts"
 import { createRoleProcessFactory } from "./roleProcess.ts"
 import { createRoleSupervisor } from "./roleProcesses.ts"
 import { roleFlags } from "./roleSettings.ts"
-import { ROLE_CLOSE_GRACE_MS } from "./sessionApi.ts"
+import { ROLE_CLOSE_GRACE_MS } from "./sessionRoles.ts"
 
 /** Signals that end the session the way input end does: the first one starts the same unload. */
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
