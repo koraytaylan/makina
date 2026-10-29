@@ -6,7 +6,7 @@
  * another platform fails closed.
  */
 
-import { readFile, rm } from "node:fs/promises"
+import { readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { settleAll } from "../dispose.ts"
@@ -14,6 +14,7 @@ import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
+import { forEachSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
 import type { RoleProcess } from "./roleContract.ts"
 
 const REGISTRY_NAME = "claudeRoleProcesses"
@@ -39,6 +40,10 @@ interface PidRecord {
 
 /** Outcome of reaping a state directory's pid record. */
 type ReapOutcome = "none" | "gone" | "stale" | "reaped"
+
+/** Polls, and the wait between them, for a process group to vanish after SIGKILL (about 5 s). */
+const GROUP_SETTLE_POLLS = 50
+const GROUP_SETTLE_MS = 100
 
 const liveRegistry = (): Map<string, RoleProcess> =>
   reloadSafeRegistry(REGISTRY_NAME, () => new Map<string, RoleProcess>())
@@ -173,8 +178,47 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
       asRefusal(`orphan role process ${record.pid} could not be terminated: ${failure}`),
     )
   }
+  if (!(await groupSettles(record.pid))) {
+    throw new Error(
+      asRefusal(
+        `role process ${record.pid} survived SIGKILL; its record ${pidRecordPath(stateDir)} is kept`,
+      ),
+    )
+  }
   await removePidRecord(stateDir)
   return "reaped"
+}
+
+/** Whether any process still belongs to process group `pgid`; a permission failure counts as alive. */
+function groupAlive(pgid: number): boolean {
+  try {
+    process.kill(-pgid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ESRCH"
+  }
+}
+
+/** Polls until the group is gone; false when it survives every poll. */
+function groupSettles(pgid: number): Promise<boolean> {
+  return repeatSequentially(async (attempt) => {
+    if (!groupAlive(pgid)) return true
+    if (attempt + 1 >= GROUP_SETTLE_POLLS) return false
+    await Bun.sleep(GROUP_SETTLE_MS)
+    return REPEAT
+  })
+}
+
+/**
+ * Reaps the recorded process of every role state directory under `stateRoot`, at engine start,
+ * before any saved run is adopted. The first record that cannot be verified throws and stays on disk.
+ */
+async function reapOrphanRoles(stateRoot: string): Promise<void> {
+  const entries = (await unlessMissing(readdir(stateRoot, { withFileTypes: true }))) ?? []
+  await forEachSequentially(
+    entries.filter((entry) => entry.isDirectory()),
+    (entry) => reapRecordedRoleProcess(join(stateRoot, entry.name)),
+  )
 }
 
 export type { PidRecord, ProcessIdentity, ReapOutcome }
@@ -185,6 +229,7 @@ export {
   pidRecordPath,
   processIdentity,
   readPidRecord,
+  reapOrphanRoles,
   reapRecordedRoleProcess,
   removePidRecord,
   signalRoleGroup,

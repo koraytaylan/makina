@@ -1,6 +1,6 @@
 /**
  * Role processes of one Claude Code engine: the cap on live roles, the restart budget and the drain
- * of the supervisor. Reaping of role process groups an earlier engine left behind lives in rolePids.ts.
+ * of the supervisor. Reaping of role process groups an earlier engine left behind lives in roleProcessRegistry.ts.
  */
 
 import { appendDiagnostic } from "../diagnostics.ts"

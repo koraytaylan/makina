@@ -1,26 +1,24 @@
 import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
+import process from "node:process"
 import type { Subprocess } from "bun"
-import { procStartTicks, reapOrphanRoles } from "../src/claude/rolePids.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS } from "../src/claude/roleProcesses.ts"
+import { processIdentity, reapOrphanRoles } from "../src/claude/roleProcessRegistry.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {
+  DEAD_PID,
   type FakeRoleOptions,
-  FIXTURE_PID,
-  FIXTURE_START,
   failureOf,
-  fakeProc,
   fakeRoles,
   LABEL,
   POLL,
   recordText,
   roleSpec,
   SETTLE_MS,
-  signalSpy,
   supervisorOver,
   writePidRecord,
 } from "./claudeRoleLifecycleFixtures.ts"
@@ -28,6 +26,9 @@ import { scratchDirectories } from "./execution.ts"
 import { pollUntil, within } from "./timing.ts"
 
 const scratchRoot = scratchDirectories("claude-role-lifecycle-")
+
+/** A session id a pid record names; a live process must carry it in its command line to be reaped. */
+const SESSION_ID = crypto.randomUUID()
 
 /** The refusal of a start once the cap is full. */
 const CAP_REFUSAL = `refused: ${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`
@@ -158,22 +159,24 @@ test("a drain reports each role whose close failed and still closes the rest", a
   expect(supervisor.size()).toBe(0)
 })
 
-test("a stale pid record is removed without signalling its group", async () => {
+test("a stale pid record for a gone process is removed without signalling anything", async () => {
   const root = await scratchRoot()
-  const path = await writePidRecord(root, "stale", recordText(FIXTURE_PID, FIXTURE_PID, "1"))
-  const procRoot = await fakeProc(root, FIXTURE_PID, FIXTURE_START)
-  const spy = signalSpy()
-  await within(
-    reapOrphanRoles(root, { procRoot, signalGroup: spy.signal, groupAlive: () => false }),
-    LABEL,
-  )
-  expect(spy.sent).toEqual([])
+  const path = await writePidRecord(root, "stale", recordText(DEAD_PID, "1", SESSION_ID))
+  await within(reapOrphanRoles(root), LABEL)
   expect(existsSync(path)).toBe(false)
 })
 
-test("a live role group whose record matches is terminated and its record removed", async () => {
+test("a record whose pid now belongs to another process is removed without signalling it", async () => {
   const root = await scratchRoot()
-  const child: Subprocess = Bun.spawn(["setsid", "sleep", "30"], {
+  const path = await writePidRecord(root, "recycled", recordText(process.pid, "0", SESSION_ID))
+  await within(reapOrphanRoles(root), LABEL)
+  expect(existsSync(path)).toBe(false)
+  expect(process.exitCode).toBeUndefined()
+})
+
+test("a live role group whose record matches is killed and its record removed", async () => {
+  const root = await scratchRoot()
+  const child: Subprocess = Bun.spawn(["setsid", "sh", "-c", `sleep 30; : ${SESSION_ID}`], {
     stdout: "ignore",
     stderr: "ignore",
   })
@@ -181,68 +184,26 @@ test("a live role group whose record matches is terminated and its record remove
     const { pid } = child
     const started = await pollUntil(() => existsSync(`/proc/${pid}/stat`), POLL)
     expect(started).toBe(true)
-    const startTicks = await within(procStartTicks(pid), LABEL)
-    expect(startTicks).toBeDefined()
-    const path = await writePidRecord(root, "live", recordText(pid, pid, startTicks ?? ""))
+    const identity = await within(processIdentity(pid), LABEL)
+    expect(identity?.startTime).toBeDefined()
+    const path = await writePidRecord(
+      root,
+      "live",
+      recordText(pid, identity?.startTime ?? "", SESSION_ID),
+    )
     await within(reapOrphanRoles(root), LABEL)
     expect(existsSync(path)).toBe(false)
     await within(child.exited, LABEL)
-    expect(child.signalCode).toBe("SIGTERM")
+    expect(child.signalCode).toBe("SIGKILL")
   } finally {
     child.kill()
   }
 })
 
-test("a malformed pid record refuses startup and signals nothing", async () => {
+test("a malformed pid record refuses startup and is kept", async () => {
   const root = await scratchRoot()
   const path = await writePidRecord(root, "broken", '{"pid": "not a pid"}')
-  const spy = signalSpy()
-  const failure = await failureOf(reapOrphanRoles(root, { signalGroup: spy.signal }))
-  expect(failure.message).toBe(
-    asRefusal(`role pid record ${path} is malformed; check its process and remove the record`),
-  )
-  expect(spy.sent).toEqual([])
-  expect(existsSync(path)).toBe(true)
-})
-
-test("a /proc that cannot prove role identity refuses startup and keeps every record", async () => {
-  const root = await scratchRoot()
-  const path = await writePidRecord(
-    root,
-    "unprovable",
-    recordText(FIXTURE_PID, FIXTURE_PID, FIXTURE_START),
-  )
-  const spy = signalSpy()
-  const procRoot = join(root, "no-proc")
-  const failure = await failureOf(reapOrphanRoles(root, { procRoot, signalGroup: spy.signal }))
-  expect(failure.message).toBe(
-    asRefusal(`cannot verify role processes without ${procRoot}; their records are kept`),
-  )
-  expect(spy.sent).toEqual([])
-  expect(existsSync(path)).toBe(true)
-})
-
-test("a role group that survives SIGKILL keeps its record and fails the reap", async () => {
-  const root = await scratchRoot()
-  const path = await writePidRecord(
-    root,
-    "stubborn",
-    recordText(FIXTURE_PID, FIXTURE_PID, FIXTURE_START),
-  )
-  const procRoot = await fakeProc(root, FIXTURE_PID, FIXTURE_START)
-  const spy = signalSpy()
-  const failure = await failureOf(
-    reapOrphanRoles(root, {
-      procRoot,
-      signalGroup: spy.signal,
-      groupAlive: () => true,
-      stopPolls: ONE_POLL,
-      pollMs: ONE_POLL,
-    }),
-  )
-  expect(failure.message).toBe(
-    asRefusal(`role process ${FIXTURE_PID} survived SIGKILL; its record ${path} is kept`),
-  )
-  expect(spy.sent).toEqual([`SIGTERM:${FIXTURE_PID}`, `SIGKILL:${FIXTURE_PID}`])
+  const failure = await failureOf(reapOrphanRoles(root))
+  expect(failure.message).toBe(asRefusal(`pid record ${path} is malformed`))
   expect(existsSync(path)).toBe(true)
 })

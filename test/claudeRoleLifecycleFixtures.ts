@@ -10,8 +10,8 @@ import type {
   RoleProcess,
   RoleSpec,
 } from "../src/claude/roleContract.ts"
-import { ROLE_PID_FILE } from "../src/claude/rolePids.ts"
 import { createRoleSupervisor, type RoleSupervisor } from "../src/claude/roleProcesses.ts"
+import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { planDirPath } from "../src/planPaths.ts"
@@ -35,10 +35,6 @@ export const SETTLE_MS = 20
 
 /** A pid no live process has, so a stale record can never name a running process. */
 export const DEAD_PID = 2_147_483_646
-
-/** Process id and start time of the /proc fixtures the reaper reads in tests. */
-export const FIXTURE_PID = 4242
-export const FIXTURE_START = "777"
 
 /** One fake role process: its handle, a simulated crash, and the number of closes it received. */
 export interface FakeRole {
@@ -136,22 +132,6 @@ export async function failureOf(work: Promise<unknown>): Promise<Error> {
   return outcome
 }
 
-/** A /proc stat line whose start time field is `startTicks`, as the reaper reads it. */
-export function statLine(startTicks: string): string {
-  const after = ["S", ...Array.from({ length: STAT_FIELDS_BEFORE_START }, () => "0"), startTicks]
-  return `1 (role) ${after.join(" ")}`
-}
-
-/** A fake /proc mount with one process of `pid` started at `startTicks`, and a self entry. */
-export async function fakeProc(root: string, pid: number, startTicks: string): Promise<string> {
-  const procRoot = join(root, "proc")
-  await mkdir(join(procRoot, "self"), { recursive: true })
-  await writeFile(join(procRoot, "self", "stat"), statLine("1"))
-  await mkdir(join(procRoot, String(pid)), { recursive: true })
-  await writeFile(join(procRoot, String(pid), "stat"), statLine(startTicks))
-  return procRoot
-}
-
 /** Writes one role's pid record under the state root, as a role process driver does. */
 export async function writePidRecord(
   stateRoot: string,
@@ -160,28 +140,14 @@ export async function writePidRecord(
 ): Promise<string> {
   const directory = join(stateRoot, name)
   await mkdir(directory, { recursive: true })
-  const path = join(directory, ROLE_PID_FILE)
+  const path = join(directory, PID_RECORD_FILE)
   await writeFile(path, text)
   return path
 }
 
-/** The text of a valid pid record. */
-export function recordText(pid: number, pgid: number, startTicks: string): string {
-  return JSON.stringify({ pid, pgid, startTicks })
-}
-
-/** A spy over group signals that signals nothing. */
-export function signalSpy(): {
-  readonly sent: string[]
-  readonly signal: (pgid: number, name: NodeJS.Signals) => void
-} {
-  const sent: string[] = []
-  return {
-    sent,
-    signal: (pgid, name) => {
-      sent.push(`${name}:${pgid}`)
-    },
-  }
+/** The text of a valid pid record: the process, its start time and the session it serves. */
+export function recordText(pid: number, startTime: string, sessionId: string): string {
+  return JSON.stringify({ pid, startTime, sessionId })
 }
 
 /** A role bridge that records its close and registers nothing. */

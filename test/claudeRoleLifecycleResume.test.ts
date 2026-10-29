@@ -38,7 +38,7 @@ test("unload drains a running role after the sessions, before the bridge and the
     startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
       createHost: coreHost(events),
       serve: serveUntilAborted(),
-      startRoleBridge: () => fakeBridge(events),
+      createRoleBridge: () => fakeBridge(events),
       roles: supervisor,
     }),
     WAIT_LABEL,
@@ -60,7 +60,11 @@ test("unload drains a running role after the sessions, before the bridge and the
 
 test("startup reaps an orphan role before the host loads", async () => {
   const stateRoot = await scratch()
-  const path = await writePidRecord(stateRoot, "orphan", recordText(DEAD_PID, DEAD_PID, "1"))
+  const path = await writePidRecord(
+    stateRoot,
+    "orphan",
+    recordText(DEAD_PID, "1", crypto.randomUUID()),
+  )
   const events: string[] = []
   let recordAtLoad: boolean | undefined
   const createHost: ClaudeServerDeps["createHost"] = (config) => {
@@ -95,9 +99,7 @@ test("startup refuses a malformed orphan record before loading the host and clos
       roleStateRoot: stateRoot,
     }),
   )
-  expect(failure.message).toBe(
-    asRefusal(`role pid record ${path} is malformed; check its process and remove the record`),
-  )
+  expect(failure.message).toBe(asRefusal(`pid record ${path} is malformed`))
   expect(loaded).toBe(false)
   expect(events).toEqual(["queue.close"])
 })
@@ -108,7 +110,7 @@ test("a failed role bridge start unloads the host and closes the queue", async (
     startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
       createHost: coreHost(events),
       serve: serveUntilAborted(),
-      startRoleBridge: () => {
+      createRoleBridge: () => {
         throw new Error("role port busy")
       },
     }),
