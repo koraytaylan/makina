@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcesses.ts"
+import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
@@ -32,8 +33,6 @@ const CORE_COMMAND_NAMES = [
   "makina-repair",
   "makina-stop-plan",
 ]
-
-const NOT_THIS_SESSION = "refused: session is not this Claude Code session"
 
 function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
   return {
@@ -100,12 +99,12 @@ test("the session adapter answers only its own session's directory and reports n
   })
   expect(
     await settleTo(api.get({ [SESSION_ID_FIELD]: "session-2" }), () => undefined, errorMessage),
-  ).toBe(NOT_THIS_SESSION)
+  ).toBe(NOT_THIS_SESSION_REFUSAL)
 
   const unbound = createClaudeHost(engineConfig(root)).host.sessions.api
   expect(
     await settleTo(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }), () => undefined, errorMessage),
-  ).toBe(NOT_THIS_SESSION)
+  ).toBe(NOT_THIS_SESSION_REFUSAL)
 })
 
 test("the core registers every tool before every command, and each keyed tool is named by its MAKINA_PERMISSIONS key", async () => {

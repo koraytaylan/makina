@@ -5,7 +5,8 @@ import { parseHostPollResult, parseToolPayload } from "../src/claude/bridgeRepli
 import { MAX_CORE_CALLS_IN_FLIGHT, MAX_POLL_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
-import { callCoreTool } from "../src/claude/toolRouter.ts"
+import { callCoreTool, LANE_FULL_MESSAGE } from "../src/claude/toolRouter.ts"
+import { asRefusal } from "../src/errorMessage.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import {
   engineConfig,
@@ -59,7 +60,7 @@ test("a core call past its lane limit is refused at once, and the held calls sti
     content: [
       {
         type: "text",
-        text: "refused: too many calls to this tool are in flight; retry once one settles",
+        text: asRefusal(LANE_FULL_MESSAGE),
       },
     ],
     isError: true,

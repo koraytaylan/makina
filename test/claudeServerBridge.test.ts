@@ -18,7 +18,8 @@ import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
 import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
-import { BRIDGE_TOOL_DEFINITIONS, routeCall } from "../src/claude/toolRouter.ts"
+import { BRIDGE_TOOL_DEFINITIONS, NO_SESSION_MESSAGE, routeCall } from "../src/claude/toolRouter.ts"
+import { asRefusal } from "../src/errorMessage.ts"
 import {
   coreHost,
   engineConfig,
@@ -175,7 +176,7 @@ test("a core tool call without a session id is refused through the router", asyn
   expect(first).toBeDefined()
   const outcome = await within(router.call(first ?? "", {}, signal()), "refused core call")
   expect(outcome).toEqual({
-    content: [{ type: "text", text: "refused: no Claude Code session id for this tool call" }],
+    content: [{ type: "text", text: asRefusal(NO_SESSION_MESSAGE) }],
     isError: true,
   })
   await finish()

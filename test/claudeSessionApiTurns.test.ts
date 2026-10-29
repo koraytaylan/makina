@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { isRecoverableRoleSession } from "../src/factoryContext.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
@@ -14,7 +15,6 @@ import {
   engine,
   harness,
   MAIN_SESSION,
-  NOT_THIS,
   promptedRole,
   refusalOf,
   TMP_VARIABLE,
@@ -58,7 +58,7 @@ test("a prompt with attachments, or to an unknown session, is refused and sends 
     ),
   ).toBe("refused: the Claude Code engine does not forward prompt attachments")
   expect(await refusalOf(api.prompt({ [SESSION_ID_FIELD]: UNKNOWN_SESSION, text: "x" }))).toBe(
-    NOT_THIS,
+    NOT_THIS_SESSION_REFUSAL,
   )
   expect(h.processes[0]?.sent).toHaveLength(1)
 })

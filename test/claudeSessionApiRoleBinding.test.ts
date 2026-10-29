@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
+import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "../src/claude/sessionModel.ts"
 import {
   type Api,
@@ -12,7 +13,6 @@ import {
   engine,
   harness,
   MAIN_SESSION,
-  NOT_THIS,
   PROMPT_ID_FIELD,
   promptedRole,
   refusalOf,
@@ -102,7 +102,9 @@ test("dispose closes every live role process and unregisters each role, leaving 
   await host.dispose()
   expect(h.processes[0]?.closes).toBe(1)
   expect(h.unregistered).toEqual([first])
-  expect(await refusalOf(host.api.get({ [SESSION_ID_FIELD]: second }))).toBe(NOT_THIS)
+  expect(await refusalOf(host.api.get({ [SESSION_ID_FIELD]: second }))).toBe(
+    NOT_THIS_SESSION_REFUSAL,
+  )
   expect((await stat(join(h.stateRoot, first))).isDirectory()).toBe(true)
 })
 
@@ -163,7 +165,7 @@ test("a prompt queued behind a remove is refused, and it revives neither the pro
   const removed = api.remove({ [SESSION_ID_FIELD]: sessionId })
   const queued = api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "late", id: "msg_late" })
   await removed
-  expect(await refusalOf(queued)).toBe(NOT_THIS)
+  expect(await refusalOf(queued)).toBe(NOT_THIS_SESSION_REFUSAL)
   expect(h.processes).toHaveLength(1)
   expect(fake?.sent.length).toBe(sentBefore)
   expect(fake?.sent.some((sent) => sent.admissionId === "msg_late")).toBe(false)

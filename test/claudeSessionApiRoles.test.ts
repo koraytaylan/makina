@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises"
 import { join } from "node:path"
 import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import {
@@ -13,7 +14,6 @@ import {
   engine,
   harness,
   MAIN_SESSION,
-  NOT_THIS,
   promptedRole,
   refusalOf,
   TMP_VARIABLE,
@@ -93,7 +93,7 @@ test("remove closes the role, drops its bridge token and state directory, and a 
   expect(h.processes[0]?.closes).toBe(1)
   expect(h.unregistered).toEqual([sessionId])
   expect(await refusalOf(stat(stateDir))).toContain("ENOENT")
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(NOT_THIS)
+  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(NOT_THIS_SESSION_REFUSAL)
   await api.remove({ [SESSION_ID_FIELD]: sessionId })
   expect(h.unregistered).toEqual([sessionId])
 })
@@ -111,7 +111,7 @@ test("a failed close during remove is reported, and the role is still forgotten 
   const message = await refusalOf(api.remove({ [SESSION_ID_FIELD]: sessionId }))
   expect(message).toContain("close failed: close boom")
   expect(h.unregistered).toEqual([sessionId])
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(NOT_THIS)
+  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(NOT_THIS_SESSION_REFUSAL)
 })
 
 test("synthetic notices are published for the main session and its roles, and refused for any other session", async () => {
@@ -137,7 +137,7 @@ test("synthetic notices are published for the main session and its roles, and re
     await refusalOf(
       api.synthetic?.({ [SESSION_ID_FIELD]: UNKNOWN_SESSION, text: "x" }) ?? Promise.resolve(),
     ),
-  ).toBe(NOT_THIS)
+  ).toBe(NOT_THIS_SESSION_REFUSAL)
   expect(h.published).toHaveLength(2)
 })
 

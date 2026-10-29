@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { realpath, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { claudeModelRefusal } from "../src/claude/sessionModel.ts"
 import type { SessionSpec } from "../src/sessionShapes.ts"
 import {
@@ -11,7 +12,6 @@ import {
   engine,
   harness,
   MAIN_SESSION,
-  NOT_THIS,
   promptedRole,
   refusalOf,
   SONNET_HIGH,
@@ -109,7 +109,9 @@ test("the main session's get reports its directory and the mod's model facts, an
   expect((await api.get({ [SESSION_ID_FIELD]: MAIN_SESSION })).model).toBeUndefined()
   h.facts.value = { model: "opus", effort: undefined }
   expect((await api.get({ [SESSION_ID_FIELD]: MAIN_SESSION })).model).toBeUndefined()
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: UNKNOWN_SESSION }))).toBe(NOT_THIS)
+  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: UNKNOWN_SESSION }))).toBe(
+    NOT_THIS_SESSION_REFUSAL,
+  )
 })
 
 test("an engine without a main session answers no session but its own roles", async () => {
@@ -117,7 +119,9 @@ test("an engine without a main session answers no session but its own roles", as
   bind(h)
   const directory = await checkout(scratch)
   const api = engine(directory, undefined)
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(NOT_THIS)
+  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
+    NOT_THIS_SESSION_REFUSAL,
+  )
 })
 
 test("move accepts only the bound checkout and refuses any other directory without moving the role", async () => {

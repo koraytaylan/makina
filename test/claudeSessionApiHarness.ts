@@ -14,9 +14,13 @@ import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
-import { FakeRoleProcess, type TurnEvent } from "./claudeSessionApiProcess.ts"
+import { FakeRoleProcess, type TurnEvent } from "./claudeRoleProcessHarness.ts"
 import { initTestRepository } from "./execution.ts"
 
+/**
+ * The role process fake of the Claude Code session API suites: start, send, interrupt and close are
+ * recorded, and the events a real process would stream are injected with `emit` and `exit`.
+ */
 /** `SessionApi` methods the tests call; the optional ones are required here, so a missing one fails loudly. */
 type Api = SessionApi & { readonly bindsCheckoutAtCreate: true }
 
@@ -28,7 +32,6 @@ const MAIN_SESSION = "ses_main"
 const UNKNOWN_SESSION = "session-2"
 const TURN_TOKENS = { input: 10, output: 4, reasoning: 0, cacheRead: 3, cacheWrite: 2 }
 const SONNET_HIGH = "sonnet#high"
-const NOT_THIS = "refused: session is not this Claude Code session"
 
 interface Harness {
   readonly runtime: ClaudeRoleRuntime
@@ -197,7 +200,6 @@ export {
   type Harness,
   harness,
   MAIN_SESSION,
-  NOT_THIS,
   PROMPT_ID_FIELD,
   promptedRole,
   refusalOf,
