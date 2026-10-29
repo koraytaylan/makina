@@ -30,12 +30,14 @@ import { isPlainRecord } from "../record.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens } from "../tokenUsage.ts"
-import type {
-  CreateRoleProcess,
-  RoleEvent,
-  RoleFlags,
-  RoleProcess,
-  RoleSpec,
+import {
+  type CreateRoleProcess,
+  ROLE_SESSION_ID_PATTERN,
+  ROLE_SESSION_ID_REFUSAL,
+  type RoleEvent,
+  type RoleFlags,
+  type RoleProcess,
+  type RoleSpec,
 } from "./roleContract.ts"
 import { ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
 import {
@@ -76,7 +78,6 @@ const ROLE_CONTROL_TIMEOUT_MS = 30_000
 const STREAM_DRAIN_MS = 2000
 /** Time a SIGTERMed process has to exit before its group is SIGKILLed. */
 const TERMINATE_GRACE_MS = 5000
-const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 /** The one-million-token context suffix a pin may carry, which the init model does not repeat. */
 const CONTEXT_SUFFIX = "[1m]"
 const NEWLINE = 0x0a
@@ -247,8 +248,8 @@ async function launchValidated(session: Session, signal: AbortSignal): Promise<v
 }
 
 function validateSpec(spec: RoleSpec): void {
-  if (!UUID_V4.test(spec.sessionId)) {
-    throw new Error(asRefusal("role session id is not an RFC 4122 v4 UUID"))
+  if (!ROLE_SESSION_ID_PATTERN.test(spec.sessionId)) {
+    throw new Error(asRefusal(ROLE_SESSION_ID_REFUSAL))
   }
   if (!isAbsolute(spec.cwd)) {
     throw new Error(asRefusal("role cwd is not an absolute path"))

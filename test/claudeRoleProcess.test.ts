@@ -300,6 +300,15 @@ test("a session id that is not an RFC 4122 v4 UUID is refused before anything is
   expect(await treeSnapshot(spec.stateDir)).toEqual([])
 })
 
+test("an upper-case session id is refused, since the registry and the process share one lower-case shape", async () => {
+  const root = await realpath(await scratch())
+  const spec = stubSpec(root, SESSION_ID.toUpperCase())
+  expect(await startRejection(root, spec)).toBe(
+    "refused: role session id is not an RFC 4122 v4 UUID",
+  )
+  expect(await treeSnapshot(spec.stateDir)).toEqual([])
+})
+
 test("a relative checkout is refused before anything is written", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID, { cwd: "relative/checkout" })

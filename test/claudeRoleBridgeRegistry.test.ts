@@ -50,8 +50,13 @@ test("a registration whose session or invoker is at fault is refused, and stores
       () => bridge.register({ ...live, tools: ["task"] }),
     ],
     [
-      "role session id is not an RFC 4122 version 4 UUID",
+      "refused: role session id is not an RFC 4122 v4 UUID",
       () => bridge.register({ sessionId: "not-a-uuid", tools: ["task"], invoke }),
+    ],
+    [
+      "refused: role session id is not an RFC 4122 v4 UUID",
+      () =>
+        bridge.register({ sessionId: crypto.randomUUID().toUpperCase(), tools: ["task"], invoke }),
     ],
     [
       "has no tool invoker",

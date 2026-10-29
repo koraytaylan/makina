@@ -7,16 +7,19 @@
  */
 
 import { timingSafeEqual } from "node:crypto"
+import { asRefusal } from "../errorMessage.ts"
 import { isPlainRecord } from "../record.ts"
 import { BRIDGE_TOOL_NAMES, type BridgeRefusal, bridgeRefusal } from "./bridgeProtocol.ts"
 import { assertUniqueNames, type McpToolDefinition } from "./contract.ts"
 import { newCredential } from "./credential.ts"
 import { createMcpProtocol, ENGINE_SERVER_INFO, type McpProtocol } from "./mcpProtocol.ts"
-import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
+import {
+  type MainSessionFacts,
+  ROLE_SESSION_ID_PATTERN,
+  ROLE_SESSION_ID_REFUSAL,
+  type RoleBridge,
+} from "./roleContract.ts"
 
-/** Shape of a role session id: an RFC 4122 version 4 UUID in lower case. */
-const ROLE_SESSION_ID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u
 /** Longest model or effort text the facts bridge accepts; a longer one is refused as invalid-arguments. */
 const MAX_FACT_LENGTH = 128
 /** The exact fields of a host_facts call: the two facts and the bridge token. */
@@ -82,7 +85,7 @@ function validateRegistration(
 ): readonly McpToolDefinition[] {
   const { sessionId, tools, invoke } = registration
   if (!ROLE_SESSION_ID_PATTERN.test(sessionId)) {
-    throw new Error("role session id is not an RFC 4122 version 4 UUID")
+    throw new Error(asRefusal(ROLE_SESSION_ID_REFUSAL))
   }
   assertUniqueNames("role session", new Set(entries.keys()), [sessionId])
   if (typeof invoke !== "function") {
