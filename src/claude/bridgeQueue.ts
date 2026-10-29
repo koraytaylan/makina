@@ -57,7 +57,7 @@ export function createBridgeQueue(): BridgeQueue {
     Object.assign(state, createState())
   }
   return {
-    poll: (args: PollRequest) => poll(state, args),
+    poll: (args: PollRequest, cancel: AbortSignal) => poll(state, args, cancel),
     reply: (args) => reply(state, args),
     status: (commands) => ({
       ok: true,

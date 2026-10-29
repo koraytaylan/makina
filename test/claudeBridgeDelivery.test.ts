@@ -19,6 +19,7 @@ import {
   SECOND_ID,
   SHORT_WAIT_MS,
   seedItem,
+  UNCANCELLED,
   UNISSUED_ID,
 } from "./claudeBridgeHarness.ts"
 import { within } from "./timing.ts"
@@ -33,24 +34,28 @@ const OVERSIZED_ITEM_COUNT = 3
 describe("poll", () => {
   test("returns empty at once for waitMs 0, and empty after a short hold when nothing is queued", async () => {
     const queue = newQueue()
-    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")).toEqual(NOTHING)
-    expect(await within(queue.poll({ waitMs: SHORT_WAIT_MS, loopId: LOOP }), "held poll")).toEqual(
+    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll")).toEqual(
       NOTHING,
     )
+    expect(
+      await within(queue.poll({ waitMs: SHORT_WAIT_MS, loopId: LOOP }, UNCANCELLED), "held poll"),
+    ).toEqual(NOTHING)
   })
 
   test("a poll from a different loop supersedes the held poll, and a repeat of the held loop does not", async () => {
     const queue = newQueue()
-    const first = queue.poll({ ...HELD, loopId: "loop-a" })
-    expect(await within(queue.poll({ ...HELD, loopId: "loop-a" }), "repeat poll")).toEqual(NOTHING)
-    const second = queue.poll({ waitMs: SHORT_WAIT_MS, loopId: "loop-b" })
+    const first = queue.poll({ ...HELD, loopId: "loop-a" }, UNCANCELLED)
+    expect(
+      await within(queue.poll({ ...HELD, loopId: "loop-a" }, UNCANCELLED), "repeat poll"),
+    ).toEqual(NOTHING)
+    const second = queue.poll({ waitMs: SHORT_WAIT_MS, loopId: "loop-b" }, UNCANCELLED)
     expect(await within(first, "superseded poll")).toEqual({ ...NOTHING, superseded: true })
     expect(await within(second, "superseding poll")).toEqual(NOTHING)
   })
 
   test("a close resolves a held poll with closed:true", async () => {
     const queue = newQueue()
-    const held = queue.poll(HELD)
+    const held = queue.poll(HELD, UNCANCELLED)
     await queue.close()
     expect(await within(held, "held poll")).toEqual({ ok: true, items: [], closed: true })
   })
@@ -61,16 +66,18 @@ describe("at-least-once delivery", () => {
     const queue = newQueue()
     seedItem(FIRST_ID, { phase: "done" })
     const first = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "first poll"),
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "first poll"),
       "poll",
     )
     const lost = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll after loss"),
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll after loss"),
       "poll",
     )
     expect(lost.items).toEqual(first.items)
     expect(queue.reply({ id: FIRST_ID, payload: { acked: true } })).toEqual(acked(FIRST_ID))
-    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll")).toEqual(NOTHING)
+    expect(await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll")).toEqual(
+      NOTHING,
+    )
   })
 
   test("every unacked item is returned together, in queue order", async () => {
@@ -78,7 +85,7 @@ describe("at-least-once delivery", () => {
     seedItem(FIRST_ID, "a")
     seedItem(SECOND_ID, "b")
     const { items } = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"),
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll"),
       "poll",
     )
     expect(items.map((item) => item.id)).toEqual([FIRST_ID, SECOND_ID])
@@ -91,7 +98,7 @@ describe("at-least-once delivery", () => {
       seedItem(`${NONCE}-${index}`, index)
     }
     const { items } = okOrThrow(
-      await within(queue.poll({ waitMs: 0, loopId: LOOP }), "poll"),
+      await within(queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll"),
       "poll",
     )
     expect(items).toHaveLength(MAX_POLL_ITEMS)
@@ -141,7 +148,7 @@ describe("close", () => {
     const queue = newQueue()
     seedItem(FIRST_ID, null)
     await queue.close()
-    expect(await queue.poll({ waitMs: 0, loopId: LOOP })).toEqual({
+    expect(await queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED)).toEqual({
       ok: true,
       items: [],
       closed: true,
@@ -164,11 +171,13 @@ test("a poll reply stays within MAX_POLL_BYTES, and an unacked item is redeliver
   for (let index = 1; index <= OVERSIZED_ITEM_COUNT; index += 1) {
     seedItem(`${NONCE}-${index}`, { index, text })
   }
-  const first = await queue.poll({ waitMs: 0, loopId: LOOP })
+  const first = await queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED)
   expect(encodedByteLength(first)).toBeLessThanOrEqual(MAX_POLL_BYTES)
   expect(okOrThrow(first, "poll").items.map((item) => item.id)).toEqual([FIRST_ID])
   queue.reply({ id: FIRST_ID, payload: null })
   expect(
-    okOrThrow(await queue.poll({ waitMs: 0, loopId: LOOP }), "poll").items.map((item) => item.id),
+    okOrThrow(await queue.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll").items.map(
+      (item) => item.id,
+    ),
   ).toEqual([SECOND_ID])
 })

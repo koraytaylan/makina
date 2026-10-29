@@ -10,12 +10,15 @@ import {
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { HOST_REQUEST_TIMEOUT_MS } from "../src/sessions.ts"
 import {
+  AWAIT_MS,
   acked,
   closeQueues,
   created,
   FIRST_ID,
   FRACTIONAL_WAIT_MS,
+  HELD,
   LOOP,
+  NOTHING,
   NULL_JSON_BYTES,
   newQueue,
   OUT_OF_RANGE_WAIT_MS,
@@ -24,8 +27,10 @@ import {
   okOrThrow,
   QUOTED_E_ACUTE_BYTES,
   seedItem,
+  UNCANCELLED,
 } from "./claudeBridgeHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
+import { within } from "./timing.ts"
 
 afterEach(closeQueues)
 
@@ -116,9 +121,30 @@ describe("queue lifecycle", () => {
     const successor = newQueue()
     expect(successor.status([])).toMatchObject({ ok: true, closed: false, queued: 0 })
     seedItem(FIRST_ID, { text: "after the predecessor" })
-    const { items } = okOrThrow(await successor.poll({ waitMs: 0, loopId: LOOP }), "poll")
+    const { items } = okOrThrow(
+      await successor.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED),
+      "poll",
+    )
     expect(items).toEqual([{ id: FIRST_ID, payload: { text: "after the predecessor" } }])
     expect(successor.reply({ id: FIRST_ID, payload: null })).toEqual(acked(FIRST_ID))
+  })
+
+  test("a cancelled held poll answers at once, and the same loop's next poll holds again", async () => {
+    const queue = newQueue()
+    const cancel = new AbortController()
+    const held = queue.poll(HELD, cancel.signal)
+    cancel.abort()
+    expect(await within(held, "cancelled poll", AWAIT_MS)).toEqual(NOTHING)
+    const HoldMs = 100
+    const started = performance.now()
+    expect(
+      await within(
+        queue.poll({ waitMs: HoldMs, loopId: LOOP }, new AbortController().signal),
+        "next poll",
+        AWAIT_MS,
+      ),
+    ).toEqual(NOTHING)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(HoldMs - 10)
   })
 
   test("two queue handles share one registry state", async () => {
@@ -126,7 +152,7 @@ describe("queue lifecycle", () => {
     const reader = createBridgeQueue()
     created.push(reader)
     seedItem(FIRST_ID, "shared")
-    const { items } = okOrThrow(await reader.poll({ waitMs: 0, loopId: LOOP }), "poll")
+    const { items } = okOrThrow(await reader.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll")
     expect(items.map((item) => item.id)).toEqual([FIRST_ID])
     expect(writer.status([]).ok).toBe(true)
   })

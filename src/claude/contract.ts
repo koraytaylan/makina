@@ -110,8 +110,8 @@ type ToMcpTool = (tool: MakinaTool) => McpToolDefinition
 
 /** Bridge queue owned by the engine; process-wide state lives in reloadSafeRegistry. */
 interface BridgeQueue {
-  /** Long-poll slice behind host_poll; resolves within waitMs. */
-  poll: (args: PollRequest) => Promise<HostPollResult>
+  /** Long-poll slice behind host_poll; resolves within waitMs, or at once when `cancel` aborts first. */
+  poll: (args: PollRequest, cancel: AbortSignal) => Promise<HostPollResult>
   /** Acks one queued id; refuses unknown, invalid and oversize replies. */
   reply: (args: ReplyRequest) => HostReplyResult
   /** Snapshot for host_status. */

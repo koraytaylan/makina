@@ -18,6 +18,8 @@ export const SECOND_ID = `${NONCE}-2`
 export const UNISSUED_ID = `${NONCE}-999`
 export const HELD = { waitMs: BRIDGE_POLL_WAIT_MS, loopId: LOOP }
 export const NOTHING = { ok: true as const, items: [], closed: false }
+/** A cancel signal no test aborts, for polls that are not cancelled. */
+export const UNCANCELLED = new AbortController().signal
 /** A hold that expires on its own, well under the suite's await bound. */
 export const SHORT_WAIT_MS = 10
 /** Bound on any promise the suite awaits, so a hung queue fails instead of stalling. */

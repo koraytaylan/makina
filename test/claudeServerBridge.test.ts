@@ -41,7 +41,13 @@ function bridgeCall(
   commands = createCommandRegistry(),
 ): Promise<McpToolCallResult> {
   const context: BridgeCallContext = { token: BRIDGE_TEST_TOKEN, queue, commands }
-  return routeCall(context, { tools: () => [], sessionId: undefined, signal: signal() }, name, args)
+  return routeCall(
+    context,
+    { tools: () => [], sessionId: undefined, signal: signal() },
+    name,
+    args,
+    signal(),
+  )
 }
 
 /**

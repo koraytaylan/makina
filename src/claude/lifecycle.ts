@@ -126,6 +126,7 @@ function bridgeResult(
   context: BridgeContext,
   name: BridgeToolName,
   args: unknown,
+  cancel: AbortSignal,
 ): HostPollResult | HostReplyResult | HostStatusResult | Promise<HostPollResult> {
   if (!tokenMatches(args, context.token)) {
     return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
@@ -138,7 +139,7 @@ function bridgeResult(
     if ("refusal" in parsed) {
       return parsedRefusal(name, parsed.refusal)
     }
-    return context.queue.poll({ waitMs: parsed.waitMs, loopId: parsed.loopId })
+    return context.queue.poll({ waitMs: parsed.waitMs, loopId: parsed.loopId }, cancel)
   }
   const parsed = parseHostReplyArguments(args)
   if ("refusal" in parsed) {
@@ -186,11 +187,12 @@ async function routeCall(
   session: CoreSession,
   name: string,
   args: unknown,
+  cancel: AbortSignal,
 ): Promise<McpToolCallResult> {
   if (!isBridgeToolName(name)) {
     return callCoreTool(session, name, args)
   }
-  const result = await bridgeResult(bridge, name, args)
+  const result = await bridgeResult(bridge, name, args, cancel)
   return mcpTextResult(JSON.stringify(result), !result.ok)
 }
 
@@ -222,7 +224,7 @@ function serverRouter(context: RouterContext, stop: AbortSignal): McpRouter {
         signal: AbortSignal.any([stop, cancel]),
       }
       try {
-        return await routeCall(bridge, session, name, args)
+        return await routeCall(bridge, session, name, args, cancel)
       } finally {
         release()
       }
