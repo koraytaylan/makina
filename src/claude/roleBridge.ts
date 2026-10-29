@@ -6,7 +6,7 @@
  * Only the role's own tools are advertised and callable, through the registered invoker.
  */
 
-import { LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
+import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES, type McpToolDefinition } from "./contract.ts"
 import type { RoleBridge } from "./roleContract.ts"
 import {
@@ -25,7 +25,7 @@ const CONNECTION_IDLE_TIMEOUT_S = 255
 /** Requests one role may have in flight at once; a further request is refused with 429 until one settles. */
 const MAX_ROLE_REQUESTS_IN_FLIGHT = 8
 /** Shape of the Authorization header: the Bearer scheme and one token with no spaces. */
-const BEARER_PATTERN = /^Bearer (\S+)$/u
+const BEARER_PATTERN = new RegExp(`^${BEARER_SCHEME} (\\S+)$`, "u")
 
 /** HTTP status codes the endpoint answers with. */
 const ROLE_HTTP_STATUS = {
@@ -102,7 +102,7 @@ function handleRequest(registry: RoleRegistry, request: Request): Response | Pro
   const entry = authenticate(registry, request.headers.get("authorization"))
   if (entry === undefined) {
     return refusal(ROLE_HTTP_STATUS.unauthorized, UNAUTHORIZED_MESSAGE, {
-      "www-authenticate": "Bearer",
+      "www-authenticate": BEARER_SCHEME,
     })
   }
   if (request.headers.get(ROLE_SESSION_HEADER) !== entry.sessionId) {

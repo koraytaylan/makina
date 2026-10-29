@@ -262,6 +262,9 @@ export type {
   PollRequest,
   ReplyRequest,
 }
+/** The HTTP authorization scheme of the bridge credential; the engine writes it and parses it with this name. */
+export const BEARER_SCHEME = "Bearer"
+
 export {
   BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,

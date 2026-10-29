@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
+import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES, type McpToolCallResult } from "../src/claude/contract.ts"
 import {
   MAX_ROLE_REQUESTS_IN_FLIGHT,
@@ -35,7 +35,7 @@ const BUSY_MESSAGE = "too many requests from this role are in flight; retry once
 /** Padding that makes a request body one byte over the line cap, so only the cap can refuse it. */
 const OVER_CAP_PADDING = MAX_MCP_LINE_BYTES
 /** A Bearer header with no token after the scheme, which the credential check refuses. */
-const EMPTY_BEARER = "Bearer "
+const EMPTY_BEARER = `${BEARER_SCHEME} `
 
 afterEach(closeBridges)
 
@@ -52,8 +52,8 @@ test("a missing, malformed or unknown bearer token is 401 with the Bearer challe
     undefined,
     `Basic ${token}`,
     EMPTY_BEARER,
-    `Bearer ${token} extra`,
-    `Bearer ${UNKNOWN_TOKEN}`,
+    `${BEARER_SCHEME} ${token} extra`,
+    `${BEARER_SCHEME} ${UNKNOWN_TOKEN}`,
   ]
   await forEachSequentially(credentials, async (authorization) => {
     const headers: Record<string, string> = { [ROLE_SESSION_HEADER]: sessionId }
@@ -62,7 +62,7 @@ test("a missing, malformed or unknown bearer token is 401 with the Bearer challe
     }
     const response = await send(bridge.url, { method: "POST", headers, body: LIST_BODY })
     expect(response.status).toBe(ROLE_HTTP_STATUS.unauthorized)
-    expect(response.headers.get("www-authenticate")).toBe("Bearer")
+    expect(response.headers.get("www-authenticate")).toBe(BEARER_SCHEME)
     expect(await response.text()).toBe(UNAUTHORIZED_MESSAGE)
   })
   expect(calls).toEqual([])
@@ -85,7 +85,7 @@ test("a token the role no longer holds is 401, on any route or method", async ()
   expect(afterUnregister.status).toBe(ROLE_HTTP_STATUS.unauthorized)
   const otherRoute = await send(`${bridge.url}/elsewhere`, {
     method: "GET",
-    headers: { authorization: `Bearer ${UNKNOWN_TOKEN}` },
+    headers: { authorization: `${BEARER_SCHEME} ${UNKNOWN_TOKEN}` },
   })
   expect(otherRoute.status).toBe(ROLE_HTTP_STATUS.unauthorized)
   expect(await otherRoute.text()).toBe(UNAUTHORIZED_MESSAGE)
@@ -102,7 +102,7 @@ test("a request without the session header is 403 and reaches no tool", async ()
   })
   const response = await send(bridge.url, {
     method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+    headers: { "content-type": "application/json", authorization: `${BEARER_SCHEME} ${token}` },
     body: LIST_BODY,
   })
   expect(response.status).toBe(ROLE_HTTP_STATUS.forbidden)

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
-import { ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
+import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import {
   AUTHORIZATION_HEADER,
@@ -254,7 +254,7 @@ test("the MCP config points only at the loopback bridge with the role's bearer t
         type: "http",
         url: "http://127.0.0.1:4100/mcp",
         headers: {
-          [AUTHORIZATION_HEADER]: `Bearer ${TOKEN}`,
+          [AUTHORIZATION_HEADER]: `${BEARER_SCHEME} ${TOKEN}`,
           [ROLE_SESSION_HEADER]: developerSpec().sessionId,
         },
       },

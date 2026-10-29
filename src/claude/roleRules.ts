@@ -13,7 +13,7 @@ import { type Confinement, shellQuote } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { touchCovers } from "../touchClaims.ts"
 import type { PermissionRule } from "../types.ts"
-import { LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
+import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 
 /** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
@@ -320,7 +320,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
           url: spec.bridge.url,
           // The bridge requires the session header to name the token's own role, so both travel together.
           headers: {
-            [AUTHORIZATION_HEADER]: `Bearer ${spec.bridge.token}`,
+            [AUTHORIZATION_HEADER]: `${BEARER_SCHEME} ${spec.bridge.token}`,
             [ROLE_SESSION_HEADER]: spec.sessionId,
           },
         },

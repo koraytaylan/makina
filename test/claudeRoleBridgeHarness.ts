@@ -1,4 +1,4 @@
-import { ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
+import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import type { McpToolCallResult, McpToolDefinition } from "../src/claude/contract.ts"
 import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
@@ -88,7 +88,7 @@ function send(
 function roleHeaders(token: string, sessionId?: string): Record<string, string> {
   const headers: Record<string, string> = {
     "content-type": "application/json",
-    authorization: `Bearer ${token}`,
+    authorization: `${BEARER_SCHEME} ${token}`,
   }
   if (sessionId !== undefined) {
     headers[ROLE_SESSION_HEADER] = sessionId
