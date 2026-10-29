@@ -497,6 +497,18 @@ attempts so a broken location cannot loop forever, but a run that kept working
 for ten minutes before the next unload starts that budget afresh, so
 independent reloads spread across a long run never exhaust it. Reload freely between runs
 or during one: the run resumes instead of being silently lost.
+A host process that ends abruptly (killed, crashed, or the OpenCode server
+restarted) never runs that unload path, so its run keeps an active checkpoint
+phase (`running`, `stopping` or `integrating`) and writes no auto-resume marker.
+The next `/makina-implement` of that plan detects it: once that start holds the
+run lock, no live run can own the plan, so a checkpoint still in an active phase
+is recorded as stopped with `interrupted: the host process ended before the run
+settled` (logged as the previous run "was still integrating when its host
+process ended") and then resumes like any stopped run, including integration
+fix edits it left uncommitted in the integration checkout, which are preserved as
+unaccepted history and proved again by fresh gates and independent review.
+A start refused because another run still holds the lock never rewrites that
+run's phase.
 
 **Automatic repair.** A run that settles failed — a task or integration budget
 spent, a refused or exhausted plan amendment, a gate or review the run could not

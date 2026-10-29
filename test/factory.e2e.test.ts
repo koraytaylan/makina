@@ -7032,6 +7032,75 @@ test.each(["accept", "gate-failure"])(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+test(
+  "a run whose host process ended mid-integration is recorded as stopped and resumes its edits",
+  async () => {
+    const h = await harness("abandoned-integration", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ({ ordinal }) => {
+        if (ordinal > 1) {
+          return verdictReply("ACCEPT")
+        }
+        return verdictReply("REJECT", [
+          { title: "missing integration fix", severity: "major", file: "docs/unaccepted.md" },
+        ])
+      },
+      integrationFix: async ({ prompt }) => {
+        await writeFile(
+          join(checkoutOf(prompt), "docs", "unaccepted.md"),
+          "unaccepted integration fix\n",
+        )
+        throw new Error("simulated host process exit during the fix pass")
+      },
+    })
+    await expect(h.run()).rejects.toThrow("simulated host process exit")
+    // A killed host never records its stop: the checkpoint keeps its active phase.
+    const killed = await loadCheckpoint(h.root, "0001-add-math-module")
+    if (!killed) {
+      throw new Error("the failed run saved no checkpoint")
+    }
+    killed.phase = "integrating"
+    killed.failureReason = undefined
+    await saveCheckpoint(h.root, killed)
+    expect(await gitOk(killed.integrationWorktree, ["status", "--porcelain"])).not.toBe("")
+    expect(await h.run()).toStartWith("completed:")
+    expect(h.logs).toContainEqual(
+      expect.stringContaining("was still integrating when its host process ended"),
+    )
+    expect(
+      h.logs.some((line) => line.includes("Preserved unaccepted interrupted integration edits")),
+    ).toBe(true)
+    expect(await Bun.file(join(h.root, "docs", "unaccepted.md")).text()).toContain(
+      "unaccepted integration fix",
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test("a live run's active phase is never rewritten by a refused start", async () => {
+  const h = await harness("live-integration", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  const landed = await loadCheckpoint(h.root, "0001-add-math-module")
+  if (!landed) {
+    throw new Error("the landed run saved no checkpoint")
+  }
+  landed.phase = "integrating"
+  await saveCheckpoint(h.root, landed)
+  const release = await acquireLock(h.root, "0001-add-math-module")
+  try {
+    await expect(h.run()).rejects.toThrow("appears active")
+  } finally {
+    await release()
+  }
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("integrating")
+  expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.stopReason).toBeUndefined()
+})
+
 test("plan edits made by an integration gate trigger repair and fresh gates before review", async () => {
   const marker = "integration-gate-count"
   const h = await harness("record-repair-gate", "true", {

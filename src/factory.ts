@@ -152,6 +152,7 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   })
   let runDeps: FactoryDeps
   try {
+    await settleAbandonedRun(deps)
     const admission = await admissionDecision(deps, monitor.controller.signal)
     if (admission.kind === "refused") {
       await abandonAdmission(deps, monitor, release)
@@ -189,6 +190,37 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
   })()
   return { kind: "started", outcome }
+}
+
+/** Checkpoint phases a run holds only while its owner is live. */
+const ACTIVE_RUN_PHASES: ReadonlySet<Checkpoint["phase"]> = new Set([
+  "running",
+  "stopping",
+  "integrating",
+])
+
+/** The stop cause recorded for a run whose host process ended before it settled. */
+export const ABANDONED_RUN_CAUSE = "interrupted: the host process ended before the run settled"
+
+/**
+ * Under a freshly acquired run lock no live run owns the plan, so a checkpoint
+ * still in an active phase belongs to a run whose host process ended (a crash,
+ * kill or restart) before it could record its own stop. Record that stop and
+ * its cause, keeping every other field, so admission resumes it like any
+ * stopped run, interrupted integration edits included.
+ */
+async function settleAbandonedRun(deps: FactoryDeps): Promise<void> {
+  const saved = await loadCheckpoint(deps.root, deps.plan.slug)
+  if (!(saved && ACTIVE_RUN_PHASES.has(saved.phase))) {
+    return
+  }
+  const { phase } = saved
+  saved.phase = "stopped"
+  saved.stopReason = ABANDONED_RUN_CAUSE
+  await saveCheckpoint(deps.root, saved)
+  deps.log(
+    `${deps.plan.slug}: the previous run was still ${phase} when its host process ended; recorded it as stopped so it resumes`,
+  )
 }
 
 /** Separator placed before the note that a settled run could not release its lock. */

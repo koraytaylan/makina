@@ -531,6 +531,11 @@ reviewers must check these manually:
   report each target's settled result.
 - Lock liveness comes only from `runLockIsLive`; an indeterminate lock is
   unknown, so callers defer and keep the resume marker.
+- A start that has acquired the run lock records a checkpoint still in an active
+  phase (`running`, `stopping`, `integrating`) as stopped with the
+  abandoned-run cause before admission, since its owner's host process ended
+  without settling it; nothing else in the checkpoint changes, and a start that
+  cannot acquire the lock never rewrites it.
 - Unload aborts and drains only this instance's runs, sessions and hooks, keeps
   the raw-shell restriction until they drain, and decides auto-resume only after
   the predecessor saves its checkpoint, so a stop during the drain wins.
