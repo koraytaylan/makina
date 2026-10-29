@@ -5,13 +5,14 @@
  * Claude's own loader, so it imports only relative modules and type declarations.
  */
 
+import { doublingBackoffMs } from "../backoff.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
-import { ignoreRejection } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import {
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
+  BRIDGE_RETRY_BACKOFF_MS,
   BRIDGE_TOKEN_RELATIVE_PATH,
   BRIDGE_TOOL_NAMES,
   type BridgeJson,
@@ -38,9 +39,11 @@ const MOD_LOG_PREFIX = "makina"
  * Starts one bridge loop; a failure that escapes the loop is shown to the person. The dedupe state
  * is registry-held, so a loop that succeeds an aborted one never re-applies its unacked effects.
  * A poll from another caller can supersede this loop while the session lives; the loop then restarts
- * under a new id, so a foreign poll never leaves the session without its bridge.
+ * under a new id after a doubling delay per consecutive supersede, so two live loops cannot
+ * supersede each other in a hot loop, and a foreign poll never leaves the session without its bridge.
+ * `supersedes` counts the consecutive supersedes this restart chain has absorbed.
  */
-function startLoop($: ModHookContext, signal: AbortSignal): void {
+function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void {
   const delivery = reloadSafeRegistry("claudeModDelivery", newDeliveryState)
   runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal, delivery }).then(
     (exit) => {
@@ -48,7 +51,13 @@ function startLoop($: ModHookContext, signal: AbortSignal): void {
         $.ui.log(`${MOD_LOG_PREFIX}: bridge loop superseded by another poll; restarting`, {
           to: "transcript",
         })
-        startLoop($, signal)
+        const attempt = supersedes + 1
+        const delay = doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, attempt)
+        sleepFor($, delay, signal).then(() => {
+          if (!signal.aborted) {
+            startLoop($, signal, attempt)
+          }
+        })
       }
     },
     (error: unknown) => {
@@ -62,10 +71,20 @@ function startLoop($: ModHookContext, signal: AbortSignal): void {
 /**
  * Settles the held host_poll at session end with a zero-wait poll under a new loop id, so the
  * in-flight call returns and Claude Code can close the session without waiting out the hold.
+ * A failure is reported on the transcript, since no caller awaits the settle.
  */
 async function settleHeldPoll($: ModHookContext): Promise<void> {
-  const token = await readBridgeToken($)
-  await bridgePorts($).poll({ waitMs: 0, loopId: newLoopId(), token })
+  try {
+    const token = await readBridgeToken($)
+    await bridgePorts($).poll({ waitMs: 0, loopId: newLoopId(), token })
+  } catch (error) {
+    $.ui.log(
+      `${MOD_LOG_PREFIX}: session end could not settle the held poll: ${errorMessage(error)}`,
+      {
+        to: "transcript",
+      },
+    )
+  }
 }
 
 /** Identity of one loop: a clock stamp plus a random suffix, unique per session.start. */
@@ -152,7 +171,7 @@ export const register: Register = (on) => {
   })
   on("session.end", ($, e, next) => {
     unload.abort()
-    ignoreRejection(settleHeldPoll($))
+    settleHeldPoll($)
     return next(e)
   })
   on("tool.call", ($, e, next) => {

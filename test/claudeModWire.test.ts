@@ -9,78 +9,18 @@ import {
   parseHostReplyResult,
   parseToolPayload,
 } from "../src/claude/bridgeReplies.ts"
-import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
-import { register } from "../src/claude/register.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
   EFFECT,
-  type Json,
   NOTICE,
   POLL_ATTEMPTS,
   POLL_INTERVAL_MS,
   pollResult,
   toolResult,
 } from "./claudeMcpHarness.ts"
+import { captureHooks, hookContext, passThrough } from "./claudeModLoopHarness.ts"
 import { pollUntil } from "./timing.ts"
-
-/** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
-function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_TEST_TOKEN}\n`) {
-  const queue = [...polls]
-  const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
-  const replies: Json[] = []
-  const logs: string[] = []
-  const timers: { readonly ms: number; cancelled: boolean }[] = []
-  const reads: string[] = []
-  const $ = {
-    plugin: { name: "makina", root: "/plugin/root" },
-    clock: {
-      after: (ms: number) => {
-        const timer = { ms, cancelled: false }
-        timers.push(timer)
-        return {
-          cancel: () => {
-            timer.cancelled = true
-          },
-        }
-      },
-    },
-    mcp: {
-      call: (server: string, tool: string, args: Json) => {
-        calls.push({ server, tool, args })
-        if (tool === "host_reply") {
-          replies.push(args)
-          return Promise.resolve(toolResult({ ok: true, id: String(args.id), status: "acked" }))
-        }
-        return Promise.resolve(queue.shift() ?? CLOSED)
-      },
-    },
-    ui: {
-      log: (text: string) => {
-        logs.push(text)
-      },
-    },
-    fs: {
-      read: (path: string) => {
-        reads.push(path)
-        return Promise.resolve(credentialFile)
-      },
-    },
-  }
-  return { $: $ as unknown as ModHookContext, calls, replies, logs, timers, reads }
-}
-
-/** Captures the session hooks register wires, keyed by event name. */
-function captureHooks(): Record<string, (...args: unknown[]) => unknown> {
-  const handlers: Record<string, (...args: unknown[]) => unknown> = {}
-  const on = (event: string, handler: (...args: unknown[]) => unknown) => {
-    handlers[event] = handler
-  }
-  register(on as unknown as ModOn)
-  return handlers
-}
-
-const passThrough = (event: unknown) => event
 
 test("session.start runs the bridge loop on the plugin server and shows each request", async () => {
   const ctx = hookContext([pollResult([NOTICE]), CLOSED])
@@ -139,6 +79,14 @@ test("a poll from another caller that supersedes the loop restarts it under a ne
   // A fresh id: the mod's dedupe state is process-wide, so NOTICE's id is already acked by earlier tests.
   const ctx = hookContext([superseded, pollResult([{ ...NOTICE, id: "restart-1" }]), CLOSED])
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  const backingOff = await pollUntil(() => ctx.timers.length === 1, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(backingOff).toBe(true)
+  // The restart waits out the first supersede delay before its new poll, so the clock fires it.
+  expect(ctx.timers[0]?.ms).toBe(BRIDGE_RETRY_BACKOFF_MS)
+  ctx.timers[0]?.fire()
   const delivered = await pollUntil(() => ctx.replies.length === 1, {
     attempts: POLL_ATTEMPTS,
     intervalMs: POLL_INTERVAL_MS,
@@ -151,28 +99,6 @@ test("a poll from another caller that supersedes the loop restarts it under a ne
   expect(loopIds[1]).not.toBe(loopIds[0])
   expect(ctx.logs[0]).toBe("makina: bridge loop superseded by another poll; restarting")
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
-})
-
-test("session.end settles the held poll with a zero-wait poll under a new loop id", async () => {
-  const hooks = captureHooks()
-  const ctx = hookContext([CLOSED])
-  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
-  await pollUntil(() => ctx.calls.length === 1, {
-    attempts: POLL_ATTEMPTS,
-    intervalMs: POLL_INTERVAL_MS,
-  })
-  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
-  const settled = await pollUntil(() => ctx.calls.length === 2, {
-    attempts: POLL_ATTEMPTS,
-    intervalMs: POLL_INTERVAL_MS,
-  })
-  expect(settled).toBe(true)
-  expect(ctx.calls[1]).toEqual({
-    server: "plugin:makina:makina",
-    tool: "host_poll",
-    args: { waitMs: 0, loopId: ctx.calls[1]?.args.loopId, token: BRIDGE_TEST_TOKEN },
-  })
-  expect(ctx.calls[1]?.args.loopId).not.toBe(ctx.calls[0]?.args.loopId)
 })
 
 test("model-origin calls to the bridge tools are denied, while the mod and other tools pass", async () => {
@@ -197,22 +123,6 @@ test("model-origin calls to the bridge tools are denied, while the mod and other
   for (const [index, [, expected]] of cases.entries()) {
     expect(results[index]).toEqual(expected)
   }
-})
-
-test("session.end cancels a pending backoff timer and stops the loop silently", async () => {
-  const hooks = captureHooks()
-  const ctx = hookContext([])
-  ctx.$.mcp.call = () => Promise.reject(new Error("down"))
-  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
-  const sleeping = await pollUntil(() => ctx.timers.length === 1, {
-    attempts: POLL_ATTEMPTS,
-    intervalMs: POLL_INTERVAL_MS,
-  })
-  expect(sleeping).toBe(true)
-  expect(ctx.timers[0]).toEqual({ ms: BRIDGE_RETRY_BACKOFF_MS, cancelled: false })
-  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
-  expect(ctx.timers[0].cancelled).toBe(true)
-  expect(ctx.logs.some((line) => line.includes("bridge loop stopped"))).toBe(false)
 })
 
 test("host_poll results are validated, refusals keep their reason, and unknown shapes throw", () => {

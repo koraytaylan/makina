@@ -218,37 +218,55 @@ function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
     token: undefined,
     delivery: options.delivery,
   }
-  let failures = 0
-  let malformed = 0
+  const failures: FailureCount = { consecutive: 0, malformed: 0 }
   return repeatSequentially<ModLoopExit>(async () => {
     if (options.signal.aborted) {
       return "aborted"
     }
     try {
       const exit = await pollCycle(options, session)
-      failures = 0
-      malformed = 0
-      if (exit !== undefined) {
-        return exit
-      }
+      failures.consecutive = 0
+      failures.malformed = 0
+      return exit ?? REPEAT
     } catch (error) {
-      if (error instanceof MalformedPollReply) {
-        malformed += 1
-        if (malformed === MAX_MALFORMED_POLL_REPLIES) {
-          options.ports.report(
-            `host_poll reply is unreadable (${errorMessage(error)}); reload the plugin to restart the bridge`,
-          )
-          return "malformed"
-        }
-      }
-      failures += 1
-      const delay = retryDelayMs(failures)
-      options.ports.report(`bridge loop retrying in ${delay} ms: ${errorMessage(error)}`)
-      await options.ports.sleep(delay, options.signal)
+      return recoverFromFailure(options, failures, error)
     }
-    return REPEAT
   })
 }
 
-export type { DeliveryState, ModLoopExit, ModLoopPorts }
+/** Failed cycles since the last successful poll: all failures, and the malformed replies among them. */
+interface FailureCount {
+  consecutive: number
+  malformed: number
+}
+
+/**
+ * Handles one failed cycle: a failure once the session has ended is the teardown and ends the loop,
+ * an unreadable reply ends it at its cap, and any other failure sleeps before the next poll.
+ */
+async function recoverFromFailure(
+  options: ModLoopOptions,
+  failures: FailureCount,
+  error: unknown,
+): Promise<ModLoopExit | typeof REPEAT> {
+  if (options.signal.aborted) {
+    return "aborted"
+  }
+  if (error instanceof MalformedPollReply) {
+    failures.malformed += 1
+    if (failures.malformed === MAX_MALFORMED_POLL_REPLIES) {
+      options.ports.report(
+        `host_poll reply is unreadable (${errorMessage(error)}); reload the plugin to restart the bridge`,
+      )
+      return "malformed"
+    }
+  }
+  failures.consecutive += 1
+  const delay = retryDelayMs(failures.consecutive)
+  options.ports.report(`bridge loop retrying in ${delay} ms: ${errorMessage(error)}`)
+  await options.ports.sleep(delay, options.signal)
+  return REPEAT
+}
+
+export type { ModLoopExit, ModLoopPorts }
 export { newDeliveryState, runModLoop }

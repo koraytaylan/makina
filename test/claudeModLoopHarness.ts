@@ -9,6 +9,8 @@ import {
   newDeliveryState,
   runModLoop,
 } from "../src/claude/modLoop.ts"
+import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
+import { register } from "../src/claude/register.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, type Json, toolResult } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
@@ -99,3 +101,61 @@ export function run(
     LOOP_TIMEOUT_MS,
   )
 }
+
+/** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
+export function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_TEST_TOKEN}\n`) {
+  const queue = [...polls]
+  const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
+  const replies: Json[] = []
+  const logs: string[] = []
+  const timers: { readonly ms: number; cancelled: boolean; fire: () => void }[] = []
+  const reads: string[] = []
+  const $ = {
+    plugin: { name: "makina", root: "/plugin/root" },
+    clock: {
+      after: (ms: number, fn: () => void) => {
+        const timer = { ms, cancelled: false, fire: fn }
+        timers.push(timer)
+        return {
+          cancel: () => {
+            timer.cancelled = true
+          },
+        }
+      },
+    },
+    mcp: {
+      call: (server: string, tool: string, args: Json) => {
+        calls.push({ server, tool, args })
+        if (tool === "host_reply") {
+          replies.push(args)
+          return Promise.resolve(toolResult({ ok: true, id: String(args.id), status: "acked" }))
+        }
+        return Promise.resolve(queue.shift() ?? CLOSED)
+      },
+    },
+    ui: {
+      log: (text: string) => {
+        logs.push(text)
+      },
+    },
+    fs: {
+      read: (path: string) => {
+        reads.push(path)
+        return Promise.resolve(credentialFile)
+      },
+    },
+  }
+  return { $: $ as unknown as ModHookContext, calls, replies, logs, timers, reads }
+}
+
+/** Captures the session hooks register wires, keyed by event name. */
+export function captureHooks(): Record<string, (...args: unknown[]) => unknown> {
+  const handlers: Record<string, (...args: unknown[]) => unknown> = {}
+  const on = (event: string, handler: (...args: unknown[]) => unknown) => {
+    handlers[event] = handler
+  }
+  register(on as unknown as ModOn)
+  return handlers
+}
+
+export const passThrough = (event: unknown) => event
