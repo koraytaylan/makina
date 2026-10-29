@@ -1982,13 +1982,13 @@ async function implementCommand(
     await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
   }
-  const implementTool = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
+  const implementCallName = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
   try {
     await admitSessionPrompt(api, {
       ...input.prompt,
       sessionID: input.sessionID,
       delivery: mode,
-      text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call ${implementTool} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
+      text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call ${implementCallName} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
     })
   } catch (error) {
     // Like plan and repair, a failed handoff is a notice, never a rejection to the host.

@@ -44,9 +44,7 @@ function bridgeCall(
   return routeCall(
     context,
     { tools: () => [], sessionId: undefined, signal: signal() },
-    name,
-    args,
-    signal(),
+    { name, args, cancel: signal() },
   )
 }
 

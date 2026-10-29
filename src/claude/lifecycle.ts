@@ -181,18 +181,23 @@ async function callCoreTool(
   }
 }
 
+/** One tools/call as the router receives it: its name, its arguments and the client's cancel for that call alone. */
+interface RoutedCall {
+  readonly name: string
+  readonly args: unknown
+  readonly cancel: AbortSignal
+}
+
 /** Routes one tools/call: a bridge tool answers with its JSON result, a core tool with its framed result. */
 async function routeCall(
   bridge: BridgeContext,
   session: CoreSession,
-  name: string,
-  args: unknown,
-  cancel: AbortSignal,
+  call: RoutedCall,
 ): Promise<McpToolCallResult> {
-  if (!isBridgeToolName(name)) {
-    return callCoreTool(session, name, args)
+  if (!isBridgeToolName(call.name)) {
+    return callCoreTool(session, call.name, call.args)
   }
-  const result = await bridgeResult(bridge, name, args, cancel)
+  const result = await bridgeResult(bridge, call.name, call.args, call.cancel)
   return mcpTextResult(JSON.stringify(result), !result.ok)
 }
 
@@ -224,7 +229,7 @@ function serverRouter(context: RouterContext, stop: AbortSignal): McpRouter {
         signal: AbortSignal.any([stop, cancel]),
       }
       try {
-        return await routeCall(bridge, session, name, args, cancel)
+        return await routeCall(bridge, session, { name, args, cancel })
       } finally {
         release()
       }
