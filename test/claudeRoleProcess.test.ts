@@ -7,6 +7,7 @@ import {
   createRoleProcessFactory,
   MAX_ABANDONED_CONTROL_REQUESTS,
   MAX_ROLE_TURN_BYTES,
+  ROLE_PERMISSION_MODE,
 } from "../src/claude/roleProcess.ts"
 import { settleAll } from "../src/dispose.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -184,7 +185,7 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
       "--effort",
       "low",
       "--permission-mode",
-      "dontAsk",
+      ROLE_PERMISSION_MODE,
       "--allowedTools=Read,Write",
       "--disallowedTools=WebFetch,WebSearch",
       "--strict-mcp-config",
