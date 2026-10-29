@@ -142,9 +142,17 @@ export async function writePidRecord(
   return path
 }
 
-/** The text of a valid pid record: the process, its start time and the session it serves. */
-export function recordText(pid: number, startTime: string, sessionId: string): string {
-  return JSON.stringify({ pid, startTime, sessionId })
+/**
+ * The text of a valid pid record: the process, its start time, the session it serves and its owning
+ * engine. The owner defaults to a pid no process holds, so the record is an orphan.
+ */
+export function recordText(
+  pid: number,
+  startTime: string,
+  sessionId: string,
+  owner: { pid: number; startTime: string } = { pid: DEAD_PID, startTime: "1" },
+): string {
+  return JSON.stringify({ pid, startTime, sessionId, owner })
 }
 
 /** A role bridge that records its close and registers nothing. */

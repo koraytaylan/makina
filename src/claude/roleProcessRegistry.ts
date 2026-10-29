@@ -31,15 +31,22 @@ interface ProcessIdentity {
   readonly commandLine: string
 }
 
-/** A role's pid record: the process it started and the session it serves. */
+/** The engine process that started a role: its identity decides whether the role is still supervised. */
+interface OwnerRecord {
+  readonly pid: number
+  readonly startTime: string
+}
+
+/** A role's pid record: the process it started, the session it serves and the engine that owns it. */
 interface PidRecord {
   readonly pid: number
   readonly startTime: string
   readonly sessionId: string
+  readonly owner: OwnerRecord
 }
 
 /** Outcome of reaping a state directory's pid record. */
-type ReapOutcome = "none" | "gone" | "stale" | "reaped"
+type ReapOutcome = "none" | "gone" | "stale" | "owned" | "reaped"
 
 /** Polls, and the wait between them, for a process group to vanish after SIGKILL (about 5 s). */
 const GROUP_SETTLE_POLLS = 50
@@ -81,8 +88,17 @@ function closeLiveRoleProcesses(graceMs: number): Promise<void> {
   )
 }
 
-async function writePidRecord(stateDir: string, record: PidRecord): Promise<void> {
-  await writeFileAtomic(pidRecordPath(stateDir), JSON.stringify(record), {
+/**
+ * Records a role's process under its state directory, naming this engine process as its owner. The
+ * owner identity is read from /proc at write time, so a later engine can tell a live owner from a dead one.
+ */
+async function writePidRecord(stateDir: string, record: Omit<PidRecord, "owner">): Promise<void> {
+  const self = await processIdentity(process.pid)
+  if (self === undefined) {
+    throw new Error(asRefusal("engine process has no identity to record its roles under"))
+  }
+  const owner: OwnerRecord = { pid: process.pid, startTime: self.startTime }
+  await writeFileAtomic(pidRecordPath(stateDir), JSON.stringify({ ...record, owner }), {
     mode: PRIVATE_FILE_MODE,
   })
 }
@@ -108,11 +124,30 @@ async function readPidRecord(stateDir: string): Promise<PidRecord | undefined> {
   if (
     !(isPlainRecord(parsed) && isPositiveSafeInteger(parsed.pid)) ||
     typeof parsed.startTime !== "string" ||
-    typeof parsed.sessionId !== "string"
+    typeof parsed.sessionId !== "string" ||
+    !isOwnerRecord(parsed.owner)
   ) {
     throw new Error(asRefusal(`pid record ${pidRecordPath(stateDir)} is malformed`))
   }
-  return { pid: parsed.pid, startTime: parsed.startTime, sessionId: parsed.sessionId }
+  return {
+    pid: parsed.pid,
+    startTime: parsed.startTime,
+    sessionId: parsed.sessionId,
+    owner: { pid: parsed.owner.pid, startTime: parsed.owner.startTime },
+  }
+}
+
+/** Whether a value is an owner identity: a positive pid and a start-time string. */
+function isOwnerRecord(value: unknown): value is OwnerRecord {
+  return (
+    isPlainRecord(value) && isPositiveSafeInteger(value.pid) && typeof value.startTime === "string"
+  )
+}
+
+/** Whether the engine that owns a record is still the live process it was when it started the role. */
+async function ownerIsLive(owner: OwnerRecord): Promise<boolean> {
+  const identity = await processIdentity(owner.pid)
+  return identity !== undefined && identity.startTime === owner.startTime
 }
 
 /** The identity of a live process, or undefined when no process has this pid. */
@@ -160,6 +195,10 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
   const record = await readPidRecord(stateDir)
   if (record === undefined) {
     return "none"
+  }
+  // A role another live engine supervises is never signalled: only a record whose engine died is an orphan.
+  if (record.owner.pid !== process.pid && (await ownerIsLive(record.owner))) {
+    return "owned"
   }
   const identity = await processIdentity(record.pid)
   if (identity === undefined) {
@@ -221,7 +260,7 @@ async function reapOrphanRoles(stateRoot: string): Promise<void> {
   )
 }
 
-export type { PidRecord, ProcessIdentity, ReapOutcome }
+export type { OwnerRecord, PidRecord, ProcessIdentity, ReapOutcome }
 export {
   closeLiveRoleProcesses,
   isRoleProcessLive,

@@ -111,7 +111,11 @@ test("a pid record round-trips and is private", async () => {
   expect(await readPidRecord(stateDir)).toBeUndefined()
   const record = { pid: 4242, startTime: "77", sessionId: randomUUID() }
   await writePidRecord(stateDir, record)
-  expect(await readPidRecord(stateDir)).toEqual(record)
+  const self = await within(processIdentity(process.pid), "engine identity")
+  expect(await readPidRecord(stateDir)).toEqual({
+    ...record,
+    owner: { pid: process.pid, startTime: self?.startTime ?? "" },
+  })
   expect((await stat(path)).mode % OCTAL_MODE_BITS).toBe(PRIVATE_MODE)
   await removePidRecord(stateDir)
   expect(await readPidRecord(stateDir)).toBeUndefined()
@@ -135,6 +139,51 @@ test("a malformed pid record is refused and kept unchanged", async () => {
 test("reaping a state directory with no pid record does nothing", async () => {
   const stateDir = join(await realpath(await scratch()), "state")
   expect(await reapRecordedRoleProcess(stateDir)).toBe("none")
+})
+
+test("a role whose owning engine is still live is left running and its record kept", async () => {
+  const root = await realpath(await scratch())
+  const engine = sleeper(randomUUID(), root)
+  const child = sleeper(randomUUID(), root)
+  const sessionId = randomUUID()
+  const engineIdentity = await within(processIdentity(engine.pid ?? 0), "engine identity")
+  const identity = await within(processIdentity(child.pid ?? 0), "role identity")
+  const record = {
+    pid: child.pid ?? 0,
+    startTime: identity?.startTime ?? "",
+    sessionId,
+    owner: { pid: engine.pid ?? 0, startTime: engineIdentity?.startTime ?? "" },
+  }
+  await writeFile(join(root, PID_RECORD_FILE), JSON.stringify(record))
+  expect(await reapRecordedRoleProcess(root)).toBe("owned")
+  expect(await processIdentity(child.pid ?? 0)).toBeDefined()
+  expect(await readPidRecord(root)).toEqual(record)
+  child.kill("SIGKILL")
+  engine.kill("SIGKILL")
+  await Promise.all([exitOf(child), exitOf(engine)])
+})
+
+test("a role whose owning engine died is an orphan: its group is reaped", async () => {
+  const root = await realpath(await scratch())
+  const engine = sleeper(randomUUID(), root)
+  const engineIdentity = await within(processIdentity(engine.pid ?? 0), "engine identity")
+  engine.kill("SIGKILL")
+  await exitOf(engine)
+  const sessionId = randomUUID()
+  const child = sleeper(sessionId, root)
+  const identity = await within(processIdentity(child.pid ?? 0), "role identity")
+  await writeFile(
+    join(root, PID_RECORD_FILE),
+    JSON.stringify({
+      pid: child.pid ?? 0,
+      startTime: identity?.startTime ?? "",
+      sessionId,
+      owner: { pid: engine.pid ?? 0, startTime: engineIdentity?.startTime ?? "" },
+    }),
+  )
+  const exit = within(exitOf(child), "orphan exit")
+  expect(await reapRecordedRoleProcess(root)).toBe("reaped")
+  expect(await exit).toEqual({ code: null, signal: "SIGKILL" })
 })
 
 test("a pid record whose process is gone is removed without a signal", async () => {
