@@ -19,7 +19,7 @@ import {
   closeBridges,
   DEFINITIONS,
   openBridge,
-  recordingInvoker,
+  recordingRoleInvoker,
   rpc,
 } from "./claudeRoleBridgeHarness.ts"
 import { within } from "./timing.ts"
@@ -28,7 +28,7 @@ afterEach(closeBridges)
 
 /** A fresh session id and tool list for one registration, with an invoker that records nothing. */
 function registration(tools: string[] = ["task"]) {
-  return { sessionId: crypto.randomUUID(), tools, invoke: recordingInvoker([]) }
+  return { sessionId: crypto.randomUUID(), tools, invoke: recordingRoleInvoker([]) }
 }
 
 /** The message an attempt throws, or undefined when it returns without throwing. */
@@ -48,7 +48,7 @@ test("a registration whose session or invoker is at fault is refused, and stores
   const bridge = openBridge()
   const live = registration()
   bridge.register(live)
-  const invoke = recordingInvoker([])
+  const invoke = recordingRoleInvoker([])
   const cases: [string, () => unknown][] = [
     [
       `role session ${live.sessionId} is already registered`,
@@ -80,7 +80,7 @@ test("a registration whose session or invoker is at fault is refused, and stores
 
 test("a registration whose tools are at fault is refused, and stores nothing", () => {
   const bridge = openBridge()
-  const invoke = recordingInvoker([])
+  const invoke = recordingRoleInvoker([])
   const offered = (tools: string[]) => () =>
     bridge.register({ sessionId: crypto.randomUUID(), tools, invoke })
   const cases: [string, () => unknown][] = [
@@ -97,7 +97,7 @@ test("a registration whose tools are at fault is refused, and stores nothing", (
 test("a refused registration stores no session, so the same id registers afterwards", () => {
   const bridge = openBridge()
   const sessionId = crypto.randomUUID()
-  const invoke = recordingInvoker([])
+  const invoke = recordingRoleInvoker([])
   expect(() => bridge.register({ sessionId, tools: ["nowhere"], invoke })).toThrow(
     "is not an installed tool",
   )

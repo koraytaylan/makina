@@ -47,7 +47,7 @@ interface Answer {
 const bridges: RoleBridge[] = []
 
 /** An invoker that records each call and answers with `text`. */
-function recordingInvoker(calls: Call[], text = "done"): RoleToolInvoker {
+function recordingRoleInvoker(calls: Call[], text = "done"): RoleToolInvoker {
   return (name, args, signal) => {
     calls.push({ name, args, signal })
     const result: McpToolCallResult = { content: [{ type: "text", text }], isError: false }
@@ -154,7 +154,7 @@ export {
   NEWEST_REVISION,
   OLDER_REVISION,
   openBridge,
-  recordingInvoker,
+  recordingRoleInvoker,
   roleHeaders,
   rpc,
   send,
