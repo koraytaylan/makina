@@ -160,4 +160,4 @@ function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   return engineHostParts(config, createEngineInstallations())
 }
 
-export { claudeModelGrammar, createClaudeHost, createEngineInstallations, engineHostParts }
+export { createClaudeHost, createEngineInstallations, engineHostParts }
