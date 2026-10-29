@@ -89,7 +89,7 @@ test("a failed reply write unloads the served session and exits the server with 
       "claude server could not write a reply",
     )
   } finally {
-    server.kill()
+    server.kill("SIGKILL")
     await server.exited
   }
 })
@@ -111,40 +111,47 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
       stdout: "pipe",
       stderr: "ignore",
     })
-    const replies = linesOf(server.stdout)
-    const send = sender(server)
-    send({
-      jsonrpc: "2.0",
-      id: INITIALIZE_ID,
-      method: "initialize",
-      params: { protocolVersion: MCP_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: {} },
-    })
-    await within(replies.next(), "initialize reply", REPLY_TIMEOUT_MS)
-    // The credential is written before the server serves its first line, so it is current now.
-    const token = (await readFile(join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH), "utf8")).trim()
-    send({
-      jsonrpc: "2.0",
-      id: POLL_ID,
-      method: "tools/call",
-      params: {
-        name: "host_poll",
-        arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "signal-loop", token },
-      },
-    })
-    // Stdin is read in order, so the status reply proves the poll line was read before the signal.
-    send({
-      jsonrpc: "2.0",
-      id: STATUS_ID,
-      method: "tools/call",
-      params: { name: "host_status", arguments: { token } },
-    })
-    const answered: string[] = []
-    await within(replyWithId(replies, STATUS_ID, answered), "status reply", REPLY_TIMEOUT_MS)
-    server.kill(signal)
-    await within(drain(replies, answered), "replies after the signal", REPLY_TIMEOUT_MS)
-    expect(await within(server.exited, "server exit", REPLY_TIMEOUT_MS)).toBe(0)
-    const poll = answered.map((line) => JSON.parse(line)).find((reply) => reply.id === POLL_ID)
-    expect(JSON.parse(poll.result.content[0].text)).toMatchObject({ ok: true, closed: true })
+    try {
+      const replies = linesOf(server.stdout)
+      const send = sender(server)
+      send({
+        jsonrpc: "2.0",
+        id: INITIALIZE_ID,
+        method: "initialize",
+        params: { protocolVersion: MCP_PROTOCOL_VERSIONS[0], capabilities: {}, clientInfo: {} },
+      })
+      await within(replies.next(), "initialize reply", REPLY_TIMEOUT_MS)
+      // The credential is written before the server serves its first line, so it is current now.
+      const token = (
+        await readFile(join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH), "utf8")
+      ).trim()
+      send({
+        jsonrpc: "2.0",
+        id: POLL_ID,
+        method: "tools/call",
+        params: {
+          name: "host_poll",
+          arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "signal-loop", token },
+        },
+      })
+      // Stdin is read in order, so the status reply proves the poll line was read before the signal.
+      send({
+        jsonrpc: "2.0",
+        id: STATUS_ID,
+        method: "tools/call",
+        params: { name: "host_status", arguments: { token } },
+      })
+      const answered: string[] = []
+      await within(replyWithId(replies, STATUS_ID, answered), "status reply", REPLY_TIMEOUT_MS)
+      server.kill(signal)
+      await within(drain(replies, answered), "replies after the signal", REPLY_TIMEOUT_MS)
+      expect(await within(server.exited, "server exit", REPLY_TIMEOUT_MS)).toBe(0)
+      const poll = answered.map((line) => JSON.parse(line)).find((reply) => reply.id === POLL_ID)
+      expect(JSON.parse(poll.result.content[0].text)).toMatchObject({ ok: true, closed: true })
+    } finally {
+      server.kill("SIGKILL")
+      await server.exited
+    }
   })
 }
 

@@ -27,19 +27,27 @@ test("the server refuses to start without CLAUDE_PROJECT_DIR, before it writes a
 })
 
 /** Runs the test server entry with exactly `env`, waiting at most EXIT_BOUND_MS. */
-function runServerEntry(env: Record<string, string>): Promise<{ stderr: string; code: number }> {
+async function runServerEntry(
+  env: Record<string, string>,
+): Promise<{ stderr: string; code: number }> {
   const server = Bun.spawn([process.execPath, SERVER_ENTRY], {
     env,
     stdin: "ignore",
     stdout: "ignore",
     stderr: "pipe",
   })
-  return within(
-    Promise.all([new Response(server.stderr).text(), server.exited]).then(([stderr, code]) => ({
-      stderr,
-      code,
-    })),
-    "server startup refusal",
-    EXIT_BOUND_MS,
-  )
+  try {
+    return await within(
+      Promise.all([new Response(server.stderr).text(), server.exited]).then(([stderr, code]) => ({
+        stderr,
+        code,
+      })),
+      "server startup refusal",
+      EXIT_BOUND_MS,
+    )
+  } finally {
+    // A hung entry must not outlive the test that timed out waiting for it.
+    server.kill("SIGKILL")
+    await server.exited
+  }
 }
