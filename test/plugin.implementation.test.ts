@@ -178,6 +178,8 @@ class CommandSessions implements SessionApi {
   readonly reports: string[] = []
   /** Location anchor sessions, kept apart from role children. */
   readonly anchors: Record<string, unknown>[] = []
+  /** Live status sessions the run opened for its host sweeps. */
+  readonly statusSessions: Record<string, unknown>[] = []
   readonly anchorPrompts: string[] = []
   readonly anchorInterrupts: string[] = []
   readonly removedAnchors: string[] = []
@@ -222,6 +224,11 @@ class CommandSessions implements SessionApi {
   }
 
   async create(input?: Record<string, unknown>): Promise<{ id: string }> {
+    // A host sweep's live status session: held like an anchor, never a role.
+    if (String(input?.title).startsWith(`Makina ${RESULT_SLUG} · `)) {
+      this.statusSessions.push(input ?? {})
+      return { id: `status-${this.statusSessions.length}` }
+    }
     if (String(input?.title).endsWith(ANCHOR_TITLE_SUFFIX)) {
       this.anchors.push(input ?? {})
       if (this.anchorCreationUnavailable()) {
@@ -277,11 +284,18 @@ class CommandSessions implements SessionApi {
     return Promise.resolve()
   }
 
+  /** Admit an anchor's or a status session's held turn; whether `sessionId` is one. */
+  private heldPrompt(sessionId: string, text: string): boolean {
+    if (sessionId.startsWith("anchor-")) {
+      this.anchorPrompts.push(text)
+    }
+    return sessionId.startsWith("anchor-") || sessionId.startsWith("status-")
+  }
+
   async prompt(input: Record<string, unknown>): Promise<unknown> {
     const sessionId = String(input.sessionID)
     const text = String(input.text)
-    if (sessionId.startsWith("anchor-")) {
-      this.anchorPrompts.push(text)
+    if (this.heldPrompt(sessionId, text)) {
       return {}
     }
     if (sessionId === "parent") {
@@ -467,6 +481,9 @@ class CommandSessions implements SessionApi {
   heldInterrupts?: Promise<void>
 
   async interrupt({ sessionID }: { sessionID: string }): Promise<unknown> {
+    if (sessionID.startsWith("status-")) {
+      return undefined
+    }
     if (sessionID.startsWith("anchor-")) {
       this.anchorInterrupts.push(sessionID)
       return undefined

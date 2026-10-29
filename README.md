@@ -476,15 +476,44 @@ location's plugin instance and run, once it has gone
 `experimental.location_idle_timeout` (60 minutes by default) without located
 session activity, unless one of its sessions is executing; plugin title updates
 and synthetic messages do not count. While a run is unsettled it therefore keeps
-a visible `Makina run <plan> · keeps this location loaded` child of the invoking
-session executing: the host holds that child's single turn before any model
-request, so it never spends tokens, and interrupts and removes it when the run
-settles. An anchor that stops early is replaced up to four starts; when none can
+a visible `Makina run <plan> · …` child of the invoking session executing: the
+host holds that child's single turn before any model request, so it never spends
+tokens, and interrupts and removes it when the run settles. That child is also
+the run's live status (see [Watching a background run](#watching-a-background-run)). An anchor that stops early is replaced up to four starts; when none can
 hold the location, the invoking conversation is told that the run may be
 interrupted and resumed. Only the invoking conversation's location is anchored,
 so instances loaded for other locations (such as a task worktree, removed once
 its task lands) never adopt the run; when the invoking session cannot be read,
 the checkout root's instance resumes it.
+
+#### Watching a background run
+
+Host work (gates, review batches, fix and landing passes) runs as plugin
+subprocesses, which OpenCode's Shells panel cannot list: only a session's own
+shell tool creates shell jobs there, and server plugins have no API to create
+one. Makina therefore shows a run through what the app does render live, the
+subagent sessions of the invoking chat, their titles and their executing
+spinner:
+
+- **The run session.** `Makina run <plan> · …` stays executing for the whole run
+  and its title follows the run: `working` during task development, or the
+  current host stage with its position, step, elapsed time and ETA, for example
+  `Makina run 0011-… · gates 13/21 · flight-tests-proof · 18m 3s · ~5m
+  remaining`, refreshed at least every 30 seconds.
+- **One session per sweep.** Each gate sweep, integration review, fix pass and
+  landing gets its own executing child of the invoking chat, titled the same way
+  while it runs. When the sweep ends, the session stops executing but is kept,
+  and its transcript receives the sweep's step log: every step in order with
+  its wall-clock time. A held session cannot show new messages while it
+  executes (they would wait in its inbox), which is why the log is posted once
+  the sweep ends. The sweep's outcome is in the run's next milestone in the
+  invoking chat.
+
+These sessions never send a model request, and like the run session their
+executing turn also keeps the location loaded. Task work stays visible as before
+through each task's orchestrator and its developer, reviewer and architect
+sessions.
+
 Loads that find no marker leave saved runs alone without logging anything. When the marker cannot be written or the reload cap is spent, the stop
 is reported as final with the manual `/makina-implement` command. When the
 saved run is not resumed — its preflight refuses, resumption fails, or the

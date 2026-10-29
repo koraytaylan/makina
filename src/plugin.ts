@@ -166,7 +166,7 @@ export interface MakinaHost {
   readonly resumesSavedRuns?: boolean
   /** Keep a background run's invoking location loaded until the returned release settles. */
   readonly keepRunLocationLoaded?: (
-    run: Pick<RunDependencies, "invokingSessionID" | "log" | "plan">,
+    run: Pick<RunDependencies, "invokingSessionID" | "log" | "plan" | "root">,
   ) => () => Promise<void>
 }
 

@@ -66,39 +66,18 @@ async function anchorOnce(
   options: LocationAnchorOptions,
   signal: AbortSignal,
 ): Promise<void> {
-  const input: Record<string, unknown> = { parentID: options.parentID, title: options.title }
-  const model = await parentModel(api, options.parentID, signal)
-  if (model) {
-    input.model = model
-  }
-  const { id } = await boundedHostRequest(
-    (request) => api.create(input, { signal: request }),
-    HOST_REQUEST_TIMEOUT_MS,
-    undefined,
+  const { id, held } = await openHeldSession(api, hold, {
+    parentID: options.parentID,
+    title: options.title,
+    frame: ANCHOR_FRAME,
+    report: options.onLost,
     signal,
-  )
-  const held = hold({ sessionID: id })
+  })
   try {
-    await boundedHostRequest(
-      (request) =>
-        api.prompt(
-          { sessionID: id, text: `${ANCHOR_FRAME}\n${options.title}` },
-          { signal: request },
-        ),
-      HOST_REQUEST_TIMEOUT_MS,
-      undefined,
-      signal,
-    )
-    await boundedHostRequest(
-      () => held.engaged,
-      ANCHOR_ENGAGE_TIMEOUT_MS,
-      "the anchor's turn never reached the hold",
-      signal,
-    )
     options.onHeld(id)
     await executionEnded(api, id, signal)
   } finally {
-    await releaseAnchor(api, id, held, options.onLost)
+    await releaseHeldSession(api, id, held, { report: options.onLost })
   }
 }
 
@@ -106,7 +85,7 @@ async function anchorOnce(
 async function parentModel(
   api: SessionApi,
   parentId: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<Record<string, unknown> | undefined> {
   const info = await boundedHostRequest(
     (request) => api.get({ sessionID: parentId }, { signal: request }),
@@ -141,16 +120,18 @@ function executionEnded(api: SessionApi, sessionId: string, signal: AbortSignal)
 }
 
 /**
- * Interrupt the anchor first, so its step ends without failing, then release the
- * hold, which fails the step should the interrupt not have applied, and remove
- * the session. Each failure is reported and never stops the later steps.
+ * Interrupt a held session first, so its step ends without failing, then release
+ * the hold, which fails the step should the interrupt not have applied, and,
+ * unless `keep`, remove the session. Each failure is reported and never stops
+ * the later steps.
  */
-async function releaseAnchor(
+export async function releaseHeldSession(
   api: SessionApi,
   sessionId: string,
   held: ExecutionHold,
-  report: (message: string) => void,
+  options: { report: (message: string) => void; keep?: boolean },
 ): Promise<void> {
+  const { report, keep = false } = options
   const interrupt = api.interrupt?.bind(api)
   try {
     if (interrupt) {
@@ -160,22 +141,82 @@ async function releaseAnchor(
       )
     }
   } catch (error) {
-    report(`anchor ${sessionId} could not be interrupted: ${errorMessage(error)}`)
+    report(`held session ${sessionId} could not be interrupted: ${errorMessage(error)}`)
   }
   held.release()
+  if (keep) {
+    return
+  }
   try {
     await boundedHostRequest(
       (request) => api.remove({ sessionID: sessionId }, { signal: request }),
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
-    report(`anchor ${sessionId} could not be removed: ${errorMessage(error)}`)
+    report(`held session ${sessionId} could not be removed: ${errorMessage(error)}`)
   }
+}
+
+/**
+ * Create a child of `parentID` (with the parent's model) and hold its single
+ * step before any model request: the session shows as executing until it is
+ * released, yet never sends a model request. Its prompt starts with `frame`, a
+ * frame {@link isAnchorTranscript} recognizes, so a step the host resumes after
+ * a restart, with no hold left to claim it, fails instead of reaching a model.
+ * A failure once the session exists interrupts, releases and removes it,
+ * reporting each cleanup failure to `report`, before the failure is rethrown.
+ */
+export async function openHeldSession(
+  api: OpenCodeSessionApi,
+  hold: NonNullable<OpenCodeSessionApi["holdExecution"]>,
+  options: {
+    parentID: string
+    title: string
+    frame: string
+    report: (message: string) => void
+    signal?: AbortSignal
+  },
+): Promise<{ id: string; held: ExecutionHold }> {
+  const { parentID, title, frame, report, signal } = options
+  const input: Record<string, unknown> = { parentID, title }
+  const model = await parentModel(api, parentID, signal)
+  if (model) {
+    input.model = model
+  }
+  const { id } = await boundedHostRequest(
+    (request) => api.create(input, { signal: request }),
+    HOST_REQUEST_TIMEOUT_MS,
+    undefined,
+    signal,
+  )
+  const held = hold({ sessionID: id })
+  try {
+    await boundedHostRequest(
+      (request) => api.prompt({ sessionID: id, text: `${frame}\n${title}` }, { signal: request }),
+      HOST_REQUEST_TIMEOUT_MS,
+      undefined,
+      signal,
+    )
+    await boundedHostRequest(
+      () => held.engaged,
+      ANCHOR_ENGAGE_TIMEOUT_MS,
+      "the held session's turn never reached the hold",
+      signal,
+    )
+  } catch (error) {
+    await releaseHeldSession(api, id, held, { report })
+    throw error
+  }
+  return { id, held }
 }
 
 /** First line of every anchor prompt; it marks an anchor's transcript for the hold hook. */
 export const ANCHOR_FRAME =
   "[makina location anchor — keeps this location loaded while a background run works; the host holds this turn before any model request]"
+
+/** First line of every run status session's prompt; it marks a status transcript for the hold hook. */
+export const STATUS_FRAME =
+  "[makina run status — shows a background run's current work in its title; the host holds this turn before any model request]"
 
 /** Ending of every anchor session title, after the run it keeps loaded. */
 export const ANCHOR_TITLE_SUFFIX = " · keeps this location loaded"
@@ -216,7 +257,7 @@ export interface LocationAnchorOptions {
   onFailure: (message: string) => void
 }
 
-/** Whether a host transcript starts with an anchor prompt. */
+/** Whether a host transcript starts with an anchor or run status prompt. */
 export function isAnchorTranscript(messages: readonly unknown[]): boolean {
   const [first] = messages
   if (!(isPlainRecord(first) && first.role === "user" && Array.isArray(first.content))) {
@@ -227,7 +268,7 @@ export function isAnchorTranscript(messages: readonly unknown[]): boolean {
       isPlainRecord(part) &&
       part.type === "text" &&
       typeof part.text === "string" &&
-      part.text.startsWith(ANCHOR_FRAME),
+      (part.text.startsWith(ANCHOR_FRAME) || part.text.startsWith(STATUS_FRAME)),
   )
 }
 

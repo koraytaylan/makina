@@ -7,10 +7,12 @@ import {
   stopRequested,
   stopRequestReasonSync,
 } from "./checkpoint.ts"
+import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { codePointPrefix } from "./excerpt.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { withFrontmatter } from "./plan.ts"
 import { integrationChecks } from "./planChecks.ts"
@@ -555,16 +557,65 @@ function queueActivityUpdate(owner: ActivityOwner, update: () => Promise<void>):
   return activityQueues.run(slugDir(owner.root, owner.plan.slug), update)
 }
 
+/** Told each activity snapshot a run publishes, or undefined once it clears its activity. */
+export type RunActivityListener = (activity: FactoryActivity | undefined) => void
+
+/** Process-wide observers of each plan's run activity, keyed by the plan's state directory. */
+function activityListeners(): Map<string, Set<RunActivityListener>> {
+  return reloadSafeRegistry<{ listeners: Map<string, Set<RunActivityListener>> }>(
+    "run-activity-listeners",
+    () => ({ listeners: new Map() }),
+  ).listeners
+}
+
+/** Tell every observer of `owner`'s plan, in issue order, without letting one observer fail the run. */
+function announceActivity(owner: ActivityOwner, activity: FactoryActivity | undefined): void {
+  for (const listener of activityListeners().get(slugDir(owner.root, owner.plan.slug)) ?? []) {
+    try {
+      listener(activity)
+    } catch (error) {
+      // An observer only renders progress; its failure never reaches the run it observes.
+      appendDiagnostic(`run activity observer failed: ${errorMessage(error)}`)
+    }
+  }
+}
+
+/**
+ * Observe the activity of plan `slug` in `root` as each snapshot is written,
+ * in issue order; the returned function stops observing.
+ */
+export function observeRunActivity(
+  root: string,
+  slug: string,
+  listener: RunActivityListener,
+): () => void {
+  const key = slugDir(root, slug)
+  const listeners = activityListeners()
+  const observers = listeners.get(key) ?? new Set<RunActivityListener>()
+  listeners.set(key, observers)
+  observers.add(listener)
+  return () => {
+    observers.delete(listener)
+    if (observers.size === 0 && listeners.get(key) === observers) {
+      listeners.delete(key)
+    }
+  }
+}
+
 /** Replace this plan's activity snapshot, in issue order with every other activity update. */
 export function writeRunActivity(owner: ActivityOwner, activity: FactoryActivity): Promise<void> {
-  return queueActivityUpdate(owner, () =>
-    writeFactoryActivity(owner.root, owner.plan.slug, activity),
-  )
+  return queueActivityUpdate(owner, async () => {
+    await writeFactoryActivity(owner.root, owner.plan.slug, activity)
+    announceActivity(owner, activity)
+  })
 }
 
 /** Remove this plan's activity snapshot after every activity update issued before it. */
 export function clearRunActivity(owner: ActivityOwner): Promise<void> {
-  return queueActivityUpdate(owner, () => clearFactoryActivity(owner.root, owner.plan.slug))
+  return queueActivityUpdate(owner, async () => {
+    await clearFactoryActivity(owner.root, owner.plan.slug)
+    announceActivity(owner, undefined)
+  })
 }
 
 /**

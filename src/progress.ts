@@ -127,3 +127,55 @@ export function formatRemaining(activity: FactoryActivity, now = Date.now()): st
   const remaining = estimateRemainingMs(activity, now)
   return remaining === undefined ? "remaining ∞" : `~${formatDuration(remaining)} remaining`
 }
+
+/** `position/total ` for a step or activity with a known total, otherwise nothing. */
+function positionPrefix(position: number, total: number): string {
+  if (total <= 0) {
+    return ""
+  }
+  return `${position}/${total} `
+}
+
+function activityProgress(activity: FactoryActivity, now: number): string {
+  const position = positionPrefix(activity.completed, activity.total)
+  return `${activity.stage} ${position}· ${activity.label} · ${formatDuration(now - activity.startedAt)} · ${formatRemaining(activity, now)}`
+}
+
+/** One step a sweep reported: its label, position and wall-clock span. */
+export interface SweepStep {
+  label: string
+  position: number
+  total: number
+  startedAt: number
+  endedAt?: number
+}
+
+/** The run status title: the plan, the current host stage and its progress. */
+export function runStatusTitle(
+  slug: string,
+  activity: FactoryActivity | undefined,
+  now: number,
+): string {
+  if (!activity) {
+    return `Makina run ${slug} · working`
+  }
+  return `Makina run ${slug} · ${activityProgress(activity, now)}`
+}
+
+/** A sweep's title: its stage, step position, current step, elapsed time and ETA. */
+export function sweepTitle(slug: string, activity: FactoryActivity, now: number): string {
+  return `Makina ${slug} · ${activityProgress(activity, now)}`
+}
+
+/** The step log posted into a finished sweep's transcript. */
+export function sweepLog(
+  slug: string,
+  sweep: { stage: FactoryActivity["stage"]; steps: SweepStep[] },
+  now: number,
+): string {
+  const lines = sweep.steps.map(
+    (step) =>
+      `- ${positionPrefix(step.position, step.total)}${step.label} · ${formatDuration((step.endedAt ?? now) - step.startedAt)}`,
+  )
+  return `Makina ${slug} · ${sweep.stage} finished; steps in order, each with its wall-clock time (the run's next milestone in the invoking chat names its outcome):\n${lines.join("\n")}`
+}

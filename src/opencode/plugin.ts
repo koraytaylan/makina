@@ -20,8 +20,8 @@ import {
   type SessionApi,
 } from "../sessions.ts"
 import { moveInitializedSession } from "./initSession.ts"
-import { anchorTitle, startLocationAnchor } from "./locationAnchor.ts"
 import { addMakinaTool, pluginSessions } from "./pluginSessions.ts"
+import { startRunStatus } from "./runStatus.ts"
 
 /** The core's view of one OpenCode plugin instance. */
 function openCodeHost(
@@ -53,13 +53,16 @@ function openCodeHost(
     moveSession: sessionMover(context, api),
     // OpenCode unloads an idle location, and with it this run, and a background
     // run has no executing session of its own there, so an anchor holds the
-    // invoking location until the run settles.
-    keepRunLocationLoaded: ({ invokingSessionID, log, plan }) => {
+    // invoking location until the run settles; it also shows the run's live
+    // status, with an executing child session per host sweep.
+    keepRunLocationLoaded: ({ invokingSessionID, log, plan, root }) => {
       const { slug, relPath: planPath } = plan
       const notify = notifier(api, invokingSessionID)
-      return startLocationAnchor(api, {
+      return startRunStatus(api, {
         parentID: invokingSessionID,
-        title: anchorTitle(slug),
+        root,
+        slug,
+        report: (message) => appendDiagnostic(`run status for ${slug}: ${message}`),
         onHeld: (sessionId) =>
           appendDiagnostic(`location anchor ${sessionId} holds the location of ${slug}`),
         onLost: (message) => appendDiagnostic(`location anchor for ${slug} lost: ${message}`),
