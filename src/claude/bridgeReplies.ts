@@ -5,7 +5,9 @@
 
 import { isPlainRecord } from "../record.ts"
 import {
+  BRIDGE_POLL_TOOL,
   BRIDGE_REFUSAL_REASONS,
+  BRIDGE_REPLY_TOOL,
   type BridgeRefusal,
   bridgeRefusal,
   type HostPollResult,
@@ -54,7 +56,7 @@ function parseBridgeEnvelope(
 
 /** Validates host_poll's raw result; throws on any shape it does not recognize. */
 function parseHostPollResult(value: unknown): HostPollResult {
-  const envelope = parseBridgeEnvelope(value, "host_poll")
+  const envelope = parseBridgeEnvelope(value, BRIDGE_POLL_TOOL)
   if ("refusal" in envelope) {
     return envelope.refusal
   }
@@ -71,7 +73,7 @@ function parseHostPollResult(value: unknown): HostPollResult {
 
 /** Validates host_reply's raw result; throws on any shape it does not recognize. */
 function parseHostReplyResult(value: unknown): HostReplyResult {
-  const envelope = parseBridgeEnvelope(value, "host_reply")
+  const envelope = parseBridgeEnvelope(value, BRIDGE_REPLY_TOOL)
   if ("refusal" in envelope) {
     return envelope.refusal
   }
