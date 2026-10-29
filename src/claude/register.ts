@@ -8,6 +8,7 @@
 import { doublingBackoffMs } from "../backoff.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import {
   BRIDGE_POLL_TOOL,
@@ -57,15 +58,24 @@ function mcpToolName(pluginName: string, tool: string): string {
  * A poll from another caller can supersede this loop while the session lives; the loop then restarts
  * under a new id after a doubling delay per consecutive supersede, so two live loops cannot
  * supersede each other in a hot loop, and a foreign poll never leaves the session without its bridge.
- * `supersedes` counts the consecutive supersedes this restart chain has absorbed.
+ * `supersedes` counts the consecutive supersedes this restart chain has absorbed; a loop that
+ * completed a poll of its own was healthy, so its supersede starts the chain over at the base delay.
  */
 function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void {
   const delivery = reloadSafeRegistry("claudeModDelivery", newDeliveryState)
-  runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal, delivery }).then(
+  const health: { polled: boolean } = { polled: false }
+  const ports = bridgePorts($, () => {
+    health.polled = true
+  })
+  runModLoop({ loopId: newLoopId(), ports, signal, delivery }).then(
     (exit) => {
       if (exit === "superseded" && !signal.aborted) {
         logTranscript($, SUPERSEDED_LOOP_TEXT)
-        const attempt = supersedes + 1
+        // A healthy restart counts as the first supersede of a fresh chain.
+        let attempt = supersedes + 1
+        if (health.polled) {
+          attempt = 1
+        }
         const delay = doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, attempt)
         sleepFor($, delay, signal).then(() => {
           if (!signal.aborted) {
@@ -89,7 +99,7 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
 async function settleHeldPoll($: ModHookContext): Promise<void> {
   try {
     const token = await readBridgeToken($)
-    await bridgePorts($).poll({ waitMs: 0, loopId: newLoopId(), token })
+    await bridgePorts($, noop).poll({ waitMs: 0, loopId: newLoopId(), token })
   } catch (error) {
     logTranscript($, `session end could not settle the held poll: ${errorMessage(error)}`)
   }
@@ -108,12 +118,13 @@ function isBridgeTool($: ModHookContext, tool: string): boolean {
 }
 
 /** Wires the loop to the plugin's MCP server, the credential file, the clock and the transcript. */
-function bridgePorts($: ModHookContext): ModLoopPorts {
+function bridgePorts($: ModHookContext, pollCompleted: () => void): ModLoopPorts {
   const server = `plugin:${$.plugin.name}:${MAKINA_MCP_SERVER_KEY}`
   return {
     poll: (args) => $.mcp.call(server, BRIDGE_POLL_TOOL, { ...args }),
     reply: (args) => $.mcp.call(server, BRIDGE_REPLY_TOOL, { ...args }),
     apply: (request) => applyRequest($, request),
+    pollCompleted,
     sleep: (ms, signal) => sleepFor($, ms, signal),
     readToken: () => readBridgeToken($),
     report: (message) => {

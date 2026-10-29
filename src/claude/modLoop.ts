@@ -106,6 +106,7 @@ async function pollCycle(
   if (polled.superseded) {
     return "superseded"
   }
+  options.ports.pollCompleted()
   if (polled.closed) {
     return "closed"
   }
@@ -199,6 +200,8 @@ interface ModLoopPorts {
   readonly reply: (args: HostReplyArguments) => Promise<unknown>
   /** Applies one request on Claude's surface; its return value becomes the reply payload. */
   readonly apply: (request: HostRequest) => BridgeJson
+  /** Called after each host_poll answer that neither failed nor superseded this loop. */
+  readonly pollCompleted: () => void
   /** Resolves after `ms`, or early once `signal` aborts. */
   readonly sleep: (ms: number, signal: AbortSignal) => Promise<void>
   /** Reads the bridge credential; rejects while it is unavailable. */

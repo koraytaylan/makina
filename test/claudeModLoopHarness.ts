@@ -63,6 +63,7 @@ export function scriptedPorts(script: Script) {
       log.replies.push(args)
       return settle(replyScript.shift() ?? replyResult(args.id))
     },
+    pollCompleted: () => undefined,
     apply: (request) => {
       if (applyFailures > 0) {
         applyFailures -= 1

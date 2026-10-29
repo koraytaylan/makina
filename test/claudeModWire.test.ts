@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { doublingBackoffMs } from "../src/backoff.ts"
 import {
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
@@ -106,6 +107,59 @@ test("a poll from another caller that supersedes the loop restarts it under a ne
   expect(loopIds).toHaveLength(RESTART_POLL_COUNT)
   expect(loopIds[1]).not.toBe(loopIds[0])
   expect(ctx.logs[0]).toBe(`${MOD_LOG_PREFIX}: ${SUPERSEDED_LOOP_TEXT}`)
+  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
+})
+
+/** Restart delays of a three-deep supersede chain: the base delay, then doubled, then doubled again. */
+const CHAIN_DEPTH = 3
+const THREE_DEEP_CHAIN_DELAYS_MS = Array.from({ length: CHAIN_DEPTH }, (_, index) =>
+  doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, index + 1),
+)
+
+/** Waits for the next supersede backoff the restart chain schedules, then fires it so the chain restarts. */
+async function fireNextRestartBackoff(ctx: ReturnType<typeof hookContext>): Promise<void> {
+  const index = ctx.timers.length
+  const scheduled = await pollUntil(() => ctx.timers.length > index, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  if (scheduled) {
+    ctx.timers[index]?.fire()
+  }
+}
+
+test("consecutive supersedes without a healthy poll keep doubling the restart delay", async () => {
+  const hooks = captureHooks()
+  const superseded = toolResult({ ok: true, items: [], closed: false, superseded: true })
+  const ctx = hookContext([superseded, superseded, superseded, CLOSED])
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  await fireNextRestartBackoff(ctx)
+  await fireNextRestartBackoff(ctx)
+  await fireNextRestartBackoff(ctx)
+  expect(ctx.timers.map((timer) => timer.ms)).toEqual(THREE_DEEP_CHAIN_DELAYS_MS)
+  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
+})
+
+test("a restarted loop that completes a poll resets the restart delay for its next supersede", async () => {
+  const hooks = captureHooks()
+  const superseded = toolResult({ ok: true, items: [], closed: false, superseded: true })
+  // Three supersedes accumulate; the third restart then completes a healthy poll before its own supersede.
+  const healthy = pollResult([{ ...NOTICE, id: "restart-healthy" }])
+  const ctx = hookContext([superseded, superseded, superseded, healthy, superseded, CLOSED])
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  await fireNextRestartBackoff(ctx)
+  await fireNextRestartBackoff(ctx)
+  await fireNextRestartBackoff(ctx)
+  await fireNextRestartBackoff(ctx)
+  expect(ctx.timers.map((timer) => timer.ms)).toEqual([
+    ...THREE_DEEP_CHAIN_DELAYS_MS,
+    BRIDGE_RETRY_BACKOFF_MS,
+  ])
+  const delivered = await pollUntil(() => ctx.replies.length === 1, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(delivered).toBe(true)
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
 })
 
