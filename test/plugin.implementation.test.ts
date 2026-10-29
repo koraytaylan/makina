@@ -537,7 +537,7 @@ test("implementation command is recorded before returning and never waits for fa
     delivery: "queue",
   } as never)
   expect(api.parentPrompts[0]).toStartWith("/makina-implement 1\n")
-  expect(api.parentPrompts[0]).toContain('call makina_implement exactly once with {"plan":"1"}')
+  expect(api.parentPrompts[0]).toContain('call tools.makina.implement exactly once with {"plan":"1"}')
   expect(api.parentPrompts[0]).toContain("do not acknowledge them individually")
   expect(api.parentInputs[0]?.delivery).toBe("queue")
   expect((await api.context({ sessionID: "parent" }))[0]).toMatchObject({ type: "user" })

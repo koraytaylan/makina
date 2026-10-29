@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve, sep } from "node:path"
 import { DEFAULT_BASE_BRANCH } from "./config.ts"
 import { isMissingFileError } from "./fsPath.ts"
 import { currentBranch, git, gitOk, MAKINA_DIR, resolveRevision, tryRepositoryRoot } from "./git.ts"
-import { PLAN_GUIDE } from "./planGuide.ts"
+import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
@@ -42,7 +42,8 @@ export async function initializeMakina(
   await ensureDirectory(join(root, "docs"))
   await ensureDirectory(plansDirPath(root))
   await ensureDirectory(join(root, MAKINA_DIR))
-  const guide = await createFile(join(plansDirPath(root), PLAN_GUIDE_FILE), PLAN_GUIDE)
+  // /makina-init is an OpenCode command, whose tools are Code Mode members.
+  const guide = await createFile(join(plansDirPath(root), PLAN_GUIDE_FILE), planGuide("code-mode"))
   const ignore = await createFile(
     join(root, MAKINA_DIR, ".gitignore"),
     "# Local Makina runtime state and settings.\n/*\n!/.gitignore\n",

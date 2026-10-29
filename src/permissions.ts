@@ -1,3 +1,5 @@
+import type { ToolCalling } from "./types.ts"
+
 /**
  * Permission names of the plugin's own tools: the registered tool permissions
  * and every role allow/deny rule refer to these, so a rule can never name a
@@ -34,6 +36,17 @@ export function bareToolName(permission: string): string {
     )
   }
   return permission.slice(MAKINA_PERMISSION_PREFIX.length)
+}
+
+/**
+ * How a prompt names one core tool by its bare name: the bare MCP name on a direct host, the Code Mode
+ * member otherwise.
+ */
+export function toolCallName(toolCalling: ToolCalling, bareName: string): string {
+  if (toolCalling === "direct") {
+    return bareName
+  }
+  return `tools.${MAKINA_TOOL_NAMESPACE.name}.${bareName}`
 }
 
 /** Frame a Makina tool's result value as the JSON text every host returns to the model. */

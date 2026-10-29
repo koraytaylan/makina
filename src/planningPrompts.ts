@@ -1,4 +1,4 @@
-import { bareToolName, MAKINA_PERMISSIONS } from "./permissions.ts"
+import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
@@ -9,14 +9,6 @@ const PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.plan)
 const VERIFY_TOOL = bareToolName(MAKINA_PERMISSIONS.verify)
 /** Model-facing name of the plan validator, from the permission registry. */
 const VALIDATE_PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.validatePlan)
-
-/** How the model's prompt names one core tool: the bare MCP name on a direct host, the Code Mode member otherwise. */
-function toolCallName(toolCalling: ToolCalling, tool: string): string {
-  if (toolCalling === "direct") {
-    return tool
-  }
-  return `tools.makina.${tool}`
-}
 
 /** Keep attachment identities, dropping mention offsets invalidated by role-prompt rewriting. */
 export function planningAttachments(input: PromptAttachments = {}): PromptAttachments {

@@ -65,7 +65,13 @@ import {
   planCommandPrefixPattern,
   stopPlanCommandPrefixPattern,
 } from "./patterns.ts"
-import { MAKINA_PERMISSIONS, type MakinaPermissionName, toolResult } from "./permissions.ts"
+import {
+  bareToolName,
+  MAKINA_PERMISSIONS,
+  type MakinaPermissionName,
+  toolCallName,
+  toolResult,
+} from "./permissions.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
 import { PLANNING_ACTIONS, Planning, type PlanningAction } from "./planning.ts"
 import {
@@ -1847,7 +1853,7 @@ function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCom
   const { api, repairs } = workflows
   return [
     initCommandDefinition(api, host.moveSession),
-    implementCommandDefinition(api),
+    implementCommandDefinition(api, toolCallingOf(host)),
     planCommandDefinition({ ...workflows, toolCalling: toolCallingOf(host) }),
     approvalCommandDefinition(workflows),
     repairCommandDefinition(api, repairs),
@@ -1944,17 +1950,21 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
   }
 }
 
-function implementCommandDefinition(api: SessionApi): MakinaCommand {
+function implementCommandDefinition(api: SessionApi, toolCalling: ToolCalling): MakinaCommand {
   return {
     name: "makina-implement",
     description:
       "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards.",
-    execute: (input) => implementCommand(api, input),
+    execute: (input) => implementCommand(api, toolCalling, input),
   }
 }
 
 /** Record the command in the main conversation and return as soon as its prompt is admitted. */
-async function implementCommand(api: SessionApi, input: CommandRequest): Promise<void> {
+async function implementCommand(
+  api: SessionApi,
+  toolCalling: ToolCalling,
+  input: CommandRequest,
+): Promise<void> {
   const mode = input.delivery ?? "steer"
   const raw = commandArgument(input.prompt.text, implementCommandPrefixPattern)
   const notify = notifier(api, input.sessionID)
@@ -1972,12 +1982,13 @@ async function implementCommand(api: SessionApi, input: CommandRequest): Promise
     await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
   }
+  const implementTool = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
   try {
     await admitSessionPrompt(api, {
       ...input.prompt,
       sessionID: input.sessionID,
       delivery: mode,
-      text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call makina_implement exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
+      text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call ${implementTool} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
     })
   } catch (error) {
     // Like plan and repair, a failed handoff is a notice, never a rejection to the host.

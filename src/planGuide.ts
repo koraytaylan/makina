@@ -1,5 +1,14 @@
-/** Portable authoring and execution contract installed by /makina-init. */
-export const PLAN_GUIDE = `# Makina plans
+import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
+import type { ToolCalling } from "./types.ts"
+
+/**
+ * Authoring and execution contract installed by /makina-init, naming each core tool as the host
+ * that will call it names it.
+ */
+export function planGuide(toolCalling: ToolCalling): string {
+  const validatePlan = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.validatePlan))
+  const verify = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.verify))
+  return `# Makina plans
 
 A Makina plan is an approved, executable specification: an objective and scope,
 architecture and safety invariants, a dependency graph of independently verifiable
@@ -63,7 +72,7 @@ and the graph acyclic; new plans may contain only unattended factory implementat
 so gated or externally owned tasks, verification/validation-only packets, all-gated
 plans and historical monolithic task lists are refused.
 Task count and wave width are not capped by execution concurrency.
-Validate drafts with makina_validate_plan and resolve every issue, including its
+Validate drafts with ${validatePlan} and resolve every issue, including its
 static baseline-source readiness report, before approval.
 
 ## Commence implementation
@@ -155,7 +164,7 @@ frontmatter and their docs/plans/STATUS.md roll-up row before implementation sta
 The host owns scheduling, isolated worktrees, branches, commits, gates, retries,
 independent read-only reviews, task acceptance, landing OIDs, and final landing.
 Task orchestrators delegate to developers, reviewers, and architects; developer
-and reviewer roles request configured lightweight checks through makina_verify,
+and reviewer roles request configured lightweight checks through ${verify},
 not raw shell commands; architects may diagnose with broader checks.
 Never substitute a worker's COMPLETE report for successful host proofs and a
 fresh independent ACCEPT verdict with zero findings.
@@ -181,3 +190,4 @@ ignores all local .makina runtime state and settings, including factory.toml, an
 adds those ignore rules and untracks a previously committed factory.toml without
 changing its content; drafts and build caches normally live outside the repository.
 `
+}
