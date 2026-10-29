@@ -248,7 +248,7 @@ test("a refused interrupt rejects with the refusal and leaves the turn running",
   const { role } = await startStub(scratch, { [STUB_MODE]: "interrupt-error" })
   await within(role.send("admission-1", "task"), "send")
   await expect(within(role.interrupt(NO_SIGNAL), "refused interrupt")).rejects.toThrow(
-    "role control request refused: nothing to interrupt",
+    "refused: role control request: nothing to interrupt",
   )
   expect(turnEventsOf(role)).toEqual([])
   await within(role.close(CLOSE_GRACE_MS), "close")
