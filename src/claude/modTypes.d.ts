@@ -52,7 +52,7 @@ interface ModMcp {
 
 /** UI services: `log` writes a line without starting a model turn. */
 interface ModUi {
-  log: (text: string, options: { readonly to: "transcript" | "debug" }) => void
+  log: (text: string, options: { readonly to: "transcript" }) => void
 }
 
 /** Filesystem services on absolute paths. */
