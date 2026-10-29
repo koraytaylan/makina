@@ -55,6 +55,9 @@ const RULES_FILE = "rules.json"
 
 const ROLE_RECORD_FILE = "role.json"
 
+/** The refusal for a state directory whose role record lacks a string session id or a boolean turn marker. */
+const ROLE_RECORD_MALFORMED = "role record in the state directory is malformed"
+
 /**
  * Records the process's identity, tracks it, and runs the initialize handshake. Any failure throws
  * to {@link startSession}, which kills the group and waits for the exit.
@@ -124,13 +127,13 @@ async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: bool
     throw new Error(asRefusal("role record in the state directory is not JSON"))
   }
   if (!isPlainRecord(record) || typeof record.sessionId !== "string") {
-    throw new Error(asRefusal("role record in the state directory is malformed"))
+    throw new Error(asRefusal(ROLE_RECORD_MALFORMED))
   }
   if (record.sessionId !== spec.sessionId) {
     throw new Error(asRefusal(`state directory belongs to role session ${record.sessionId}`))
   }
   if (typeof record.turnSent !== "boolean") {
-    throw new Error(asRefusal("role record in the state directory is malformed"))
+    throw new Error(asRefusal(ROLE_RECORD_MALFORMED))
   }
   return { turnSent: record.turnSent }
 }
@@ -268,4 +271,11 @@ export function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void
   )
 }
 
-export { AUTO_MEMORY_VARIABLE, MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE, STREAM_LOG_FILE }
+export {
+  AUTO_MEMORY_VARIABLE,
+  MCP_CONFIG_FILE,
+  ROLE_RECORD_FILE,
+  ROLE_RECORD_MALFORMED,
+  RULES_FILE,
+  STREAM_LOG_FILE,
+}

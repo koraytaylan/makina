@@ -7,6 +7,7 @@ import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegis
 import {
   AUTO_MEMORY_VARIABLE,
   ROLE_RECORD_FILE,
+  ROLE_RECORD_MALFORMED,
   RULES_FILE,
 } from "../src/claude/roleProcessStart.ts"
 import { MAX_ABANDONED_CONTROL_REQUESTS, ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
@@ -159,9 +160,7 @@ test("a record without its turn marker is refused as malformed before anything i
   const spec = stubSpec(root, SESSION_ID)
   await mkdir(spec.stateDir, { recursive: true })
   await writeFile(join(spec.stateDir, ROLE_RECORD_FILE), JSON.stringify({ sessionId: SESSION_ID }))
-  expect(await startRejection(root, spec)).toBe(
-    "refused: role record in the state directory is malformed",
-  )
+  expect(await startRejection(root, spec)).toBe(`refused: ${ROLE_RECORD_MALFORMED}`)
   expect(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8")).toBe(
     JSON.stringify({ sessionId: SESSION_ID }),
   )
