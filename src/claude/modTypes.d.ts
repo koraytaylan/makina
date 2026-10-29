@@ -11,6 +11,7 @@ interface ModEvents {
   readonly "session.start": ModSessionStart
   readonly "session.end": ModSessionEnd
   readonly "tool.call": ModToolCall
+  readonly "turn.step": ModTurnStep
 }
 
 /** session.start input: the session's launch directory and interactivity. */
@@ -27,6 +28,11 @@ interface ModSessionEnd {
 /** tool.call input: the tool's full MCP name, as Claude Code reports it. */
 interface ModToolCall {
   readonly tool: string
+}
+
+/** turn.step input: the effort the step runs at, as Claude reports it. */
+interface ModTurnStep {
+  readonly effort: string | number
 }
 
 /** A timer returned by `$.clock.after`; cancelling after it fired is a no-op. */
@@ -50,9 +56,23 @@ interface ModMcp {
   call: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
 }
 
-/** UI services: `log` writes a line without starting a model turn. */
+/** UI services: `log` writes a line without starting a model turn; `toast` shows a transient notice. */
 interface ModUi {
   log: (text: string, options: { readonly to: "transcript" }) => void
+  toast: (text: string) => void
+}
+
+/** Result of `prompt.submit`: the prompt it submitted, or the reason a hook dropped it. */
+type ModSubmitResult = { readonly text: string } | { readonly drop: string }
+
+/** Prompt services: `submit` admits a prompt as the person's next model turn. */
+interface ModPrompt {
+  submit: (input: { readonly text: string }) => Promise<ModSubmitResult>
+}
+
+/** Session services: `model` reads the main session's model reference in the host grammar. */
+interface ModSession {
+  model: () => string | Promise<string>
 }
 
 /** Filesystem services on absolute paths. */
@@ -67,6 +87,8 @@ interface ModHookContext {
   readonly mcp: ModMcp
   readonly ui: ModUi
   readonly fs: ModFs
+  readonly prompt: ModPrompt
+  readonly session: ModSession
 }
 
 /** Who issued a tool call: the plugin that owns the tool, or the core engine for model calls. */
@@ -86,4 +108,4 @@ type ModOn = <K extends keyof ModEvents>(event: K, handler: ModHandler<ModEvents
 /** The module's exported `register` function, called once per mod load. */
 type Register = (on: ModOn) => void
 
-export type { ModHookContext, ModOn, Register }
+export type { ModHookContext, ModOn, ModSubmitResult, ModTurnStep, Register }

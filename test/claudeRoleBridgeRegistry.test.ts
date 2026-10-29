@@ -137,7 +137,11 @@ const FACTS_MODEL = "claude-opus-5-5[1m]"
 test("a host_facts call without the bridge token is unauthorized, and the store keeps its facts", () => {
   const store = createMainSessionFacts()
   expect(store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)).toEqual({ ok: true, changed: true })
-  const refusal = { ok: false, reason: "unauthorized", message: UNAUTHORIZED_MESSAGE }
+  const refusal = {
+    ok: false as const,
+    reason: "unauthorized" as const,
+    message: UNAUTHORIZED_MESSAGE,
+  }
   expect(store.record(factsArgs("other", { effort: "low" }), FACTS_TOKEN)).toEqual(refusal)
   expect(store.record({ model: "opus", effort: "low" }, FACTS_TOKEN)).toEqual(refusal)
   expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
@@ -146,7 +150,11 @@ test("a host_facts call without the bridge token is unauthorized, and the store 
 test("host_facts arguments that are not exactly the two bounded facts are invalid, and the store keeps its facts", () => {
   const store = createMainSessionFacts()
   store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)
-  const refusal = { ok: false, reason: "invalid-arguments", message: FACTS_INVALID_MESSAGE }
+  const refusal = {
+    ok: false as const,
+    reason: "invalid-arguments" as const,
+    message: FACTS_INVALID_MESSAGE,
+  }
   const refused = [
     factsArgs(FACTS_TOKEN, { extra: 1 }),
     { model: "opus", token: FACTS_TOKEN },

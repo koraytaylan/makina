@@ -12,6 +12,7 @@ const MOD_GRAPH_FILES = [
   "src/backoff.ts",
   "src/claude/bridgeProtocol.ts",
   "src/claude/bridgeReplies.ts",
+  "src/claude/bridgeRequests.ts",
   "src/claude/modLoop.ts",
   "src/claude/register.ts",
   "src/errorMessage.ts",

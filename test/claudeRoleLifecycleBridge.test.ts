@@ -1,10 +1,14 @@
 import { expect, test } from "bun:test"
 import { MAX_MCP_LINE_BYTES } from "../src/claude/contract.ts"
-import { startRoleBridge } from "../src/claude/roleBridge.ts"
-import type { RoleBridge } from "../src/claude/roleContract.ts"
+import { createRoleBridge, ROLE_SESSION_HEADER } from "../src/claude/roleBridge.ts"
+import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { fixtureTool, initializeRequest } from "./claudeMcpHarness.ts"
 import { LABEL, recordingInvoker, textAnswer } from "./claudeRoleLifecycleFixtures.ts"
 import { within } from "./timing.ts"
+
+const ROLE_IDS: Record<string, string> = Object.fromEntries(
+  ["r1", "r2", "r3", "r4", "r5", "r6", "r7"].map((name) => [name, crypto.randomUUID()]),
+)
 
 /** HTTP statuses the role bridge answers with. */
 const OK_STATUS = 200
@@ -24,13 +28,33 @@ const CALL_ID = 4
 const TASK_TOOL = "makina_task"
 const VERIFY_TOOL = "makina_verify"
 
-/** POSTs one body to the role bridge with an optional bearer token. */
-function post(bridge: RoleBridge, token: string | undefined, body: string): Promise<Response> {
+/** The session each registered bearer token belongs to, so requests carry the header the bridge checks. */
+const SESSION_OF_TOKEN = new Map<string, string>()
+
+/** Registers one role and remembers its session for the requests that present its token. */
+function registerRole(
+  bridge: RoleBridge,
+  entry: { sessionId: string; tools: readonly string[]; invoke: RoleToolInvoker },
+): { token: string } {
+  const registration = bridge.register(entry)
+  SESSION_OF_TOKEN.set(registration.token, entry.sessionId)
+  return registration
+}
+
+/** The request headers a role presents: its bearer token and the session id that token belongs to. */
+function roleHeaders(token: string | undefined): Record<string, string> {
   const headers: Record<string, string> = { "content-type": "application/json" }
   if (token !== undefined) {
     headers.authorization = `Bearer ${token}`
+    const sessionId = SESSION_OF_TOKEN.get(token)
+    if (sessionId !== undefined) headers[ROLE_SESSION_HEADER] = sessionId
   }
-  return fetch(bridge.url, { method: "POST", headers, body })
+  return headers
+}
+
+/** POSTs one body to the role bridge with an optional bearer token. */
+function post(bridge: RoleBridge, token: string | undefined, body: string): Promise<Response> {
+  return fetch(bridge.url, { method: "POST", headers: roleHeaders(token), body })
 }
 
 /** The JSON-RPC message of a reply body. */
@@ -49,11 +73,11 @@ function callRequest(id: number, name: string, args: Record<string, unknown>): s
 }
 
 test("the role bridge refuses a request without a registered bearer token and invokes nothing", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
   try {
     const recorder = recordingInvoker()
-    const { token } = bridge.register({
-      sessionId: "r1",
+    const { token } = registerRole(bridge, {
+      sessionId: ROLE_IDS.r1,
       tools: [TASK_TOOL],
       invoke: recorder.invoke,
     })
@@ -68,11 +92,11 @@ test("the role bridge refuses a request without a registered bearer token and in
 })
 
 test("the role bridge lists and calls only the tools its role registered", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL), fixtureTool(VERIFY_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL), fixtureTool(VERIFY_TOOL)])
   try {
     const recorder = recordingInvoker()
-    const { token } = bridge.register({
-      sessionId: "r2",
+    const { token } = registerRole(bridge, {
+      sessionId: ROLE_IDS.r2,
       tools: [TASK_TOOL],
       invoke: recorder.invoke,
     })
@@ -95,11 +119,11 @@ test("the role bridge lists and calls only the tools its role registered", async
 })
 
 test("a request body past the line cap is refused before any tool runs", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
   try {
     const recorder = recordingInvoker()
-    const { token } = bridge.register({
-      sessionId: "r3",
+    const { token } = registerRole(bridge, {
+      sessionId: ROLE_IDS.r3,
       tools: [TASK_TOOL],
       invoke: recorder.invoke,
     })
@@ -112,10 +136,10 @@ test("a request body past the line cap is refused before any tool runs", async (
 })
 
 test("a notification is accepted without a reply body", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
   try {
-    const { token } = bridge.register({
-      sessionId: "r7",
+    const { token } = registerRole(bridge, {
+      sessionId: ROLE_IDS.r7,
       tools: [TASK_TOOL],
       invoke: recordingInvoker().invoke,
     })
@@ -131,18 +155,18 @@ test("a notification is accepted without a reply body", async () => {
 })
 
 test("unregistering a role revokes its bearer token", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
   try {
-    const { token } = bridge.register({
-      sessionId: "r4",
+    const { token } = registerRole(bridge, {
+      sessionId: ROLE_IDS.r4,
       tools: [TASK_TOOL],
       invoke: recordingInvoker().invoke,
     })
     expect(
       (await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)).status,
     ).toBe(OK_STATUS)
-    bridge.unregister("r4")
-    bridge.unregister("r4")
+    bridge.unregister(ROLE_IDS.r4)
+    bridge.unregister(ROLE_IDS.r4)
     const revoked = await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)
     expect(revoked.status).toBe(UNAUTHORIZED_STATUS)
   } finally {
@@ -151,16 +175,16 @@ test("unregistering a role revokes its bearer token", async () => {
 })
 
 test("registration refuses an uninstalled tool or a repeated session before any state changes", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
   try {
     const { invoke } = recordingInvoker()
-    expect(() => bridge.register({ sessionId: "r5", tools: ["makina_plan"], invoke })).toThrow(
-      "refused: tool makina_plan is not installed, so no role can call it",
-    )
-    const { token } = bridge.register({ sessionId: "r5", tools: [TASK_TOOL], invoke })
-    expect(() => bridge.register({ sessionId: "r5", tools: [TASK_TOOL], invoke })).toThrow(
-      "refused: role r5 is already registered on the role bridge",
-    )
+    expect(() =>
+      registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: ["makina_plan"], invoke }),
+    ).toThrow("role tool makina_plan is not an installed tool")
+    const { token } = registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [TASK_TOOL], invoke })
+    expect(() =>
+      registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [TASK_TOOL], invoke }),
+    ).toThrow(`role session ${ROLE_IDS.r5} is already registered`)
     expect(
       (await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)).status,
     ).toBe(OK_STATUS)
@@ -170,22 +194,19 @@ test("registration refuses an uninstalled tool or a repeated session before any 
 })
 
 test("the role bridge refuses a non-POST method and an unknown path", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
   try {
-    const { token } = bridge.register({
-      sessionId: "r6",
+    const { token } = registerRole(bridge, {
+      sessionId: ROLE_IDS.r6,
       tools: [TASK_TOOL],
       invoke: recordingInvoker().invoke,
     })
-    const get = await within(
-      fetch(bridge.url, { headers: { authorization: `Bearer ${token}` } }),
-      LABEL,
-    )
+    const get = await within(fetch(bridge.url, { headers: roleHeaders(token) }), LABEL)
     expect(get.status).toBe(METHOD_NOT_ALLOWED_STATUS)
     const other = await within(
       fetch(bridge.url.replace("/mcp", "/elsewhere"), {
         method: "POST",
-        headers: { authorization: `Bearer ${token}` },
+        headers: roleHeaders(token),
         body: initializeRequest(INITIALIZE_ID),
       }),
       LABEL,
@@ -197,7 +218,7 @@ test("the role bridge refuses a non-POST method and an unknown path", async () =
 })
 
 test("closing the role bridge stops its listener and is idempotent", async () => {
-  const bridge = startRoleBridge(() => [fixtureTool(TASK_TOOL)])
+  const bridge = createRoleBridge(() => [fixtureTool(TASK_TOOL)])
   const { url } = bridge
   await within(bridge.close(), LABEL)
   await within(bridge.close(), LABEL)

@@ -4,7 +4,7 @@ import {
   type BridgeJson,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import type { ModHookContext } from "../src/claude/modTypes.js"
+import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import { applyRequest, MOD_LOG_PREFIX, postFacts, register } from "../src/claude/register.ts"
 import {
   BRIDGE_TEST_TOKEN,
@@ -29,7 +29,7 @@ type TurnStepHandler = (
 
 /** Recording services for applyRequest and the facts post; each surface's calls are kept apart. */
 function deliveryHarness(
-  options: { readonly submitted?: unknown; readonly model?: () => Promise<string> } = {},
+  options: { readonly submitted?: ModSubmitResult; readonly model?: () => Promise<string> } = {},
 ) {
   const logs: string[] = []
   const toasts: string[] = []

@@ -51,42 +51,6 @@ const MOD_HANDLER = "makina-mod"
 /** Registry name of the facts the mod last posted, so an unchanged turn step posts nothing. */
 const FACTS_REGISTRY_NAME = "claudeModFacts"
 
-/** Result of $.prompt.submit: the prompt it submitted, or the reason a hook dropped it. */
-type ModSubmitResult = { readonly text: string } | { readonly drop: string }
-
-/**
- * The host services the mod uses beyond the subset modTypes.d.ts declares: prompt submission, the
- * toast surface, the main session's model, and the turn.step hook. Claude's loader supplies them at
- * runtime; deliveryContext and the on-cast below are the only places that bridge the declared gap.
- */
-interface ModDeliveryServices {
-  readonly prompt: {
-    readonly submit: (input: { readonly text: string }) => Promise<ModSubmitResult>
-  }
-  readonly session: { readonly model: () => string | Promise<string> }
-  readonly ui: ModHookContext["ui"] & {
-    readonly toast: (text: string) => void
-  }
-}
-
-/** The context every mod handler receives, with the delivery services present. */
-type ModDeliveryContext = ModHookContext & ModDeliveryServices
-
-/** turn.step input: the effort the step runs at, as Claude reports it. */
-interface ModTurnStep {
-  readonly effort: string | number
-}
-
-/** A turn.step handler: it receives `$`, the step, and `next` to continue the hook chain. */
-type ModTurnStepHandler = (
-  $: ModHookContext,
-  event: ModTurnStep,
-  next: (event: ModTurnStep) => Promise<unknown>,
-) => Promise<unknown>
-
-/** The hook registrar with turn.step added, which modTypes.d.ts does not yet declare. */
-type ModOnWithTurnStep = ModOn & ((event: "turn.step", handler: ModTurnStepHandler) => void)
-
 /** The facts last posted to the engine, as the key that identifies them. */
 interface PostedFacts {
   key: string | undefined
@@ -100,14 +64,6 @@ function serverName($: ModHookContext): string {
 /** Shows one line on the transcript, the only surface the mod writes to, with the mod's prefix. */
 function logTranscript($: ModHookContext, text: string): void {
   $.ui.log(`${MOD_LOG_PREFIX}: ${text}`, { to: "transcript" })
-}
-
-/**
- * The delivery context of a mod hook. The loader passes the full host services; the declared
- * ModHookContext omits them, so this is the one place that names them.
- */
-function deliveryContext($: ModHookContext): ModDeliveryContext {
-  return $ as ModDeliveryContext
 }
 
 /**
@@ -189,7 +145,7 @@ function bridgePorts($: ModHookContext, pollCompleted: () => void): ModLoopPorts
   return {
     poll: (args) => $.mcp.call(server, BRIDGE_POLL_TOOL, { ...args }),
     reply: (args) => $.mcp.call(server, BRIDGE_REPLY_TOOL, { ...args }),
-    apply: (request) => applyRequest(deliveryContext($), request),
+    apply: (request) => applyRequest($, request),
     pollCompleted,
     sleep: (ms, signal) => sleepFor($, ms, signal),
     readToken: () => readBridgeToken($),
@@ -207,7 +163,7 @@ function bridgePorts($: ModHookContext, pollCompleted: () => void): ModLoopPorts
  * acknowledged without effect. A payload of no known kind is acknowledged as unrecognized, after a
  * transcript line, so the queue is not wedged and nothing is applied.
  */
-async function applyRequest($: ModDeliveryContext, request: HostRequest): Promise<BridgeJson> {
+async function applyRequest($: ModHookContext, request: HostRequest): Promise<BridgeJson> {
   const { payload } = request
   if (!isHostRequestPayload(payload)) {
     logTranscript($, `request ${request.id} has no known kind and was not applied`)
@@ -245,7 +201,7 @@ function factsRefusal(payload: unknown): string {
  * posted. The posted key is recorded only after the engine accepts the facts, so a refused post is
  * retried on the next step.
  */
-async function postFacts($: ModDeliveryContext, effort: string | number): Promise<void> {
+async function postFacts($: ModHookContext, effort: string | number): Promise<void> {
   const facts = { model: await $.session.model(), effort: String(effort) }
   const key = JSON.stringify([facts.model, facts.effort])
   const posted = reloadSafeRegistry(FACTS_REGISTRY_NAME, (): PostedFacts => ({ key: undefined }))
@@ -265,7 +221,7 @@ async function postFacts($: ModDeliveryContext, effort: string | number): Promis
 /** Posts the facts for one turn step; a failure is shown on the transcript and never stops the turn. */
 function postFactsForStep($: ModHookContext, effort: string | number): void {
   ignoreRejection(
-    postFacts(deliveryContext($), effort).catch((error: unknown) => {
+    postFacts($, effort).catch((error: unknown) => {
       logTranscript($, `host facts not posted: ${errorMessage(error)}`)
     }),
   )
@@ -326,9 +282,7 @@ export const register: Register = (on) => {
     }
     return next(e)
   })
-  // The turn.step registration goes through the one declared-gap cast, see ModOnWithTurnStep.
-  const onWithTurnStep = on as ModOnWithTurnStep
-  onWithTurnStep("turn.step", ($, e, next) => {
+  on("turn.step", ($, e, next) => {
     postFactsForStep($, e.effort)
     return next(e)
   })

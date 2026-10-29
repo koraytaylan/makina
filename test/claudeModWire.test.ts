@@ -42,7 +42,8 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: "host_poll" })
   expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
-  expect(ctx.logs[0]).toBe(`${MOD_LOG_PREFIX}: request boot-1: {"text":"first"}`)
+  expect(ctx.logs[0]).toBe(`${MOD_LOG_PREFIX}: first`)
+  expect(ctx.toasts).toEqual(["first"])
 })
 
 test("an empty credential file is reported as a retry, and the loop sends no poll or reply", async () => {

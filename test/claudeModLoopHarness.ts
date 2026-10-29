@@ -111,8 +111,13 @@ export function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_T
   const logs: string[] = []
   const timers: { readonly ms: number; cancelled: boolean; fire: () => void }[] = []
   const reads: string[] = []
+  const toasts: string[] = []
   const $ = {
     plugin: { name: "makina", root: "/plugin/root" },
+    prompt: {
+      submit: ({ text }: { readonly text: string }) => Promise.resolve({ text }),
+    },
+    session: { model: () => Promise.resolve("test/main#high") },
     clock: {
       after: (ms: number, fn: () => void) => {
         const timer = { ms, cancelled: false, fire: fn }
@@ -138,6 +143,9 @@ export function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_T
       log: (text: string) => {
         logs.push(text)
       },
+      toast: (text: string) => {
+        toasts.push(text)
+      },
     },
     fs: {
       read: (path: string) => {
@@ -146,7 +154,7 @@ export function hookContext(polls: readonly Json[], credentialFile = `${BRIDGE_T
       },
     },
   }
-  return { $: $ as unknown as ModHookContext, calls, replies, logs, timers, reads }
+  return { $: $ as unknown as ModHookContext, calls, replies, logs, timers, reads, toasts }
 }
 
 /** Captures the session hooks register wires, keyed by event name. */
