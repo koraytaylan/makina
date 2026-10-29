@@ -58,6 +58,7 @@ import {
   type RoleInitLine,
   type RoleResultLine,
   type RoleStreamLine,
+  wireLine,
 } from "./roleStream.ts"
 
 /** Derives a role's flags from its spec; production passes the rules module's roleFlags. */
@@ -77,7 +78,7 @@ const MAX_ROLE_TURN_BYTES = 1_048_576
 const ROLE_START_TIMEOUT_MS = 30_000
 const ROLE_CONTROL_TIMEOUT_MS = 30_000
 /** Most events one role process records for its lifetime; past it the process fails closed. */
-export const MAX_ROLE_PROCESS_EVENTS = 100_000
+const MAX_ROLE_PROCESS_EVENTS = 100_000
 /** Control requests whose waiter gave up (abort or timeout) and may still be answered; more than this fails the process. */
 const MAX_ABANDONED_CONTROL_REQUESTS = 64
 /** Grace after the process exits for its last stdout records to drain before the process settles. */
@@ -258,7 +259,7 @@ async function launchValidated(session: Session, signal: AbortSignal): Promise<v
   if (spec === undefined || flags === undefined || child === undefined || handle === undefined) {
     throw new Error(asRefusal("role process was not spawned"))
   }
-  const pid = child.pid
+  const { pid } = child
   if (pid === undefined) {
     throw new Error(asRefusal("role process has no pid after spawn"))
   }
@@ -401,7 +402,7 @@ function roleArguments(
     "--strict-mcp-config",
     "--mcp-config",
     mcpConfigPath,
-    resuming ? "--resume" : "--session-id",
+    resumeFlagOf(resuming),
     spec.sessionId,
   )
   return args
@@ -509,10 +510,19 @@ function initProblem(init: RoleInitLine, spec: RoleSpec, flags: RoleFlags): stri
   return mcpProblem(init, flags)
 }
 
+/** The session flag of a launch: a resumed session names its transcript, a new one names its id. */
+function resumeFlagOf(resuming: boolean): string {
+  if (resuming) {
+    return "--resume"
+  }
+  return "--session-id"
+}
+
 function modelMatches(reported: string, pinned: string): boolean {
-  const alias = pinned.endsWith(CONTEXT_WINDOW_SUFFIX)
-    ? pinned.slice(0, -CONTEXT_WINDOW_SUFFIX.length)
-    : pinned
+  let alias = pinned
+  if (pinned.endsWith(CONTEXT_WINDOW_SUFFIX)) {
+    alias = pinned.slice(0, -CONTEXT_WINDOW_SUFFIX.length)
+  }
   return reported === alias || reported.includes(alias)
 }
 
@@ -529,12 +539,18 @@ function mcpProblem(init: RoleInitLine, flags: RoleFlags): string | undefined {
   }
   const listed = new Set(init.mcpServers.map((server) => server.name))
   const missing = configured.find((name) => !listed.has(name))
-  return missing === undefined ? undefined : `role init does not report MCP server ${missing}`
+  if (missing === undefined) {
+    return undefined
+  }
+  return `role init does not report MCP server ${missing}`
 }
 
 function configuredServers(flags: RoleFlags): string[] {
   const servers = flags.mcpConfig.mcpServers
-  return isPlainRecord(servers) ? Object.keys(servers) : []
+  if (!isPlainRecord(servers)) {
+    return []
+  }
+  return Object.keys(servers)
 }
 
 /** The initialize reply must name the permission mode and the pid of the process this role spawned. */
@@ -564,8 +580,12 @@ function completeTurn(session: Session, result: RoleResultLine): void {
     return
   }
   const interrupted = (turn.interruptRequested || session.closing) && result.outcome !== "succeeded"
+  let outcome: TurnOutcome = result.outcome
+  if (interrupted) {
+    outcome = "interrupted"
+  }
   settleTurn(session, turn, {
-    outcome: interrupted ? "interrupted" : result.outcome,
+    outcome,
     error: result.error,
     tokens: settledTokens(session, turn, result.tokens),
   })
@@ -646,7 +666,10 @@ function finish(session: Session): void {
   recordEvent(session, exit)
   const turn = session.pendingTurn
   if (turn !== undefined) {
-    const outcome: TurnOutcome = session.closing ? "interrupted" : "failed"
+    let outcome: TurnOutcome = "failed"
+    if (session.closing) {
+      outcome = "interrupted"
+    }
     settleTurn(session, turn, {
       outcome,
       error: exitMessage(session, exit),
@@ -660,9 +683,7 @@ function finish(session: Session): void {
   if (session.handle !== undefined && session.child !== undefined) {
     untrackRoleProcess(session.handle)
   }
-  const cleanup =
-    session.spec === undefined ? Promise.resolve() : removePidRecord(session.spec.stateDir)
-  cleanup.then(
+  removeRecordOf(session).then(
     () => session.resolveExited(exit),
     (error: unknown) => session.rejectExited(new Error(errorMessage(error))),
   )
@@ -672,10 +693,33 @@ function exitMessage(session: Session, exit: ExitEvent): string {
   if (session.failure !== undefined) {
     return session.failure
   }
-  const status = exit.signal === null ? `code ${String(exit.code)}` : `signal ${exit.signal}`
+  const status = exitStatusOf(exit)
   const tail = session.stderrTail.trim()
-  const detail = tail === "" ? "" : `: ${tail}`
-  return `role process exited with ${status} before its turn result${detail}`
+  return `role process exited with ${status} before its turn result${tailDetailOf(tail)}`
+}
+
+/** Removes the pid record of a session that started, and settles at once for one that never did. */
+function removeRecordOf(session: Session): Promise<void> {
+  if (session.spec === undefined) {
+    return Promise.resolve()
+  }
+  return removePidRecord(session.spec.stateDir)
+}
+
+/** How a process exit ended: its signal, or else its exit code. */
+function exitStatusOf(exit: ExitEvent): string {
+  if (exit.signal !== null) {
+    return `signal ${exit.signal}`
+  }
+  return `code ${String(exit.code)}`
+}
+
+/** The stderr tail appended to an exit message, empty when there is none. */
+function tailDetailOf(tail: string): string {
+  if (tail === "") {
+    return ""
+  }
+  return `: ${tail}`
 }
 
 async function sendTurn(session: Session, admissionId: string, text: string): Promise<void> {
@@ -708,8 +752,8 @@ async function sendTurn(session: Session, admissionId: string, text: string): Pr
   await writeLine(session, {
     type: "user",
     message: { role: "user", content: text },
-    parent_tool_use_id: null,
-    session_id: "",
+    parentToolUseId: null,
+    sessionId: "",
   })
 }
 
@@ -772,7 +816,7 @@ async function sendControl(
     }, timeoutMs)
   })
   try {
-    await writeLine(session, { type: "control_request", request_id: requestId, request })
+    await writeLine(session, { type: "control_request", requestId, request })
     return await untilAborted(Promise.race([reply, deadline]), signal)
   } finally {
     clearTimeout(timer)
@@ -812,7 +856,7 @@ function writeLine(session: Session, record: JsonRecord): Promise<void> {
     return Promise.reject(new Error(asRefusal("role stdin is closed")))
   }
   return new Promise((resolve, reject) => {
-    stdin.write(`${JSON.stringify(record)}\n`, (error) => {
+    stdin.write(`${wireLine(record)}\n`, (error) => {
       if (error) {
         failSession(session, `role stdin write failed: ${errorMessage(error)}`)
         reject(error)
@@ -877,7 +921,10 @@ async function terminateGroup(session: Session, pid: number | undefined): Promis
   }
   const killFailure = session.signalGroup(pid, "SIGKILL")
   if (!(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
-    const detail = killFailure === undefined ? "" : `: ${killFailure}`
+    let detail = ""
+    if (killFailure !== undefined) {
+      detail = `: ${killFailure}`
+    }
     throw new Error(asRefusal(`role process ${pid} did not exit after SIGKILL${detail}`))
   }
 }
@@ -910,6 +957,7 @@ export type { RoleFlagsOf }
 export {
   createRoleProcessFactory,
   MAX_ABANDONED_CONTROL_REQUESTS,
+  MAX_ROLE_PROCESS_EVENTS,
   MAX_ROLE_STREAM_LINE_BYTES,
   MAX_ROLE_TURN_BYTES,
   ROLE_CONTROL_TIMEOUT_MS,

@@ -1,16 +1,16 @@
 import { expect, test } from "bun:test"
-import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
+import { parseRoleStreamLine, wireLine } from "../src/claude/roleStream.ts"
 
 const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
 
-const line = (record: unknown): string => JSON.stringify(record)
+const line = (record: unknown): string => wireLine(record)
 
 const usage = {
-  input_tokens: 2,
-  output_tokens: 9,
-  cache_read_input_tokens: 11,
-  cache_creation_input_tokens: 14,
-  output_tokens_details: { thinking_tokens: 4 },
+  inputTokens: 2,
+  outputTokens: 9,
+  cacheReadInputTokens: 11,
+  cacheCreationInputTokens: 14,
+  outputTokensDetails: { thinkingTokens: 4 },
 }
 
 test("an init record is classified with the session, checkout, permission mode, model, tools and MCP servers", () => {
@@ -18,12 +18,12 @@ test("an init record is classified with the session, checkout, permission mode, 
     line({
       type: "system",
       subtype: "init",
-      session_id: SESSION_ID,
+      sessionId: SESSION_ID,
       cwd: "/checkout",
       permissionMode: "dontAsk",
       model: "claude-haiku-5-5",
       tools: ["Read", "Write"],
-      mcp_servers: [{ name: "makina", status: "connected" }],
+      mcpServers: [{ name: "makina", status: "connected" }],
     }),
   )
   expect(parsed).toEqual({
@@ -39,11 +39,11 @@ test("an init record is classified with the session, checkout, permission mode, 
 
 test("an assistant record carries its message usage, and a message without usage reports none", () => {
   const messageUsage = {
-    input_tokens: 2,
-    output_tokens: 9,
-    cache_read_input_tokens: 11,
-    cache_creation_input_tokens: 14,
-    output_tokens_details: { thinking_tokens: 4 },
+    inputTokens: 2,
+    outputTokens: 9,
+    cacheReadInputTokens: 11,
+    cacheCreationInputTokens: 14,
+    outputTokensDetails: { thinkingTokens: 4 },
   }
   const withUsage = parseRoleStreamLine(
     line({
@@ -51,7 +51,7 @@ test("an assistant record carries its message usage, and a message without usage
       message: {
         id: "msg_u",
         model: "claude-haiku-5-5",
-        stop_reason: null,
+        stopReason: null,
         content: [],
         usage: messageUsage,
       },
@@ -67,7 +67,7 @@ test("an assistant record carries its message usage, and a message without usage
   const withoutUsage = parseRoleStreamLine(
     line({
       type: "assistant",
-      message: { id: "msg_n", model: "claude-haiku-5-5", stop_reason: null, content: [] },
+      message: { id: "msg_n", model: "claude-haiku-5-5", stopReason: null, content: [] },
     }),
   )
   expect(withoutUsage).toMatchObject({
@@ -86,7 +86,7 @@ test("an assistant record keeps its text blocks in order and no tool-use text", 
       message: {
         id: "msg_1",
         model: "claude-haiku-5-5",
-        stop_reason: "end_turn",
+        stopReason: "end_turn",
         content: [
           { type: "text", text: "ALPHA" },
           { type: "tool_use", id: "t", name: "Read", input: {} },
@@ -113,9 +113,9 @@ test("a successful result settles succeeded with its usage split into a partitio
     line({
       type: "result",
       subtype: "success",
-      is_error: false,
+      isError: false,
       result: "OK",
-      session_id: SESSION_ID,
+      sessionId: SESSION_ID,
       usage,
     }),
   )
@@ -133,14 +133,14 @@ test("a result without thinking tokens reports zero reasoning", () => {
     line({
       type: "result",
       subtype: "success",
-      is_error: false,
+      isError: false,
       result: "OK",
-      session_id: SESSION_ID,
+      sessionId: SESSION_ID,
       usage: {
-        input_tokens: 1,
-        output_tokens: 3,
-        cache_read_input_tokens: 0,
-        cache_creation_input_tokens: 0,
+        inputTokens: 1,
+        outputTokens: 3,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
       },
     }),
   )
@@ -152,9 +152,9 @@ test("an errored result settles failed with its text, or its subtype when it has
     line({
       type: "result",
       subtype: "error_during_execution",
-      is_error: true,
+      isError: true,
       result: "Request interrupted",
-      session_id: SESSION_ID,
+      sessionId: SESSION_ID,
       usage,
     }),
   )
@@ -163,9 +163,9 @@ test("an errored result settles failed with its text, or its subtype when it has
     line({
       type: "result",
       subtype: "error_max_turns",
-      is_error: true,
+      isError: true,
       result: "",
-      session_id: SESSION_ID,
+      sessionId: SESSION_ID,
       usage,
     }),
   )
@@ -177,9 +177,9 @@ test("a success subtype marked as an error is not a succeeded turn", () => {
     line({
       type: "result",
       subtype: "success",
-      is_error: true,
+      isError: true,
       result: "API error",
-      session_id: SESSION_ID,
+      sessionId: SESSION_ID,
       usage,
     }),
   )
@@ -192,10 +192,10 @@ test("a result whose thinking tokens exceed its output tokens is refused", () =>
       line({
         type: "result",
         subtype: "success",
-        is_error: false,
+        isError: false,
         result: "OK",
-        session_id: SESSION_ID,
-        usage: { ...usage, output_tokens: 1, output_tokens_details: { thinking_tokens: 2 } },
+        sessionId: SESSION_ID,
+        usage: { ...usage, outputTokens: 1, outputTokensDetails: { thinkingTokens: 2 } },
       }),
     ),
   ).toThrow("role usage reports more thinking tokens than output tokens")
@@ -207,9 +207,9 @@ test("a result with a missing or negative usage count is refused", () => {
       line({
         type: "result",
         subtype: "success",
-        is_error: false,
+        isError: false,
         result: "OK",
-        session_id: SESSION_ID,
+        sessionId: SESSION_ID,
       }),
     ),
   ).toThrow("role stream field usage is not a record")
@@ -218,10 +218,10 @@ test("a result with a missing or negative usage count is refused", () => {
       line({
         type: "result",
         subtype: "success",
-        is_error: false,
+        isError: false,
         result: "OK",
-        session_id: SESSION_ID,
-        usage: { ...usage, input_tokens: -1 },
+        sessionId: SESSION_ID,
+        usage: { ...usage, inputTokens: -1 },
       }),
     ),
   ).toThrow("role usage input_tokens is not a non-negative integer")
@@ -230,10 +230,10 @@ test("a result with a missing or negative usage count is refused", () => {
       line({
         type: "result",
         subtype: "success",
-        is_error: false,
+        isError: false,
         result: "OK",
-        session_id: SESSION_ID,
-        usage: { ...usage, output_tokens_details: "many" },
+        sessionId: SESSION_ID,
+        usage: { ...usage, outputTokensDetails: "many" },
       }),
     ),
   ).toThrow("role usage output_tokens_details is not a record")
@@ -244,13 +244,13 @@ test("a successful control response carries its payload", () => {
     parseRoleStreamLine(
       line({
         type: "control_response",
-        response: { subtype: "success", request_id: "req-1", response: { pid: 42 } },
+        response: { subtype: "success", requestId: "req-1", response: { pid: 42 } },
       }),
     ),
   ).toEqual({ kind: "control", requestId: "req-1", error: undefined, response: { pid: 42 } })
   expect(
     parseRoleStreamLine(
-      line({ type: "control_response", response: { subtype: "success", request_id: "req-2" } }),
+      line({ type: "control_response", response: { subtype: "success", requestId: "req-2" } }),
     ),
   ).toEqual({ kind: "control", requestId: "req-2", error: undefined, response: {} })
 })
@@ -260,13 +260,13 @@ test("an error control response carries its error text", () => {
     parseRoleStreamLine(
       line({
         type: "control_response",
-        response: { subtype: "error", request_id: "req-3", error: "nothing to interrupt" },
+        response: { subtype: "error", requestId: "req-3", error: "nothing to interrupt" },
       }),
     ),
   ).toEqual({ kind: "control", requestId: "req-3", error: "nothing to interrupt", response: {} })
   expect(
     parseRoleStreamLine(
-      line({ type: "control_response", response: { subtype: "error", request_id: "req-4" } }),
+      line({ type: "control_response", response: { subtype: "error", requestId: "req-4" } }),
     ),
   ).toMatchObject({ error: "unspecified error" })
 })
@@ -274,7 +274,7 @@ test("an error control response carries its error text", () => {
 test("a control response of an unknown subtype is refused", () => {
   expect(() =>
     parseRoleStreamLine(
-      line({ type: "control_response", response: { subtype: "pending", request_id: "req-5" } }),
+      line({ type: "control_response", response: { subtype: "pending", requestId: "req-5" } }),
     ),
   ).toThrow("role control response has an unknown subtype")
 })
@@ -286,7 +286,7 @@ test("an automatic compaction is classified with its event id and pre-compaction
         type: "system",
         subtype: "compact_boundary",
         uuid: "event-1",
-        compact_metadata: { trigger: "auto", pre_tokens: 1000 },
+        compactMetadata: { trigger: "auto", preTokens: 1000 },
       }),
     ),
   ).toEqual({
@@ -302,7 +302,7 @@ test("a compaction without a pre-compaction size keeps it undefined", () => {
         type: "system",
         subtype: "compact_boundary",
         uuid: "event-2",
-        compact_metadata: { trigger: "manual" },
+        compactMetadata: { trigger: "manual" },
       }),
     ),
   ).toEqual({
@@ -318,7 +318,7 @@ test("a compaction with an unknown trigger or a negative size is refused", () =>
         type: "system",
         subtype: "compact_boundary",
         uuid: "e",
-        compact_metadata: { trigger: "later" },
+        compactMetadata: { trigger: "later" },
       }),
     ),
   ).toThrow("role compaction trigger is neither auto nor manual")
@@ -328,7 +328,7 @@ test("a compaction with an unknown trigger or a negative size is refused", () =>
         type: "system",
         subtype: "compact_boundary",
         uuid: "e",
-        compact_metadata: { trigger: "auto", pre_tokens: -5 },
+        compactMetadata: { trigger: "auto", preTokens: -5 },
       }),
     ),
   ).toThrow("role compaction pre_tokens is not a non-negative integer")
@@ -359,18 +359,18 @@ test("an init with a malformed tool or MCP entry is refused", () => {
   const base = {
     type: "system",
     subtype: "init",
-    session_id: SESSION_ID,
+    sessionId: SESSION_ID,
     cwd: "/c",
     permissionMode: "dontAsk",
     model: "m",
   }
-  expect(() => parseRoleStreamLine(line({ ...base, tools: [1], mcp_servers: [] }))).toThrow(
+  expect(() => parseRoleStreamLine(line({ ...base, tools: [1], mcpServers: [] }))).toThrow(
     "role init lists a tool that is not a name",
   )
-  expect(() => parseRoleStreamLine(line({ ...base, tools: [], mcp_servers: ["makina"] }))).toThrow(
+  expect(() => parseRoleStreamLine(line({ ...base, tools: [], mcpServers: ["makina"] }))).toThrow(
     "role init lists an MCP server that is not a record",
   )
-  expect(() => parseRoleStreamLine(line({ ...base, tools: "Read", mcp_servers: [] }))).toThrow(
+  expect(() => parseRoleStreamLine(line({ ...base, tools: "Read", mcpServers: [] }))).toThrow(
     "role stream field tools is not an array",
   )
 })
@@ -380,20 +380,20 @@ test("an assistant record with a malformed content block or stop reason is refus
     parseRoleStreamLine(
       line({
         type: "assistant",
-        message: { id: "m", model: "x", stop_reason: null, content: [1] },
+        message: { id: "m", model: "x", stopReason: null, content: [1] },
       }),
     ),
   ).toThrow("role assistant content block is not a record")
   expect(() =>
     parseRoleStreamLine(
-      line({ type: "assistant", message: { id: "m", model: "x", stop_reason: 3, content: [] } }),
+      line({ type: "assistant", message: { id: "m", model: "x", stopReason: 3, content: [] } }),
     ),
   ).toThrow("role assistant stop_reason is neither a string nor null")
   expect(() =>
     parseRoleStreamLine(
       line({
         type: "assistant",
-        message: { id: "m", model: "x", stop_reason: null, content: "hi" },
+        message: { id: "m", model: "x", stopReason: null, content: "hi" },
       }),
     ),
   ).toThrow("role assistant content is not an array")

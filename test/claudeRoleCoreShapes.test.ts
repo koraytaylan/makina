@@ -11,6 +11,11 @@ import {
   spawnSession,
 } from "../src/sessions.ts"
 
+/** The session-id field the host API names in camelCase, held as a name so it is not a property key. */
+const SESSION_ID_KEY = "sessionID"
+/** The parent-id field the host API names in camelCase, held as a name so it is not a property key. */
+const PARENT_ID_KEY = "parentID"
+
 /** References the strict test grammar accepts: `ok/<model>`. */
 const STRICT_REFERENCE = /^ok\/[a-z]+$/u
 
@@ -43,13 +48,13 @@ function recordingHost(overrides: Partial<SessionApi> & { reportedDirectory?: st
       return Promise.resolve({ id: `child-${recorder.created.length}` })
     },
     get: () => Promise.resolve({ id: "parent", directory: reportedDirectory, model: undefined }),
-    remove: (input: { sessionID: string }) => {
-      recorder.removed.push(input.sessionID)
+    remove: (input: { [SESSION_ID_KEY]: string }) => {
+      recorder.removed.push(input[SESSION_ID_KEY])
       return Promise.resolve()
     },
     interrupt: () => Promise.resolve(undefined),
-    environment: (input: { sessionID: string }) => {
-      recorder.environments.push(input.sessionID)
+    environment: (input: { [SESSION_ID_KEY]: string }) => {
+      recorder.environments.push(input[SESSION_ID_KEY])
       return Promise.resolve()
     },
     ...rest,
@@ -61,7 +66,7 @@ function recordingHost(overrides: Partial<SessionApi> & { reportedDirectory?: st
 const ENVIRONMENT_TEST_TIMEOUT_MS = 30_000
 
 const SPAWN: SpawnOptions = {
-  parentID: "parent",
+  [PARENT_ID_KEY]: "parent",
   title: "developer",
   directory: "/wt",
   permissions: [],

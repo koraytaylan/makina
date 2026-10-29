@@ -231,8 +231,12 @@ function groupAlive(pgid: number): boolean {
 /** Polls until the group is gone; false when it survives every poll. */
 function groupSettles(pgid: number): Promise<boolean> {
   return repeatSequentially(async (attempt) => {
-    if (!groupAlive(pgid)) return true
-    if (attempt + 1 >= GROUP_SETTLE_POLLS) return false
+    if (!groupAlive(pgid)) {
+      return true
+    }
+    if (attempt + 1 >= GROUP_SETTLE_POLLS) {
+      return false
+    }
     await Bun.sleep(GROUP_SETTLE_MS)
     return REPEAT
   })

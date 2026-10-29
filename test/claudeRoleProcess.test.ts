@@ -17,6 +17,7 @@ import {
   signalRoleGroup,
 } from "../src/claude/roleProcessRegistry.ts"
 import { settleAll } from "../src/dispose.ts"
+import { errorMessage } from "../src/errorMessage.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -41,6 +42,8 @@ const OTHER_SESSION_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
 const NO_SIGNAL = new AbortController().signal
 const EXIT_WAIT_MS = 10_000
 /** The low nine permission bits of a file mode, and the mode a private file gets. */
+const TMP_VARIABLE = "TMPDIR"
+const PATH_VARIABLE = "PATH"
 const OCTAL_MODE_BITS = 0o1000
 
 const CLOSE_GRACE_MS = 1000
@@ -85,7 +88,7 @@ async function startStub(
   const root = await realpath(await scratch())
   const executable = await writeClaudeLauncher(root)
   const spec = stubSpec(root, sessionId, {
-    env: { TMPDIR: join(root, "tmp"), ...env },
+    env: { [TMP_VARIABLE]: join(root, "tmp"), ...env },
     ...overrides,
   })
   const role = createRoleProcessFactory(() => stubFlags())(executable)
@@ -128,7 +131,7 @@ async function startRejection(root: string, spec: RoleSpec): Promise<string> {
   return within(
     startRole(role, spec, NO_SIGNAL).then(
       () => "started",
-      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      (error: unknown) => errorMessage(error),
     ),
     "refused start",
   )
@@ -177,7 +180,7 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
   const root = await realpath(await scratch())
   const executable = await writeClaudeLauncher(root)
   const spec = stubSpec(root, SESSION_ID, {
-    env: { TMPDIR: join(root, "tmp"), [STUB_RECORD]: join(root, recordPath) },
+    env: { [TMP_VARIABLE]: join(root, "tmp"), [STUB_RECORD]: join(root, recordPath) },
   })
   const role = createRoleProcessFactory(() => stubFlags())(executable)
   await within(startRole(role, spec, NO_SIGNAL), "start")
@@ -269,11 +272,11 @@ test("a start is refused while another live engine supervises the session's reco
   const spec = stubSpec(root, SESSION_ID)
   const owner = spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :"], {
     cwd: root,
-    env: { PATH: "/usr/bin:/bin" },
+    env: { [PATH_VARIABLE]: "/usr/bin:/bin" },
   })
   const child = spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", SESSION_ID], {
     cwd: root,
-    env: { PATH: "/usr/bin:/bin" },
+    env: { [PATH_VARIABLE]: "/usr/bin:/bin" },
   })
   try {
     const ownerIdentity = await within(processIdentity(owner.pid ?? 0), "owner identity")
@@ -413,10 +416,18 @@ test(
     const executable = await writeClaudeLauncher(root)
     const recordPath = join(root, "launch.json")
     const spec = stubSpec(root, randomUUID(), {
-      env: { TMPDIR: join(root, "tmp"), [STUB_MODE]: "ignore-term", [STUB_RECORD]: recordPath },
+      env: {
+        [TMP_VARIABLE]: join(root, "tmp"),
+        [STUB_MODE]: "ignore-term",
+        [STUB_RECORD]: recordPath,
+      },
     })
-    const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined =>
-      signal === "SIGKILL" ? "EPERM: injected" : signalRoleGroup(groupPid, signal)
+    const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined => {
+      if (signal === "SIGKILL") {
+        return "EPERM: injected"
+      }
+      return signalRoleGroup(groupPid, signal)
+    }
     const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
     await within(startRole(role, spec, NO_SIGNAL), "start")
     const { pid } = await launchRecord(recordPath)

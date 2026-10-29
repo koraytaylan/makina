@@ -13,11 +13,13 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 import { ROLE_PERMISSION_MODE } from "../../src/claude/roleProcess.ts"
+import { wireLine } from "../../src/claude/roleStream.ts"
 
 /** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result, ignore-close, ignore-term (ignores SIGTERM and stdin close), event-flood. */
 export const STUB_MODE = "STUB_MODE"
 /** How long the late-interrupt-ack scenario delays its interrupt acknowledgement, in milliseconds. */
 export const LATE_INTERRUPT_ACK_MS = 400
+const AUTHORIZATION_HEADER = "Authorization"
 export const STUB_RECORD = "STUB_RECORD"
 export const STUB_INIT = "STUB_INIT"
 export const STUB_INITIALIZE = "STUB_INITIALIZE"
@@ -27,11 +29,11 @@ export const STUB_TEXT = "STUB_TEXT"
 
 /** Per-turn usage the stub reports: 9 output tokens of which 4 are thinking. */
 const ZERO_USAGE = {
-  input_tokens: 2,
-  output_tokens: 9,
-  cache_read_input_tokens: 11,
-  cache_creation_input_tokens: 14,
-  output_tokens_details: { thinking_tokens: 4 },
+  inputTokens: 2,
+  outputTokens: 9,
+  cacheReadInputTokens: 11,
+  cacheCreationInputTokens: 14,
+  outputTokensDetails: { thinkingTokens: 4 },
 }
 
 /** Delay before the stub answers a turn, so an interrupt can land while it is in flight. */
@@ -50,40 +52,61 @@ const OTHER_SESSION_ID = "00000000-0000-4000-8000-000000000000"
 type Json = Record<string, unknown>
 
 function parseOverride(name: string): Json {
-  const text = process.env[name]
-  if (text === undefined || text === "") return {}
+  const text = Bun.env[name]
+  if (text === undefined || text === "") {
+    return {}
+  }
   return JSON.parse(text) as Json
+}
+
+/** The tools the stub reports: its scenario's list, or read and write. */
+function stubTools(): unknown {
+  const listed = Bun.env[STUB_TOOLS]
+  if (listed === undefined) {
+    return ["Read", "Write"]
+  }
+  return JSON.parse(listed)
+}
+
+/** The session a result reports: the other session in "result-session" mode, the stub's own otherwise. */
+function sessionOfResult(state: StubState): string {
+  if (state.mode === "result-session") {
+    return OTHER_SESSION_ID
+  }
+  return state.sessionId
 }
 
 function argValue(argv: readonly string[], flag: string): string | undefined {
   const index = argv.indexOf(flag)
-  return index === -1 ? undefined : argv[index + 1]
+  if (index === -1) {
+    return undefined
+  }
+  return argv[index + 1]
 }
 
 function emit(record: Json): void {
-  process.stdout.write(`${JSON.stringify(record)}\n`)
+  process.stdout.write(`${wireLine(record)}\n`)
 }
 
 function mcpServerNames(path: string | undefined): string[] {
-  if (path === undefined) return []
+  if (path === undefined) {
+    return []
+  }
   const config = JSON.parse(readFileSync(path, "utf8")) as { mcpServers?: Json }
   return Object.keys(config.mcpServers ?? {})
 }
 
 function initRecord(argv: readonly string[], sessionId: string): Json {
   const servers = mcpServerNames(argValue(argv, "--mcp-config"))
-  const status = process.env[STUB_MCP_STATUS] ?? "connected"
-  const tools =
-    process.env[STUB_TOOLS] === undefined
-      ? ["Read", "Write"]
-      : JSON.parse(process.env[STUB_TOOLS] as string)
+  const status = Bun.env[STUB_MCP_STATUS] ?? "connected"
+  const tools = stubTools()
   return {
     type: "system",
     subtype: "init",
     cwd: process.cwd(),
-    session_id: sessionId,
+    sessionId,
     tools,
-    mcp_servers: servers.map((name) => ({ name, status })),
+    mcpServers: servers.map((name) => ({ name, status })),
     model: "claude-haiku-5-5",
     permissionMode: ROLE_PERMISSION_MODE,
     ...parseOverride(STUB_INIT),
@@ -94,9 +117,9 @@ function resultRecord(sessionId: string, text: string, subtype: string, usage: J
   return {
     type: "result",
     subtype,
-    is_error: subtype !== "success",
+    isError: subtype !== "success",
     result: text,
-    session_id: sessionId,
+    sessionId,
     usage,
   }
 }
@@ -114,15 +137,17 @@ function handleControl(state: StubState, record: Json): void {
   const request = record.request as Json
   const requestId = record.request_id as string
   if (request.subtype === "initialize") {
-    if (state.mode === "silent-init") return
+    if (state.mode === "silent-init") {
+      return
+    }
     emit({
       type: "control_response",
       response: {
         subtype: "success",
-        request_id: requestId,
+        requestId,
         response: {
           pid: process.pid,
-          current_permission_mode: ROLE_PERMISSION_MODE,
+          currentPermissionMode: ROLE_PERMISSION_MODE,
           ...parseOverride(STUB_INITIALIZE),
         },
       },
@@ -138,7 +163,7 @@ function handleControl(state: StubState, record: Json): void {
       setTimeout(() => {
         emit({
           type: "control_response",
-          response: { subtype: "success", request_id: requestId, response: {} },
+          response: { subtype: "success", requestId, response: {} },
         })
       }, LATE_INTERRUPT_ACK_MS)
       interruptTurn(state)
@@ -147,13 +172,13 @@ function handleControl(state: StubState, record: Json): void {
     if (state.mode === "interrupt-error") {
       emit({
         type: "control_response",
-        response: { subtype: "error", request_id: requestId, error: "nothing to interrupt" },
+        response: { subtype: "error", requestId, error: "nothing to interrupt" },
       })
       return
     }
     emit({
       type: "control_response",
-      response: { subtype: "success", request_id: requestId, response: {} },
+      response: { subtype: "success", requestId, response: {} },
     })
     interruptTurn(state)
   }
@@ -161,26 +186,28 @@ function handleControl(state: StubState, record: Json): void {
 
 /** Usage an interrupted turn's result reports: none, as Claude Code's does for a stopped turn. */
 const INTERRUPTED_RESULT_USAGE = {
-  input_tokens: 0,
-  output_tokens: 0,
-  cache_read_input_tokens: 0,
-  cache_creation_input_tokens: 0,
-  output_tokens_details: { thinking_tokens: 0 },
+  inputTokens: 0,
+  outputTokens: 0,
+  cacheReadInputTokens: 0,
+  cacheCreationInputTokens: 0,
+  outputTokensDetails: { thinkingTokens: 0 },
 }
 
 /** Ends an open turn as interrupted: its partial assistant message carries the billed usage. */
 function interruptTurn(state: StubState): void {
-  if (!state.turnOpen) return
+  if (!state.turnOpen) {
+    return
+  }
   emit({
     type: "assistant",
     message: {
       id: "msg_stub_partial",
       model: "claude-haiku-5-5",
-      stop_reason: null,
+      stopReason: null,
       content: [{ type: "text", text: "" }],
       usage: ZERO_USAGE,
     },
-    session_id: state.sessionId,
+    sessionId: state.sessionId,
   })
   finishTurn(
     state,
@@ -196,12 +223,16 @@ function finishTurn(
   text: string,
   usage: Json = ZERO_USAGE,
 ): void {
-  if (state.turnTimer !== undefined) clearTimeout(state.turnTimer)
+  if (state.turnTimer !== undefined) {
+    clearTimeout(state.turnTimer)
+  }
   state.turnTimer = undefined
   state.turnOpen = false
-  const sessionId = state.mode === "result-session" ? OTHER_SESSION_ID : state.sessionId
+  const sessionId = sessionOfResult(state)
   emit(resultRecord(sessionId, text, subtype, usage))
-  if (state.mode === "double-result") emit(resultRecord(state.sessionId, text, subtype, usage))
+  if (state.mode === "double-result") {
+    emit(resultRecord(state.sessionId, text, subtype, usage))
+  }
 }
 
 /** Assistant records an "event-flood" turn writes: more than a role process may record. */
@@ -220,10 +251,10 @@ function startTurn(state: StubState): void {
         message: {
           id: `msg_flood_${index}`,
           model: "claude-haiku-5-5",
-          stop_reason: null,
+          stopReason: null,
           content: [],
         },
-        session_id: sessionId,
+        sessionId,
       })
     }
   }
@@ -231,62 +262,72 @@ function startTurn(state: StubState): void {
     process.stdout.write("x".repeat(OVERSIZE_RECORD_BYTES))
     return
   }
-  if (mode === "exit-on-turn") process.exit(EXIT_ON_TURN_CODE)
+  if (mode === "exit-on-turn") {
+    process.exit(EXIT_ON_TURN_CODE)
+  }
   if (mode === "unsolicited-result") {
     emit(resultRecord(sessionId, "unasked", "success", ZERO_USAGE))
     return
   }
-  if (mode !== "no-init") emit(initRecord(state.argv, sessionId))
+  if (mode !== "no-init") {
+    emit(initRecord(state.argv, sessionId))
+  }
   if (mode === "compact") {
     emit({
       type: "system",
       subtype: "compact_boundary",
-      session_id: sessionId,
+      sessionId,
       uuid: "11111111-2222-4333-8444-555555555555",
-      compact_metadata: { trigger: "manual", pre_tokens: 25_563, post_tokens: 5889 },
+      compactMetadata: { trigger: "manual", preTokens: 25_563, postTokens: 5889 },
     })
   }
   state.turnOpen = true
-  if (mode === "hang-turn" || mode === "interrupt-error") return
-  const text = process.env[STUB_TEXT] ?? "STUB-OK"
+  if (mode === "hang-turn" || mode === "interrupt-error") {
+    return
+  }
+  const text = Bun.env[STUB_TEXT] ?? "STUB-OK"
   state.turnTimer = setTimeout(() => {
     emit({
       type: "assistant",
       message: {
         id: "msg_stub_1",
         model: "claude-haiku-5-5",
-        stop_reason: null,
+        stopReason: null,
         content: [
           { type: "text", text: `${text}` },
           { type: "tool_use", id: "t1", name: "Read", input: {} },
         ],
       },
-      session_id: sessionId,
+      sessionId,
     })
     finishTurn(state, "success", text)
   }, SLEEP_MS)
 }
 
 function handleLine(state: StubState, line: string): void {
-  if (line.trim() === "") return
+  if (line.trim() === "") {
+    return
+  }
   const record = JSON.parse(line) as Json
   if (record.type === "control_request") {
     handleControl(state, record)
     return
   }
-  if (record.type === "user") startTurn(state)
+  if (record.type === "user") {
+    startTurn(state)
+  }
 }
 
 /** Runs the stub until stdin closes; the stub ignores stdin close in "ignore-close" mode. */
 export function runClaudeStub(argv: readonly string[]): void {
   const sessionId = argValue(argv, "--resume") ?? argValue(argv, "--session-id") ?? ""
-  if (process.env[STUB_RECORD] !== undefined) {
-    const record = { argv, cwd: process.cwd(), pid: process.pid, env: process.env }
-    writeFileSync(process.env[STUB_RECORD] as string, JSON.stringify(record))
+  if (Bun.env[STUB_RECORD] !== undefined) {
+    const record = { argv, cwd: process.cwd(), pid: process.pid, env: Bun.env }
+    writeFileSync(Bun.env[STUB_RECORD] as string, JSON.stringify(record))
   }
   const state: StubState = {
     argv,
-    mode: process.env[STUB_MODE] ?? "normal",
+    mode: Bun.env[STUB_MODE] ?? "normal",
     sessionId,
     turnTimer: undefined,
     turnOpen: false,
@@ -302,7 +343,9 @@ export function runClaudeStub(argv: readonly string[]): void {
       newline = buffered.indexOf("\n")
     }
   })
-  if (state.mode === "ignore-term") process.on("SIGTERM", () => undefined)
+  if (state.mode === "ignore-term") {
+    process.on("SIGTERM", () => undefined)
+  }
   process.stdin.on("end", () => {
     if (state.mode === "ignore-close" || state.mode === "ignore-term") {
       setInterval(() => undefined, IGNORE_CLOSE_TICK_MS)
@@ -358,7 +401,7 @@ export function stubFlags(): RoleFlags {
         makina: {
           type: "http",
           url: "http://127.0.0.1:0/mcp",
-          headers: { Authorization: "Bearer stub" },
+          headers: { [AUTHORIZATION_HEADER]: "Bearer stub" },
         },
       },
     },

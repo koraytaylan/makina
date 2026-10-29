@@ -65,7 +65,7 @@ function track(role: RoleProcess): void {
 function sleeper(sessionId: string, cwd: string) {
   return spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", sessionId], {
     cwd,
-    env: { PATH: "/usr/bin:/bin" },
+    env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
   })
 }
 

@@ -211,7 +211,10 @@ function bindRoles(
     roles,
     bridge,
     stateRoot: roleStateRoot,
-    protectedPaths: [roleStateRoot, ...(credentialPath === undefined ? [] : [credentialPath])],
+    protectedPaths: [
+      roleStateRoot,
+      ...[credentialPath].filter((path): path is string => path !== undefined),
+    ],
     invokeTool: (sessionId, name, args, signal) =>
       callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
     mainFacts,
