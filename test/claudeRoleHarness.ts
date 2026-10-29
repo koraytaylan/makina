@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
+import { RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { commitAll, gitOk } from "../src/git.ts"
@@ -116,7 +117,7 @@ export async function fixture(rules: PermissionRule[], confined = true): Promise
   const stateDir = join(stateRoot, "role")
   await mkdir(stateDir)
   const confinement = await roleConfinement(checkout)
-  const rulesPath = join(stateDir, "rules.json")
+  const rulesPath = join(stateDir, RULES_FILE)
   const made: Fixture = { checkout, stateRoot, stateDir, rulesPath, digest: "", root, confinement }
   const { rulesFile } = roleFlags(roleSpec(made, rules, confined))
   await writeFile(rulesPath, JSON.stringify(rulesFile))

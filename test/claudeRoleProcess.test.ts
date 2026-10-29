@@ -1,8 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
+import {
+  AUTO_MEMORY_VARIABLE,
+  ROLE_RECORD_FILE,
+  RULES_FILE,
+} from "../src/claude/roleProcessStart.ts"
 import { MAX_ABANDONED_CONTROL_REQUESTS, ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -106,12 +112,12 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
   expect(launch.env.ANTHROPIC_API_KEY).toBeUndefined()
   // The only Claude Code variable a role carries is the one the engine sets to keep auto memory off.
   expect(Object.keys(launch.env).filter((name) => name.startsWith("CLAUDE_"))).toEqual([
-    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+    AUTO_MEMORY_VARIABLE,
   ])
-  expect(launch.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1")
+  expect(launch.env[AUTO_MEMORY_VARIABLE]).toBe("1")
   expect(launch.argv).toContain("--disable-slash-commands")
   expect(launch.env.TMPDIR).toBe(join(root, "tmp"))
-  expect(launch.env.MAKINA_ROLE_RULES).toBe(join(spec.stateDir, "rules.json"))
+  expect(launch.env[ROLE_RULES_VARIABLE]).toBe(join(spec.stateDir, RULES_FILE))
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
 
@@ -152,11 +158,11 @@ test("a record without its turn marker is refused as malformed before anything i
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
   await mkdir(spec.stateDir, { recursive: true })
-  await writeFile(join(spec.stateDir, "role.json"), JSON.stringify({ sessionId: SESSION_ID }))
+  await writeFile(join(spec.stateDir, ROLE_RECORD_FILE), JSON.stringify({ sessionId: SESSION_ID }))
   expect(await startRejection(root, spec)).toBe(
     "refused: role record in the state directory is malformed",
   )
-  expect(await readFile(join(spec.stateDir, "role.json"), "utf8")).toBe(
+  expect(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8")).toBe(
     JSON.stringify({ sessionId: SESSION_ID }),
   )
 })

@@ -267,3 +267,5 @@ export function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void
     { mode: PRIVATE_FILE_MODE },
   )
 }
+
+export { AUTO_MEMORY_VARIABLE, MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE, STREAM_LOG_FILE }

@@ -2,6 +2,8 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
+import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
@@ -32,12 +34,15 @@ test("a state directory that belongs to another session is refused and left unch
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
   await mkdir(spec.stateDir, { recursive: true })
-  await writeFile(join(spec.stateDir, "role.json"), JSON.stringify({ sessionId: OTHER_SESSION_ID }))
+  await writeFile(
+    join(spec.stateDir, ROLE_RECORD_FILE),
+    JSON.stringify({ sessionId: OTHER_SESSION_ID }),
+  )
   expect(await startRejection(root, spec)).toBe(
     `refused: state directory belongs to role session ${OTHER_SESSION_ID}`,
   )
-  expect(await treeSnapshot(spec.stateDir)).toEqual(["role.json"])
-  expect(await readFile(join(spec.stateDir, "role.json"), "utf8")).toBe(
+  expect(await treeSnapshot(spec.stateDir)).toEqual([ROLE_RECORD_FILE])
+  expect(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8")).toBe(
     JSON.stringify({ sessionId: OTHER_SESSION_ID }),
   )
 })
@@ -46,11 +51,11 @@ test("a malformed role record in the state directory is refused before anything 
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
   await mkdir(spec.stateDir, { recursive: true })
-  await writeFile(join(spec.stateDir, "role.json"), "{not json")
+  await writeFile(join(spec.stateDir, ROLE_RECORD_FILE), "{not json")
   expect(await startRejection(root, spec)).toBe(
     "refused: role record in the state directory is not JSON",
   )
-  expect(await treeSnapshot(spec.stateDir)).toEqual(["role.json"])
+  expect(await treeSnapshot(spec.stateDir)).toEqual([ROLE_RECORD_FILE])
 })
 
 test("a second start of the same process is refused", async () => {
@@ -72,7 +77,7 @@ test("a start whose initialize reply names another permission mode fails and kil
     "refused: role initialize reports permission mode default, not dontAsk",
   )
   expect((await exitOf(role)).signal).toBe("SIGKILL")
-  expect(await treeSnapshot(spec.stateDir)).not.toContain("pid.json")
+  expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
 })
 
 test("a start whose initialize reply names another pid is refused", async () => {
@@ -91,7 +96,7 @@ test("a start whose executable does not exist is refused without a recorded proc
   const spec = stubSpec(root, SESSION_ID)
   const role = createRoleProcessFactory(() => stubFlags())(join(root, "no-such-claude"))
   await expect(startRole(role, spec, NO_SIGNAL)).rejects.toThrow("no pid after spawn")
-  expect(await treeSnapshot(spec.stateDir)).not.toContain("pid.json")
+  expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
 })
 
 test("a turn whose init offers a denied tool fails and kills the process", async () => {

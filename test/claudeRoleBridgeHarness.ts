@@ -1,7 +1,9 @@
 import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import type { McpToolCallResult, McpToolDefinition } from "../src/claude/contract.ts"
+import { CREDENTIAL_HEX_LENGTH } from "../src/claude/credential.ts"
 import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
+import { AWAIT_MS } from "./claudeBridgeHarness.ts"
 import { within } from "./timing.ts"
 
 /** The tools the engine installs in the role bridge suites. */
@@ -11,18 +13,14 @@ const DEFINITIONS: readonly McpToolDefinition[] = [
   { name: "status", description: "report status", inputSchema: { type: "object" } },
 ]
 
-/** Bound on any promise a test awaits, so a hung endpoint fails the test instead of stalling it. */
-const AWAIT_BOUND_MS = 2000
 /** Protocol revisions: the newest one the server speaks, an older one it speaks, and one it does not. */
 const NEWEST_REVISION = "2025-06-18"
 const OLDER_REVISION = "2024-11-05"
 const UNKNOWN_REVISION = "1999-01-01"
 /** JSON-RPC code of an invalid-params protocol error, which an unknown tool name yields. */
 const INVALID_PARAMS = -32_602
-/** Hex characters of a role bearer token, which the engine mints as 32 random bytes. */
-const TOKEN_HEX_LENGTH = 64
 /** A bearer token of the right shape that no role holds. */
-const UNKNOWN_TOKEN = "0".repeat(TOKEN_HEX_LENGTH)
+const UNKNOWN_TOKEN = "0".repeat(CREDENTIAL_HEX_LENGTH)
 /** A tools/list request body, the simplest message a role sends. */
 const LIST_BODY = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })
 
@@ -78,7 +76,7 @@ function send(
     readonly body?: string
   },
 ): Promise<Response> {
-  return within(fetch(url, init), "bridge request", AWAIT_BOUND_MS)
+  return within(fetch(url, init), "bridge request", AWAIT_MS)
 }
 
 /** Headers of a role's request: its bearer token and, when known, the session header of that token. */
@@ -104,7 +102,7 @@ function rpc(bridge: RoleBridge, role: Role, message: Record<string, unknown>): 
 
 /** Sends one request and reads its JSON answer. */
 async function answerOf(pending: Promise<Response>): Promise<Answer> {
-  const response = await within(pending, "role request", AWAIT_BOUND_MS)
+  const response = await within(pending, "role request", AWAIT_MS)
   return (await response.json()) as Answer
 }
 
@@ -145,7 +143,6 @@ async function callTool(
 
 export type { Answer, Call, Role }
 export {
-  AWAIT_BOUND_MS,
   advertisedNames,
   answerOf,
   callTool,

@@ -4,9 +4,9 @@ import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { mapSequentially } from "../src/sequential.ts"
+import { AWAIT_MS } from "./claudeBridgeHarness.ts"
 import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
-  AWAIT_BOUND_MS,
   advertisedNames,
   answerOf,
   type Call,
@@ -130,7 +130,7 @@ test("a notification is answered with 202 and an empty body", async () => {
   const response = await within(
     rpc(bridge, role, { method: "notifications/initialized" }),
     "notification",
-    AWAIT_BOUND_MS,
+    AWAIT_MS,
   )
   expect(response.status).toBe(ROLE_HTTP_STATUS.accepted)
   expect(await response.text()).toBe("")

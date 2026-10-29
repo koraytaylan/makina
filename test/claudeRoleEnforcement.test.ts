@@ -3,6 +3,7 @@ import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
+import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { sha256Hex } from "../src/sha256.ts"
@@ -65,7 +66,7 @@ test("an unset or relative rules environment variable is denied", async () => {
   const f = await fixture(DEVELOPER_RULES)
   const input = stdin("Read", READ_SOURCE, f.checkout)
   expect(verdictOf(await hookResponse(input, sealFor(f, undefined))).reason).toBe(RULES_ENV_REFUSAL)
-  expect(verdictOf(await hookResponse(input, sealFor(f, "rules.json"))).reason).toBe(
+  expect(verdictOf(await hookResponse(input, sealFor(f, RULES_FILE))).reason).toBe(
     RULES_ENV_REFUSAL,
   )
 })
@@ -162,7 +163,7 @@ test("a read of a sibling role's state under the shared state root is refused, s
   const f = await fixture(DEVELOPER_RULES)
   const sibling = join(f.stateRoot, "sibling")
   await mkdir(sibling)
-  const mcp = join(sibling, "mcp.json")
+  const mcp = join(sibling, MCP_CONFIG_FILE)
   await writeFile(mcp, "{}")
   expect(await ask(f, "Read", { [FILE_PATH]: mcp })).toMatchObject({
     decision: "deny",

@@ -4,7 +4,8 @@ import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
+import { PID_RECORD_FILE, signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
+import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import {
   MAX_ROLE_PROCESS_EVENTS,
   MAX_TERMINAL_EVENTS_PAST_BOUND,
@@ -165,7 +166,7 @@ test("a stop that lands while the first turn is recorded keeps that turn from re
   const interrupted = role.interrupt(NO_SIGNAL)
   await expect(sent).rejects.toThrow(TURN_INTERRUPTED_MESSAGE)
   await within(interrupted, "interrupt")
-  expect(JSON.parse(await readFile(join(spec.stateDir, "role.json"), "utf8"))).toEqual({
+  expect(JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))).toEqual({
     sessionId: spec.sessionId,
     turnSent: false,
   })
@@ -200,7 +201,7 @@ test("a start cancelled while the process is silent fails the process", async ()
   )
   setTimeout(() => controller.abort(new Error("cancelled start")), ABORT_AFTER_MS)
   await expect(within(starting, "cancelled start")).rejects.toThrow("cancelled start")
-  expect(await treeSnapshot(spec.stateDir)).not.toContain("pid.json")
+  expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
 })
 
 test("a session id that is not an RFC 4122 v4 UUID is refused before anything is written", async () => {

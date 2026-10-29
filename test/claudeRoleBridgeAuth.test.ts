@@ -10,9 +10,9 @@ import {
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { findSequentially, forEachSequentially } from "../src/sequential.ts"
+import { AWAIT_MS } from "./claudeBridgeHarness.ts"
 import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
-  AWAIT_BOUND_MS,
   type Call,
   closeBridges,
   initialize,
@@ -245,7 +245,7 @@ test("requests past the role's in-flight bound are 429 until one settles, and th
       release()
     }
   }
-  const answers = await within(Promise.all(held), "held calls", AWAIT_BOUND_MS)
+  const answers = await within(Promise.all(held), "held calls", AWAIT_MS)
   expect(answers.map((answer) => answer.status)).toEqual(
     Array.from({ length: MAX_ROLE_REQUESTS_IN_FLIGHT }, () => ROLE_HTTP_STATUS.ok),
   )
@@ -290,5 +290,5 @@ test("requests whose bodies are still arriving count against the role's in-fligh
       controller.close()
     }
   }
-  await within(Promise.all(held), "held bodies", AWAIT_BOUND_MS)
+  await within(Promise.all(held), "held bodies", AWAIT_MS)
 })

@@ -8,8 +8,8 @@ import {
   MAX_FACT_LENGTH,
   UNAUTHORIZED_MESSAGE,
 } from "../src/claude/roleRegistry.ts"
+import { AWAIT_MS } from "./claudeBridgeHarness.ts"
 import {
-  AWAIT_BOUND_MS,
   advertisedNames,
   closeBridges,
   DEFINITIONS,
@@ -116,7 +116,7 @@ test("unregister removes the role's token, and an unknown session id is a no-op"
   const response = await within(
     rpc(bridge, role, { id: 9, method: "tools/list" }),
     "after unregister",
-    AWAIT_BOUND_MS,
+    AWAIT_MS,
   )
   expect(response.status).toBe(ROLE_HTTP_STATUS.unauthorized)
 })
@@ -127,7 +127,7 @@ test("a closed bridge refuses every connection", async () => {
   const role = { sessionId: reg.sessionId, ...bridge.register(reg) }
   await bridge.close()
   await expect(
-    within(rpc(bridge, role, { id: 1, method: "tools/list" }), "closed bridge", AWAIT_BOUND_MS),
+    within(rpc(bridge, role, { id: 1, method: "tools/list" }), "closed bridge", AWAIT_MS),
   ).rejects.toThrow()
 })
 
