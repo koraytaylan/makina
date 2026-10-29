@@ -26,14 +26,31 @@ import type { ModHookContext, Register } from "./modTypes.js"
 const MAKINA_MCP_SERVER_KEY = MAKINA_TOOL_NAMESPACE.name
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
-const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
+export const BRIDGE_DENY_MESSAGE =
+  "This is an internal makina bridge tool reserved for the makina mod."
+
+/** Transcript text of a loop that another poll superseded; the mod restarts it under a new id. */
+export const SUPERSEDED_LOOP_TEXT = "bridge loop superseded by another poll; restarting"
 
 /** Radix of the random loop id, and the offset that drops the leading "0." of the random fraction. */
 const LOOP_ID_RADIX = 36
 const LOOP_ID_RANDOM_OFFSET = 2
 
 /** Transcript line prefix for everything the mod shows the person. */
-const MOD_LOG_PREFIX = "makina"
+export const MOD_LOG_PREFIX = "makina"
+
+/** Shows one line on the transcript, the only surface the mod writes to, with the mod's prefix. */
+function logTranscript($: ModHookContext, text: string): void {
+  $.ui.log(`${MOD_LOG_PREFIX}: ${text}`, { to: "transcript" })
+}
+
+/**
+ * The namespaced name the model sees for one of this plugin's MCP tools, as Claude Code spells
+ * it: `mcp__plugin_<plugin>_<server key>__<tool>`.
+ */
+export function mcpToolName(pluginName: string, tool: string): string {
+  return `mcp__plugin_${pluginName}_${MAKINA_MCP_SERVER_KEY}__${tool}`
+}
 
 /**
  * Starts one bridge loop; a failure that escapes the loop is shown to the person. The dedupe state
@@ -48,9 +65,7 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
   runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal, delivery }).then(
     (exit) => {
       if (exit === "superseded" && !signal.aborted) {
-        $.ui.log(`${MOD_LOG_PREFIX}: bridge loop superseded by another poll; restarting`, {
-          to: "transcript",
-        })
+        logTranscript($, SUPERSEDED_LOOP_TEXT)
         const attempt = supersedes + 1
         const delay = doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, attempt)
         sleepFor($, delay, signal).then(() => {
@@ -61,29 +76,23 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
       }
     },
     (error: unknown) => {
-      $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${errorMessage(error)}`, {
-        to: "transcript",
-      })
+      logTranscript($, `bridge loop stopped: ${errorMessage(error)}`)
     },
   )
 }
 
 /**
- * Settles the held host_poll at session end with a zero-wait poll under a new loop id, so the
- * in-flight call returns and Claude Code can close the session without waiting out the hold.
- * A failure is reported on the transcript, since no caller awaits the settle.
+ * Sends a zero-wait host_poll under a new loop id at session end. The settle is best-effort: it
+ * does not reach the server once the session has ended, so the close still waits out the held
+ * poll (docs/claude-code-port.md, Known gaps). A failure is reported on the transcript, since no
+ * caller awaits the settle.
  */
 async function settleHeldPoll($: ModHookContext): Promise<void> {
   try {
     const token = await readBridgeToken($)
     await bridgePorts($).poll({ waitMs: 0, loopId: newLoopId(), token })
   } catch (error) {
-    $.ui.log(
-      `${MOD_LOG_PREFIX}: session end could not settle the held poll: ${errorMessage(error)}`,
-      {
-        to: "transcript",
-      },
-    )
+    logTranscript($, `session end could not settle the held poll: ${errorMessage(error)}`)
   }
 }
 
@@ -96,8 +105,7 @@ function newLoopId(): string {
 
 /** Whether a tool call names one of this plugin's host-only bridge tools. */
 function isBridgeTool($: ModHookContext, tool: string): boolean {
-  const prefix = `mcp__plugin_${$.plugin.name}_${MAKINA_MCP_SERVER_KEY}__`
-  return BRIDGE_TOOL_NAMES.some((name) => tool === `${prefix}${name}`)
+  return BRIDGE_TOOL_NAMES.some((name) => tool === mcpToolName($.plugin.name, name))
 }
 
 /** Wires the loop to the plugin's MCP server, the credential file, the clock and the transcript. */
@@ -110,7 +118,7 @@ function bridgePorts($: ModHookContext): ModLoopPorts {
     sleep: (ms, signal) => sleepFor($, ms, signal),
     readToken: () => readBridgeToken($),
     report: (message) => {
-      $.ui.log(`${MOD_LOG_PREFIX}: ${message}`, { to: "transcript" })
+      logTranscript($, message)
     },
   }
 }
@@ -120,9 +128,7 @@ function bridgePorts($: ModHookContext): ModLoopPorts {
  * Phase 4 notifier; until then the effect is this visible line.
  */
 function applyRequest($: ModHookContext, request: HostRequest): BridgeJson {
-  $.ui.log(`${MOD_LOG_PREFIX} request ${request.id}: ${JSON.stringify(request.payload)}`, {
-    to: "transcript",
-  })
+  logTranscript($, `request ${request.id}: ${JSON.stringify(request.payload)}`)
   return { handledBy: "makina-mod" }
 }
 

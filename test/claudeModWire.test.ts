@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
 import {
+  BRIDGE_POLL_TOOL,
+  BRIDGE_REPLY_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
   BRIDGE_TOKEN_RELATIVE_PATH,
   MAX_BRIDGE_TOKEN_LENGTH,
@@ -9,6 +11,12 @@ import {
   parseHostReplyResult,
   parseToolPayload,
 } from "../src/claude/bridgeReplies.ts"
+import {
+  BRIDGE_DENY_MESSAGE,
+  MOD_LOG_PREFIX,
+  mcpToolName,
+  SUPERSEDED_LOOP_TEXT,
+} from "../src/claude/register.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -33,7 +41,7 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: "host_poll" })
   expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
-  expect(ctx.logs[0]).toBe(`makina request boot-1: {"text":"first"}`)
+  expect(ctx.logs[0]).toBe(`${MOD_LOG_PREFIX}: request boot-1: {"text":"first"}`)
 })
 
 test("an empty credential file is reported as a retry, and the loop sends no poll or reply", async () => {
@@ -46,7 +54,7 @@ test("an empty credential file is reported as a retry, and the loop sends no pol
   })
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
-    `makina: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is empty`,
+    `${MOD_LOG_PREFIX}: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is empty`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])
@@ -63,7 +71,7 @@ test("an over-long credential file is refused as a retry, and the loop sends no 
   })
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
-    `makina: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+    `${MOD_LOG_PREFIX}: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])
@@ -97,7 +105,7 @@ test("a poll from another caller that supersedes the loop restarts it under a ne
     .map((call) => call.args.loopId)
   expect(loopIds).toHaveLength(RESTART_POLL_COUNT)
   expect(loopIds[1]).not.toBe(loopIds[0])
-  expect(ctx.logs[0]).toBe("makina: bridge loop superseded by another poll; restarting")
+  expect(ctx.logs[0]).toBe(`${MOD_LOG_PREFIX}: ${SUPERSEDED_LOOP_TEXT}`)
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
 })
 
@@ -107,17 +115,15 @@ test("model-origin calls to the bridge tools are denied, while the mod and other
     const next = Object.assign((event: unknown) => Promise.resolve(event), { origin })
     return hooks["tool.call"](hookContext([]).$, { tool }, next) as Promise<unknown>
   }
-  const bridge = "mcp__plugin_makina_makina__host_poll"
+  const bridge = mcpToolName("makina", BRIDGE_POLL_TOOL)
   const modOrigin = { plugin: "makina" }
-  const denied = { deny: "This is an internal makina bridge tool reserved for the makina mod." }
+  const denied = { deny: BRIDGE_DENY_MESSAGE }
+  const plan = mcpToolName("makina", "makina_plan")
   const cases: [Promise<unknown>, unknown][] = [
     [toolCall(bridge, { plugin: "engine" }), denied],
-    [toolCall("mcp__plugin_makina_makina__host_reply"), denied],
+    [toolCall(mcpToolName("makina", BRIDGE_REPLY_TOOL)), denied],
     [toolCall(bridge, modOrigin), { tool: bridge }],
-    [
-      toolCall("mcp__plugin_makina_makina__makina_plan", { plugin: "engine" }),
-      { tool: "mcp__plugin_makina_makina__makina_plan" },
-    ],
+    [toolCall(plan, { plugin: "engine" }), { tool: plan }],
   ]
   const results = await Promise.all(cases.map(([result]) => result))
   for (const [index, [, expected]] of cases.entries()) {
