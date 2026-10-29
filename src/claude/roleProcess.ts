@@ -84,6 +84,9 @@ const MAX_ABANDONED_CONTROL_REQUESTS = 64
 const STREAM_DRAIN_MS = 2000
 /** Time a SIGTERMed process has to exit before its group is SIGKILLed. */
 const TERMINATE_GRACE_MS = 5000
+/** The variable that turns the CLI's auto memory off for a role process, and its value to set it to. */
+const AUTO_MEMORY_VARIABLE = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
+const AUTO_MEMORY_OFF = "1"
 const NEWLINE = 0x0a
 const STREAM_LOG_FILE = "stream.jsonl"
 const MCP_CONFIG_FILE = "mcp.json"
@@ -351,6 +354,7 @@ function spawnChild(
   const environment = roleEnvironment(hostEnvironment, spec.env, {
     [ROLE_RULES_VARIABLE]: paths.rules,
     [ROLE_RULES_DIGEST_VARIABLE]: rulesFileDigest(flags.rulesFile),
+    [AUTO_MEMORY_VARIABLE]: AUTO_MEMORY_OFF,
   })
   const args = roleArguments(spec, flags, paths.mcp, resuming)
   try {
@@ -389,7 +393,9 @@ function roleArguments(
   if (flags.disallowedTools.length > 0) {
     args.push(`--disallowedTools=${flags.disallowedTools.join(",")}`)
   }
+  // Skills and commands are the user's, not the role's, and auto memory is never read into a role.
   args.push(
+    "--disable-slash-commands",
     "--settings",
     JSON.stringify(flags.settings),
     "--strict-mcp-config",

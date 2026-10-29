@@ -207,7 +207,12 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
   expect(launch.argv).not.toContain("--resume")
   expect(launch.env.CLAUDECODE).toBeUndefined()
   expect(launch.env.ANTHROPIC_API_KEY).toBeUndefined()
-  expect(Object.keys(launch.env).filter((name) => name.startsWith("CLAUDE_"))).toEqual([])
+  // The only Claude Code variable a role carries is the one the engine sets to keep auto memory off.
+  expect(Object.keys(launch.env).filter((name) => name.startsWith("CLAUDE_"))).toEqual([
+    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
+  ])
+  expect(launch.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe("1")
+  expect(launch.argv).toContain("--disable-slash-commands")
   expect(launch.env.TMPDIR).toBe(join(root, "tmp"))
   expect(launch.env.MAKINA_ROLE_RULES).toBe(join(spec.stateDir, "rules.json"))
   await within(role.close(CLOSE_GRACE_MS), "close")
