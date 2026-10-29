@@ -18,7 +18,7 @@ import {
   initialize,
   LIST_BODY,
   openBridge,
-  recordingInvoker,
+  recordingRoleInvoker,
   roleHeaders,
   send,
   UNKNOWN_TOKEN,
@@ -45,7 +45,7 @@ test("a missing, malformed or unknown bearer token is 401 with the Bearer challe
   const { token } = bridge.register({
     sessionId,
     tools: ["task"],
-    invoke: recordingInvoker(calls),
+    invoke: recordingRoleInvoker(calls),
   })
   const credentials = [
     undefined,
@@ -73,7 +73,7 @@ test("a token the role no longer holds is 401, on any route or method", async ()
   const { token } = bridge.register({
     sessionId,
     tools: ["task"],
-    invoke: recordingInvoker([]),
+    invoke: recordingRoleInvoker([]),
   })
   bridge.unregister(sessionId)
   const afterUnregister = await send(bridge.url, {
@@ -97,7 +97,7 @@ test("a request without the session header is 403 and reaches no tool", async ()
   const { token } = bridge.register({
     sessionId,
     tools: ["task"],
-    invoke: recordingInvoker(calls),
+    invoke: recordingRoleInvoker(calls),
   })
   const response = await send(bridge.url, {
     method: "POST",
@@ -118,12 +118,12 @@ test("a token presented with another live role's session id is 403, and neither 
   const own = bridge.register({
     sessionId: ownSession,
     tools: ["task"],
-    invoke: recordingInvoker(ownCalls),
+    invoke: recordingRoleInvoker(ownCalls),
   })
   bridge.register({
     sessionId: otherSession,
     tools: ["task"],
-    invoke: recordingInvoker(otherCalls),
+    invoke: recordingRoleInvoker(otherCalls),
   })
   const response = await send(bridge.url, {
     method: "POST",
@@ -147,7 +147,7 @@ test("a valid credential on another route is 404, and so is the route with a tra
   const { token } = bridge.register({
     sessionId,
     tools: ["task"],
-    invoke: recordingInvoker([]),
+    invoke: recordingRoleInvoker([]),
   })
   const paths = ["/elsewhere", `${ROLE_MCP_PATH}/`]
   await forEachSequentially(paths, async (path) => {
@@ -167,7 +167,7 @@ test("a GET on the role route is 405 and names the one allowed method", async ()
   const { token } = bridge.register({
     sessionId,
     tools: ["task"],
-    invoke: recordingInvoker([]),
+    invoke: recordingRoleInvoker([]),
   })
   const response = await send(bridge.url, {
     method: "GET",
@@ -185,7 +185,7 @@ test("a body over the line cap is refused before any tool runs", async () => {
   const { token } = bridge.register({
     sessionId,
     tools: ["task"],
-    invoke: recordingInvoker(calls),
+    invoke: recordingRoleInvoker(calls),
   })
   const oversized = JSON.stringify({
     jsonrpc: "2.0",
@@ -254,7 +254,11 @@ test("requests past the role's in-flight bound are 429 until one settles, and th
 test("requests whose bodies are still arriving count against the role's in-flight bound", async () => {
   const bridge = openBridge()
   const sessionId = crypto.randomUUID()
-  const { token } = bridge.register({ sessionId, tools: ["task"], invoke: recordingInvoker([]) })
+  const { token } = bridge.register({
+    sessionId,
+    tools: ["task"],
+    invoke: recordingRoleInvoker([]),
+  })
   const role = { sessionId, token }
   const headers = roleHeaders(token, sessionId)
   const callBody = (id: number) =>

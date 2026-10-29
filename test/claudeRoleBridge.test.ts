@@ -17,7 +17,7 @@ import {
   NEWEST_REVISION,
   OLDER_REVISION,
   openBridge,
-  recordingInvoker,
+  recordingRoleInvoker,
   rpc,
   UNKNOWN_REVISION,
 } from "./claudeRoleBridgeHarness.ts"
@@ -34,7 +34,7 @@ test("tools/list advertises only the role's own tools, in installed order", asyn
     ...bridge.register({
       sessionId: verifierSession,
       tools: ["verify", "task"],
-      invoke: recordingInvoker([]),
+      invoke: recordingRoleInvoker([]),
     }),
   }
   const reporter = {
@@ -42,7 +42,7 @@ test("tools/list advertises only the role's own tools, in installed order", asyn
     ...bridge.register({
       sessionId: reporterSession,
       tools: ["status"],
-      invoke: recordingInvoker([]),
+      invoke: recordingRoleInvoker([]),
     }),
   }
   expect(await advertisedNames(bridge, verifier)).toEqual(["task", "verify"])
@@ -55,7 +55,7 @@ test("tools/call runs the named tool with its arguments and a live signal", asyn
   const calls: Call[] = []
   const role = {
     sessionId,
-    ...bridge.register({ sessionId, tools: ["task"], invoke: recordingInvoker(calls) }),
+    ...bridge.register({ sessionId, tools: ["task"], invoke: recordingRoleInvoker(calls) }),
   }
   const answer = await callTool(bridge, role, "task", { goal: "ship" })
   expect(answer.result).toEqual({ content: [{ type: "text", text: "done" }], isError: false })
@@ -69,7 +69,7 @@ test("a tool the role was not registered for is refused and never reaches the in
   const calls: Call[] = []
   const role = {
     sessionId,
-    ...bridge.register({ sessionId, tools: ["task"], invoke: recordingInvoker(calls) }),
+    ...bridge.register({ sessionId, tools: ["task"], invoke: recordingRoleInvoker(calls) }),
   }
   const refused = ["status", BRIDGE_POLL_TOOL, BRIDGE_FACTS_TOOL]
   const answers = await mapSequentially(refused, (name) => callTool(bridge, role, name, {}))
@@ -90,13 +90,13 @@ test("a role's calls reach only its own invoker", async () => {
     ...bridge.register({
       sessionId: ownSession,
       tools: ["verify"],
-      invoke: recordingInvoker(ownCalls),
+      invoke: recordingRoleInvoker(ownCalls),
     }),
   }
   bridge.register({
     sessionId: otherSession,
     tools: ["task"],
-    invoke: recordingInvoker(otherCalls),
+    invoke: recordingRoleInvoker(otherCalls),
   })
   const answer = await callTool(bridge, own, "task", {})
   expect(answer.error?.code).toBe(INVALID_PARAMS)
@@ -109,7 +109,7 @@ test("initialize negotiates the client's revision, or the newest one the server 
   const sessionId = crypto.randomUUID()
   const role = {
     sessionId,
-    ...bridge.register({ sessionId, tools: [], invoke: recordingInvoker([]) }),
+    ...bridge.register({ sessionId, tools: [], invoke: recordingRoleInvoker([]) }),
   }
   expect((await initialize(bridge, role, OLDER_REVISION)).result).toMatchObject({
     protocolVersion: OLDER_REVISION,
@@ -124,7 +124,7 @@ test("a notification is answered with 202 and an empty body", async () => {
   const sessionId = crypto.randomUUID()
   const role = {
     sessionId,
-    ...bridge.register({ sessionId, tools: [], invoke: recordingInvoker([]) }),
+    ...bridge.register({ sessionId, tools: [], invoke: recordingRoleInvoker([]) }),
   }
   await initialize(bridge, role)
   const response = await within(
