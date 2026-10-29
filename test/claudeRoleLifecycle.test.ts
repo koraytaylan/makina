@@ -5,6 +5,7 @@ import type { Subprocess } from "bun"
 import { procStartTicks, reapOrphanRoles } from "../src/claude/rolePids.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS } from "../src/claude/roleProcesses.ts"
 import { asRefusal } from "../src/errorMessage.ts"
+import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {
@@ -115,6 +116,24 @@ test("a restart whose start fails closes its process and ends the role", async (
   expect(roles.made).toHaveLength(REFUSED_RESTART + 1)
   expect(roles.made[REFUSED_RESTART]?.closes()).toBe(1)
   expect(supervisor.process("refused")).toBeUndefined()
+})
+
+test("a role drained while it starts is closed and its start is refused", async () => {
+  let openGate: () => void = noop
+  const gate = new Promise<void>((resolve) => {
+    openGate = resolve
+  })
+  const roles = fakeRoles(() => ({ startGate: gate }))
+  const supervisor = supervisorOver(roles.create)
+  const started = supervisor.start(roleSpec("late"), signal())
+  const drained = within(supervisor.drain(), LABEL)
+  openGate()
+  const refusal = await failureOf(started)
+  expect(refusal.message).toBe("refused: role late was drained while it started")
+  await drained
+  expect(roles.made[0]?.closes()).toBe(1)
+  expect(roles.made).toHaveLength(1)
+  expect(supervisor.size()).toBe(0)
 })
 
 test("a drain closes every role and restarts none of them", async () => {

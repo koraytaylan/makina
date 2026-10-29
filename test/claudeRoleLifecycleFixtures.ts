@@ -50,6 +50,8 @@ export interface FakeRole {
 /** How one fake role process behaves: its start and close failures. */
 export interface FakeRoleOptions {
   readonly startError?: Error
+  /** When set, the role's start settles only once this promise does. */
+  readonly startGate?: Promise<void>
   readonly closeError?: Error
 }
 
@@ -72,10 +74,10 @@ export function fakeRoles(
     const handle: RoleProcess = {
       sessionId: `fake-${made.length}`,
       start: () => {
-        if (options.startError === undefined) {
-          return Promise.resolve()
+        if (options.startError !== undefined) {
+          return Promise.reject(options.startError)
         }
-        return Promise.reject(options.startError)
+        return options.startGate ?? Promise.resolve()
       },
       send: unused,
       awaitTurn: unused,
