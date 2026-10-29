@@ -310,3 +310,5 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
   auto-resume marker for each run it aborts (`src/backgroundRun.ts`), and no Claude
   code reads or clears it, so a run a Claude session stopped waits for a host that can
   drive it. Phase 3 enables resume with role sessions and must settle those markers.
+  Until Phase 3 this leaves the plugin-load article of `CONTRIBUTING.md` unmet: an
+  open conflict, not a waiver.
