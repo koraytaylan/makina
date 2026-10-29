@@ -9,6 +9,7 @@
 import { readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { settleAll } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
@@ -176,6 +177,11 @@ function signalRoleGroup(pid: number, signal: NodeJS.Signals): string | undefine
   return undefined
 }
 
+/** Whether a live process is the one a pid record describes: its start time and a command line naming the session. */
+function isRecordedProcess(record: PidRecord, identity: ProcessIdentity): boolean {
+  return identity.startTime === record.startTime && identity.commandLine.includes(record.sessionId)
+}
+
 /**
  * Reaps the process a state directory's pid record names, when that process is still the one the
  * record describes. A record whose process is gone or was replaced by another process is removed
@@ -195,9 +201,7 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
     await removePidRecord(stateDir)
     return "gone"
   }
-  const same =
-    identity.startTime === record.startTime && identity.commandLine.includes(record.sessionId)
-  if (!same) {
+  if (!isRecordedProcess(record, identity)) {
     await removePidRecord(stateDir)
     return "stale"
   }
@@ -216,6 +220,36 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
   }
   await removePidRecord(stateDir)
   return "reaped"
+}
+
+/**
+ * Kills the process group of every role this engine started and still records, for a forced exit that
+ * would otherwise leave them running until a later engine reaps them. Other engines' records are left alone.
+ */
+async function killOwnedRoleGroups(stateRoot: string): Promise<void> {
+  const entries = (await unlessMissing(readdir(stateRoot, { withFileTypes: true }))) ?? []
+  await settleAll(
+    entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => killOwnedRole(join(stateRoot, entry.name))),
+    (failed) => `${failed} role process group(s) could not be killed`,
+  )
+}
+
+/** Kills one state directory's role group when its record is this engine's and still names the live process. */
+async function killOwnedRole(stateDir: string): Promise<void> {
+  const record = await readPidRecord(stateDir)
+  if (record === undefined || record.owner.pid !== process.pid) {
+    return
+  }
+  const identity = await processIdentity(record.pid)
+  if (identity === undefined || !isRecordedProcess(record, identity)) {
+    return
+  }
+  const failure = signalRoleGroup(record.pid, "SIGKILL")
+  if (failure !== undefined) {
+    throw new Error(asRefusal(`role process ${record.pid} could not be killed: ${failure}`))
+  }
 }
 
 /** Whether any process still belongs to process group `pgid`; a permission failure counts as alive. */
@@ -257,6 +291,7 @@ async function reapOrphanRoles(stateRoot: string): Promise<void> {
 export type { OwnerRecord, PidRecord, ProcessIdentity, ReapOutcome }
 export {
   isRoleProcessLive,
+  killOwnedRoleGroups,
   PID_RECORD_FILE,
   pidRecordPath,
   processIdentity,

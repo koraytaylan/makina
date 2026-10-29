@@ -23,6 +23,7 @@ import { serveMcp } from "./mcpServe.ts"
 import { createRoleBridge } from "./roleBridge.ts"
 import { createRoleProcessFactory } from "./roleProcess.ts"
 import { createRoleSupervisor } from "./roleProcesses.ts"
+import { killOwnedRoleGroups } from "./roleProcessRegistry.ts"
 import { roleFlags } from "./roleSettings.ts"
 import { ROLE_CLOSE_GRACE_MS } from "./sessionRoles.ts"
 
@@ -58,6 +59,20 @@ function stopSignalHandler(
   }
 }
 
+/**
+ * The forced exit a repeated stop signal arms once its drain is stalled. Role process groups this engine
+ * still owns are killed first, so the exit does not leave them running for a later engine to reap.
+ */
+function forcedExit(roleStateRoot: string): void {
+  killOwnedRoleGroups(roleStateRoot)
+    .catch((error: unknown) => {
+      process.stderr.write(
+        `makina claude server could not kill its role processes: ${errorMessage(error)}\n`,
+      )
+    })
+    .finally(() => process.exit())
+}
+
 /** Plugin root: this file lives at <root>/src/claude, and the mod reads the credential under the root. */
 const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
 
@@ -89,10 +104,11 @@ async function serveSession(credentialRoot: string): Promise<void> {
     throw new Error("CLAUDE_PROJECT_DIR is not set")
   }
   const controller = new AbortController()
+  const roleStateRoot = join(makinaStateHome(), ROLE_STATE_DIRECTORY)
   // Installed before startup, so a signal during startup still reaches the one unload that run() starts.
   const onStopSignal = stopSignalHandler(
     () => controller.abort(),
-    () => process.exit(),
+    () => forcedExit(roleStateRoot),
   )
   for (const name of STOP_SIGNALS) {
     process.on(name, onStopSignal)
@@ -102,7 +118,7 @@ async function serveSession(credentialRoot: string): Promise<void> {
   const lifecycle = await startClaudeServer(engineConfig(projectDir, bridgeToken), queue, {
     createHost: createClaudeHost,
     serve: serveMcp,
-    roleStateRoot: join(makinaStateHome(), ROLE_STATE_DIRECTORY),
+    roleStateRoot,
     credentialPath: join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH),
     createRoleBridge,
     roles: createRoleSupervisor({

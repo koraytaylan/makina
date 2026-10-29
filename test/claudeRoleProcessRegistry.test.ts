@@ -6,6 +6,7 @@ import { join } from "node:path"
 import process from "node:process"
 import type { RoleProcess } from "../src/claude/roleContract.ts"
 import {
+  killOwnedRoleGroups,
   PID_RECORD_FILE,
   processIdentity,
   readPidRecord,
@@ -227,6 +228,59 @@ test("a pid record that names a live process of another session is stale and is 
   expect(await processIdentity(pid)).toBeDefined()
   child.kill("SIGKILL")
   await exitOf(child)
+})
+
+test("a forced exit kills the role groups this engine owns and leaves another engine's role running", async () => {
+  const stateRoot = await realpath(await scratch())
+  const ownId = randomUUID()
+  const ownDir = join(stateRoot, ownId)
+  await mkdir(ownDir)
+  const own = sleeper(ownId, ownDir)
+  const ownIdentity = await within(processIdentity(own.pid ?? 0), "own identity")
+  await writePidRecord(ownDir, {
+    pid: own.pid ?? 0,
+    startTime: ownIdentity?.startTime ?? "",
+    sessionId: ownId,
+  })
+  const otherId = randomUUID()
+  const otherDir = join(stateRoot, otherId)
+  await mkdir(otherDir)
+  const other = sleeper(otherId, otherDir)
+  const otherIdentity = await within(processIdentity(other.pid ?? 0), "other identity")
+  await writeFile(
+    join(otherDir, PID_RECORD_FILE),
+    JSON.stringify({
+      pid: other.pid ?? 0,
+      startTime: otherIdentity?.startTime ?? "",
+      sessionId: otherId,
+      owner: { pid: 1, startTime: "1" },
+    }),
+  )
+  const ownExit = within(exitOf(own), "own exit")
+  await killOwnedRoleGroups(stateRoot)
+  expect(await ownExit).toEqual({ code: null, signal: "SIGKILL" })
+  expect(await processIdentity(other.pid ?? 0)).toBeDefined()
+  other.kill("SIGKILL")
+  await exitOf(other)
+})
+
+test("a forced exit skips a recorded process whose identity no longer matches, and reports a record it cannot read", async () => {
+  const stateRoot = await realpath(await scratch())
+  const sessionId = randomUUID()
+  const dir = join(stateRoot, sessionId)
+  await mkdir(dir)
+  const child = sleeper(sessionId, dir)
+  await writePidRecord(dir, { pid: child.pid ?? 0, startTime: "0", sessionId })
+  await killOwnedRoleGroups(stateRoot)
+  expect(await processIdentity(child.pid ?? 0)).toBeDefined()
+  child.kill("SIGKILL")
+  await exitOf(child)
+  const malformed = join(stateRoot, randomUUID())
+  await mkdir(malformed)
+  await writeFile(join(malformed, PID_RECORD_FILE), "{not json")
+  await expect(killOwnedRoleGroups(stateRoot)).rejects.toThrow(
+    "1 role process group(s) could not be killed",
+  )
 })
 
 test("signalling a group with no process is success", () => {
