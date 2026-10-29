@@ -1,0 +1,174 @@
+import { afterEach, expect, test } from "bun:test"
+import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { createRoleBridge, ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
+import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
+import {
+  createMainSessionFacts,
+  FACTS_INVALID_MESSAGE,
+  MAX_FACT_LENGTH,
+  UNAUTHORIZED_MESSAGE,
+} from "../src/claude/roleRegistry.ts"
+import {
+  AWAIT_BOUND_MS,
+  advertisedNames,
+  closeBridges,
+  DEFINITIONS,
+  openBridge,
+  recordingInvoker,
+  rpc,
+} from "./claudeRoleBridgeHarness.ts"
+import { within } from "./timing.ts"
+
+afterEach(closeBridges)
+
+/** A fresh session id and tool list for one registration, with an invoker that records nothing. */
+function registration(tools: string[] = ["task"]) {
+  return { sessionId: crypto.randomUUID(), tools, invoke: recordingInvoker([]) }
+}
+
+/** The message an attempt throws, or undefined when it returns without throwing. */
+function thrownMessage(attempt: () => unknown): string | undefined {
+  try {
+    attempt()
+    return undefined
+  } catch (error) {
+    if (error instanceof Error) {
+      return error.message
+    }
+    return String(error)
+  }
+}
+
+test("a registration whose session or invoker is at fault is refused, and stores nothing", () => {
+  const bridge = openBridge()
+  const live = registration()
+  bridge.register(live)
+  const invoke = recordingInvoker([])
+  const cases: [string, () => unknown][] = [
+    [
+      `role session ${live.sessionId} is already registered`,
+      () => bridge.register({ ...live, tools: ["task"] }),
+    ],
+    [
+      "role session id is not an RFC 4122 version 4 UUID",
+      () => bridge.register({ sessionId: "not-a-uuid", tools: ["task"], invoke }),
+    ],
+    [
+      "has no tool invoker",
+      () =>
+        bridge.register({
+          sessionId: crypto.randomUUID(),
+          tools: ["task"],
+          invoke: "not a function" as unknown as RoleToolInvoker,
+        }),
+    ],
+  ]
+  for (const [message, attempt] of cases) {
+    expect(thrownMessage(attempt)).toContain(message)
+  }
+})
+
+test("a registration whose tools are at fault is refused, and stores nothing", () => {
+  const bridge = openBridge()
+  const invoke = recordingInvoker([])
+  const offered = (tools: string[]) => () =>
+    bridge.register({ sessionId: crypto.randomUUID(), tools, invoke })
+  const cases: [string, () => unknown][] = [
+    [`bridge tool ${BRIDGE_POLL_TOOL} cannot be offered to a role`, offered([BRIDGE_POLL_TOOL])],
+    [`bridge tool ${BRIDGE_FACTS_TOOL} cannot be offered to a role`, offered([BRIDGE_FACTS_TOOL])],
+    ["role tool task is already registered", offered(["task", "task"])],
+    ["role tool nowhere is not an installed tool", offered(["nowhere"])],
+  ]
+  for (const [message, attempt] of cases) {
+    expect(thrownMessage(attempt)).toBe(message)
+  }
+})
+
+test("a refused registration stores no session, so the same id registers afterwards", () => {
+  const bridge = openBridge()
+  const sessionId = crypto.randomUUID()
+  const invoke = recordingInvoker([])
+  expect(() => bridge.register({ sessionId, tools: ["nowhere"], invoke })).toThrow(
+    "is not an installed tool",
+  )
+  expect(() => bridge.register({ sessionId, tools: ["status"], invoke })).not.toThrow()
+})
+
+test("a registration advertises the installed definitions of its tools only", async () => {
+  const bridge = openBridge()
+  const reg = registration()
+  const role = { sessionId: reg.sessionId, ...bridge.register(reg) }
+  expect(await advertisedNames(bridge, role)).toEqual(["task"])
+})
+
+test("unregister removes the role's token, and an unknown session id is a no-op", async () => {
+  const bridge = openBridge()
+  const reg = registration()
+  const role = { sessionId: reg.sessionId, ...bridge.register(reg) }
+  bridge.unregister(crypto.randomUUID())
+  expect(await advertisedNames(bridge, role)).toEqual(["task"])
+  bridge.unregister(role.sessionId)
+  const response = await within(
+    rpc(bridge, role, { id: 9, method: "tools/list" }),
+    "after unregister",
+    AWAIT_BOUND_MS,
+  )
+  expect(response.status).toBe(ROLE_HTTP_STATUS.unauthorized)
+})
+
+test("a closed bridge refuses every connection", async () => {
+  const bridge: RoleBridge = createRoleBridge(() => DEFINITIONS)
+  const reg = registration()
+  const role = { sessionId: reg.sessionId, ...bridge.register(reg) }
+  await bridge.close()
+  await expect(
+    within(rpc(bridge, role, { id: 1, method: "tools/list" }), "closed bridge", AWAIT_BOUND_MS),
+  ).rejects.toThrow()
+})
+
+/** Arguments of a host_facts call for the facts tests, with overrides for the field under test. */
+function factsArgs(token: string, overrides: Record<string, unknown> = {}) {
+  return { model: "claude-opus-5-5[1m]", effort: "high", token, ...overrides }
+}
+
+const FACTS_TOKEN = "facts-token-value"
+const FACTS_MODEL = "claude-opus-5-5[1m]"
+
+test("a host_facts call without the bridge token is unauthorized, and the store keeps its facts", () => {
+  const store = createMainSessionFacts()
+  expect(store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)).toEqual({ ok: true, changed: true })
+  const refusal = { ok: false, reason: "unauthorized", message: UNAUTHORIZED_MESSAGE }
+  expect(store.record(factsArgs("other", { effort: "low" }), FACTS_TOKEN)).toEqual(refusal)
+  expect(store.record({ model: "opus", effort: "low" }, FACTS_TOKEN)).toEqual(refusal)
+  expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
+})
+
+test("host_facts arguments that are not exactly the two bounded facts are invalid, and the store keeps its facts", () => {
+  const store = createMainSessionFacts()
+  store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)
+  const refusal = { ok: false, reason: "invalid-arguments", message: FACTS_INVALID_MESSAGE }
+  const refused = [
+    factsArgs(FACTS_TOKEN, { extra: 1 }),
+    { model: "opus", token: FACTS_TOKEN },
+    factsArgs(FACTS_TOKEN, { model: "" }),
+    factsArgs(FACTS_TOKEN, { effort: 7 }),
+    factsArgs(FACTS_TOKEN, { effort: "e".repeat(MAX_FACT_LENGTH + 1) }),
+  ]
+  for (const args of refused) {
+    expect(store.record(args, FACTS_TOKEN)).toEqual(refusal)
+  }
+  expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
+})
+
+test("an accepted host_facts call reports whether the facts changed, and current returns a copy", () => {
+  const store = createMainSessionFacts()
+  expect(store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)).toEqual({ ok: true, changed: true })
+  expect(store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)).toEqual({ ok: true, changed: false })
+  expect(store.record(factsArgs(FACTS_TOKEN, { effort: "max" }), FACTS_TOKEN)).toEqual({
+    ok: true,
+    changed: true,
+  })
+  const copy: { model?: string; effort?: string } = store.current()
+  copy.effort = "tampered"
+  expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "max" })
+})

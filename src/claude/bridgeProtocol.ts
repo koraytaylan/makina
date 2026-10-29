@@ -134,8 +134,15 @@ const BRIDGE_POLL_TOOL = "host_poll"
 const BRIDGE_REPLY_TOOL = "host_reply"
 /** Name of the status bridge tool that reports the queue and held commands. */
 const BRIDGE_STATUS_TOOL = "host_status"
+/** Name of the facts bridge tool through which the mod posts the main session's model and effort. */
+const BRIDGE_FACTS_TOOL = "host_facts"
 /** Names of the bridge MCP tools, which the model must never call. */
-const BRIDGE_TOOL_NAMES = [BRIDGE_POLL_TOOL, BRIDGE_REPLY_TOOL, BRIDGE_STATUS_TOOL] as const
+const BRIDGE_TOOL_NAMES = [
+  BRIDGE_POLL_TOOL,
+  BRIDGE_REPLY_TOOL,
+  BRIDGE_STATUS_TOOL,
+  BRIDGE_FACTS_TOOL,
+] as const
 type BridgeToolName = (typeof BRIDGE_TOOL_NAMES)[number]
 
 /** Whether a value names one of the bridge MCP tools. */
@@ -252,6 +259,7 @@ export type {
   ReplyRequest,
 }
 export {
+  BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REFUSAL_REASONS,
