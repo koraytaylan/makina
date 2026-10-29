@@ -26,6 +26,7 @@ import {
 } from "./bridgeProtocol.ts"
 import { parseToolPayload } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
+import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
 
@@ -67,11 +68,11 @@ function logTranscript($: ModHookContext, text: string): void {
 }
 
 /**
- * The namespaced name the model sees for one of this plugin's MCP tools, as Claude Code spells
- * it: `mcp__plugin_<plugin>_<server key>__<tool>`.
+ * The namespaced name the model sees for one of this plugin's MCP tools: Claude Code names a
+ * plugin's server `plugin_<plugin>_<server key>`.
  */
-function mcpToolName(pluginName: string, tool: string): string {
-  return `mcp__plugin_${pluginName}_${MAKINA_MCP_SERVER_KEY}__${tool}`
+function pluginMcpToolName(pluginName: string, tool: string): string {
+  return mcpToolName(`plugin_${pluginName}_${MAKINA_MCP_SERVER_KEY}`, tool)
 }
 
 /**
@@ -136,7 +137,7 @@ function newLoopId(): string {
 
 /** Whether a tool call names one of this plugin's host-only bridge tools. */
 function isBridgeTool($: ModHookContext, tool: string): boolean {
-  return BRIDGE_TOOL_NAMES.some((name) => tool === mcpToolName($.plugin.name, name))
+  return BRIDGE_TOOL_NAMES.some((name) => tool === pluginMcpToolName($.plugin.name, name))
 }
 
 /** Wires the loop to the plugin's MCP server, the credential file, the clock, the surfaces and the transcript. */
@@ -314,7 +315,7 @@ export {
   applyRequest,
   BRIDGE_DENY_MESSAGE,
   MOD_LOG_PREFIX,
-  mcpToolName,
+  pluginMcpToolName,
   postFacts,
   SUPERSEDED_LOOP_TEXT,
 }

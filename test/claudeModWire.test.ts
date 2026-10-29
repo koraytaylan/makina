@@ -15,7 +15,7 @@ import {
 import {
   BRIDGE_DENY_MESSAGE,
   MOD_LOG_PREFIX,
-  mcpToolName,
+  pluginMcpToolName,
   SUPERSEDED_LOOP_TEXT,
 } from "../src/claude/register.ts"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
@@ -171,13 +171,13 @@ test("model-origin calls to the bridge tools are denied, while the mod and other
     const next = Object.assign((event: unknown) => Promise.resolve(event), { origin })
     return hooks["tool.call"](hookContext([]).$, { tool }, next) as Promise<unknown>
   }
-  const bridge = mcpToolName("makina", BRIDGE_POLL_TOOL)
+  const bridge = pluginMcpToolName("makina", BRIDGE_POLL_TOOL)
   const modOrigin = { plugin: "makina" }
   const denied = { deny: BRIDGE_DENY_MESSAGE }
-  const plan = mcpToolName("makina", "makina_plan")
+  const plan = pluginMcpToolName("makina", "makina_plan")
   const cases: [Promise<unknown>, unknown][] = [
     [toolCall(bridge, { plugin: "engine" }), denied],
-    [toolCall(mcpToolName("makina", BRIDGE_REPLY_TOOL)), denied],
+    [toolCall(pluginMcpToolName("makina", BRIDGE_REPLY_TOOL)), denied],
     [toolCall(bridge, modOrigin), { tool: bridge }],
     [toolCall(plan, { plugin: "engine" }), { tool: plan }],
   ]
