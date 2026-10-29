@@ -84,13 +84,16 @@ function send(
   return within(fetch(url, init), "bridge request", AWAIT_BOUND_MS)
 }
 
-/** Headers of a role's request: its bearer token and its session header. */
-function roleHeaders(token: string, sessionId: string): Record<string, string> {
-  return {
+/** Headers of a role's request: its bearer token and, when known, the session header of that token. */
+function roleHeaders(token: string, sessionId?: string): Record<string, string> {
+  const headers: Record<string, string> = {
     "content-type": "application/json",
     authorization: `Bearer ${token}`,
-    [ROLE_SESSION_HEADER]: sessionId,
   }
+  if (sessionId !== undefined) {
+    headers[ROLE_SESSION_HEADER] = sessionId
+  }
+  return headers
 }
 
 /** One JSON-RPC request to the role route, carrying a role's credentials. */

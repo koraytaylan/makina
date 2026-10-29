@@ -1,9 +1,9 @@
 import { expect, test } from "bun:test"
-import { ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES } from "../src/claude/contract.ts"
 import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { fixtureTool, initializeRequest } from "./claudeMcpHarness.ts"
+import { roleHeaders } from "./claudeRoleBridgeHarness.ts"
 import { LABEL, recordingInvoker, textAnswer } from "./claudeRoleLifecycleFixtures.ts"
 import { within } from "./timing.ts"
 
@@ -42,20 +42,17 @@ function registerRole(
   return registration
 }
 
-/** The request headers a role presents: its bearer token and the session id that token belongs to. */
-function roleHeaders(token: string | undefined): Record<string, string> {
-  const headers: Record<string, string> = { "content-type": "application/json" }
-  if (token !== undefined) {
-    headers.authorization = `Bearer ${token}`
-    const sessionId = SESSION_OF_TOKEN.get(token)
-    if (sessionId !== undefined) headers[ROLE_SESSION_HEADER] = sessionId
+/** The request headers a role presents: its bearer token and the session id that token belongs to; no token sends none. */
+function requestHeaders(token: string | undefined): Record<string, string> {
+  if (token === undefined) {
+    return { "content-type": "application/json" }
   }
-  return headers
+  return roleHeaders(token, SESSION_OF_TOKEN.get(token))
 }
 
 /** POSTs one body to the role bridge with an optional bearer token. */
 function post(bridge: RoleBridge, token: string | undefined, body: string): Promise<Response> {
-  return fetch(bridge.url, { method: "POST", headers: roleHeaders(token), body })
+  return fetch(bridge.url, { method: "POST", headers: requestHeaders(token), body })
 }
 
 /** The JSON-RPC message of a reply body. */
@@ -202,12 +199,12 @@ test("the role bridge refuses a non-POST method and an unknown path", async () =
       tools: [TASK_TOOL],
       invoke: recordingInvoker().invoke,
     })
-    const get = await within(fetch(bridge.url, { headers: roleHeaders(token) }), LABEL)
+    const get = await within(fetch(bridge.url, { headers: requestHeaders(token) }), LABEL)
     expect(get.status).toBe(METHOD_NOT_ALLOWED_STATUS)
     const other = await within(
       fetch(bridge.url.replace("/mcp", "/elsewhere"), {
         method: "POST",
-        headers: roleHeaders(token),
+        headers: requestHeaders(token),
         body: initializeRequest(INITIALIZE_ID),
       }),
       LABEL,
