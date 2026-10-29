@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
+import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import {
   actionOfTool,
@@ -10,6 +11,7 @@ import {
   parseRoleRulesFile,
   parseRules,
   permittedTools,
+  ROLE_MCP_SERVER,
   ruleVerdict,
   TOOL_ACTIONS,
 } from "../src/claude/roleRules.ts"
@@ -58,6 +60,9 @@ function developerSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
   }
 }
 
+/** A tool the role MCP server contributes, spelled through the production server name. */
+const roleTool = (tool: string): string => mcpToolName(ROLE_MCP_SERVER, tool)
+
 test("a developer's rules allow its file tools and verify, never Bash, delegation or task", () => {
   const { allowedTools, disallowedTools } = roleFlags(developerSpec())
   expect(allowedTools).toEqual(
@@ -68,12 +73,12 @@ test("a developer's rules allow its file tools and verify, never Bash, delegatio
       "Glob",
       "Write",
       "Edit",
-      "mcp__makina__verify",
+      roleTool("verify"),
     ]),
   )
-  expect(allowedTools).not.toEqual(expect.arrayContaining(["Bash", "Task", "mcp__makina__task"]))
+  expect(allowedTools).not.toEqual(expect.arrayContaining(["Bash", "Task", roleTool("task")]))
   expect(disallowedTools).toEqual(
-    expect.arrayContaining(["Bash", "Task", "SendMessage", "ListAgents", "mcp__makina__task"]),
+    expect.arrayContaining(["Bash", "Task", "SendMessage", "ListAgents", roleTool("task")]),
   )
 })
 
@@ -89,17 +94,17 @@ test("every built-in tool is allowed or disallowed, never both, and the catalogu
 
 test("a read-only architect keeps shell and verification but loses edits, delegation and lifecycle tools", () => {
   const { allowed, disallowed } = permittedTools(readOnlyArchitectRules())
-  expect(allowed).toEqual(expect.arrayContaining(["Bash", "Read", "mcp__makina__verify"]))
+  expect(allowed).toEqual(expect.arrayContaining(["Bash", "Read", roleTool("verify")]))
   expect(disallowed).toEqual(
     expect.arrayContaining([
       "Write",
       "Edit",
       "NotebookEdit",
       "Task",
-      "mcp__makina__implement",
-      "mcp__makina__plan",
-      "mcp__makina__config",
-      "mcp__makina__task",
+      roleTool("implement"),
+      roleTool("plan"),
+      roleTool("config"),
+      roleTool("task"),
     ]),
   )
 })
@@ -107,9 +112,7 @@ test("a read-only architect keeps shell and verification but loses edits, delega
 test("an implementing architect may edit and run shell but never start a nested lifecycle run", () => {
   const { allowed, disallowed } = permittedTools(implementingArchitectRules())
   expect(allowed).toEqual(expect.arrayContaining(["Bash", "Write", "Edit"]))
-  expect(disallowed).toEqual(
-    expect.arrayContaining(["mcp__makina__implement", "mcp__makina__repair"]),
-  )
+  expect(disallowed).toEqual(expect.arrayContaining([roleTool("implement"), roleTool("repair")]))
 })
 
 test("an edit allow shadowed by a later blanket deny is not allowed at the command line", () => {
@@ -138,12 +141,12 @@ test("actionOfTool names each built-in and bridge tool and leaves unknown tools 
   for (const [tool, action] of TOOL_ACTIONS) {
     expect(actionOfTool(tool)).toBe(action)
   }
-  expect(actionOfTool("mcp__makina__verify")).toBe("makina_verify")
+  expect(actionOfTool(roleTool("verify"))).toBe("makina_verify")
   for (const tool of [
     "SendMessage",
     "ToolSearch",
-    "mcp__other__makina_verify",
-    "mcp__makina__nothing",
+    mcpToolName("other", "makina_verify"),
+    roleTool("nothing"),
   ]) {
     expect(actionOfTool(tool)).toBeUndefined()
   }

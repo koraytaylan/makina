@@ -1,7 +1,9 @@
 import { expect, test } from "bun:test"
 import { access, readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
+import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
+import { ROLE_MCP_SERVER } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { unlessMissing } from "../src/fsPath.ts"
@@ -128,9 +130,11 @@ test("a tool outside the catalogue is refused by name, and ToolSearch is always 
 
 test("a bridge tool is allowed only where the rules allow it", async () => {
   const f = await fixture(DEVELOPER_RULES)
-  expect((await ask(f, "mcp__makina__verify", { check: "unit" })).decision).toBe("allow")
-  expect((await ask(f, "mcp__makina__task", { task: "x" })).reason).toBe(
-    "refused: mcp__makina__task is not allowed for this role",
+  expect((await ask(f, mcpToolName(ROLE_MCP_SERVER, "verify"), { check: "unit" })).decision).toBe(
+    "allow",
+  )
+  expect((await ask(f, mcpToolName(ROLE_MCP_SERVER, "task"), { task: "x" })).reason).toBe(
+    `refused: ${mcpToolName(ROLE_MCP_SERVER, "task")} is not allowed for this role`,
   )
 })
 
