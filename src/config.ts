@@ -4,7 +4,6 @@ import { parse } from "smol-toml"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
-import { modelReferencePattern } from "./patterns.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
@@ -337,6 +336,15 @@ function applyGates(value: unknown, config: FactoryConfig): void {
   }
 }
 
+/** Longest model reference a factory.toml [models] entry may hold. */
+const MAX_CONFIGURED_MODEL_LENGTH = 96
+/**
+ * Shape every model reference shares, whichever host reads it: printable, unspaced text. The host
+ * grammar (SessionApi.modelGrammar: provider/model#variant or model#effort) is enforced where the
+ * reference is used, so an unusable reference is refused before any role starts or model is spent.
+ */
+const configuredModelPattern = new RegExp(`^[!-~]{1,${MAX_CONFIGURED_MODEL_LENGTH}}$`, "u")
+
 function applyModels(models: unknown, config: FactoryConfig): void {
   if (models === undefined) {
     return
@@ -355,9 +363,9 @@ function applyModels(models: unknown, config: FactoryConfig): void {
     if (model === undefined) {
       continue
     }
-    if (typeof model !== "string" || !modelReferencePattern.test(model)) {
+    if (typeof model !== "string" || !configuredModelPattern.test(model)) {
       throw new Error(
-        `factory.toml: models.${role} must be a 'provider/model' id (optional '#variant')`,
+        `factory.toml: models.${role} must be a model reference of 1 to ${MAX_CONFIGURED_MODEL_LENGTH} printable characters`,
       )
     }
     config.models[role] = model

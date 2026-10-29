@@ -26,7 +26,8 @@ const gateIterationsCapRefusal = /caps\.gate_iterations must be an integer >= 1/
 const emptyGatesRefusal = /\[\[gates\]\] must be a non-empty array/u
 const landStrategyRefusal = /land_strategy must be 'squash' or 'merge'/u
 const modelsTableRefusal = /models must be a table/u
-const developerModelRefusal = /models\.developer must be a 'provider\/model' id/u
+const developerModelRefusal =
+  /models\.developer must be a model reference of 1 to 96 printable characters/u
 const gateCommandRefusal = /needs a non-empty command/u
 const gateNameRefusal = /needs a non-empty name/u
 const gateTableRefusal = /^factory\.toml: gates\[0\] must be a table$/u
@@ -285,11 +286,23 @@ test("[models] role overrides do not require a separate spawn opt-in", () => {
 
 test("[models] fails closed on bad values, ignores unknown roles", () => {
   expect(() => parseFactoryConfig("models = 5")).toThrow(modelsTableRefusal)
-  expect(() => parseFactoryConfig('[models]\ndeveloper = "no-slash"')).toThrow(
+  expect(() => parseFactoryConfig('[models]\ndeveloper = "has space"')).toThrow(
+    developerModelRefusal,
+  )
+  expect(() => parseFactoryConfig(`[models]\ndeveloper = "${"a".repeat(97)}"`)).toThrow(
     developerModelRefusal,
   )
   expect(() => parseFactoryConfig("[models]\ndeveloper = 5")).toThrow(developerModelRefusal)
   expect(parseFactoryConfig('[models]\nplanner = "test/p"').models).toEqual({})
+})
+
+test("[models] accepts both hosts' reference shapes, which the host grammar checks at use", () => {
+  expect(parseFactoryConfig('[models]\ndeveloper = "sonnet#high"').models.developer).toBe(
+    "sonnet#high",
+  )
+  expect(parseFactoryConfig('[models]\ndeveloper = "test/dev#fast"').models.developer).toBe(
+    "test/dev#fast",
+  )
 })
 
 test("namespaced model ids are accepted without truncation", () => {
