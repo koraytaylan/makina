@@ -49,7 +49,11 @@ const METHOD_MESSAGE = "the role endpoint accepts POST only"
 const BUSY_MESSAGE = "too many requests from this role are in flight; retry once one settles"
 
 /** A plain-text refusal with its status and any extra headers. */
-function refusal(status: number, message: string, headers: Record<string, string> = {}): Response {
+function refusalResponse(
+  status: number,
+  message: string,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(message, {
     status,
     headers: { "content-type": "text/plain; charset=utf-8", ...headers },
@@ -71,10 +75,10 @@ function authenticate(registry: RoleRegistry, header: string | null): RoleEntry 
 /** Answers one authenticated, session-matched request on the role route through the role's own protocol. */
 async function serveRole(entry: RoleEntry, request: Request): Promise<Response> {
   if (request.method !== "POST") {
-    return refusal(ROLE_HTTP_STATUS.methodNotAllowed, METHOD_MESSAGE, { allow: "POST" })
+    return refusalResponse(ROLE_HTTP_STATUS.methodNotAllowed, METHOD_MESSAGE, { allow: "POST" })
   }
   if (entry.inFlight >= MAX_ROLE_REQUESTS_IN_FLIGHT) {
-    return refusal(ROLE_HTTP_STATUS.tooManyRequests, BUSY_MESSAGE)
+    return refusalResponse(ROLE_HTTP_STATUS.tooManyRequests, BUSY_MESSAGE)
   }
   // The slot is reserved before the body is read, so concurrent requests cannot all pass the check.
   // The server's maxRequestBodySize refuses an over-cap body with 413 before this handler runs.
@@ -101,15 +105,15 @@ async function serveRole(entry: RoleEntry, request: Request): Promise<Response> 
 function handleRequest(registry: RoleRegistry, request: Request): Response | Promise<Response> {
   const entry = authenticate(registry, request.headers.get("authorization"))
   if (entry === undefined) {
-    return refusal(ROLE_HTTP_STATUS.unauthorized, UNAUTHORIZED_MESSAGE, {
+    return refusalResponse(ROLE_HTTP_STATUS.unauthorized, UNAUTHORIZED_MESSAGE, {
       "www-authenticate": BEARER_SCHEME,
     })
   }
   if (request.headers.get(ROLE_SESSION_HEADER) !== entry.sessionId) {
-    return refusal(ROLE_HTTP_STATUS.forbidden, SESSION_MISMATCH_MESSAGE)
+    return refusalResponse(ROLE_HTTP_STATUS.forbidden, SESSION_MISMATCH_MESSAGE)
   }
   if (new URL(request.url).pathname !== ROLE_MCP_PATH) {
-    return refusal(ROLE_HTTP_STATUS.notFound, NOT_FOUND_MESSAGE)
+    return refusalResponse(ROLE_HTTP_STATUS.notFound, NOT_FOUND_MESSAGE)
   }
   return serveRole(entry, request)
 }

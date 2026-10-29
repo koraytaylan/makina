@@ -13,7 +13,7 @@ import { touchCovers } from "../touchClaims.ts"
 import type { PermissionRule } from "../types.ts"
 
 /** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
-export const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
+const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
 const MAX_ROLE_RULES = 512
 /** The unit the rules-file bound is named in. */
 const BYTES_PER_KIBIBYTE = 1024
@@ -249,7 +249,6 @@ function parseRoleRulesFile(value: unknown): RoleRulesFile {
   }
 }
 
-/** Whether `value` is a loopback HTTP endpoint, the only place a role may reach its bridge. */
 export {
   actionOfTool,
   BUILT_IN_TOOLS,
@@ -260,6 +259,7 @@ export {
   parseRoleRulesFile,
   parseRules,
   permittedTools,
+  ROLE_MCP_SERVER,
   type RoleRulesFile,
   rulesFileDigest,
   ruleVerdict,

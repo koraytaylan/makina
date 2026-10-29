@@ -28,7 +28,7 @@ export interface ClaudePin {
 }
 
 export interface RoleSpec {
-  /** RFC 4122 v4. The first start passes --session-id; restarts pass --resume. */
+  /** RFC 4122 v4. A start passes --session-id until a turn is written; a restart after a turn passes --resume. */
   readonly sessionId: string
   readonly title: string
   /** Realpath of the role checkout; the spawn cwd, never the engine's cwd. */
@@ -78,7 +78,7 @@ export type RoleEvent =
 
 export interface RoleProcess {
   readonly sessionId: string
-  /** Spawns claude -p in a detached process group; resolves once system.init is validated. */
+  /** Spawns claude -p in a detached process group; resolves once the initialize reply is validated, and each stream init is validated with the first turn. */
   start: (spec: RoleSpec, signal: AbortSignal) => Promise<void>
   /** Writes one stdin user message; one turn is in flight at a time. */
   send: (admissionId: string, text: string) => Promise<void>
@@ -116,7 +116,7 @@ export interface RoleBridge {
   close: () => Promise<void>
 }
 
-/** Pure mapping of one role's rules to the claude command line and its files (built in roleRules.ts). */
+/** Pure mapping of one role's rules to the claude command line and its files (built in roleSettings.ts). */
 export interface RoleFlags {
   /** e.g. mcp__makina__task, ToolSearch, Read, Grep, Glob. */
   readonly allowedTools: readonly string[]
@@ -129,11 +129,6 @@ export interface RoleFlags {
   /** {"mcpServers":{"makina":{"type":"http",...}}} */
   readonly mcpConfig: Readonly<Record<string, unknown>>
 }
-
-export declare function roleFlags(spec: RoleSpec): RoleFlags
-
-/** The full built-in tool catalogue the init check compares against. */
-export declare const BUILT_IN_TOOLS: readonly string[]
 
 /** Main-session facts the mod posts over the bridge (host_facts). */
 export interface MainSessionFacts {

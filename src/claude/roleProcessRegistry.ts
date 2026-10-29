@@ -290,7 +290,6 @@ export {
   isRoleProcessLive,
   killOwnedRoleGroups,
   PID_RECORD_FILE,
-  pidRecordPath,
   processIdentity,
   readPidRecord,
   reapOrphanRoles,

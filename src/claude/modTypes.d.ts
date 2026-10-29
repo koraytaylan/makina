@@ -80,12 +80,12 @@ interface ModFs {
   read: (path: string) => Promise<string>
 }
 
-/** The `$` object every hook receives; the mod uses only these members. */
 /** Process environment: `get` resolves the variable's value, or undefined when it is unset. */
 interface ModEnv {
   readonly get: (name: string) => Promise<string | undefined>
 }
 
+/** The `$` object every hook receives; the mod uses only these members. */
 interface ModHookContext {
   readonly plugin: ModPlugin
   readonly clock: ModClock

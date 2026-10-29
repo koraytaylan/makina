@@ -12,10 +12,10 @@ import {
   CONTEXT_WINDOW_SUFFIX,
 } from "./roleContract.ts"
 
-/** Claude model aliases and full ids, with the optional one-million-token context suffix. */
 /** The context suffix as a pattern: every regex metacharacter escaped. */
 const CONTEXT_WINDOW_PATTERN = CONTEXT_WINDOW_SUFFIX.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")
 
+/** Claude model aliases and full ids, with the optional one-million-token context suffix. */
 const CLAUDE_MODEL_PATTERN = new RegExp(
   `^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku|fable)(?:${CONTEXT_WINDOW_PATTERN})?$`,
   "u",
