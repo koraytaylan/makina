@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { createClaudeHost } from "../src/claude/host.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
-  createClaudeHost,
   parseClaudeModelReference,
-} from "../src/claude/host.ts"
+} from "../src/claude/sessionApi.ts"
 import { toMcpTool } from "../src/claude/toolMapping.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage, isRefusal } from "../src/errorMessage.ts"
@@ -43,9 +43,6 @@ function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
     execute: () => Promise.resolve({ content: "{}" }),
   }
 }
-
-/** The prompt field the core's compacted-turn and admission calls read; the core names it so. */
-const PROMPT_ID_FIELD = "promptID"
 
 test("the engine host keeps the session's project directory and refuses a relative one", async () => {
   const root = await scratch()
@@ -92,7 +89,7 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
   })
 })
 
-test("the session adapter answers only its own session's location", async () => {
+test("the session adapter answers only its own session's location and reports no model before the mod has reported facts", async () => {
   const root = await scratch()
   const { api } = createClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
   expect(await api.get({ [SESSION_ID_FIELD]: SESSION_ID })).toEqual({
@@ -107,58 +104,6 @@ test("the session adapter answers only its own session's location", async () => 
   expect(
     await settleTo(unbound.get({ [SESSION_ID_FIELD]: SESSION_ID }), () => undefined, errorMessage),
   ).toBe(NOT_THIS_SESSION)
-})
-
-test("the session adapter refuses every role-session method by name, never resolving silently", async () => {
-  const root = await scratch()
-  const { api } = createClaudeHost(engineConfig(root, SESSION_ID)).host.sessions
-  const refusals: [string, () => Promise<unknown>][] = [
-    ["create", () => api.create({})],
-    ["remove", () => api.remove({ [SESSION_ID_FIELD]: SESSION_ID })],
-    ["prompt", () => api.prompt({ [SESSION_ID_FIELD]: SESSION_ID, text: "hi" })],
-    ["wait", () => api.wait({ [SESSION_ID_FIELD]: SESSION_ID })],
-    ["context", () => api.context({ [SESSION_ID_FIELD]: SESSION_ID })],
-    [
-      "update",
-      () => api.update?.({ [SESSION_ID_FIELD]: SESSION_ID, title: "t" }) ?? Promise.resolve(),
-    ],
-    [
-      "move",
-      () => api.move?.({ [SESSION_ID_FIELD]: SESSION_ID, directory: root }) ?? Promise.resolve(),
-    ],
-    [
-      "environment",
-      () =>
-        api.environment?.({ [SESSION_ID_FIELD]: SESSION_ID, variables: {}, checkout: root }) ??
-        Promise.resolve(),
-    ],
-    [
-      "clearEnvironment",
-      () => api.clearEnvironment?.({ [SESSION_ID_FIELD]: SESSION_ID }) ?? Promise.resolve(),
-    ],
-    [
-      "synthetic",
-      () => api.synthetic?.({ [SESSION_ID_FIELD]: SESSION_ID, text: "t" }) ?? Promise.resolve(),
-    ],
-    [
-      "interrupt",
-      () => api.interrupt?.({ [SESSION_ID_FIELD]: SESSION_ID, resume: false }) ?? Promise.resolve(),
-    ],
-  ]
-  const messages = await Promise.all(
-    refusals.map(([, work]) => settleTo(work(), () => undefined, errorMessage)),
-  )
-  refusals.forEach(([method], index) => {
-    expect(messages[index]).toBe(
-      `refused: the Claude Code engine cannot ${method} sessions yet; role sessions are not available in this engine`,
-    )
-  })
-  expect(() =>
-    api.ownsCompactedTurn?.({ [SESSION_ID_FIELD]: SESSION_ID, [PROMPT_ID_FIELD]: "p" }),
-  ).toThrow("refused: the Claude Code engine cannot ownsCompactedTurn sessions yet")
-  expect(() =>
-    api.foreignAdmission?.({ [SESSION_ID_FIELD]: SESSION_ID, [PROMPT_ID_FIELD]: "p" }),
-  ).toThrow("refused: the Claude Code engine cannot foreignAdmission sessions yet")
 })
 
 test("the core registers every tool before every command, and each keyed tool is named by its MAKINA_PERMISSIONS key", async () => {

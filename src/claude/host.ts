@@ -1,17 +1,16 @@
 /**
  * Binds the host-neutral core (`startMakina`) to the Claude Code engine: the
  * session directory, the `<model>#<effort>` model grammar, the tool and command
- * registrations the MCP server serves, and the session methods that only role
- * sessions provide. Until those arrive, every other session method refuses.
+ * registrations the MCP server serves, and the session adapter that drives role
+ * sessions through their processes and the bridge.
  */
 
 import { isAbsolute } from "node:path"
 import { asRefusal } from "../errorMessage.ts"
-import { excerpt } from "../excerpt.ts"
 import type { ReadinessModelLookup } from "../feasibility.ts"
 import { MAKINA_PERMISSION_PREFIX, MAKINA_PERMISSIONS } from "../permissions.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
-import type { SessionApi } from "../sessions.ts"
+import type { ModelGrammar } from "../sessionShapes.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
 import {
@@ -20,104 +19,30 @@ import {
   type ClaudeHostParts,
   type CommandRegistry,
 } from "./contract.ts"
-
-/** Effort levels a Claude Code `--effort` flag accepts. */
-const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
-type ClaudeEffortLevel = (typeof CLAUDE_EFFORT_LEVELS)[number]
-
-/** Longest `<model>#<effort>` reference the grammar accepts or echoes in a refusal. */
-const CLAUDE_MODEL_REFERENCE_MAX_CHARS = 96
-
-/** Claude model aliases and full ids, with the optional one-million-token context suffix. */
-const CLAUDE_MODEL_PATTERN = /^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku|fable)(?:\[1m\])?$/u
-
-function isEffortLevel(value: string): value is ClaudeEffortLevel {
-  return (CLAUDE_EFFORT_LEVELS as readonly string[]).includes(value)
-}
-
-/** Parts of a `<model>#<effort>` reference, or undefined when the grammar rejects it. */
-function parseClaudeModelReference(
-  value: string,
-): { readonly model: string; readonly effort: ClaudeEffortLevel } | undefined {
-  if (value.length > CLAUDE_MODEL_REFERENCE_MAX_CHARS) {
-    return undefined
-  }
-  const parts = value.split("#")
-  if (parts.length !== 2) {
-    return undefined
-  }
-  const [model = "", effort = ""] = parts
-  if (!(CLAUDE_MODEL_PATTERN.test(model) && isEffortLevel(effort))) {
-    return undefined
-  }
-  return { model, effort }
-}
-
-/** The refusal for a model reference outside the `<model>#<effort>` grammar, naming Claude. */
-function claudeModelRefusal(value: string): string {
-  const shown = excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)
-  return asRefusal(
-    `"${shown}" is not a Claude Code model reference; write it as <model>#<effort>, for example sonnet#high, with effort low, medium, high, xhigh or max`,
-  )
-}
+import {
+  claudeModelRefusal,
+  createClaudeSessionApi,
+  parseClaudeModelReference,
+} from "./sessionApi.ts"
 
 /**
- * Local grammar check, so it never calls a catalog and never selects a
- * substitute. A malformed reference rejects with the Claude refusal rather
- * than resolving `false`, which the core would report with OpenCode catalog wording.
+ * The Claude Code `<model>#<effort>` grammar, checked locally: it never calls a
+ * catalog and never selects a substitute, and a malformed reference is refused
+ * with the Claude wording.
  */
+const claudeModelGrammar: ModelGrammar = {
+  accepts: (reference) => parseClaudeModelReference(reference) !== undefined,
+  invalid: (_role, value) => claudeModelRefusal(value),
+  unavailable: (role, value) =>
+    asRefusal(`${role} model ${value} is not available to Claude Code roles`),
+}
+
+/** Readiness lookup over the Claude grammar; a malformed reference rejects, never resolves false. */
 const claudeModelLookup: ReadinessModelLookup = (model) => {
-  if (parseClaudeModelReference(model) === undefined) {
-    return Promise.reject(new Error(claudeModelRefusal(model)))
+  if (!claudeModelGrammar.accepts(model)) {
+    return Promise.reject(new Error(claudeModelGrammar.invalid("role", model)))
   }
   return Promise.resolve(true)
-}
-
-/** The refusal error of a session method the engine cannot serve yet, naming the method. */
-function refusedSessionError(method: string): Error {
-  return new Error(
-    asRefusal(
-      `the Claude Code engine cannot ${method} sessions yet; role sessions are not available in this engine`,
-    ),
-  )
-}
-
-/** Refuses a session method the engine cannot serve yet, so no caller resolves silently. */
-function refusedSessionMethod(method: string): Promise<never> {
-  return Promise.reject(refusedSessionError(method))
-}
-
-/**
- * The session adapter of this engine. Only the lookup of its own session's
- * location works, which session-bound tool calls read. Every other method
- * refuses with its name, so the engine cannot drive a role session yet.
- */
-function claudeSessionApi(config: ClaudeEngineConfig, directory: string): SessionApi {
-  return {
-    get: ({ sessionID }) => {
-      if (sessionID !== config.sessionId) {
-        return Promise.reject(new Error(asRefusal("session is not this Claude Code session")))
-      }
-      return Promise.resolve({ id: sessionID, location: { directory } })
-    },
-    create: () => refusedSessionMethod("create"),
-    remove: () => refusedSessionMethod("remove"),
-    prompt: () => refusedSessionMethod("prompt"),
-    wait: () => refusedSessionMethod("wait"),
-    context: () => refusedSessionMethod("context"),
-    update: () => refusedSessionMethod("update"),
-    move: () => refusedSessionMethod("move"),
-    environment: () => refusedSessionMethod("environment"),
-    clearEnvironment: () => refusedSessionMethod("clearEnvironment"),
-    synthetic: () => refusedSessionMethod("synthetic"),
-    interrupt: () => refusedSessionMethod("interrupt"),
-    ownsCompactedTurn: () => {
-      throw refusedSessionError("ownsCompactedTurn")
-    },
-    foreignAdmission: () => {
-      throw refusedSessionError("foreignAdmission")
-    },
-  }
 }
 
 /** Refuses a tool set that repeats a name or is not keyed by its MAKINA_PERMISSIONS entry. */
@@ -200,12 +125,9 @@ function engineHostParts(
 ): ClaudeHostParts {
   const directory = engineDirectory(config.projectDir)
   const host: MakinaHost = {
-    sessions: {
-      api: claudeSessionApi(config, directory),
-      dispose: () => Promise.resolve(),
-    },
+    sessions: createClaudeSessionApi({ sessionId: config.sessionId, projectDir: directory }),
     directory,
-    // Until role sessions exist, startup must not adopt or resume a run it cannot drive.
+    // Saved-run adoption stays off until the integration step that drives roles end to end enables it.
     resumesSavedRuns: false,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
@@ -238,11 +160,4 @@ function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   return engineHostParts(config, createEngineInstallations())
 }
 
-export {
-  CLAUDE_MODEL_REFERENCE_MAX_CHARS,
-  claudeModelRefusal,
-  createClaudeHost,
-  createEngineInstallations,
-  engineHostParts,
-  parseClaudeModelReference,
-}
+export { claudeModelGrammar, createClaudeHost, createEngineInstallations, engineHostParts }
