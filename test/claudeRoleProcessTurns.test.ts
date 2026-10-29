@@ -1,11 +1,12 @@
 import { afterEach, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { realpath } from "node:fs/promises"
+import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
 import { MAX_ROLE_PROCESS_EVENTS } from "../src/claude/roleSession.ts"
+import { TURN_INTERRUPTED_MESSAGE } from "../src/sessions.ts"
 import {
   ABORT_AFTER_MS,
   CLOSE_GRACE_MS,
@@ -136,6 +137,35 @@ test("awaitTurn rejects on its own signal and the turn keeps running", async () 
   controller.abort(new Error("stop waiting"))
   await expect(within(waiting, "aborted wait")).rejects.toThrow("stop waiting")
   expect(turnEventsOf(role)).toEqual([])
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
+test("a second send while the first turn is still being recorded is refused and the first turn runs alone", async () => {
+  const { role } = await startStub(scratch)
+  const first = role.send("admission-a", "task")
+  const second = role.send("admission-b", "task")
+  await expect(second).rejects.toThrow("a turn is already in flight; one turn runs at a time")
+  await within(first, "first send")
+  const turn = await within(role.awaitTurn("admission-a", NO_SIGNAL), "turn a")
+  expect(turn.outcome).toBe("succeeded")
+  expect(turnEventsOf(role).map((event) => event.admissionId)).toEqual(["admission-a"])
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
+test("a stop that lands while the first turn is recorded keeps that turn from reaching the process", async () => {
+  const { spec, role } = await startStub(scratch)
+  const sent = role.send("admission-a", "task")
+  const interrupted = role.interrupt(NO_SIGNAL)
+  await expect(sent).rejects.toThrow(TURN_INTERRUPTED_MESSAGE)
+  await within(interrupted, "interrupt")
+  expect(JSON.parse(await readFile(join(spec.stateDir, "role.json"), "utf8"))).toEqual({
+    sessionId: spec.sessionId,
+    turnSent: false,
+  })
+  expect(turnEventsOf(role)).toEqual([])
+  const turn = await runTurn(role, "admission-b", "task")
+  expect(turn.outcome).toBe("succeeded")
+  expect(turnEventsOf(role).map((event) => event.admissionId)).toEqual(["admission-b"])
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
 

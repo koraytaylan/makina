@@ -200,6 +200,10 @@ export async function promptRole(
     )
   }
   const process = await ensureProcess(runtime, role, env, signal)
+  // A stop that landed while the process started cancels this prompt before its turn is written.
+  if (signal.aborted) {
+    throw signal.reason
+  }
   const start = allEvents(role).length
   await process.send(admissionId, input.text)
   role.admissions.push({ id: admissionId, text: input.text, start, process })
@@ -212,17 +216,14 @@ export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<
   if (admission === undefined) {
     return
   }
-  if (turnEventOf(allEvents(role), admission.id) !== undefined) {
-    return
+  const turn =
+    turnEventOf(allEvents(role), admission.id) ??
+    (await admission.process.awaitTurn(admission.id, signal))
+  if (turn.lostToExit === true) {
+    throw new SessionLostError(
+      asRefusal(`role session ${role.sessionId} exited before its turn finished`),
+    )
   }
-  await Promise.race([
-    admission.process.awaitTurn(admission.id, signal),
-    admission.process.exited.then(() => {
-      throw new SessionLostError(
-        asRefusal(`role session ${role.sessionId} exited before its turn finished`),
-      )
-    }),
-  ])
 }
 
 /** Interrupts the live turn; a role with no live process has no turn to interrupt. */

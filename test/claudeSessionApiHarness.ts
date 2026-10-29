@@ -7,25 +7,18 @@ import { join } from "node:path"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
-import type {
-  MainSessionFacts,
-  RoleEvent,
-  RoleProcess,
-  RoleSpec,
-} from "../src/claude/roleContract.ts"
+import type { MainSessionFacts } from "../src/claude/roleContract.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
+import { FakeRoleProcess, type TurnEvent } from "./claudeSessionApiProcess.ts"
 import { initTestRepository } from "./execution.ts"
 
 /** `SessionApi` methods the tests call; the optional ones are required here, so a missing one fails loudly. */
 type Api = SessionApi & { readonly bindsCheckoutAtCreate: true }
-
-type ExitEvent = Extract<RoleEvent, { kind: "exit" }>
-type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
 
 const PROMPT_ID_FIELD = "promptID"
 const TMP_VARIABLE = "TMPDIR"
@@ -36,98 +29,6 @@ const UNKNOWN_SESSION = "session-2"
 const TURN_TOKENS = { input: 10, output: 4, reasoning: 0, cacheRead: 3, cacheWrite: 2 }
 const SONNET_HIGH = "sonnet#high"
 const NOT_THIS = "refused: session is not this Claude Code session"
-
-/**
- * A role process the tests drive: start, send, interrupt and close are recorded, and the events a
- * real process would stream are injected with `emit` and `exit`.
- */
-class FakeRoleProcess implements RoleProcess {
-  readonly exited: Promise<ExitEvent>
-  readonly started: RoleSpec[] = []
-  readonly sent: { admissionId: string; text: string }[] = []
-  interruptCalls = 0
-  closes = 0
-  failStart: Error | undefined
-  failClose: Error | undefined
-  sessionId = ""
-  private readonly recorded: RoleEvent[] = []
-  /** Pending turn waits; each returns whether it has settled and so can leave the list. */
-  private waiters: (() => boolean)[] = []
-  private resolveExit: (event: ExitEvent) => void = () => undefined
-
-  constructor() {
-    this.exited = new Promise((resolve) => {
-      this.resolveExit = resolve
-    })
-  }
-
-  start(spec: RoleSpec): Promise<void> {
-    if (this.failStart !== undefined) {
-      return Promise.reject(this.failStart)
-    }
-    this.sessionId = spec.sessionId
-    this.started.push(spec)
-    return Promise.resolve()
-  }
-
-  send(admissionId: string, text: string): Promise<void> {
-    this.sent.push({ admissionId, text })
-    return Promise.resolve()
-  }
-
-  awaitTurn(admissionId: string, signal: AbortSignal): Promise<TurnEvent> {
-    return new Promise((resolve, reject) => {
-      const check = (): boolean => {
-        const found = this.recorded.find(
-          (event): event is TurnEvent => event.kind === "turn" && event.admissionId === admissionId,
-        )
-        if (found !== undefined) {
-          resolve(found)
-        }
-        return found !== undefined
-      }
-      if (check()) {
-        return
-      }
-      this.waiters.push(check)
-      signal.addEventListener("abort", () => reject(new Error("turn wait aborted")), { once: true })
-    })
-  }
-
-  events(): readonly RoleEvent[] {
-    return [...this.recorded]
-  }
-
-  interrupt(): Promise<void> {
-    this.interruptCalls += 1
-    return Promise.resolve()
-  }
-
-  close(): Promise<void> {
-    this.closes += 1
-    if (this.failClose !== undefined) {
-      return Promise.reject(this.failClose)
-    }
-    this.exit(0)
-    return Promise.resolve()
-  }
-
-  /** Records one streamed event and wakes every waiting turn. */
-  emit(event: RoleEvent): void {
-    this.recorded.push(event)
-    this.waiters = this.waiters.filter((wake) => !wake())
-  }
-
-  /** The process exits; its exit event closes the stream, and later starts replace it. */
-  exit(code: number): void {
-    if (this.recorded.some((recorded) => recorded.kind === "exit")) {
-      return
-    }
-    const event: ExitEvent = { kind: "exit", code, signal: null }
-    this.recorded.push(event)
-    this.resolveExit(event)
-  }
-}
 
 interface Harness {
   readonly runtime: ClaudeRoleRuntime
@@ -141,6 +42,8 @@ interface Harness {
   readonly stateRoot: string
   /** Makes the next created process fail its start. */
   failNextStart: (error: Error) => void
+  /** Holds the next created process's start until the gate opens. */
+  gateNextStart: (gate: Promise<void>) => void
 }
 
 async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
@@ -152,6 +55,7 @@ async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
   const unregistered: string[] = []
   const facts: { value: MainSessionFacts | undefined } = { value: undefined }
   const pendingStarts: Error[] = []
+  const pendingGates: Promise<void>[] = []
   const runtime: ClaudeRoleRuntime = {
     roles: createRoleSupervisor({
       executable: "claude",
@@ -162,6 +66,7 @@ async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
         if (failure !== undefined) {
           fake.failStart = failure
         }
+        fake.startGate = pendingGates.shift()
         processes.push(fake)
         return fake
       },
@@ -198,6 +103,9 @@ async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
     stateRoot,
     failNextStart: (error) => {
       pendingStarts.push(error)
+    },
+    gateNextStart: (gate) => {
+      pendingGates.push(gate)
     },
   }
 }
@@ -285,7 +193,6 @@ export {
   CLEAR_TEST_TIMEOUT_MS,
   checkout,
   createRole,
-  type ExitEvent,
   engine,
   type Harness,
   harness,
@@ -297,7 +204,6 @@ export {
   SONNET_HIGH,
   TMP_VARIABLE,
   TURN_TOKENS,
-  type TurnEvent,
   turn,
   UNKNOWN_SESSION,
   unbind,

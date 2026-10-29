@@ -165,6 +165,7 @@ function finish(session: Session): void {
       outcome,
       error: exitMessage(session, exit),
       tokens: settledTokens(session, turn, emptyTokens()),
+      lostToExit: !session.closing,
     })
   }
   for (const [id, waiter] of session.controls) {

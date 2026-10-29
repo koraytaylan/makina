@@ -64,6 +64,7 @@ test("a process that exits mid-turn fails the turn with its exit code", async ()
   const { role } = await startStub(scratch, { [STUB_MODE]: "exit-on-turn" })
   const turn = await runTurn(role, "admission-1", "task")
   expect(turn.outcome).toBe("failed")
+  expect(turn.lostToExit).toBe(true)
   expect(turn.error).toContain("exited with code 3 before its turn result")
 })
 

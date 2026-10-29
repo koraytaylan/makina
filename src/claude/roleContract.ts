@@ -65,6 +65,8 @@ export type RoleEvent =
       readonly outcome: TurnOutcome
       readonly error: string | undefined
       readonly tokens: TokenTotals
+      /** Set when the process exited under the turn without a result: the turn is lost, not answered. */
+      readonly lostToExit?: boolean
     }
   | {
       readonly kind: "compaction"

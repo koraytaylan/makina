@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
+import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { isRecoverableRoleSession } from "../src/factoryContext.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import { isSessionLostError, SessionLostError } from "../src/sessions.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
@@ -22,8 +24,10 @@ import {
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
 import { scratchDirectories } from "./execution.ts"
+import { pollUntil, within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-session-api-")
+const POLL_BUDGET = { attempts: 200, intervalMs: 5 }
 afterEach(unbindHarnessRuntime)
 
 test("a repeated admission of a confirmed id is not resent, and a second turn waits for the running one", async () => {
@@ -179,12 +183,60 @@ test("a process that exits before its turn finishes loses the turn as a lost ses
   const failure = await waiting
   expect(failure).toBeInstanceOf(SessionLostError)
   expect(isSessionLostError(failure)).toBe(true)
+  expect(isRecoverableRoleSession(failure)).toBe(true)
   expect(errorMessage(failure)).toBe(
     `refused: role session ${sessionId} exited before its turn finished`,
   )
   expect(await api.context({ [SESSION_ID_FIELD]: sessionId })).toEqual([
     { type: "user", id: admissionId, text: "do the task" },
+    {
+      type: "idle",
+      id: admissionId,
+      outcome: "failed",
+      error: "role process exited with code 1 before its turn result",
+    },
   ])
+})
+
+test("a wait that starts after the process exited under its turn still loses the turn", async () => {
+  const h = await harness(scratch)
+  bind(h)
+  const directory = await checkout(scratch)
+  const api = engine(directory, MAIN_SESSION)
+  const { sessionId } = await promptedRole(api, directory)
+  h.processes[0]?.exit(1)
+  const failure = await failureOf(api.wait({ [SESSION_ID_FIELD]: sessionId }))
+  expect(failure).toBeInstanceOf(SessionLostError)
+  expect(isRecoverableRoleSession(failure)).toBe(true)
+})
+
+test("a stop that lands while the process starts cancels the prompt before its turn is sent", async () => {
+  const h = await harness(scratch)
+  bind(h)
+  const directory = await checkout(scratch)
+  const api = engine(directory, MAIN_SESSION)
+  const sessionId = await createRole(api, directory)
+  await api.environment?.({
+    [SESSION_ID_FIELD]: sessionId,
+    variables: { [TMP_VARIABLE]: join(directory, "tmp") },
+    checkout: directory,
+  })
+  let openGate: () => void = () => undefined
+  h.gateNextStart(
+    new Promise<void>((resolve) => {
+      openGate = resolve
+    }),
+  )
+  const controller = new AbortController()
+  const prompted = api.prompt(
+    { [SESSION_ID_FIELD]: sessionId, text: "do the task", id: "msg_1" },
+    { signal: controller.signal },
+  )
+  expect(await pollUntil(() => h.processes.length === 1, POLL_BUDGET)).toBe(true)
+  controller.abort(new Error("stop while starting"))
+  openGate()
+  await expect(within(prompted, "prompt")).rejects.toThrow("stop while starting")
+  expect(h.processes[0]?.sent).toEqual([])
 })
 
 test("a role whose process exited between turns restarts it with the next prompt and keeps both transcripts", async () => {

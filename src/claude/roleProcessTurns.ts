@@ -4,6 +4,7 @@
 
 import { asRefusal } from "../errorMessage.ts"
 import { ignoreRejection } from "../noop.ts"
+import { SessionInterruptedError, TURN_INTERRUPTED_MESSAGE } from "../sessions.ts"
 import { writeRoleRecord } from "./roleProcessStart.ts"
 import {
   MAX_ROLE_TURN_BYTES,
@@ -50,8 +51,20 @@ async function terminateGroup(session: Session, pid: number | undefined): Promis
   }
 }
 
+/** Drops a turn reserved by sendTurn that never reached the process's stdin. */
+function releaseTurn(session: Session, turn: Turn): void {
+  session.turns.delete(turn.admissionId)
+  if (session.pendingTurn === turn) {
+    session.pendingTurn = undefined
+  }
+}
+
 export async function sendTurn(session: Session, admissionId: string, text: string): Promise<void> {
   requireLive(session)
+  const { spec } = session
+  if (spec === undefined) {
+    throw new Error(asRefusal("role process was not started"))
+  }
   if (admissionId === "") {
     throw new Error(asRefusal("turn admission id is empty"))
   }
@@ -67,16 +80,28 @@ export async function sendTurn(session: Session, admissionId: string, text: stri
   if (session.pendingTurn !== undefined) {
     throw new Error(asRefusal("a turn is already in flight; one turn runs at a time"))
   }
-  if (!session.turnSent) {
-    if (session.spec === undefined) {
-      throw new Error(asRefusal("role process was not started"))
-    }
-    await writeRoleRecord(session.spec, true)
-    session.turnSent = true
-  }
+  // Reserved before the first await, so a concurrent send is refused while this one records its turn.
   const turn = newTurn(admissionId, session.events.length)
   session.turns.set(admissionId, turn)
   session.pendingTurn = turn
+  if (!session.turnSent) {
+    try {
+      await writeRoleRecord(spec, true)
+    } catch (error) {
+      releaseTurn(session, turn)
+      throw error
+    }
+    if (turn.interruptRequested) {
+      // A stop landed while the record was written: no turn reaches the process, so the record must not claim one.
+      try {
+        await writeRoleRecord(spec, false)
+      } finally {
+        releaseTurn(session, turn)
+      }
+      throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
+    }
+    session.turnSent = true
+  }
   await writeLine(session, {
     type: "user",
     message: { role: "user", content: text },

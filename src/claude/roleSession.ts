@@ -36,7 +36,7 @@ export type ExitEvent = Extract<RoleEvent, { kind: "exit" }>
 
 export type ChildProcess = ChildProcessByStdio<Writable, Readable, Readable>
 
-export type TurnResult = Pick<TurnEvent, "outcome" | "error" | "tokens">
+export type TurnResult = Pick<TurnEvent, "outcome" | "error" | "tokens" | "lostToExit">
 
 export type JsonRecord = Record<string, unknown>
 
