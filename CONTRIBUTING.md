@@ -135,7 +135,7 @@ bunx --no-install tsc --noEmit
   `src/taskGraph.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts`,
   `src/verdict.ts`, `src/developerReport.ts`, `src/record.ts`,
   `src/errorMessage.ts`, `src/excerpt.ts`, `src/utf8.ts`, `src/compare.ts`,
-  `src/sha256.ts`, `src/noop.ts`, `src/hostRegistry.ts`, `src/stateHome.ts`,
+  `src/sha256.ts`, `src/backoff.ts`, `src/noop.ts`, `src/hostRegistry.ts`, `src/stateHome.ts`,
   `src/permissions.ts`, `src/sessions.ts`, `src/factoryContext.ts`,
   `src/verification.ts`, and the TUI helpers in `src/opencode/tuiCommand.ts`,
   `src/dashboard.ts`, `src/dashboardWaves.ts`, `src/dashboardLayout.ts` and
@@ -236,8 +236,10 @@ reviewers must check these manually:
 - Build fixtures only from the shared test helpers (`test/execution.ts`,
   `test/env.ts`, `test/init.ts`, `test/timing.ts`, `test/sessionApi.ts`,
   `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts`,
-  `test/developerReport.ts`, `test/taskModel.ts`, `test/moveEvents.ts`, and
-  `commitAll` from `src/git.ts`) and extend them in place.
+  `test/developerReport.ts`, `test/taskModel.ts`, `test/moveEvents.ts`, the engine
+  harnesses `test/claudeBridgeHarness.ts`, `test/claudeLifecycleFixtures.ts`,
+  `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, and `commitAll`
+  from `src/git.ts`) and extend them in place.
 - Stay independent of the developer's machine: never assign `process.env`
   directly or `mkdtemp` ad hoc, isolate `XDG_STATE_HOME` with `withStateHome`,
   create repositories with a pinned identity and `commit.gpgsign=false`, remove
