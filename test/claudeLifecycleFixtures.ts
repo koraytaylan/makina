@@ -1,10 +1,14 @@
 import process from "node:process"
 import type { HostPollResult, HostStatusResult } from "../src/claude/bridgeProtocol.ts"
-import type { BridgeQueue, ClaudeEngineConfig, ClaudeHostParts } from "../src/claude/contract.ts"
-import { createEngineInstallations } from "../src/claude/host.ts"
+import type {
+  BridgeQueue,
+  ClaudeEngineConfig,
+  CreateClaudeHost,
+} from "../src/claude/contract.ts"
+import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
-import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
+import type { MakinaCommand, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 
@@ -68,65 +72,29 @@ function fakeQueue(events: string[] = []): { queue: BridgeQueue; calls: string[]
   return { queue, calls }
 }
 
-/**
- * Host parts around a test host: every tool it registers is installed through the engine's own
- * bookkeeping, so the router serves exactly what the host installed.
- */
-function partsOf(host: MakinaHost): ClaudeHostParts {
-  const installations = createEngineInstallations()
-  return {
-    host: {
-      ...host,
-      registerTools: async (definitions) => {
-        const registered = await host.registerTools(definitions)
-        installations.install(definitions)
-        return registered
-      },
-      registerCommands: (definitions) => {
-        installations.registerCommands(definitions)
-        return host.registerCommands(definitions)
-      },
-    },
-    tools: () => [...installations.tools.values()],
-    commands: installations.commands,
-  }
-}
-
-/** A core host whose sessions.dispose records its start and end in `events`. Its registrations are inert. */
-function coreHost(events: string[]): ClaudeHostParts {
-  return partsOf(coreMakinaHost(events))
-}
-
-function coreMakinaHost(events: string[]): MakinaHost {
-  return {
-    sessions: {
+/** Host factory for lifecycle tests: the production engine host, whose sessions.dispose records its start and end in `events`. */
+function coreHost(events: string[]): CreateClaudeHost {
+  return (config) =>
+    engineHostParts(config, createEngineInstallations(), {
       api: inertSessionApi(),
       dispose: () => {
         events.push("sessions.dispose:start")
         events.push("sessions.dispose:end")
         return Promise.resolve()
       },
-    },
-    directory: undefined,
-    modelExists: () => Promise.resolve(true),
-    registerTools: () => Promise.resolve({ dispose: () => Promise.resolve() }),
-    registerCommands: () => Promise.resolve(),
-  }
+    })
 }
 
-/** A core host whose sessions.dispose rejects with `error` after recording its start. */
-function failingDisposeHost(events: string[], error: Error): ClaudeHostParts {
-  const base = coreMakinaHost(events)
-  return partsOf({
-    ...base,
-    sessions: {
-      api: base.sessions.api,
+/** Host factory whose sessions.dispose rejects with `error` after recording its start. */
+function failingDisposeHost(events: string[], error: Error): CreateClaudeHost {
+  return (config) =>
+    engineHostParts(config, createEngineInstallations(), {
+      api: inertSessionApi(),
       dispose: () => {
         events.push("sessions.dispose:start")
         return Promise.reject(error)
       },
-    },
-  })
+    })
 }
 
 function engineConfig(projectDir: string, sessionId?: string): ClaudeEngineConfig {
@@ -174,11 +142,9 @@ function probeTool(
 export {
   command,
   coreHost,
-  coreMakinaHost,
   engineConfig,
   failingDisposeHost,
   fakeQueue,
-  partsOf,
   probeTool,
   projectDirectory,
   serveUntilAborted,

@@ -184,16 +184,20 @@ function createEngineInstallations(): EngineInstallations {
 }
 
 /**
- * Creates the host parts that startMakina consumes for one Claude Code session, and the
- * registries behind them. Tools must register before commands; the engine appends
- * `makina_verify`, which the OpenCode adapter registers outside the core's tool list. The MCP
- * server serves exactly the tools this host installed, so the two share one registry.
+ * Builds the host parts that startMakina consumes for one Claude Code session over the given
+ * installations. Tools must register before commands; the engine appends `makina_verify`, which the
+ * OpenCode adapter registers outside the core's tool list. The MCP server serves exactly the tools
+ * this host installed, so the two share one registry. Lifecycle tests pass their own `sessions` and
+ * otherwise get the same registration rules as production.
  */
-function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
+function engineHostParts(
+  config: ClaudeEngineConfig,
+  installations: EngineInstallations,
+  sessions?: MakinaHost["sessions"],
+): ClaudeHostParts {
   const directory = engineDirectory(config.projectDir)
-  const installations = createEngineInstallations()
   const host: MakinaHost = {
-    sessions: { api: claudeSessionApi(config, directory), dispose: () => Promise.resolve() },
+    sessions: sessions ?? { api: claudeSessionApi(config, directory), dispose: () => Promise.resolve() },
     directory,
     // Until role sessions exist, startup must not adopt or resume a run it cannot drive.
     resumesSavedRuns: false,
@@ -223,10 +227,16 @@ function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
   }
 }
 
+/** Creates the production host parts for one Claude Code session, with a fresh installation set. */
+function createClaudeHost(config: ClaudeEngineConfig): ClaudeHostParts {
+  return engineHostParts(config, createEngineInstallations())
+}
+
 export {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
   createClaudeHost,
   createEngineInstallations,
+  engineHostParts,
   parseClaudeModelReference,
 }

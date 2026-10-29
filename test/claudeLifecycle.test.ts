@@ -30,7 +30,7 @@ test("unload disposes sessions before the bridge queue closes, after the abort",
   const { queue } = fakeQueue(events)
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory()), queue, {
-      createHost: () => coreHost(events),
+      createHost: coreHost(events),
       serve: serveUntilAborted(),
     }),
     WAIT_LABEL,
@@ -47,7 +47,7 @@ test("a run that starts with an aborted signal unloads at once and resolves", as
   const { queue } = fakeQueue(events)
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory()), queue, {
-      createHost: () => coreHost(events),
+      createHost: coreHost(events),
       serve: serveUntilAborted(),
     }),
     WAIT_LABEL,
@@ -67,7 +67,7 @@ test("a failed reply write unloads once, aborts the run and rethrows the write f
   const { queue } = fakeQueue(events)
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory()), queue, {
-      createHost: () => coreHost(events),
+      createHost: coreHost(events),
       serve: (_input, output, stop) =>
         new Promise<void>((resolve) => {
           stop.addEventListener("abort", () => resolve(), { once: true })
@@ -96,7 +96,7 @@ test("an asynchronous write failure reported to the writer unloads once and reth
   const { queue } = fakeQueue(events)
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory()), queue, {
-      createHost: () => coreHost(events),
+      createHost: coreHost(events),
       serve: (_input, output, stop) =>
         new Promise<void>((resolve) => {
           stop.addEventListener("abort", () => resolve(), { once: true })
@@ -126,7 +126,7 @@ test("a failing run keeps its own error when the cleanup also fails", async () =
   const { queue } = fakeQueue(events)
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory()), queue, {
-      createHost: () => failingDisposeHost(events, new Error("session cleanup failed")),
+      createHost: failingDisposeHost(events, new Error("session cleanup failed")),
       serve: () => Promise.reject(boom),
     }),
     WAIT_LABEL,
@@ -146,7 +146,7 @@ test("a cleanup failure after a clean serve is reported and the queue still clos
   const { queue } = fakeQueue(events)
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory()), queue, {
-      createHost: () => failingDisposeHost(events, new Error("transcript store busy")),
+      createHost: failingDisposeHost(events, new Error("transcript store busy")),
       serve: () => Promise.resolve(),
     }),
     WAIT_LABEL,

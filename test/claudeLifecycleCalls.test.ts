@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test"
 import { MAX_CORE_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
-import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
-import type { ClaudeHostParts } from "../src/claude/contract.ts"
+import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import { callCoreTool, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { MakinaTool } from "../src/plugin.ts"
 import {
-  coreMakinaHost,
   engineConfig,
   fakeQueue,
   probeTool,
@@ -31,17 +29,13 @@ test("a core call past its lane limit is refused at once, and the held calls sti
       return { content: "released" }
     },
   }
-  const base = coreMakinaHost(events)
-  const parts: ClaudeHostParts = {
-    host: base,
-    tools: () => [blocking],
-    commands: createCommandRegistry(),
-  }
+  const installations = createEngineInstallations()
+  installations.install([blocking])
   let refused: unknown
   let settled: unknown[] = []
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory(), "session-lane"), queue, {
-      createHost: () => parts,
+      createHost: (config) => engineHostParts(config, installations),
       serve: async (_input, _output, stop, router) => {
         const held = Array.from({ length: MAX_CORE_CALLS_IN_FLIGHT }, () =>
           router.call("makina_block", {}, stop),

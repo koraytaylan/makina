@@ -4,17 +4,15 @@ import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
 import { BRIDGE_POLL_WAIT_MS } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
-import type { ClaudeHostParts, McpToolCallResult } from "../src/claude/contract.ts"
+import type { ClaudeHostParts, CreateClaudeHost, McpToolCallResult } from "../src/claude/contract.ts"
 import { BRIDGE_TOOL_DEFINITIONS, routeCall, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
 import {
   coreHost,
-  coreMakinaHost,
   engineConfig,
   fakeQueue,
-  partsOf,
   projectDirectory,
   serveUntilAborted,
   textOf,
@@ -42,13 +40,20 @@ function bridgeCall(
   return routeCall(context, { tools: () => [], sessionId: undefined, signal: signal() }, name, args)
 }
 
-/** Starts a lifecycle whose serve loop hands back its router, and runs it until `finish`. */
-async function routedLifecycle(parts: ClaudeHostParts, sessionId: string | undefined) {
+/**
+ * Starts a lifecycle whose serve loop hands back its router, and runs it until `finish`. `tools`
+ * lists the core tools the host installed at startup.
+ */
+async function routedLifecycle(createHost: CreateClaudeHost, sessionId: string | undefined) {
   const { queue } = fakeQueue()
   let captured: McpRouter | undefined
+  let parts: ClaudeHostParts | undefined
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory(), sessionId), queue, {
-      createHost: () => parts,
+      createHost: (config) => {
+        parts = createHost(config)
+        return parts
+      },
       serve: (input, output, stopSignal, router) => {
         captured = router
         return serveUntilAborted()(input, output, stopSignal, router)
@@ -63,23 +68,12 @@ async function routedLifecycle(parts: ClaudeHostParts, sessionId: string | undef
   }
   return {
     router: captured,
+    tools: () => parts?.tools() ?? [],
     finish: async () => {
       controller.abort()
       await within(running, "run after abort")
     },
   }
-}
-
-/** A core host that records every tool name the core registers, then installs them as usual. */
-function registrationRecorder(registered: string[]): ClaudeHostParts {
-  const base = coreMakinaHost([])
-  return partsOf({
-    ...base,
-    registerTools: (definitions) => {
-      registered.push(...definitions.map((definition) => definition.name))
-      return base.registerTools(definitions)
-    },
-  })
 }
 
 test("host_status with a missing token is refused and never reads the queue", async () => {
@@ -145,8 +139,8 @@ test("a duplicate command is refused and the registry keeps the first entry", ()
 })
 
 test("the router lists the bridge tools first, then the core tools the host registered", async () => {
-  const registered: string[] = []
-  const { router, finish } = await routedLifecycle(registrationRecorder(registered), "session-7")
+  const { router, tools, finish } = await routedLifecycle(coreHost([]), "session-7")
+  const registered = tools().map((tool) => tool.name)
   expect(registered.length).toBeGreaterThan(0)
   expect(router.list().map((definition) => definition.name)).toEqual([
     ...BRIDGE_TOOL_DEFINITIONS.map((definition) => definition.name),
@@ -156,9 +150,8 @@ test("the router lists the bridge tools first, then the core tools the host regi
 })
 
 test("a core tool call without a session id is refused through the router", async () => {
-  const registered: string[] = []
-  const { router, finish } = await routedLifecycle(registrationRecorder(registered), undefined)
-  const [first] = registered
+  const { router, tools, finish } = await routedLifecycle(coreHost([]), undefined)
+  const [first] = tools().map((tool) => tool.name)
   expect(first).toBeDefined()
   const outcome = await within(router.call(first ?? "", {}, signal()), "refused core call")
   expect(outcome).toEqual({
@@ -195,7 +188,7 @@ test("input end starts the unload, so a held host_poll is answered closed well i
   const replies: string[] = []
   const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory(), "session-5"), queue, {
-      createHost: () => coreHost([]),
+      createHost: coreHost([]),
       serve: serveMcp,
     }),
     WAIT_LABEL,
