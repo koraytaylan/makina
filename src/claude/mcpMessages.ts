@@ -138,24 +138,24 @@ function parseLine(text: string): ParsedLine {
   try {
     message = JSON.parse(trimmed)
   } catch {
-    return refusal(null, JSON_RPC_ERRORS.parse, "message is not valid JSON")
+    return rpcRefusal(null, JSON_RPC_ERRORS.parse, "message is not valid JSON")
   }
   if (!isPlainRecord(message)) {
-    return refusal(
+    return rpcRefusal(
       null,
       JSON_RPC_ERRORS.invalidRequest,
       "message must be a JSON object; batches are refused",
     )
   }
   if (message.jsonrpc !== "2.0") {
-    return refusal(messageId(message), JSON_RPC_ERRORS.invalidRequest, 'jsonrpc must be "2.0"')
+    return rpcRefusal(messageId(message), JSON_RPC_ERRORS.invalidRequest, 'jsonrpc must be "2.0"')
   }
   if (!("method" in message)) {
     // Replies to requests this server never sends are ignored; anything else without a method is refused.
     if ("result" in message || "error" in message) {
       return { kind: "silent" }
     }
-    return refusal(messageId(message), JSON_RPC_ERRORS.invalidRequest, "method is required")
+    return rpcRefusal(messageId(message), JSON_RPC_ERRORS.invalidRequest, "method is required")
   }
   // Notifications are acknowledged by silence, except a cancellation, which stops the request it names.
   if (!("id" in message)) {
@@ -163,10 +163,10 @@ function parseLine(text: string): ParsedLine {
   }
   const { id, method, params } = message
   if (!isJsonRpcId(id)) {
-    return refusal(null, JSON_RPC_ERRORS.invalidRequest, "id must be a string, a number or null")
+    return rpcRefusal(null, JSON_RPC_ERRORS.invalidRequest, "id must be a string, a number or null")
   }
   if (typeof method !== "string") {
-    return refusal(id, JSON_RPC_ERRORS.invalidRequest, "method must be a string")
+    return rpcRefusal(id, JSON_RPC_ERRORS.invalidRequest, "method must be a string")
   }
   return { kind: "request", request: { id, method, params } }
 }
@@ -198,7 +198,7 @@ function stripCarriageReturn(text: string): string {
 }
 
 /** A reply-only classification: the refusal is written back and no request is dispatched. */
-function refusal(id: JsonRpcId, code: number, message: string): ParsedLine {
+function rpcRefusal(id: JsonRpcId, code: number, message: string): ParsedLine {
   return { kind: "reply", text: errorLine(id, code, message) }
 }
 
