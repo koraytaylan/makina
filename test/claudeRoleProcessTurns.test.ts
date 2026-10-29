@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { ROLE_SESSION_ID_REFUSAL } from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE, signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
@@ -10,6 +11,7 @@ import {
   MAX_ROLE_PROCESS_EVENTS,
   MAX_TERMINAL_EVENTS_PAST_BOUND,
 } from "../src/claude/roleSession.ts"
+import { asRefusal } from "../src/errorMessage.ts"
 import { TURN_INTERRUPTED_MESSAGE } from "../src/sessions.ts"
 import {
   ABORT_AFTER_MS,
@@ -207,18 +209,14 @@ test("a start cancelled while the process is silent fails the process", async ()
 test("a session id that is not an RFC 4122 v4 UUID is refused before anything is written", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, "not-a-uuid")
-  expect(await startRejection(root, spec)).toBe(
-    "refused: role session id is not an RFC 4122 v4 UUID",
-  )
+  expect(await startRejection(root, spec)).toBe(asRefusal(ROLE_SESSION_ID_REFUSAL))
   expect(await treeSnapshot(spec.stateDir)).toEqual([])
 })
 
 test("an upper-case session id is refused, since the registry and the process share one lower-case shape", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID.toUpperCase())
-  expect(await startRejection(root, spec)).toBe(
-    "refused: role session id is not an RFC 4122 v4 UUID",
-  )
+  expect(await startRejection(root, spec)).toBe(asRefusal(ROLE_SESSION_ID_REFUSAL))
   expect(await treeSnapshot(spec.stateDir)).toEqual([])
 })
 

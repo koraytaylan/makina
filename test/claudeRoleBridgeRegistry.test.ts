@@ -1,13 +1,18 @@
 import { afterEach, expect, test } from "bun:test"
 import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { createRoleBridge, ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
-import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
+import {
+  ROLE_SESSION_ID_REFUSAL,
+  type RoleBridge,
+  type RoleToolInvoker,
+} from "../src/claude/roleContract.ts"
 import {
   createMainSessionFacts,
   FACTS_INVALID_MESSAGE,
   MAX_FACT_LENGTH,
   UNAUTHORIZED_MESSAGE,
 } from "../src/claude/roleRegistry.ts"
+import { asRefusal } from "../src/errorMessage.ts"
 import { AWAIT_MS } from "./claudeBridgeHarness.ts"
 import {
   advertisedNames,
@@ -50,11 +55,11 @@ test("a registration whose session or invoker is at fault is refused, and stores
       () => bridge.register({ ...live, tools: ["task"] }),
     ],
     [
-      "refused: role session id is not an RFC 4122 v4 UUID",
+      asRefusal(ROLE_SESSION_ID_REFUSAL),
       () => bridge.register({ sessionId: "not-a-uuid", tools: ["task"], invoke }),
     ],
     [
-      "refused: role session id is not an RFC 4122 v4 UUID",
+      asRefusal(ROLE_SESSION_ID_REFUSAL),
       () =>
         bridge.register({ sessionId: crypto.randomUUID().toUpperCase(), tools: ["task"], invoke }),
     ],
