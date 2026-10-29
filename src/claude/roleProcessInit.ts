@@ -28,12 +28,19 @@ function initProblem(init: RoleInitLine, spec: RoleSpec, flags: RoleFlags): stri
   return mcpProblem(init, flags)
 }
 
+/**
+ * Whether the reported model is the pinned one. A full id must match exactly; an alias pin names its
+ * family, so only that family's full id (claude-<alias>-...) matches, never another model.
+ */
 function modelMatches(reported: string, pinned: string): boolean {
   let alias = pinned
   if (pinned.endsWith(CONTEXT_WINDOW_SUFFIX)) {
     alias = pinned.slice(0, -CONTEXT_WINDOW_SUFFIX.length)
   }
-  return reported === alias || reported.includes(alias)
+  if (reported === alias) {
+    return true
+  }
+  return !alias.startsWith("claude-") && reported.startsWith(`claude-${alias}-`)
 }
 
 /** Every configured MCP server must be listed connected, and nothing unconfigured may be listed. */

@@ -128,6 +128,28 @@ test("a turn whose init reports a model other than the pin fails", async () => {
   expect(turn.error).toBe("role init reports model claude-opus-4-7, not the pinned haiku")
 })
 
+test("a turn whose init reports a longer id than a full-id pin fails", async () => {
+  const { role } = await startStub(
+    scratch,
+    { [STUB_INIT]: '{"model":"claude-opus-4-1"}' },
+    { pin: { model: "claude-opus-4", effort: "low" } },
+  )
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.error).toBe("role init reports model claude-opus-4-1, not the pinned claude-opus-4")
+  expect((await exitOf(role)).signal).toBe("SIGKILL")
+})
+
+test("a turn whose init reports the pinned full id succeeds", async () => {
+  const { role } = await startStub(
+    scratch,
+    { [STUB_INIT]: '{"model":"claude-opus-4"}' },
+    { pin: { model: "claude-opus-4", effort: "low" } },
+  )
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.error).toBeUndefined()
+  expect(turn.outcome).toBe("succeeded")
+})
+
 test("a turn whose init lists an MCP server that is not connected fails", async () => {
   const { role } = await startStub(scratch, { [STUB_MCP_STATUS]: "failed" })
   const turn = await runTurn(role, "admission-1", "task")
