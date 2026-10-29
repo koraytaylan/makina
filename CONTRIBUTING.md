@@ -387,7 +387,11 @@ reviewers must check these manually:
   fresh bounded cross-cutting review.
 - Hash-check evidence and checkout state between review sessions; never truncate
   logs/diffs, omit collateral edits, reuse partial acceptance or treat batch
-  acceptance as whole-plan acceptance; synthesis must also be bounded.
+  acceptance as whole-plan acceptance; synthesis must also be bounded. The one
+  reuse is a run's own accepted leaf batch receipt, re-issued only for
+  byte-identical batch material and coverage on the same pinned base..head and
+  reviewer model; rejections, synthesis and final acceptance are always judged
+  afresh.
 - Collect every valid rejection across an unchanged review level before fixing,
   preserving original reports and all findings; invalid/incomplete delivery
   never establishes coverage, aggregated fix requests remain bounded/lossless,
@@ -427,10 +431,22 @@ reviewers must check these manually:
   fresh completed compaction, never a summary's claims or merely the latest
   reply; intervening admissions invalidate fallback and retries preserve their
   evidence.
-- Developer/reviewer factory roles request only configured lightweight task
-  checks through `makina_verify`, not raw shell; host-authorized architects may
-  diagnose with shell/full checks but never bypass Git, plan-record, read-only,
-  or acceptance boundaries.
+- Developer/reviewer factory roles request only their host-bound check catalog
+  through `makina_verify`, never raw shell: a developer's is every gate its task
+  is accepted against (task checks, then every configured gate and plan check),
+  a reviewer's its task checks; host-authorized architects may diagnose with
+  shell/full checks but never bypass Git, plan-record, read-only, or acceptance
+  boundaries.
+- A task is accepted only after its full gate sweep passes; a failure returns
+  to the live implementation session within the checkpointed `gateCorrections`
+  budget before the retry path, and a plan-wide failure is excused as
+  pre-existing only when the gate's own command also fails on the task's review
+  base in a disposable checkout; a timeout, failed setup or host-detected
+  violation, on the task or the base, is never excused or remembered.
+- A factory role's model request may clear only its oldest tool outputs, never
+  its most recent ones, a prompt, a reply or the stored transcript, and an
+  output once cleared stays cleared for the turn so the request prefix only
+  changes when a new clearing pass runs.
 - Role models are explicitly pinned to the corresponding override or invoking
   chat's selected model, including variant; never silently use a catalog
   default.
@@ -531,9 +547,13 @@ reviewers must check these manually:
   accepted prerequisites, integration feasibility uses the published approval
   baseline, and final integration acceptance uses the actual saved
   implementation.
-- Cache only successful, unchanged proofs with a declared complete input closure
-  (keyed on gate strictness and directory contents, never task `touches`); never
-  reuse failures, cancellations, or results from another checkout or caller.
+- Cache only successful, unchanged proofs with a complete input closure: the
+  declared inputs, or else the checkout's complete content (HEAD plus every
+  staged, unstaged and untracked byte), keyed on the gate, directory, host
+  environment and strictness, never task `touches`; successful proofs persist in
+  the state home across reloads and are shared by roles and host sweeps of the
+  same checkout; never reuse failures, cancellations, results whose inputs
+  changed during execution, or results from another checkout.
 
 ## Commits
 

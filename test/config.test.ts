@@ -37,6 +37,7 @@ const taskGrainRefusal = /task_grain must be 'intern', 'standard', or 'coarse'/u
 
 const EXPECTED_DEFAULT_AGENT_RETRIES = 3
 const EXPECTED_DEFAULT_DEVELOPER_RETRIES = 3
+const EXPECTED_DEFAULT_GATE_CORRECTIONS = 3
 const EXPECTED_DEFAULT_BACKOFF_MS = 500
 const EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS = 3
 const EXPECTED_DEFAULT_INTEGRATION_ITERATIONS = 3
@@ -89,6 +90,14 @@ command = "cargo clippy"
     name: "unit",
     command: "cargo test --workspace",
   })
+})
+
+test("gate corrections default to three and accept only positive integers", () => {
+  expect(parseFactoryConfig("").gateCorrections).toBe(EXPECTED_DEFAULT_GATE_CORRECTIONS)
+  expect(parseFactoryConfig("[caps]\ngate_corrections = 1").gateCorrections).toBe(1)
+  expect(() => parseFactoryConfig("[caps]\ngate_corrections = 0")).toThrow(
+    "caps.gate_corrections must be an integer >= 1",
+  )
 })
 
 test("ignores unknown keys — obsolete keys survive schema changes", () => {

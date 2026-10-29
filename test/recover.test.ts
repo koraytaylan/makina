@@ -306,7 +306,12 @@ test.each([
   if (kind === "active") h.checkpoint.phase = "integrating"
   if (kind === "wrong-branch") await gitOk(h.path, ["checkout", "-b", "unowned"])
   if (kind === "operation")
-    await writeFile((await gitOk(h.path, ["rev-parse", "--git-path", "MERGE_HEAD"])).trim(), before)
+    await writeFile(
+      (
+        await gitOk(h.path, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"])
+      ).trim(),
+      before,
+    )
   if (kind === "missing-landing") h.checkpoint.tasks.b.landingOid = undefined
   if (kind === "base-dirty") await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
   if (kind === "base-branch") await gitOk(h.root, ["checkout", "-b", "other-base"])
@@ -868,7 +873,14 @@ test("baseline recovery starts a fresh integration campaign for the repaired con
 
 test("a clean checkout with an unresolved Git operation is not mutated", async () => {
   const h = await fixture()
-  const marker = (await gitOk(h.taskPath, ["rev-parse", "--git-path", "CHERRY_PICK_HEAD"])).trim()
+  const marker = (
+    await gitOk(h.taskPath, [
+      "rev-parse",
+      "--path-format=absolute",
+      "--git-path",
+      "CHERRY_PICK_HEAD",
+    ])
+  ).trim()
   await writeFile(marker, `${h.oldHead}\n`)
   await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow("unresolved Git operation")
   expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(h.checkpoint.base)

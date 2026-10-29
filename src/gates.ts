@@ -35,6 +35,15 @@ export interface GateResult {
   fingerprint?: string
   timedOut?: boolean
   reused?: boolean
+  /** A failure the caller proved pre-existing, so it is reported but not charged to the checkout. */
+  preExisting?: boolean
+  /**
+   * The host itself failed this proof (a changed checkout or shared Git state, or
+   * unkeyable or changed inputs); such a failure is never excused as pre-existing.
+   */
+  violation?: boolean
+  /** The gate's setup failed, so the gate command itself never ran. */
+  preparation?: boolean
 }
 
 /** One ordered gate about to run, exposed for bounded progress reporting. */
@@ -55,6 +64,13 @@ export interface GateRunOptions {
    * project files (such as an initial lockfile) leave it unset.
    */
   rejectCheckoutChanges?: boolean
+  /**
+   * Judge a failed gate once more: a returned result replaces the failure (a
+   * pre-existing failure the checkout did not cause), and the sweep continues
+   * when it passes; undefined keeps the failure. A timeout, a failed setup or a
+   * host-detected violation is never offered for excuse.
+   */
+  excuse?: (gate: Gate, failure: GateResult) => Promise<GateResult | undefined>
 }
 
 /** Execute ordered gates until the first failure; later gates cannot accept a failed checkout. */
@@ -64,19 +80,23 @@ export async function runGates(
   log: (message: string) => void,
   options: GateRunOptions = {},
 ): Promise<GateResult[]> {
-  const { signal, onProgress, rejectCheckoutChanges = false } = options
+  const { signal, onProgress, rejectCheckoutChanges = false, excuse } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
     onProgress?.({ index: offset + 1, total: gates.length, gate })
-    const result = await preparedGate(gate, worktree, log, {
+    const proved = await preparedGate(gate, worktree, log, {
       prepared,
       signal,
       rejectCheckoutChanges,
     })
-    if (result.reused) log(`gate '${gate.name}': reused host proof for identical declared inputs`)
+    const excusable = !(proved.passed || proved.timedOut || proved.violation || proved.preparation)
+    const result = (excusable && (await excuse?.(gate, proved))) || proved
+    if (result.reused) {
+      log(`gate '${gate.name}': reused host proof for identical inputs`)
+    }
     results.push(result)
     return result.passed ? undefined : result
   })
@@ -116,12 +136,16 @@ async function preparedGate(
         const message = `Preparation '${setup.name}' changed ${violation}; only ignored dependency/build output is allowed.`
         return failedExecution(execution, message).result
       }
-      if (!execution.result.passed) return execution.result
+      if (!execution.result.passed) {
+        return { ...execution.result, preparation: true }
+      }
       prepared.add(key)
       preparationEvidence.push(execution.result.output)
     },
   )
-  if (setupFailure) return setupFailure
+  if (setupFailure) {
+    return { ...setupFailure, preparation: true }
+  }
   const result = await verifiedGate(
     gate,
     worktree,

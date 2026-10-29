@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
+import { clearOldToolOutputs } from "../contextBudget.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
@@ -32,6 +33,8 @@ export function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
 interface RoleEnvironment {
   owner: symbol
   variables: Record<string, string>
+  /** Tool call ids whose outputs this role's requests no longer resend. */
+  clearedToolOutputs?: Set<string>
 }
 
 /** One held session step; `held` is what the host's `context` hook awaits. */
@@ -176,7 +179,8 @@ function purgeOwnedEnvironments(registry: EnvironmentRegistry, owner: symbol): P
  * Hold registered sessions' steps in the host's `context` hook, which runs inside
  * the session's execution before any model request. A location anchor no live
  * hold claims (a turn the host resumed after a restart) fails at once, so it
- * never reaches a model either.
+ * never reaches a model either. A factory role's request is bounded by clearing
+ * its oldest tool outputs; the stored transcript is never changed.
  */
 function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
   return context.session.hook("context", (event: SessionContext) => {
@@ -187,6 +191,11 @@ function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
     }
     if (isAnchorTranscript(event.messages)) {
       throw new Error("refused: this location anchor's background run is no longer active")
+    }
+    const role = registry.sessions.get(event.sessionID)
+    if (role) {
+      role.clearedToolOutputs ??= new Set()
+      clearOldToolOutputs(event.messages, role.clearedToolOutputs)
     }
   })
 }

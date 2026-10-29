@@ -6,6 +6,7 @@ import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
 import { gateBlocker, runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
+import { mapSequentially } from "../src/sequential.ts"
 import type { Gate } from "../src/types.ts"
 import { failureFingerprint } from "../src/verification.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -54,6 +55,59 @@ test("ordered gates stop at the first failure and expose timing diagnostics", as
   expect(gateBlocker(results)).toBeUndefined()
   expect(gateBlocker(results, failure?.fingerprint)).toContain("Repeated identical gate failure")
   expect(gateBlocker(results, "different-failure")).toBeUndefined()
+})
+
+test("an excused failure continues the sweep, while an unexcused one stops it", async () => {
+  const gates: Gate[] = [
+    { name: "pre-existing", command: "echo old-defect; exit 1" },
+    { name: "charged", command: "echo new-defect; exit 1" },
+    { name: "unneeded", command: "echo should-not-run" },
+  ]
+  const judged: string[] = []
+  const results = await runGates(gates, process.cwd(), noop, {
+    excuse: async (gate, failure) => {
+      judged.push(gate.name)
+      if (gate.name !== "pre-existing") {
+        return
+      }
+      return await Promise.resolve({
+        passed: true,
+        preExisting: true,
+        output: `${failure.output}\nexcused`,
+      })
+    },
+  })
+  expect(judged).toEqual(["pre-existing", "charged"])
+  expect(results.map((result) => [result.passed, result.preExisting])).toEqual([
+    [true, true],
+    [false, undefined],
+  ])
+  expect(results[0]?.output).toContain("old-defect")
+  expect(results[1]?.output).toContain("new-defect")
+})
+
+test("a timeout, a failed setup or a host-detected violation is never offered for excuse", async () => {
+  const root = await checkout()
+  const gates: Gate[] = [
+    { name: "slow", command: "sleep 5", timeoutMs: SHORT_GATE_TIMEOUT_MS },
+    { name: "unprepared", command: "true", setup: [{ name: "install", command: "exit 3" }] },
+    { name: "mutating", command: "printf changed > input; exit 1" },
+  ]
+  const offered: string[] = []
+  const excuse = (gate: Gate) => {
+    offered.push(gate.name)
+    return Promise.resolve({ passed: true, output: "excused" })
+  }
+  // Sequential, so the mutating gate cannot change the checkout under the others.
+  const results = await mapSequentially(gates, async (gate) => {
+    const [result] = await runGates([gate], root, noop, { rejectCheckoutChanges: true, excuse })
+    return result
+  })
+  expect(offered).toEqual([])
+  expect(results.map((result) => result?.passed)).toEqual([false, false, false])
+  expect(results[0]?.timedOut).toBe(true)
+  expect(results[1]?.preparation).toBe(true)
+  expect(results[2]?.violation).toBe(true)
 })
 
 test("gate progress reports each ordered gate before it runs", async () => {

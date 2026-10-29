@@ -180,6 +180,11 @@ export function reviewEvidenceDir(root: string, slug: string): string {
   return join(slugDir(root, slug), "reviews")
 }
 
+/** The run's ledger of accepted integration batch receipts, kept beside its review evidence. */
+export function reviewReceiptLedgerPath(root: string, slug: string): string {
+  return join(reviewEvidenceDir(root, slug), "receipts.json")
+}
+
 /** Every route that can write a run's kill-switch marker. */
 export const STOP_SOURCES = ["dashboard", "chat", "kill-switch"] as const
 
@@ -429,7 +434,15 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     optionalOid(record.planApproved) &&
     optionalSessionId(record.invokingSessionID) &&
     validIntegrationProgress(record.integration) &&
+    validBaselineGates(record.baselineGates) &&
     Object.values(record.tasks).every(validTaskCheckpoint)
+  )
+}
+
+function validBaselineGates(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (isPlainRecord(value) && Object.values(value).every((passed) => typeof passed === "boolean"))
   )
 }
 
@@ -489,7 +502,8 @@ function validDeveloperState(record: Record<string, unknown>): boolean {
     !(
       optionalCount(record.developerFailureCount) &&
       optionalCount(record.amendmentAttempts) &&
-      optionalCount(record.architectCorrections)
+      optionalCount(record.architectCorrections) &&
+      optionalCount(record.gateCorrections)
     )
   )
     return false

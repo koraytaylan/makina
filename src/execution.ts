@@ -37,7 +37,9 @@ export function removeBuildDirectory(worktree: string): Promise<void> {
 /**
  * Isolate Cargo artifacts and disposable scratch space without copying or hardlinking
  * caches; `scratch` is the fresh directory that `variables.TMPDIR` names and `dispose`
- * deletes.
+ * deletes. The target directory is named twice: `CARGO_BUILD_TARGET_DIR` still
+ * outranks a user-level `target-dir` setting when a command unsets
+ * `CARGO_TARGET_DIR`, so the checkout's own build output is never bypassed.
  */
 export async function executionEnvironment(worktree: string): Promise<{
   variables: Record<string, string>
@@ -48,7 +50,11 @@ export async function executionEnvironment(worktree: string): Promise<{
   await mkdir(directory, { recursive: true })
   const scratch = await mkdtemp(join(directory, SCRATCH_PREFIX))
   return {
-    variables: { CARGO_TARGET_DIR: join(directory, "target"), TMPDIR: scratch },
+    variables: {
+      CARGO_TARGET_DIR: join(directory, "target"),
+      CARGO_BUILD_TARGET_DIR: join(directory, "target"),
+      TMPDIR: scratch,
+    },
     scratch,
     dispose: () => rm(scratch, { recursive: true, force: true }),
   }

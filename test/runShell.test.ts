@@ -209,6 +209,13 @@ test("a gate deadline kills descendants and reports its millisecond bound", asyn
   expect(processGone(Number(result.output.split("\n")[0]))).toBe(true)
 })
 
+test("an unset CARGO_TARGET_DIR still builds into the checkout's own target directory", async () => {
+  const probe = 'unset CARGO_TARGET_DIR; printf "%s" "$CARGO_BUILD_TARGET_DIR"'
+  expect((await runShell(process.cwd(), probe)).output).toBe(
+    `${buildDirectory(process.cwd())}/target`,
+  )
+})
+
 test("gate environments override shared Cargo targets and clean private scratch", async () => {
   await withEnv({ CARGO_TARGET_DIR: "/shared-target" }, async () => {
     const first = await runShell(process.cwd(), 'printf "%s\\n%s" "$CARGO_TARGET_DIR" "$TMPDIR"')

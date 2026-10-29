@@ -5,19 +5,28 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
+import {
+  CLEARED_TOOL_OUTPUT,
+  CONTEXT_CLEAR_TRIGGER_BYTES,
+  KEPT_RECENT_TOOL_OUTPUTS,
+} from "../src/contextBudget.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
+import type { GateResult } from "../src/gates.ts"
+import { gitOk } from "../src/git.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import { finishRoleSession, promptAndExtract, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import {
+  CHECK_SELECTION_ERROR,
+  NON_BOOLEAN_ALL_ERROR,
   NON_STRING_CHECK_NAME_ERROR,
   UNBOUND_VERIFICATION_ERROR,
   unapprovedGateError,
 } from "../src/verification.ts"
-import { removeFixtures } from "./execution.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 import { within } from "./timing.ts"
@@ -29,6 +38,9 @@ afterEach(async () => {
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), "makina-native-plugin-"))
+  // Roles verify in a Git checkout, whose state the checked sweep guards.
+  await initTestRepository(root)
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
   const native = repairSessionHarness(root)
   const tools = new Map<string, Info>()
   const namespaces: unknown[] = []
@@ -166,14 +178,15 @@ test("native admission hooks recover a compacted final report through the real s
   }
 })
 
-test("bound factory roles cannot launch shells and are refused heavyweight or injected checks without running them", async () => {
+test("bound factory roles run their whole catalog but cannot launch shells or unbound and injected checks", async () => {
   const h = await fixture()
   const childLocation = withPluginHooks(h.hooks.context)
   const childAdapter = await pluginSessions(childLocation.context)
   cleanups.push(childAdapter.dispose)
   const id = await h.spawn(h.root, [
     { name: "focused", command: "printf actual-proof", scope: "task", inputs: ["source"] },
-    { name: "heavy", command: "touch heavy-ran", scope: "integration" },
+    { name: "plan-wide", command: "printf plan-wide-proof; exit 3", scope: "integration" },
+    { name: "after", command: "touch after-ran", scope: "integration" },
   ])
   await expect(h.hooks.shell(id, "true")).rejects.toThrow("cannot run raw shell")
   await expect(childLocation.shell(id, "bun run test")).rejects.toThrow("cannot run raw shell")
@@ -185,10 +198,15 @@ test("bound factory roles cannot launch shells and are refused heavyweight or in
       sessionID: sessionId,
       signal: new AbortController().signal,
     } as ToolContext)
-  expect((await verify({})).content).toContain("focused")
+  expect((await verify({})).content).toContain("plan-wide")
   expect((await verify({})).content).not.toContain("heavy")
   expect((await verify({ name: "focused" })).content).toContain("actual-proof")
   expect((await verify({ name: "focused" })).content).toContain("Reused host proof")
+  // The catalog runs in order with all and stops at its first failure, as host sweeps do.
+  const results = JSON.parse(String((await verify({ all: true })).content)) as GateResult[]
+  expect(results.map((result) => result.passed)).toEqual([true, false])
+  expect(results[1]?.output).toContain("plan-wide-proof")
+  await expect(access(join(h.root, "after-ran"))).rejects.toThrow("ENOENT")
   const refusal = async (input: unknown, sessionId = id) =>
     JSON.parse(String((await verify(input, sessionId)).content)) as unknown
   expect(await refusal({ name: "heavy" })).toEqual({
@@ -200,6 +218,11 @@ test("bound factory roles cannot launch shells and are refused heavyweight or in
     error: unapprovedGateError("focused; bun run test"),
   })
   expect(await refusal({ name: false })).toEqual({ ok: false, error: NON_STRING_CHECK_NAME_ERROR })
+  expect(await refusal({ all: "yes" })).toEqual({ ok: false, error: NON_BOOLEAN_ALL_ERROR })
+  expect(await refusal({ all: true, name: "focused" })).toEqual({
+    ok: false,
+    error: CHECK_SELECTION_ERROR,
+  })
   expect(await refusal({ name: "heavy" }, "unrelated-session")).toEqual({
     ok: false,
     error: UNBOUND_VERIFICATION_ERROR,
@@ -207,11 +230,24 @@ test("bound factory roles cannot launch shells and are refused heavyweight or in
   await expect(access(join(h.root, "heavy-ran"))).rejects.toThrow("ENOENT")
 })
 
+test("a host failure running a role's catalog is refused as ok:false rather than thrown", async () => {
+  const h = await fixture()
+  const outside = await mkdtemp(join(tmpdir(), "makina-not-a-checkout-"))
+  cleanups.push(() => removeFixtures([outside]))
+  const worker = await h.spawn(outside, [{ name: "focused", command: "true", scope: "task" }])
+  const execution = { sessionID: worker, signal: new AbortController().signal } as ToolContext
+  const refused = JSON.parse(
+    String((await h.tools.get("verify")?.execute({ all: true }, execution))?.content),
+  ) as { ok: boolean; error: string }
+  expect(refused.ok).toBe(false)
+  expect(refused.error).toContain(outside)
+})
+
 test("architect exemption permits real shell diagnostics and heavyweight gates without exempting workers", async () => {
   const h = await fixture()
   const gates: Gate[] = [{ name: "heavy", command: "printf heavy-proof", scope: "integration" }]
   const architect = await h.spawn(h.root, gates, true)
-  const worker = await h.spawn(h.root, gates)
+  const worker = await h.spawn(h.root, [])
   const result = await h.hooks.shell(architect, ENV_PROBE)
   expect(result.content.split("|")[1]).toBe(join(buildDirectory(h.root), "target"))
   const execution = { sessionID: architect, signal: new AbortController().signal } as ToolContext
@@ -486,6 +522,34 @@ async function holdingAdapter() {
 
 const SETTLE_MS = 20
 const SHELL_TIMEOUT_MS = 5000
+
+/** Tool outputs in a request that the context bound must trim. */
+function oversizedRequest(): Array<{ content: unknown[] }> {
+  const count = KEPT_RECENT_TOOL_OUTPUTS * 2
+  const bytes = Math.ceil(CONTEXT_CLEAR_TRIGGER_BYTES / KEPT_RECENT_TOOL_OUTPUTS)
+  return Array.from({ length: count }, (_, index) => ({
+    content: [
+      {
+        type: "tool-result",
+        id: `call-${index}`,
+        result: { type: "text", value: "x".repeat(bytes) },
+      },
+    ],
+  }))
+}
+
+test("a factory role's requests clear old tool outputs, while other sessions' requests are untouched", async () => {
+  const { adapter, step } = await holdingAdapter()
+  cleanups.push(adapter.dispose)
+  await adapter.api.environment?.({ sessionID: "role", variables: {} })
+  const role = oversizedRequest()
+  const other = oversizedRequest()
+  const untouched = JSON.stringify(other)
+  step("role", role)
+  step("unrelated", other)
+  expect(JSON.stringify(role)).toContain(CLEARED_TOOL_OUTPUT)
+  expect(JSON.stringify(other)).toBe(untouched)
+})
 
 test("a held session step stays executing until released, and the release fails it before any model request", async () => {
   const { adapter, step } = await holdingAdapter()

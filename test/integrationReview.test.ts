@@ -23,6 +23,7 @@ const SLOW_REVIEW_MS = 20
 const FAST_REVIEW_MS = 1
 const STALL_LIMIT_MS = 10_000
 const BATCH_INDEX = /batch (\d+)\//u
+const BATCH_TOTAL = /batch \d+\/(\d+)/u
 const ID = "bound-scope"
 const SUMMARY =
   "Checked shared parser inputs, consumers and fail-closed ownership boundaries against source and gate evidence."
@@ -419,6 +420,69 @@ test("transport failure and cancellation never reuse accepted partial coverage",
     )?.verdict,
   ).toBe("ACCEPT")
   expect(fresh).toBeGreaterThan(1)
+})
+
+test("an interrupted review resumes from its accepted batches, but synthesis and changed scopes judge afresh", async () => {
+  const h = await fixture()
+  const ledger = { path: join(h.worktree, "receipts.json"), reviewer: "provider/reviewer" }
+  const interrupted = new AbortController()
+  let judged = 0
+  // The first review accepts one batch, then is interrupted.
+  await expect(
+    boundedIntegrationReview({ ...h, ledger, signal: interrupted.signal }, (request) => {
+      judged += 1
+      if (judged > 1) {
+        interrupted.abort(new Error("plugin reload"))
+      }
+      return accept(request)
+    }),
+  ).rejects.toThrow("plugin reload")
+  const resumed: IntegrationReviewRequest[] = []
+  const decision = await boundedIntegrationReview({ ...h, ledger }, (request) => {
+    resumed.push(request)
+    return accept(request)
+  })
+  expect(decision?.verdict).toBe("ACCEPT")
+  const batches = resumed.filter((request) => request.label.startsWith("batch"))
+  const total = Number(BATCH_TOTAL.exec(String(batches[0]?.label))?.[1])
+  // Every batch the first review accepted is reused; the rest and the final review are judged.
+  expect(batches.length).toBeLessThan(total)
+  expect(resumed.at(-1)?.label).toBe("final cross-cutting review")
+  // A different pinned head or reviewer model reuses nothing.
+  const judgedBatches = async (input: typeof h & { ledger: typeof ledger }) => {
+    const fresh: IntegrationReviewRequest[] = []
+    await boundedIntegrationReview(input, (request) => {
+      fresh.push(request)
+      return accept(request)
+    })
+    return fresh.filter((request) => request.label.startsWith("batch")).length
+  }
+  expect(await judgedBatches({ ...h, ledger, head: "another-oid" })).toBe(total)
+  expect(await judgedBatches({ ...h, ledger: { ...ledger, reviewer: "provider/other" } })).toBe(
+    total,
+  )
+  // Trailing material that changed (such as fresh gate output) re-judges only its own batch.
+  expect(await judgedBatches({ ...h, ledger, packet: `${h.packet}x` })).toBe(1)
+})
+
+test("a rejected batch is never remembered, and a corrupt ledger reuses nothing", async () => {
+  const h = await fixture()
+  const ledger = { path: join(h.worktree, "receipts.json"), reviewer: "provider/reviewer" }
+  const rejected = await boundedIntegrationReview({ ...h, ledger }, (request) => ({
+    verdict: "REJECT" as const,
+    findings: [{ title: `defect in ${request.id}`, severity: "major" as const }],
+  }))
+  expect(rejected?.verdict).toBe("REJECT")
+  expect(await readFile(ledger.path, "utf8").catch(() => "absent")).toBe("absent")
+  await writeFile(ledger.path, "{not json")
+  let judged = 0
+  await boundedIntegrationReview({ ...h, ledger }, (request) => {
+    judged += 1
+    return accept(request)
+  })
+  const remembered = JSON.parse(await readFile(ledger.path, "utf8")) as Record<string, string>
+  // Every batch was judged afresh, and only accepted batches (never the final review) are remembered.
+  expect(Object.keys(remembered).length).toBe(judged - 1)
 })
 
 test("batch receipt parsing preserves real rejections and requires the exact scope and bounded nonempty synthesis", () => {

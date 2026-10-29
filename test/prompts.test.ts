@@ -312,6 +312,7 @@ describe("review verdict contract", () => {
     expect(packets.task).toContain("Raw shell execution is denied")
     expect(packets.task).toContain("reviewers consume host evidence")
     expect(packets.integration).toContain("Architect exemption")
+    expect(packets.integration).toContain("do not rerun configured gates or full suites")
     expect(packets.integration).not.toContain("Raw shell execution is denied")
     expect(packets.integration).toContain("no plugin-imposed tool-permission restrictions apply")
   })
@@ -325,8 +326,9 @@ test("developers report actionable failures and architects take over without red
   expect(developer).toContain("never end your turn with a promise to report later")
   expect(developer).toContain("finish related edits before requesting the focused task proof")
   expect(developer).toContain("You have NO raw shell access")
-  expect(developer).toContain("Group/full checks are deferred to host integration")
-  expect(developer).toContain("explicitly pending host execution")
+  expect(developer).toContain("run makina_verify with all=true and fix every failure")
+  expect(developer).toContain("returns any failure to you in this conversation")
+  expect(developer).not.toContain("deferred")
   const architect = architectTakeoverPacket(input)
   expect(architect).toContain("Address this task yourself")
   expect(architect).toContain("do not merely advise, return it to a developer, or spawn agents")
@@ -335,6 +337,9 @@ test("developers report actionable failures and architects take over without red
   expect(architect).toContain("Do NOT run any git command that writes")
   expect(architect).toContain("Architect exemption")
   expect(architect).toContain("heavy/full suites")
+  // Configured gates run through the host, which awaits and reuses them, never as shell copies.
+  expect(architect).toContain("never by retyping its command in shell")
+  expect(architect).toContain("never start a check in the background and poll it with sleep")
   expect(architect).not.toContain("Raw shell execution is denied")
   // Both ownership variants continue into one sentence naming the worktree.
   expect(architect).toContain("developer retries, running in the task worktree: /repo/task")
@@ -343,10 +348,10 @@ test("developers report actionable failures and architects take over without red
     "not exhausted developer retries, running in the task worktree: /repo/task",
   )
   // Each role's authority line names the checks its makina_verify session exposes.
-  expect(developer).toContain("Approved lightweight task checks:")
+  expect(developer).toContain("Every check this task is accepted against:")
   expect(developer).not.toContain("Configured gates available through makina_verify")
   expect(architect).toContain("Configured gates available through makina_verify:")
-  expect(architect).not.toContain("Approved lightweight task checks")
+  expect(architect).not.toContain("Every check this task is accepted against")
   const gate = { name: "full", command: "bun run test" }
   expect(architectTakeoverPacket({ ...input, checks: [gate] })).toContain(
     `Configured gates available through makina_verify: ${JSON.stringify([gate])}`,

@@ -1,8 +1,9 @@
 import { expect, spyOn, test } from "bun:test"
-import { chmod, lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { chmod, lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+import { diagnosticsPath } from "../src/diagnostics.ts"
 import { type GateResult, runGates } from "../src/gates.ts"
-import { gitOk } from "../src/git.ts"
+import { commitAll, gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import type { Gate } from "../src/types.ts"
@@ -14,16 +15,22 @@ import {
   failureFingerprint,
   type GateExecution,
   MAX_CACHED_PROOFS,
+  MAX_PERSISTED_PROOFS,
+  persistedProofDirectory,
   reusableProof,
   roleVerification,
   verificationBound,
   verificationShellRestricted,
   verifiedGate,
 } from "../src/verification.ts"
-import { withEnv } from "./env.ts"
+import { withEnv, withStateHome } from "./env.ts"
 import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-proof-")
+/** Runs of the undeclared-input gate across its three distinct checkout states. */
+const EXPECTED_CHECKOUT_RUNS = 3
+/** Filling the persisted bound writes over a thousand proofs. */
+const PERSISTED_BOUND_TEST_TIMEOUT_MS = 120_000
 const SHORT_PROOF_TIMEOUT_MS = 30
 const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/u
 const SHA256_HEX_LENGTH = 64
@@ -61,7 +68,7 @@ async function fixture() {
 
 test("developers, host gates, and reviewers share one proof for identical inputs", async () => {
   const h = await fixture()
-  bindVerification("cache-developer", h.root, [h.gate, { name: "heavy", command: "false" }])
+  bindVerification("cache-developer", h.root, [h.gate])
   try {
     expect(roleVerification("cache-developer").gates.map((gate) => gate.name)).toEqual(["focused"])
     const policy = roleVerification("cache-developer", "focused")
@@ -71,7 +78,7 @@ test("developers, host gates, and reviewers share one proof for identical inputs
     expect((await h.run())[0]?.output).toContain("Reused host proof")
     expect((await h.run())[0]?.passed).toBe(true)
     expect(await h.count()).toBe("x")
-    expect(() => roleVerification("cache-developer", "heavy")).toThrow("not an approved")
+    expect(() => roleVerification("cache-developer", "unbound")).toThrow("not an approved")
     expect(() => roleVerification("cache-developer", "focused; false")).toThrow("not an approved")
   } finally {
     clearVerification("cache-developer")
@@ -99,9 +106,46 @@ test("input edits, additions, deletions, permissions, and command changes invali
   expect(await h.count()).toBe("xxxxx")
 })
 
-test("undeclared closures and failed gates always execute rather than reuse evidence", async () => {
+/** A committed checkout whose undeclared-input gate counts its runs outside the checkout. */
+async function checkoutFixture() {
+  const root = await scratch()
+  const runs = `${root}.runs`
+  await initTestRepository(root)
+  await writeFile(join(root, "input"), "original")
+  await commitAll(root, "test: seed the checkout")
+  const gate: Gate = { name: "undeclared", command: `printf x >> '${runs}'; cat input` }
+  return {
+    root,
+    gate,
+    run: () => runGates([gate], root, noop),
+    count: async () => (await readFile(runs, "utf8")).length,
+    cleanup: () => rm(runs, { force: true }),
+  }
+}
+
+test("an undeclared closure reuses a pass only for the identical checkout content", async () => {
+  const h = await checkoutFixture()
+  try {
+    await h.run()
+    expect((await h.run())[0]?.reused).toBe(true)
+    // Uncommitted, staged and untracked bytes are all part of the key.
+    await writeFile(join(h.root, "input"), "edited")
+    expect((await h.run())[0]?.reused).toBeUndefined()
+    expect((await h.run())[0]?.reused).toBe(true)
+    await gitOk(h.root, ["add", "input"])
+    await writeFile(join(h.root, "untracked"), "new")
+    expect((await h.run())[0]?.reused).toBeUndefined()
+    // The first run, then one run per changed checkout.
+    expect(await h.count()).toBe(EXPECTED_CHECKOUT_RUNS)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test("a gate that changes its checkout and failed gates always execute rather than reuse evidence", async () => {
   const h = await fixture()
   h.gate.inputs = undefined
+  // The gate writes `runs` into the checkout, so every run judges a changed checkout.
   await h.run()
   await h.run()
   h.gate.inputs = ["input"]
@@ -110,6 +154,85 @@ test("undeclared closures and failed gates always execute rather than reuse evid
   expect((await h.run())[0]?.passed).toBe(false)
   expect(await h.count()).toBe("xxxx")
 })
+
+test("a persisted proof survives losing the in-memory cache and a corrupt record is discarded", () =>
+  withStateHome("makina-proof-state-", async () => {
+    const h = await checkoutFixture()
+    try {
+      await h.run()
+      const [record] = await readdir(persistedProofDirectory())
+      expect(record).toBeDefined()
+      const path = join(persistedProofDirectory(), String(record))
+      expect(JSON.parse(await readFile(path, "utf8")).result.passed).toBe(true)
+      // Overflowing the in-memory bound forgets this proof; the state home still holds it.
+      await forEachSequentially(
+        Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index),
+        (index) =>
+          verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
+            Promise.resolve(execution({ passed: true, output: "filler" })),
+          ),
+      )
+      expect((await h.run())[0]?.reused).toBe(true)
+      await writeFile(path, JSON.stringify({ key: "another key", result: { passed: true } }))
+      await forEachSequentially(await readdir(persistedProofDirectory()), async (proof) => {
+        if (proof !== record) {
+          await rm(join(persistedProofDirectory(), proof))
+        }
+      })
+      await forEachSequentially(
+        Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index + MAX_CACHED_PROOFS),
+        (index) =>
+          verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
+            Promise.resolve(execution({ passed: true, output: "filler" })),
+          ),
+      )
+      expect((await h.run())[0]?.reused).toBeUndefined()
+      expect(await h.count()).toBe(2)
+    } finally {
+      await h.cleanup()
+    }
+  }))
+
+test(
+  "persisted proofs are bounded, oldest first",
+  () =>
+    withStateHome("makina-proof-state-", async () => {
+      const h = await checkoutFixture()
+      try {
+        const gateFor = (index: number): Gate => ({ name: `bounded-${index}`, command: "true" })
+        await forEachSequentially(
+          Array.from({ length: MAX_PERSISTED_PROOFS + 1 }, (_, index) => index),
+          (index) =>
+            verifiedGate(gateFor(index), h.root, () =>
+              Promise.resolve(execution({ passed: true, output: `proof ${index}` })),
+            ),
+        )
+        expect((await readdir(persistedProofDirectory())).length).toBe(MAX_PERSISTED_PROOFS)
+        // Neither is in the in-memory cache any more: only the oldest left the state home.
+        expect((await reusableProof(gateFor(0), h.root)).proof).toBeUndefined()
+        expect((await reusableProof(gateFor(1), h.root)).proof).toBeDefined()
+      } finally {
+        await h.cleanup()
+      }
+    }),
+  PERSISTED_BOUND_TEST_TIMEOUT_MS,
+)
+
+test("an unwritable state home never fails a passing proof; the persistence failure is recorded", () =>
+  withStateHome("makina-proof-state-", async () => {
+    const h = await checkoutFixture()
+    // A regular file where the proof store belongs makes every persistence attempt fail.
+    await mkdir(dirname(persistedProofDirectory()), { recursive: true })
+    await writeFile(persistedProofDirectory(), "not a directory")
+    try {
+      const [result] = await h.run()
+      expect(result?.passed).toBe(true)
+      expect((await h.run())[0]?.reused).toBe(true)
+      expect(await readFile(diagnosticsPath(), "utf8")).toContain("proof persistence failed")
+    } finally {
+      await h.cleanup()
+    }
+  }))
 
 test("host environment changes invalidate proofs and timeouts never enter the cache", async () => {
   const h = await fixture()
@@ -569,6 +692,8 @@ test("the proof cache evicts the least recently used proof, keeping frequently r
   expect((await prove(0)).reused).toBe(true)
   // One more proof overflows the bound: the oldest proof never read again goes first.
   await prove(MAX_CACHED_PROOFS)
+  // Persisted proofs would restore an evicted one; this test observes the in-memory bound.
+  await rm(persistedProofDirectory(), { recursive: true, force: true })
   executed.length = 0
   expect((await prove(0)).reused).toBe(true)
   expect((await prove(2)).reused).toBe(true)
@@ -608,6 +733,7 @@ test("failedExecution appends violations to output and identity basis alike", ()
       passed: false,
       output: "gate output (bounded)\nfirst violation\nsecond violation",
       timedOut: false,
+      violation: true,
       fingerprint: failureFingerprint(basis),
     },
     basis,

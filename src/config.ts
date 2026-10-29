@@ -73,6 +73,7 @@ export async function writeFactoryConfigText(root: string, text: string): Promis
 
 type CapSetting =
   | "developerRetries"
+  | "gateCorrections"
   | "agentRetries"
   | "agentRetryBackoffMs"
   | "planCriticIterations"
@@ -81,6 +82,7 @@ type CapSetting =
 /** Each `[caps]` TOML key paired with the positive-integer config setting it overrides. */
 const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting]> = [
   ["developer_retries", "developerRetries"],
+  ["gate_corrections", "gateCorrections"],
   ["agent_retries", "agentRetries"],
   ["agent_retry_backoff_ms", "agentRetryBackoffMs"],
   ["plan_critic_iterations", "planCriticIterations"],
@@ -127,6 +129,7 @@ function initialConfig(): FactoryConfig {
     landStrategy: "squash",
     concurrency: 1,
     developerRetries: 3,
+    gateCorrections: 3,
     agentRetries: 3,
     agentRetryBackoffMs: 500,
     planCriticIterations: 3,

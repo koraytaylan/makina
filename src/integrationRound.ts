@@ -5,7 +5,7 @@ import {
   forceRestore,
   restoreCheckout,
 } from "./checkoutSnapshot.ts"
-import { reviewEvidenceDir, saveCheckpoint } from "./checkpoint.ts"
+import { reviewEvidenceDir, reviewReceiptLedgerPath, saveCheckpoint } from "./checkpoint.ts"
 import {
   blockingFindings,
   compactFindings,
@@ -933,6 +933,10 @@ function boundedReviewOptions(
     ...scope,
     authorizationPath: planAuthorizationPath(scope.worktree, deps.plan.relPath),
     evidenceRoot: reviewEvidenceDir(deps.root, deps.plan.slug),
+    ledger: {
+      path: reviewReceiptLedgerPath(deps.root, deps.plan.slug),
+      reviewer: resolvedRoleModel(deps.config, "architect"),
+    },
     signal: deps.signal,
     log: deps.log,
     concurrency: deps.config.concurrency,

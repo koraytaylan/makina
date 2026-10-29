@@ -1468,6 +1468,8 @@ test("spawns a child session with the parsed model ref", async () => {
   expect(id).toBe("child-1")
   expect(operations).toEqual(["get", "create", "move", "wait", "get", "environment"])
   expect(variables.CARGO_TARGET_DIR).toBe(`${buildDirectory("/wt")}/target`)
+  // Role shells keep the checkout's target even after a command unsets CARGO_TARGET_DIR.
+  expect(variables.CARGO_BUILD_TARGET_DIR).toBe(variables.CARGO_TARGET_DIR)
   await access(variables.TMPDIR)
   expect(directory).toBe("/wt")
   expect(created).toMatchObject({

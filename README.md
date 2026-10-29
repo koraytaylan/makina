@@ -202,12 +202,29 @@ ownership through bounded corrections while gates and fresh independent review
 remain mandatory. Task `setup_checks` prepares that checkout before every named
 proof (including worker/reviewer `makina_verify` requests); plan `setup_checks`
 prepares integration. Preparation runs before every named proof, except that it
-is skipped when an identical host proof (same declared inputs, directory, gate
-and environment) is reused, because a reused proof executes nothing. It may only
+is skipped when an identical host proof (same inputs, directory, gate and
+environment) is reused, because a reused proof executes nothing. It may only
 change ignored dependency/build output, not project files or Git state: initial
 lock generation is architect implementation, while later worktrees can use an
 approved frozen install without granting developers shell access or assuming
 shared node_modules.
+
+Before a developer's work counts as done, every gate it is accepted against
+must pass: its task checks first, then every configured gate and plan check.
+The developer sees that whole catalog through `makina_verify` and can run it in
+order with `all: true`; when it reports `COMPLETE`, the host runs the same
+sweep, and a failure goes back into the same developer conversation, which
+keeps everything it already read, for an in-place correction
+(`caps.gate_corrections`, default three) before it spends a fresh retry. A
+plan-wide gate that fails is first run once on the task's base in a disposable
+checkout; if its command fails there too, the failure is reported as
+pre-existing and not charged to the task (integration still requires it), and
+each such base verdict is remembered in the checkpoint. A timeout, a failed setup
+or a gate that changed the checkout or shared Git state is never excused, and an
+inconclusive base run is not remembered. Proof persistence is a cache: a state
+home that cannot be read or written is recorded in the diagnostics log and never
+fails a gate, and a host failure while running a role's catalog is returned to
+the role as `ok: false`.
 
 Developer failures, host gate failures, and review rejections share one task retry
 budget: `caps.developer_retries = 3` permits the initial implementation plus three
@@ -293,8 +310,11 @@ split into focused architect sessions of at most eight findings so one turn is
 not asked to clear an unbounded list. Source/Git or evidence mutation,
 missing/stale scope receipts, invalid verdicts, cancellation or provider
 rejection still fails closed; a review round without a valid verdict is retried
-without a blind code fix, and interrupted partial coverage is never reused as
-acceptance on resume.
+without a blind code fix. A run remembers each accepted batch receipt in its
+review evidence (`receipts.json`), so a review interrupted by a reload or stop
+resumes: a batch whose exact material, byte coverage, pinned range and reviewer
+model are unchanged reuses its receipt, while rejected or changed batches, every
+synthesis tier and the final cross-cutting review are judged afresh.
 Integration task proofs are content-addressed: each packet gate derives its
 input closure from the packet's touched files plus the shared proof toolchain
 and configuration, so an unchanged task proof reuses its successful host
@@ -776,13 +796,14 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.gate_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.reviewer_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
+| `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
 | `caps.integration_review_iterations` | `3` | consecutive integration review rounds allowed without a strictly smaller finding count and complete coverage; convergent rounds continue up to four times this value in total, shared across resumes; main-chat planning's high-level integration review instead treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
-| `[[gates]]` | one `true`/`true` | all gates run on the completed integration checkout |
-| `gates.scope` | `"integration"` | only explicit `"task"` gates also run after task development; designate lightweight proofs, never full suites |
-| `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means always execute |
+| `[[gates]]` | one `true`/`true` | every gate judges each task (a plan-wide gate that also fails on the task's base is reported but not charged) and runs again on the completed integration checkout |
+| `gates.scope` | `"integration"` | explicit `"task"` gates run first and also serve fresh-checkout task witnesses; prefer them for fast, focused proofs |
+| `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means the checkout's complete content is the input |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.orchestrator` | main chat's model | task orchestrator subagent model |
@@ -802,11 +823,13 @@ Subagents are never spawned model-less.
 ### Verification ownership
 
 Factory developers and task reviewers cannot execute raw shell commands;
-they implement using file tools and request a configured lightweight check by
-name through `makina_verify` (without a name, it lists available checks).
-Commands, checkout, and deadlines come from the host, not the model; heavy
-integration gates cannot be requested by these workers, even through composed shell
-commands or interpreters.
+they implement using file tools and request a host-bound check by name through
+`makina_verify` (without a name, it lists available checks; `all: true` runs the
+whole catalog in order). A developer's catalog is every gate its task is
+accepted against, plan-wide gates included; a reviewer's is its task checks.
+Commands, checkout, and deadlines come from the host, not the model; no worker
+can run a command outside its catalog, even through composed shell commands or
+interpreters.
 
 Architects are exempt from this restriction: task consultations, escalated
 takeovers, integration reviews, and integration fixes may use shell diagnostics
@@ -817,13 +840,14 @@ delegation, or lifecycle-tool denials imposed by this plugin.
 Role scope, bounded execution, memory checks, and independent host acceptance
 remain workflow contracts; tool access never marks work accepted or landed.
 
-Existing gates without `scope` now run only at integration, after all tasks land
-on the plan branch; move only genuinely lightweight checks to `scope = "task"`.
+Gates without `scope = "task"` judge each task after its task checks and run
+again at integration, after all tasks land on the plan branch; `scope = "task"`
+gates also serve fresh-checkout task witnesses, so keep them focused.
 Task Done whens that require execution must be covered by approved task checks,
 otherwise implementation refuses before creating workers or changing the repository.
 Workers finish related edits before checking, and task reviewers consume the actual
-host evidence instead of running another copy of a full suite; deferring group/full
-checks to integration is not a task-review finding.
+host evidence instead of running another copy of a full suite; a plan-wide failure
+the evidence marks pre-existing is not a task-review finding.
 
 New plans carry executable authority with their approval rather than relying on
 an unconfigured local gate catalog: each task frontmatter declares nonempty
@@ -873,18 +897,24 @@ scope = "integration"
 command = "bun run test"
 ```
 
-Only supply `inputs` for reproducible checks, listing their **complete** input
-closure, including test configuration, scripts, fixtures, manifests, lockfiles,
-and any ignored dependencies that affect the result; external or non-hermetic
-checks should omit it and always execute.
+Supply `inputs` for reproducible checks that depend on less than the whole
+checkout, listing their **complete** input closure, including test
+configuration, scripts, fixtures, manifests, lockfiles, and any ignored
+dependencies that affect the result. A gate without `inputs` is keyed on the
+checkout's complete content instead: HEAD plus every staged, unstaged and
+untracked byte (ignored build output excluded), so it reruns after any change to
+the checkout and is reused only for an identical one; a run that changes the
+checkout itself is never reused.
 Matching includes hidden and ignored files; additions, deletions, contents,
 permissions, command, deadline, host environment, and checkout identity affect reuse, and symlink
 inputs are refused because their targets may escape the declared closure.
-Successful results are cached in a bounded, process-local cache, shared across
-developer requests, host verification, and reviews; failures, cancellations,
-and runs whose inputs change during execution are never cached.
-Integration retries rerun affected proofs after the entire fix pass, reusing
-unaffected declared-input results; there is no persistent cache across restarts.
+Successful results are cached in a bounded in-memory cache and persisted in a
+bounded store under the state home (`proofs/`), so a plugin reload or restart
+reuses them; the cache is shared across developer and architect `makina_verify`
+requests (which run checked, like host sweeps), host verification, and reviews of
+the same checkout. Failures, cancellations, and runs whose inputs change during
+execution are never cached. Integration retries and resumes rerun only the
+proofs whose inputs changed.
 
 ## Model
 
@@ -905,6 +935,13 @@ Each review round gets a fresh read-only session — never the author judging
 their own work — and the main chat receives task stages and completion reports
 without doing the role's work; full role results stay in their task coordinator's
 conversation, and all completed sessions retain inspectable transcripts.
+A long role turn resends its whole conversation with every model step, so on
+OpenCode a factory role's request is bounded: once it exceeds about 120k tokens
+of messages, its oldest tool outputs (beyond the eight most recent) are replaced
+with a short note until it is back to about 60k, and the same outputs stay
+cleared for the rest of the turn so the provider's cached prefix stays stable.
+The role can rerun a tool to see a cleared output again; prompts, replies and the
+stored transcript are never changed.
 Sessions the Makina dashboard creates (run sessions and the
 Makina tab) are pinned to the TUI's selected model, and the dashboard
 refuses to create a run session when no model is selected, because a
@@ -938,7 +975,8 @@ and may not even be callable).
   quietly delete unfinished requirements, and repair failure preserves the
   branch. This non-interactive repair does not prematurely mark the plan complete
   or invoke the model-led `/makina-repair` workflow.
-- **Gates and review**: the host runs explicit lightweight task gates; a fresh reviewer each
+- **Gates and review**: the host runs every gate the task is accepted against and returns
+  failures to the live implementation session for in-place correction; a fresh reviewer each
   round verifies the Done when against host evidence and answers a verdict object the host
   reads directly from the reviewer child;
   malformed verdict JSON gets one free retry; failures return the developer's

@@ -35,12 +35,14 @@ import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
 import type { ReadinessModelLookup } from "../src/feasibility.ts"
 import { pathPresent } from "../src/fsPath.ts"
+import { runGates } from "../src/gates.ts"
 import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
 import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
 import { noop } from "../src/noop.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
-import { architectTaskChecks, taskChecks } from "../src/planChecks.ts"
+import { acceptanceChecks, architectTaskChecks, taskChecks } from "../src/planChecks.ts"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
+import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
 import { parseModelRef, type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
@@ -66,6 +68,8 @@ const ORCHESTRATOR_WORKTREE = /^Task worktree: (.+)$/mu
 const GATE_COUNT_ANNOUNCEMENT = /running \d+ approved/u
 
 const FACTORY_TEST_TIMEOUT_MS = 180_000
+/** Deadline a plan-wide gate outlasts on the task base in the inconclusive-base test. */
+const BASE_GATE_TIMEOUT_MS = 500
 /** How long a sibling review may stay in flight after a batch failure before the test gives up. */
 const SIBLING_ABORT_DEADLINE_MS = 10_000
 const EXPECTED_SESSION_OPERATIONS = 7
@@ -475,6 +479,13 @@ class FakeApi implements SessionApi {
   ): { kind: Kind; handler: ScriptHandler | undefined } {
     const failureDelegate = this.failureDelegate(prompt)
     if (failureDelegate) return failureDelegate
+    // A gate correction continues the implementer's own conversation, whichever role owns it.
+    if (prompt.startsWith(GATE_CORRECTION_LEAD)) {
+      if (session.lastKind === "takeover") {
+        return { kind: "takeover", handler: this.script.takeover }
+      }
+      return { kind: "develop", handler: this.script.develop }
+    }
     const taskDispatch = orchestratorDispatch(this.script, prompt)
     if (taskDispatch) return taskDispatch
     if (prompt.startsWith("You are a read-only task architect")) {
@@ -1718,8 +1729,9 @@ test(
     expect(await h.run()).toStartWith("completed:")
     const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
     expect(task?.gateAttempts).toBe(1)
-    expect(task?.developerFailureCount).toBe(1)
-    const retry = h.api.prompts.find((prompt) => prompt.includes("The prior attempt did not pass"))
+    expect(task?.gateCorrections).toBe(1)
+    expect(task?.developerFailureCount ?? 0).toBe(0)
+    const retry = h.api.prompts.find((prompt) => prompt.includes(GATE_CORRECTION_LEAD))
     expect(retry).toContain("gate 'formatter' changed project files or Git state")
     // The gate's own failure names the cause; no second, sweep-wide failure repeats it.
     expect(retry).not.toContain("Task gates changed project files")
@@ -2097,6 +2109,8 @@ test(
       develop: ({ prompt }) => {
         expect(prompt).toContain("You have NO raw shell access")
         expect(prompt).toContain('"name":"focused"')
+        // The developer's catalog holds every gate its task is accepted against.
+        expect(prompt).toContain('"name":"group"')
         return shellFreeWork(prompt)
       },
       review: ({ prompt }) => {
@@ -2104,7 +2118,8 @@ test(
         expect(prompt).toContain("Verified task:")
         expect(prompt).toContain("verified")
         expect(prompt).toContain("-> exit 0")
-        expect(prompt).not.toContain("gate 'group'")
+        // Plan-wide gates judge each task too, not only the integration.
+        expect(prompt).toContain("gate 'group' (git diff --check) -> exit 0")
         return verdictReply("ACCEPT")
       },
       integration: ({ prompt }) => {
@@ -2713,7 +2728,7 @@ test(
 )
 
 test(
-  "heavy gates execute only at integration and unchanged fix rounds reuse the real proof",
+  "plan-wide gates judge each task against its base and integration rounds reuse the real proof",
   async () => {
     const h = await harness("integration-only-gates", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
@@ -2730,16 +2745,24 @@ test(
         return "Clarified the README without changing proof inputs."
       },
     })
-    const counter = join(h.root, ".makina", "factory", "heavy-runs")
     h.config.gates.push({
       name: "heavy",
-      command: `bun run checks/verify-mathops.ts && printf x >> '${counter}'`,
+      command: "bun run checks/verify-mathops.ts",
       inputs: ["src/**", "checks/**"],
     })
     expect(await h.run()).toStartWith("completed:")
-    expect(await Bun.file(counter).text()).toBe("x")
-    expect(h.logs.filter((line) => line.includes("gate 'heavy': started"))).toHaveLength(1)
-    expect(h.logs).toContainEqual(expect.stringContaining("gate 'heavy': reused host proof"))
+    // The first task cannot satisfy the mathops gate yet; its base fails it too, so it is not charged.
+    expect(h.logs).toContainEqual(
+      expect.stringContaining("task add-math-functions: gate 'heavy' also fails on base"),
+    )
+    const integration = h.logs.findIndex((line) => line.includes("starting integration gates"))
+    expect(integration).toBeGreaterThan(-1)
+    const integrationLogs = h.logs.slice(integration)
+    // Task proofs belong to their own checkouts; the integration proves once and reuses it.
+    expect(integrationLogs.filter((line) => line.includes("gate 'heavy': started"))).toHaveLength(1)
+    expect(integrationLogs).toContainEqual(
+      expect.stringContaining("gate 'heavy': reused host proof"),
+    )
     expect(
       h.api.created.some((role) => String(role.title).startsWith("Architect: integration review")),
     ).toBe(true)
@@ -3069,15 +3092,16 @@ test(
 )
 
 test(
-  "gate failure: output returned to the developer, retry passes",
+  "gate failure: output returned to the live developer session, which corrects it in place",
   async () => {
+    let correctionCheckout = ""
     const h = await harness("gatefail", "bun run checks/verify-mathmod.ts && test -f .gate-magic", {
       develop: async ({ prompt }) => {
-        if (prompt.includes("The prior attempt did not pass")) {
-          // The gate briefing: make the gate pass and answer as the developer.
-          await writeFile(join(checkoutOf(prompt), ".gate-magic"), "ok")
-          return "Fixed the gate failure."
+        if (prompt.includes(GATE_CORRECTION_LEAD)) {
+          await writeFile(join(correctionCheckout, ".gate-magic"), "ok")
+          return completeReport("Added the gate marker the failed check required.")
         }
+        correctionCheckout = checkoutOf(prompt)
         return devWork(prompt)
       },
       review: ACCEPT,
@@ -3086,13 +3110,151 @@ test(
     const report = await h.run()
 
     expect(report).toStartWith("completed:")
+    const correction = h.api.prompts.find((text) => text.includes(GATE_CORRECTION_LEAD))
+    expect(correction).toContain("gate 'unit'")
+    expect(correction).toContain("exit 1")
+    expect(correction).toContain("all=true")
+    // The correction continues the same conversation: no fresh developer and no spent retry.
+    const developers = h.api.created.filter(
+      (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
+    )
+    expect(developers).toHaveLength(1)
+    const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+    expect(task?.gateCorrections).toBe(1)
+    expect(task?.developerFailureCount ?? 0).toBe(0)
+    expect(h.logs).toContainEqual(
+      expect.stringContaining("returning them to the live developer session (correction 1/3)"),
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a plan-wide gate the task breaks, which passes on its base, is charged and corrected in place",
+  async () => {
+    let checkout = ""
+    const h = await harness("plan-wide-charged", "bun run checks/verify-mathmod.ts", {
+      develop: async ({ task, prompt }) => {
+        if (prompt.includes(GATE_CORRECTION_LEAD)) {
+          await writeFile(join(checkout, "src", "mathmod.ts"), MATHMOD_TS)
+          return completeReport("Removed the marker the plan-wide check reported.")
+        }
+        const reply = await devWork(prompt)
+        if (task !== "0101-add-math-functions") {
+          return reply
+        }
+        checkout = checkoutOf(prompt)
+        // A marker the task's own proof ignores but the plan-wide gate refuses.
+        await writeFile(join(checkout, "src", "mathmod.ts"), `${MATHMOD_TS}// FIXME\n`)
+        return reply
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    // The base has no source tree, so the gate passes there and the task's failure is its own.
+    h.config.gates.push({ name: "no-fixme", command: "! grep -rq FIXME src" })
+    expect(await h.run()).toStartWith("completed:")
+    const correction = h.api.prompts.find((text) => text.includes(GATE_CORRECTION_LEAD))
+    expect(correction).toContain("gate 'no-fixme'")
+    expect(correction).not.toContain("Pre-existing failure")
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(checkpoint?.tasks["add-math-functions"]?.gateCorrections).toBe(1)
+    // The base verdict that charged the failure is remembered for later sweeps.
+    expect(Object.values(checkpoint?.baselineGates ?? {})).toContain(true)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a base run that times out proves nothing, so the task's plan-wide failure stays charged",
+  async () => {
+    const h = await harness("base-timeout", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      takeover: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    // Fails wherever the task's source exists; on the base it only outlasts its deadline.
+    h.config.gates.push({
+      name: "red-or-slow",
+      command: "if [ -d src ]; then exit 1; fi; sleep 5",
+      timeoutMs: BASE_GATE_TIMEOUT_MS,
+    })
+    h.config.gateCorrections = 1
+    h.config.developerRetries = 0
+    expect(await h.run()).not.toStartWith("completed:")
+    // The base was really run, in its disposable checkout, and only outlasted its deadline.
+    expect(
+      h.logs.some(
+        (line) => line.includes("gate 'red-or-slow': started in") && line.includes("/baseline"),
+      ),
+    ).toBe(true)
+    expect(h.logs.some((line) => line.includes("also fails on base"))).toBe(false)
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    // An inconclusive base verdict is never remembered for later tasks either.
+    expect(Object.keys(checkpoint?.baselineGates ?? {})).toEqual([])
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "the host gate sweep reuses the developer's own passing sweep of the identical checkout",
+  async () => {
+    const h = await harness("developer-proof-reuse", "bun run checks/verify-mathmod.ts", {
+      develop: async ({ task, prompt }) => {
+        const reply = await devWork(prompt)
+        const owned = h.plan.tasks.find((candidate) => task.endsWith(candidate.id))
+        if (owned) {
+          // What makina_verify all=true runs for the developer: the same checked sweep.
+          const results = await runGates(
+            acceptanceChecks(h.plan, owned, h.config),
+            checkoutOf(prompt),
+            noop,
+            {
+              rejectCheckoutChanges: true,
+            },
+          )
+          expect(results.every((result) => result.passed)).toBe(true)
+        }
+        return reply
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    expect(await h.run()).toStartWith("completed:")
+    expect(h.logs).toContainEqual(
+      expect.stringContaining("gate 'unit': reused host proof for identical inputs"),
+    )
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "exhausted gate corrections fall back to a fresh developer with the failure briefing",
+  async () => {
+    const h = await harness(
+      "gatefail-fresh",
+      "bun run checks/verify-mathmod.ts && test -f .gate-magic",
+      {
+        develop: async ({ prompt }) => {
+          if (prompt.includes("The prior attempt did not pass")) {
+            await writeFile(join(checkoutOf(prompt), ".gate-magic"), "ok")
+            return devWork(prompt)
+          }
+          return devWork(prompt)
+        },
+        review: ACCEPT,
+        integration: ACCEPT,
+      },
+    )
+    h.config.gateCorrections = 0
+    expect(await h.run()).toStartWith("completed:")
     const briefing = h.api.prompts.find((text) => text.includes("The prior attempt did not pass"))
-    expect(briefing).toBeDefined()
     expect(briefing).toContain("gate 'unit'")
-    expect(briefing).toContain("exit 1")
     // The feedback packet still names the worktree: the conversation works there.
     expect(briefing).toContain(".makina/factory/0001-add-math-module/wt/")
     expect(briefing).toContain("Host verification exposed an unresolved defect")
+    expect(h.api.prompts.some((text) => text.includes(GATE_CORRECTION_LEAD))).toBe(false)
     expect(
       h.api.created.filter(
         (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
@@ -3223,6 +3385,7 @@ test(
       },
     )
     h.config.developerRetries = 2
+    h.config.gateCorrections = 0
     expect(await h.run()).toStartWith("completed:")
     const taskCheckpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
       "add-math-functions"
@@ -3267,6 +3430,7 @@ test(
     )
     h.config.agentRetries = 1
     h.config.agentRetryBackoffMs = 1
+    h.config.gateCorrections = 0
     expect(await h.run()).toStartWith("completed:")
     expect(h.api.created.some((entry) => String(entry.title).includes("— takeover · "))).toBe(false)
   },
@@ -3281,6 +3445,7 @@ test(
       review: ACCEPT,
       integration: ACCEPT,
     })
+    h.config.gateCorrections = 0
     const report = await h.run()
     expect(report).toContain("Repeated identical gate failure")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")

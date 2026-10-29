@@ -38,6 +38,7 @@ import { PERMISSION_MODULUS } from "../src/config.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { commitAll, statusClean } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import { sha256Hex } from "../src/sha256.ts"
 import {
   CHECKPOINT_PHASES,
   type Checkpoint,
@@ -400,6 +401,38 @@ test("valid amendment budget, landing OIDs and session IDs survive a snapshot ro
     reviewerSessionID: "reviewer",
     orchestratorSessionID: "orchestrator",
   })
+})
+
+test("gate corrections and base gate verdicts survive a snapshot round trip", async () => {
+  await fixture()
+  const checkpoint = baseCheckpoint()
+  checkpoint.baselineGates = { [sha256Hex("pass")]: true, [sha256Hex("fail")]: false }
+  taskState(checkpoint, "a").gateCorrections = 2
+  await saveCheckpoint(root, checkpoint)
+  const loaded = await loadCheckpoint(root, "0001-a")
+  expect(loaded?.baselineGates).toEqual(checkpoint.baselineGates)
+  expect(loaded?.tasks.a?.gateCorrections).toBe(2)
+})
+
+test.each([
+  [
+    "a non-boolean base gate verdict",
+    (checkpoint: Checkpoint) => {
+      checkpoint.baselineGates = { key: "false" } as unknown as Record<string, boolean>
+    },
+  ],
+  [
+    "a negative gate correction count",
+    (checkpoint: Checkpoint) => {
+      taskState(checkpoint, "a").gateCorrections = -1
+    },
+  ],
+])("%s is refused", async (_label, corrupt) => {
+  await fixture()
+  const checkpoint = baseCheckpoint()
+  corrupt(checkpoint)
+  await saveCheckpoint(root, checkpoint)
+  await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })
 
 test("every declared phase and task stage loads back from a saved checkpoint", async () => {

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { preExistingFailure } from "./baselineGates.ts"
 import {
   type CheckoutState,
   checkoutSnapshot,
@@ -63,7 +64,12 @@ import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { landedTaskUpdates } from "./plan.ts"
 import { amendPlanForTask } from "./planAmendment.ts"
-import { architectTaskChecks, taskChecks } from "./planChecks.ts"
+import {
+  acceptanceChecks,
+  architectTaskChecks,
+  planWideTaskChecks,
+  taskChecks,
+} from "./planChecks.ts"
 import { inPathTree, PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {
@@ -71,6 +77,7 @@ import {
   collectInstructionFiles,
   developBriefPacket,
   developerFailurePacket,
+  gateCorrectionPacket,
   instructionBlock,
   resolveConflictPacket,
   reviewBriefPacket,
@@ -406,6 +413,7 @@ async function ensureReviewableBaseline(context: TaskRunContext): Promise<void> 
     gateFailureFingerprint: undefined,
     reviewAttempts: 0,
     mergeAttempts: 0,
+    gateCorrections: 0,
     developerFailureCount: 0,
     developerFailures: undefined,
     implementation: undefined,
@@ -468,6 +476,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   }
   tstate.gateAttempts = 0
   tstate.gateFailureFingerprint = undefined
+  tstate.gateCorrections = 0
   tstate.failureReason = undefined
   tstate.reviewAttempts = 0
   tstate.mergeAttempts = 0
@@ -559,12 +568,14 @@ function implementationRole(context: TaskRunContext): "developer" | "architect" 
 /**
  * The checks an implementation role's makina_verify session is bound to; its
  * packet names this same catalog, so the prompt never advertises a different one.
+ * A developer gets every gate its work is accepted against, an architect every
+ * configured gate.
  */
 function implementationChecks(context: TaskRunContext, role: "developer" | "architect"): Gate[] {
   const { deps, task } = context
   return role === "architect"
     ? architectTaskChecks(deps.plan, task, deps.config)
-    : taskChecks(task, deps.config)
+    : acceptanceChecks(deps.plan, task, deps.config)
 }
 
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
@@ -887,18 +898,41 @@ async function advanceTaskImplementation(
   state: TaskDriveState,
   instructions: string,
 ): Promise<TaskProgress> {
-  const { context } = state
   const prompt = focusedPacket(
-    `${implementationBrief(context)}\n\n${failureHistoryPacket(context.tstate)}`,
+    `${implementationBrief(state.context)}\n\n${failureHistoryPacket(state.context.tstate)}`,
     instructions,
   )
+  const turn = await implementationTurn(state, prompt, instructions)
+  if ("progress" in turn) {
+    return turn.progress
+  }
+  state.stage = "gate"
+  return taskProgress(state, turn.reply)
+}
+
+/**
+ * One implementation turn in the task's live (or a fresh) implementation
+ * session, classified like every other implementation reply.
+ * @returns The reroute's progress, or the reply of a turn that claims success.
+ */
+async function implementationTurn(
+  state: TaskDriveState,
+  prompt: string,
+  instructions: string,
+): Promise<{ progress: TaskProgress } | { reply: string }> {
+  const { context } = state
   let reply: string
   try {
     reply = await developTask(context, prompt, instructions)
   } catch (error) {
     await rethrowIfStopping(context.deps, error)
     if (isRecoverableRoleSession(error)) throw error
-    return rerouteTask(state, classifyWorkerError(error, "Implementation session failed"))
+    return {
+      progress: await rerouteTask(
+        state,
+        classifyWorkerError(error, "Implementation session failed"),
+      ),
+    }
   }
   const reroute =
     (await discardedPlanRecordEdits(context)) ??
@@ -906,9 +940,10 @@ async function advanceTaskImplementation(
       reply,
       "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
     )
-  if (reroute) return rerouteTask(state, reroute)
-  state.stage = "gate"
-  return taskProgress(state, reply)
+  if (reroute) {
+    return { progress: await rerouteTask(state, reroute) }
+  }
+  return { reply }
 }
 
 /** Bound on the edited plan-record paths named in the evidence of a discarded edit. */
@@ -1213,23 +1248,65 @@ async function retryAssignedArchitect(
   )
 }
 
-async function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
-  // Catch a role's branch switch before any gate or review spend.
-  await assertOwnedTaskBranch(state.context, "run task gates")
-  const results = await runTaskGates(state.context)
-  const evidence = results.map((result) => result.output).join("\n")
-  if (results.every((result) => result.passed)) {
-    state.context.tstate.gateFailureFingerprint = undefined
-    state.stage = "review"
-    return taskProgress(state, evidence)
+/**
+ * Run every acceptance gate on the task checkout. A failure goes back to the
+ * live implementation session, which keeps its context, for an in-place
+ * correction within the `gate_corrections` cap, and the gates run again on
+ * its next report; only without a live session or correction budget does a
+ * failure spend the ordinary retry path.
+ */
+function advanceTaskGates(state: TaskDriveState): Promise<TaskProgress> {
+  return repeatSequentially(async () => {
+    const { tstate } = state.context
+    // Catch a role's branch switch before any gate or review spend.
+    await assertOwnedTaskBranch(state.context, "run task gates")
+    const results = await runTaskGates(state.context)
+    const evidence = results.map((result) => result.output).join("\n")
+    if (results.every((result) => result.passed)) {
+      tstate.gateFailureFingerprint = undefined
+      state.stage = "review"
+      return taskProgress(state, evidence)
+    }
+    tstate.gateAttempts += 1
+    const blocker = gateBlocker(results, tstate.gateFailureFingerprint)
+    tstate.gateFailureFingerprint = results.find((result) => !result.passed)?.fingerprint
+    if (blocker) {
+      return escalateTaskBlocker(state, "gate", blocker)
+    }
+    if (
+      state.context.developerSessionId &&
+      (tstate.gateCorrections ?? 0) < state.context.deps.config.gateCorrections
+    ) {
+      return correctGatesInSession(state, evidence)
+    }
+    return retryTaskImplementation(state, "gate", evidence)
+  })
+}
+
+/**
+ * Return failed gate evidence to the live implementation session and, when its
+ * corrected report claims success, run the gates again.
+ */
+async function correctGatesInSession(
+  state: TaskDriveState,
+  evidence: string,
+): Promise<TaskProgress | typeof REPEAT> {
+  const { context } = state
+  const { tstate, deps, task } = context
+  tstate.gateCorrections = (tstate.gateCorrections ?? 0) + 1
+  deps.log(
+    `task ${task.id}: gates failed; returning them to the live ${implementationRole(context)} session (correction ${tstate.gateCorrections}/${deps.config.gateCorrections})`,
+  )
+  const turn = await implementationTurn(
+    state,
+    gateCorrectionPacket(evidence, context.worktree),
+    tstate.implementation?.instructions ?? "",
+  )
+  if ("progress" in turn) {
+    return turn.progress
   }
-  state.context.tstate.gateAttempts += 1
-  const blocker = gateBlocker(results, state.context.tstate.gateFailureFingerprint)
-  state.context.tstate.gateFailureFingerprint = results.find(
-    (result) => !result.passed,
-  )?.fingerprint
-  if (blocker) return escalateTaskBlocker(state, "gate", blocker)
-  return retryTaskImplementation(state, "gate", evidence)
+  state.stage = "gate"
+  return REPEAT
 }
 
 async function advanceTaskReview(
@@ -1317,10 +1394,24 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
   const before = await checkoutSnapshot(worktree)
-  const results = await runGates(taskChecks(context.task, config), worktree, context.deps.log, {
-    signal: context.deps.taskSignal,
-    rejectCheckoutChanges: true,
-  })
+  const planWide = new Set(
+    planWideTaskChecks(context.deps.plan, context.task, config).map((gate) => gate.name),
+  )
+  const results = await runGates(
+    acceptanceChecks(context.deps.plan, context.task, config),
+    worktree,
+    context.deps.log,
+    {
+      signal: context.deps.taskSignal,
+      rejectCheckoutChanges: true,
+      excuse: async (gate, failure) => {
+        if (!planWide.has(gate.name)) {
+          return
+        }
+        return await preExistingFailure(context, gate, failure)
+      },
+    },
+  )
   // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
   // self-ignoring record can hide a gate-created plan-record file from this refusal.
   const recordsDirty = await planRecordsDirty(worktree, context.deps.plan.relPath)
@@ -1340,7 +1431,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   if (results.every((result) => result.passed) && (await checkoutSnapshot(worktree)) !== before) {
     results.push({ ...GATE_MUTATION_RESULT })
   }
-  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nGroup/full checks are deferred to host integration; their absence at task review is not a finding.`
+  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are every gate this task is accepted against, plan-wide gates included; a failure marked pre-existing also fails on the task's base, so it is not this task's finding.`
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,

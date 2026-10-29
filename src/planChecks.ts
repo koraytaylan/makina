@@ -115,6 +115,27 @@ function withTaskChecks(base: Gate[], task: Task, config: FactoryConfig): Gate[]
   return mergeChecks(base, taskChecks(task, config), "integration or preflight checks")
 }
 
+/**
+ * The plan-wide gates that also judge each task: every configured gate and
+ * approved plan check (with plan setup) that the task's own checks do not
+ * already name. A task is accepted against them as well, so an implementer
+ * sees integration's verdict before its work leaves the task.
+ */
+export function planWideTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
+  const own = new Set(taskChecks(task, config).map((gate) => gate.name))
+  const planWide = withSetup(
+    mergeChecks(config.gates, plan.checks ?? [], FACTORY_CONFIGURATION),
+    plan.setupChecks,
+  )
+  // Merging validates that no plan-wide gate conflicts with a same-named task check.
+  return withTaskChecks(planWide, task, config).filter((gate) => !own.has(gate.name))
+}
+
+/** Every gate a task is accepted against: its own checks first, then the plan-wide gates. */
+export function acceptanceChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
+  return [...taskChecks(task, config), ...planWideTaskChecks(plan, task, config)]
+}
+
 /** Takeover architects retain the current packet's advertised names as well as broader proofs. */
 export function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
   return withTaskChecks(architectBaseChecks(plan, config), task, config)

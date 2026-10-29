@@ -47,7 +47,9 @@ test("interrupted edit snapshots cover staged/unstaged binary bytes, deletions, 
   await rm(join(root, "link"))
   await symlink("deleted.ts", join(root, "link"))
   await changed()
-  const index = (await gitOk(root, ["rev-parse", "--git-path", "index"])).trim()
+  const index = (
+    await gitOk(root, ["rev-parse", "--path-format=absolute", "--git-path", "index"])
+  ).trim()
   const before = await readFile(index)
   const status = await gitOk(root, ["status", "--porcelain"])
   expect(await integrationEditsSnapshot(root)).toBe(await integrationEditsSnapshot(root))

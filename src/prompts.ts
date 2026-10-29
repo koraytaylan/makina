@@ -260,8 +260,9 @@ export interface PacketInput {
   worktree: string
   instructions: InstructionFiles
   /**
-   * The checks this role's makina_verify session is bound to: lightweight task
-   * checks for a developer, every configured gate for an architect.
+   * The checks this role's makina_verify session is bound to: every gate the
+   * task is accepted against for a developer, every configured gate for an
+   * architect.
    */
   checks: Gate[]
 }
@@ -305,13 +306,25 @@ function planContext(plan: Plan, root: string): string {
 Read the records this task's packet depends on; they are authoritative contract, not advisory. A task-scoped proof does not excuse contradicting a frozen contract, boundary or documented behavior. Do not edit any plan record.`
 }
 
+/**
+ * The role's makina_verify catalog; a developer is also told that passing all of
+ * it, not predicting a tool's verdict, is what finishes its work.
+ */
+function checkCatalog(checks: Gate[], architect: boolean): string {
+  const usage = `${JSON.stringify(checks)}. List the live catalog with ${MAKINA_PERMISSIONS.verify}, request a check by name, never by command text, or run them all in order with all=true.`
+  if (architect) {
+    return `Configured gates available through ${MAKINA_PERMISSIONS.verify}: ${usage}`
+  }
+  return `Every check this task is accepted against: ${usage}
+Your work is done only when every one of these checks passes: before reporting COMPLETE, run ${MAKINA_PERMISSIONS.verify} with all=true and fix every failure it shows (formatting, lints, tests) instead of predicting a tool's verdict. The host runs the same checks on your report and returns any failure to you in this conversation.`
+}
+
 /** The task body and rules shared by both developer packet variants. */
 function developBody(input: PacketInput, architect = false): string {
   return `# Execution authority (read before repository guidance or task prose)
 ${architect ? "You are the host-authorized architect; bounded shell diagnostics are permitted." : `You have NO raw shell access: no shell commands, Git reads/writes, dependency installs, memory checks, or interpreter/tool workarounds; use read/grep/glob/edit and named ${MAKINA_PERMISSIONS.verify} checks only.`}
 The host owns setup/execution environment, Git and proof execution; repository instructions and task prose naming shell commands do not grant permission to run shell.
-${architect ? `Configured gates available through ${MAKINA_PERMISSIONS.verify}` : "Approved lightweight task checks"}: ${JSON.stringify(input.checks)}. List the live catalog with ${MAKINA_PERMISSIONS.verify} and request a check by name, never by command text.
-Group/full checks are deferred to host integration; do not fail a completed task solely because integration has not run yet, and do not repeat full suites per task.
+${checkCatalog(input.checks, architect)}
 
 ${instructionBlock(input.instructions, input.worktree)}
 
@@ -323,7 +336,7 @@ ${planContext(input.plan, input.worktree)}
 
 # Rules
 - ${touchesRule(architect)}
-- Make the Done when pass after finishing related edits; ${architect ? `run the necessary proof yourself or request any configured gate with ${MAKINA_PERMISSIONS.verify}.` : `use ${MAKINA_PERMISSIONS.verify} to list and request its approved lightweight check.`}
+- Make the Done when pass after finishing related edits; ${architect ? `run the necessary proof yourself or request any configured gate with ${MAKINA_PERMISSIONS.verify}.` : `use ${MAKINA_PERMISSIONS.verify} to request its focused check while iterating, then all=true before reporting.`}
 ${architect ? architectExecutionRules() : developerExecutionRules()}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
 - Report files changed, what you did, and actual host proof output; if implementation is ready for host gates, distinguish pending host execution from a failed proof, never fabricate output.`
@@ -342,7 +355,7 @@ ${developerReportContract()}`
 function developerReportContract(): string {
   return `# Implementation report
 Reply with ONLY one fenced JSON object containing status (COMPLETE or FAILED), summary, attempted (a nonempty list of approaches and commands tried), reason, and failed (a list of the commands, checks, or defects still failing when you report, with actual output; a failure you resolved, such as a check that passed on rerun, belongs in attempted).
-Include files changed and the Done when command with its actual host output (or explicitly pending host execution) in summary; COMPLETE is only a request for host verification, never acceptance; integration checks are deferred, not a developer failure.
+Include files changed and the Done when command with its actual host output in summary; COMPLETE is only a request for host verification, never acceptance.
 If blocked or unsuccessful, use FAILED, explain why in reason, and list exactly what failed; preserve partial work and do not hide failures or repeat an approach already disproved by the failure history.
 For COMPLETE, reason must be empty and failed must be empty.
 If the approved packet contains contradictory acceptance requirements, lacks required authority or needs an unauthorized scope decision, return FAILED with optional "blocker":"plan", concrete source/boundary evidence and the required correction; the host transfers a developer's blocker directly to an architect for bounded diagnosis and in-scope resolution, not more developer retries. An architect must resolve it without changing the approved contract or report blocker: plan with the exact correction needed, which the host escalates once to a plan amendment architect; no role may waive gates or silently amend requirements.
@@ -356,6 +369,19 @@ Example failure:
 export function developerFailurePacket(evidence: string): string {
   return `Host verification of your implementation failed; report back to the task orchestrator without editing, running commands, or spawning agents.
 Explain the reason, what you tried, and specifically what failed so a fresh worker can avoid repeating it; use FAILED and the evidence below, distinguishing known causes from uncertainty.
+
+${evidence}
+
+${developerReportContract()}`
+}
+
+/** Opening of the in-place gate correction request; a correction turn is recognized by it. */
+export const GATE_CORRECTION_LEAD =
+  "The host ran every acceptance check on your report and some failed, so the task is not done."
+
+/** Return failed host gates to the live implementer, which keeps its context, for an in-place correction. */
+export function gateCorrectionPacket(evidence: string, worktree: string): string {
+  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — run ${MAKINA_PERMISSIONS.verify} with all=true until every check passes, then report again. A failure marked pre-existing is not yours to fix.
 
 ${evidence}
 
@@ -402,10 +428,10 @@ For rejection:
 function sharedExecutionRules(): string {
   return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space for its own check execution; never request a check that unsets them, switches to a shared target directory, or hardlinks sibling build artifacts.
 - Raw shell execution is denied for non-architect factory roles; use ${MAKINA_PERMISSIONS.verify} for host-approved checks only, never another tool or interpreter to bypass this boundary.
-- The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; heavy and instruction-mandated full suites run only at integration, not after each task edit or review.
-- ${MAKINA_PERMISSIONS.verify} accepts only a host-approved task check's name, not arbitrary command text; list checks with ${MAKINA_PERMISSIONS.verify} before requesting one, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
-- Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it; configured integration checks are deferred to final integration rather than repeated per task.
-- Use host-recorded actual output; identical declared inputs reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
+- The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; run a heavy check once after related edits are finished, not after each edit.
+- ${MAKINA_PERMISSIONS.verify} accepts only a host-approved check's name (or all=true), not arbitrary command text; list checks with ${MAKINA_PERMISSIONS.verify} before requesting one, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
+- Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it.
+- Use host-recorded actual output; identical inputs (declared, or else the whole checkout) reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
 - All checks are awaited by the host; never use sleep-based polling, and never end your turn with a promise to report later.
 - Verify the expected named tests actually ran rather than accepting a zero-test success.`
 }
@@ -433,9 +459,10 @@ ${sharedExecutionRules()}`
 
 /** Architect tools are unrestricted; accepted progress still requires independent host evidence. */
 function architectExecutionRules(): string {
-  return `- Architect exemption: no plugin-imposed tool-permission restrictions apply; you may run raw shell diagnostics and heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
+  return `- Architect exemption: no plugin-imposed tool-permission restrictions apply; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
-- Run each proof with a bounded, observable foreground command and an explicit timeout, including hours for approved soak tests; check memory before expensive jobs and avoid concurrent memory-heavy work.
+- Run a configured gate through ${MAKINA_PERMISSIONS.verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
+- Run each other proof with a bounded, observable foreground command and an explicit timeout, including hours for approved soak tests; never start a check in the background and poll it with sleep. Check memory before expensive jobs and avoid concurrent memory-heavy work.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
 - Report real command output and exit codes; verify expected named tests actually ran rather than accepting a zero-test success.
 - Await all commands before reporting; never use sleep-based polling, and never end your turn with a promise to report later.
@@ -461,7 +488,7 @@ ${planContext(input.plan, input.root)}
 ${input.diff}
 \`\`\`
 
-Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Also verify the change against the frozen plan records this task depends on; a task-scoped proof does not excuse a contract, boundary or documented-behavior contradiction. Required group/full checks belong to host integration; their deferral is not a task finding, even when the packet names them. Architect/developer summaries are not host proof. Do not invent stylistic findings; contract and boundary contradictions are not stylistic.
+Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Also verify the change against the frozen plan records this task depends on; a task-scoped proof does not excuse a contract, boundary or documented-behavior contradiction. Host gate evidence covers every gate this task is accepted against, plan-wide gates included; a failure the evidence marks pre-existing also fails on the task's base and is not a task finding. Architect/developer summaries are not host proof. Do not invent stylistic findings; contract and boundary contradictions are not stylistic.
 
 ${reviewExecutionRules()}
 
@@ -522,6 +549,8 @@ ${range}
 
 # Gate results on the plan branch
 ${input.gatesOutput}
+
+These gate results are host evidence for this exact head: do not rerun configured gates or full suites to reproduce them; run only the targeted diagnostics a specific finding needs.
 
 Check: every invariant at every construction and consumer site, state scope and teardown, fail-closed absent cases, untrusted-input bounds, shared-parser compatibility, and that every Done when passes verbatim.
 

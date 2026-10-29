@@ -4,9 +4,11 @@ import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runGates } from "../src/gates.ts"
 import {
+  acceptanceChecks,
   architectTaskChecks,
   integrationChecks,
   parsePlanChecks,
+  planWideTaskChecks,
   taskChecks,
   verificationIssue,
 } from "../src/planChecks.ts"
@@ -43,6 +45,36 @@ test("approved packet commands acquire task authority without relying on local c
   expect(verificationIssue({ ...plan, tasks: [approved] }, parseFactoryConfig(""))).toBeUndefined()
   expect(taskChecks(task, parseFactoryConfig(""))).toEqual([])
   expect(verificationIssue(plan, parseFactoryConfig(""))).toContain("no approved lightweight proof")
+})
+
+test("tasks are accepted against their own checks first and then every plan-wide gate", () => {
+  const config = { ...parseFactoryConfig(""), gates: [focused, { name: "lint", command: "lint" }] }
+  const owned = { ...task, checks: [focused] }
+  const approved = { ...plan, checks: [group], tasks: [owned] }
+  // A task-scoped configured gate is the task's own check, never listed twice.
+  expect(planWideTaskChecks(approved, owned, config).map((gate) => gate.name)).toEqual([
+    "lint",
+    "group",
+  ])
+  expect(acceptanceChecks(approved, owned, config).map((gate) => gate.name)).toEqual([
+    "focused",
+    "lint",
+    "group",
+  ])
+  // Other tasks' packet proofs judge only their own task and the integration.
+  expect(acceptanceChecks(approved, task, config).map((gate) => gate.name)).toEqual([
+    "focused",
+    "lint",
+    "group",
+  ])
+})
+
+test("a plan-wide gate that conflicts with a same-named task check is refused", () => {
+  const conflicting = { ...focused, command: "bun test other.test.ts" }
+  const approved = { ...plan, checks: [{ ...conflicting, scope: "integration" as const }] }
+  expect(() =>
+    planWideTaskChecks(approved, { ...task, checks: [focused] }, parseFactoryConfig("")),
+  ).toThrow("conflicts")
 })
 
 test("integration runs combined-tree task proofs as well as required group commands", () => {

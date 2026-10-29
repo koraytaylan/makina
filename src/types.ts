@@ -173,6 +173,8 @@ export interface FactoryConfig {
   concurrency: number
   /** Fresh implementation retries; developers transfer to takeover when exhausted, assigned architects retain ownership. */
   developerRetries: number
+  /** Gate failures a live implementation session may correct in place before the fresh-retry path. */
+  gateCorrections: number
   agentRetries: number
   /** Initial transient retry delay in milliseconds, doubled on each retry. */
   agentRetryBackoffMs: number
@@ -244,6 +246,12 @@ export interface TaskCheckpoint {
   transientRetries: number
   /** Gate failures recorded; a diagnostic counter, not a budget. */
   gateAttempts: number
+  /**
+   * Gate failures returned to the live implementation session for correction
+   * in place, bounded by the `gate_corrections` cap; reset only by an explicit
+   * retry of the failed task.
+   */
+  gateCorrections?: number
   /** Last failed gate signature; repeated identical failures stop rather than spend another worker. */
   gateFailureFingerprint?: string
   /** Concise terminal cause relayed to the main chat instead of a generic failure message. */
@@ -295,6 +303,8 @@ export interface Checkpoint {
   integration?: IntegrationProgress
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals
+  /** Whether a plan-wide gate passes on a task's base, keyed by a digest of the base commit and the gate. */
+  baselineGates?: Record<string, boolean>
   tasks: Record<string, TaskCheckpoint>
 }
 
