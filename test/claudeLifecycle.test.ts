@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
+import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
+import { startMakina } from "../src/plugin.ts"
 import { settleTo } from "./claudeBridgeHarness.ts"
 import {
   coreHost,
@@ -10,8 +12,12 @@ import {
   serveUntilAborted,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { framedInput, signal } from "./claudeMcpHarness.ts"
+import { framedInput, SESSION_ID, signal } from "./claudeMcpHarness.ts"
+import { withStateHome } from "./env.ts"
 import { within } from "./timing.ts"
+
+/** Words a host name appears under; the direct host's plan description must carry none of them. */
+const HOST_WORDING = /opencode|code mode/iu
 
 /** The rejection an awaited promise settles with, or a marker error when it resolves. */
 function labelledRejectionOf(work: Promise<unknown>, label: string): Promise<unknown> {
@@ -174,4 +180,18 @@ test("a failed host startup releases the bridge queue and rethrows the startup f
   )
   expect(error).toBe(startup)
   expect(events).toEqual(["queue.close"])
+})
+
+test("the makina_plan tool description on the direct host names no host", async () => {
+  const parts = createClaudeHost(engineConfig(projectDirectory(), SESSION_ID))
+  const unload = await withStateHome("claude-lifecycle-plan-", () =>
+    startMakina(parts.host, { log: () => undefined }),
+  )
+  try {
+    const plan = parts.tools().find((tool) => tool.name === "plan")
+    expect(plan?.description).toContain("Call it directly with its arguments")
+    expect(plan?.description).not.toMatch(HOST_WORDING)
+  } finally {
+    await unload()
+  }
 })

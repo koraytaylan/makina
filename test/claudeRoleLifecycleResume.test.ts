@@ -1,0 +1,118 @@
+import { expect, test } from "bun:test"
+import { existsSync } from "node:fs"
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
+import { type ClaudeServerDeps, startClaudeServer } from "../src/claude/lifecycle.ts"
+import { asRefusal } from "../src/errorMessage.ts"
+import { pathPresent } from "../src/fsPath.ts"
+import {
+  coreHost,
+  engineConfig,
+  projectDirectory,
+  serveUntilAborted,
+  WAIT_LABEL,
+} from "./claudeLifecycleFixtures.ts"
+import { framedInput, signal } from "./claudeMcpHarness.ts"
+import {
+  DEAD_PID,
+  eventQueue,
+  failureOf,
+  fakeBridge,
+  fakeRoles,
+  LABEL,
+  recordText,
+  roleSpec,
+  supervisorOver,
+  writePidRecord,
+} from "./claudeRoleLifecycleFixtures.ts"
+import { scratchDirectories } from "./execution.ts"
+import { within } from "./timing.ts"
+
+const scratch = scratchDirectories("claude-role-resume-")
+
+test("unload drains a running role after the sessions, before the bridge and the queue close", async () => {
+  const events: string[] = []
+  const roles = fakeRoles(() => ({}), events)
+  const supervisor = supervisorOver(roles.create)
+  const lifecycle = await within(
+    startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
+      createHost: coreHost(events),
+      serve: serveUntilAborted(),
+      startRoleBridge: () => fakeBridge(events),
+      roles: supervisor,
+    }),
+    WAIT_LABEL,
+  )
+  await within(supervisor.start(roleSpec("running"), signal()), LABEL)
+  const controller = new AbortController()
+  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
+  controller.abort()
+  await within(running, LABEL)
+  expect(events).toEqual([
+    "sessions.dispose:start",
+    "sessions.dispose:end",
+    "role.close",
+    "bridge.close",
+    "queue.close",
+  ])
+  expect(supervisor.size()).toBe(0)
+})
+
+test("startup reaps an orphan role before the host loads", async () => {
+  const stateRoot = await scratch()
+  const path = await writePidRecord(stateRoot, "orphan", recordText(DEAD_PID, DEAD_PID, "1"))
+  const events: string[] = []
+  let recordAtLoad: boolean | undefined
+  const createHost: ClaudeServerDeps["createHost"] = (config) => {
+    recordAtLoad = existsSync(path)
+    return coreHost(events)(config)
+  }
+  await within(
+    startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
+      createHost,
+      serve: serveUntilAborted(),
+      roleStateRoot: stateRoot,
+    }),
+    WAIT_LABEL,
+  )
+  expect(recordAtLoad).toBe(false)
+  expect(await pathPresent(join(stateRoot, "orphan"))).toBe(true)
+  expect(await readdir(join(stateRoot, "orphan"))).toEqual([])
+})
+
+test("startup refuses a malformed orphan record before loading the host and closes the queue", async () => {
+  const stateRoot = await scratch()
+  const path = await writePidRecord(stateRoot, "broken", "[]")
+  const events: string[] = []
+  let loaded = false
+  const failure = await failureOf(
+    startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
+      createHost: (config) => {
+        loaded = true
+        return coreHost(events)(config)
+      },
+      serve: serveUntilAborted(),
+      roleStateRoot: stateRoot,
+    }),
+  )
+  expect(failure.message).toBe(
+    asRefusal(`role pid record ${path} is malformed; check its process and remove the record`),
+  )
+  expect(loaded).toBe(false)
+  expect(events).toEqual(["queue.close"])
+})
+
+test("a failed role bridge start unloads the host and closes the queue", async () => {
+  const events: string[] = []
+  const failure = await failureOf(
+    startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
+      createHost: coreHost(events),
+      serve: serveUntilAborted(),
+      startRoleBridge: () => {
+        throw new Error("role port busy")
+      },
+    }),
+  )
+  expect(failure.message).toBe("role port busy")
+  expect(events).toEqual(["sessions.dispose:start", "sessions.dispose:end", "queue.close"])
+})
