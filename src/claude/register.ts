@@ -8,7 +8,7 @@
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
-import { errorMessage } from "../errorMessage.ts"
+import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
@@ -49,6 +49,9 @@ const MOD_LOG_PREFIX = "makina"
 /** Name of the handler the mod records on every applied request, so the engine can attribute its ack. */
 const MOD_HANDLER = "makina-mod"
 
+/** Registry name of the delivery state the bridge loops share, so a restarted loop keeps its acks. */
+const DELIVERY_REGISTRY_NAME = "claudeModDelivery"
+
 /** Registry name of the facts the mod last posted, so an unchanged turn step posts nothing. */
 const FACTS_REGISTRY_NAME = "claudeModFacts"
 
@@ -85,7 +88,7 @@ function pluginMcpToolName(pluginName: string, tool: string): string {
  * completed a poll of its own was healthy, so its supersede starts the chain over at the base delay.
  */
 function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void {
-  const delivery = reloadSafeRegistry("claudeModDelivery", newDeliveryState)
+  const delivery = reloadSafeRegistry(DELIVERY_REGISTRY_NAME, newDeliveryState)
   const health: { polled: boolean } = { polled: false }
   const ports = bridgePorts($, () => {
     health.polled = true
@@ -189,10 +192,10 @@ async function applyRequest($: ModHookContext, request: HostRequest): Promise<Br
   return { handledBy: MOD_HANDLER, outcome: "refresh-acknowledged" }
 }
 
-/** Refusal text of a host_facts reply, or a note that the reply had no shape the mod knows. */
+/** Cause of a host_facts refusal without its `refused:` word, or a note that the reply had no shape the mod knows. */
 function factsRefusal(payload: unknown): string {
   if (isPlainRecord(payload) && typeof payload.message === "string") {
-    return payload.message
+    return refusalReason(payload.message)
   }
   return "unexpected reply"
 }
@@ -214,7 +217,7 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
     await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token }),
   )
   if (!(isPlainRecord(payload) && payload.ok === true)) {
-    throw new Error(`host_facts refused: ${factsRefusal(payload)}`)
+    throw new Error(asRefusal(`host facts: ${factsRefusal(payload)}`))
   }
   posted.key = key
 }

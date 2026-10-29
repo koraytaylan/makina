@@ -191,7 +191,7 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
     refused.calls.push({ server, tool, args })
     return Promise.resolve(refusal)
   }
-  const refusedMessage = "host_facts refused: bridge token missing or wrong"
+  const refusedMessage = "refused: host facts: bridge token missing or wrong"
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   expect(refused.calls).toHaveLength(2)
