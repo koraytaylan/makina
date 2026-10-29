@@ -55,6 +55,7 @@ const BRIDGE_REFUSAL_REASONS = [
   "payload-too-large",
   "unknown-id",
   "closed",
+  "lane-full",
 ] as const
 type BridgeRefusalReason = (typeof BRIDGE_REFUSAL_REASONS)[number]
 

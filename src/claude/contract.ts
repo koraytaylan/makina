@@ -3,7 +3,7 @@
  * signatures, so they change only together with their callers.
  */
 
-import type { MakinaCommand, MakinaHost, MakinaSetupOptions, MakinaTool } from "../plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
 import type {
   HostCommandEntry,
   HostPollResult,
@@ -88,8 +88,6 @@ interface ClaudeEngineConfig {
    * user and can read that file too, so the mod's tool.call deny on bridge tools is the gate.
    */
   readonly bridgeToken: string
-  /** Optional setup options forwarded to startMakina (autoResumeLockWait, log). */
-  readonly setup?: MakinaSetupOptions
 }
 
 /** Tools and commands one engine host installed, plus the host the core consumes. */

@@ -112,60 +112,67 @@ async function pollCycle(
   return deliverFrom(options, session, polled.items, token)
 }
 
-/** Why a batch of deliveries stopped before its last item: the loop ended, or the credential was refused. */
-type DeliveryStop = ModLoopExit | "credential-refused"
-
-/** Delivers the items in order, stopping early once the loop is aborted or the credential is refused. */
+/**
+ * Delivers the items in order, stopping early once the loop is aborted. A refused reply throws
+ * out of the cycle; an unauthorized one also clears the credential, so the next poll reads it again.
+ */
 async function deliverFrom(
   options: ModLoopOptions,
   session: LoopSession,
   items: readonly HostRequest[],
   token: string,
 ): Promise<ModLoopExit | undefined> {
-  const stop = await findSequentially<HostRequest, DeliveryStop>(items, async (item) => {
-    if (options.signal.aborted) {
-      return "aborted"
+  try {
+    return await findSequentially<HostRequest, ModLoopExit>(items, async (item) => {
+      if (options.signal.aborted) {
+        return "aborted"
+      }
+      await deliver(options.ports, session.delivery, item, token)
+      return undefined
+    })
+  } catch (error) {
+    if (error instanceof HostReplyRefused && error.reason === "unauthorized") {
+      session.token = undefined
     }
-    if (await deliver(options.ports, session.delivery, item, token)) {
-      return
-    }
-    return "credential-refused"
-  })
-  if (stop === "credential-refused") {
-    // The next poll reads the credential again, so the rest of this batch waits for it.
-    session.token = undefined
-    return undefined
+    throw error
   }
-  return stop
+}
+
+/** A host_reply the server refused; the item stays unacked and its effect stays cached. */
+class HostReplyRefused extends Error {
+  readonly reason: string
+
+  constructor(id: string, refusal: { readonly reason: string; readonly message: string }) {
+    super(`host_reply refused for ${id} (${refusal.reason}): ${refusal.message}`)
+    this.reason = refusal.reason
+  }
 }
 
 /**
  * Applies one request once and acks it only when the server accepts the reply. A refused reply
- * keeps its effect cached for redelivery; an unauthorized refusal reports that the credential
- * must be read again and resolves false.
+ * keeps its effect cached for redelivery and throws, so the failed cycle backs off before the
+ * next poll redelivers the item.
  */
 async function deliver(
   ports: ModLoopPorts,
   state: DeliveryState,
   item: HostRequest,
   token: string,
-): Promise<boolean> {
+): Promise<void> {
   if (state.acked.has(item.id)) {
-    return true
+    return
   }
   const effect = state.applied.get(item.id) ?? { payload: ports.apply(item) }
   state.applied.set(item.id, effect)
   const reply = parseHostReplyResult(
     parseToolPayload(await ports.reply({ id: item.id, payload: effect.payload, token })),
   )
-  if (reply.ok) {
-    state.applied.delete(item.id)
-    state.acked.add(item.id)
-    forgetOldestSettled(state.acked)
-    return true
+  if (!reply.ok) {
+    throw new HostReplyRefused(item.id, reply)
   }
-  ports.report(`host_reply refused for ${item.id} (${reply.reason}): ${reply.message}`)
-  return reply.reason !== "unauthorized"
+  state.applied.delete(item.id)
+  state.acked.add(item.id)
+  forgetOldestSettled(state.acked)
 }
 
 /** Drops cached effects the poll no longer lists: acked or cancelled, so they are never redelivered. */

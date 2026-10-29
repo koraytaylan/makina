@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { MAX_CORE_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
+import { MAX_CORE_CALLS_IN_FLIGHT, MAX_POLL_CALLS_IN_FLIGHT } from "../src/claude/callAdmission.ts"
+import { BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { parseHostPollResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
+import type { BridgeQueue } from "../src/claude/contract.ts"
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import { callCoreTool, startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { MakinaTool } from "../src/plugin.ts"
@@ -10,7 +13,7 @@ import {
   projectDirectory,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { framedInput, signal } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_TOKEN, framedInput, signal } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 test("a core call past its lane limit is refused at once, and the held calls still settle", async () => {
@@ -64,6 +67,45 @@ test("a core call past its lane limit is refused at once, and the held calls sti
   for (const outcome of settled) {
     expect(outcome).toEqual({ content: [{ type: "text", text: "released" }], isError: false })
   }
+})
+
+test("a host_poll past its lane limit is refused in the bridge shape, so the mod retries it with backoff", async () => {
+  const { queue } = fakeQueue()
+  let release: () => void = () => undefined
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  const gated: BridgeQueue = {
+    ...queue,
+    poll: async () => {
+      await gate
+      return { ok: true, items: [], closed: false }
+    },
+  }
+  const pollArgs = { token: BRIDGE_TEST_TOKEN, waitMs: 0, loopId: "lane-loop" }
+  let refused: unknown
+  let settled: unknown[] = []
+  const lifecycle = await within(
+    startClaudeServer(engineConfig(projectDirectory(), "session-poll-lane"), gated, {
+      createHost: (config) => engineHostParts(config, createEngineInstallations()),
+      serve: async (_input, _output, stop, router) => {
+        const held = Array.from({ length: MAX_POLL_CALLS_IN_FLIGHT }, () =>
+          router.call(BRIDGE_POLL_TOOL, pollArgs, stop),
+        )
+        refused = await router.call(BRIDGE_POLL_TOOL, pollArgs, stop)
+        release()
+        settled = await Promise.all(held)
+      },
+    }),
+    WAIT_LABEL,
+  )
+  await within(
+    lifecycle.run(framedInput([]), () => undefined, signal()),
+    "poll lane run",
+  )
+  const payload = parseToolPayload(refused)
+  expect(parseHostPollResult(payload)).toMatchObject({ ok: false, reason: "lane-full" })
+  expect(settled).toHaveLength(MAX_POLL_CALLS_IN_FLIGHT)
 })
 
 test("a core tool call with a session id runs the tool with that id and its signal", async () => {

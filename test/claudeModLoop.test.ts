@@ -147,6 +147,36 @@ test("a refused reply is reported, and the item is not applied or acked again", 
   expect(h.log.reports[0]).toContain("unknown-id")
 })
 
+test("a refused reply fails its cycle into backoff, so the redelivered item waits before its next poll", async () => {
+  const refused = toolResult({
+    ok: false,
+    reason: "unknown-id",
+    message: "no queued request has this id",
+  })
+  const h = scriptedPorts({
+    polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
+    replies: [refused, replyResult(NOTICE.id)],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
+  expect(h.log.applied).toEqual([NOTICE])
+  expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT, EFFECT])
+  expect(h.log.reports[0]).toContain("unknown-id")
+})
+
+test("an unauthorized reply backs off and makina reads the credential file again before redelivering", async () => {
+  const unauthorized = toolResult({ ok: false, reason: "unauthorized", message: "bad token" })
+  const h = scriptedPorts({
+    polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
+    replies: [unauthorized, replyResult(NOTICE.id)],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
+  expect(h.log.tokenReads).toBe(2)
+  expect(h.log.applied).toEqual([NOTICE])
+  expect(h.log.reports[0]).toContain("unauthorized")
+})
+
 test("a missing credential is retried until it can be read", async () => {
   const h = scriptedPorts({ polls: [pollResult([]), CLOSED], tokenFailures: 1 })
   expect(await run(h.ports)).toBe("closed")

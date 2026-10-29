@@ -203,6 +203,17 @@ interface RouterContext {
 }
 
 /**
+ * The refusal of a call whose lane is full. A bridge tool answers the bridge refusal shape the mod
+ * parses, so a full lane retries with backoff; any other tool answers plain MCP text.
+ */
+function laneFullResult(name: string): McpToolCallResult {
+  if (isBridgeToolName(name)) {
+    return mcpTextResult(JSON.stringify(bridgeRefusal("lane-full", LANE_FULL_MESSAGE)), true)
+  }
+  return mcpTextResult(asRefusal(LANE_FULL_MESSAGE), true)
+}
+
+/**
  * The router one stdio loop serves through. A core call stops when the engine stops or the client
  * cancels that call, whichever comes first; a call whose lane is full is refused at once, so
  * reading the input never waits on it.
@@ -214,7 +225,7 @@ function serverRouter(context: RouterContext, stop: AbortSignal): McpRouter {
     call: async (name, args, cancel) => {
       const release = admission.admit(name)
       if (release === undefined) {
-        return mcpTextResult(asRefusal(LANE_FULL_MESSAGE), true)
+        return laneFullResult(name)
       }
       const session: CoreSession = {
         tools: parts.tools,
@@ -244,7 +255,7 @@ async function startClaudeServer(
   let unloadMakina: () => Promise<void>
   try {
     parts = deps.createHost(config)
-    unloadMakina = await startMakina(parts.host, config.setup)
+    unloadMakina = await startMakina(parts.host)
   } catch (error) {
     return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
   }
