@@ -4,7 +4,6 @@ import type {
   HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import {
-  type DeliveryState,
   type ModLoopExit,
   type ModLoopPorts,
   newDeliveryState,

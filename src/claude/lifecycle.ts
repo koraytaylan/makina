@@ -181,18 +181,11 @@ async function callCoreTool(
   }
 }
 
-/** One tools/call as the router receives it: its name, its arguments and the client's cancel for that call alone. */
-interface RoutedCall {
-  readonly name: string
-  readonly args: unknown
-  readonly cancel: AbortSignal
-}
-
 /** Routes one tools/call: a bridge tool answers with its JSON result, a core tool with its framed result. */
 async function routeCall(
   bridge: BridgeContext,
   session: CoreSession,
-  call: RoutedCall,
+  call: { readonly name: string; readonly args: unknown; readonly cancel: AbortSignal },
 ): Promise<McpToolCallResult> {
   if (!isBridgeToolName(call.name)) {
     return callCoreTool(session, call.name, call.args)
