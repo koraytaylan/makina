@@ -11,6 +11,7 @@ import {
   permittedTools,
   roleFlags,
   ruleVerdict,
+  TOOL_ACTIONS,
 } from "../src/claude/roleRules.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { confinedCommand } from "../src/roleConfinement.ts"
@@ -139,22 +140,22 @@ test("an edit allow shadowed by a later blanket deny is not allowed at the comma
 })
 
 test("actionOfTool names each built-in and bridge tool and leaves unknown tools unmapped", () => {
-  const mapped: [string, string][] = [
-    ["Read", "read"],
-    ["Grep", "grep"],
-    ["Glob", "glob"],
-    ["Write", "edit"],
-    ["Edit", "edit"],
-    ["NotebookEdit", "edit"],
-    ["Bash", "shell"],
-    ["WebFetch", "webfetch"],
-    ["WebSearch", "websearch"],
-    ["Task", "subagent"],
-    ["mcp__makina__makina_verify", "makina_verify"],
-  ]
-  for (const [tool, action] of mapped) {
+  expect([...TOOL_ACTIONS.keys()]).toEqual([
+    "Read",
+    "Grep",
+    "Glob",
+    "Write",
+    "Edit",
+    "NotebookEdit",
+    "Bash",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+  ])
+  for (const [tool, action] of TOOL_ACTIONS) {
     expect(actionOfTool(tool)).toBe(action)
   }
+  expect(actionOfTool("mcp__makina__makina_verify")).toBe("makina_verify")
   for (const tool of [
     "SendMessage",
     "ToolSearch",

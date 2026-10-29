@@ -292,4 +292,5 @@ export {
   type RoleRulesFile,
   roleFlags,
   ruleVerdict,
+  TOOL_ACTIONS,
 }
