@@ -126,7 +126,8 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
 
 /**
  * Reads the credential the engine wrote. The model runs as the same user and can rewrite the
- * file, so an empty or over-long credential is refused before the loop sends it.
+ * file, so an empty or over-long credential is refused before the loop sends it. The declared
+ * `$.fs.read` takes no byte bound, so the length check after the read is the only gate.
  */
 async function readBridgeToken($: ModHookContext): Promise<string> {
   const token = (await $.fs.read(`${$.plugin.root}/${BRIDGE_TOKEN_RELATIVE_PATH}`)).trim()

@@ -120,9 +120,10 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 6. **The bridge uses bounded long-poll slices.** The mod loops
    `$.mcp.call("makina", "host_poll")` (each slice under `HOST_REQUEST_TIMEOUT_MS`)
    to receive host requests (spawn, send, interrupt, report, notice, UI
-   refresh). It answers with `host_reply`. Host-only tools are hidden from the
-   model by an `agent.offer`/`tool.call` deny. This reuses the core's existing
-   request bounds; no socket or file queue is needed.
+   refresh). It answers with `host_reply`. The mod API cannot hide a tool from
+   the model, so host-only tools stay advertised; the `tool.call` deny and the
+   loop-restart rule in Known gaps bound that risk. This reuses the core's
+   existing request bounds; no socket or file queue is needed.
 7. **Reports and notices map to their exact semantics.**
    - `Notifier.report` uses `$.prompt.submit` with `REPORT_FRAME`. It starts a
      turn when the session is idle and queues otherwise, matching OpenCode's
@@ -285,6 +286,24 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
   stale after `/clear` while the server keeps running, so session-bound core calls keep
   the launch id. Refreshing it needs a session id the mod observes, which the Phase 3
   session adapter must supply before role sessions depend on it.
+- **Bridge producer deferred (Phase 2 decision).** The queue has no producer in
+  Phase 2. Enqueue, ui.refresh coalescing, waiter timers and the request kinds
+  land with the Phase 4 Notifier. The item store, the host_reply ack path and the
+  mod's dedupe state stay as the at-least-once contract that producer feeds, and
+  the suite seeds items directly until then.
+- **Advertised bridge tools (accepted residual risk).** `tools/list` advertises
+  `host_poll`, `host_reply` and `host_status`. The model can call them, a model
+  `host_poll` supersedes the mod's held poll, and a model `host_reply` acks a
+  queued item. The mod restarts its loop when another poll supersedes it, so the
+  bridge survives, but the `tool.call` deny and the readable credential are the
+  only gates. Revisit when the mod API can hide a tool.
+- **Session end settles the held poll.** The mod sends a zero-wait `host_poll`
+  under a new loop id at `session.end`, so the held call returns at once. Its
+  effect on how fast a `claude -p` session closes has not been measured in a live
+  process yet.
+- **Credential read has no byte bound in the mod API.** `$.fs.read` takes no
+  limit (`src/claude/modTypes.d.ts`), so the length check after the read is the
+  only gate on the model-writable credential file.
 - **Saved-run resume is off on the Claude engine (Phase 2 decision, owner Phase 3).**
   `src/claude/host.ts` sets `resumesSavedRuns: false` until role sessions exist, so
   startup neither adopts nor auto-resumes a failed run. Unload still writes the
