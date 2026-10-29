@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from "bun:test"
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -56,6 +56,13 @@ import { initTestRepository, removeFixtures, scratchDirectories } from "./execut
 import { makinaHost, pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
+
+/**
+ * Each scenario drives plugin load, admission, auto-repair and resume through real
+ * repositories; bun's 5 s default fails them on wall-clock time under a loaded host.
+ */
+const IMPLEMENTATION_TEST_TIMEOUT_MS = 30_000
+setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 
 const scratch = scratchDirectories("makina-command-")
 

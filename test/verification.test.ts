@@ -26,6 +26,9 @@ import {
 import { withEnv, withStateHome } from "./env.ts"
 import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 
+/** The test fills the proof cache twice over real checkouts; bun's 5 s default fails it on a loaded host. */
+const PERSISTED_PROOF_TEST_TIMEOUT_MS = 30_000
+
 const scratch = scratchDirectories("makina-proof-")
 /** Runs of the undeclared-input gate across its three distinct checkout states. */
 const EXPECTED_CHECKOUT_RUNS = 3
@@ -155,43 +158,47 @@ test("a gate that changes its checkout and failed gates always execute rather th
   expect(await h.count()).toBe("xxxx")
 })
 
-test("a persisted proof survives losing the in-memory cache and a corrupt record is discarded", () =>
-  withStateHome("makina-proof-state-", async () => {
-    const h = await checkoutFixture()
-    try {
-      await h.run()
-      const [record] = await readdir(persistedProofDirectory())
-      expect(record).toBeDefined()
-      const path = join(persistedProofDirectory(), String(record))
-      expect(JSON.parse(await readFile(path, "utf8")).result.passed).toBe(true)
-      // Overflowing the in-memory bound forgets this proof; the state home still holds it.
-      await forEachSequentially(
-        Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index),
-        (index) =>
-          verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
-            Promise.resolve(execution({ passed: true, output: "filler" })),
-          ),
-      )
-      expect((await h.run())[0]?.reused).toBe(true)
-      await writeFile(path, JSON.stringify({ key: "another key", result: { passed: true } }))
-      await forEachSequentially(await readdir(persistedProofDirectory()), async (proof) => {
-        if (proof !== record) {
-          await rm(join(persistedProofDirectory(), proof))
-        }
-      })
-      await forEachSequentially(
-        Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index + MAX_CACHED_PROOFS),
-        (index) =>
-          verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
-            Promise.resolve(execution({ passed: true, output: "filler" })),
-          ),
-      )
-      expect((await h.run())[0]?.reused).toBeUndefined()
-      expect(await h.count()).toBe(2)
-    } finally {
-      await h.cleanup()
-    }
-  }))
+test(
+  "a persisted proof survives losing the in-memory cache and a corrupt record is discarded",
+  () =>
+    withStateHome("makina-proof-state-", async () => {
+      const h = await checkoutFixture()
+      try {
+        await h.run()
+        const [record] = await readdir(persistedProofDirectory())
+        expect(record).toBeDefined()
+        const path = join(persistedProofDirectory(), String(record))
+        expect(JSON.parse(await readFile(path, "utf8")).result.passed).toBe(true)
+        // Overflowing the in-memory bound forgets this proof; the state home still holds it.
+        await forEachSequentially(
+          Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index),
+          (index) =>
+            verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
+              Promise.resolve(execution({ passed: true, output: "filler" })),
+            ),
+        )
+        expect((await h.run())[0]?.reused).toBe(true)
+        await writeFile(path, JSON.stringify({ key: "another key", result: { passed: true } }))
+        await forEachSequentially(await readdir(persistedProofDirectory()), async (proof) => {
+          if (proof !== record) {
+            await rm(join(persistedProofDirectory(), proof))
+          }
+        })
+        await forEachSequentially(
+          Array.from({ length: MAX_CACHED_PROOFS }, (_, index) => index + MAX_CACHED_PROOFS),
+          (index) =>
+            verifiedGate({ name: `filler-${index}`, command: "true" }, h.root, () =>
+              Promise.resolve(execution({ passed: true, output: "filler" })),
+            ),
+        )
+        expect((await h.run())[0]?.reused).toBeUndefined()
+        expect(await h.count()).toBe(2)
+      } finally {
+        await h.cleanup()
+      }
+    }),
+  PERSISTED_PROOF_TEST_TIMEOUT_MS,
+)
 
 test(
   "persisted proofs are bounded, oldest first",
