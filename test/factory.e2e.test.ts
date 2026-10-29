@@ -8,7 +8,7 @@
  * the proof commands are `bun run checks/verify-*.ts` scripts shipped in the
  * fixture repo.
  */
-import { afterEach, expect, spyOn, test } from "bun:test"
+import { afterEach, expect, setDefaultTimeout, spyOn, test } from "bun:test"
 import { AsyncLocalStorage } from "node:async_hooks"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
@@ -54,6 +54,14 @@ import { completeReport, failedReport, planBlockerReport } from "./developerRepo
 import { initTestRepository, removeFixtures, sh } from "./execution.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
+
+/**
+ * Every scenario runs real Git worktrees, merges and gates, which take several
+ * seconds and far longer under a loaded host; bun's 5 s default fails them on
+ * wall-clock time, not on behavior. Each test stays bounded by this cap.
+ */
+const E2E_TEST_TIMEOUT_MS = 60_000
+setDefaultTimeout(E2E_TEST_TIMEOUT_MS)
 
 /** The checkpoint module itself, so a test can wrap the run lock it hands out. */
 const checkpointModule = await import("../src/checkpoint.ts")
