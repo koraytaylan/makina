@@ -79,28 +79,32 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    so the "runs, stops and resume" articles hold unchanged. The resume path
    absorbs the fact that stdio MCP background work does not survive exit.
 3. **Role sessions are headless Claude Code processes, not subagents.** The
-   first spike's subagent route works, but it fails the "child sessions never
-   wake the parent" requirement unless invasive workarounds are added: every
-   role completion is handed back to the main loop, suppressing that needs a
-   `prompt.submit` drop (a notice line per role) and a `session.append` scrub
-   whose leftovers can still reach the model, `$.agent.spawn` ignores `cwd`, and
-   a hook can only run for 10 s. Each role session is therefore a `claude -p`
-   process that the engine spawns through `runShell`-style process management:
+   subagent route fails the "child sessions never wake the parent" requirement:
+   each completion hands back to the main loop, a hook can only run for 10 s, and
+   `$.agent.spawn` ignores `cwd`. Each role session is therefore a `claude -p`
+   process that the engine starts through `src/claude/roleProcess.ts`:
 
    ```text
    claude -p --input-format stream-json --output-format stream-json --verbose
      --model <id> --effort <level> --permission-mode dontAsk
-     --allowedTools=... --disallowedTools=SendMessage,ListAgents,...
-     --settings '{"crossSessionInbound":"refuse"}'
-     --strict-mcp-config --mcp-config <role config>
-     --plugin-dir <role-enforcement mod>
+     --allowedTools=... --disallowedTools=...
+     --settings '<PreToolUse hook>' --strict-mcp-config --mcp-config <role config>
+     --session-id <uuid>   (a restart of the same role passes --resume <uuid>)
    ```
 
-   - The working directory is the role's checkout.
-   - The environment is scrubbed of `CLAUDECODE`, `CLAUDE_PID`, `CLAUDE_EFFORT`,
-     `CLAUDE_CODE_*` and `ANTHROPIC_API_KEY`, then carries the role environment
-     (`TMPDIR`, build directories) and `MAKINA_ROLE` with its token.
-   - It bills through the same Claude Code login (confirmed).
+   - The working directory is the role's checkout. The environment drops
+     `CLAUDECODE`, `ANTHROPIC_API_KEY` and every `CLAUDE_*` variable, then carries
+     the role environment (`TMPDIR`, build directories) and the rules seal.
+   - Start validates the `initialize` reply (permission mode and pid) and every
+     stream `init` (session, cwd, permission mode, pinned model, no denied tool,
+     every configured MCP server connected). Any mismatch kills the process group.
+   - `src/claude/roleProcesses.ts` owns the live cap (`MAX_CONCURRENT_ROLE_PROCESSES`,
+     20, the host's concurrent subagent ceiling), the restart budget
+     (`MAX_ROLE_RESTARTS`, 3) and the drain. A drain refuses every later start
+     before it takes its snapshot.
+   - Each pid record names the engine that started the role. A later engine reaps
+     a record only when that owner is dead, so a second session never signals
+     another session's live roles.
    - Mapping to `SessionApi`:
 
      | Operation | Mechanism |
@@ -109,31 +113,37 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      | Wait | `result` event |
      | Context | stream log plus transcript |
      | Usage and model | `result.usage` and `assistant.message.model` |
-     | Interrupt | `control_request` interrupt (about 0.3 s, kills the Bash tree; the process stays usable) |
-     | Shutdown | stdin close, then SIGTERM |
-     | Resume | `--resume <session_id>` |
+     | Interrupt | `control_request` interrupt; the process stays usable, and an acknowledgement that arrives after its waiter gave up is accepted (at most 64 unanswered ones per process) |
+     | Shutdown | stdin close, then SIGTERM, then SIGKILL |
+     | Resume | `--resume <session_id>` on a supervisor restart of the same role |
      | Compaction | `system/compact_boundary`, automatic and manual |
 
-   - Each live role uses about 250-310 MB RSS and 0.3-1 s to start. The count is
-     bounded by `concurrency` plus suspended parents, the same pool as today.
+   - Resume across an engine restart: the core never reattaches a role session
+     after its engine restarts. Checkpoints record the reviewer and orchestrator
+     session ids but nothing reads them back, and developer sessions live in
+     memory, so a resumed run starts fresh role sessions. This follows the core's
+     contract and is a decision to confirm, not a waiver.
    - Roles still appear in other sessions' peer listings, which is unavoidable
      without `--bare` (that requires an API key). Roles show in the Makina
      dashboard pane and progress band, not in Claude Code's agent list.
-4. **Enforcement lives inside each role process.** A small role-enforcement
-   mod, shipped in the repository and loaded with `--plugin-dir`, reads the
-   role's rule set from a file the engine writes, named by an environment
-   variable. It:
-   - denies tools outside the rules in `tool.call`;
-   - rewrites Bash to the foreground and injects the role environment
-     (confirmed);
-   - grants allowed calls in `tool.check` (confirmed).
 
-   The static allow and deny lists on the command line are a second fence. Mod
-   denials do not appear in `permission_denials`, so the mod logs them to a file
-   the engine reads. Raw Bash is denied for developer and reviewer roles, and
-   read-only architects get `readOnlyArchitectRules()` translated to tool names,
-   never a bare allow-all. This replaces the OpenCode permission rules, the
-   `shell` hook, `verificationShellRestricted` and `foregroundShell`.
+4. **Enforcement lives inside each role process.** The engine writes each role's
+   rules file (`rules.json`) and seals it with its SHA-256 in the role's
+   environment (`MAKINA_ROLE_RULES_SHA256`). The PreToolUse command hook
+   (`src/claude/roleHook.ts`, passed through `--settings`) reads the file only when
+   its digest matches, refuses any other content, and judges each call:
+   - the rules and the role's confinement decide file reads, searches and edits;
+   - a Bash call runs under bubblewrap with the repository read-only except the
+     role's own checkout, and with the protected paths masked;
+   - the protected paths are the shared role state root (every role's bridge token
+     and rules file) and the main session's bridge credential, so no role can read,
+     write or search another role's state;
+   - a call no rule covers is denied, and an unreadable or unsealed rules file
+     fails closed.
+
+   The static `--allowedTools` and `--disallowedTools` lists are a second fence.
+   The original design put this in a `--plugin-dir` mod; the documented command
+   hook enforces the same rules, so no mod is loaded into a role.
 
 5. **OpenCode location workarounds are dropped, not ported.** These exist only
    because OpenCode evicts idle locations: `locationAnchor.ts`, `holdExecution`,
@@ -148,19 +158,17 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    prompting". `environment` and `interrupt` stay required.
 6. **Two bridges.**
    - **Role to engine.** The engine serves a loopback HTTP MCP endpoint
-     (127.0.0.1, random port). Each role process gets a per-role bearer token in
-     its `--mcp-config`, and the token maps to the role session ID, standing in
-     for OpenCode's `execution.sessionID`. It exposes only `makina_task` and
-     `makina_verify` (and whatever the role's rules allow). `--strict-mcp-config`
-     keeps the user's claude.ai connectors away from roles.
-   - **Main session mod to engine.** The mod loops `$.mcp.call("makina",
-     "host_poll")` with bounded long-poll slices (each under
-     `HOST_REQUEST_TIMEOUT_MS`) and answers with `host_reply`. The bridge now
-     carries only UI refreshes, reports and commands. An item stays queued until
-     `host_reply` acks it (at-least-once). The model cannot hide host tools, so
-     a `tool.describe` "internal, never call" description and a `tool.call` deny
-     for engine-origin calls guard them. This reuses the core's existing request
-     bounds, and no socket or file queue is needed.
+     (`127.0.0.1`, ephemeral port). Each role has its own bearer token and session
+     id. A request needs the token and an `x-makina-session` header that names the
+     token's role, so a token alone reaches nothing. The role's MCP config carries
+     both, and `--strict-mcp-config` keeps the user's connectors away from roles.
+     A role is offered only the bridge tools its rules allow.
+   - **Main session to engine.** The mod loops `host_poll` (a bounded long-poll
+     under `HOST_REQUEST_TIMEOUT_MS`) and acknowledges with `host_reply`. The
+     engine queues main-session prompts as `report` payloads (the mod submits them,
+     starting a turn when idle and queuing otherwise) and notices as `notice`
+     payloads (transcript and toast, no turn). A queue refusal returns to the core
+     as that refusal. `host_facts` reports the main session's model and effort.
 
 7. **Reports and notices map to their exact semantics.**
    - `Notifier.report` uses `$.prompt.submit` with `REPORT_FRAME`. It starts a
@@ -201,13 +209,18 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
     | `ui.toast` | `$.ui.toast` |
 
 11. **Stop maps onto process control.**
-    - Roles stop through the engine's `control_request` interrupt, which the
-      role process survives.
-    - `$.turn.abort` stops the main turn but not its running Bash. After an
-      abort, `TaskStop` stops the moved shell from outside the turn.
-    - No single "stop all" exists, so the engine iterates its tracked roles.
-    - The core's ordering does not change: abort the signal, then interrupt
-      tracked sessions, gates and prompts.
+    - A role stops through the engine's `control_request` interrupt; its process
+      stays usable.
+    - The supervisor's drain refuses every later start, then closes each role.
+    - `$.turn.abort` stops the main turn but not its running Bash. After an abort,
+      `TaskStop` stops the moved shell from outside the turn (Phase 4).
+    - Chat-started and self-repair repairs and planning record each session they
+      spawn through `spawnTrackedSession`. A stop interrupts the sessions a
+      self-repair recorded, and unload interrupts any chat session a finish left
+      live.
+    - Unload order: sessions dispose, the role runtime unbinds, roles drain while
+      the bridge still serves them, then the bridge and the queue close.
+
 12. **Concurrency respects the host cap.** Claude Code runs at most
     `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` (default 20) subagents. Config
     validation refuses a `concurrency` above it, rather than letting spawns
@@ -243,6 +256,7 @@ Local development uses `claude --plugin-dir .`.
 ## Phases
 
 Each phase is one verified, committed group. OpenCode stays green throughout.
+Phases 0 to 3 are committed; Phases 4 and 5 remain (see Known gaps).
 
 0. **Spike** (throwaway, outside the repo): prove every **spike** item and each
    of the following on 2.1.312.
@@ -283,76 +297,48 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
 
 ## Known gaps
 
-- Core still encodes OpenCode shapes the boundary cannot detect: the
-  `provider/model#variant` grammar (`ModelRef`, `parseModelRef`), the session
-  `create` input and `get(...).location` shape, and the transcript message
-  schema. `ClaudeSessionApi` emulates them until decision 9's per-host grammar
-  lands in Phase 3.
-- Core model-facing and user-facing text still names OpenCode: the
-  `makina_plan` tool description and the planning prompt's Code Mode rule
-  (`tools.makina.plan`, in `src/plugin.ts` and `src/planningPrompts.ts`), the
-  Code Mode transport notes in `src/planning.ts` and `src/repairDriver.ts`,
-  and the role-model refusal "is not an available model in this opencode"
-  (`src/feasibility.ts`). Phase 2 gives each host its own tool description
-  and prompt text, and Phase 3 rewords the refusal with the model grammar.
-- Host-neutral logic still lives in the OpenCode adapter until its second
-  consumer lands. Phase 4 lifts the kill-switch discovery, ordering and outcome
-  text from `src/opencode/tuiStop.ts` (`liveFactoryPlans`, `settleStop`,
-  `stopOutcome`). Phase 5 lifts the dashboard run refusal and stop re-probe
-  from `src/opencode/tuiDashboard.tsx` (`runRefusal`, `canRequestStop`,
-  `requestDashboardStop`), the `/makina-config` parsing and
-  summaries from `src/opencode/tui.ts` (`changedSettings`, `persistSettings`),
-  and the role-model picker data from `src/opencode/tuiModel.ts`
-  (`ROLE_LABELS`, `INHERIT_MODEL`, `searchModels`).
-- Mods do not draw in `-p` or the SDK, so the dashboard and pickers are
-  interactive-only, like today's TUI-only commands. Headless use goes through
-  `makina_config` and the tools, as it does today.
-- No external process can interrupt an interactive Claude Code session.
-  `/makina-stop` works only from inside the session that owns the run, so
-  cross-session stops rely on stop markers, which the core already honors.
-- Subagent model selection by alias is the documented path; a full model id in
-  a registered agent type is accepted by the mod API's `AgentSpec.model`
-  (**spike** for confirmation).
-- **Bridge credential scope (Phase 2 decision).** The engine writes one credential
-  to `<plugin root>/.makina/bridge-token`, and the mod reads it there. The model runs
-  as the same user and can read that file too, so the mod's `tool.call` deny on
-  bridge tools is the only gate on `host_*` calls. Two servers that share a plugin
-  root overwrite the file, so a second concurrent session in that root cannot poll
-  until its own server restarts. The mod API exposes no session id to key the file by,
-  so per-session keying waits for a mod-observable session id.
-- **Session id after `/clear` (Phase 2 decision).** The engine reads
-  `CLAUDE_CODE_SESSION_ID` once at server start. The spike recorded that the id goes
-  stale after `/clear` while the server keeps running, so session-bound core calls keep
-  the launch id. Refreshing it needs a session id the mod observes, which the Phase 3
-  session adapter must supply before role sessions depend on it.
-- **Bridge producer deferred (Phase 2 decision).** The queue has no producer in
-  Phase 2. Enqueue, ui.refresh coalescing, waiter timers and the request kinds
-  land with the Phase 4 Notifier. The item store, the host_reply ack path and the
-  mod's dedupe state stay as the at-least-once contract that producer feeds, and
-  the suite seeds items directly until then.
-- **Advertised bridge tools (accepted residual risk).** `tools/list` advertises
-  `host_poll`, `host_reply` and `host_status`. The model can call them, a model
-  `host_poll` supersedes the mod's held poll, and a model `host_reply` acks a
-  queued item. The mod restarts its loop when another poll supersedes it, so the
-  bridge survives, but the `tool.call` deny and the readable credential are the
-  only gates. Revisit when the mod API can hide a tool.
-- **Session end does not settle the held poll (measured, unresolved).** The mod
-  sends a zero-wait `host_poll` at `session.end`, but Claude Code runs `session.end`
-  after the plugin's MCP connection has closed, so the settle never reaches the
-  server: `$.mcp.call` reports that no session is bound. Measured on 2.1.312 with
-  `--plugin-dir` and `claude --debug-file`, a trivial `claude -p` prompt takes
-  25.7 s, 25.7 s and 25.8 s with the plugin, against 2.8 s without it, because
-  Claude Code waits for the in-flight 25 s `host_poll` before it sends SIGINT. A
-  shorter hold would end the wait but raises the poll rate, so the trade-off
-  needs a decision before this gap closes.
-- **Credential read has no byte bound in the mod API.** `$.fs.read` takes no
-  limit (`src/claude/modTypes.d.ts`), so the length check after the read is the
-  only gate on the model-writable credential file.
-- **Saved-run resume is off on the Claude engine (Phase 2 decision, owner Phase 3).**
-  `src/claude/host.ts` sets `resumesSavedRuns: false` until role sessions exist, so
-  startup neither adopts nor auto-resumes a failed run. Unload still writes the
-  auto-resume marker for each run it aborts (`src/backgroundRun.ts`), and no Claude
-  code reads or clears it, so a run a Claude session stopped waits for a host that can
-  drive it. Phase 3 enables resume with role sessions and must settle those markers.
-  Until Phase 3 this leaves the plugin-load article of `CONTRIBUTING.md` unmet: an
-  open conflict, not a waiver.
+Phase 3 closed the items below, which are removed from this list: core shapes
+are host-neutral (`src/sessionShapes.ts`); core text is host-aware; `[models]`
+accepts both hosts' shapes and each host's grammar refuses a reference where it
+is used; saved-run adoption is enabled when the engine supervises roles; the role
+runtime is bound at load and unbound before the roles drain; `host_facts` is
+stored on the main bridge; each role is offered only its bridge tools; the role
+session id is one lower-case RFC 4122 v4 check; the main-session prompt and
+notice producer feeds the bridge queue; the kill-switch model, the dashboard run
+refusal, the config diff and the picker data are host-neutral in core
+(`src/stopControl.ts`, `src/dashboard.ts`, `src/configEdit.ts`,
+`src/modelPicker.ts`); `concurrency` above the host's subagent ceiling is refused
+at config parse; a role's shell and reads cannot reach another role's state or the
+bridge credential; a role's rules are sealed by digest; a dead engine's roles are
+reaped and a live engine's are not; a start after drain is refused; a late
+interrupt acknowledgement no longer kills a role.
+
+Open items, each with the blocker that keeps it open. None waives a Safety article.
+
+1. **Interactive-only surfaces.** Mods do not draw in `-p` or the SDK, so the
+   dashboard pane and the pickers exist only interactively. Blocker: Claude Code
+   platform. Headless use goes through `makina_config` and the tools.
+2. **External interrupt.** No external process can interrupt an interactive session,
+   so `/makina-stop` works only inside the session that owns the run. Blocker:
+   Claude Code platform.
+3. **Session end and the held poll.** Claude Code waits for an in-flight `host_poll`
+   before it sends SIGINT. Measured on 2.1.312, a trivial `claude -p` prompt takes
+   25.7 s with the plugin against 2.8 s without it. A shorter hold ends the wait but
+   raises the poll rate. Blocker: a decision on that trade-off from the user.
+4. **Subagent alias item.** `AgentSpec.model` is on no Claude path, because roles
+   are processes. Blocker: the user confirms that the spike item can be removed.
+5. **Bridge credential scope and the session id after `/clear`.** The mod API
+   exposes no session id, so the engine reads `CLAUDE_CODE_SESSION_ID` once, and
+   the main model can read `<plugin root>/.makina/bridge-token`. Roles cannot read
+   it. Blocker: Claude Code mod API.
+6. **Advertised bridge tools.** `tools/list` advertises `host_poll`, `host_reply`,
+   `host_status` and `host_facts`. The mod API cannot hide a tool, so the
+   `tool.call` deny and the credential are the only gates. Blocker: Claude Code mod
+   API.
+7. **Credential read bound.** `$.fs.read` takes no limit and the mod API has no
+   `stat`, so the length check after the read is the only gate. Blocker: Claude
+   Code mod API.
+
+Phases 4 and 5 are not part of Phase 3: the mod's commands, reports and stop
+surfaces, and the dashboard pane, progress band and pickers, remain to be built on
+the engine delivered here.
