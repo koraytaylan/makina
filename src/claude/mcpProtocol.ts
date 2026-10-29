@@ -113,12 +113,12 @@ function createMcpProtocol(options: McpProtocolOptions): McpProtocol {
     inFlight: new Map(),
   }
   return {
-    handle: (line) => handleLine(session, line),
+    handle: (line) => handleFramedLine(session, line),
   }
 }
 
 /** Routes one framed line to its reply, its cancellation, its request or nothing. */
-function handleLine(session: ProtocolSession, line: FramedLine): Promise<string | undefined> {
+function handleFramedLine(session: ProtocolSession, line: FramedLine): Promise<string | undefined> {
   if (line.kind === "oversize") {
     return Promise.resolve(oversizeReply(line.id))
   }
@@ -184,7 +184,7 @@ async function respond(
   const flight: InFlightRequest = { controller: new AbortController(), cancelled: false }
   session.inFlight.set(key, flight)
   try {
-    const outcome = await dispatch(session, method, params, flight.controller.signal)
+    const outcome = await routeRequest(session, method, params, flight.controller.signal)
     if (flight.cancelled) {
       return undefined
     }
@@ -204,7 +204,7 @@ function outcomeLine(id: JsonRpcId, outcome: DispatchOutcome): string {
 }
 
 /** Routes one request to its method; tools/call is the only one that awaits the core. */
-function dispatch(
+function routeRequest(
   session: ProtocolSession,
   method: string,
   params: unknown,

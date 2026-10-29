@@ -188,7 +188,7 @@ function startTurn(state: StubState): void {
   }, SLEEP_MS)
 }
 
-function handleLine(state: StubState, line: string): void {
+function handleStubLine(state: StubState, line: string): void {
   if (line.trim() === "") {
     return
   }
@@ -231,7 +231,7 @@ export function runClaudeStub(argv: readonly string[]): void {
     buffered += chunk
     let newline = buffered.indexOf("\n")
     while (newline !== -1) {
-      handleLine(state, buffered.slice(0, newline))
+      handleStubLine(state, buffered.slice(0, newline))
       buffered = buffered.slice(newline + 1)
       newline = buffered.indexOf("\n")
     }

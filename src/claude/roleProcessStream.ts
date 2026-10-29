@@ -44,7 +44,7 @@ function readStdout(session: Session, stdout: Readable): void {
     while (newline !== -1 && session.failure === undefined) {
       const line = pending.subarray(0, newline).toString("utf8")
       pending = pending.subarray(newline + 1)
-      handleLine(session, line)
+      handleStreamLine(session, line)
       newline = pending.indexOf(NEWLINE)
     }
     if (session.failure === undefined && pending.length > MAX_ROLE_STREAM_LINE_BYTES) {
@@ -56,7 +56,7 @@ function readStdout(session: Session, stdout: Readable): void {
   })
 }
 
-function handleLine(session: Session, raw: string): void {
+function handleStreamLine(session: Session, raw: string): void {
   const line = raw.trim()
   if (line === "") {
     return
@@ -69,10 +69,10 @@ function handleLine(session: Session, raw: string): void {
     failSession(session, `role stream record is malformed: ${errorMessage(error)}`)
     return
   }
-  dispatch(session, parsed)
+  routeStreamLine(session, parsed)
 }
 
-function dispatch(session: Session, line: RoleStreamLine): void {
+function routeStreamLine(session: Session, line: RoleStreamLine): void {
   if (line.kind === "init") {
     checkInit(session, line)
   } else if (line.kind === "result") {
