@@ -36,11 +36,13 @@ import {
   SESSION_ID_FIELD,
 } from "./contract.ts"
 import type { McpRouter } from "./mcpProtocol.ts"
-import type { HostFactsResult, MainSessionFactsStore } from "./roleRegistry.ts"
+import {
+  type HostFactsResult,
+  type MainSessionFactsStore,
+  UNAUTHORIZED_MESSAGE,
+} from "./roleRegistry.ts"
 import { toMcpTool } from "./toolMapping.ts"
 
-/** Refusal text when a bridge call presents no token or a wrong one. */
-const UNAUTHORIZED_MESSAGE = "bridge token missing or wrong"
 /** Refusal text of a core tool call made before the host reported a session id. */
 const NO_SESSION_MESSAGE = "no Claude Code session id for this tool call"
 /** Refusal text of a call whose lane is at its in-flight limit; the caller retries once one settles. */
