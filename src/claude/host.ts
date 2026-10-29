@@ -187,17 +187,15 @@ function createEngineInstallations(): EngineInstallations {
  * Builds the host parts that startMakina consumes for one Claude Code session over the given
  * installations. Tools must register before commands; the engine appends `makina_verify`, which the
  * OpenCode adapter registers outside the core's tool list. The MCP server serves exactly the tools
- * this host installed, so the two share one registry. Lifecycle tests pass their own `sessions` and
- * otherwise get the same registration rules as production.
+ * this host installed, so the two share one registry.
  */
 function engineHostParts(
   config: ClaudeEngineConfig,
   installations: EngineInstallations,
-  sessions?: MakinaHost["sessions"],
 ): ClaudeHostParts {
   const directory = engineDirectory(config.projectDir)
   const host: MakinaHost = {
-    sessions: sessions ?? {
+    sessions: {
       api: claudeSessionApi(config, directory),
       dispose: () => Promise.resolve(),
     },

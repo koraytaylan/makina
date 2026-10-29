@@ -1,10 +1,15 @@
 import process from "node:process"
 import type { HostPollResult, HostStatusResult } from "../src/claude/bridgeProtocol.ts"
-import type { BridgeQueue, ClaudeEngineConfig, CreateClaudeHost } from "../src/claude/contract.ts"
+import type {
+  BridgeQueue,
+  ClaudeEngineConfig,
+  ClaudeHostParts,
+  CreateClaudeHost,
+} from "../src/claude/contract.ts"
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
-import type { MakinaCommand, MakinaTool } from "../src/plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 
@@ -70,8 +75,9 @@ function fakeQueue(events: string[] = []): { queue: BridgeQueue; calls: string[]
 
 /** Host factory for lifecycle tests: the production engine host, whose sessions.dispose records its start and end in `events`. */
 function coreHost(events: string[]): CreateClaudeHost {
-  return (config) =>
-    engineHostParts(config, createEngineInstallations(), {
+  return (config) => {
+    const parts = engineHostParts(config, createEngineInstallations())
+    return withSessions(parts, {
       api: inertSessionApi(),
       dispose: () => {
         events.push("sessions.dispose:start")
@@ -79,18 +85,26 @@ function coreHost(events: string[]): CreateClaudeHost {
         return Promise.resolve()
       },
     })
+  }
 }
 
 /** Host factory whose sessions.dispose rejects with `error` after recording its start. */
 function failingDisposeHost(events: string[], error: Error): CreateClaudeHost {
-  return (config) =>
-    engineHostParts(config, createEngineInstallations(), {
+  return (config) => {
+    const parts = engineHostParts(config, createEngineInstallations())
+    return withSessions(parts, {
       api: inertSessionApi(),
       dispose: () => {
         events.push("sessions.dispose:start")
         return Promise.reject(error)
       },
     })
+  }
+}
+
+/** Replaces the production session adapter of built host parts with a test's sessions. */
+function withSessions(parts: ClaudeHostParts, sessions: MakinaHost["sessions"]): ClaudeHostParts {
+  return { ...parts, host: { ...parts.host, sessions } }
 }
 
 function engineConfig(projectDir: string, sessionId?: string): ClaudeEngineConfig {
