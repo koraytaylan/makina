@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import process from "node:process"
 import type { Subprocess } from "bun"
 import { MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS } from "../src/claude/roleProcesses.ts"
@@ -173,6 +173,16 @@ test("a record whose pid now belongs to another process is removed without signa
   expect(process.exitCode).toBeUndefined()
 })
 
+/**
+ * Whether `pid` leads its own process group. `setsid` makes the child its group leader only after it
+ * has exec'd, so a record written earlier would name a group that does not exist yet.
+ */
+function leadsOwnGroup(pid: number): boolean {
+  const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
+  return Number(fields[2]) === pid
+}
+
 test(
   "a live role group whose record matches is killed and its record removed",
   async () => {
@@ -183,7 +193,10 @@ test(
     })
     try {
       const { pid } = child
-      const started = await pollUntil(() => existsSync(`/proc/${pid}/stat`), POLL)
+      const started = await pollUntil(
+        () => existsSync(`/proc/${pid}/stat`) && leadsOwnGroup(pid),
+        POLL,
+      )
       expect(started).toBe(true)
       const identity = await within(processIdentity(pid), LABEL)
       expect(identity?.startTime).toBeDefined()
