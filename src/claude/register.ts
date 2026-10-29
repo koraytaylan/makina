@@ -1,11 +1,12 @@
 /**
  * Makina's Claude Code mod. It starts the bridge loop on session.start, aborts it
- * on session.end, and denies model-origin calls to the bridge tools; every decision
- * stays in the engine. This module is loaded by
+ * and settles its held poll on session.end, and denies model-origin calls to the
+ * bridge tools; every decision stays in the engine. This module is loaded by
  * Claude's own loader, so it imports only relative modules and type declarations.
  */
 
 import { errorMessage } from "../errorMessage.ts"
+import { ignoreRejection } from "../noop.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import {
@@ -36,16 +37,35 @@ const MOD_LOG_PREFIX = "makina"
 /**
  * Starts one bridge loop; a failure that escapes the loop is shown to the person. The dedupe state
  * is registry-held, so a loop that succeeds an aborted one never re-applies its unacked effects.
+ * A poll from another caller can supersede this loop while the session lives; the loop then restarts
+ * under a new id, so a foreign poll never leaves the session without its bridge.
  */
 function startLoop($: ModHookContext, signal: AbortSignal): void {
   const delivery = reloadSafeRegistry("claudeModDelivery", newDeliveryState)
-  runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal, delivery }).catch(
+  runModLoop({ loopId: newLoopId(), ports: bridgePorts($), signal, delivery }).then(
+    (exit) => {
+      if (exit === "superseded" && !signal.aborted) {
+        $.ui.log(`${MOD_LOG_PREFIX}: bridge loop superseded by another poll; restarting`, {
+          to: "transcript",
+        })
+        startLoop($, signal)
+      }
+    },
     (error: unknown) => {
       $.ui.log(`${MOD_LOG_PREFIX}: bridge loop stopped: ${errorMessage(error)}`, {
         to: "transcript",
       })
     },
   )
+}
+
+/**
+ * Settles the held host_poll at session end with a zero-wait poll under a new loop id, so the
+ * in-flight call returns and Claude Code can close the session without waiting out the hold.
+ */
+async function settleHeldPoll($: ModHookContext): Promise<void> {
+  const token = await readBridgeToken($)
+  await bridgePorts($).poll({ waitMs: 0, loopId: newLoopId(), token })
 }
 
 /** Identity of one loop: a clock stamp plus a random suffix, unique per session.start. */
@@ -129,8 +149,9 @@ export const register: Register = (on) => {
     }
     return next(e)
   })
-  on("session.end", (_$, e, next) => {
+  on("session.end", ($, e, next) => {
     unload.abort()
+    ignoreRejection(settleHeldPoll($))
     return next(e)
   })
   on("tool.call", ($, e, next) => {

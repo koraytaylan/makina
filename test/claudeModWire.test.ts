@@ -130,6 +130,43 @@ test("an over-long credential file is refused as a retry, and the loop sends no 
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
 })
 
+test("a poll from another caller that supersedes the loop restarts it under a new loop id", async () => {
+  const hooks = captureHooks()
+  const superseded = toolResult({ ok: true, items: [], closed: false, superseded: true })
+  // A fresh id: the mod's dedupe state is process-wide, so NOTICE's id is already acked by earlier tests.
+  const ctx = hookContext([superseded, pollResult([{ ...NOTICE, id: "restart-1" }]), CLOSED])
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  const delivered = await pollUntil(() => ctx.replies.length === 1, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(delivered).toBe(true)
+  const loopIds = ctx.calls.filter((call) => call.tool === "host_poll").map((call) => call.args.loopId)
+  expect(loopIds).toHaveLength(3)
+  expect(loopIds[1]).not.toBe(loopIds[0])
+  expect(ctx.logs[0]).toBe("makina: bridge loop superseded by another poll; restarting")
+  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
+})
+
+test("session.end settles the held poll with a zero-wait poll under a new loop id", async () => {
+  const hooks = captureHooks()
+  const ctx = hookContext([CLOSED])
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  await pollUntil(() => ctx.calls.length === 1, { attempts: POLL_ATTEMPTS, intervalMs: POLL_INTERVAL_MS })
+  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
+  const settled = await pollUntil(() => ctx.calls.length === 2, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(settled).toBe(true)
+  expect(ctx.calls[1]).toEqual({
+    server: "plugin:makina:makina",
+    tool: "host_poll",
+    args: { waitMs: 0, loopId: ctx.calls[1]?.args.loopId, token: BRIDGE_TEST_TOKEN },
+  })
+  expect(ctx.calls[1]?.args.loopId).not.toBe(ctx.calls[0]?.args.loopId)
+})
+
 test("model-origin calls to the bridge tools are denied, while the mod and other tools pass", async () => {
   const hooks = captureHooks()
   const toolCall = (tool: string, origin?: { readonly plugin: string }) => {
