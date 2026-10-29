@@ -3,6 +3,7 @@
  * process-tree and record readers.
  */
 
+import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { readdir, readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
@@ -88,6 +89,13 @@ function turnEventsOf(role: RoleProcess): Extract<RoleEvent, { kind: "turn" }>[]
 /** Settles the role's exit; the bounded wait fails the test instead of hanging. */
 function exitOf(role: RoleProcess) {
   return within(role.exited, "exit", EXIT_WAIT_MS)
+}
+
+/** The exit status of a spawned process, as Node reports it. */
+function childExit(child: ChildProcess): Promise<{ code: number | null; signal: string | null }> {
+  return new Promise((resolve) => {
+    child.once("exit", (code, signal) => resolve({ code, signal }))
+  })
 }
 
 /** The launch record the stub writes when it starts. */
@@ -251,6 +259,7 @@ export {
   ABORT_AFTER_MS,
   CLOSE_GRACE_MS,
   COMPACT_PRE_TOKENS,
+  childExit,
   closeStartedRoles,
   ESCALATION_TEST_TIMEOUT_MS,
   EXIT_WAIT_MS,

@@ -182,9 +182,12 @@ test("a role whose owning engine died is an orphan: its group is reaped", async 
   expect(await exit).toEqual({ code: null, signal: "SIGKILL" })
 })
 
-test("a pid record whose process is gone is removed without a signal", async () => {
+test("a pid record whose process and group are both gone is removed without a signal", async () => {
   const root = await realpath(await scratch())
-  const child = sleeper(randomUUID(), root)
+  const child = spawnRoleProcess("/bin/sh", ["-c", "exec sleep 30", randomUUID()], {
+    cwd: root,
+    env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
+  })
   const pid = child.pid ?? 0
   const sessionId = randomUUID()
   await writePidRecord(root, { pid, startTime: "1", sessionId })

@@ -180,9 +180,10 @@ function isRecordedProcess(record: PidRecord, identity: ProcessIdentity): boolea
 }
 
 /**
- * Reaps the process a state directory's pid record names, when that process is still the one the
- * record describes. A record whose process is gone or was replaced by another process is removed
- * without any signal.
+ * Reaps the process group a state directory's pid record names, when that group is still the one the
+ * record describes. A record whose leader and group are both gone is removed without any signal; a
+ * record whose leader is gone but whose group has a surviving child is reaped like a live one. A
+ * record whose pid now belongs to another process is removed without any signal.
  */
 async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
   const record = await readPidRecord(stateDir)
@@ -195,10 +196,13 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
   }
   const identity = await processIdentity(record.pid)
   if (identity === undefined) {
-    await removePidRecord(stateDir)
-    return "gone"
-  }
-  if (!isRecordedProcess(record, identity)) {
+    // The leader exited, but its group may still hold a child the role started: a pid is not reused
+    // while it names a live group, so a live group with no process at that pid is the recorded group.
+    if (!groupAlive(record.pid)) {
+      await removePidRecord(stateDir)
+      return "gone"
+    }
+  } else if (!isRecordedProcess(record, identity)) {
     await removePidRecord(stateDir)
     return "stale"
   }
@@ -240,7 +244,11 @@ async function killOwnedRole(stateDir: string): Promise<void> {
     return
   }
   const identity = await processIdentity(record.pid)
-  if (identity === undefined || !isRecordedProcess(record, identity)) {
+  if (identity !== undefined && !isRecordedProcess(record, identity)) {
+    return
+  }
+  // With the leader gone, a live group is still the recorded one (see reapRecordedRoleProcess).
+  if (identity === undefined && !groupAlive(record.pid)) {
     return
   }
   const failure = signalRoleGroup(record.pid, "SIGKILL")
