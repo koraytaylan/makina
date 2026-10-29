@@ -105,9 +105,14 @@ interface ControlWaiter {
 }
 
 /** Mutable state of one role process; every transition goes through the functions below. */
+/** Signals a process group; returns the failure text, or undefined when the signal was delivered or the group is gone. */
+type GroupSignal = (pid: number, signal: NodeJS.Signals) => string | undefined
+
 interface Session {
   readonly executable: string
   readonly flagsOf: RoleFlagsOf
+  /** Delivers a signal to the role's process group; a failure is its text. */
+  readonly signalGroup: GroupSignal
   readonly events: RoleEvent[]
   readonly turns: Map<string, Turn>
   readonly controls: Map<string, ControlWaiter>
@@ -133,11 +138,18 @@ interface Session {
 }
 
 /** The factory the engine uses: each call yields a process for one role session, started later. */
-function createRoleProcessFactory(flagsOf: RoleFlagsOf): CreateRoleProcess {
-  return (executable) => newRoleProcess(executable, flagsOf)
+function createRoleProcessFactory(
+  flagsOf: RoleFlagsOf,
+  signalGroup: GroupSignal = signalRoleGroup,
+): CreateRoleProcess {
+  return (executable) => newRoleProcess(executable, flagsOf, signalGroup)
 }
 
-function newRoleProcess(executable: string, flagsOf: RoleFlagsOf): RoleProcess {
+function newRoleProcess(
+  executable: string,
+  flagsOf: RoleFlagsOf,
+  signalGroup: GroupSignal,
+): RoleProcess {
   let resolveExited: (event: ExitEvent) => void = () => undefined
   let rejectExited: (error: Error) => void = () => undefined
   const exited = new Promise<ExitEvent>((resolve, reject) => {
@@ -149,6 +161,7 @@ function newRoleProcess(executable: string, flagsOf: RoleFlagsOf): RoleProcess {
   const session: Session = {
     executable,
     flagsOf,
+    signalGroup,
     events: [],
     turns: new Map(),
     controls: new Map(),
@@ -580,7 +593,7 @@ function answerControl(session: Session, line: RoleControlLine): void {
 function failSession(session: Session, message: string): void {
   session.failure ??= message
   if (session.child?.pid !== undefined && session.exitRecord === undefined) {
-    signalRoleGroup(session.child.pid, "SIGKILL")
+    recordGroupSignal(session, session.signalGroup(session.child.pid, "SIGKILL"))
   }
 }
 
@@ -593,7 +606,7 @@ function onExit(
 ): void {
   session.exitRecord = { kind: "exit", code, signal }
   if (child.pid !== undefined) {
-    signalRoleGroup(child.pid, "SIGKILL")
+    recordGroupSignal(session, session.signalGroup(child.pid, "SIGKILL"))
   }
   session.drainTimer = setTimeout(() => finish(session), STREAM_DRAIN_MS)
 }
@@ -826,13 +839,24 @@ async function closeSession(session: Session, graceMs: number): Promise<void> {
   if (!(await settlesWithin(session.exited, graceMs))) {
     const pid = child.pid
     if (pid !== undefined) {
-      signalRoleGroup(pid, "SIGTERM")
+      recordGroupSignal(session, session.signalGroup(pid, "SIGTERM"))
     }
-    if (!(await settlesWithin(session.exited, TERMINATE_GRACE_MS)) && pid !== undefined) {
-      signalRoleGroup(pid, "SIGKILL")
+    if (pid !== undefined && !(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
+      const killFailure = session.signalGroup(pid, "SIGKILL")
+      if (!(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
+        const detail = killFailure === undefined ? "" : `: ${killFailure}`
+        throw new Error(asRefusal(`role process ${pid} did not exit after SIGKILL${detail}`))
+      }
     }
   }
   await session.exited
+}
+
+/** Keeps a failed group signal on the session, so the teardown outcome names it instead of dropping it. */
+function recordGroupSignal(session: Session, failure: string | undefined): void {
+  if (failure !== undefined) {
+    session.failure ??= asRefusal(`role process group could not be signalled: ${failure}`)
+  }
 }
 
 /** True when `work` settles within `timeoutMs`; the timer is always cleared. */

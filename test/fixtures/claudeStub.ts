@@ -13,7 +13,7 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 
-/** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result. */
+/** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result, ignore-close, ignore-term (ignores SIGTERM and stdin close). */
 export const STUB_MODE = "STUB_MODE"
 /** How long the late-interrupt-ack scenario delays its interrupt acknowledgement, in milliseconds. */
 export const LATE_INTERRUPT_ACK_MS = 400
@@ -284,8 +284,9 @@ export function runClaudeStub(argv: readonly string[]): void {
       newline = buffered.indexOf("\n")
     }
   })
+  if (state.mode === "ignore-term") process.on("SIGTERM", () => undefined)
   process.stdin.on("end", () => {
-    if (state.mode === "ignore-close") {
+    if (state.mode === "ignore-close" || state.mode === "ignore-term") {
       setInterval(() => undefined, IGNORE_CLOSE_TICK_MS)
       return
     }

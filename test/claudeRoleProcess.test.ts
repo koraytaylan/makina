@@ -10,7 +10,11 @@ import {
   MAX_ROLE_TURN_BYTES,
   ROLE_PERMISSION_MODE,
 } from "../src/claude/roleProcess.ts"
-import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
+import {
+  PID_RECORD_FILE,
+  processIdentity,
+  signalRoleGroup,
+} from "../src/claude/roleProcessRegistry.ts"
 import { settleAll } from "../src/dispose.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -108,6 +112,7 @@ function exitOf(role: RoleProcess) {
 interface LaunchRecord {
   readonly argv: string[]
   readonly cwd: string
+  readonly pid: number
   readonly env: Record<string, string>
 }
 
@@ -362,6 +367,45 @@ test("close terminates with SIGTERM when the process ignores stdin close", async
   await within(role.close(SHORT_GRACE_MS), "close")
   expect(await exitOf(role)).toEqual({ kind: "exit", code: null, signal: "SIGTERM" })
 })
+
+/** Longest a close that must escalate to SIGKILL may take: its grace plus the TERMINATE grace. */
+const ESCALATION_TEST_TIMEOUT_MS = 20_000
+
+test(
+  "close escalates to SIGKILL when the process ignores SIGTERM and stdin close",
+  async () => {
+    const { role } = await startStub({ [STUB_MODE]: "ignore-term" })
+    await within(role.close(SHORT_GRACE_MS), "close", ESCALATION_TEST_TIMEOUT_MS)
+    expect(await exitOf(role)).toEqual({ kind: "exit", code: null, signal: "SIGKILL" })
+  },
+  ESCALATION_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a close whose SIGKILL cannot be delivered is refused, and the failure is named",
+  async () => {
+    const root = await realpath(await scratch())
+    const executable = await writeClaudeLauncher(root)
+    const recordPath = join(root, "launch.json")
+    const spec = stubSpec(root, randomUUID(), {
+      env: { TMPDIR: join(root, "tmp"), [STUB_MODE]: "ignore-term", [STUB_RECORD]: recordPath },
+    })
+    const undeliverable = (pid: number, signal: NodeJS.Signals): string | undefined =>
+      signal === "SIGKILL" ? "EPERM: injected" : signalRoleGroup(pid, signal)
+    const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
+    await within(startRole(role, spec, NO_SIGNAL), "start")
+    const { pid } = await launchRecord(recordPath)
+    try {
+      await expect(role.close(SHORT_GRACE_MS)).rejects.toThrow(
+        `role process ${pid} did not exit after SIGKILL: EPERM: injected`,
+      )
+    } finally {
+      // The injected signaller never delivered SIGKILL, so the test reaps the group itself.
+      process.kill(-pid, "SIGKILL")
+    }
+  },
+  ESCALATION_TEST_TIMEOUT_MS,
+)
 
 test("a manual compaction is recorded from compact_boundary with its pre-compaction size", async () => {
   const { role } = await startStub({ [STUB_MODE]: "compact" })
