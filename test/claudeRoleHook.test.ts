@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { RUN_IN_BACKGROUND } from "../src/claude/roleHook.ts"
+import { rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { unlessMissing } from "../src/fsPath.ts"
@@ -21,6 +22,7 @@ import {
   roleSpec,
   scratch,
   stdin,
+  TOKEN,
 } from "./claudeRoleHarness.ts"
 
 const PATH = "PATH"
@@ -82,6 +84,33 @@ test("a read of role state is refused, so the bridge credential stays with its r
   const verdict = await ask(f, "Read", { [FILE_PATH]: f.rulesPath })
   expect(verdict.reason).toBe(
     `refused: ${f.rulesPath} holds role state and is not reachable from this role`,
+  )
+})
+
+/** The fixture's rules with `extra` also protected, rewritten and re-sealed as the engine seals them. */
+async function protectAlso(f: Fixture, extra: string): Promise<Fixture> {
+  const { rulesFile } = roleFlags(roleSpec(f, implementingArchitectRules()))
+  const widened = { ...rulesFile, protectedPaths: [...rulesFile.protectedPaths, extra] }
+  await writeFile(f.rulesPath, JSON.stringify(widened))
+  return { ...f, digest: rulesFileDigest(widened) }
+}
+
+test("a read of protected state nested inside the role's checkout is refused as outside it is", async () => {
+  const base = await fixture(implementingArchitectRules())
+  const credential = join(base.checkout, "bridge-credential.json")
+  await writeFile(credential, TOKEN)
+  const f = await protectAlso(base, credential)
+  expect(await ask(f, "Read", { [FILE_PATH]: credential })).toMatchObject({
+    decision: "deny",
+    reason: `refused: ${credential} holds role state and is not reachable from this role`,
+  })
+  expect(await ask(f, "Read", { [FILE_PATH]: f.rulesPath })).toMatchObject({
+    decision: "deny",
+    reason: `refused: ${f.rulesPath} holds role state and is not reachable from this role`,
+  })
+  expect(await readFile(credential, "utf8")).toBe(TOKEN)
+  expect((await ask(f, "Read", { [FILE_PATH]: join(f.checkout, "README.md") })).decision).toBe(
+    "allow",
   )
 })
 

@@ -170,10 +170,17 @@ async function decideFileUse(
   const path = pathArgument(input.toolName, input.toolInput, input.cwd)
   const target = await canonicalPath(resolve(input.cwd, path))
   const protectedPaths = await Promise.all(file.protectedPaths.map((p) => canonicalPath(p)))
-  // The role's own checkout may sit inside protected state (a planning worktree does), so it stays reachable.
+  // The role's own checkout may sit inside protected state (a planning worktree does), so protected state
+  // that encloses the checkout stays reachable from it; protected state nested inside the checkout never is.
   const checkout = file.confinement?.checkout
   const ownCheckout = checkout !== undefined && inPathTree(target, checkout)
-  if (!ownCheckout && protectedPaths.some((protectedPath) => inPathTree(target, protectedPath))) {
+  const encloses = (protectedPath: string): boolean =>
+    ownCheckout && checkout !== undefined && inPathTree(checkout, protectedPath)
+  if (
+    protectedPaths.some(
+      (protectedPath) => inPathTree(target, protectedPath) && !encloses(protectedPath),
+    )
+  ) {
     return refuse(`${path} holds role state and is not reachable from this role`)
   }
   // A search of a tree that holds role state would read the state through the search itself.
