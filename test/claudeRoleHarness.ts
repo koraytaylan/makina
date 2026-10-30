@@ -40,9 +40,9 @@ function confinementFor(confined: boolean, confinement: Confinement): Confinemen
   return confinement
 }
 
-/** A stdin whose write never calls back, as a child that stopped reading with its pipe full. */
-export function stalledStdin() {
-  return { destroyed: false, writableEnded: false, write: () => false }
+/** A stdin whose write never calls back, as a child that stopped reading with its pipe full; `destroyed` closes it. */
+export function stalledStdin(destroyed = false) {
+  return { destroyed, writableEnded: false, write: () => false }
 }
 
 /** The deadline a stalled write must be refused at. */
@@ -54,6 +54,22 @@ export const STALLED_DEADLINE_MS = 20
  */
 export function partialSession(fields: Partial<Record<keyof Session, unknown>>): Session {
   return { controls: new Map(), abandoned: new Set(), failure: undefined, ...fields } as Session
+}
+
+/** A session whose child carries the given stdin, with no control request in flight. */
+export function sessionWithStdin(childStdin: unknown): Session {
+  return partialSession({ child: { stdin: childStdin } })
+}
+
+/** A started session over the given stdin, with no turn in flight. */
+export function liveSession(childStdin: unknown): Session {
+  return partialSession({
+    spec: { sessionId: SESSION_ID },
+    child: { stdin: childStdin },
+    events: [],
+    turns: new Map(),
+    pendingTurn: undefined,
+  })
 }
 
 /** Make a fresh role hook fixture directory under the Makina fixtures root. */

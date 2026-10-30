@@ -1,12 +1,7 @@
 import { expect, test } from "bun:test"
 import { sendTurn } from "../src/claude/roleProcessTurns.ts"
 import { asRefusal } from "../src/errorMessage.ts"
-import {
-  partialSession,
-  SESSION_ID,
-  STALLED_DEADLINE_MS,
-  stalledStdin,
-} from "./claudeRoleHarness.ts"
+import { liveSession, STALLED_DEADLINE_MS, stalledStdin } from "./claudeRoleHarness.ts"
 
 const ADMISSION = "msg_1"
 /** A deadline no test reaches unless it means to. */
@@ -23,17 +18,6 @@ function drainingStdin() {
       return true
     },
   }
-}
-
-/** A started session over the given stdin, with no turn in flight. */
-function liveSession(stdin: unknown) {
-  return partialSession({
-    spec: { sessionId: SESSION_ID },
-    child: { stdin },
-    events: [],
-    turns: new Map(),
-    pendingTurn: undefined,
-  })
 }
 
 test("a confirmed turn write keeps its turn in flight until the turn settles", async () => {
@@ -109,7 +93,7 @@ test("a turn whose signal is already aborted is refused before anything is reser
 })
 
 test("a turn refused by a closed stdin releases the turn and leaves the process usable", async () => {
-  const session = liveSession({ destroyed: true, writableEnded: false, write: () => false })
+  const session = liveSession(stalledStdin(true))
   await expect(
     sendTurn(
       session,
