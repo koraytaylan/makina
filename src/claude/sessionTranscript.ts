@@ -83,8 +83,13 @@ function attachTurnUsage(
   })
 }
 
+/**
+ * The one exit predicate every liveness judgement shares: a process whose exit is signalled counts as exited
+ * while its stdout still drains, before its exit event is recorded, so a turn lost in that window is never
+ * judged running and an interrupt or prompt never reaches a process that already refuses.
+ */
 export function hasExited(process: RoleProcess): boolean {
-  return process.events().some((event) => event.kind === "exit")
+  return process.exiting()
 }
 
 /** Every process the role has launched, oldest first; restarts keep their predecessors' events. */

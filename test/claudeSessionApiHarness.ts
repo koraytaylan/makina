@@ -8,7 +8,7 @@ import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
-import type { MainSessionFacts, TurnEvent } from "../src/claude/roleContract.ts"
+import type { CreateRoleProcess, MainSessionFacts, TurnEvent } from "../src/claude/roleContract.ts"
 import { createRoleSupervisor, ROLE_EXECUTABLE } from "../src/claude/roleProcesses.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
@@ -34,6 +34,12 @@ const UNKNOWN_SESSION = "session-2"
 const TURN_TOKENS = { input: 10, output: 4, reasoning: 0, cacheRead: 3, cacheWrite: 2 }
 const SONNET_HIGH = "sonnet#high"
 
+/** Real role processes for a harness: the launcher executable and the factory that spawns it. */
+interface RealRoles {
+  readonly executable: string
+  readonly createProcess: CreateRoleProcess
+}
+
 interface Harness {
   readonly runtime: ClaudeRoleRuntime
   readonly processes: FakeRoleProcess[]
@@ -50,7 +56,26 @@ interface Harness {
   gateNextStart: (gate: Promise<void>) => void
 }
 
-async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
+/** A factory of fake role processes, each recorded in `processes` with the start failure or gate queued for it. */
+function fakeProcessFactory(
+  processes: FakeRoleProcess[],
+  pendingStarts: Error[],
+  pendingGates: Promise<void>[],
+): CreateRoleProcess {
+  return () => {
+    const fake = new FakeRoleProcess()
+    const failure = pendingStarts.shift()
+    if (failure !== undefined) {
+      fake.failStart = failure
+    }
+    fake.startGate = pendingGates.shift()
+    processes.push(fake)
+    return fake
+  }
+}
+
+/** A harness whose supervisor starts fake processes, or the real ones when `real` names a launcher. */
+async function harness(makeScratch: () => Promise<string>, real?: RealRoles): Promise<Harness> {
   const stateRoot = await makeScratch()
   const processes: FakeRoleProcess[] = []
   const published: HostRequestPayload[] = []
@@ -62,18 +87,10 @@ async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
   const pendingGates: Promise<void>[] = []
   const runtime: ClaudeRoleRuntime = {
     roles: createRoleSupervisor({
-      executable: ROLE_EXECUTABLE,
+      executable: real?.executable ?? ROLE_EXECUTABLE,
       graceMs: 0,
-      createProcess: () => {
-        const fake = new FakeRoleProcess()
-        const failure = pendingStarts.shift()
-        if (failure !== undefined) {
-          fake.failStart = failure
-        }
-        fake.startGate = pendingGates.shift()
-        processes.push(fake)
-        return fake
-      },
+      createProcess:
+        real?.createProcess ?? fakeProcessFactory(processes, pendingStarts, pendingGates),
     }),
     bridge: {
       url: `http://${LOOPBACK_HOST}:1/mcp`,
@@ -130,8 +147,9 @@ function bind(h: Harness): void {
 /** A bound runtime, a fresh checkout and the main-session engine on it: the setup each session API test starts from. */
 async function boundSession(
   makeScratch: () => Promise<string>,
+  real?: RealRoles,
 ): Promise<{ h: Harness; directory: string; api: Api }> {
-  const h = await harness(makeScratch)
+  const h = await harness(makeScratch, real)
   bind(h)
   const directory = await checkout(makeScratch)
   return { h, directory, api: engine(directory, MAIN_SESSION) }

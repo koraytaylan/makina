@@ -26,11 +26,14 @@ if (import.meta.main) {
   runClaudeStub(process.argv.slice(2))
 }
 
-/** Writes an executable launcher that runs this stub with the current Bun, and returns its path. */
-export async function writeClaudeLauncher(directory: string): Promise<string> {
+/**
+ * Writes an executable launcher that runs this stub with the current Bun, and returns its path. `prelude`
+ * is shell that runs before the stub replaces the launcher, such as a descendant that outlives it.
+ */
+export async function writeClaudeLauncher(directory: string, prelude = ""): Promise<string> {
   const launcher = join(directory, ROLE_EXECUTABLE)
   const stub = fileURLToPath(import.meta.url)
-  await writeFile(launcher, `#!/bin/sh\nexec '${process.execPath}' '${stub}' "$@"\n`)
+  await writeFile(launcher, `#!/bin/sh\n${prelude}exec '${process.execPath}' '${stub}' "$@"\n`)
   await chmod(launcher, EXECUTABLE_MODE)
   return launcher
 }
