@@ -2,10 +2,17 @@ import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import type { RoleSupervisor } from "../src/claude/roleProcesses.ts"
+import {
+  createRoleSupervisor,
+  ROLE_EXECUTABLE,
+  type RoleSupervisor,
+} from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { removeSession } from "../src/claude/sessionRoles.ts"
 import type { RoleSession, SessionContext } from "../src/claude/sessionState.ts"
+import { signal } from "./claudeMcpHarness.ts"
+import { lifecycleRoleSpec } from "./claudeRoleLifecycleFixtures.ts"
+import { FakeRoleProcess } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -76,7 +83,7 @@ test("removing a role whose close succeeds deletes its state directory and forge
   expect(context.roles.has(SESSION_ID)).toBe(false)
 })
 
-test("a role whose close fails keeps its state directory, so its surviving pid record stays reapable", async () => {
+test("a role whose close fails keeps its state directory and launch records, so its surviving process stays reachable", async () => {
   const root = await realpath(await scratch())
   const failure = new Error("role process 42 did not exit after SIGKILL")
   const { supervisor, forgotten } = supervisorWith(failure)
@@ -85,5 +92,27 @@ test("a role whose close fails keeps its state directory, so its surviving pid r
     "did not exit after SIGKILL",
   )
   expect(existsSync(join(stateDir, PID_RECORD_FILE))).toBe(true)
-  expect(forgotten).toEqual([SESSION_ID])
+  expect(forgotten).toEqual([])
+})
+
+test("a removal after a failed drain keeps the surviving process tracked, so a later drain closes it", async () => {
+  const root = await realpath(await scratch())
+  const fake = new FakeRoleProcess()
+  fake.failClose = new Error("role process group could not be signalled")
+  const supervisor = createRoleSupervisor({
+    createProcess: () => fake,
+    executable: ROLE_EXECUTABLE,
+    graceMs: 0,
+  })
+  const { context, stateDir } = await roleWithState(root, supervisor)
+  await within(supervisor.start({ ...lifecycleRoleSpec(SESSION_ID), stateDir }, signal()), "start")
+  await expect(within(supervisor.drain(), "drain")).rejects.toThrow("failed to close")
+  await expect(within(removeSession(context, SESSION_ID), "removal")).rejects.toThrow(
+    "could not be signalled",
+  )
+  expect(supervisor.process(SESSION_ID)).toBe(fake)
+  expect(supervisor.handles(SESSION_ID)).toEqual([fake])
+  fake.failClose = undefined
+  await within(supervisor.drain(), "second drain")
+  expect(supervisor.process(SESSION_ID)).toBeUndefined()
 })

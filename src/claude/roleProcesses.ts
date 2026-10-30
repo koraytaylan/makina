@@ -223,42 +223,41 @@ async function superviseRole(role: LiveRole, state: SupervisorState): Promise<vo
  * map first, so a concurrent `end` cannot close it twice. It then waits for every close in flight,
  * including ones an earlier `end` started, so no role process outlives the drain.
  */
-async function drainLive(
-  live: Map<string, LiveRole>,
-  closes: RoleCloses,
-  options: RoleSupervisorOptions,
-): Promise<void> {
-  const roles = [...live.values()]
+async function drainLive(state: SupervisorState): Promise<void> {
+  const roles = [...state.live.values()]
   for (const role of roles) {
     role.draining = true
-    live.delete(role.spec.sessionId)
+    state.live.delete(role.spec.sessionId)
   }
   try {
     await settleAll(
-      roles.map((role) =>
-        beginClose(closes, role.spec.sessionId, closeRoleProcess(role, options.graceMs)),
-      ),
+      roles.map((role) => closeLiveRole(state, role)),
       (failed) => `${failed} role process(es) failed to close`,
     )
   } finally {
-    await Promise.all([...closes].map((close) => close.settled))
+    await Promise.all([...state.closes].map((close) => close.settled))
   }
 }
 
 /**
- * Ends one live role without a restart. A close that fails keeps the role live: its process still runs,
- * so a later drain closes it again and waits for that close.
+ * Closes one role already taken out of the live map. A close that fails puts the role back: its process
+ * still runs, so a later end or drain closes it again and waits for that close.
  */
-function endLiveRole(state: SupervisorState, role: LiveRole): Promise<void> {
+function closeLiveRole(state: SupervisorState, role: LiveRole): Promise<void> {
   const { live, closes, options } = state
   const { sessionId } = role.spec
-  role.draining = true
-  live.delete(sessionId)
   const close = closeRoleProcess(role, options.graceMs).catch((error: unknown) => {
     live.set(sessionId, role)
     throw error
   })
   return beginClose(closes, sessionId, close)
+}
+
+/** Ends one live role without a restart; a failed close leaves the role live (see closeLiveRole). */
+function endLiveRole(state: SupervisorState, role: LiveRole): Promise<void> {
+  role.draining = true
+  state.live.delete(role.spec.sessionId)
+  return closeLiveRole(state, role)
 }
 
 /** Creates the supervisor of one engine's roles over a process driver. */
@@ -320,7 +319,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
     },
     drain: () => {
       draining = true
-      return drainLive(live, closes, options)
+      return drainLive(state)
     },
   }
 }

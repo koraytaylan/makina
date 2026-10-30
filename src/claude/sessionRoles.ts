@@ -290,7 +290,7 @@ export async function clearRoleEnvironment(
   )
 }
 
-/** Forgets the role first, so no new call reaches it, then closes it and deletes its state directory. */
+/** Unmaps the role first, so no new call reaches it; its launch records and state go only once its close succeeded. */
 export async function removeSession(context: SessionContext, sessionId: string): Promise<void> {
   const role = context.roles.get(sessionId)
   if (role === undefined) {
@@ -303,12 +303,9 @@ export async function removeSession(context: SessionContext, sessionId: string):
       async () => {
         await closeRole(role)
         closed = true
+        role.roles?.forget(sessionId)
       },
       () => removeStateDirectory(role, closed),
-      () => {
-        role.roles?.forget(sessionId)
-        return Promise.resolve()
-      },
     ],
     `${ROLE_CLEANUP_LABEL} ${role.sessionId} removal`,
   )

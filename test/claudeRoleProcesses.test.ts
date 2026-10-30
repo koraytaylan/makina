@@ -222,3 +222,18 @@ test("a role whose close fails stays tracked, so a drain closes it again and rep
   expect(drainFailure.message).toContain("role process(es) failed to close")
   expect(fake.made[0]?.closes()).toBe(2)
 })
+
+test("a drain whose close fails keeps the role tracked, so its process and launch records stay reachable", async () => {
+  const fake = fakeRoles(() => ({ closeError: new Error("EPERM") }))
+  const supervisor = supervisorOver(fake.create)
+  await within(supervisor.start(lifecycleRoleSpec("stuck"), signal()), LABEL)
+  expect((await failureOf(supervisor.drain())).message).toContain(
+    "role process(es) failed to close",
+  )
+  expect(supervisor.process("stuck")).toBeDefined()
+  expect(supervisor.handles("stuck")).toHaveLength(1)
+  expect((await failureOf(supervisor.drain())).message).toContain(
+    "role process(es) failed to close",
+  )
+  expect(fake.made[0]?.closes()).toBe(2)
+})
