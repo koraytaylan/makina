@@ -1,7 +1,7 @@
 /**
  * The role hook's judgement of file tools (Read, Grep, Glob, Edit, Write, NotebookEdit): protected state,
- * then the rules, then write confinement. A Glob is judged on its search path and on its pattern's static
- * prefix, so a pattern cannot name state the search path does not.
+ * then the write-confinement refusals, then the rules. A Glob is judged on its search path and on its
+ * pattern's static prefix, so a pattern cannot name state the search path does not.
  */
 
 import { relative, resolve } from "node:path"
