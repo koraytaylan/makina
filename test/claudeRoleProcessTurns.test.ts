@@ -12,6 +12,7 @@ import {
   MAX_TERMINAL_EVENTS_PAST_BOUND,
 } from "../src/claude/roleSession.ts"
 import { asRefusal } from "../src/errorMessage.ts"
+import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   ABORT_AFTER_MS,
   CLOSE_GRACE_MS,
@@ -25,7 +26,6 @@ import {
   launchRecord,
   NO_SIGNAL,
   runTurn,
-  SESSION_ID,
   SHORT_GRACE_MS,
   startRejection,
   startStub,

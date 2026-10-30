@@ -7,13 +7,13 @@ import { readPidRecord } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE, ROLE_RECORD_MALFORMED } from "../src/claude/roleProcessStart.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../src/fsPath.ts"
 import { signalProcessGroup } from "../src/runShell.ts"
+import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
   launchRecord,
   NO_SIGNAL,
   runTurn,
-  SESSION_ID,
   startRejection,
   startRole,
   startStub,

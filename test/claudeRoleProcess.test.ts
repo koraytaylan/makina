@@ -13,6 +13,7 @@ import {
 import { MAX_ABANDONED_CONTROL_REQUESTS, ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   ABANDON_AFTER_MS,
   CLOSE_GRACE_MS,
@@ -22,7 +23,6 @@ import {
   NO_SIGNAL,
   PATH_VARIABLE,
   runTurn,
-  SESSION_ID,
   startRejection,
   startRole,
   startStub,

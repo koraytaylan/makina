@@ -5,6 +5,7 @@ import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
+import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
@@ -12,7 +13,6 @@ import {
   NO_SIGNAL,
   OTHER_SESSION_ID,
   runTurn,
-  SESSION_ID,
   startRejection,
   startRole,
   startStub,
