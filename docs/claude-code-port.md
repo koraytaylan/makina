@@ -316,20 +316,23 @@ bridge credential; a role's rules are sealed by digest; a dead engine's roles ar
 reaped and a live engine's are not; a start after drain is refused; a late
 interrupt acknowledgement no longer kills a role; an end or drain that meets a role
 already closing waits for that close, which still counts against the role cap, and a
-start of that session is refused until the close settles. The completion review of Phase 3
+start of that session is refused until the close settles; an end or drain that meets a
+role's initial start cancels that start; one unverifiable pid record is logged and kept
+while the other records are still reaped; a saved run whose invoking session can no
+longer be read reports to the loaded conversation. The completion review of Phase 3
 closed these as well: a role process never runs the mod's bridge work; the
 PreToolUse hook is registered with `onFailure: "block"`, so a crashed or
 timed-out hook blocks the call; a role's `--settings` refuse cross-session
 messages; a restart after an unattended start is not bound to the prompt's
-signal; a role resumes only after a turn was written (`turnSent` in the role
-record); the in-flight bound is reserved before the body is read; a start beside
+signal; a role resumes only after Claude answered a turn (`turnSent` in the role
+record, written before the process exit settles); the in-flight bound is reserved before the body is read; a start beside
 another live engine's process is refused; a prompt queued behind a remove or an
 aborted prompt starts nothing; an interrupted turn is billed from its assistant
 usage, a lower bound since those records carry stream-start usage snapshots; the close escalation is bounded and reports a failed group signal; each
 role process's event record is bounded; skills and auto memory are disabled in
 role processes; project and local settings in a role's writable checkout never
-load (`--setting-sources user`); and the constitution's JSDoc and duplication rules are met for
-the Phase 3 files.
+load (`--setting-sources user`); and the per-role stream log, which nothing read back, is
+gone, so every role state write is atomic.
 
 Open items, each with the blocker that keeps it open. None waives a Safety article.
 
