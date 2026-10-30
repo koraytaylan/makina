@@ -58,7 +58,10 @@ type RoleStreamLine =
   | RoleEventLine
   | RoleIgnoredLine
 
-/** Parses one stream line; throws on anything that is not a recognised, well-typed record. */
+/**
+ * Parses one stream line. Throws when the line is not a typed JSON object or a recognised record is
+ * malformed; a record type the engine does not use is returned as ignored.
+ */
 function parseRoleStreamLine(line: string): RoleStreamLine {
   const record: unknown = JSON.parse(line)
   if (!isPlainRecord(record) || typeof record.type !== "string") {
