@@ -1,10 +1,7 @@
 import { expect, test } from "bun:test"
-import {
-  MAX_ABANDONED_CONTROL_REQUESTS,
-  type Session,
-  sendControl,
-} from "../src/claude/roleSession.ts"
+import { MAX_ABANDONED_CONTROL_REQUESTS, sendControl } from "../src/claude/roleSession.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import { partialSession } from "./claudeRoleHarness.ts"
 
 const INTERRUPT = { subtype: "interrupt" }
 
@@ -12,13 +9,8 @@ const INTERRUPT = { subtype: "interrupt" }
 const REFUSED_DEADLINE_MS = 1000
 
 /** A session whose child carries the given stdin, with no control request in flight. */
-function sessionWithStdin(stdin: unknown): Session {
-  return {
-    child: { stdin },
-    controls: new Map(),
-    abandoned: new Set(),
-    failure: undefined,
-  } as unknown as Session
+function sessionWithStdin(stdin: unknown) {
+  return partialSession({ child: { stdin } })
 }
 
 test("refused control writes are never recorded as abandoned, so they never reach the bound", async () => {

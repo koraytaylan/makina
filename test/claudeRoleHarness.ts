@@ -5,6 +5,7 @@ import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
 import { RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { rulesFileDigest } from "../src/claude/roleRules.ts"
+import type { Session } from "../src/claude/roleSession.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
@@ -29,6 +30,14 @@ function confinementFor(confined: boolean, confinement: Confinement): Confinemen
     return undefined
   }
   return confinement
+}
+
+/**
+ * A role session holding only the fields a step under test sets; the rest start as a fresh session's
+ * empty collections or unset fields. The one cast of a partial session lives here.
+ */
+export function partialSession(fields: Partial<Record<keyof Session, unknown>>): Session {
+  return { controls: new Map(), abandoned: new Set(), failure: undefined, ...fields } as Session
 }
 
 /** Fixture directories for the role hook suites, removed after each test. */
