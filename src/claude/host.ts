@@ -111,6 +111,7 @@ function engineHostParts(
   const host: MakinaHost = {
     sessions: createClaudeSessionApi({ sessionId: config.sessionId, projectDir: directory }),
     directory,
+    currentSessionId: config.sessionId,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
     // Each role runs as a headless Claude Code process; config refuses a concurrency the host cannot start.

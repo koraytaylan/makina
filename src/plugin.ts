@@ -152,6 +152,11 @@ export interface MakinaHost {
   readonly sessions: { readonly api: SessionApi; readonly dispose: () => Promise<void> }
   /** Directory this instance loaded for, read when needed; undefined skips auto-resume. */
   readonly directory: string | undefined
+  /**
+   * The conversation this instance is loaded into, when the host knows it. A saved run whose invoking
+   * session can no longer be read reports to this conversation instead.
+   */
+  readonly currentSessionId?: string
   /** Bounded, fail-closed catalog check of one model reference. */
   readonly modelExists: ReadinessModelLookup
   /** Install the tools in order; the returned dispose removes them. */
@@ -328,7 +333,8 @@ export async function startMakina(
     )
   }
   if (host.resumesSavedRuns !== false) {
-    holdAutoResume({ ...workflows, directory: host.directory, lockWait: autoResumeLockWait }, log)
+    const { directory, currentSessionId } = host
+    holdAutoResume({ ...workflows, directory, currentSessionId, lockWait: autoResumeLockWait }, log)
   }
   return async () => {
     lifetime.end()
@@ -425,6 +431,8 @@ type AutoResumeScope = Pick<
 > & {
   /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
   directory: string | undefined
+  /** This instance's own conversation, the fallback a saved run reports to once its invoking session is unreadable. */
+  currentSessionId: string | undefined
   /** Backoff budget for a predecessor's still-held run lock. */
   lockWait: LockWaitBudget
 }
@@ -572,6 +580,33 @@ async function hostsResume(input: ResumeInput): Promise<boolean> {
   }
 }
 
+/**
+ * The checkpoint with its invoking session replaced by this instance's conversation when the saved
+ * one can no longer be read. A saved session that ended, or that belongs to an earlier Claude Code
+ * session, refuses every notice, so the run's report and notices would never reach the chat.
+ */
+async function reportingCheckpoint(
+  input: ResumeInput,
+  checkpoint: ResumableCheckpoint,
+): Promise<ResumableCheckpoint> {
+  const { api, currentSessionId, lifetime, log, slug } = input
+  const saved = checkpoint.invokingSessionID
+  if (currentSessionId === undefined || saved === currentSessionId) {
+    return checkpoint
+  }
+  try {
+    await sessionLocation(api, saved, lifetime.signal)
+    return checkpoint
+  } catch (error) {
+    log(
+      `makina auto-resume for ${slug} reports to this conversation; its invoking session is unreadable: ${errorMessage(error)}`,
+    )
+    const reporting: ResumableCheckpoint = { ...checkpoint }
+    reporting.invokingSessionID = currentSessionId
+    return reporting
+  }
+}
+
 /** A directory's real path, or its resolved form when it no longer exists. */
 async function canonicalDirectory(directory: string): Promise<string> {
   return (await unlessAbsent(realpath(directory))) ?? resolve(directory)
@@ -601,13 +636,14 @@ interface LoadedResume {
 async function noticeResumeHeld(input: ResumeInput, message: string): Promise<void> {
   const { log, root, slug } = input
   const cause = `deferred because the run lock is still held (${message})`
-  const checkpoint = await loadCheckpoint(root, slug).catch(() => undefined)
-  if (!checkpoint?.invokingSessionID) {
+  const saved = await loadCheckpoint(root, slug).catch(() => undefined)
+  if (!saved?.invokingSessionID) {
     log(`makina auto-resume for ${slug} ${cause}; the next host reload retries it`)
     return
   }
+  const checkpoint = await reportingCheckpoint(input, saved as ResumableCheckpoint)
   await noticeResumeNotStarted(
-    { ...input, checkpoint: checkpoint as ResumableCheckpoint },
+    { ...input, checkpoint },
     cause,
     heldResumeAdvice(checkpoint.planDir),
   )
@@ -707,7 +743,8 @@ async function startWhenLockReleases(
  */
 async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Promise<ResumeOutcome> {
   const { root, slug } = input
-  const checkpoint = await resumableCheckpoint(root, slug)
+  const saved = await resumableCheckpoint(root, slug)
+  const checkpoint = saved && (await reportingCheckpoint(input, saved))
   loaded.checkpoint = checkpoint
   if (!checkpoint) {
     clearAutoResumeMarker(root, slug)

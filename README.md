@@ -518,7 +518,9 @@ Loads that find no marker leave saved runs alone without logging anything. When 
 is reported as final with the manual `/makina-implement` command. When the
 saved run is not resumed — its preflight refuses, resumption fails, or the
 reload cap is reached — the invoking session receives a report naming the
-actual cause and the manual `/makina-implement` command; a malformed saved
+actual cause and the manual `/makina-implement` command; when that session
+can no longer be read (ended, or from an earlier Claude Code session) the
+report goes to the conversation the run was reloaded into; a malformed saved
 checkpoint clears its marker instead of being retried on every load. A user
 or dashboard stop never auto-resumes, even when an unload also leaves a marker:
 only a checkpoint whose stop cause is exactly `interrupted: plugin unloaded`, optionally followed by a `; concurrent failure: …` suffix, qualifies; repeated host reloads are capped at three

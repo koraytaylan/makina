@@ -9,12 +9,15 @@ import {
   saveCheckpoint,
   selfRepairIsLive,
 } from "../src/checkpoint.ts"
+import type { CreateClaudeHost } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { RoleSupervisor } from "../src/claude/roleProcesses.ts"
+import { interruptedCause } from "../src/factoryContext.ts"
 import { gitOk } from "../src/git.ts"
 import { planDirPath } from "../src/planPaths.ts"
-import { startMakina } from "../src/plugin.ts"
+import { MAX_AUTO_RESUME_ATTEMPTS, startMakina } from "../src/plugin.ts"
+import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { engineConfig, serveUntilAborted, WAIT_LABEL } from "./claudeLifecycleFixtures.ts"
 import { framedInput, SESSION_ID } from "./claudeMcpHarness.ts"
@@ -64,6 +67,36 @@ test("an engine that cannot drive role sessions neither marks nor locks another 
   expect(await selfRepairIsLive(root, slug)).toBe(false)
   expect((await loadCheckpoint(root, slug))?.phase).toBe("failed")
 })
+
+/**
+ * A session API that knows one live session, as the Claude Code engine does: any other session id is
+ * refused, and every prompt the live session receives is recorded by its text.
+ */
+function liveSessionApi(
+  live: string,
+  directory: string,
+  prompts: string[],
+  refused: string[],
+): SessionApi {
+  const notThis = (sessionId: string): Promise<never> =>
+    Promise.reject(new Error(`session ${sessionId} is not this session`))
+  return {
+    get: (input: Parameters<SessionApi["get"]>[0]) => {
+      if (input.sessionID !== live) {
+        return notThis(input.sessionID)
+      }
+      return Promise.resolve({ id: live, directory })
+    },
+    prompt: (input: Parameters<SessionApi["prompt"]>[0]) => {
+      if (input.sessionID !== live) {
+        refused.push(input.sessionID)
+        return notThis(input.sessionID)
+      }
+      prompts.push(input.text)
+      return Promise.resolve(undefined)
+    },
+  } as unknown as SessionApi
+}
 
 /** A role supervisor when `enabled` (a role driver exists), or undefined when this engine drives no roles. */
 function roleDriver(enabled: boolean): RoleSupervisor | undefined {
@@ -131,4 +164,53 @@ test("the auto-resume marker of an unloaded run is read on load and cleared once
   )
   expect(calls.length).toBeGreaterThan(0)
   expect(readAutoResumeMarker(root, slug)).toBeUndefined()
+})
+
+test("a saved run whose invoking session is unreadable reports its skipped resume to this conversation", async () => {
+  const root = await scratch()
+  const slug = "0001-stale-invoker"
+  const staleSession = "ses_from_an_earlier_session"
+  await savedRun(root, slug, "stopped", staleSession)
+  const saved = await within(loadCheckpoint(root, slug), LABEL)
+  if (saved === undefined) {
+    throw new Error("the saved run was not written")
+  }
+  await saveCheckpoint(root, { ...saved, stopReason: interruptedCause(UNLOAD_REASON) })
+  await writeAutoResumeMarker(root, slug, {
+    at: Date.now(),
+    attempts: MAX_AUTO_RESUME_ATTEMPTS,
+    reason: UNLOAD_REASON,
+  })
+  const prompts: string[] = []
+  const refused: string[] = []
+  const createHost: CreateClaudeHost = (config) => {
+    const parts = createClaudeHost(config)
+    return {
+      ...parts,
+      host: {
+        ...parts.host,
+        sessions: {
+          api: liveSessionApi(SESSION_ID, root, prompts, refused),
+          dispose: () => Promise.resolve(),
+        },
+      },
+    }
+  }
+  const lifecycle = await within(
+    startClaudeServer(engineConfig(root, SESSION_ID), eventQueue([]), {
+      createHost,
+      serve: serveUntilAborted(),
+      roles: roleDriver(true),
+    }),
+    WAIT_LABEL,
+  )
+  const controller = new AbortController()
+  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
+  await pollUntil(() => prompts.length > 0, POLL)
+  controller.abort()
+  await within(running, LABEL)
+  expect(refused).toEqual([])
+  expect(prompts).toHaveLength(1)
+  expect(prompts[0]).toContain(`Makina did not auto-resume ${planDirPath(root, slug)}`)
+  expect(prompts[0]).toContain("skipped after 3 host reload attempts")
 })
