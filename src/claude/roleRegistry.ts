@@ -207,6 +207,5 @@ export {
   FACTS_INVALID_MESSAGE,
   MAX_FACT_LENGTH,
   tokenMatches,
-  tokensEqual,
   UNAUTHORIZED_MESSAGE,
 }
