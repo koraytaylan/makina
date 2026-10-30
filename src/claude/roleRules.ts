@@ -254,6 +254,7 @@ export {
   BYTES_PER_KIBIBYTE,
   bridgeToolNamesOf,
   MAX_ROLE_RULES,
+  MAX_RULE_TEXT_LENGTH,
   MAX_RULES_FILE_BYTES,
   parseRoleRulesFile,
   parseRules,

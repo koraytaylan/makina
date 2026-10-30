@@ -37,6 +37,17 @@ const OVER_CAP_PADDING = MAX_MCP_LINE_BYTES
 const EMPTY_BEARER = `${BEARER_SCHEME} `
 
 /** Body of a `task` tools/call request; the id tells the requests of one burst apart. */
+/** Registers a role with one `task` tool, initializes it, and returns the headers of its raw requests. */
+async function initializedRoleHeaders(
+  bridge: ReturnType<typeof openBridge>,
+  sessionId: string,
+  invoke: RoleToolInvoker,
+): Promise<Record<string, string>> {
+  const { token } = bridge.register({ sessionId, tools: ["task"], invoke })
+  await initialize(bridge, { sessionId, token })
+  return roleHeaders(token, sessionId)
+}
+
 const toolCallBody = (id: number): string =>
   JSON.stringify({
     jsonrpc: "2.0",
@@ -224,10 +235,7 @@ test("requests past the role's in-flight bound are 429 until one settles, and th
       )
     })
   }
-  const { token } = bridge.register({ sessionId, tools: ["task"], invoke })
-  const role = { sessionId, token }
-  const headers = roleHeaders(token, sessionId)
-  await initialize(bridge, role)
+  const headers = await initializedRoleHeaders(bridge, sessionId, invoke)
   const held: Promise<Response>[] = []
   try {
     for (let id = 1; id <= MAX_ROLE_REQUESTS_IN_FLIGHT; id += 1) {
@@ -256,14 +264,7 @@ test("requests past the role's in-flight bound are 429 until one settles, and th
 test("requests whose bodies are still arriving count against the role's in-flight bound", async () => {
   const bridge = openBridge()
   const sessionId = crypto.randomUUID()
-  const { token } = bridge.register({
-    sessionId,
-    tools: ["task"],
-    invoke: recordingRoleInvoker([]),
-  })
-  const role = { sessionId, token }
-  const headers = roleHeaders(token, sessionId)
-  await initialize(bridge, role)
+  const headers = await initializedRoleHeaders(bridge, sessionId, recordingRoleInvoker([]))
   const encoder = new TextEncoder()
   const controllers: ReadableStreamDefaultController<Uint8Array>[] = []
   const held: Promise<Response>[] = []
