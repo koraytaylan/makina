@@ -14,7 +14,7 @@ import {
   type RoleProcess,
   type RoleSpec,
 } from "./roleContract.ts"
-import { GroupUngroupableError } from "./roleProcessStream.ts"
+import { GroupUngroupableError } from "./roleProcessExit.ts"
 
 /**
  * Named cap on tracked role processes, closing ones included. It equals the host's default concurrent

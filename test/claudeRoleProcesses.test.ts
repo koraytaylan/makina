@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { GroupUngroupableError } from "../src/claude/roleProcessStream.ts"
+import { GroupUngroupableError } from "../src/claude/roleProcessExit.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {
   failureOf,
