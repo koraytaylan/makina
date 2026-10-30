@@ -17,10 +17,10 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import { compareCodeUnits } from "../src/compare.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import {
   approvePlanningBranch,
@@ -49,7 +49,10 @@ const restoreEnv = captureEnv(["XDG_STATE_HOME"])
 const cleanup: string[] = []
 
 beforeEach(async () => {
-  const stateHome = await realpath(await mkdtemp(join(tmpdir(), "planning-branch-state-")))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const stateHome = await realpath(
+    await mkdtemp(join(fixtureScratchRoot(), "planning-branch-state-")),
+  )
   cleanup.push(stateHome)
   process.env.XDG_STATE_HOME = stateHome
 })
@@ -61,7 +64,8 @@ afterEach(async () => {
 
 /** A committed repository on `main` whose execution witness needs the seeded fixture. */
 async function fixture(): Promise<string> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "planning-branch-")))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await realpath(await mkdtemp(join(fixtureScratchRoot(), "planning-branch-")))
   cleanup.push(root)
   await mathRepository(root, 'base_branch = "main"\n')
   return root
@@ -112,7 +116,10 @@ test(
 test(
   "approval accepts a planning home reached through a symlinked state home",
   async () => {
-    const real = await realpath(await mkdtemp(join(tmpdir(), "planning-branch-real-state-")))
+    await mkdir(fixtureScratchRoot(), { recursive: true })
+    const real = await realpath(
+      await mkdtemp(join(fixtureScratchRoot(), "planning-branch-real-state-")),
+    )
     const link = `${real}-link`
     cleanup.push(real, link)
     await symlink(real, link)

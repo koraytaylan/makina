@@ -1,13 +1,12 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { writeFileSync } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { liveApprovals } from "../src/approvalControl.ts"
 import { errorMessage } from "../src/errorMessage.ts"
-import { buildDirectory, executionEnvironment } from "../src/execution.ts"
+import { buildDirectory, executionEnvironment, fixtureScratchRoot } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
@@ -79,9 +78,10 @@ const restoreEnv = captureEnv(["XDG_STATE_HOME"])
 let stateHome = ""
 
 // Planning worktrees, records and approval locks live under a private state home, never the user's.
-// Resolved so worktree path checks hold behind a symlinked tmpdir.
+// Resolved so worktree path checks hold behind a symlinked fixture root.
 beforeEach(async () => {
-  stateHome = await realpath(await mkdtemp(join(tmpdir(), "planning-state-")))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  stateHome = await realpath(await mkdtemp(join(fixtureScratchRoot(), "planning-state-")))
   process.env.XDG_STATE_HOME = stateHome
 })
 
@@ -93,7 +93,8 @@ afterEach(async () => {
 })
 
 async function fixture(concurrency = 1): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "planning-test-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "planning-test-"))
   roots.push(root)
   await mathRepository(
     root,
