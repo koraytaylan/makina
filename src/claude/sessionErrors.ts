@@ -4,18 +4,18 @@
 
 import { asRefusal } from "../errorMessage.ts"
 
-/** Refusal for a session id this engine neither owns as its main session nor reserved as a role. */
-const NOT_THIS_SESSION = "session is not this Claude Code session"
-
-/** The not-this-session refusal as a host refusal message, the text tests assert `notThisSession()` rejects with. */
-export const NOT_THIS_SESSION_REFUSAL = asRefusal(NOT_THIS_SESSION)
+/**
+ * The text every not-this-session rejection carries: notThisSession() builds its error from it, so
+ * a caller that asserts the rejection compares against the same string the engine rejects with.
+ */
+export const NOT_THIS_SESSION_REFUSAL = asRefusal("session is not this Claude Code session")
 
 export function refusal(message: string): Error {
   return new Error(asRefusal(message))
 }
 
 export function notThisSession(): Error {
-  return refusal(NOT_THIS_SESSION)
+  return new Error(NOT_THIS_SESSION_REFUSAL)
 }
 
 /** Runs `work` so that a synchronous throw settles as a rejection, like every SessionApi call. */
