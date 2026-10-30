@@ -147,6 +147,11 @@ function moveSession(context: SessionContext, sessionId: string, directory: stri
   }
 }
 
+/** The caller's signal, or the host request bound when the caller gave none. */
+function hostRequestSignal(signal: AbortSignal | undefined): AbortSignal {
+  return signal ?? AbortSignal.timeout(HOST_REQUEST_TIMEOUT_MS)
+}
+
 function promptSession(
   context: SessionContext,
   input: PromptInput,
@@ -167,7 +172,7 @@ function promptSession(
     if (context.roles.get(role.sessionId) !== role) {
       return Promise.reject(notThisSession())
     }
-    const promptSignal = signal ?? AbortSignal.timeout(HOST_REQUEST_TIMEOUT_MS)
+    const promptSignal = hostRequestSignal(signal)
     if (promptSignal.aborted) {
       return Promise.reject(
         refusal(`prompt to role session ${role.sessionId} was aborted before it was sent`),
@@ -196,10 +201,7 @@ function waitSession(
   if (isMainSession(context, sessionId)) {
     throw mainTranscriptRefusal("turn")
   }
-  return waitRole(
-    ownedRole(context, sessionId),
-    signal ?? AbortSignal.timeout(HOST_REQUEST_TIMEOUT_MS),
-  )
+  return waitRole(ownedRole(context, sessionId), hostRequestSignal(signal))
 }
 
 function contextSession(context: SessionContext, sessionId: string): TranscriptMessage[] {
@@ -217,10 +219,7 @@ function interruptSessionApi(
   if (isMainSession(context, sessionId)) {
     throw refusal("the main session's turn is interrupted through the mod, not the engine")
   }
-  return interruptRoleTurn(
-    ownedRole(context, sessionId),
-    signal ?? AbortSignal.timeout(HOST_REQUEST_TIMEOUT_MS),
-  )
+  return interruptRoleTurn(ownedRole(context, sessionId), hostRequestSignal(signal))
 }
 
 /** Builds the SessionApi for one engine instance; the process-wide role runtime is read at each call. */
