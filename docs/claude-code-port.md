@@ -38,7 +38,7 @@ OpenCode-specific (see Known gaps).
 
 ```text
 Claude Code session
-├─ mod (hooks/register.ts)       thin host adapter, no Node APIs
+├─ mod (src/claude/register.ts)  thin host adapter, no Node APIs
 │   ├─ commands, panes, band, status line, toasts, dialogs
 │   ├─ role control: interrupt and stop markers for engine-spawned roles
 │   ├─ tool.call hook: per-role permission enforcement
