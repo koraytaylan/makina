@@ -18,12 +18,12 @@ import {
   MAIN_SESSION,
   promptedRole,
   refusalOf,
-  TMP_VARIABLE,
   TURN_TOKENS,
   turn,
   UNKNOWN_SESSION,
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
+import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pollUntil, within } from "./timing.ts"
 

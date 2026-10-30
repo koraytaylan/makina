@@ -20,6 +20,7 @@ import type { GroupSignal } from "../src/claude/roleSession.ts"
 import { settleAll } from "../src/dispose.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { unlessMissing } from "../src/fsPath.ts"
+import { TMP_VARIABLE } from "./env.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { within } from "./timing.ts"
 
@@ -39,7 +40,6 @@ const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
 const OTHER_SESSION_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
 const NO_SIGNAL = new AbortController().signal
 const EXIT_WAIT_MS = 10_000
-const TMP_VARIABLE = "TMPDIR"
 const PATH_VARIABLE = "PATH"
 /** Modulus that keeps the low nine permission bits of a file mode. */
 const OCTAL_MODE_BITS = 0o1000
@@ -302,7 +302,6 @@ export {
   startRejection,
   startRole,
   startStub,
-  TMP_VARIABLE,
   treeSnapshot,
   turnEventsOf,
   undeliverableGroupSignal,

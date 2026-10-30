@@ -3,6 +3,9 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 
+/** The environment variable that points a role or session process at its scratch directory. */
+const TMP_VARIABLE = "TMPDIR"
+
 /** Set `name` to `value`, or delete it when `value` is undefined. */
 function assignEnv(name: string, value: string | undefined): void {
   if (value === undefined) {
@@ -60,3 +63,5 @@ export async function withStateHome<T>(
     await rm(stateHome, { recursive: true, force: true })
   }
 }
+
+export { TMP_VARIABLE }

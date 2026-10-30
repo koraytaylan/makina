@@ -10,8 +10,8 @@ import {
   SESSION_ID,
   startRole,
   startStub,
-  TMP_VARIABLE,
 } from "./claudeRoleProcessHarness.ts"
+import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { STUB_RECORD } from "./fixtures/claudeStubNames.ts"

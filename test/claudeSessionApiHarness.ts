@@ -16,6 +16,7 @@ import { errorMessage } from "../src/errorMessage.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import { FakeRoleProcess } from "./claudeRoleProcessHarness.ts"
+import { TMP_VARIABLE } from "./env.ts"
 import { initTestRepository } from "./execution.ts"
 
 /**
@@ -26,7 +27,6 @@ import { initTestRepository } from "./execution.ts"
 type Api = SessionApi & { readonly bindsCheckoutAtCreate: true }
 
 const PROMPT_ID_FIELD = "promptID"
-const TMP_VARIABLE = "TMPDIR"
 /** Bound on the clearEnvironment test: it waits out the stop grace while its turn keeps running. */
 const CLEAR_TEST_TIMEOUT_MS = 15_000
 const MAIN_SESSION = "ses_main"
@@ -217,7 +217,6 @@ export {
   promptedRole,
   refusalOf,
   SONNET_HIGH,
-  TMP_VARIABLE,
   TURN_TOKENS,
   turn,
   UNKNOWN_SESSION,

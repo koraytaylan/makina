@@ -29,11 +29,11 @@ import {
   SHORT_GRACE_MS,
   startRejection,
   startStub,
-  TMP_VARIABLE,
   treeSnapshot,
   turnEventsOf,
   undeliverableGroupSignal,
 } from "./claudeRoleProcessHarness.ts"
+import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { STUB_MODE, STUB_RECORD } from "./fixtures/claudeStubNames.ts"

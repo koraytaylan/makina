@@ -16,10 +16,10 @@ import {
   promptedRole,
   refusalOf,
   SONNET_HIGH,
-  TMP_VARIABLE,
   UNKNOWN_SESSION,
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
+import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-session-api-")

@@ -26,10 +26,10 @@ import {
   startRejection,
   startRole,
   startStub,
-  TMP_VARIABLE,
   treeSnapshot,
   turnEventsOf,
 } from "./claudeRoleProcessHarness.ts"
+import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import {
