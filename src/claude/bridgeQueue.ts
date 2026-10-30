@@ -150,5 +150,5 @@ function createBridgeQueue(): BridgeProducer {
   }
 }
 
-export type { BridgeProducer, EnqueueAccepted, EnqueueResult }
+export type { BridgeProducer, EnqueueResult }
 export { BRIDGE_QUEUE_REGISTRY_NAME, createBridgeQueue }
