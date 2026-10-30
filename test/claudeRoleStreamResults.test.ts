@@ -1,16 +1,13 @@
 import { expect, test } from "bun:test"
 import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
-import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
+import { parseRoleStreamLine, UNSPECIFIED_CONTROL_ERROR } from "../src/claude/roleStream.ts"
+import { SESSION_ID } from "./claudeRoleHarness.ts"
 import { wireLine } from "./fixtures/claudeStubRecords.ts"
-
-const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
-
-const line = (record: unknown): string => wireLine(record)
 
 test("a successful control response carries its payload", () => {
   expect(
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "control_response",
         response: { subtype: "success", requestId: "req-1", response: { pid: 42 } },
       }),
@@ -18,7 +15,7 @@ test("a successful control response carries its payload", () => {
   ).toEqual({ kind: "control", requestId: "req-1", error: undefined, response: { pid: 42 } })
   expect(
     parseRoleStreamLine(
-      line({ type: "control_response", response: { subtype: "success", requestId: "req-2" } }),
+      wireLine({ type: "control_response", response: { subtype: "success", requestId: "req-2" } }),
     ),
   ).toEqual({ kind: "control", requestId: "req-2", error: undefined, response: {} })
 })
@@ -26,7 +23,7 @@ test("a successful control response carries its payload", () => {
 test("an error control response carries its error text", () => {
   expect(
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "control_response",
         response: { subtype: "error", requestId: "req-3", error: "nothing to interrupt" },
       }),
@@ -34,15 +31,15 @@ test("an error control response carries its error text", () => {
   ).toEqual({ kind: "control", requestId: "req-3", error: "nothing to interrupt", response: {} })
   expect(
     parseRoleStreamLine(
-      line({ type: "control_response", response: { subtype: "error", requestId: "req-4" } }),
+      wireLine({ type: "control_response", response: { subtype: "error", requestId: "req-4" } }),
     ),
-  ).toMatchObject({ error: "unspecified error" })
+  ).toMatchObject({ error: UNSPECIFIED_CONTROL_ERROR })
 })
 
 test("a control response of an unknown subtype is refused", () => {
   expect(() =>
     parseRoleStreamLine(
-      line({ type: "control_response", response: { subtype: "pending", requestId: "req-5" } }),
+      wireLine({ type: "control_response", response: { subtype: "pending", requestId: "req-5" } }),
     ),
   ).toThrow("role control response has an unknown subtype")
 })
@@ -50,7 +47,7 @@ test("a control response of an unknown subtype is refused", () => {
 test("an automatic compaction is classified with its event id and pre-compaction size", () => {
   expect(
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "system",
         subtype: "compact_boundary",
         uuid: "event-1",
@@ -66,7 +63,7 @@ test("an automatic compaction is classified with its event id and pre-compaction
 test("a compaction without a pre-compaction size keeps it undefined", () => {
   expect(
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "system",
         subtype: "compact_boundary",
         uuid: "event-2",
@@ -82,7 +79,7 @@ test("a compaction without a pre-compaction size keeps it undefined", () => {
 test("a compaction with an unknown trigger or a negative size is refused", () => {
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "system",
         subtype: "compact_boundary",
         uuid: "e",
@@ -92,7 +89,7 @@ test("a compaction with an unknown trigger or a negative size is refused", () =>
   ).toThrow("role compaction trigger is neither auto nor manual")
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "system",
         subtype: "compact_boundary",
         uuid: "e",
@@ -109,7 +106,7 @@ test("records the engine keeps nothing from are recognised and ignored", () => {
     { type: "system", subtype: "status", status: "compacting" },
     { type: "stream_event" },
   ]) {
-    expect(parseRoleStreamLine(line(record))).toEqual({ kind: "ignored" })
+    expect(parseRoleStreamLine(wireLine(record))).toEqual({ kind: "ignored" })
   }
 })
 
@@ -118,7 +115,7 @@ test("a line that is not a JSON object with a type is refused", () => {
   expect(() => parseRoleStreamLine("[1,2]")).toThrow(
     "role stream record is not a typed JSON object",
   )
-  expect(() => parseRoleStreamLine(line({ no: "type" }))).toThrow(
+  expect(() => parseRoleStreamLine(wireLine({ no: "type" }))).toThrow(
     "role stream record is not a typed JSON object",
   )
 })
@@ -132,13 +129,13 @@ test("an init with a malformed tool or MCP entry is refused", () => {
     permissionMode: ROLE_PERMISSION_MODE,
     model: "m",
   }
-  expect(() => parseRoleStreamLine(line({ ...base, tools: [1], mcpServers: [] }))).toThrow(
+  expect(() => parseRoleStreamLine(wireLine({ ...base, tools: [1], mcpServers: [] }))).toThrow(
     "role init lists a tool that is not a name",
   )
-  expect(() => parseRoleStreamLine(line({ ...base, tools: [], mcpServers: ["makina"] }))).toThrow(
-    "role init lists an MCP server that is not a record",
-  )
-  expect(() => parseRoleStreamLine(line({ ...base, tools: "Read", mcpServers: [] }))).toThrow(
+  expect(() =>
+    parseRoleStreamLine(wireLine({ ...base, tools: [], mcpServers: ["makina"] })),
+  ).toThrow("role init lists an MCP server that is not a record")
+  expect(() => parseRoleStreamLine(wireLine({ ...base, tools: "Read", mcpServers: [] }))).toThrow(
     "role stream field tools is not an array",
   )
 })
@@ -146,7 +143,7 @@ test("an init with a malformed tool or MCP entry is refused", () => {
 test("an assistant record with a malformed content block or stop reason is refused", () => {
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "assistant",
         message: { id: "m", model: "x", stopReason: null, content: [1] },
       }),
@@ -154,12 +151,12 @@ test("an assistant record with a malformed content block or stop reason is refus
   ).toThrow("role assistant content block is not a record")
   expect(() =>
     parseRoleStreamLine(
-      line({ type: "assistant", message: { id: "m", model: "x", stopReason: 3, content: [] } }),
+      wireLine({ type: "assistant", message: { id: "m", model: "x", stopReason: 3, content: [] } }),
     ),
   ).toThrow("role assistant stop_reason is neither a string nor null")
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "assistant",
         message: { id: "m", model: "x", stopReason: null, content: "hi" },
       }),

@@ -35,6 +35,8 @@ function confinementFor(confined: boolean, confinement: Confinement): Confinemen
 export const scratch = scratchDirectories("makina-role-hook-")
 
 export const TOKEN = "bridge-secret-7f3a"
+/** The role session id the stream-json fixtures and role process suites share. */
+export const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
 export const TOOL_NAME = "tool_name"
 export const TOOL_INPUT = "tool_input"
 export const FILE_PATH = "file_path"

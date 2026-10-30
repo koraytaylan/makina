@@ -1,11 +1,8 @@
 import { expect, test } from "bun:test"
 import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
+import { SESSION_ID } from "./claudeRoleHarness.ts"
 import { wireLine } from "./fixtures/claudeStubRecords.ts"
-
-const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
-
-const line = (record: unknown): string => wireLine(record)
 
 const usage = {
   inputTokens: 2,
@@ -17,7 +14,7 @@ const usage = {
 
 test("an init record is classified with the session, checkout, permission mode, model, tools and MCP servers", () => {
   const parsed = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "system",
       subtype: "init",
       sessionId: SESSION_ID,
@@ -48,7 +45,7 @@ test("an assistant record carries its message usage, and a message without usage
     outputTokensDetails: { thinkingTokens: 4 },
   }
   const withUsage = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "assistant",
       message: {
         id: "msg_u",
@@ -67,7 +64,7 @@ test("an assistant record carries its message usage, and a message without usage
     },
   })
   const withoutUsage = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "assistant",
       message: { id: "msg_n", model: "claude-haiku-5-5", stopReason: null, content: [] },
     }),
@@ -83,7 +80,7 @@ test("an assistant record carries its message usage, and a message without usage
 
 test("an assistant record keeps its text blocks in order and no tool-use text", () => {
   const parsed = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "assistant",
       message: {
         id: "msg_1",
@@ -112,7 +109,7 @@ test("an assistant record keeps its text blocks in order and no tool-use text", 
 
 test("a successful result settles succeeded with its usage split into a partition of the billed counts", () => {
   const parsed = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "result",
       subtype: "success",
       isError: false,
@@ -178,7 +175,7 @@ test("an API failure's null thinking details read as no reasoning, so its error 
 
 test("a result without thinking tokens reports zero reasoning", () => {
   const parsed = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "result",
       subtype: "success",
       isError: false,
@@ -197,7 +194,7 @@ test("a result without thinking tokens reports zero reasoning", () => {
 
 test("an errored result settles failed with its text, or its subtype when it has no text", () => {
   const withText = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "result",
       subtype: "error_during_execution",
       isError: true,
@@ -208,7 +205,7 @@ test("an errored result settles failed with its text, or its subtype when it has
   )
   expect(withText).toMatchObject({ outcome: "failed", error: "Request interrupted" })
   const withoutText = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "result",
       subtype: "error_max_turns",
       isError: true,
@@ -222,7 +219,7 @@ test("an errored result settles failed with its text, or its subtype when it has
 
 test("a success subtype marked as an error is not a succeeded turn", () => {
   const parsed = parseRoleStreamLine(
-    line({
+    wireLine({
       type: "result",
       subtype: "success",
       isError: true,
@@ -237,7 +234,7 @@ test("a success subtype marked as an error is not a succeeded turn", () => {
 test("a result whose thinking tokens exceed its output tokens is refused", () => {
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "result",
         subtype: "success",
         isError: false,
@@ -252,7 +249,7 @@ test("a result whose thinking tokens exceed its output tokens is refused", () =>
 test("a result with a missing or negative usage count is refused", () => {
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "result",
         subtype: "success",
         isError: false,
@@ -263,7 +260,7 @@ test("a result with a missing or negative usage count is refused", () => {
   ).toThrow("role stream field usage is not a record")
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "result",
         subtype: "success",
         isError: false,
@@ -275,7 +272,7 @@ test("a result with a missing or negative usage count is refused", () => {
   ).toThrow("role usage input_tokens is not a non-negative integer")
   expect(() =>
     parseRoleStreamLine(
-      line({
+      wireLine({
         type: "result",
         subtype: "success",
         isError: false,
