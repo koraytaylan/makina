@@ -111,7 +111,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      | --- | --- |
      | Turn | stdin user message |
      | Wait | `result` event |
-     | Context | stream log plus transcript |
+     | Context | the recorded events, read as the transcript |
      | Usage and model | `result.usage` and `assistant.message.model` |
      | Interrupt | `control_request` interrupt; the process stays usable, and an acknowledgement that arrives after its waiter gave up is accepted (at most 64 unanswered ones per process) |
      | Shutdown | stdin close, then SIGTERM, then SIGKILL |

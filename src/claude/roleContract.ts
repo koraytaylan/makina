@@ -41,7 +41,7 @@ export interface RoleSpec {
   readonly rules: readonly PermissionRule[]
   /** executionEnvironment variables and the PATH overlay; the spawner adds the scrubbed base. */
   readonly env: Readonly<Record<string, string>>
-  /** Private (0700) per-role directory: mcp config, rules file, stream log, pid record. */
+  /** Private (0700) per-role directory: mcp config, rules file, role record, pid record. */
   readonly stateDir: string
   readonly confinement: Confinement | undefined
   /** Role HTTP MCP endpoint and its bearer token. */
@@ -90,7 +90,7 @@ export interface RoleProcess {
   /** Writes one stdin user message; one turn is in flight at a time. */
   send: (admissionId: string, text: string) => Promise<void>
   awaitTurn: (admissionId: string, signal: AbortSignal) => Promise<TurnEvent>
-  /** Append-only; the source of context() and of the stream log. */
+  /** Append-only; the source of context(). */
   events: () => readonly RoleEvent[]
   /** control_request interrupt; resolves on a successful control_response. */
   interrupt: (signal: AbortSignal) => Promise<void>

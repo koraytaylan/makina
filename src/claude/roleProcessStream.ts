@@ -62,7 +62,6 @@ function handleStreamLine(session: Session, raw: string): void {
   if (line === "") {
     return
   }
-  session.streamLog?.write(`${line}\n`)
   let parsed: RoleStreamLine
   try {
     parsed = parseRoleStreamLine(line)
@@ -173,7 +172,6 @@ function finish(session: Session): void {
   }
   session.finished = true
   clearTimeout(session.drainTimer)
-  session.streamLog?.end()
   session.child?.stdout.destroy()
   session.child?.stderr.destroy()
   const exit = session.exitRecord

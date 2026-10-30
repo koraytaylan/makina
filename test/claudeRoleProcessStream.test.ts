@@ -3,12 +3,7 @@ import { realpath, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
-import {
-  MCP_CONFIG_FILE,
-  ROLE_RECORD_FILE,
-  RULES_FILE,
-  STREAM_LOG_FILE,
-} from "../src/claude/roleProcessStart.ts"
+import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import {
@@ -132,7 +127,7 @@ test("a missing turn admission is refused with its id", async () => {
 
 test("a started role's state directory holds private files and no pid record once closed", async () => {
   const { spec, role } = await startStub(scratch)
-  const names = [MCP_CONFIG_FILE, RULES_FILE, ROLE_RECORD_FILE, STREAM_LOG_FILE]
+  const names = [MCP_CONFIG_FILE, RULES_FILE, ROLE_RECORD_FILE]
   const entries = await Promise.all(names.map((name) => stat(join(spec.stateDir, name))))
   for (const entry of entries) {
     expect(entry.mode % OCTAL_MODE_BITS).toBe(PRIVATE_FILE_MODE)

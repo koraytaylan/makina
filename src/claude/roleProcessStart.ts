@@ -2,7 +2,6 @@
  * Starts one role process: validates the spec, writes its state files and record, spawns the claude command line and runs the initialize handshake.
  */
 
-import { createWriteStream } from "node:fs"
 import { mkdir } from "node:fs/promises"
 import { isAbsolute, join } from "node:path"
 import { env as hostEnvironment } from "node:process"
@@ -49,8 +48,6 @@ const AUTO_MEMORY_OFF = "1"
 
 /** The only settings sources a role process loads: the user's own, never the writable checkout's project or local files. */
 const ROLE_SETTING_SOURCES = "user"
-
-const STREAM_LOG_FILE = "stream.jsonl"
 
 const MCP_CONFIG_FILE = "mcp.json"
 
@@ -114,7 +111,6 @@ function stateFiles(stateDir: string) {
     mcp: join(stateDir, MCP_CONFIG_FILE),
     rules: join(stateDir, RULES_FILE),
     role: join(stateDir, ROLE_RECORD_FILE),
-    stream: join(stateDir, STREAM_LOG_FILE),
   }
 }
 
@@ -258,10 +254,6 @@ export async function startSession(
   session.writeAnswer = () => writeRoleRecord(spec, true)
   session.flags = flags
   session.child = spawnChild(session.executable, spec, flags, resuming)
-  session.streamLog = createWriteStream(paths.stream, { flags: "a", mode: PRIVATE_FILE_MODE })
-  session.streamLog.on("error", (error) =>
-    failSession(session, `role stream log failed: ${errorMessage(error)}`),
-  )
   attachListeners(session, session.child)
   try {
     await launchValidated(session, signal)
@@ -292,5 +284,4 @@ export {
   ROLE_RECORD_FILE,
   ROLE_RECORD_MALFORMED,
   RULES_FILE,
-  STREAM_LOG_FILE,
 }

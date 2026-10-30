@@ -4,7 +4,6 @@
 
 import type { ChildProcessByStdio } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import type { WriteStream } from "node:fs"
 import type { Readable, Writable } from "node:stream"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import type {
@@ -108,7 +107,6 @@ export interface Session {
   spec: RoleSpec | undefined
   flags: RoleFlags | undefined
   child: ChildProcess | undefined
-  streamLog: WriteStream | undefined
   pendingTurn: Turn | undefined
   /**
    * Whether Claude answered a turn, so it persisted the transcript that only `--resume` can continue. A

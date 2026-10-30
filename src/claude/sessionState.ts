@@ -19,7 +19,7 @@ export interface ClaudeRoleRuntime {
   /** Starts, ends and records every role process; the engine's single owner of role processes. */
   readonly roles: RoleSupervisor
   readonly bridge: RoleBridge
-  /** Absolute parent of each role's private state directory, which holds its stream log, rules file and MCP config (that config carries the role's bridge token). */
+  /** Absolute parent of each role's private state directory, which holds its role record, rules file and MCP config (that config carries the role's bridge token). */
   readonly stateRoot: string
   /**
    * Absolute paths no role may read, write or reach through its shell: the state root, which holds

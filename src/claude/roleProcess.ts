@@ -46,7 +46,6 @@ function newRoleProcess(
     spec: undefined,
     flags: undefined,
     child: undefined,
-    streamLog: undefined,
     pendingTurn: undefined,
     turnSent: false,
     writeAnswer: undefined,
