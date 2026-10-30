@@ -51,7 +51,8 @@ test("clearing the environment in the window after a signalled exit closes the p
   const { sessionId } = await promptedRole(api, directory)
   h.processes[0]?.signalExit(0)
   await within(
-    api.clearEnvironment({ [SESSION_ID_FIELD]: sessionId }),
+    api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId }) ??
+      Promise.reject(new Error("no clear")),
     "the clear in the exit window",
     CLEAR_WINDOW_MS,
   )

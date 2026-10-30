@@ -95,7 +95,8 @@ test(
       expect(await pollUntil(() => handle?.exiting() === true, WINDOW_POLLS)).toBe(true)
       // The exit is signalled and unrecorded, so there is no turn to interrupt: the interrupt returns.
       await within(
-        api.interrupt({ [SESSION_ID_FIELD]: sessionId }),
+        api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false }) ??
+          Promise.reject(new Error("no interrupt")),
         "the interrupt in the exit window",
         WINDOW_CALL_MS,
       )
