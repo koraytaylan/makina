@@ -3,11 +3,13 @@
  * enforcement hook, the loopback MCP config, and the flags assembled from a role's rules.
  */
 
+import { realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal } from "../errorMessage.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
+import { inPathTree } from "../planPaths.ts"
 import { shellQuote } from "../roleConfinement.ts"
 import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
@@ -77,6 +79,14 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   if (!isLoopbackUrl(spec.bridge.url) || spec.bridge.token.length === 0) {
     throw new Error(asRefusal(`role ${spec.title} needs a loopback bridge URL and a bearer token`))
   }
+  // A checkout inside the plugin's code would hand the role the hook and its modules: the file tools and the
+  // confined shell both reach that tree through the checkout, so such a role never starts.
+  const checkout = spec.confinement?.checkout
+  if (checkout !== undefined && inPathTree(checkout, realpathSync(PLUGIN_CODE_ROOT))) {
+    throw new Error(
+      asRefusal(`role ${spec.title} checkout ${checkout} is inside the plugin's own code`),
+    )
+  }
   const rulesFile = parseRoleRulesFile({
     rules: spec.rules,
     confinement: spec.confinement ?? null,
@@ -117,5 +127,6 @@ export {
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,
   HOOK_TIMEOUT_SECONDS,
+  PLUGIN_CODE_ROOT,
   roleFlags,
 }

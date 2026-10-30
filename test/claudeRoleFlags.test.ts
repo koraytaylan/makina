@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { MAX_RULE_TEXT_LENGTH, MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
-import { roleFlags } from "../src/claude/roleSettings.ts"
+import { PLUGIN_CODE_ROOT, roleFlags } from "../src/claude/roleSettings.ts"
 import { TOKEN } from "./claudeRoleHarness.ts"
 
 function spec(rules: RoleSpec["rules"]): RoleSpec {
@@ -33,4 +33,17 @@ test("roleFlags refuses a rule set whose rules file the hook could not read, and
   expect(Buffer.byteLength(JSON.stringify(rulesFile), "utf8")).toBeLessThanOrEqual(
     MAX_RULES_FILE_BYTES,
   )
+})
+
+test("roleFlags refuses a checkout that is the plugin's code root or inside it, so the hook stays out of every role's reach", () => {
+  const confined = (checkout: string): RoleSpec => ({
+    ...spec([]),
+    confinement: { checkout, repository: checkout, gitDirectory: `${checkout}/.git` },
+  })
+  for (const checkout of [PLUGIN_CODE_ROOT, `${PLUGIN_CODE_ROOT}/src/claude`]) {
+    expect(() => roleFlags(confined(checkout))).toThrow(
+      `refused: role developer checkout ${checkout} is inside the plugin's own code`,
+    )
+  }
+  expect(() => roleFlags(confined("/work/elsewhere"))).not.toThrow()
 })
