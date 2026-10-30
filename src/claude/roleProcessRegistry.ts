@@ -69,17 +69,17 @@ function pidRecordPath(stateDir: string): string {
   return join(stateDir, PID_RECORD_FILE)
 }
 
-function isRoleProcessLive(sessionId: string): boolean {
-  return liveRegistry().has(sessionId)
+/** Refuses a session that already has a live role process; the one refusal text for both the start check and the record step. */
+function assertRoleNotLive(sessionId: string): void {
+  if (liveRegistry().has(sessionId)) {
+    throw new Error(asRefusal(`a role process is already live for session ${sessionId}`))
+  }
 }
 
 /** Records a started role; a second live process for the same session is refused, changing nothing. */
 function trackRoleProcess(role: RoleProcess): void {
-  const live = liveRegistry()
-  if (live.has(role.sessionId)) {
-    throw new Error(asRefusal(`a role process is already live for session ${role.sessionId}`))
-  }
-  live.set(role.sessionId, role)
+  assertRoleNotLive(role.sessionId)
+  liveRegistry().set(role.sessionId, role)
 }
 
 function untrackRoleProcess(role: RoleProcess): void {
@@ -307,7 +307,7 @@ async function reapOrphanRoles(stateRoot: string): Promise<void> {
 
 export type { OwnerRecord, PidRecord, ProcessIdentity, ReapOutcome }
 export {
-  isRoleProcessLive,
+  assertRoleNotLive,
   killOwnedRoleGroups,
   MAX_PID_RECORD_BYTES,
   PID_RECORD_FILE,

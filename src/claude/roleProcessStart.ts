@@ -25,7 +25,7 @@ import {
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
 import { initializeProblem } from "./roleProcessInit.ts"
 import {
-  isRoleProcessLive,
+  assertRoleNotLive,
   processIdentity,
   reapRecordedRoleProcess,
   trackRoleProcess,
@@ -226,9 +226,7 @@ export async function startSession(
   const flags = session.flagsOf(spec)
   const record = await readRoleRecord(spec)
   const resuming = record?.turnSent === true
-  if (isRoleProcessLive(spec.sessionId)) {
-    throw new Error(asRefusal(`a role process is already live for session ${spec.sessionId}`))
-  }
+  assertRoleNotLive(spec.sessionId)
   // A record another live engine supervises is left untouched, so this start must not run beside it.
   if ((await reapRecordedRoleProcess(spec.stateDir)) === "owned") {
     throw new Error(
