@@ -89,7 +89,6 @@ export interface Turn {
 export type GroupSignal = (pid: number, signal: NodeJS.Signals) => string | undefined
 
 /** Mutable state of one role process; every transition goes through the functions below. */
-
 export interface Session {
   readonly executable: string
   readonly flagsOf: RoleFlagsOf
