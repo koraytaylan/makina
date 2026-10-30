@@ -148,6 +148,9 @@ async function treeSnapshot(directory: string): Promise<string[]> {
   return (await unlessMissing(readdir(directory), [] as string[])).sort()
 }
 
+/** The exit code of a process the engine killed with SIGKILL. */
+const SIGKILL_EXIT_CODE = 137
+
 /** Start, send, interrupt and close are recorded; the events a real process streams are injected. */
 class FakeRoleProcess implements RoleProcess {
   readonly exited: Promise<ExitEvent>
@@ -205,7 +208,7 @@ class FakeRoleProcess implements RoleProcess {
     if (this.stallSends) {
       return untilAborted(new Promise<void>(() => undefined), signal).catch((error: unknown) => {
         // The real write given up while unconfirmed kills the group, so the process exits under the abort.
-        this.exit(137)
+        this.exit(SIGKILL_EXIT_CODE)
         throw error
       })
     }
