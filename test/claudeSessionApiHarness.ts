@@ -201,12 +201,12 @@ function turn(
   return { kind: "turn", admissionId, outcome, error: undefined, tokens }
 }
 
-/** Creates a role whose environment names the fixture's temporary directory `/x`; returns its id. */
-async function environmentedRole(api: Api, directory: string): Promise<string> {
+/** Creates a role whose environment names `tmp` as its temporary directory (the fixture's `/x` by default); returns its id. */
+async function environmentedRole(api: Api, directory: string, tmp = "/x"): Promise<string> {
   const sessionId = await createRole(api, directory)
   await api.environment?.({
     [SESSION_ID_FIELD]: sessionId,
-    variables: { [TMP_VARIABLE]: "/x" },
+    variables: { [TMP_VARIABLE]: tmp },
     checkout: directory,
   })
   return sessionId

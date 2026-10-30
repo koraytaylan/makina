@@ -12,6 +12,7 @@ import {
   checkout,
   createRole,
   engine,
+  environmentedRole,
   harness,
   MAIN_SESSION,
   PROMPT_ID_FIELD,
@@ -161,12 +162,7 @@ test("a prompt queued behind a remove is refused, and it revives neither the pro
 
 test("a prompt whose signal aborted before it was sent starts no process and sends nothing", async () => {
   const { h, directory, api } = await boundSession(scratch)
-  const sessionId = await createRole(api, directory)
-  await api.environment?.({
-    [SESSION_ID_FIELD]: sessionId,
-    variables: { [TMP_VARIABLE]: join(directory, "tmp") },
-    checkout: directory,
-  })
+  const sessionId = await environmentedRole(api, directory, join(directory, "tmp"))
   const aborted = new AbortController()
   aborted.abort()
   expect(

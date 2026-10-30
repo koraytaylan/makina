@@ -12,7 +12,6 @@ import {
   assistant,
   boundSession,
   checkout,
-  createRole,
   engine,
   environmentedRole,
   harness,
@@ -24,7 +23,6 @@ import {
   UNKNOWN_SESSION,
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
-import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pollUntil, settled, within } from "./timing.ts"
 
@@ -198,12 +196,7 @@ test("a wait that starts after the process exited under its turn still loses the
 
 test("a stop that lands while the process starts cancels the prompt before its turn is sent", async () => {
   const { h, directory, api } = await boundSession(scratch)
-  const sessionId = await createRole(api, directory)
-  await api.environment?.({
-    [SESSION_ID_FIELD]: sessionId,
-    variables: { [TMP_VARIABLE]: join(directory, "tmp") },
-    checkout: directory,
-  })
+  const sessionId = await environmentedRole(api, directory, join(directory, "tmp"))
   let openGate: () => void = () => undefined
   h.gateNextStart(
     new Promise<void>((resolve) => {
