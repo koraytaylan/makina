@@ -102,10 +102,12 @@ export function fakeRoles(
         closed += 1
         events.push("role.close")
         finish()
-        if (options.closeError === undefined) {
+        // The real close awaits its exit, so an exit that rejected rejects the close with the same failure.
+        const failure = options.closeError ?? options.exitError
+        if (failure === undefined) {
           return Promise.resolve()
         }
-        return Promise.reject(options.closeError)
+        return Promise.reject(failure)
       },
       exited,
     }

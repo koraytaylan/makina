@@ -214,7 +214,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 11. **Stop maps onto process control.**
     - A role stops through the engine's `control_request` interrupt; its process
       stays usable.
-    - The supervisor's drain refuses every later start, then closes each role.
+    - The supervisor's drain refuses every later start, then closes each role
+      and resolves only once every close has settled. A role whose close fails
+      stays tracked with its process, so the drain rejects and a later end or
+      drain closes it again. A role whose exit could not signal its group cannot
+      start again and stays tracked the same way.
     - `$.turn.abort` stops the main turn but not its running Bash. After an abort,
       `TaskStop` stops the moved shell from outside the turn (Phase 4).
     - Chat-started and self-repair repairs and planning record each session they

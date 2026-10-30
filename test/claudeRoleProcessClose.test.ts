@@ -2,9 +2,11 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
+import { noop } from "../src/noop.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   CLOSE_GRACE_MS,
@@ -17,6 +19,7 @@ import {
   startRole,
   startStub,
   treeSnapshot,
+  undeliverableGroupSignal,
 } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
@@ -24,6 +27,7 @@ import {
   STUB_INIT,
   STUB_INITIALIZE,
   STUB_MCP_STATUS,
+  STUB_MODE,
   STUB_TOOLS,
 } from "./fixtures/claudeStubNames.ts"
 import { within } from "./timing.ts"
@@ -169,4 +173,33 @@ test("a turn whose init lists an unconfigured MCP server fails", async () => {
   })
   const turn = await runTurn(role, "admission-1", "task")
   expect(turn.error).toBe("role init lists MCP server rogue, which the role does not configure")
+})
+
+test("a role whose exit left its group unsignalable stays tracked through the real close, and a start is refused", async () => {
+  const root = await realpath(await scratch())
+  const executable = await writeClaudeLauncher(root)
+  const spec = stubSpec(root, SESSION_ID, { env: { [STUB_MODE]: "exit-on-turn" } })
+  const supervisor = createRoleSupervisor({
+    createProcess: createRoleProcessFactory(() => stubFlags(), undeliverableGroupSignal("SIGKILL")),
+    executable,
+    graceMs: CLOSE_GRACE_MS,
+  })
+  await within(supervisor.start(spec, NO_SIGNAL), "start")
+  const handle = supervisor.process(SESSION_ID)
+  if (handle === undefined) {
+    throw new Error("the started role is not tracked")
+  }
+  await within(handle.send("admission-1", "task"), "send")
+  await within(handle.exited.catch(noop), "exit")
+  await expect(supervisor.start(spec, NO_SIGNAL)).rejects.toThrow(
+    `refused: role ${SESSION_ID} exited, but its process group could not be signalled; it stays tracked and cannot start again`,
+  )
+  expect(supervisor.process(SESSION_ID)).toBe(handle)
+  expect(supervisor.handles(SESSION_ID)).toHaveLength(1)
+  // The real close awaits the rejected exit, so the end fails with the group failure and the role stays tracked.
+  await expect(within(supervisor.end(SESSION_ID), "end")).rejects.toThrow(
+    "refused: role process group could not be signalled after its exit: EPERM: injected",
+  )
+  expect(supervisor.process(SESSION_ID)).toBe(handle)
+  expect(await treeSnapshot(spec.stateDir)).toContain(PID_RECORD_FILE)
 })

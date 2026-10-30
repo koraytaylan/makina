@@ -46,3 +46,20 @@ export async function pollUntil(
   await Bun.sleep(intervalMs)
   return pollUntil(condition, { attempts: attempts - 1, intervalMs })
 }
+
+/**
+ * Whether `work` has settled once `waitMs` has elapsed, read after the background steps had a chance to run.
+ */
+export async function settled(work: Promise<unknown>, waitMs: number): Promise<boolean> {
+  let done = false
+  work.then(
+    () => {
+      done = true
+    },
+    () => {
+      done = true
+    },
+  )
+  await Bun.sleep(waitMs)
+  return done
+}
