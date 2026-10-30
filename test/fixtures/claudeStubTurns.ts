@@ -4,7 +4,11 @@
 
 import { writeFileSync } from "node:fs"
 import process from "node:process"
-import { MAX_ROLE_PROCESS_EVENTS, ROLE_PERMISSION_MODE } from "../../src/claude/roleSession.ts"
+import {
+  MAX_ROLE_PROCESS_EVENTS,
+  MAX_ROLE_STREAM_LINE_BYTES,
+  ROLE_PERMISSION_MODE,
+} from "../../src/claude/roleSession.ts"
 import {
   LATE_INTERRUPT_ACK_MS,
   STUB_INITIALIZE,
@@ -156,6 +160,10 @@ function startTurn(state: StubState): void {
   }
   if (mode === "oversize") {
     process.stdout.write("x".repeat(OVERSIZE_RECORD_BYTES))
+    return
+  }
+  if (mode === "oversize-line") {
+    process.stdout.write(`${"x".repeat(MAX_ROLE_STREAM_LINE_BYTES + 1)}\n`)
     return
   }
   if (mode === "exit-on-turn") {

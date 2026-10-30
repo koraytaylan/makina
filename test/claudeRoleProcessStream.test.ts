@@ -9,7 +9,7 @@ import {
   reapRecordedRoleProcess,
 } from "../src/claude/roleProcessRegistry.ts"
 import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
-import { MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
+import { MAX_ROLE_STREAM_LINE_BYTES, MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import {
   CLOSE_GRACE_MS,
@@ -69,6 +69,13 @@ test("an oversized stream record fails the turn in flight", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "oversize" })
   const turn = await runTurn(role, "admission-1", "task")
   expect(turn.error).toContain("exceeded")
+})
+
+test("a complete stream record past the line bound is refused unparsed, though its newline arrived", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "oversize-line" })
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.outcome).toBe("failed")
+  expect(turn.error).toBe(`role stream record exceeded ${MAX_ROLE_STREAM_LINE_BYTES} bytes`)
 })
 
 test("a process that exits mid-turn fails the turn with its exit code", async () => {

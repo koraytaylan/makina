@@ -42,18 +42,27 @@ function readStdout(session: Session, stdout: Readable): void {
     pending = Buffer.concat([pending, chunk])
     let newline = pending.indexOf(NEWLINE)
     while (newline !== -1 && session.failure === undefined) {
-      const line = pending.subarray(0, newline).toString("utf8")
+      const record = pending.subarray(0, newline)
       pending = pending.subarray(newline + 1)
-      handleStreamLine(session, line)
+      if (record.length > MAX_ROLE_STREAM_LINE_BYTES) {
+        failOversizedRecord(session)
+      } else {
+        handleStreamLine(session, record.toString("utf8"))
+      }
       newline = pending.indexOf(NEWLINE)
     }
     if (session.failure === undefined && pending.length > MAX_ROLE_STREAM_LINE_BYTES) {
-      failSession(session, `role stream record exceeded ${MAX_ROLE_STREAM_LINE_BYTES} bytes`)
+      failOversizedRecord(session)
     }
     if (session.failure !== undefined) {
       pending = Buffer.alloc(0)
     }
   })
+}
+
+/** Fails the process for a record past the stream-line bound, whether or not its newline has arrived. */
+function failOversizedRecord(session: Session): void {
+  failSession(session, `role stream record exceeded ${MAX_ROLE_STREAM_LINE_BYTES} bytes`)
 }
 
 function handleStreamLine(session: Session, raw: string): void {
