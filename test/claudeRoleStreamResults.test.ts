@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { MAX_FAILURE_DIAGNOSTIC_CHARACTERS } from "../src/claude/roleFailure.ts"
 import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { parseRoleStreamLine, UNSPECIFIED_CONTROL_ERROR } from "../src/claude/roleStream.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
@@ -34,6 +35,25 @@ test("an error control response carries its error text", () => {
       wireLine({ type: "control_response", response: { subtype: "error", requestId: "req-4" } }),
     ),
   ).toMatchObject({ error: UNSPECIFIED_CONTROL_ERROR })
+})
+
+test("an oversize control error is bounded to the failure diagnostic cap", () => {
+  const parsed = parseRoleStreamLine(
+    wireLine({
+      type: "control_response",
+      response: {
+        subtype: "error",
+        requestId: "req-6",
+        error: "x".repeat(MAX_FAILURE_DIAGNOSTIC_CHARACTERS + 1),
+      },
+    }),
+  )
+  if (parsed.kind !== "control") {
+    throw new Error("expected a control line")
+  }
+  expect(parsed.requestId).toBe("req-6")
+  expect(parsed.error?.length).toBeLessThanOrEqual(MAX_FAILURE_DIAGNOSTIC_CHARACTERS)
+  expect(parsed.error).toContain("characters omitted")
 })
 
 test("a control response of an unknown subtype is refused", () => {

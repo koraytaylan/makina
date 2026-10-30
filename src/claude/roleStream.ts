@@ -5,11 +5,12 @@
  * closed rather than skipping a record it cannot read.
  */
 
+import { excerpt } from "../excerpt.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
 import type { RoleEvent, TurnEvent } from "./roleContract.ts"
-import { failureText } from "./roleFailure.ts"
+import { failureText, MAX_FAILURE_DIAGNOSTIC_CHARACTERS } from "./roleFailure.ts"
 import { type JsonRecord, WIRE_REQUEST_ID, WIRE_SESSION_ID } from "./roleSession.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
@@ -229,7 +230,7 @@ function controlLine(record: JsonRecord): RoleControlLine {
     let error = UNSPECIFIED_CONTROL_ERROR
     const { error: reported } = response
     if (typeof reported === "string") {
-      error = reported
+      error = excerpt(reported, MAX_FAILURE_DIAGNOSTIC_CHARACTERS)
     }
     return { kind: "control", requestId, error, response: {} }
   }
