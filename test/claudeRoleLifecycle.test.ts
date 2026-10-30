@@ -250,7 +250,12 @@ test("a malformed pid record refuses startup and is kept", async () => {
 })
 
 test("a drain cancels a restart still in its initialize handshake rather than waiting for its start timeout", async () => {
-  const roles = fakeRoles((index) => (index === 0 ? {} : { startGate: new Promise<void>(noop) }))
+  const roles = fakeRoles((index) => {
+    if (index === 0) {
+      return {}
+    }
+    return { startGate: new Promise<void>(noop) }
+  })
   const supervisor = supervisorOver(roles.create)
   await within(supervisor.start(lifecycleRoleSpec("hung-restart"), signal()), LABEL)
   roles.made[0]?.crash()

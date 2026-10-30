@@ -140,8 +140,9 @@ function closeLiveProcesses(role: RoleSession): Promise<void> {
   )
 }
 
-function removeStateDirectory(role: RoleSession): Promise<void> {
-  if (role.stateDir === undefined) {
+/** Deletes the role's state directory once its close succeeded; a failed close keeps the pid record a surviving process needs. */
+function removeStateDirectory(role: RoleSession, closed: boolean): Promise<void> {
+  if (role.stateDir === undefined || !closed) {
     return Promise.resolve()
   }
   return rm(role.stateDir, { recursive: true, force: true })
@@ -283,11 +284,7 @@ export async function clearRoleEnvironment(
   )
 }
 
-/**
- * Forgets the role first, so no new call reaches it, then closes it and deletes its state directory.
- * A role whose close failed keeps its directory: a process that survived the close still has its pid
- * record there, which the reaper needs to find it.
- */
+/** Forgets the role first, so no new call reaches it, then closes it and deletes its state directory. */
 export async function removeSession(context: SessionContext, sessionId: string): Promise<void> {
   const role = context.roles.get(sessionId)
   if (role === undefined) {
@@ -301,7 +298,7 @@ export async function removeSession(context: SessionContext, sessionId: string):
         await closeRole(role)
         closed = true
       },
-      () => (closed ? removeStateDirectory(role) : Promise.resolve()),
+      () => removeStateDirectory(role, closed),
       () => {
         role.roles?.forget(sessionId)
         return Promise.resolve()

@@ -79,9 +79,10 @@ export function fakeRoles(
         if (options.startError !== undefined) {
           return Promise.reject(options.startError)
         }
-        return options.startGate === undefined
-          ? Promise.resolve()
-          : untilAborted(options.startGate, signal)
+        if (options.startGate === undefined) {
+          return Promise.resolve()
+        }
+        return untilAborted(options.startGate, signal)
       },
       send: unused,
       awaitTurn: unused,

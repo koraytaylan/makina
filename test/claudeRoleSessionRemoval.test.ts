@@ -23,7 +23,12 @@ function supervisorWith(closeError: Error | undefined): {
     start: () => Promise.resolve(),
     process: () => undefined,
     handles: () => [],
-    end: () => (closeError === undefined ? Promise.resolve() : Promise.reject(closeError)),
+    end: () => {
+      if (closeError === undefined) {
+        return Promise.resolve()
+      }
+      return Promise.reject(closeError)
+    },
     forget: (sessionId) => {
       forgotten.push(sessionId)
     },
