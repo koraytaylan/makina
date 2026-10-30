@@ -17,19 +17,19 @@ import { within } from "./timing.ts"
 
 /** Bound on one loop run; a loop that never ends fails the test instead of stalling it. */
 const LOOP_TIMEOUT_MS = 5000
-/** Identity the scripted loops poll under. */
-export const LOOP_ID = "loop-under-test"
-
-/** A reply the scripted queue answers with: the acked result for an id. */
-export const replyResult = (id: string): Json => toolResult({ ok: true, id, status: "acked" })
-
 /** A value resolves a scripted step; an Error rejects it. */
-export function settle(step: unknown): Promise<unknown> {
+function settle(step: unknown): Promise<unknown> {
   if (step instanceof Error) {
     return Promise.reject(step)
   }
   return Promise.resolve(step)
 }
+
+/** Identity the scripted loops poll under. */
+export const LOOP_ID = "loop-under-test"
+
+/** A reply the scripted queue answers with: the acked result for an id. */
+export const replyResult = (id: string): Json => toolResult({ ok: true, id, status: "acked" })
 
 export interface Script {
   readonly polls: readonly unknown[]
