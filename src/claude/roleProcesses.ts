@@ -39,7 +39,8 @@ interface RoleSupervisorOptions {
 interface RoleSupervisor {
   /**
    * Starts one role. A duplicate live session id or a full cap refuses before anything is spawned, and
-   * a failed start closes its process and frees its slot. Resolves once the role's process has started.
+   * a failed start closes its process and frees its slot. Resolves once the role's process has started;
+   * an end or drain that meets the start cancels it, and the start then rejects without closing again.
    */
   readonly start: (spec: RoleSpec, signal: AbortSignal) => Promise<void>
   /** The role's live process, replaced on a restart; undefined once the role is not live. */
@@ -249,7 +250,8 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       const closing = new AbortController()
       const role: LiveRole = {
         spec,
-        launch: launchRole(options, records, spec, signal),
+        // A close cancels the initial start too, so a start stuck in its handshake cannot hold the close.
+        launch: launchRole(options, records, spec, AbortSignal.any([signal, closing.signal])),
         restarts: 0,
         draining: false,
         closing,
@@ -258,6 +260,12 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       try {
         await role.launch.started
       } catch (error) {
+        // The close that cancelled this start closes its process and waits for it, so the start only reports.
+        if (role.draining) {
+          throw new Error(asRefusal(`role ${spec.sessionId} was closed while it started`), {
+            cause: error,
+          })
+        }
         return failStartedRole(live, role, options, error)
       }
       if (role.draining) {

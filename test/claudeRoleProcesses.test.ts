@@ -125,3 +125,26 @@ test("a closing role still counts against the role cap", async () => {
   gated.release()
   await within(ending, LABEL)
 })
+
+test("an end meeting a role whose initial start never completes cancels the start and closes the role once", async () => {
+  const never = new Promise<void>(() => undefined)
+  const fake = fakeRoles(() => ({ startGate: never }))
+  const supervisor = supervisorOver(fake.create)
+  const starting = failureOf(supervisor.start(lifecycleRoleSpec("stalled"), signal()))
+  await within(supervisor.end("stalled"), LABEL)
+  expect(fake.made[0]?.closes()).toBe(1)
+  const refusal = await starting
+  expect(refusal.message).toBe("refused: role stalled was closed while it started")
+  expect(supervisor.process("stalled")).toBeUndefined()
+})
+
+test("a drain meeting a role whose initial start never completes cancels the start and closes the role once", async () => {
+  const never = new Promise<void>(() => undefined)
+  const fake = fakeRoles(() => ({ startGate: never }))
+  const supervisor = supervisorOver(fake.create)
+  const starting = failureOf(supervisor.start(lifecycleRoleSpec("draining-start"), signal()))
+  await within(supervisor.drain(), LABEL)
+  expect(fake.made[0]?.closes()).toBe(1)
+  const refusal = await starting
+  expect(refusal.message).toBe("refused: role draining-start was closed while it started")
+})
