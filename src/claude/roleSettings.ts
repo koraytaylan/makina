@@ -79,12 +79,12 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   if (!isLoopbackUrl(spec.bridge.url) || spec.bridge.token.length === 0) {
     throw new Error(asRefusal(`role ${spec.title} needs a loopback bridge URL and a bearer token`))
   }
-  // A checkout inside the plugin's code would hand the role the hook and its modules: the file tools and the
-  // confined shell both reach that tree through the checkout, so such a role never starts.
-  const checkout = spec.confinement?.checkout
-  if (checkout !== undefined && inPathTree(checkout, realpathSync(PLUGIN_CODE_ROOT))) {
+  // A spawn cwd inside the plugin's code would hand the role the hook and its modules: the file tools and the
+  // confined shell both reach that tree through the checkout, so such a role never starts. The cwd is judged
+  // whether or not the spec is confined, since the process starts there either way.
+  if (inPathTree(spec.cwd, realpathSync(PLUGIN_CODE_ROOT))) {
     throw new Error(
-      asRefusal(`role ${spec.title} checkout ${checkout} is inside the plugin's own code`),
+      asRefusal(`role ${spec.title} checkout ${spec.cwd} is inside the plugin's own code`),
     )
   }
   const rulesFile = parseRoleRulesFile({

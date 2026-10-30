@@ -35,13 +35,17 @@ test("roleFlags refuses a rule set whose rules file the hook could not read, and
   )
 })
 
-test("roleFlags refuses a checkout that is the plugin's code root or inside it, so the hook stays out of every role's reach", () => {
+test("roleFlags refuses a spawn cwd that is the plugin's code root or inside it, confined or not, so the hook stays out of every role's reach", () => {
   const confined = (checkout: string): RoleSpec => ({
     ...spec([]),
+    cwd: checkout,
     confinement: { checkout, repository: checkout, gitDirectory: `${checkout}/.git` },
   })
   for (const checkout of [PLUGIN_CODE_ROOT, `${PLUGIN_CODE_ROOT}/src/claude`]) {
     expect(() => roleFlags(confined(checkout))).toThrow(
+      `refused: role developer checkout ${checkout} is inside the plugin's own code`,
+    )
+    expect(() => roleFlags({ ...spec([]), cwd: checkout, confinement: undefined })).toThrow(
       `refused: role developer checkout ${checkout} is inside the plugin's own code`,
     )
   }
