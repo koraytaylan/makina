@@ -223,7 +223,7 @@ function settleExit(session: Session, exit: ExitEvent): void {
     return
   }
   session.rejectExited(
-    new Error(
+    new GroupUngroupableError(
       asRefusal(`role process group could not be signalled after its exit: ${groupFailure}`),
     ),
   )
@@ -305,3 +305,9 @@ export function attachListeners(session: Session, child: ChildProcess): void {
     finish(session)
   })
 }
+
+/**
+ * A process whose exit settled but whose process group could not be signalled. The exit rejects with it, so
+ * the supervisor tells it apart from an exit whose pid record could not be removed.
+ */
+export class GroupUngroupableError extends Error {}

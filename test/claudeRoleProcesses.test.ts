@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { GroupUngroupableError } from "../src/claude/roleProcessStream.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {
   failureOf,
@@ -34,7 +35,7 @@ test("a drain meeting a role whose initial start never completes cancels the sta
 })
 
 test("a role whose exit rejects on an undeliverable group signal stays live, and a drain closes it again and reports the failure", async () => {
-  const groupFailure = new Error(
+  const groupFailure = new GroupUngroupableError(
     "refused: role process group could not be signalled after its exit: EPERM: injected",
   )
   const fake = fakeRoles(() => ({ exitError: groupFailure, closeError: groupFailure }))
@@ -83,8 +84,9 @@ test("a drain whose close fails keeps the role tracked, so its process and launc
 })
 
 test("an exit that rejects after its close failed leaves the role ungroupable, so its refusal never invites an end that cannot succeed", async () => {
-  const groupFailure =
-    "refused: role process group could not be signalled after its exit: EPERM: injected"
+  const groupFailure = new GroupUngroupableError(
+    "refused: role process group could not be signalled after its exit: EPERM: injected",
+  )
   const fake = fakeRoles(() => ({ closeError: new Error("did not exit after SIGKILL") }))
   const supervisor = supervisorOver(fake.create)
   await within(supervisor.start(lifecycleRoleSpec("stuck"), signal()), LABEL)
@@ -92,12 +94,12 @@ test("an exit that rejects after its close failed leaves the role ungroupable, s
   expect((await failureOf(supervisor.start(lifecycleRoleSpec("stuck"), signal()))).message).toBe(
     "refused: role stuck failed to close; end it before starting it again",
   )
-  fake.made[0]?.crash(new Error(groupFailure))
+  fake.made[0]?.crash(groupFailure)
   await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
   expect((await failureOf(supervisor.start(lifecycleRoleSpec("stuck"), signal()))).message).toBe(
     "refused: role stuck exited, but its process group could not be signalled; it stays tracked and cannot start again",
   )
-  expect((await failureOf(supervisor.end("stuck"))).message).toBe(groupFailure)
+  expect((await failureOf(supervisor.end("stuck"))).message).toBe(groupFailure.message)
   expect(supervisor.process("stuck")).toBeDefined()
   expect(fake.made).toHaveLength(1)
 })

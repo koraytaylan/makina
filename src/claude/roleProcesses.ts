@@ -14,6 +14,7 @@ import {
   type RoleProcess,
   type RoleSpec,
 } from "./roleContract.ts"
+import { GroupUngroupableError } from "./roleProcessStream.ts"
 
 /**
  * Named cap on tracked role processes, closing ones included. It equals the host's default concurrent
@@ -78,6 +79,8 @@ type RoleState =
   | "close-failed"
   /** Its process exited but its group could not be signalled, so it can neither restart nor start. */
   | "exited-ungroupable"
+  /** Its process exited but its pid record could not be removed, so it can neither restart nor start. */
+  | "exit-unrecorded"
 
 /** One role the supervisor holds: its spec, the launch serving it and its restart and close state. */
 interface LiveRole {
@@ -87,8 +90,8 @@ interface LiveRole {
   state: RoleState
   /** The close in flight while `state` is "closing"; every end or drain meeting it awaits this promise. */
   close: Promise<void> | undefined
-  /** Set once any launch's exit has rejected; a close that then fails leaves the role "exited-ungroupable". */
-  groupFailed: boolean
+  /** The state a launch's rejected exit left; a close that then fails leaves the role in it. */
+  exitState: "exited-ungroupable" | "exit-unrecorded" | undefined
   /** Aborted when a close begins, cancelling a start or restart that is still pending. */
   readonly cancel: AbortController
 }
@@ -130,11 +133,7 @@ function requestClose(state: SupervisorState, role: LiveRole): Promise<void> {
     },
     (error: unknown) => {
       role.close = undefined
-      if (role.groupFailed) {
-        role.state = "exited-ungroupable"
-      } else {
-        role.state = "close-failed"
-      }
+      role.state = role.exitState ?? "close-failed"
       throw error
     },
   )
@@ -148,12 +147,20 @@ function requestClose(state: SupervisorState, role: LiveRole): Promise<void> {
  * failed moves to the same state, so its refusal never tells the operator to end a role that cannot end.
  */
 function watchExit(role: LiveRole, launch: Launch): void {
-  launch.handle.exited.then(noop, () => {
-    role.groupFailed = true
+  launch.handle.exited.then(noop, (error: unknown) => {
+    role.exitState = exitStateOf(error)
     if (role.state === "running" || role.state === "close-failed") {
-      role.state = "exited-ungroupable"
+      role.state = role.exitState
     }
   })
+}
+
+/** The state a rejected exit leaves: an ungroupable group, else a pid record that could not be removed. */
+function exitStateOf(error: unknown): "exited-ungroupable" | "exit-unrecorded" {
+  if (error instanceof GroupUngroupableError) {
+    return "exited-ungroupable"
+  }
+  return "exit-unrecorded"
 }
 
 /** Spawns a fresh process for one role, records it and starts it. */
@@ -181,6 +188,8 @@ const TRACKED_ROLE_REFUSALS: Record<RoleState, (sessionId: string) => string> = 
     `role ${sessionId} failed to close; end it before starting it again`,
   "exited-ungroupable": (sessionId) =>
     `role ${sessionId} exited, but its process group could not be signalled; it stays tracked and cannot start again`,
+  "exit-unrecorded": (sessionId) =>
+    `role ${sessionId} exited, but its pid record could not be removed; it stays tracked and cannot start again`,
 }
 
 /**
@@ -269,7 +278,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
         restarts: 0,
         state: "running",
         close: undefined,
-        groupFailed: false,
+        exitState: undefined,
         cancel,
       }
       watchExit(role, launch)

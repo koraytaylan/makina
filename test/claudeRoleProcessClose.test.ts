@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { mkdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
@@ -202,4 +202,33 @@ test("a role whose exit left its group unsignalable stays tracked through the re
   )
   expect(supervisor.process(SESSION_ID)).toBe(handle)
   expect(await treeSnapshot(spec.stateDir)).toContain(PID_RECORD_FILE)
+})
+
+test("a role whose exit could not remove its pid record stays tracked, refused without relaunching, and its end keeps the record", async () => {
+  const root = await realpath(await scratch())
+  const executable = await writeClaudeLauncher(root)
+  const spec = stubSpec(root, SESSION_ID, { env: { [STUB_MODE]: "exit-on-turn" } })
+  const supervisor = createRoleSupervisor({
+    createProcess: createRoleProcessFactory(() => stubFlags()),
+    executable,
+    graceMs: CLOSE_GRACE_MS,
+  })
+  await within(supervisor.start(spec, NO_SIGNAL), "start")
+  const handle = supervisor.process(SESSION_ID)
+  if (handle === undefined) {
+    throw new Error("the started role is not tracked")
+  }
+  // A directory where the pid record sits makes its removal fail, as an unremovable record would.
+  await rm(join(spec.stateDir, PID_RECORD_FILE))
+  await mkdir(join(spec.stateDir, PID_RECORD_FILE))
+  await within(handle.send("admission-1", "task"), "send")
+  await within(handle.exited.catch(noop), "exit")
+  await expect(supervisor.start(spec, NO_SIGNAL)).rejects.toThrow(
+    `refused: role ${SESSION_ID} exited, but its pid record could not be removed; it stays tracked and cannot start again`,
+  )
+  expect(supervisor.process(SESSION_ID)).toBe(handle)
+  expect(supervisor.handles(SESSION_ID)).toHaveLength(1)
+  await expect(within(supervisor.end(SESSION_ID), "end")).rejects.toThrow("Path is a directory")
+  expect(supervisor.process(SESSION_ID)).toBe(handle)
+  expect((await stat(join(spec.stateDir, PID_RECORD_FILE))).isDirectory()).toBe(true)
 })

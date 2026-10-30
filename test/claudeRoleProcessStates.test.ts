@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { CreateRoleProcess } from "../src/claude/roleContract.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcesses.ts"
+import { GroupUngroupableError } from "../src/claude/roleProcessStream.ts"
 import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { signal } from "./claudeMcpHarness.ts"
@@ -188,7 +189,7 @@ test("a drain started while an end's close fails rejects and leaves the role liv
 })
 
 test("a start of a role whose exit rejected is refused without relaunching it, and its end failure keeps it tracked", async () => {
-  const groupFailure = new Error(
+  const groupFailure = new GroupUngroupableError(
     "refused: role process group could not be signalled after its exit: EPERM: injected",
   )
   const fake = fakeRoles(() => ({ exitError: groupFailure }))
