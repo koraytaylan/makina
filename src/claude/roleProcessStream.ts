@@ -200,10 +200,10 @@ function finish(session: Session): void {
   if (session.handle !== undefined && session.child !== undefined) {
     untrackRoleProcess(session.handle)
   }
-  // A group the SIGKILL could not signal may still hold a child, and the pid record is the only way to reap it,
-  // so the record is kept when the exit could not signal the group (see settleExit).
+  // A group any signal could not reach may still hold a child, and the pid record is the only way to reap
+  // it, so the record is kept then (see settleExit for the exit's own failure).
   let record: Promise<void> = Promise.resolve()
-  if (session.exitSignalFailure === undefined) {
+  if (session.exitSignalFailure === undefined && !session.undeliveredGroup) {
     record = removeRecordOf(session)
   }
   record

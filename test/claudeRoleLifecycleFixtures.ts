@@ -50,6 +50,8 @@ export interface FakeRoleOptions {
   /** When set, the role's start settles once this promise does, or rejects when its signal aborts. */
   readonly startGate?: Promise<void>
   readonly closeError?: Error
+  /** When set, the role's exit rejects with it instead of resolving when the fake finishes. */
+  readonly exitError?: Error
 }
 
 /** Fake role processes in creation order; `events` (when given) receives each close as "role.close". */
@@ -62,8 +64,12 @@ export function fakeRoles(
     const options = optionsFor(made.length)
     let closed = 0
     let finish: () => void = noop
-    const exited = new Promise<Extract<RoleEvent, { kind: "exit" }>>((resolve) => {
+    const exited = new Promise<Extract<RoleEvent, { kind: "exit" }>>((resolve, reject) => {
       finish = () => {
+        if (options.exitError !== undefined) {
+          reject(options.exitError)
+          return
+        }
         resolve({ kind: "exit", code: 0, signal: null })
       }
     })

@@ -88,6 +88,14 @@ interface RoleClose {
 /** Every role close still in flight, from an `end` or a drain, until its process has been closed. */
 type RoleCloses = Set<RoleClose>
 
+/** The supervisor's shared state, passed whole to the role follower and the failed-start path. */
+interface SupervisorState {
+  readonly live: Map<string, LiveRole>
+  readonly closes: RoleCloses
+  readonly records: LaunchRecords
+  readonly options: RoleSupervisorOptions
+}
+
 /**
  * Closes one live role's process once its start has settled, so the close never races its spawn. The
  * start is cancelled first, so a restart stuck in its initialize handshake cannot hold the close.
@@ -157,33 +165,33 @@ function admitRole(
   }
 }
 
-/** Ends a role whose launch failed to start: forgets it, then closes the launch's process group. */
-function failStartedRole(
-  live: Map<string, LiveRole>,
-  role: LiveRole,
-  options: RoleSupervisorOptions,
-  error: unknown,
-): Promise<never> {
-  live.delete(role.spec.sessionId)
-  return failAfterCleanup(
-    error,
-    [() => role.launch.handle.close(options.graceMs)],
-    ROLE_CLEANUP_LABEL,
-  )
+/**
+ * Ends a role whose launch failed to start: forgets it, then closes the launch's process group. The
+ * close is registered, so it counts against the cap and an `end` or drain waits for it.
+ */
+function failStartedRole(state: SupervisorState, role: LiveRole, error: unknown): Promise<never> {
+  const { sessionId } = role.spec
+  state.live.delete(sessionId)
+  const close = beginClose(state.closes, sessionId, role.launch.handle.close(state.options.graceMs))
+  return failAfterCleanup(error, [() => close], ROLE_CLEANUP_LABEL)
 }
 
 /**
  * Follows one role's process: an exit outside a drain or an end restarts it within the restart budget,
  * and any other exit ends the role. A restart that fails to start closes its process and ends the role.
  */
-async function superviseRole(
-  role: LiveRole,
-  live: Map<string, LiveRole>,
-  records: LaunchRecords,
-  options: RoleSupervisorOptions,
-): Promise<void> {
+async function superviseRole(role: LiveRole, state: SupervisorState): Promise<void> {
+  const { live, records, options } = state
   const { sessionId } = role.spec
-  await role.launch.handle.exited
+  try {
+    await role.launch.handle.exited
+  } catch (error) {
+    // An exit whose bookkeeping failed ends the role: forgetting it lets a later start of its session proceed.
+    if (live.get(sessionId) === role) {
+      live.delete(sessionId)
+    }
+    throw error
+  }
   if (role.draining || live.get(sessionId) !== role) {
     return
   }
@@ -202,9 +210,9 @@ async function superviseRole(
     if (role.draining) {
       return
     }
-    return failStartedRole(live, role, options, error)
+    return failStartedRole(state, role, error)
   }
-  return superviseRole(role, live, records, options)
+  return superviseRole(role, state)
 }
 
 /**
@@ -239,6 +247,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
   const live = new Map<string, LiveRole>()
   const closes: RoleCloses = new Set()
   const records: LaunchRecords = new Map()
+  const state: SupervisorState = { live, closes, records, options }
   // Set by drain before its snapshot, so every admitted role is in the snapshot and none is admitted after it.
   let draining = false
   return {
@@ -266,12 +275,12 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
             cause: error,
           })
         }
-        return failStartedRole(live, role, options, error)
+        return failStartedRole(state, role, error)
       }
       if (role.draining) {
         throw new Error(asRefusal(`role ${spec.sessionId} was drained while it started`))
       }
-      superviseRole(role, live, records, options).catch((error: unknown) => {
+      superviseRole(role, state).catch((error: unknown) => {
         appendDiagnostic(`role ${spec.sessionId} supervision failed: ${errorMessage(error)}`)
       })
     },

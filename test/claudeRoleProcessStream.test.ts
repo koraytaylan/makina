@@ -30,6 +30,8 @@ import { STUB_INIT, STUB_MODE } from "./fixtures/claudeStubNames.ts"
 import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-role-process-")
+/** Bound on a close that waits out the terminate grace before its SIGKILL. */
+const UNDELIVERED_CLOSE_BUDGET_MS = 15_000
 afterEach(closeStartedRoles)
 
 test("a turn whose init omits a configured MCP server fails", async () => {
@@ -142,6 +144,30 @@ test("a started role's state directory holds private files and no pid record onc
   await within(role.close(CLOSE_GRACE_MS), "close")
   expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
 })
+
+test(
+  "a close whose group SIGTERM is undeliverable keeps the pid record even though the exit was clean",
+  async () => {
+    const root = await realpath(await scratch())
+    const executable = await writeClaudeLauncher(root)
+    const spec = stubSpec(root, randomUUID(), {
+      env: { [TMP_VARIABLE]: join(root, "tmp"), [STUB_MODE]: "ignore-close" },
+    })
+    const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined => {
+      if (signal === "SIGTERM") {
+        return "EPERM: injected"
+      }
+      return signalRoleGroup(groupPid, signal)
+    }
+    const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
+    await within(role.start(spec, NO_SIGNAL), "start")
+    // The close sends SIGTERM at once, then waits the terminate grace before its SIGKILL.
+    await within(role.close(0), "close", UNDELIVERED_CLOSE_BUDGET_MS)
+    expect(await readPidRecord(spec.stateDir)).toBeDefined()
+    await reapRecordedRoleProcess(spec.stateDir)
+  },
+  UNDELIVERED_CLOSE_BUDGET_MS,
+)
 
 test("a leader exit whose group SIGKILL is undeliverable rejects the exit and keeps the pid record", async () => {
   const root = await realpath(await scratch())

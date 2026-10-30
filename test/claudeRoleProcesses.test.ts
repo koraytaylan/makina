@@ -5,6 +5,7 @@ import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {
+  type FakeRoleOptions,
   failureOf,
   fakeRoles,
   LABEL,
@@ -12,7 +13,18 @@ import {
   SETTLE_MS,
   supervisorOver,
 } from "./claudeRoleLifecycleFixtures.ts"
-import { within } from "./timing.ts"
+import { pollUntil, within } from "./timing.ts"
+
+/** Fails the first role's start with a spawn error; every later role starts normally. */
+function failingFirstStart(index: number): FakeRoleOptions {
+  if (index === 0) {
+    return { startError: new Error("spawn failed") }
+  }
+  return {}
+}
+
+/** Poll budget for a condition the supervisor reaches within a few event-loop turns. */
+const POLL = { attempts: 100, intervalMs: 5 }
 
 /**
  * Wraps fake role processes so every close waits for the returned release, then runs the fake's close.
@@ -147,4 +159,54 @@ test("a drain meeting a role whose initial start never completes cancels the sta
   expect(fake.made[0]?.closes()).toBe(1)
   const refusal = await starting
   expect(refusal.message).toBe("refused: role draining-start was closed while it started")
+})
+
+test("a role whose exit bookkeeping fails is forgotten, so a later start of its session is admitted", async () => {
+  const fake = fakeRoles((index) => {
+    if (index === 0) {
+      return { exitError: new Error("pid record unreadable") }
+    }
+    return {}
+  })
+  const supervisor = supervisorOver(fake.create)
+  await supervisor.start(lifecycleRoleSpec("bookkept"), signal())
+  fake.made[0]?.crash()
+  expect(await pollUntil(() => supervisor.process("bookkept") === undefined, POLL)).toBe(true)
+  await within(supervisor.start(lifecycleRoleSpec("bookkept"), signal()), LABEL)
+  expect(fake.made).toHaveLength(2)
+})
+
+test("a start whose launch fails counts against the cap until its close settles", async () => {
+  const fake = fakeRoles(failingFirstStart)
+  const gated = gatedCloses(fake.create)
+  const supervisor = supervisorOver(gated.create)
+  // The failed start reports only once its close settles, so it stays pending while the close is gated.
+  const starting = failureOf(supervisor.start(lifecycleRoleSpec("broken"), signal()))
+  const names = Array.from(
+    { length: MAX_CONCURRENT_ROLE_PROCESSES - 1 },
+    (_, index) => `after-${index}`,
+  )
+  await forEachSequentially(names, (name) => supervisor.start(lifecycleRoleSpec(name), signal()))
+  const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("over-cap"), signal()))
+  expect(refusal.message).toBe(
+    `refused: ${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`,
+  )
+  gated.release()
+  expect((await within(starting, LABEL)).message).toBe("spawn failed")
+})
+
+test("an end of a role whose launch failed waits for that failed launch's close", async () => {
+  const fake = fakeRoles(failingFirstStart)
+  const gated = gatedCloses(fake.create)
+  const supervisor = supervisorOver(gated.create)
+  const starting = failureOf(supervisor.start(lifecycleRoleSpec("torn"), signal()))
+  const ending = supervisor.end("torn")
+  expect(await settled(ending)).toBe(false)
+  expect(fake.made[0]?.closes()).toBe(0)
+  gated.release()
+  await within(ending, LABEL)
+  expect(fake.made[0]?.closes()).toBe(1)
+  expect((await within(starting, LABEL)).message).toBe(
+    "refused: role torn was closed while it started",
+  )
 })

@@ -128,6 +128,11 @@ export interface Session {
    * exit then rejects and the pid record is kept, so the surviving group stays reapable.
    */
   exitSignalFailure: string | undefined
+  /**
+   * Whether any group signal of this session could not be delivered. The pid record is then the only
+   * way to reap a surviving child, so the record is kept whatever the exit.
+   */
+  undeliveredGroup: boolean
   closing: boolean
   exitRecord: ExitEvent | undefined
   finished: boolean
@@ -248,6 +253,7 @@ export function signalGroupRecorded(
 ): string | undefined {
   const failure = session.signalGroup(pid, signal)
   if (failure !== undefined) {
+    session.undeliveredGroup = true
     session.failure ??= asRefusal(`role process group could not be signalled: ${failure}`)
   }
   return failure
