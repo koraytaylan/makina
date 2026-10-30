@@ -16,7 +16,7 @@ import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, type Json, toolResult } from "./clau
 import { within } from "./timing.ts"
 
 /** Bound on one loop run; a loop that never ends fails the test instead of stalling it. */
-export const LOOP_TIMEOUT_MS = 5000
+const LOOP_TIMEOUT_MS = 5000
 /** Identity the scripted loops poll under. */
 export const LOOP_ID = "loop-under-test"
 

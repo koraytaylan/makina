@@ -109,7 +109,7 @@ export interface HarnessToolOutput {
   readonly isError?: boolean
 }
 
-export interface HarnessOptions {
+interface HarnessOptions {
   readonly tools: readonly McpToolDefinition[]
   readonly callTool: (
     name: string,

@@ -8,7 +8,7 @@ import { createState } from "../src/claude/bridgeQueueState.ts"
 import type { BridgeQueue } from "../src/claude/contract.ts"
 import { registryKey, reloadSafeRegistry } from "../src/hostRegistry.ts"
 
-export const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
+const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
 export const host = globalThis as typeof globalThis & Record<symbol, unknown>
 /** Prefix of the queue ids the suite seeds, standing in for the id a producer would issue. */
 export const NONCE = "testnonce"
