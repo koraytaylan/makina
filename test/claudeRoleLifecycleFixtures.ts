@@ -13,6 +13,7 @@ import type {
 } from "../src/claude/roleContract.ts"
 import { createRoleSupervisor, type RoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
+import { untilAborted } from "../src/claude/roleSession.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { planDirPath } from "../src/planPaths.ts"
@@ -46,7 +47,7 @@ export interface FakeRole {
 /** How one fake role process behaves: its start and close failures. */
 export interface FakeRoleOptions {
   readonly startError?: Error
-  /** When set, the role's start settles only once this promise does. */
+  /** When set, the role's start settles once this promise does, or rejects when its signal aborts. */
   readonly startGate?: Promise<void>
   readonly closeError?: Error
 }
@@ -78,7 +79,9 @@ export function fakeRoles(
         if (options.startError !== undefined) {
           return Promise.reject(options.startError)
         }
-        return options.startGate ?? Promise.resolve()
+        return options.startGate === undefined
+          ? Promise.resolve()
+          : untilAborted(options.startGate, signal)
       },
       send: unused,
       awaitTurn: unused,

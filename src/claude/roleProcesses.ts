@@ -62,12 +62,16 @@ interface Launch {
   readonly started: Promise<void>
 }
 
-/** One role the supervisor holds: its spec, the launch serving it and its restart and drain state. */
+/**
+ * One role the supervisor holds: its spec, the launch serving it and its restart and drain state. The
+ * `closing` signal is aborted when the role is closed, cancelling a restart that is still starting.
+ */
 interface LiveRole {
   readonly spec: RoleSpec
   launch: Launch
   restarts: number
   draining: boolean
+  readonly closing: AbortController
 }
 
 /** Every launch of each role, keyed by session id, until the role is forgotten. */
@@ -85,8 +89,12 @@ interface RoleClose {
 /** Every role close still in flight, from an `end` or a drain, until its process has been closed. */
 type RoleCloses = Set<RoleClose>
 
-/** Closes one live role's process once its start has settled, so the close never races its spawn. */
+/**
+ * Closes one live role's process once its start has settled, so the close never races its spawn. The
+ * start is cancelled first, so a restart stuck in its initialize handshake cannot hold the close.
+ */
 async function closeRoleProcess(role: LiveRole, graceMs: number): Promise<void> {
+  role.closing.abort()
   await role.launch.started.catch(noop)
   await role.launch.handle.close(graceMs)
 }
@@ -185,12 +193,16 @@ async function superviseRole(
     return
   }
   role.restarts += 1
-  // A restart has no caller to cancel it: the start's own initialize timeout bounds it, and drain closes it.
-  const restart = launchRole(options, records, role.spec, new AbortController().signal)
+  // A restart has no caller to cancel it; closing the role cancels it instead.
+  const restart = launchRole(options, records, role.spec, role.closing.signal)
   role.launch = restart
   try {
     await restart.started
   } catch (error) {
+    // A restart cancelled by a drain or end is closed by that close, which also waits for it.
+    if (role.draining) {
+      return
+    }
     return failStartedRole(live, role, options, error)
   }
   return superviseRole(role, live, records, options)
@@ -236,11 +248,13 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
         throw new Error(asRefusal("the role supervisor is draining; no role may start"))
       }
       admitRole(live, closes, spec.sessionId)
+      const closing = new AbortController()
       const role: LiveRole = {
         spec,
         launch: launchRole(options, records, spec, signal),
         restarts: 0,
         draining: false,
+        closing,
       }
       live.set(spec.sessionId, role)
       try {

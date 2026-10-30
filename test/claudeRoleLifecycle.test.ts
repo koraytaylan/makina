@@ -248,3 +248,14 @@ test("a malformed pid record refuses startup and is kept", async () => {
   expect(failure.message).toBe(asRefusal(`pid record ${path} is malformed`))
   expect(existsSync(path)).toBe(true)
 })
+
+test("a drain cancels a restart still in its initialize handshake rather than waiting for its start timeout", async () => {
+  const roles = fakeRoles((index) => (index === 0 ? {} : { startGate: new Promise<void>(noop) }))
+  const supervisor = supervisorOver(roles.create)
+  await within(supervisor.start(lifecycleRoleSpec("hung-restart"), signal()), LABEL)
+  roles.made[0]?.crash()
+  await pollUntil(() => roles.made.length > 1, POLL)
+  await within(supervisor.drain(), LABEL)
+  expect(roles.made[1]?.closes()).toBeGreaterThanOrEqual(1)
+  expect(supervisor.process("hung-restart")).toBeUndefined()
+})
