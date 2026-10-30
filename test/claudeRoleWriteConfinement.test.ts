@@ -33,6 +33,9 @@ test("a repository-relative touch with a leading ** never allows a file outside 
   const mainTree = join(f.root, "stray.ts")
   expect((await ask(f, "Write", { [FILE_PATH]: mainTree, content: "x" })).decision).toBe("deny")
   await expect(access(mainTree)).rejects.toThrow("ENOENT")
-  expect((await ask(f, "Read", { [FILE_PATH]: outside })).decision).toBe("deny")
+  expect(await ask(f, "Read", { [FILE_PATH]: outside })).toMatchObject({
+    decision: "deny",
+    reason: `refused: Read on ${outside} is not allowed for this role`,
+  })
   expect((await ask(f, "Write", { [FILE_PATH]: "src/a.ts", content: "x" })).decision).toBe("allow")
 })
