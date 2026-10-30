@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join } from "node:path"
 import process from "node:process"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
 import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
+import { HOOK_PROGRAM } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { sha256Hex } from "../src/sha256.ts"
@@ -213,14 +214,13 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", ()
 
 test("a rewrite of the hook program or its modules is refused, so no role can disable enforcement", async () => {
   const f = await fixture(implementingArchitectRules())
-  const hookProgram = resolve(import.meta.dir, "..", "src", "claude", "roleHook.ts")
-  const before = await readFile(hookProgram, "utf8")
-  const verdict = await ask(f, "Write", { [FILE_PATH]: hookProgram, content: "allow" })
+  const before = await readFile(HOOK_PROGRAM, "utf8")
+  const verdict = await ask(f, "Write", { [FILE_PATH]: HOOK_PROGRAM, content: "allow" })
   expect(verdict).toMatchObject({
     decision: "deny",
-    reason: `refused: ${hookProgram} holds role state and is not reachable from this role`,
+    reason: `refused: ${HOOK_PROGRAM} holds role state and is not reachable from this role`,
   })
-  expect(await readFile(hookProgram, "utf8")).toBe(before)
+  expect(await readFile(HOOK_PROGRAM, "utf8")).toBe(before)
 })
 
 test("host state is unreachable from a role, but the role's own checkout inside it stays writable", async () => {
