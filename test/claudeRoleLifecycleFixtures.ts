@@ -29,6 +29,35 @@ import { fakeQueue } from "./claudeLifecycleFixtures.ts"
 import { initTestRepository } from "./execution.ts"
 import { within } from "./timing.ts"
 
+/** One fake role process: its handle, a simulated crash, and the number of closes it received. */
+interface FakeRole {
+  readonly handle: RoleProcess
+  /** Settles the role's exit: resolved, or rejected with `error` (default: the role's exit failure). */
+  readonly crash: (error?: Error) => void
+  readonly closes: () => number
+  /** The specs the role was started with, oldest first. */
+  readonly specs: () => readonly RoleSpec[]
+}
+
+/** Session adapter whose every call is recorded in `calls` and refused, so no model is prompted. */
+function recordingSessionApi(calls: string[]): SessionApi {
+  const refuse = (name: string) => (): Promise<never> => {
+    calls.push(name)
+    return Promise.reject(new Error(`recorded ${name}`))
+  }
+  return new Proxy(
+    {},
+    {
+      get: (_target, property) => {
+        if (typeof property !== "string" || property === "then") {
+          return
+        }
+        return refuse(property)
+      },
+    },
+  ) as SessionApi
+}
+
 /** Label of every bounded wait in the role lifecycle suites. */
 export const LABEL = "claude role lifecycle step"
 
@@ -40,16 +69,6 @@ export const SETTLE_MS = 20
 
 /** A pid no live process has, so a stale record can never name a running process. */
 export const DEAD_PID = 2_147_483_646
-
-/** One fake role process: its handle, a simulated crash, and the number of closes it received. */
-export interface FakeRole {
-  readonly handle: RoleProcess
-  /** Settles the role's exit: resolved, or rejected with `error` (default: the role's exit failure). */
-  readonly crash: (error?: Error) => void
-  readonly closes: () => number
-  /** The specs the role was started with, oldest first. */
-  readonly specs: () => readonly RoleSpec[]
-}
 
 /** How one fake role process behaves: its start and close failures. */
 export interface FakeRoleOptions {
@@ -235,25 +254,6 @@ export function recordingInvoker(): {
       return Promise.resolve(textAnswer(`ran ${name}`))
     },
   }
-}
-
-/** Session adapter whose every call is recorded in `calls` and refused, so no model is prompted. */
-export function recordingSessionApi(calls: string[]): SessionApi {
-  const refuse = (name: string) => (): Promise<never> => {
-    calls.push(name)
-    return Promise.reject(new Error(`recorded ${name}`))
-  }
-  return new Proxy(
-    {},
-    {
-      get: (_target, property) => {
-        if (typeof property !== "string" || property === "then") {
-          return
-        }
-        return refuse(property)
-      },
-    },
-  ) as SessionApi
 }
 
 /** A Claude host with a recording session adapter, so adoption of a saved run is observable. */
