@@ -189,6 +189,25 @@ test("a process that exits before its turn finishes loses the turn as a lost ses
   ])
 })
 
+test("a process failure that loses its turn names that failure in the lost-session refusal", async () => {
+  const h = await harness(scratch)
+  bind(h)
+  const directory = await checkout(scratch)
+  const api = engine(directory, MAIN_SESSION)
+  const { sessionId, admissionId } = await promptedRole(api, directory)
+  const waiting = failureOf(api.wait({ [SESSION_ID_FIELD]: sessionId }))
+  h.processes[0]?.emit({
+    ...turn(admissionId, "failed"),
+    error: "role init reports permission mode default, not dontAsk",
+    lostToExit: true,
+  })
+  const failure = await waiting
+  expect(failure).toBeInstanceOf(SessionLostError)
+  expect(errorMessage(failure)).toBe(
+    `refused: role session ${sessionId} exited before its turn finished: role init reports permission mode default, not dontAsk`,
+  )
+})
+
 test("a wait that starts after the process exited under its turn still loses the turn", async () => {
   const h = await harness(scratch)
   bind(h)
