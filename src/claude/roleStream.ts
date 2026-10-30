@@ -10,7 +10,7 @@ import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
 import type { RoleEvent, TurnEvent } from "./roleContract.ts"
 import { failureText } from "./roleFailure.ts"
-import type { JsonRecord } from "./roleSession.ts"
+import { type JsonRecord, WIRE_REQUEST_ID, WIRE_SESSION_ID } from "./roleSession.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
 type CompactionEvent = Extract<RoleEvent, { kind: "compaction" }>
@@ -94,7 +94,7 @@ function parseSystemRecord(record: JsonRecord): RoleStreamLine {
 }
 
 function initLine(record: JsonRecord): RoleInitLine {
-  const sessionId = requiredString(record, "session_id")
+  const sessionId = requiredString(record, WIRE_SESSION_ID)
   const cwd = requiredString(record, "cwd")
   const permissionMode = requiredString(record, "permissionMode")
   const model = requiredString(record, "model")
@@ -180,7 +180,7 @@ function resultLine(record: JsonRecord): RoleResultLine {
   }
   return {
     kind: "result",
-    sessionId: requiredString(record, "session_id"),
+    sessionId: requiredString(record, WIRE_SESSION_ID),
     outcome,
     error: failure,
     tokens: tokensOf(requiredRecord(record, "usage")),
@@ -217,7 +217,7 @@ function tokensOf(usage: JsonRecord): TokenTotals {
 
 function controlLine(record: JsonRecord): RoleControlLine {
   const response = requiredRecord(record, "response")
-  const requestId = requiredString(response, "request_id")
+  const requestId = requiredString(response, WIRE_REQUEST_ID)
   if (response.subtype === "success") {
     const payload = response.response ?? {}
     if (!isPlainRecord(payload)) {

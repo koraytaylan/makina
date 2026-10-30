@@ -270,4 +270,4 @@ export async function settlesWithin(work: Promise<unknown>, timeoutMs: number): 
   }
 }
 
-export { WIRE_PARENT_TOOL_USE_ID, WIRE_SESSION_ID }
+export { WIRE_PARENT_TOOL_USE_ID, WIRE_REQUEST_ID, WIRE_SESSION_ID }
