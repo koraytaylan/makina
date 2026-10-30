@@ -73,6 +73,8 @@ interface LiveRole {
   launch: Launch
   restarts: number
   draining: boolean
+  /** Set when the role's exit rejected: its process has ended, but its group could not be signalled. */
+  exitFailed: boolean
   readonly closing: AbortController
 }
 
@@ -155,6 +157,13 @@ function admitRole(
   closes: RoleCloses,
   sessionId: string,
 ): void {
+  if (live.get(sessionId)?.exitFailed === true) {
+    throw new Error(
+      asRefusal(
+        `role ${sessionId} exited, but its process group could not be signalled; end it before starting it again`,
+      ),
+    )
+  }
   if (live.has(sessionId)) {
     throw new Error(asRefusal(`role ${sessionId} is already running`))
   }
@@ -189,7 +198,12 @@ function failStartedRole(state: SupervisorState, role: LiveRole, error: unknown)
 async function superviseRole(role: LiveRole, state: SupervisorState): Promise<void> {
   const { live, records, options } = state
   const { sessionId } = role.spec
-  await role.launch.handle.exited
+  try {
+    await role.launch.handle.exited
+  } catch (error) {
+    role.exitFailed = true
+    throw error
+  }
   if (role.draining || live.get(sessionId) !== role) {
     return
   }
@@ -276,6 +290,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
         launch: launchRole(options, records, spec, AbortSignal.any([signal, closing.signal])),
         restarts: 0,
         draining: false,
+        exitFailed: false,
         closing,
       }
       live.set(spec.sessionId, role)

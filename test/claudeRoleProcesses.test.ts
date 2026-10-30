@@ -271,3 +271,25 @@ test("a drain started while an end's close fails rejects and leaves the role liv
   expect(supervisor.process("held-drain")).toBeDefined()
   expect(fake.made[0]?.closes()).toBe(1)
 })
+
+test("a start of a role whose exit rejected is refused without relaunching it, until the role is ended", async () => {
+  const groupFailure = new Error(
+    "refused: role process group could not be signalled after its exit: EPERM: injected",
+  )
+  const fake = fakeRoles(() => ({ exitError: groupFailure }))
+  const supervisor = supervisorOver(fake.create)
+  await within(supervisor.start(lifecycleRoleSpec("exited"), signal()), LABEL)
+  const handle = fake.made[0]?.handle
+  fake.made[0]?.crash()
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
+  const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("exited"), signal()))
+  expect(refusal.message).toBe(
+    "refused: role exited exited, but its process group could not be signalled; end it before starting it again",
+  )
+  expect(fake.made).toHaveLength(1)
+  expect(supervisor.process("exited")).toBe(handle)
+  expect(supervisor.handles("exited")).toHaveLength(1)
+  await within(supervisor.end("exited"), LABEL)
+  await within(supervisor.start(lifecycleRoleSpec("exited"), signal()), LABEL)
+  expect(fake.made).toHaveLength(2)
+})
