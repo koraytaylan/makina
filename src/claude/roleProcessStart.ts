@@ -143,7 +143,7 @@ async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: bool
 /** Refuses a start whose signal aborted, before any process is spawned. */
 function throwIfStartAborted(signal: AbortSignal): void {
   if (signal.aborted) {
-    throw new Error("role start was aborted before any process was spawned")
+    throw new Error(asRefusal("role start was aborted before any process was spawned"))
   }
 }
 

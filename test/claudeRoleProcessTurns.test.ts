@@ -207,7 +207,7 @@ test("a start aborted before the spawn spawns nothing and writes nothing", async
   controller.abort()
   const role = createRoleProcessFactory(() => stubFlags())(executable)
   await expect(role.start(spec, controller.signal)).rejects.toThrow(
-    "aborted before any process was spawned",
+    "refused: role start was aborted before any process was spawned",
   )
   expect(await treeSnapshot(spec.stateDir)).toEqual([])
 })
