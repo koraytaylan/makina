@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { realpath } from "node:fs/promises"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_PERMISSION_MODE, TERMINATE_GRACE_MS } from "../src/claude/roleSession.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { signalProcessGroup } from "../src/runShell.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
-import { NO_SIGNAL } from "./claudeRoleProcessHarness.ts"
+import { NO_SIGNAL, treeSnapshot } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { STUB_INITIALIZE } from "./fixtures/claudeStubNames.ts"
@@ -50,6 +51,8 @@ test(
         `refused: role ${SESSION_ID} did not exit within ${TERMINATE_GRACE_MS} ms after its start failed: ${INITIALIZE_REFUSAL_REASON}`,
       )
       expect(groups).toHaveLength(1)
+      // The launched process is still alive, so its pid record must stay for a later reap.
+      expect(await treeSnapshot(spec.stateDir)).toContain(PID_RECORD_FILE)
     } finally {
       for (const pid of groups) {
         signalProcessGroup(pid, "SIGKILL")
