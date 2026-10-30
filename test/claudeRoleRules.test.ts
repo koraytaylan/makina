@@ -232,7 +232,7 @@ test("role settings refuse cross-session messages, so an idle role is never woke
   )
 })
 
-test("the PreToolUse hook is one command run by this Bun on the hook program, and a failed run blocks the call", () => {
+test("the PreToolUse hook is one command that enters the plugin code root and runs this Bun on the hook program, and a failed run blocks the call", () => {
   const { settings } = roleFlags(developerSpec())
   const groups = (settings as unknown as PreToolUseSettings).hooks[HOOK_EVENT]
   expect(groups).toHaveLength(1)
@@ -247,7 +247,7 @@ test("the PreToolUse hook is one command run by this Bun on the hook program, an
   expect(hook.timeout).toBe(HOOK_TIMEOUT_SECONDS)
   expect(hook.onFailure).toBe(HOOK_FAILURE_BLOCKS)
   expect(hook.command).toBe(
-    `'${process.execPath}' '${fileURLToPath(new URL("../src/claude/roleHook.ts", import.meta.url))}'`,
+    `cd '${resolve(import.meta.dir, "..")}' && '${process.execPath}' '${fileURLToPath(new URL("../src/claude/roleHook.ts", import.meta.url))}'`,
   )
 })
 

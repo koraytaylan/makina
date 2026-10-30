@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { access, readFile, symlink } from "node:fs/promises"
+import { access, readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
@@ -14,6 +14,7 @@ import {
   ask,
   DEVELOPER_RULES,
   FILE_PATH,
+  type Fixture,
   fixture,
   NEW_STRING,
   OLD_STRING,
@@ -138,13 +139,15 @@ test("a bridge tool is allowed only where the rules allow it", async () => {
   )
 })
 
-test("the settings command from the role flags answers a denial on stdout", async () => {
-  const f = await fixture(DEVELOPER_RULES)
+/** Runs the settings command of the role's flags in the checkout on one stdin payload, as Claude Code runs a hook. */
+async function runSettingsCommand(
+  f: Fixture,
+  input: string,
+): Promise<{ readonly code: number; readonly stdout: string }> {
   const { settings } = roleFlags(roleSpec(f, DEVELOPER_RULES))
   const { hooks } = settings as {
     hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>
   }
-  const input = stdin("Write", { [FILE_PATH]: "src/other.ts", content: "x" }, f.checkout)
   const child = Bun.spawn(["/bin/bash", "-c", hooks.PreToolUse[0].hooks[0].command], {
     cwd: f.checkout,
     stdin: new Blob([input]),
@@ -157,6 +160,13 @@ test("the settings command from the role flags answers a denial on stdout", asyn
     },
   })
   const [stdout, code] = await Promise.all([new Response(child.stdout).text(), child.exited])
+  return { code, stdout }
+}
+
+test("the settings command from the role flags answers a denial on stdout", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const input = stdin("Write", { [FILE_PATH]: "src/other.ts", content: "x" }, f.checkout)
+  const { code, stdout } = await runSettingsCommand(f, input)
   expect(code).toBe(0)
   expect(JSON.parse(stdout).hookSpecificOutput.permissionDecisionReason).toBe(
     "refused: Write on src/other.ts is not allowed for this role",
@@ -164,4 +174,20 @@ test("the settings command from the role flags answers a denial on stdout", asyn
   expect(await unlessMissing(readFile(join(f.checkout, "src", "other.ts"), "utf8"), "absent")).toBe(
     "absent",
   )
+})
+
+test("the settings command judges from the plugin code root, so a checkout's bunfig.toml preload and .env never run", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const marker = join(f.stateRoot, "preload-ran")
+  await writeFile(
+    join(f.checkout, "preload.ts"),
+    `await Bun.write(${JSON.stringify(marker)}, "ran")\n`,
+  )
+  await writeFile(join(f.checkout, "bunfig.toml"), 'preload = ["./preload.ts"]\n')
+  await writeFile(join(f.checkout, ".env"), "MAKINA_PROBE=leaked\n")
+  const input = stdin("Write", { [FILE_PATH]: "src/other.ts", content: "x" }, f.checkout)
+  const { code, stdout } = await runSettingsCommand(f, input)
+  expect(code).toBe(0)
+  expect(JSON.parse(stdout).hookSpecificOutput.permissionDecision).toBe("deny")
+  expect(await unlessMissing(readFile(marker, "utf8"), "absent")).toBe("absent")
 })

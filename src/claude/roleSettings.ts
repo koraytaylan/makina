@@ -40,9 +40,14 @@ function isLoopbackUrl(value: string): boolean {
   }
 }
 
-/** The PreToolUse command hook settings: one hook for every tool, run by this process's Bun. */
+/**
+ * The PreToolUse command hook settings: one hook for every tool, run by this process's Bun. The command
+ * first enters the plugin code root, because Bun reads the bunfig.toml and .env of its working directory,
+ * which for a role's hook is the role's writable checkout; a rewritten bunfig would run code before the
+ * hook judged the call.
+ */
 function hookSettings(): Record<string, unknown> {
-  const command = `${shellQuote(process.execPath)} ${shellQuote(HOOK_PROGRAM)}`
+  const command = `cd ${shellQuote(PLUGIN_CODE_ROOT)} && ${shellQuote(process.execPath)} ${shellQuote(HOOK_PROGRAM)}`
   return {
     // A host message sent to a role must not wake it into an unsolicited turn.
     crossSessionInbound: CROSS_SESSION_INBOUND,
