@@ -22,7 +22,7 @@ import { frameChunks } from "./mcpMessages.ts"
 import { serveMcp } from "./mcpServe.ts"
 import { createRoleBridge } from "./roleBridge.ts"
 import { createRoleProcessFactory } from "./roleProcess.ts"
-import { createRoleSupervisor } from "./roleProcesses.ts"
+import { createRoleSupervisor, ROLE_EXECUTABLE } from "./roleProcesses.ts"
 import { killOwnedRoleGroups } from "./roleProcessRegistry.ts"
 import { roleFlags } from "./roleSettings.ts"
 import { ROLE_CLOSE_GRACE_MS } from "./sessionRoles.ts"
@@ -35,8 +35,6 @@ const REPEATED_STOP_DRAIN_MS = 5000
 
 /** Directory under the state home whose per-role subdirectories hold role pid records. */
 const ROLE_STATE_DIRECTORY = "claude-roles"
-/** The executable each role process starts, resolved on the engine's PATH. */
-const ROLE_EXECUTABLE = "claude"
 
 /**
  * The stop-signal policy: the first signal calls `onFirstStop`, which starts the unload. The second

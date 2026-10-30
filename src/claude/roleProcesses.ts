@@ -24,6 +24,9 @@ const MAX_CONCURRENT_ROLE_PROCESSES = 20
 /** Restarts a role may spend, each with the same spec (the driver resumes), after an unexpected exit. */
 const MAX_ROLE_RESTARTS = 3
 
+/** The executable each role process starts, resolved on the engine's PATH. */
+const ROLE_EXECUTABLE = "claude"
+
 /** The process driver the supervisor starts roles with, the executable it spawns and the drain grace. */
 interface RoleSupervisorOptions {
   readonly createProcess: CreateRoleProcess
@@ -309,4 +312,4 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
 }
 
 export type { RoleSupervisor }
-export { createRoleSupervisor, MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS }
+export { createRoleSupervisor, MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS, ROLE_EXECUTABLE }

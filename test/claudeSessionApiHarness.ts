@@ -9,7 +9,7 @@ import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import type { MainSessionFacts, TurnEvent } from "../src/claude/roleContract.ts"
-import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
+import { createRoleSupervisor, ROLE_EXECUTABLE } from "../src/claude/roleProcesses.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -62,7 +62,7 @@ async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
   const pendingGates: Promise<void>[] = []
   const runtime: ClaudeRoleRuntime = {
     roles: createRoleSupervisor({
-      executable: "claude",
+      executable: ROLE_EXECUTABLE,
       graceMs: 0,
       createProcess: () => {
         const fake = new FakeRoleProcess()

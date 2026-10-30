@@ -11,7 +11,11 @@ import type {
   RoleProcess,
   RoleSpec,
 } from "../src/claude/roleContract.ts"
-import { createRoleSupervisor, type RoleSupervisor } from "../src/claude/roleProcesses.ts"
+import {
+  createRoleSupervisor,
+  ROLE_EXECUTABLE,
+  type RoleSupervisor,
+} from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { untilAborted } from "../src/claude/roleSession.ts"
 import { gitOk } from "../src/git.ts"
@@ -129,7 +133,7 @@ export function lifecycleRoleSpec(sessionId: string): RoleSpec {
 
 /** A supervisor over fake role processes with a zero drain grace. */
 export function supervisorOver(create: CreateRoleProcess): RoleSupervisor {
-  return createRoleSupervisor({ createProcess: create, executable: "claude", graceMs: 0 })
+  return createRoleSupervisor({ createProcess: create, executable: ROLE_EXECUTABLE, graceMs: 0 })
 }
 
 /** How many of `sessionIds` the supervisor holds live, a starting role included. */

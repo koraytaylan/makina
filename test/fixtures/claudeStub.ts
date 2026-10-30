@@ -12,6 +12,7 @@ import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { LOOPBACK_HOST } from "../../src/claude/bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
+import { ROLE_EXECUTABLE } from "../../src/claude/roleProcesses.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
 const AUTHORIZATION_HEADER = "Authorization"
@@ -25,7 +26,7 @@ if (import.meta.main) {
 
 /** Writes an executable launcher that runs this stub with the current Bun, and returns its path. */
 export async function writeClaudeLauncher(directory: string): Promise<string> {
-  const launcher = join(directory, "claude")
+  const launcher = join(directory, ROLE_EXECUTABLE)
   const stub = fileURLToPath(import.meta.url)
   await writeFile(launcher, `#!/bin/sh\nexec '${process.execPath}' '${stub}' "$@"\n`)
   await chmod(launcher, EXECUTABLE_MODE)
