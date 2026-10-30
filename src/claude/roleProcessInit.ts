@@ -70,9 +70,11 @@ function configuredServers(flags: RoleFlags): string[] {
   return Object.keys(servers)
 }
 
+/** Fails the session when its init does not match its spec; an init with no started role fails it too. */
 export function checkInit(session: Session, init: RoleInitLine): void {
   const { spec, flags } = session
   if (spec === undefined || flags === undefined) {
+    failSession(session, "role init arrived before its role was started")
     return
   }
   const problem = initProblem(init, spec, flags)
