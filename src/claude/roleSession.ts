@@ -9,6 +9,11 @@ import type { Readable, Writable } from "node:stream"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import type { RoleEvent, RoleFlags, RoleProcess, RoleSpec } from "./roleContract.ts"
 
+/** The stream-json wire names of the fields a role writes; the engine spells them in camelCase, the wire in snake_case. */
+const WIRE_PARENT_TOOL_USE_ID = "parent_tool_use_id"
+const WIRE_REQUEST_ID = "request_id"
+const WIRE_SESSION_ID = "session_id"
+
 interface ControlWaiter {
   readonly resolve: (response: JsonRecord) => void
   readonly reject: (error: Error) => void
@@ -152,7 +157,7 @@ export async function sendControl(
     }, timeoutMs)
   })
   try {
-    await writeLine(session, { type: "control_request", request_id: requestId, request })
+    await writeLine(session, { type: "control_request", [WIRE_REQUEST_ID]: requestId, request })
     const answer = Promise.race([reply, deadline])
     if (signal === undefined) {
       return await answer
@@ -236,3 +241,5 @@ export async function settlesWithin(work: Promise<unknown>, timeoutMs: number): 
     clearTimeout(timer)
   }
 }
+
+export { WIRE_PARENT_TOOL_USE_ID, WIRE_REQUEST_ID, WIRE_SESSION_ID }

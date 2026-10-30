@@ -34,11 +34,6 @@ function camelCaseOf(wireName: string): string {
   return wireName.replace(/_([a-z0-9])/gu, (_match, letter: string) => letter.toUpperCase())
 }
 
-/** Serializes one fixture record, with its camelCase fields in wire spelling. */
-export function wireLine(value: unknown): string {
-  return JSON.stringify(toWire(value))
-}
-
 function toWire(value: unknown): unknown {
   if (Array.isArray(value)) {
     return value.map(toWire)
@@ -50,3 +45,10 @@ function toWire(value: unknown): unknown {
     Object.entries(value).map(([key, field]) => [WIRE_FIELD_NAMES.get(key) ?? key, toWire(field)]),
   )
 }
+
+/** Serializes one fixture record, with its camelCase fields in wire spelling. */
+function wireLine(value: unknown): string {
+  return JSON.stringify(toWire(value))
+}
+
+export { wireLine }

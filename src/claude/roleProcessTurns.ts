@@ -18,6 +18,8 @@ import {
   type Turn,
   type TurnEvent,
   untilAborted,
+  WIRE_PARENT_TOOL_USE_ID,
+  WIRE_SESSION_ID,
   writeLine,
 } from "./roleSession.ts"
 
@@ -105,8 +107,8 @@ export async function sendTurn(session: Session, admissionId: string, text: stri
   await writeLine(session, {
     type: "user",
     message: { role: "user", content: text },
-    parent_tool_use_id: null,
-    session_id: "",
+    [WIRE_PARENT_TOOL_USE_ID]: null,
+    [WIRE_SESSION_ID]: "",
   })
 }
 
