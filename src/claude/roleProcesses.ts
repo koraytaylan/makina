@@ -150,6 +150,21 @@ function admitRole(
   }
 }
 
+/** Ends a role whose launch failed to start: forgets it, then closes the launch's process group. */
+function failStartedRole(
+  live: Map<string, LiveRole>,
+  role: LiveRole,
+  options: RoleSupervisorOptions,
+  error: unknown,
+): Promise<never> {
+  live.delete(role.spec.sessionId)
+  return failAfterCleanup(
+    error,
+    [() => role.launch.handle.close(options.graceMs)],
+    ROLE_CLEANUP_LABEL,
+  )
+}
+
 /**
  * Follows one role's process: an exit outside a drain or an end restarts it within the restart budget,
  * and any other exit ends the role. A restart that fails to start closes its process and ends the role.
@@ -176,12 +191,7 @@ async function superviseRole(
   try {
     await restart.started
   } catch (error) {
-    live.delete(sessionId)
-    return failAfterCleanup(
-      error,
-      [() => restart.handle.close(options.graceMs)],
-      ROLE_CLEANUP_LABEL,
-    )
+    return failStartedRole(live, role, options, error)
   }
   return superviseRole(role, live, records, options)
 }
@@ -236,12 +246,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       try {
         await role.launch.started
       } catch (error) {
-        live.delete(spec.sessionId)
-        return failAfterCleanup(
-          error,
-          [() => role.launch.handle.close(options.graceMs)],
-          ROLE_CLEANUP_LABEL,
-        )
+        return failStartedRole(live, role, options, error)
       }
       if (role.draining) {
         throw new Error(asRefusal(`role ${spec.sessionId} was drained while it started`))
