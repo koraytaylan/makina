@@ -5,6 +5,7 @@
 import { asRefusal } from "../errorMessage.ts"
 import { ignoreRejection } from "../noop.ts"
 import { SessionInterruptedError, TURN_INTERRUPTED_MESSAGE } from "../sessions.ts"
+import type { RoleSpec } from "./roleContract.ts"
 import { writeRoleRecord } from "./roleProcessStart.ts"
 import {
   MAX_ROLE_TURN_BYTES,
@@ -14,6 +15,7 @@ import {
   sendControl,
   settlesWithin,
   signalGroupRecorded,
+  stdinOpen,
   TERMINATE_GRACE_MS,
   type Turn,
   type TurnEvent,
@@ -61,6 +63,35 @@ function releaseTurn(session: Session, turn: Turn): void {
   }
 }
 
+/**
+ * Records the session's first turn as sent, but only while stdin is open. A stop or close that lands
+ * while the record is written takes the turn back, so the record never claims a turn Claude never received.
+ */
+async function recordFirstTurn(session: Session, spec: RoleSpec, turn: Turn): Promise<void> {
+  if (!stdinOpen(session)) {
+    releaseTurn(session, turn)
+    throw new Error(asRefusal("role stdin is closed"))
+  }
+  try {
+    await writeRoleRecord(spec, true)
+  } catch (error) {
+    releaseTurn(session, turn)
+    throw error
+  }
+  if (turn.interruptRequested || !stdinOpen(session)) {
+    try {
+      await writeRoleRecord(spec, false)
+    } finally {
+      releaseTurn(session, turn)
+    }
+    if (turn.interruptRequested) {
+      throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
+    }
+    throw new Error(asRefusal("role stdin is closed"))
+  }
+  session.turnSent = true
+}
+
 export async function sendTurn(session: Session, admissionId: string, text: string): Promise<void> {
   requireLive(session)
   const { spec } = session
@@ -87,22 +118,7 @@ export async function sendTurn(session: Session, admissionId: string, text: stri
   session.turns.set(admissionId, turn)
   session.pendingTurn = turn
   if (!session.turnSent) {
-    try {
-      await writeRoleRecord(spec, true)
-    } catch (error) {
-      releaseTurn(session, turn)
-      throw error
-    }
-    if (turn.interruptRequested) {
-      // A stop landed while the record was written: no turn reaches the process, so the record must not claim one.
-      try {
-        await writeRoleRecord(spec, false)
-      } finally {
-        releaseTurn(session, turn)
-      }
-      throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
-    }
-    session.turnSent = true
+    await recordFirstTurn(session, spec, turn)
   }
   await writeLine(session, {
     type: "user",

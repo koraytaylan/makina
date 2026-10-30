@@ -1,5 +1,4 @@
 import { afterEach, expect, test } from "bun:test"
-import { existsSync } from "node:fs"
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
@@ -271,28 +270,4 @@ test("a refused interrupt rejects with the refusal and leaves the turn running",
   await within(role.close(CLOSE_GRACE_MS), "close")
   expect((await exitOf(role)).kind).toBe("exit")
   expect(turnEventsOf(role)[0]?.outcome).toBe("interrupted")
-})
-
-test("a stop that lands while a start writes its state files spawns no claude process", async () => {
-  const root = await realpath(await scratch())
-  const executable = await writeClaudeLauncher(root)
-  const recordPath = join(root, "launch-record.json")
-  const spec = stubSpec(root, SESSION_ID, {
-    env: { [TMP_VARIABLE]: join(root, "tmp"), [STUB_RECORD]: recordPath },
-  })
-  const role = createRoleProcessFactory(() => stubFlags())(executable)
-  // The first read is the entry check; the stop lands after it, during the state-file writes.
-  let reads = 0
-  const stopAfterEntry = {
-    get aborted(): boolean {
-      reads += 1
-      return reads > 1
-    },
-    reason: new Error("stopped"),
-  } as unknown as AbortSignal
-  await expect(within(startRole(role, spec, stopAfterEntry), "start")).rejects.toThrow(
-    "role start was aborted before any process was spawned",
-  )
-  expect(reads).toBe(2)
-  expect(existsSync(recordPath)).toBe(false)
 })

@@ -183,9 +183,15 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
   })
 }
 
+/** Whether the process's stdin still accepts lines: false once it is destroyed or its end was written. */
+export function stdinOpen(session: Session): boolean {
+  const stdin = session.child?.stdin
+  return stdin !== undefined && !stdin.destroyed && !stdin.writableEnded
+}
+
 export function writeLine(session: Session, record: JsonRecord): Promise<void> {
   const stdin = session.child?.stdin
-  if (stdin === undefined || stdin.destroyed || stdin.writableEnded) {
+  if (stdin === undefined || !stdinOpen(session)) {
     return Promise.reject(new Error(asRefusal("role stdin is closed")))
   }
   return new Promise((resolve, reject) => {
