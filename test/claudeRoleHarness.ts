@@ -45,6 +45,18 @@ export function stalledStdin(destroyed = false) {
   return { destroyed, writableEnded: false, write: () => false }
 }
 
+/** A stdin whose write confirms at once, as a child that keeps reading its pipe. */
+export function drainingStdin() {
+  return {
+    destroyed: false,
+    writableEnded: false,
+    write: (_line: string, done: (error?: Error | null) => void) => {
+      done(null)
+      return true
+    },
+  }
+}
+
 /** The deadline a stalled write must be refused at. */
 export const STALLED_DEADLINE_MS = 20
 

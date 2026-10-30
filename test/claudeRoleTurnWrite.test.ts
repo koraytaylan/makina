@@ -1,24 +1,17 @@
 import { expect, test } from "bun:test"
 import { sendTurn } from "../src/claude/roleProcessTurns.ts"
 import { asRefusal } from "../src/errorMessage.ts"
-import { liveSession, STALLED_DEADLINE_MS, stalledStdin } from "./claudeRoleHarness.ts"
+import {
+  drainingStdin,
+  liveSession,
+  STALLED_DEADLINE_MS,
+  stalledStdin,
+} from "./claudeRoleHarness.ts"
 
 const ADMISSION = "msg_1"
 /** A deadline no test reaches unless it means to. */
 const UNREACHED_DEADLINE_MS = 60_000
 const ABANDONED = asRefusal("role turn write was abandoned before the process confirmed it")
-
-/** A stdin whose write confirms at once. */
-function drainingStdin() {
-  return {
-    destroyed: false,
-    writableEnded: false,
-    write: (_line: string, done: (error?: Error | null) => void) => {
-      done(null)
-      return true
-    },
-  }
-}
 
 test("a confirmed turn write keeps its turn in flight until the turn settles", async () => {
   const session = liveSession(drainingStdin())

@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test"
 import { MAX_ABANDONED_CONTROL_REQUESTS, sendControl } from "../src/claude/roleSession.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { STALLED_DEADLINE_MS, sessionWithStdin, stalledStdin } from "./claudeRoleHarness.ts"
+import {
+  drainingStdin,
+  STALLED_DEADLINE_MS,
+  sessionWithStdin,
+  stalledStdin,
+} from "./claudeRoleHarness.ts"
 
 const INTERRUPT = { subtype: "interrupt" }
 
@@ -22,15 +27,7 @@ test("refused control writes are never recorded as abandoned, so they never reac
 })
 
 test("a control request that was written and then gave up is remembered as abandoned", async () => {
-  const stdin = {
-    destroyed: false,
-    writableEnded: false,
-    write: (_line: string, done: (error?: Error | null) => void) => {
-      done(null)
-      return true
-    },
-  }
-  const session = sessionWithStdin(stdin)
+  const session = sessionWithStdin(drainingStdin())
   await expect(sendControl(session, INTERRUPT, undefined, 1)).rejects.toThrow("timed out")
   expect(session.abandoned.size).toBe(1)
   expect(session.failure).toBeUndefined()
