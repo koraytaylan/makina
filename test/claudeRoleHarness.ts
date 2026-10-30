@@ -39,6 +39,14 @@ function confinementFor(confined: boolean, confinement: Confinement): Confinemen
   return confinement
 }
 
+/** A stdin whose write never calls back, as a child that stopped reading with its pipe full. */
+export function stalledStdin() {
+  return { destroyed: false, writableEnded: false, write: () => false }
+}
+
+/** The deadline a stalled write must be refused at. */
+export const STALLED_DEADLINE_MS = 20
+
 /**
  * A role session holding only the fields a step under test sets; the rest start as a fresh session's
  * empty collections or unset fields. The one cast of a partial session lives here.

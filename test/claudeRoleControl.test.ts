@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { MAX_ABANDONED_CONTROL_REQUESTS, sendControl } from "../src/claude/roleSession.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { partialSession } from "./claudeRoleHarness.ts"
+import { partialSession, STALLED_DEADLINE_MS, stalledStdin } from "./claudeRoleHarness.ts"
 
 const INTERRUPT = { subtype: "interrupt" }
 
@@ -40,18 +40,6 @@ test("a control request that was written and then gave up is remembered as aband
   expect(session.abandoned.size).toBe(1)
   expect(session.failure).toBeUndefined()
 })
-
-/** A stdin whose writes never call back, as a child that stopped reading with its pipe full. */
-function stalledStdin() {
-  return {
-    destroyed: false,
-    writableEnded: false,
-    write: () => false,
-  }
-}
-
-/** The deadline a stalled write must be refused at. */
-const STALLED_DEADLINE_MS = 20
 
 test("a control write that never drains is bounded by the timeout and no longer pending", async () => {
   const session = sessionWithStdin(stalledStdin())
