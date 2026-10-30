@@ -26,6 +26,7 @@ import { planDirPath } from "../src/planPaths.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { fakeQueue } from "./claudeLifecycleFixtures.ts"
+import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import { initTestRepository } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -62,7 +63,7 @@ function recordingSessionApi(calls: string[]): SessionApi {
 export const LABEL = "claude role lifecycle step"
 
 /** Poll budget for background role work: at most `attempts` checks, `intervalMs` apart. */
-export const POLL = { attempts: 200, intervalMs: 2 }
+export const POLL = { attempts: POLL_ATTEMPTS, intervalMs: POLL_INTERVAL_MS }
 
 /** Wait that lets a settled-but-unobserved background step run before a negative assertion. */
 export const SETTLE_MS = 20
