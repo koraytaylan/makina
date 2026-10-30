@@ -7,7 +7,7 @@ import { asRefusal } from "../errorMessage.ts"
 /** Refusal for a session id this engine neither owns as its main session nor reserved as a role. */
 const NOT_THIS_SESSION = "session is not this Claude Code session"
 
-/** The not-this-session refusal as a host refusal message, the text every caller and test asserts. */
+/** The not-this-session refusal as a host refusal message, the text tests assert `notThisSession()` rejects with. */
 export const NOT_THIS_SESSION_REFUSAL = asRefusal(NOT_THIS_SESSION)
 
 export function refusal(message: string): Error {
