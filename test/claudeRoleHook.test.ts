@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { RUN_IN_BACKGROUND } from "../src/claude/roleHook.ts"
-import { rulesFileDigest } from "../src/claude/roleRules.ts"
+import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { unlessMissing } from "../src/fsPath.ts"
@@ -89,7 +89,9 @@ test("a read of role state is refused, so the bridge credential stays with its r
 
 /** The fixture's rules with `extra` also protected, rewritten and re-sealed as the engine seals them. */
 async function protectAlso(f: Fixture, extra: string): Promise<Fixture> {
-  const { rulesFile } = roleFlags(roleSpec(f, implementingArchitectRules()))
+  const rulesFile = parseRoleRulesFile(
+    roleFlags(roleSpec(f, implementingArchitectRules())).rulesFile,
+  )
   const widened = { ...rulesFile, protectedPaths: [...rulesFile.protectedPaths, extra] }
   await writeFile(f.rulesPath, JSON.stringify(widened))
   return { ...f, digest: rulesFileDigest(widened) }
