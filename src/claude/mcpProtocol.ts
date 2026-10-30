@@ -1,9 +1,9 @@
 /**
- * Hand-rolled MCP stdio server: dispatch of the JSON-RPC subset the engine needs
+ * Hand-rolled MCP server protocol: dispatch of the JSON-RPC subset the engine needs
  * (initialize, notifications/initialized, notifications/cancelled, tools/list,
- * tools/call and ping) and the stdio loop that serves it. Framing and parsing live
- * in mcpMessages.ts; the tool bodies come from the caller, so this module depends on
- * no SDK and no host.
+ * tools/call and ping). Framing and parsing live in mcpMessages.ts, the stdio loop
+ * that drives this dispatch lives in mcpServe.ts, and the tool bodies come from the
+ * caller, so this module depends on no SDK and no host.
  */
 
 import { errorMessage } from "../errorMessage.ts"
