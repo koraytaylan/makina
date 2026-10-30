@@ -110,7 +110,7 @@ export interface Session {
   readonly events: RoleEvent[]
   readonly turns: Map<string, Turn>
   readonly controls: Map<string, ControlWaiter>
-  /** Request ids whose waiter gave up while the process may still acknowledge them; their late reply is accepted. */
+  /** Request ids whose waiter gave up while the process may still answer them; a late refusal fails the process. */
   readonly abandoned: Set<string>
   readonly exited: Promise<ExitEvent>
   readonly resolveExited: (event: ExitEvent) => void

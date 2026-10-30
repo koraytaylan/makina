@@ -113,7 +113,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      | Wait | `result` event |
      | Context | the recorded events, read as the transcript |
      | Usage and model | `result.usage` and `assistant.message.model` |
-     | Interrupt | `control_request` interrupt; the process stays usable, and an acknowledgement that arrives after its waiter gave up is accepted (at most 64 unanswered ones per process) |
+     | Interrupt | `control_request` interrupt; the process stays usable, and a success that arrives after its waiter gave up is accepted, while a refusal that arrives then fails the process closed (at most 64 unanswered ones per process) |
      | Shutdown | stdin close, then SIGTERM, then SIGKILL |
      | Resume | `--resume <session_id>` on a supervisor restart of the same role |
      | Compaction | `system/compact_boundary`, automatic and manual |
@@ -318,7 +318,7 @@ refusal, the config diff and the picker data are host-neutral in core
 at config parse; a role's shell and reads cannot reach another role's state or the
 bridge credential; a role's rules are sealed by digest; a dead engine's roles are
 reaped and a live engine's are not; a start after drain is refused; a late
-interrupt acknowledgement no longer kills a role; an end or drain that meets a role
+interrupt success no longer kills a role, and a late refusal fails it closed; an end or drain that meets a role
 already closing waits for that close, which still counts against the role cap, and a
 start of that session is refused until the close settles; an end or drain that meets a
 role's initial start cancels that start; one unverifiable pid record is logged and kept
