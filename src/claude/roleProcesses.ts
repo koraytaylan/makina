@@ -50,6 +50,8 @@ interface RoleSupervisor {
   readonly start: (spec: RoleSpec, signal: AbortSignal) => Promise<void>
   /** The role's live process, replaced on a restart; undefined while the role is closing or not tracked. */
   readonly process: (sessionId: string) => RoleProcess | undefined
+  /** Settles once the role's current launch has started or failed to start; resolves at once when the role is not tracked. */
+  readonly startSettled: (sessionId: string) => Promise<void>
   /** Every process the role has launched since it was forgotten, oldest first. */
   readonly handles: (sessionId: string) => readonly RoleProcess[]
   /** Ends a tracked role without a restart: its process is closed within the grace, then killed. */
@@ -261,6 +263,24 @@ async function drainLive(state: SupervisorState): Promise<void> {
   await settleAll(closes, (failed) => `${failed} role process(es) failed to close`)
 }
 
+/** A newly started role, tracked in the running state with its launch and cancel controller. */
+function newLiveRole(spec: RoleSpec, launch: Launch, cancel: AbortController): LiveRole {
+  return {
+    spec,
+    launch,
+    restarts: 0,
+    state: "running",
+    close: undefined,
+    exitState: undefined,
+    cancel,
+  }
+}
+
+/** Settles once a tracked role's current launch has started or failed to start; resolves at once when untracked. */
+function settleStart(live: ReadonlyMap<string, LiveRole>, sessionId: string): Promise<void> {
+  return live.get(sessionId)?.launch.started.catch(noop) ?? Promise.resolve()
+}
+
 /** Creates the supervisor of one engine's roles over a process driver. */
 function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
   const live = new Map<string, LiveRole>()
@@ -276,15 +296,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       admitRole(live, spec.sessionId)
       const cancel = new AbortController()
       const launch = launchRole(options, records, spec, AbortSignal.any([signal, cancel.signal]))
-      const role: LiveRole = {
-        spec,
-        launch,
-        restarts: 0,
-        state: "running",
-        close: undefined,
-        exitState: undefined,
-        cancel,
-      }
+      const role = newLiveRole(spec, launch, cancel)
       watchExit(role, launch)
       live.set(spec.sessionId, role)
       try {
@@ -312,6 +324,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       }
       return role.launch.handle
     },
+    startSettled: (sessionId) => settleStart(live, sessionId),
     handles: (sessionId) => records.get(sessionId) ?? [],
     end: (sessionId) => {
       const role = live.get(sessionId)

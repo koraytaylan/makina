@@ -47,11 +47,15 @@ async function liveProcess(
   runtime: ClaudeRoleRuntime,
   role: RoleSession,
 ): Promise<RoleProcess | undefined> {
+  // A launch still starting, or a restart already launched after an exit, has no session id until its start
+  // spawns, so every answer waits for the current start rather than returning a process that refuses turns.
+  await runtime.roles.startSettled(role.sessionId)
   const current = runtime.roles.process(role.sessionId)
   if (current === undefined || !hasExited(current)) {
     return current
   }
   await current.exited.catch(noop)
+  await runtime.roles.startSettled(role.sessionId)
   const relaunched = runtime.roles.process(role.sessionId)
   if (relaunched === undefined || hasExited(relaunched)) {
     return undefined

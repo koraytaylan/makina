@@ -25,10 +25,12 @@ import {
 } from "./claudeSessionApiHarness.ts"
 import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
-import { pollUntil, within } from "./timing.ts"
+import { pollUntil, settled, within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-session-api-")
 const POLL_BUDGET = { attempts: 200, intervalMs: 5 }
+/** How long a prompt behind a pending restart is observed before the test releases the restart. */
+const RESTART_SETTLE_MS = 50
 afterEach(unbindHarnessRuntime)
 
 test("a repeated admission of a confirmed id is not resent, and a second turn waits for the running one", async () => {
@@ -266,4 +268,21 @@ test("a prompt's signal bounds its turn write, so an abort cancels a stalled wri
   role.stallSends = false
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "after", id: "msg_3" })
   expect(role.sent.map((sent) => sent.admissionId)).toEqual([admissionId, "msg_3"])
+})
+
+test("a prompt right after the role's process exits waits for the restart to start, instead of refusing", async () => {
+  const { h, directory, api } = await boundSession(scratch)
+  const { sessionId, admissionId } = await promptedRole(api, directory)
+  h.processes[0]?.emit(turn(admissionId))
+  await api.wait({ [SESSION_ID_FIELD]: sessionId })
+  const restartStart = Promise.withResolvers<void>()
+  h.gateNextStart(restartStart.promise)
+  h.processes[0]?.exit(0)
+  const prompt = api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "second", id: "msg_2" })
+  // The restart's start is still pending, so the prompt waits rather than settling with a refusal.
+  expect(await settled(prompt, RESTART_SETTLE_MS)).toBe(false)
+  expect(h.processes).toHaveLength(2)
+  restartStart.resolve()
+  await within(prompt, "the prompt behind the restart")
+  expect(h.processes[1]?.sent.map((sent) => sent.admissionId)).toEqual(["msg_2"])
 })
