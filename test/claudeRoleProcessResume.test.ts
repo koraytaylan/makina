@@ -4,7 +4,12 @@ import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { readPidRecord } from "../src/claude/roleProcessRegistry.ts"
-import { ROLE_RECORD_FILE, ROLE_RECORD_MALFORMED } from "../src/claude/roleProcessStart.ts"
+import {
+  CLAUDE_HOME_DIRECTORY,
+  CLAUDE_PROJECTS_DIRECTORY,
+  ROLE_RECORD_FILE,
+  ROLE_RECORD_MALFORMED,
+} from "../src/claude/roleProcessStart.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../src/fsPath.ts"
 import { signalProcessGroup } from "../src/runShell.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
@@ -106,7 +111,7 @@ test("a first turn Claude persisted but never answered resumes its transcript, s
 test("an unreadable transcript directory refuses the start before anything is spawned or written", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
-  const projects = join(join(root, "home"), ".claude", "projects")
+  const projects = join(join(root, "home"), CLAUDE_HOME_DIRECTORY, CLAUDE_PROJECTS_DIRECTORY)
   await mkdir(projects, { recursive: true })
   await chmod(projects, 0)
   try {
