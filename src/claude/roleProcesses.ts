@@ -144,12 +144,13 @@ function requestClose(state: SupervisorState, role: LiveRole): Promise<void> {
 
 /**
  * Records a launch's exit rejection on its role: its group could not be signalled, so the role cannot
- * restart or start again. A close in flight decides the state when it settles.
+ * restart or start again. A close in flight decides the state when it settles; a role whose close already
+ * failed moves to the same state, so its refusal never tells the operator to end a role that cannot end.
  */
 function watchExit(role: LiveRole, launch: Launch): void {
   launch.handle.exited.then(noop, () => {
     role.groupFailed = true
-    if (role.state === "running") {
+    if (role.state === "running" || role.state === "close-failed") {
       role.state = "exited-ungroupable"
     }
   })
@@ -168,6 +169,9 @@ function launchRole(
   records.set(spec.sessionId, launches)
   return { handle, started: handle.start(spec, signal) }
 }
+
+/** The message of a start refused because every role process slot is taken. */
+const ROLE_CAP_MESSAGE = `${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`
 
 /** The refusal for a start whose session is still tracked, named by the state that tracks it. */
 const TRACKED_ROLE_REFUSALS: Record<RoleState, (sessionId: string) => string> = {
@@ -189,11 +193,7 @@ function admitRole(live: ReadonlyMap<string, LiveRole>, sessionId: string): void
     throw new Error(asRefusal(TRACKED_ROLE_REFUSALS[tracked.state](sessionId)))
   }
   if (live.size >= MAX_CONCURRENT_ROLE_PROCESSES) {
-    throw new Error(
-      asRefusal(
-        `${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`,
-      ),
-    )
+    throw new Error(asRefusal(ROLE_CAP_MESSAGE))
   }
 }
 
@@ -320,4 +320,10 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
 }
 
 export type { RoleSupervisor }
-export { createRoleSupervisor, MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS, ROLE_EXECUTABLE }
+export {
+  createRoleSupervisor,
+  MAX_CONCURRENT_ROLE_PROCESSES,
+  MAX_ROLE_RESTARTS,
+  ROLE_CAP_MESSAGE,
+  ROLE_EXECUTABLE,
+}

@@ -13,11 +13,13 @@ import type {
 } from "../src/claude/roleContract.ts"
 import {
   createRoleSupervisor,
+  ROLE_CAP_MESSAGE,
   ROLE_EXECUTABLE,
   type RoleSupervisor,
 } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { untilAborted } from "../src/claude/roleSession.ts"
+import { asRefusal } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { planDirPath } from "../src/planPaths.ts"
@@ -42,7 +44,8 @@ export const DEAD_PID = 2_147_483_646
 /** One fake role process: its handle, a simulated crash, and the number of closes it received. */
 export interface FakeRole {
   readonly handle: RoleProcess
-  readonly crash: () => void
+  /** Settles the role's exit: resolved, or rejected with `error` (default: the role's exit failure). */
+  readonly crash: (error?: Error) => void
   readonly closes: () => number
   /** The specs the role was started with, oldest first. */
   readonly specs: () => readonly RoleSpec[]
@@ -67,23 +70,24 @@ export function fakeRoles(
   const create: CreateRoleProcess = () => {
     const options = optionsFor(made.length)
     let closed = 0
-    let finish: () => void = noop
-    const exited = new Promise<Extract<RoleEvent, { kind: "exit" }>>((resolve, reject) => {
-      finish = () => {
-        if (options.exitError !== undefined) {
-          reject(options.exitError)
-          return
-        }
-        resolve({ kind: "exit", code: 0, signal: null })
+    let exitFailure: Error | undefined
+    const exit = Promise.withResolvers<Extract<RoleEvent, { kind: "exit" }>>()
+    // An exit settles once; its first failure is the one the close and the state removal see.
+    const finishExit = (failure: Error | undefined): void => {
+      exitFailure ??= failure
+      if (exitFailure === undefined) {
+        exit.resolve({ kind: "exit", code: 0, signal: null })
+      } else {
+        exit.reject(exitFailure)
       }
-    })
+    }
     const unused = (): Promise<never> => Promise.reject(new Error("role turns are not used here"))
     const specs: RoleSpec[] = []
     const handle: RoleProcess = {
       sessionId: `fake-${made.length}`,
-      start: (spec, signal) => {
+      start: (spec, startSignal) => {
         specs.push(spec)
-        if (signal.aborted) {
+        if (startSignal.aborted) {
           return Promise.reject(new Error("role start was aborted before any process was spawned"))
         }
         if (options.startError !== undefined) {
@@ -92,7 +96,7 @@ export function fakeRoles(
         if (options.startGate === undefined) {
           return Promise.resolve()
         }
-        return untilAborted(options.startGate, signal)
+        return untilAborted(options.startGate, startSignal)
       },
       send: unused,
       awaitTurn: unused,
@@ -101,21 +105,28 @@ export function fakeRoles(
       close: () => {
         closed += 1
         events.push("role.close")
-        finish()
+        // A close that fails never reaps the process, so its exit stays pending as the real close leaves it.
+        if (options.closeError === undefined) {
+          finishExit(options.exitError)
+        }
         // The real close awaits its exit, so an exit that rejected rejects the close with the same failure.
-        const failure = options.closeError ?? options.exitError
+        const failure = exitFailure ?? options.closeError
         if (failure === undefined) {
           return Promise.resolve()
         }
         return Promise.reject(failure)
       },
-      exited,
+      exited: exit.promise,
     }
-    made.push({ handle, crash: finish, closes: () => closed, specs: () => [...specs] })
+    const crash = (error: Error | undefined = options.exitError): void => finishExit(error)
+    made.push({ handle, crash, closes: () => closed, specs: () => [...specs] })
     return handle
   }
   return { create, made }
 }
+
+/** The refusal of a start once every role process slot is taken. */
+export const CAP_REFUSAL = asRefusal(ROLE_CAP_MESSAGE)
 
 /** A role spec for one session, carrying no rules and no confinement. */
 export function lifecycleRoleSpec(sessionId: string): RoleSpec {
