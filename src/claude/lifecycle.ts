@@ -15,6 +15,7 @@ import { unlessMissing } from "../fsPath.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { startMakina } from "../plugin.ts"
 import { forEachSequentially } from "../sequential.ts"
+import { makinaStateHome } from "../stateHome.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import { createCallAdmission } from "./callAdmission.ts"
 import type {
@@ -231,6 +232,8 @@ function bindRoles(
     stateRoot: roleStateRoot,
     protectedPaths: [
       roleStateRoot,
+      // Host-owned records (proofs, attempts, approval, planning) live under the state home.
+      makinaStateHome(),
       ...[credentialPath].filter((path): path is string => path !== undefined),
     ],
     invokeTool: (sessionId, name, args, signal) =>

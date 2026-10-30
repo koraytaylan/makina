@@ -170,14 +170,17 @@ async function decideFileUse(
   const path = pathArgument(input.toolName, input.toolInput, input.cwd)
   const target = await canonicalPath(resolve(input.cwd, path))
   const protectedPaths = await Promise.all(file.protectedPaths.map((p) => canonicalPath(p)))
-  if (protectedPaths.some((protectedPath) => inPathTree(target, protectedPath))) {
+  // The role's own checkout may sit inside protected state (a planning worktree does), so it stays reachable.
+  const checkout = file.confinement?.checkout
+  const ownCheckout = checkout !== undefined && inPathTree(target, checkout)
+  if (!ownCheckout && protectedPaths.some((protectedPath) => inPathTree(target, protectedPath))) {
     return refuse(`${path} holds role state and is not reachable from this role`)
   }
   // A search of a tree that holds role state would read the state through the search itself.
   if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
     return refuse(`${path} contains role state and is not searchable from this role`)
   }
-  const root = file.confinement?.checkout ?? (await canonicalPath(input.cwd))
+  const root = checkout ?? (await canonicalPath(input.cwd))
   const candidates = [target]
   if (inPathTree(target, root)) {
     candidates.push(relative(root, target) || ".")

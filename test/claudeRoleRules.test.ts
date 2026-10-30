@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
@@ -24,7 +25,6 @@ import {
 } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "../src/permissions.ts"
-import { confinedCommand } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { DEVELOPER_RULES, TOKEN } from "./claudeRoleHarness.ts"
@@ -272,29 +272,10 @@ test("the rules file carries the rules, the confinement and the protected paths,
   expect(rulesFile).toEqual({
     rules: DEVELOPER_RULES,
     confinement: CONFINEMENT,
-    protectedPaths: [STATE_DIR],
+    protectedPaths: [STATE_DIR, resolve(import.meta.dir, "..")],
   })
   expect(JSON.stringify(rulesFile)).not.toContain(TOKEN)
   expect(roleFlags(developerSpec({ confinement: undefined })).rulesFile).toMatchObject({
     confinement: null,
   })
-})
-
-const COMMAND = "echo hi"
-const BIND_PREFIX = `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
-
-test("without masks the confined command keeps the OpenCode form exactly", () => {
-  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT)).toBe(
-    `${BIND_PREFIX} --die-with-parent -- '/bin/bash' -c 'echo hi'`,
-  )
-})
-
-test("masks hide a directory behind a tmpfs and a file behind /dev/null, after the binds", () => {
-  const masks = [
-    { path: "/state/role", kind: "directory" as const },
-    { path: "/state/role/bridge-token", kind: "file" as const },
-  ]
-  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(
-    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
-  )
 })

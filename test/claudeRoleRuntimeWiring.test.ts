@@ -27,6 +27,8 @@ import { withStateHome } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
+/** The suffix of the state home an engine start derives under its isolated XDG_STATE_HOME. */
+const STATE_HOME_SUFFIX = /\/makina$/u
 const scratch = scratchDirectories("claude-role-wiring-")
 
 type EngineLifecycle = Awaited<ReturnType<typeof startClaudeServer>>
@@ -76,8 +78,10 @@ test("a role's mask covers the whole role state root and the bridge credential, 
   })
   const created = await createPromptableRole(api, root)
   await failureOf(api.prompt({ [SESSION_ID_FIELD]: created.id, text: "task", id: "msg_1" }))
+  // The state home is isolated per engine start and removed after it, so only its shape is checked here.
   expect(roles.made[0]?.specs()[0]?.maskPaths).toEqual([
     join(root, "roles"),
+    expect.stringMatching(STATE_HOME_SUFFIX),
     join(root, "credential", "bridge-token"),
   ])
   const controller = new AbortController()

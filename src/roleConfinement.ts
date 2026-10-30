@@ -87,8 +87,10 @@ export interface ConfinementMask {
 /**
  * `command` rewritten to run under bubblewrap with the repository bound
  * read-only and only the role's checkout and Git directory writable again;
- * everything outside the repository keeps its normal access. Each mask is
- * applied after those binds, so it hides its path even inside a writable tree.
+ * everything outside the repository keeps its normal access. A mask that holds
+ * the checkout or its Git directory is applied before their binds, so the role
+ * still reaches its own checkout through it; every other mask is applied after
+ * the binds, so it hides its path even inside a writable tree.
  */
 export function confinedCommand(
   command: string,
@@ -97,13 +99,16 @@ export function confinedCommand(
   masks: readonly ConfinementMask[] = [],
 ): string {
   const { checkout, repository, gitDirectory } = confinement
-  const binds = [
-    ["--ro-bind", repository, repository],
+  const holdsRoleTree = (mask: ConfinementMask): boolean =>
+    inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
+  const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
+  const roleBinds = [
     ["--bind", checkout, checkout],
     ["--bind", gitDirectory, gitDirectory],
   ].flatMap((bind) => bind.map(shellQuote))
-  const hides = masks.flatMap(maskBinds)
-  const words = [...binds, ...hides].join(" ")
+  const ancestorHides = masks.filter(holdsRoleTree).flatMap(maskBinds)
+  const hides = masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds)
+  const words = [...repositoryBind, ...ancestorHides, ...roleBinds, ...hides].join(" ")
   return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
 }
 

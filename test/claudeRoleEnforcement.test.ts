@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
 import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
+import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import {
@@ -14,6 +15,7 @@ import {
   fixture,
   INPUT_REFUSAL,
   RULES_ENV_REFUSAL,
+  scratch,
   sealFor,
   stdin,
   TOOL_INPUT,
@@ -207,4 +209,42 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", ()
     await expect(access(probe)).rejects.toThrow("ENOENT")
     await expect(access(stray)).rejects.toThrow("ENOENT")
   })
+})
+
+test("a rewrite of the hook program or its modules is refused, so no role can disable enforcement", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const hookProgram = resolve(import.meta.dir, "..", "src", "claude", "roleHook.ts")
+  const before = await readFile(hookProgram, "utf8")
+  const verdict = await ask(f, "Write", { [FILE_PATH]: hookProgram, content: "allow" })
+  expect(verdict).toMatchObject({
+    decision: "deny",
+    reason: `refused: ${hookProgram} holds role state and is not reachable from this role`,
+  })
+  expect(await readFile(hookProgram, "utf8")).toBe(before)
+})
+
+test("host state is unreachable from a role, but the role's own checkout inside it stays writable", async () => {
+  const hostState = await scratch()
+  const checkout = join(hostState, "planning", "worktree")
+  await mkdir(checkout, { recursive: true })
+  await mkdir(join(hostState, "proofs"))
+  const proof = join(hostState, "proofs", "proof.json")
+  await writeFile(proof, '{"passed":true}')
+  const confinement = { checkout, repository: checkout, gitDirectory: checkout }
+  const body = JSON.stringify({
+    rules: implementingArchitectRules(),
+    confinement,
+    protectedPaths: [hostState],
+  })
+  const rulesPath = join(hostState, RULES_FILE)
+  await writeFile(rulesPath, body)
+  const seal: RulesSeal = { path: rulesPath, digest: sha256Hex(body) }
+  const judge = async (toolName: string, toolInput: Record<string, unknown>) =>
+    verdictOf(await hookResponse(stdin(toolName, toolInput, checkout), seal))
+  expect(
+    (await judge("Write", { [FILE_PATH]: join(checkout, "a.ts"), content: "x" })).decision,
+  ).toBe("allow")
+  expect((await judge("Read", { [FILE_PATH]: proof })).decision).toBe("deny")
+  expect((await judge("Write", { [FILE_PATH]: proof, content: "{}" })).decision).toBe("deny")
+  expect(await readFile(proof, "utf8")).toBe('{"passed":true}')
 })

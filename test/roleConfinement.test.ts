@@ -5,6 +5,7 @@ import process from "node:process"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
+  confinedCommand,
   SANDBOX_REGISTRY_KEY,
   type SandboxProbe,
   sandboxAvailable,
@@ -93,4 +94,32 @@ test("without a sandbox, a role shell command that changed the main working tree
   } finally {
     probe.probe = saved
   }
+})
+
+const CHECKOUT = "/repo/.makina/checkout"
+const CONFINEMENT = { checkout: CHECKOUT, repository: "/repo", gitDirectory: "/repo/.git/wt" }
+test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
+  const masks = [{ path: "/repo", kind: "directory" as const }]
+  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(
+    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  )
+})
+
+const COMMAND = "echo hi"
+const BIND_PREFIX = `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
+
+test("without masks the confined command keeps the OpenCode form exactly", () => {
+  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT)).toBe(
+    `${BIND_PREFIX} --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  )
+})
+
+test("masks hide a directory behind a tmpfs and a file behind /dev/null, after the binds", () => {
+  const masks = [
+    { path: "/state/role", kind: "directory" as const },
+    { path: "/state/role/bridge-token", kind: "file" as const },
+  ]
+  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(
+    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  )
 })

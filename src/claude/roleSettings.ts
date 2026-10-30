@@ -3,6 +3,7 @@
  * enforcement hook, the loopback MCP config, and the flags assembled from a role's rules.
  */
 
+import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal } from "../errorMessage.ts"
@@ -18,6 +19,11 @@ import { MAX_RULES_FILE_BYTES, parseRoleRulesFile, permittedTools } from "./role
  */
 const HOOK_TIMEOUT_SECONDS = 30
 const HOOK_PROGRAM = fileURLToPath(new URL("./roleHook.ts", import.meta.url))
+/**
+ * The plugin's own source tree. The hook program and the modules it imports live here, so a role
+ * may neither read nor write it: a rewritten hook would decide every later call of every role.
+ */
+const PLUGIN_CODE_ROOT = resolve(import.meta.dir, "..", "..")
 const HOOK_EVENT = "PreToolUse"
 /** The hook setting that makes a crashed, unreadable or timed-out run block the call (Claude Code 2.1.295 or later). */
 const HOOK_FAILURE_BLOCKS = "block"
@@ -69,7 +75,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   const rulesFile = parseRoleRulesFile({
     rules: spec.rules,
     confinement: spec.confinement ?? null,
-    protectedPaths: spec.maskPaths,
+    protectedPaths: [...spec.maskPaths, PLUGIN_CODE_ROOT],
   })
   // The hook reads the rules file whole and refuses a larger one on every call, so a role never starts with one.
   if (Buffer.byteLength(JSON.stringify(rulesFile), "utf8") > MAX_RULES_FILE_BYTES) {
