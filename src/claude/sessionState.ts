@@ -91,15 +91,6 @@ export function requireTitle(value: unknown): string {
   return value
 }
 
-export function isPermissionRule(value: unknown): value is PermissionRule {
-  return (
-    isPlainRecord(value) &&
-    typeof value.action === "string" &&
-    typeof value.resource === "string" &&
-    (value.effect === "allow" || value.effect === "deny")
-  )
-}
-
 export function isStringRecord(value: unknown): value is Record<string, string> {
   return isPlainRecord(value) && Object.values(value).every((entry) => typeof entry === "string")
 }

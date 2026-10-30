@@ -72,7 +72,17 @@ test("create refuses every invalid input before it reserves anything", async () 
     [
       "permissions that are not rules",
       { title: "t", directory, model: SONNET_HIGH, rules: ["Read"] },
-      "refused: a role session's rules must be a list of allow or deny rules",
+      "refused: role rule 0 must name an action, a resource and an allow or deny effect",
+    ],
+    [
+      "a rule with a key the rules file does not carry",
+      {
+        title: "t",
+        directory,
+        model: SONNET_HIGH,
+        rules: [{ action: "Read", resource: "/x", effect: "allow", extra: true }],
+      },
+      "refused: role rule 0 must name an action, a resource and an allow or deny effect",
     ],
     [
       "an empty title",

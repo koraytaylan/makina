@@ -13,13 +13,12 @@ import { type Confinement, roleConfinement } from "../roleConfinement.ts"
 import type { SessionSpec } from "../sessionShapes.ts"
 import { type PromptInput, SessionLostError } from "../sessions.ts"
 import { ROLE_CLEANUP_LABEL, type RoleProcess, type RoleSpec } from "./roleContract.ts"
-import { bridgeToolNamesOf } from "./roleRules.ts"
+import { bridgeToolNamesOf, parseRules } from "./roleRules.ts"
 import { refusal } from "./sessionErrors.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
 import {
   type ClaudeRoleRuntime,
   type EnvironmentInput,
-  isPermissionRule,
   isStringRecord,
   ownedRole,
   type RoleReservation,
@@ -166,11 +165,10 @@ export async function reserveRole(input: SessionSpec): Promise<RoleReservation> 
   if (pin === undefined) {
     throw refusal(claudeModelRefusal(input.model, "a role session's model"))
   }
-  if (!(Array.isArray(input.rules) && input.rules.every(isPermissionRule))) {
-    throw refusal("a role session's rules must be a list of allow or deny rules")
-  }
+  // The same validator checks the rules when the role's flags are built, so a create accepts exactly what a prompt will.
+  const rules = parseRules(input.rules)
   const confinement = await confinementOf(directory)
-  return { title, checkout: directory, confinement, pin, rules: input.rules }
+  return { title, checkout: directory, confinement, pin, rules }
 }
 
 /**
