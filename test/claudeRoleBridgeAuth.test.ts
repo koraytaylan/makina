@@ -36,6 +36,15 @@ const OVER_CAP_PADDING = MAX_MCP_LINE_BYTES
 /** A Bearer header with no token after the scheme, which the credential check refuses. */
 const EMPTY_BEARER = `${BEARER_SCHEME} `
 
+/** Body of a `task` tools/call request; the id tells the requests of one burst apart. */
+const toolCallBody = (id: number): string =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    id,
+    method: "tools/call",
+    params: { name: "task", arguments: {} },
+  })
+
 afterEach(closeBridges)
 
 test("a missing, malformed or unknown bearer token is 401 with the Bearer challenge, and nothing runs", async () => {
@@ -218,25 +227,18 @@ test("requests past the role's in-flight bound are 429 until one settles, and th
   const { token } = bridge.register({ sessionId, tools: ["task"], invoke })
   const role = { sessionId, token }
   const headers = roleHeaders(token, sessionId)
-  const callBody = (id: number) =>
-    JSON.stringify({
-      jsonrpc: "2.0",
-      id,
-      method: "tools/call",
-      params: { name: "task", arguments: {} },
-    })
   await initialize(bridge, role)
   const held: Promise<Response>[] = []
   try {
     for (let id = 1; id <= MAX_ROLE_REQUESTS_IN_FLIGHT; id += 1) {
-      held.push(send(bridge.url, { method: "POST", headers, body: callBody(id) }))
+      held.push(send(bridge.url, { method: "POST", headers, body: toolCallBody(id) }))
     }
     const allStarted = await pollUntil(() => started.length === MAX_ROLE_REQUESTS_IN_FLIGHT, {
       attempts: POLL_ATTEMPTS,
       intervalMs: POLL_INTERVAL_MS,
     })
     expect(allStarted).toBe(true)
-    const refused = await send(bridge.url, { method: "POST", headers, body: callBody(0) })
+    const refused = await send(bridge.url, { method: "POST", headers, body: toolCallBody(0) })
     expect(refused.status).toBe(ROLE_HTTP_STATUS.tooManyRequests)
     expect(await refused.text()).toBe(BUSY_MESSAGE)
     expect(started).toHaveLength(MAX_ROLE_REQUESTS_IN_FLIGHT)
@@ -261,13 +263,6 @@ test("requests whose bodies are still arriving count against the role's in-fligh
   })
   const role = { sessionId, token }
   const headers = roleHeaders(token, sessionId)
-  const callBody = (id: number) =>
-    JSON.stringify({
-      jsonrpc: "2.0",
-      id,
-      method: "tools/call",
-      params: { name: "task", arguments: {} },
-    })
   await initialize(bridge, role)
   const encoder = new TextEncoder()
   const controllers: ReadableStreamDefaultController<Uint8Array>[] = []
@@ -278,13 +273,13 @@ test("requests whose bodies are still arriving count against the role's in-fligh
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           controllers.push(controller)
-          controller.enqueue(encoder.encode(callBody(id)))
+          controller.enqueue(encoder.encode(toolCallBody(id)))
         },
       })
       held.push(fetch(bridge.url, { method: "POST", headers, body, duplex: "half" } as RequestInit))
     }
     const refused = await findSequentially(Array.from({ length: POLL_ATTEMPTS }), async () => {
-      const probe = await send(bridge.url, { method: "POST", headers, body: callBody(0) })
+      const probe = await send(bridge.url, { method: "POST", headers, body: toolCallBody(0) })
       await probe.text()
       return probe.status === ROLE_HTTP_STATUS.tooManyRequests || undefined
     })
