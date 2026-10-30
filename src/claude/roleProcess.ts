@@ -51,6 +51,7 @@ function newRoleProcess(
     writeAnswer: undefined,
     recording: Promise.resolve(),
     failure: undefined,
+    exitSignalFailure: undefined,
     closing: false,
     exitRecord: undefined,
     finished: false,

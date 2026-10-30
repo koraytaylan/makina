@@ -160,7 +160,7 @@ function onExit(
 ): void {
   session.exitRecord = { kind: "exit", code, signal }
   if (child.pid !== undefined) {
-    signalGroupRecorded(session, child.pid, "SIGKILL")
+    session.exitSignalFailure = signalGroupRecorded(session, child.pid, "SIGKILL")
   }
   session.drainTimer = setTimeout(() => finish(session), STREAM_DRAIN_MS)
 }
@@ -196,12 +196,32 @@ function finish(session: Session): void {
   if (session.handle !== undefined && session.child !== undefined) {
     untrackRoleProcess(session.handle)
   }
-  removeRecordOf(session)
+  // A group the SIGKILL could not signal may still hold a child, and the pid record is the only way to reap it,
+  // so the record is kept when the exit could not signal the group (see settleExit).
+  let record: Promise<void> = Promise.resolve()
+  if (session.exitSignalFailure === undefined) {
+    record = removeRecordOf(session)
+  }
+  record
     .then(() => session.recording)
     .then(
-      () => session.resolveExited(exit),
+      () => settleExit(session, exit),
       (error: unknown) => session.rejectExited(new Error(errorMessage(error))),
     )
+}
+
+/** Resolves the exit, or rejects it with the group's signal failure so the close and the state removal see it. */
+function settleExit(session: Session, exit: ExitEvent): void {
+  const groupFailure = session.exitSignalFailure
+  if (groupFailure === undefined) {
+    session.resolveExited(exit)
+    return
+  }
+  session.rejectExited(
+    new Error(
+      asRefusal(`role process group could not be signalled after its exit: ${groupFailure}`),
+    ),
+  )
 }
 
 function exitMessage(session: Session, exit: ExitEvent): string {

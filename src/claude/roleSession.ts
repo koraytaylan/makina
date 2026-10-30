@@ -117,6 +117,11 @@ export interface Session {
   /** The answered-turn record write in flight; the exit settles only after it, so a restart reads it. */
   recording: Promise<void>
   failure: string | undefined
+  /**
+   * The signal failure of the SIGKILL sent when the leader exited, when its group could not be signalled. The
+   * exit then rejects and the pid record is kept, so the surviving group stays reapable.
+   */
+  exitSignalFailure: string | undefined
   closing: boolean
   exitRecord: ExitEvent | undefined
   finished: boolean

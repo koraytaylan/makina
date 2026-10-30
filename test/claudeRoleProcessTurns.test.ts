@@ -5,7 +5,11 @@ import { join } from "node:path"
 import process from "node:process"
 import { ROLE_SESSION_ID_REFUSAL } from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { PID_RECORD_FILE, signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
+import {
+  PID_RECORD_FILE,
+  reapRecordedRoleProcess,
+  signalRoleGroup,
+} from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import {
   MAX_ROLE_PROCESS_EVENTS,
@@ -28,7 +32,6 @@ import {
   SESSION_ID,
   SHORT_GRACE_MS,
   startRejection,
-  startRole,
   startStub,
   TMP_VARIABLE,
   treeSnapshot,
@@ -112,15 +115,18 @@ test(
       return signalRoleGroup(groupPid, signal)
     }
     const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
-    await within(startRole(role, spec, NO_SIGNAL), "start")
+    // Started outside startRole: this role's exit reports the undeliverable SIGKILL, so the suite's close must not see it.
+    await within(role.start(spec, NO_SIGNAL), "start")
     const { pid } = await launchRecord(recordPath)
     try {
       await expect(role.close(SHORT_GRACE_MS)).rejects.toThrow(
         `role process ${pid} did not exit after SIGKILL: EPERM: injected`,
       )
     } finally {
-      // The injected signaller never delivered SIGKILL, so the test reaps the group itself.
+      // The injected signaller never delivered SIGKILL, so the test reaps the group itself and its kept record.
       process.kill(-pid, "SIGKILL")
+      await role.exited.catch(() => undefined)
+      await reapRecordedRoleProcess(spec.stateDir)
     }
   },
   ESCALATION_TEST_TIMEOUT_MS,

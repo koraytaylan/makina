@@ -1,8 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
 import { realpath, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
+import {
+  PID_RECORD_FILE,
+  readPidRecord,
+  reapRecordedRoleProcess,
+  signalRoleGroup,
+} from "../src/claude/roleProcessRegistry.ts"
 import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
@@ -14,11 +20,12 @@ import {
   OCTAL_MODE_BITS,
   runTurn,
   startStub,
+  TMP_VARIABLE,
   treeSnapshot,
   turnEventsOf,
 } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
-import { stubFlags } from "./fixtures/claudeStub.ts"
+import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { STUB_INIT, STUB_MODE } from "./fixtures/claudeStubNames.ts"
 import { within } from "./timing.ts"
 
@@ -134,4 +141,34 @@ test("a started role's state directory holds private files and no pid record onc
   }
   await within(role.close(CLOSE_GRACE_MS), "close")
   expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
+})
+
+test("a leader exit whose group SIGKILL is undeliverable rejects the exit and keeps the pid record", async () => {
+  const root = await realpath(await scratch())
+  const executable = await writeClaudeLauncher(root)
+  const spec = stubSpec(root, randomUUID(), {
+    env: { [TMP_VARIABLE]: join(root, "tmp"), [STUB_MODE]: "exit-on-turn" },
+  })
+  const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined => {
+    if (signal === "SIGKILL") {
+      return "EPERM: injected"
+    }
+    return signalRoleGroup(groupPid, signal)
+  }
+  const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
+  await within(role.start(spec, NO_SIGNAL), "start")
+  const turn = await runTurn(role, "admission-1", "task")
+  expect(turn.error).toContain("EPERM: injected")
+  const exitFailure = await within(
+    role.exited.then(
+      () => undefined,
+      (error: unknown) => error,
+    ),
+    "exit",
+  )
+  expect(String(exitFailure)).toContain("could not be signalled")
+  expect(await readPidRecord(spec.stateDir)).toBeDefined()
+  // The leader and its group are gone, so the reap removes the kept record without signalling a live process.
+  await reapRecordedRoleProcess(spec.stateDir)
+  expect(await readPidRecord(spec.stateDir)).toBeUndefined()
 })

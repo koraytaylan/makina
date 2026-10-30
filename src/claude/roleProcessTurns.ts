@@ -116,7 +116,8 @@ export async function closeSession(session: Session, graceMs: number): Promise<v
     return
   }
   if (session.exitRecord !== undefined) {
-    await session.exited.catch(() => undefined)
+    // A group the exit could not signal rejects the exit, so the close names it and its state is kept.
+    await session.exited
     return
   }
   session.closing = true
