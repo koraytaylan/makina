@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
 import { wireLine } from "./fixtures/claudeWire.ts"
 
@@ -21,7 +22,7 @@ test("an init record is classified with the session, checkout, permission mode, 
       subtype: "init",
       sessionId: SESSION_ID,
       cwd: "/checkout",
-      permissionMode: "dontAsk",
+      permissionMode: ROLE_PERMISSION_MODE,
       model: "claude-haiku-5-5",
       tools: ["Read", "Write"],
       mcpServers: [{ name: "makina", status: "connected" }],
@@ -31,7 +32,7 @@ test("an init record is classified with the session, checkout, permission mode, 
     kind: "init",
     sessionId: SESSION_ID,
     cwd: "/checkout",
-    permissionMode: "dontAsk",
+    permissionMode: ROLE_PERMISSION_MODE,
     model: "claude-haiku-5-5",
     tools: ["Read", "Write"],
     mcpServers: [{ name: "makina", status: "connected" }],
