@@ -51,13 +51,13 @@ async function liveProcess(
   // spawns, so every answer waits for the current start rather than returning a process that refuses turns.
   await runtime.roles.startSettled(role.sessionId)
   const current = runtime.roles.process(role.sessionId)
-  if (current === undefined || !hasExited(current)) {
+  if (current === undefined || !current.exiting()) {
     return current
   }
   await current.exited.catch(noop)
   await runtime.roles.startSettled(role.sessionId)
   const relaunched = runtime.roles.process(role.sessionId)
-  if (relaunched === undefined || hasExited(relaunched)) {
+  if (relaunched === undefined || relaunched.exiting()) {
     return undefined
   }
   return relaunched

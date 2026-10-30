@@ -97,6 +97,8 @@ export interface RoleProcess {
   /** Idle: stdin close. A running tool is interrupted, then SIGTERM after graceMs; the group is killed. */
   close: (graceMs: number) => Promise<void>
   readonly exited: Promise<ExitEvent>
+  /** Whether the exit is signalled, even before `exited` settles; such a process is leaving, not live. */
+  readonly exiting: () => boolean
 }
 
 /** Tests inject a stub for the executable; production passes "claude". */

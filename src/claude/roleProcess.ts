@@ -74,6 +74,7 @@ function newRoleProcess(
     interrupt: (signal) => interruptRoleProcess(session, signal),
     close: (graceMs) => closeSession(session, graceMs),
     exited,
+    exiting: () => session.exitRecord !== undefined,
   }
   session.handle = handle
   return handle

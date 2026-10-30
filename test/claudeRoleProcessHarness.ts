@@ -163,6 +163,8 @@ class FakeRoleProcess implements RoleProcess {
   stallSends?: boolean
   /** The signal of every send, oldest first. */
   readonly sendSignals: AbortSignal[] = []
+  /** The exit code signalled but not yet recorded, while the process's stdout still drains. */
+  private pendingExitCode: number | undefined
   sessionId = ""
   private readonly recorded: RoleEvent[] = []
   private closing = false
@@ -195,6 +197,11 @@ class FakeRoleProcess implements RoleProcess {
     if (this.started.length === 0) {
       return Promise.reject(new Error(asRefusal("role process has not been started")))
     }
+    if (this.exiting()) {
+      return Promise.reject(
+        new Error(asRefusal(`role process ${this.sessionId} is no longer running`)),
+      )
+    }
     if (this.stallSends) {
       return untilAborted(new Promise<void>(() => undefined), signal)
     }
@@ -223,6 +230,25 @@ class FakeRoleProcess implements RoleProcess {
 
   events(): readonly RoleEvent[] {
     return [...this.recorded]
+  }
+
+  /** Whether the exit is signalled, recorded or not, as the real process reports it. */
+  exiting(): boolean {
+    return this.pendingExitCode !== undefined || this.recorded.some((r) => r.kind === "exit")
+  }
+
+  /** Signals the exit without recording it, as the real process does while its stdout drains. */
+  signalExit(code: number): void {
+    this.pendingExitCode = code
+  }
+
+  /** Records a signalled exit, as the real process does once its stdout has drained. */
+  finishExit(): void {
+    const code = this.pendingExitCode
+    this.pendingExitCode = undefined
+    if (code !== undefined) {
+      this.exit(code)
+    }
   }
 
   interrupt(): Promise<void> {

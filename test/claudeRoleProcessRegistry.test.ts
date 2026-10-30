@@ -43,6 +43,7 @@ function fakeRole(
     interrupt: UNUSED,
     close,
     exited: new Promise(() => undefined),
+    exiting: () => false,
   }
 }
 

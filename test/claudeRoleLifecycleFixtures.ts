@@ -73,7 +73,9 @@ export function fakeRoles(
     let exitFailure: Error | undefined
     const exit = Promise.withResolvers<Extract<RoleEvent, { kind: "exit" }>>()
     // An exit settles once; its first failure is the one the close and the state removal see.
+    let exitSignalled = false
     const finishExit = (failure: Error | undefined): void => {
+      exitSignalled = true
       exitFailure ??= failure
       if (exitFailure === undefined) {
         exit.resolve({ kind: "exit", code: 0, signal: null })
@@ -117,6 +119,7 @@ export function fakeRoles(
         return Promise.reject(failure)
       },
       exited: exit.promise,
+      exiting: () => exitSignalled,
     }
     const crash = (error: Error | undefined = options.exitError): void => finishExit(error)
     made.push({ handle, crash, closes: () => closed, specs: () => [...specs] })
