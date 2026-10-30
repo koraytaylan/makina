@@ -40,7 +40,6 @@ export const TOOL_INPUT = "tool_input"
 export const FILE_PATH = "file_path"
 export const OLD_STRING = "old_string"
 export const NEW_STRING = "new_string"
-export const RUN_IN_BACKGROUND = "run_in_background"
 export const INPUT_REFUSAL =
   "refused: role enforcement failed: role hook input must name a tool, its input and an absolute cwd"
 export const RULES_ENV_REFUSAL =

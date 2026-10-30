@@ -3,6 +3,7 @@ import { access, readFile, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
+import { RUN_IN_BACKGROUND } from "../src/claude/roleHook.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { unlessMissing } from "../src/fsPath.ts"
@@ -16,7 +17,6 @@ import {
   fixture,
   NEW_STRING,
   OLD_STRING,
-  RUN_IN_BACKGROUND,
   roleSpec,
   scratch,
   stdin,

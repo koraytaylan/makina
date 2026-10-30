@@ -286,4 +286,4 @@ if (import.meta.main) {
 }
 
 export type { RulesSeal }
-export { hookResponse }
+export { hookResponse, RUN_IN_BACKGROUND }
