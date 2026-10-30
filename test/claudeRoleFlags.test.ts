@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
@@ -15,7 +16,7 @@ function spec(rules: RoleSpec["rules"]): RoleSpec {
     env: {},
     stateDir: "/state/developer",
     confinement: undefined,
-    bridge: { url: "http://127.0.0.1:4100/mcp", token: TOKEN },
+    bridge: { url: `http://${LOOPBACK_HOST}:4100/mcp`, token: TOKEN },
     maskPaths: [],
     rules,
   }

@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { integrationWorktreePath, planBranchName, saveCheckpoint } from "../src/checkpoint.ts"
+import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { CreateClaudeHost, McpToolCallResult } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import type {
@@ -111,7 +112,7 @@ export function lifecycleRoleSpec(sessionId: string): RoleSpec {
     env: {},
     stateDir: `/work/state/${sessionId}`,
     confinement: undefined,
-    bridge: { url: "http://127.0.0.1:9/mcp", token: "fixture-token" },
+    bridge: { url: `http://${LOOPBACK_HOST}:9/mcp`, token: "fixture-token" },
     maskPaths: [],
   }
 }
@@ -166,7 +167,7 @@ export function recordText(
 /** A role bridge that records its close and registers nothing. */
 export function fakeBridge(events: string[]): RoleBridge {
   return {
-    url: "http://127.0.0.1:9/mcp",
+    url: `http://${LOOPBACK_HOST}:9/mcp`,
     register: () => ({ token: "unused" }),
     unregister: noop,
     close: () => {

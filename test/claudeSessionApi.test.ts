@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { realpath, stat } from "node:fs/promises"
 import { join } from "node:path"
+import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { claudeModelRefusal } from "../src/claude/sessionModel.ts"
@@ -188,7 +189,10 @@ test("the first prompt starts the role lazily with its pinned model, checkout, t
   expect(spec?.pin).toEqual({ model: "sonnet", effort: "high" })
   expect(spec?.cwd).toBe(await realpath(directory))
   expect(spec?.env).toEqual({ [TMP_VARIABLE]: join(directory, "tmp") })
-  expect(spec?.bridge).toEqual({ url: "http://127.0.0.1:1/mcp", token: `token-${sessionId}` })
+  expect(spec?.bridge).toEqual({
+    url: `http://${LOOPBACK_HOST}:1/mcp`,
+    token: `token-${sessionId}`,
+  })
   expect(spec?.stateDir).toBe(join(h.stateRoot, sessionId))
   expect(spec?.maskPaths).toEqual([h.stateRoot])
   expect((await stat(join(h.stateRoot, sessionId))).isDirectory()).toBe(true)

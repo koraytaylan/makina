@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
-import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
+import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import {
@@ -54,7 +54,7 @@ function developerSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
     env: {},
     stateDir: STATE_DIR,
     confinement: CONFINEMENT,
-    bridge: { url: "http://127.0.0.1:4100/mcp", token: TOKEN },
+    bridge: { url: `http://${LOOPBACK_HOST}:4100/mcp`, token: TOKEN },
     maskPaths: [STATE_DIR],
     ...overrides,
   }
@@ -209,7 +209,7 @@ test("parseRoleRulesFile refuses unknown keys, relative confinement and relative
 
 test("roleFlags refuses a non-loopback bridge or an empty token and leaves the spec unchanged", () => {
   const remote = developerSpec({ bridge: { url: "http://example.com/mcp", token: TOKEN } })
-  const tokenless = developerSpec({ bridge: { url: "http://127.0.0.1:4100/mcp", token: "" } })
+  const tokenless = developerSpec({ bridge: { ...developerSpec().bridge, token: "" } })
   const before = JSON.stringify(remote)
   expect(() => roleFlags(remote)).toThrow(BRIDGE_REFUSAL)
   expect(() => roleFlags(tokenless)).toThrow(BRIDGE_REFUSAL)
@@ -257,7 +257,7 @@ test("the MCP config points only at the loopback bridge with the role's bearer t
     mcpServers: {
       makina: {
         type: "http",
-        url: "http://127.0.0.1:4100/mcp",
+        url: `http://${LOOPBACK_HOST}:4100/mcp`,
         headers: {
           [AUTHORIZATION_HEADER]: `${BEARER_SCHEME} ${TOKEN}`,
           [ROLE_SESSION_HEADER]: developerSpec().sessionId,

@@ -4,6 +4,7 @@
  */
 
 import { join } from "node:path"
+import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
@@ -75,7 +76,7 @@ async function harness(makeScratch: () => Promise<string>): Promise<Harness> {
       },
     }),
     bridge: {
-      url: "http://127.0.0.1:1/mcp",
+      url: `http://${LOOPBACK_HOST}:1/mcp`,
       register: ({ sessionId, tools }) => {
         registered.push(sessionId)
         offered.push(tools)

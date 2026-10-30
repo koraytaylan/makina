@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
 import { RULES_FILE } from "../src/claude/roleProcessStart.ts"
@@ -103,7 +104,7 @@ export function roleSpec(f: Fixture, rules: PermissionRule[], confined = true): 
     env: {},
     stateDir: f.stateDir,
     confinement: confinementFor(confined, f.confinement),
-    bridge: { url: "http://127.0.0.1:4100/mcp", token: TOKEN },
+    bridge: { url: `http://${LOOPBACK_HOST}:4100/mcp`, token: TOKEN },
     maskPaths: [f.stateRoot],
   }
 }

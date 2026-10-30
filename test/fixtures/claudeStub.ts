@@ -10,6 +10,7 @@ import { chmod, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
+import { LOOPBACK_HOST } from "../../src/claude/bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
@@ -46,7 +47,7 @@ export function stubSpec(
     env: {},
     stateDir: join(root, "state"),
     confinement: undefined,
-    bridge: { url: "http://127.0.0.1:0/mcp", token: "stub-token" },
+    bridge: { url: `http://${LOOPBACK_HOST}:0/mcp`, token: "stub-token" },
     maskPaths: [],
     ...overrides,
   }
@@ -63,7 +64,7 @@ export function stubFlags(): RoleFlags {
       mcpServers: {
         makina: {
           type: "http",
-          url: "http://127.0.0.1:0/mcp",
+          url: `http://${LOOPBACK_HOST}:0/mcp`,
           headers: { [AUTHORIZATION_HEADER]: "Bearer stub" },
         },
       },
