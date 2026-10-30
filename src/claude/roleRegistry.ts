@@ -72,6 +72,14 @@ function tokensEqual(given: string, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
+/** Whether untrusted bridge arguments carry exactly the expected token; a non-record or non-string token never matches. */
+function tokenMatches(args: unknown, expected: string): boolean {
+  if (!isPlainRecord(args) || typeof args.token !== "string") {
+    return false
+  }
+  return tokensEqual(args.token, expected)
+}
+
 /**
  * Checks one registration against the live roles and the installed tool definitions. Every check
  * runs before the registry changes, and each refusal names what was wrong.
@@ -177,10 +185,7 @@ function createMainSessionFacts(): MainSessionFactsStore {
   let recorded: MainSessionFacts = { model: undefined, effort: undefined }
   return {
     record: (args, expectedToken) => {
-      if (!(isPlainRecord(args) && typeof args.token === "string")) {
-        return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
-      }
-      if (!tokensEqual(args.token, expectedToken)) {
+      if (!tokenMatches(args, expectedToken)) {
         return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
       }
       const facts = factsFields(args)
@@ -201,6 +206,7 @@ export {
   createRoleRegistry,
   FACTS_INVALID_MESSAGE,
   MAX_FACT_LENGTH,
+  tokenMatches,
   tokensEqual,
   UNAUTHORIZED_MESSAGE,
 }

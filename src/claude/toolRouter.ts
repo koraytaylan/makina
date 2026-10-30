@@ -38,7 +38,7 @@ import type { McpRouter } from "./mcpProtocol.ts"
 import {
   type HostFactsResult,
   type MainSessionFactsStore,
-  tokensEqual,
+  tokenMatches,
   UNAUTHORIZED_MESSAGE,
 } from "./roleRegistry.ts"
 import { toMcpTool } from "./toolMapping.ts"
@@ -101,14 +101,6 @@ const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     ["model", "effort", "token"],
   ),
 ]
-
-/** Constant-time check that the untrusted arguments carry exactly the bridge token. */
-function tokenMatches(args: unknown, expected: string): boolean {
-  if (!isPlainRecord(args) || typeof args.token !== "string") {
-    return false
-  }
-  return tokensEqual(args.token, expected)
-}
 
 /** The refusal of a bridge call whose arguments did not parse, named for the tool it reached. */
 function parsedRefusal(name: BridgeToolName, reason: BridgeRefusalReason): HostPollResult {
