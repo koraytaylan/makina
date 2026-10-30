@@ -133,4 +133,4 @@ interface ModOn {
 /** The module's exported `register` function, called once per mod load. */
 type Register = (on: ModOn) => void
 
-export type { ModHookContext, ModOn, ModSubmitResult, ModTurnStep, Register }
+export type { ModHookContext, ModOn, ModSubmitResult, Register }
