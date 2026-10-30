@@ -206,6 +206,10 @@ class FakeRoleProcess implements RoleProcess {
     if (this.failClose !== undefined) {
       return Promise.reject(this.failClose)
     }
+    // Like the real process, a start that never spawned has no group to signal and emits no exit.
+    if (this.started.length === 0) {
+      return Promise.resolve()
+    }
     this.closing = true
     this.exit(0)
     return Promise.resolve()

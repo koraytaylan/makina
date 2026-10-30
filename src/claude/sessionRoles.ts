@@ -223,10 +223,17 @@ export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<
   }
 }
 
-/** Interrupts the live turn; a role with no live process has no turn to interrupt. */
+/**
+ * Interrupts the live turn; a role with no live process has no turn to interrupt. A launch whose start
+ * failed before its process was started has no session id and is no longer supervised, so it has no turn
+ * either. A start still in flight stays supervised, so its interrupt reaches the process and is refused.
+ */
 export async function interruptRoleTurn(role: RoleSession, signal: AbortSignal): Promise<void> {
   const process = processesOf(role).at(-1)
   if (process === undefined || hasExited(process)) {
+    return
+  }
+  if (process.sessionId === "" && role.roles?.process(role.sessionId) !== process) {
     return
   }
   await process.interrupt(signal)

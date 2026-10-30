@@ -51,6 +51,18 @@ test("interrupt reaches the live process and is a no-op for a role that has no p
   ).toBe("refused: the main session's turn is interrupted through the mod, not the engine")
 })
 
+test("interrupt is a no-op for a role whose start failed before its process was started", async () => {
+  const h = await harness(scratch)
+  bind(h)
+  const directory = await checkout(scratch)
+  const api = engine(directory, MAIN_SESSION)
+  const sessionId = await environmentedRole(api, directory)
+  h.failNextStart(new Error("role start was aborted before any process was spawned"))
+  await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }))
+  await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false })
+  expect(h.processes[0]?.interruptCalls).toBe(0)
+})
+
 test("interrupt reaches a role whose process is still starting", async () => {
   const h = await harness(scratch)
   bind(h)
