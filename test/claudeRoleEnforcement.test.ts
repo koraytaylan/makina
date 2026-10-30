@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
+import { ROLE_RULES_DIGEST_VARIABLE } from "../src/claude/roleEnv.ts"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
 import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
@@ -162,8 +163,7 @@ test("a hook whose environment carries no rules digest is refused, even for an i
   )
   expect(verdict).toMatchObject({
     decision: "deny",
-    reason:
-      "refused: role enforcement failed: MAKINA_ROLE_RULES_SHA256 must seal the role's rules file",
+    reason: `refused: role enforcement failed: ${ROLE_RULES_DIGEST_VARIABLE} must seal the role's rules file`,
   })
 })
 

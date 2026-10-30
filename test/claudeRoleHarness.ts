@@ -2,6 +2,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
+import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
 import { RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { rulesFileDigest } from "../src/claude/roleRules.ts"
@@ -78,8 +79,7 @@ export const OLD_STRING = "old_string"
 export const NEW_STRING = "new_string"
 export const INPUT_REFUSAL =
   "refused: role enforcement failed: role hook input must name a tool, its input and an absolute cwd"
-export const RULES_ENV_REFUSAL =
-  "refused: role enforcement failed: MAKINA_ROLE_RULES must name the role's rules file"
+export const RULES_ENV_REFUSAL = `refused: role enforcement failed: ${ROLE_RULES_VARIABLE} must name the role's rules file`
 
 /** A developer's rules with one task touch, the shape developerRules produces. */
 export const DEVELOPER_RULES: PermissionRule[] = [
