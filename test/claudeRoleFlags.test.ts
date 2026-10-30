@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { readdirSync, symlinkSync } from "node:fs"
+import { readdirSync, realpathSync, symlinkSync } from "node:fs"
+import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
@@ -76,5 +77,39 @@ test("roleFlags refuses a spawn cwd it cannot resolve, failing closed with the c
   expect(() => roleFlags({ ...spec([]), cwd: unresolvable, confinement: undefined })).toThrow(
     `refused: role developer checkout ${unresolvable} could not be resolved: `,
   )
+  expect(readdirSync(root)).toEqual([])
+})
+
+test("roleFlags names a protected state path reached through a symbolic link by its real location", async () => {
+  const root = await scratch()
+  const state = join(root, "state")
+  await mkdir(state)
+  const link = join(root, "state-link")
+  symlinkSync(state, link)
+  const { rulesFile } = roleFlags({ ...spec([]), maskPaths: [link], confinement: undefined })
+  expect(rulesFile.protectedPaths).toEqual([realpathSync(state), realpathSync(PLUGIN_CODE_ROOT)])
+})
+
+test("roleFlags refuses a spawn cwd that is a dangling symlink into the plugin's code, and mutates nothing", async () => {
+  const root = await scratch()
+  const dangling = join(root, "dangling-link")
+  const target = join(PLUGIN_CODE_ROOT, "src", "claude", "does-not-exist")
+  symlinkSync(target, dangling)
+  const linked: RoleSpec = { ...spec([]), cwd: dangling, confinement: undefined }
+  const before = structuredClone(linked)
+  expect(() => roleFlags(linked)).toThrow(
+    `refused: role developer checkout ${dangling} is inside the plugin's own code`,
+  )
+  expect(linked).toEqual(before)
+  expect(readdirSync(root)).toEqual(["dangling-link"])
+  expect(readdirSync(join(PLUGIN_CODE_ROOT, "src", "claude"))).not.toContain("does-not-exist")
+})
+
+test("roleFlags refuses a protected path it cannot resolve, failing closed with the cause and writing nothing", async () => {
+  const root = await scratch()
+  const unresolvable = `${root}/bad\0mask`
+  expect(() =>
+    roleFlags({ ...spec([]), maskPaths: [unresolvable], confinement: undefined }),
+  ).toThrow(`refused: role developer protected path ${unresolvable} could not be resolved: `)
   expect(readdirSync(root)).toEqual([])
 })
