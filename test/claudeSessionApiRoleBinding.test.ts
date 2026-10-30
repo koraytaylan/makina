@@ -8,6 +8,7 @@ import { claudeModelRefusal, parseClaudeModelReference } from "../src/claude/ses
 import {
   type Api,
   bind,
+  boundSession,
   checkout,
   createRole,
   engine,
@@ -28,10 +29,7 @@ const scratch = scratchDirectories("claude-session-api-")
 afterEach(unbindHarnessRuntime)
 
 test("the main session's turn and transcript are refused, since only role sessions are read", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { api } = await boundSession(scratch)
   expect(await refusalOf(api.wait({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
     "refused: the main session's turn is not readable by the Claude Code engine; only role sessions are prompted and read",
   )
@@ -41,10 +39,7 @@ test("the main session's turn and transcript are refused, since only role sessio
 })
 
 test("ownsCompactedTurn and foreignAdmission follow a role's admissions and are false for other sessions", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   expect(
     api.ownsCompactedTurn?.({ [SESSION_ID_FIELD]: sessionId, [PROMPT_ID_FIELD]: admissionId }),
@@ -73,10 +68,7 @@ test("ownsCompactedTurn and foreignAdmission follow a role's admissions and are 
 })
 
 test("update retitles a role that get then reports, and refuses an empty title without changing it", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { directory, api } = await boundSession(scratch)
   const sessionId = await createRole(api, directory)
   await api.update?.({ [SESSION_ID_FIELD]: sessionId, title: "reviewer" })
   expect(
@@ -134,10 +126,7 @@ test("model references are parsed only as <model>#<effort> with a named effort",
 })
 
 test("a role is offered only the bridge tools its rules allow", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const created = await api.create({
     title: "developer",
     parentId: undefined,
@@ -155,10 +144,7 @@ test("a role is offered only the bridge tools its rules allow", async () => {
 })
 
 test("a prompt queued behind a remove is refused, and it revives neither the process nor the bridge token", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   const [fake] = h.processes
   const sentBefore = fake?.sent.length
@@ -174,10 +160,7 @@ test("a prompt queued behind a remove is refused, and it revives neither the pro
 })
 
 test("a prompt whose signal aborted before it was sent starts no process and sends nothing", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const sessionId = await createRole(api, directory)
   await api.environment?.({
     [SESSION_ID_FIELD]: sessionId,

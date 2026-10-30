@@ -127,6 +127,16 @@ function bind(h: Harness): void {
   unbind = bindClaudeRoleRuntime(h.runtime)
 }
 
+/** A bound runtime, a fresh checkout and the main-session engine on it: the setup each session API test starts from. */
+async function boundSession(
+  makeScratch: () => Promise<string>,
+): Promise<{ h: Harness; directory: string; api: Api }> {
+  const h = await harness(makeScratch)
+  bind(h)
+  const directory = await checkout(makeScratch)
+  return { h, directory, api: engine(directory, MAIN_SESSION) }
+}
+
 /** The checkout a test role is created in: a fresh Git repository. */
 async function checkout(makeScratch: () => Promise<string>): Promise<string> {
   const root = await makeScratch()
@@ -205,6 +215,7 @@ export {
   type Api,
   assistant,
   bind,
+  boundSession,
   CLEAR_TEST_TIMEOUT_MS,
   checkout,
   createRole,

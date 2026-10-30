@@ -9,7 +9,7 @@ import { isSessionLostError, SessionLostError } from "../src/sessions.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import {
   assistant,
-  bind,
+  boundSession,
   checkout,
   createRole,
   engine,
@@ -32,10 +32,7 @@ const POLL_BUDGET = { attempts: 200, intervalMs: 5 }
 afterEach(unbindHarnessRuntime)
 
 test("a repeated admission of a confirmed id is not resent, and a second turn waits for the running one", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "do the task", id: admissionId })
   expect(h.processes[0]?.sent).toHaveLength(1)
@@ -48,10 +45,7 @@ test("a repeated admission of a confirmed id is not resent, and a second turn wa
 })
 
 test("a prompt with attachments, or to an unknown session, is refused and sends nothing", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   expect(
     await refusalOf(
@@ -76,10 +70,7 @@ test("a prompt without a bound runtime is refused, since no process can be start
 })
 
 test("a start that fails closes its process, reports the failure and leaves the turn unadmitted", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const sessionId = await environmentedRole(api, directory)
   h.failNextStart(new Error("spawn EACCES"))
   expect(
@@ -94,10 +85,7 @@ test("a start that fails closes its process, reports the failure and leaves the 
 })
 
 test("wait settles the turn and context carries the reply, its tokens and the idle outcome", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   const [fake] = h.processes
   const waiting = api.wait({ [SESSION_ID_FIELD]: sessionId })
@@ -127,10 +115,7 @@ test("wait settles the turn and context carries the reply, its tokens and the id
 })
 
 test("a turn that produced no reply carries its tokens on a usage-only message, and a compaction is a message", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   const [fake] = h.processes
   fake?.emit({ kind: "compaction", eventId: "c1", trigger: "auto", preTokens: 900 })
@@ -152,10 +137,7 @@ test("a turn that produced no reply carries its tokens on a usage-only message, 
 })
 
 test("a turn event that names another admission fails closed rather than misattributing the transcript", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   h.processes[0]?.emit(turn("msg_other"))
   expect(await refusalOf(api.context({ [SESSION_ID_FIELD]: sessionId }))).toBe(
@@ -164,10 +146,7 @@ test("a turn event that names another admission fails closed rather than misattr
 })
 
 test("a process that exits before its turn finishes loses the turn as a lost session, which the core retries afresh", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   const waiting = failureOf(api.wait({ [SESSION_ID_FIELD]: sessionId }))
   h.processes[0]?.exit(1)
@@ -190,10 +169,7 @@ test("a process that exits before its turn finishes loses the turn as a lost ses
 })
 
 test("a process failure that loses its turn names that failure in the lost-session refusal", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   const waiting = failureOf(api.wait({ [SESSION_ID_FIELD]: sessionId }))
   h.processes[0]?.emit({
@@ -209,10 +185,7 @@ test("a process failure that loses its turn names that failure in the lost-sessi
 })
 
 test("a wait that starts after the process exited under its turn still loses the turn", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   h.processes[0]?.exit(1)
   const failure = await failureOf(api.wait({ [SESSION_ID_FIELD]: sessionId }))
@@ -221,10 +194,7 @@ test("a wait that starts after the process exited under its turn still loses the
 })
 
 test("a stop that lands while the process starts cancels the prompt before its turn is sent", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const sessionId = await createRole(api, directory)
   await api.environment?.({
     [SESSION_ID_FIELD]: sessionId,
@@ -250,10 +220,7 @@ test("a stop that lands while the process starts cancels the prompt before its t
 })
 
 test("a role whose process exited between turns restarts it with the next prompt and keeps both transcripts", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   h.processes[0]?.emit(turn(admissionId))
   await api.wait({ [SESSION_ID_FIELD]: sessionId })

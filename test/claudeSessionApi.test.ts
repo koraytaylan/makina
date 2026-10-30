@@ -8,6 +8,7 @@ import { claudeModelRefusal } from "../src/claude/sessionModel.ts"
 import type { SessionSpec } from "../src/sessionShapes.ts"
 import {
   bind,
+  boundSession,
   checkout,
   createRole,
   engine,
@@ -26,10 +27,7 @@ const scratch = scratchDirectories("claude-session-api-")
 afterEach(unbindHarnessRuntime)
 
 test("a role is reserved at create, with its checkout bound and the tool capability declared", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   expect(api.bindsCheckoutAtCreate).toBe(true)
   const sessionId = await createRole(api, directory)
   expect(await api.get({ [SESSION_ID_FIELD]: sessionId })).toEqual({
@@ -101,10 +99,7 @@ test("create refuses every invalid input before it reserves anything", async () 
 })
 
 test("the main session's get reports its directory and the mod's model facts, and refuses an unknown session", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   expect(await api.get({ [SESSION_ID_FIELD]: MAIN_SESSION })).toEqual({
     id: MAIN_SESSION,
     directory,
@@ -187,10 +182,7 @@ test("environment refuses another checkout or non-string variables and stores ne
 })
 
 test("the first prompt starts the role lazily with its pinned model, checkout, token and environment", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory, "do it")
   expect(h.processes).toHaveLength(1)
   const [fake] = h.processes

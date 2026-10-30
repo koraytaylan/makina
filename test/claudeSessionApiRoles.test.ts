@@ -7,13 +7,10 @@ import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { failureOf, POLL } from "./claudeRoleLifecycleFixtures.ts"
 import {
-  bind,
+  boundSession,
   CLEAR_TEST_TIMEOUT_MS,
-  checkout,
   createRole,
-  engine,
   environmentedRole,
-  harness,
   MAIN_SESSION,
   promptedRole,
   refusalOf,
@@ -29,10 +26,7 @@ const scratch = scratchDirectories("claude-session-api-")
 afterEach(unbindHarnessRuntime)
 
 test("interrupt reaches the live process and is a no-op for a role that has no process yet", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const sessionId = await createRole(api, directory)
   await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false })
   expect(h.processes).toHaveLength(0)
@@ -52,10 +46,7 @@ test("interrupt reaches the live process and is a no-op for a role that has no p
 })
 
 test("interrupt is a no-op for a role whose start failed before its process was started", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const sessionId = await environmentedRole(api, directory)
   h.failNextStart(new Error("role start was aborted before any process was spawned"))
   await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }))
@@ -64,10 +55,7 @@ test("interrupt is a no-op for a role whose start failed before its process was 
 })
 
 test("interrupt reaches a role whose process is still starting", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const sessionId = await environmentedRole(api, directory)
   let openStart: () => void = () => undefined
   h.gateNextStart(
@@ -86,10 +74,7 @@ test("interrupt reaches a role whose process is still starting", async () => {
 test(
   "clearEnvironment refuses while the turn still runs, keeps the environment, and clears it once the role stopped",
   async () => {
-    const h = await harness(scratch)
-    bind(h)
-    const directory = await checkout(scratch)
-    const api = engine(directory, MAIN_SESSION)
+    const { h, directory, api } = await boundSession(scratch)
     const { sessionId, admissionId } = await promptedRole(api, directory)
     expect(
       errorMessage(
@@ -117,10 +102,7 @@ test(
 )
 
 test("remove closes the role, drops its bridge token and state directory, and a second remove does nothing", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   const stateDir = join(h.stateRoot, sessionId)
   await api.remove({ [SESSION_ID_FIELD]: sessionId })
@@ -133,10 +115,7 @@ test("remove closes the role, drops its bridge token and state directory, and a 
 })
 
 test("a failed close during remove is reported, and the role is still forgotten and unregistered", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   const [fake] = h.processes
   if (fake !== undefined) {
@@ -149,10 +128,7 @@ test("a failed close during remove is reported, and the role is still forgotten 
 })
 
 test("synthetic notices are published for the main session and its roles, and refused for any other session", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   await api.synthetic?.({
     [SESSION_ID_FIELD]: MAIN_SESSION,
@@ -176,10 +152,7 @@ test("synthetic notices are published for the main session and its roles, and re
 })
 
 test("a main-session prompt is published to the mod, and a payload over the bridge bound is refused unpublished", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
+  const { h, api } = await boundSession(scratch)
   await api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: "report", delivery: "queue" })
   expect(h.published).toEqual([{ kind: "report", text: "report" }])
   const oversized = "x".repeat(MAX_PAYLOAD_BYTES)
