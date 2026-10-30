@@ -202,9 +202,12 @@ export function canonicalPathSync(path: string, missing: string[] = [], hops = 0
 }
 
 function symlinkChainError(path: string): Error {
-  return Object.assign(new Error(`${path} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`), {
-    code: "ELOOP",
-  })
+  return Object.assign(
+    new Error(`${path} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`),
+    {
+      code: "ELOOP",
+    },
+  )
 }
 
 function lstatSyncIfPresent(path: string): Stats | undefined {
