@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test"
-import { existsSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { type ClaudeServerDeps, startClaudeServer } from "../src/claude/lifecycle.ts"
+import { diagnosticsPath } from "../src/diagnostics.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import {
@@ -84,24 +85,31 @@ test("startup reaps an orphan role before the host loads", async () => {
   expect(await readdir(join(stateRoot, "orphan"))).toEqual([])
 })
 
-test("startup refuses a malformed orphan record before loading the host and closes the queue", async () => {
+test("startup logs a malformed orphan record, keeps it, and still loads the host", async () => {
   const stateRoot = await scratch()
   const path = await writePidRecord(stateRoot, "broken", "[]")
   const events: string[] = []
-  let loaded = false
-  const failure = await failureOf(
+  let recordAtLoad: string | undefined
+  const createHost: ClaudeServerDeps["createHost"] = (config) => {
+    recordAtLoad = readFileSync(path, "utf8")
+    return coreHost(events)(config)
+  }
+  const lifecycle = await within(
     startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
-      createHost: (config) => {
-        loaded = true
-        return coreHost(events)(config)
-      },
+      createHost,
       serve: serveUntilAborted(),
       roleStateRoot: stateRoot,
     }),
+    WAIT_LABEL,
   )
-  expect(failure.message).toBe(asRefusal(`pid record ${path} is malformed`))
-  expect(loaded).toBe(false)
-  expect(events).toEqual(["queue.close"])
+  expect(recordAtLoad).toBe("[]")
+  const controller = new AbortController()
+  const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)
+  controller.abort()
+  await within(running, LABEL)
+  expect(readFileSync(diagnosticsPath(), "utf8")).toContain(
+    `role state broken could not be reaped: ${asRefusal(`pid record ${path} is malformed`)}`,
+  )
 })
 
 test("a failed role bridge start unloads the host and closes the queue", async () => {

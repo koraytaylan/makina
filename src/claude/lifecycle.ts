@@ -6,10 +6,15 @@
  * still serves them, then closes the bridge and the bridge queue.
  */
 
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
+import { appendDiagnostic } from "../diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { unlessMissing } from "../fsPath.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { startMakina } from "../plugin.ts"
+import { forEachSequentially } from "../sequential.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import { createCallAdmission } from "./callAdmission.ts"
 import type {
@@ -23,7 +28,7 @@ import type {
 import type { serveMcp } from "./mcpServe.ts"
 import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
-import { reapOrphanRoles } from "./roleProcessRegistry.ts"
+import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
 import { createMainSessionFacts } from "./roleRegistry.ts"
 import { bindClaudeRoleRuntime } from "./sessionApi.ts"
 import { untilStopped } from "./stopInput.ts"
@@ -32,6 +37,21 @@ import { callCoreTool, type RouterContext, serverRouter } from "./toolRouter.ts"
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
+
+/**
+ * Reaps every role state directory's recorded process at engine start, before any saved run is adopted.
+ * A record that cannot be verified is logged and kept; the other records are still reaped.
+ */
+async function reapOrphanRoles(stateRoot: string): Promise<void> {
+  const entries = (await unlessMissing(readdir(stateRoot, { withFileTypes: true }))) ?? []
+  await forEachSequentially(
+    entries.filter((entry) => entry.isDirectory()),
+    (entry) =>
+      reapRecordedRoleProcess(join(stateRoot, entry.name)).catch((error: unknown) =>
+        appendDiagnostic(`role state ${entry.name} could not be reaped: ${errorMessage(error)}`),
+      ),
+  )
+}
 
 /** Everything a server lifecycle needs beyond the config and the bridge queue. */
 interface ClaudeServerDeps {
@@ -226,4 +246,4 @@ function bindRoles(
 }
 
 export type { ClaudeServerDeps }
-export { startClaudeServer }
+export { reapOrphanRoles, startClaudeServer }

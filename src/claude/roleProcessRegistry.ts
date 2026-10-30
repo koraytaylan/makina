@@ -20,7 +20,7 @@ import {
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
-import { forEachSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
+import { REPEAT, repeatSequentially } from "../sequential.ts"
 import type { RoleProcess } from "./roleContract.ts"
 
 const REGISTRY_NAME = "claudeRoleProcesses"
@@ -293,18 +293,6 @@ function groupSettles(pgid: number): Promise<boolean> {
   })
 }
 
-/**
- * Reaps the recorded process of every role state directory under `stateRoot`, at engine start,
- * before any saved run is adopted. The first record that cannot be verified throws and stays on disk.
- */
-async function reapOrphanRoles(stateRoot: string): Promise<void> {
-  const entries = (await unlessMissing(readdir(stateRoot, { withFileTypes: true }))) ?? []
-  await forEachSequentially(
-    entries.filter((entry) => entry.isDirectory()),
-    (entry) => reapRecordedRoleProcess(join(stateRoot, entry.name)),
-  )
-}
-
 export type { OwnerRecord, PidRecord, ProcessIdentity, ReapOutcome }
 export {
   assertRoleNotLive,
@@ -313,7 +301,6 @@ export {
   PID_RECORD_FILE,
   processIdentity,
   readPidRecord,
-  reapOrphanRoles,
   reapRecordedRoleProcess,
   removePidRecord,
   signalRoleGroup,

@@ -2,8 +2,10 @@ import { expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
 import process from "node:process"
 import type { Subprocess } from "bun"
+import { reapOrphanRoles } from "../src/claude/lifecycle.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES, MAX_ROLE_RESTARTS } from "../src/claude/roleProcesses.ts"
-import { processIdentity, reapOrphanRoles } from "../src/claude/roleProcessRegistry.ts"
+import { processIdentity } from "../src/claude/roleProcessRegistry.ts"
+import { diagnosticsPath } from "../src/diagnostics.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -146,7 +148,7 @@ test("a role drained while it starts is closed and its start is refused", async 
   const drained = within(supervisor.drain(), LABEL)
   openGate()
   const refusal = await failureOf(started)
-  expect(refusal.message).toBe("refused: role late was drained while it started")
+  expect(refusal.message).toBe("refused: role late was closed while it started")
   await drained
   expect(roles.made[0]?.closes()).toBe(1)
   expect(roles.made).toHaveLength(1)
@@ -245,12 +247,16 @@ test(
   REAP_TEST_TIMEOUT_MS,
 )
 
-test("a malformed pid record refuses startup and is kept", async () => {
+test("a malformed pid record is logged and kept, and the other sessions' records are still reaped", async () => {
   const root = await scratchRoot()
   const path = await writePidRecord(root, "broken", '{"pid": "not a pid"}')
-  const failure = await failureOf(reapOrphanRoles(root))
-  expect(failure.message).toBe(asRefusal(`pid record ${path} is malformed`))
-  expect(existsSync(path)).toBe(true)
+  const stale = await writePidRecord(root, "stale", recordText(DEAD_PID, "1", SESSION_ID))
+  await within(reapOrphanRoles(root), LABEL)
+  expect(readFileSync(path, "utf8")).toBe('{"pid": "not a pid"}')
+  expect(existsSync(stale)).toBe(false)
+  expect(readFileSync(diagnosticsPath(), "utf8")).toContain(
+    `role state broken could not be reaped: ${asRefusal(`pid record ${path} is malformed`)}`,
+  )
 })
 
 test("a drain cancels a restart still in its initialize handshake rather than waiting for its start timeout", async () => {
