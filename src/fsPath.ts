@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { constants, type Stats } from "node:fs"
+import { constants, lstatSync, readlinkSync, realpathSync, type Stats } from "node:fs"
 import {
   chmod,
   type FileHandle,
@@ -167,17 +167,54 @@ export async function canonicalPath(
     const link = await lstatIfPresent(path)
     if (link?.isSymbolicLink()) {
       if (hops >= MAX_SYMLINK_HOPS) {
-        throw Object.assign(
-          new Error(`${path} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`),
-          {
-            code: "ELOOP",
-          },
-        )
+        throw symlinkChainError(path)
       }
       const target = resolve(dirname(path), await readlink(path))
       return canonicalPath(target, missing, hops + 1)
     }
     return canonicalPath(dirname(path), [basename(path), ...missing], hops)
+  }
+}
+
+/**
+ * Synchronous {@link canonicalPath} for guards that cannot await: the same symlink
+ * following and the same rule that only an absent path walks upward.
+ * @throws {Error} The failure of a non-absent path, or an `ELOOP` error once the chain exceeds
+ * {@link MAX_SYMLINK_HOPS}.
+ */
+export function canonicalPathSync(path: string, missing: string[] = [], hops = 0): string {
+  try {
+    return join(realpathSync(path), ...missing)
+  } catch (error) {
+    if (!isAbsentPathError(error) || dirname(path) === path) {
+      throw error
+    }
+    const link = lstatSyncIfPresent(path)
+    if (link?.isSymbolicLink()) {
+      if (hops >= MAX_SYMLINK_HOPS) {
+        throw symlinkChainError(path)
+      }
+      const target = resolve(dirname(path), readlinkSync(path))
+      return canonicalPathSync(target, missing, hops + 1)
+    }
+    return canonicalPathSync(dirname(path), [basename(path), ...missing], hops)
+  }
+}
+
+function symlinkChainError(path: string): Error {
+  return Object.assign(new Error(`${path} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`), {
+    code: "ELOOP",
+  })
+}
+
+function lstatSyncIfPresent(path: string): Stats | undefined {
+  try {
+    return lstatSync(path)
+  } catch (error) {
+    if (isAbsentPathError(error)) {
+      return undefined
+    }
+    throw error
   }
 }
 

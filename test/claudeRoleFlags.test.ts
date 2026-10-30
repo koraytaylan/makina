@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test"
+import { readdirSync, symlinkSync } from "node:fs"
+import { join } from "node:path"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { MAX_RULE_TEXT_LENGTH, MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
 import { PLUGIN_CODE_ROOT, roleFlags } from "../src/claude/roleSettings.ts"
 import { TOKEN } from "./claudeRoleHarness.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("claude-role-flags-")
 
 function spec(rules: RoleSpec["rules"]): RoleSpec {
   return {
@@ -50,4 +55,26 @@ test("roleFlags refuses a spawn cwd that is the plugin's code root or inside it,
     )
   }
   expect(() => roleFlags(confined("/work/elsewhere"))).not.toThrow()
+})
+
+test("roleFlags refuses a spawn cwd that is a symlink into the plugin's code, and mutates nothing", async () => {
+  const root = await scratch()
+  const link = join(root, "checkout-link")
+  symlinkSync(join(PLUGIN_CODE_ROOT, "src", "claude"), link)
+  const linked: RoleSpec = { ...spec([]), cwd: link, confinement: undefined }
+  const before = structuredClone(linked)
+  expect(() => roleFlags(linked)).toThrow(
+    `refused: role developer checkout ${link} is inside the plugin's own code`,
+  )
+  expect(linked).toEqual(before)
+  expect(readdirSync(root)).toEqual(["checkout-link"])
+})
+
+test("roleFlags refuses a spawn cwd it cannot resolve, failing closed with the cause and writing nothing", async () => {
+  const root = await scratch()
+  const unresolvable = `${root}/bad\0cwd`
+  expect(() => roleFlags({ ...spec([]), cwd: unresolvable, confinement: undefined })).toThrow(
+    `refused: role developer checkout ${unresolvable} could not be resolved: `,
+  )
+  expect(readdirSync(root)).toEqual([])
 })

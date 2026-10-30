@@ -7,7 +7,8 @@ import { realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
-import { asRefusal } from "../errorMessage.ts"
+import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { canonicalPathSync } from "../fsPath.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { inPathTree } from "../planPaths.ts"
 import { shellQuote } from "../roleConfinement.ts"
@@ -72,6 +73,22 @@ function hookSettings(): Record<string, unknown> {
 }
 
 /**
+ * The spawn cwd with every symlink resolved, so a link into the plugin's code cannot pass the guard.
+ * An unresolvable cwd is refused, since the guard cannot then judge where the role would start.
+ */
+function canonicalCheckoutCwd(spec: RoleSpec): string {
+  try {
+    return canonicalPathSync(spec.cwd)
+  } catch (error) {
+    throw new Error(
+      asRefusal(
+        `role ${spec.title} checkout ${spec.cwd} could not be resolved: ${errorMessage(error)}`,
+      ),
+    )
+  }
+}
+
+/**
  * The claude command line parts for one role. Validates the spec first and throws a refusal for any
  * field the enforcement cannot honour, so a role never starts with rules it cannot apply.
  */
@@ -82,7 +99,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   // A spawn cwd inside the plugin's code would hand the role the hook and its modules: the file tools and the
   // confined shell both reach that tree through the checkout, so such a role never starts. The cwd is judged
   // whether or not the spec is confined, since the process starts there either way.
-  if (inPathTree(spec.cwd, realpathSync(PLUGIN_CODE_ROOT))) {
+  if (inPathTree(canonicalCheckoutCwd(spec), realpathSync(PLUGIN_CODE_ROOT))) {
     throw new Error(
       asRefusal(`role ${spec.title} checkout ${spec.cwd} is inside the plugin's own code`),
     )
