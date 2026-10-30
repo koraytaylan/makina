@@ -5,6 +5,7 @@ import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {
+  CAP_REFUSAL,
   type FakeRoleOptions,
   failureOf,
   fakeRoles,
@@ -35,6 +36,24 @@ function gatedCloses(inner: CreateRoleProcess): {
     }
   }
   return { create, release: () => open() }
+}
+
+/** Wraps fake roles so the first close fails without reaping its process; later closes run the fake's close. */
+function closeFailingOnce(inner: CreateRoleProcess, failure: Error): CreateRoleProcess {
+  return (executable) => {
+    const handle = inner(executable)
+    let closes = 0
+    return {
+      ...handle,
+      close: (graceMs) => {
+        closes += 1
+        if (closes === 1) {
+          return Promise.reject(failure)
+        }
+        return handle.close(graceMs)
+      },
+    }
+  }
 }
 
 function failingFirstStart(index: number): FakeRoleOptions {
@@ -104,9 +123,7 @@ test("a closing role still counts against the role cap", async () => {
   await forEachSequentially(names, (name) => supervisor.start(lifecycleRoleSpec(name), signal()))
   const ending = supervisor.end("cap-0")
   const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("cap-extra"), signal()))
-  expect(refusal.message).toBe(
-    `refused: ${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`,
-  )
+  expect(refusal.message).toBe(CAP_REFUSAL)
   gated.release()
   await within(ending, LABEL)
 })
@@ -122,9 +139,7 @@ test("a start whose launch fails counts against the cap until its close settles"
   )
   await forEachSequentially(names, (name) => supervisor.start(lifecycleRoleSpec(name), signal()))
   const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("over-cap"), signal()))
-  expect(refusal.message).toBe(
-    `refused: ${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`,
-  )
+  expect(refusal.message).toBe(CAP_REFUSAL)
   gated.release()
   expect((await within(starting, LABEL)).message).toBe("spawn failed")
 })
@@ -250,8 +265,8 @@ test("a second end meeting an end whose close failed closes the role again and l
 })
 
 test("a start of a role whose close failed is refused until an end settles that close", async () => {
-  const fake = fakeRoles(() => ({ closeError: new Error("EPERM") }))
-  const supervisor = supervisorOver(fake.create)
+  const fake = fakeRoles()
+  const supervisor = supervisorOver(closeFailingOnce(fake.create, new Error("EPERM")))
   await within(supervisor.start(lifecycleRoleSpec("held-start"), signal()), LABEL)
   expect((await failureOf(supervisor.end("held-start"))).message).toBe("EPERM")
   const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("held-start"), signal()))
@@ -259,6 +274,10 @@ test("a start of a role whose close failed is refused until an end settles that 
     "refused: role held-start failed to close; end it before starting it again",
   )
   expect(fake.made).toHaveLength(1)
-  expect(fake.made[0]?.closes()).toBe(1)
   expect(supervisor.process("held-start")).toBeDefined()
+  await within(supervisor.end("held-start"), LABEL)
+  expect(supervisor.process("held-start")).toBeUndefined()
+  await within(supervisor.start(lifecycleRoleSpec("held-start"), signal()), LABEL)
+  expect(fake.made).toHaveLength(2)
+  expect(fake.made[0]?.closes()).toBe(1)
 })

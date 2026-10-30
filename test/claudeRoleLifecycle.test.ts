@@ -11,6 +11,7 @@ import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import {
+  CAP_REFUSAL,
   DEAD_PID,
   type FakeRoleOptions,
   failureOf,
@@ -31,9 +32,6 @@ const scratchRoot = scratchDirectories("claude-role-lifecycle-")
 
 /** A session id a pid record names; a live process must carry it in its command line to be reaped. */
 const SESSION_ID = crypto.randomUUID()
-
-/** The refusal of a start once the cap is full. */
-const CAP_REFUSAL = `refused: ${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`
 
 /** Reaping waits up to the registry's own 5 s group settle, so this test outlasts it and fails there first. */
 const REAP_TEST_TIMEOUT_MS = 15_000
