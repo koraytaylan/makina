@@ -29,6 +29,7 @@ function supervisorWith(closeError: Error | undefined): {
   const supervisor: RoleSupervisor = {
     start: () => Promise.resolve(),
     process: () => undefined,
+    startSettled: () => Promise.resolve(),
     handles: () => [],
     end: () => {
       if (closeError === undefined) {
