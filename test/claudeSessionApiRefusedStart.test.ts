@@ -5,6 +5,7 @@ import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { createRoleSupervisor, ROLE_EXECUTABLE } from "../src/claude/roleProcesses.ts"
+import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
@@ -55,7 +56,7 @@ test("an interrupt after a start refused before its spawn is a no-op, not a refu
   const sessionId = await environmentedRole(api, directory)
   const stateDir = join(stateRoot, sessionId)
   await mkdir(stateDir, { recursive: true })
-  await writeFile(join(stateDir, "role.json"), JSON.stringify({ sessionId: OTHER_SESSION_ID }))
+  await writeFile(join(stateDir, ROLE_RECORD_FILE), JSON.stringify({ sessionId: OTHER_SESSION_ID }))
   expect(
     await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
   ).toBe(`refused: state directory belongs to role session ${OTHER_SESSION_ID}`)
