@@ -19,6 +19,7 @@ import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
+import { MOD_HANDLER } from "../src/claude/register.ts"
 import { createMainSessionFacts, UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { BRIDGE_TOOL_DEFINITIONS, NO_SESSION_MESSAGE, routeCall } from "../src/claude/toolRouter.ts"
 import { asRefusal } from "../src/errorMessage.ts"
@@ -199,7 +200,7 @@ test("host_reply through the router acks a well-formed reply and hands it to the
   const outcome = await within(
     router.call(
       BRIDGE_REPLY_TOOL,
-      { id: "0-1", payload: { handledBy: "makina-mod" }, token: BRIDGE_TEST_TOKEN },
+      { id: "0-1", payload: { handledBy: MOD_HANDLER }, token: BRIDGE_TEST_TOKEN },
       signal(),
     ),
     "host_reply ack",

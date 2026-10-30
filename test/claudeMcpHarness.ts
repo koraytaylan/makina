@@ -8,6 +8,7 @@ import {
   MCP_PROTOCOL_VERSIONS,
   type McpProtocol,
 } from "../src/claude/mcpProtocol.ts"
+import { MOD_HANDLER } from "../src/claude/register.ts"
 import { runSession } from "../src/claude/server.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../src/permissions.ts"
@@ -80,7 +81,7 @@ export const INITIALIZE = initializeRequest(0)
 
 /** The queued host request the mod suites deliver, and the effect the mod's apply reports for it. */
 export const NOTICE: HostRequest = { id: "boot-1", payload: { kind: "notice", text: "first" } }
-export const EFFECT: BridgeJson = { handledBy: "makina-mod", outcome: "shown" }
+export const EFFECT: BridgeJson = { handledBy: MOD_HANDLER, outcome: "shown" }
 
 /** A host_poll MCP tool result carrying the given items and closed flag. */
 export function pollResult(items: readonly HostRequest[], closed = false): Json {

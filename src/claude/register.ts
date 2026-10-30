@@ -314,6 +314,7 @@ export const register: Register = (on) => {
 export {
   applyRequest,
   BRIDGE_DENY_MESSAGE,
+  MOD_HANDLER,
   MOD_LOG_PREFIX,
   pluginMcpToolName,
   postFacts,

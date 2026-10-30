@@ -6,7 +6,13 @@ import {
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
-import { applyRequest, MOD_LOG_PREFIX, postFacts, register } from "../src/claude/register.ts"
+import {
+  applyRequest,
+  MOD_HANDLER,
+  MOD_LOG_PREFIX,
+  postFacts,
+  register,
+} from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import {
@@ -106,7 +112,7 @@ test("an apply that rejects is never acked, and the redelivered request is appli
 })
 
 test("the payload an async apply resolves to is the one acknowledged", async () => {
-  const outcome = { handledBy: "makina-mod", outcome: "submitted" }
+  const outcome = { handledBy: MOD_HANDLER, outcome: "submitted" }
   const h = scriptedPorts({ polls: [pollResult([NOTICE]), CLOSED] })
   const ports = { ...h.ports, apply: () => Promise.resolve(outcome) }
   expect(await run(ports)).toBe("closed")
@@ -116,14 +122,14 @@ test("the payload an async apply resolves to is the one acknowledged", async () 
 test("a report is submitted as a prompt, and a hook drop is its own outcome", async () => {
   const submitted = deliveryHarness()
   expect(await applyRequest(submitted.$, delivered({ kind: "report", text: "final" }))).toEqual({
-    handledBy: "makina-mod",
+    handledBy: MOD_HANDLER,
     outcome: "submitted",
   })
   expect(submitted.prompts).toEqual(["final"])
   expect(submitted.logs).toEqual([])
   const dropped = deliveryHarness({ submitted: { drop: "blocked by a hook" } })
   expect(await applyRequest(dropped.$, delivered({ kind: "report", text: "held" }))).toEqual({
-    handledBy: "makina-mod",
+    handledBy: MOD_HANDLER,
     outcome: "dropped",
     reason: "blocked by a hook",
   })
@@ -133,7 +139,7 @@ test("a report is submitted as a prompt, and a hook drop is its own outcome", as
 test("a notice is shown on the transcript and as a toast, and starts no prompt", async () => {
   const h = deliveryHarness()
   expect(await applyRequest(h.$, delivered({ kind: "notice", text: "heads up" }))).toEqual({
-    handledBy: "makina-mod",
+    handledBy: MOD_HANDLER,
     outcome: "shown",
   })
   expect(h.logs).toEqual([`${MOD_LOG_PREFIX}: heads up`])
@@ -144,11 +150,11 @@ test("a notice is shown on the transcript and as a toast, and starts no prompt",
 test("an activity is shown on the transcript only, and a ui.refresh has no visible effect yet", async () => {
   const h = deliveryHarness()
   expect(await applyRequest(h.$, delivered({ kind: "activity", text: "step 2" }))).toEqual({
-    handledBy: "makina-mod",
+    handledBy: MOD_HANDLER,
     outcome: "logged",
   })
   expect(await applyRequest(h.$, delivered({ kind: "ui.refresh" }))).toEqual({
-    handledBy: "makina-mod",
+    handledBy: MOD_HANDLER,
     outcome: "refresh-acknowledged",
   })
   expect(h.logs).toEqual([`${MOD_LOG_PREFIX}: step 2`])
@@ -158,7 +164,7 @@ test("an activity is shown on the transcript only, and a ui.refresh has no visib
 
 test("a payload of no known kind is acknowledged as unrecognized, with nothing applied", async () => {
   const h = deliveryHarness()
-  const outcome = { handledBy: "makina-mod", outcome: "unrecognized" }
+  const outcome = { handledBy: MOD_HANDLER, outcome: "unrecognized" }
   expect(await applyRequest(h.$, delivered({ text: "legacy" }, "boot-9"))).toEqual(outcome)
   expect(await applyRequest(h.$, delivered({ kind: "notice", text: "x", extra: 1 }))).toEqual(
     outcome,
