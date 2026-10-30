@@ -325,9 +325,10 @@ signal; a role resumes only after a turn was written (`turnSent` in the role
 record); the in-flight bound is reserved before the body is read; a start beside
 another live engine's process is refused; a prompt queued behind a remove or an
 aborted prompt starts nothing; an interrupted turn is billed from its assistant
-usage; the close escalation is bounded and reports a failed group signal; each
+usage, a lower bound since those records carry stream-start usage snapshots; the close escalation is bounded and reports a failed group signal; each
 role process's event record is bounded; skills and auto memory are disabled in
-role processes; and the constitution's JSDoc and duplication rules are met for
+role processes; project and local settings in a role's writable checkout never
+load (`--setting-sources user`); and the constitution's JSDoc and duplication rules are met for
 the Phase 3 files.
 
 Open items, each with the blocker that keeps it open. None waives a Safety article.
