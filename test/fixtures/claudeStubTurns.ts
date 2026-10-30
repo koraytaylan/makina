@@ -9,6 +9,7 @@ import {
   MAX_ROLE_STREAM_LINE_BYTES,
   ROLE_PERMISSION_MODE,
 } from "../../src/claude/roleSession.ts"
+import { exitWithSplitStderr } from "./claudeStubExit.ts"
 import {
   LATE_INTERRUPT_ACK_MS,
   STUB_INITIALIZE,
@@ -71,6 +72,16 @@ function handleControl(state: StubState, record: Json): void {
         })
       }, LATE_INTERRUPT_ACK_MS)
       interruptTurn(state)
+      return
+    }
+    if (state.mode === "late-interrupt-refusal") {
+      // The turn keeps running, and the refusal arrives only after the host's waiter has given up.
+      setTimeout(() => {
+        emit({
+          type: "control_response",
+          response: { subtype: "error", requestId, error: "nothing to interrupt" },
+        })
+      }, LATE_INTERRUPT_ACK_MS)
       return
     }
     if (state.mode === "interrupt-error") {
@@ -195,7 +206,7 @@ function startTurn(state: StubState): void {
     return
   }
   state.turnOpen = true
-  if (mode === "hang-turn" || mode === "interrupt-error") {
+  if (mode === "hang-turn" || mode === "interrupt-error" || mode === "late-interrupt-refusal") {
     return
   }
   const text = Bun.env[STUB_TEXT] ?? "STUB-OK"
@@ -229,28 +240,6 @@ function handleStubLine(state: StubState, line: string): void {
   if (record.type === "user") {
     startTurn(state)
   }
-}
-
-/** Named delay between the two halves of the split stderr message, in milliseconds. */
-const STDERR_SPLIT_MS = 50
-
-/** A two-byte UTF-8 character, written across two stderr writes. */
-const SPLIT_CHARACTER = "\u00e9"
-
-const NEWLINE_BYTE = 0x0a
-
-const EXIT_FAILURE = 1
-
-/**
- * Writes a stderr message whose two-byte character is split across two writes, then exits 1. A
- * decoder that works per chunk turns the character into replacement characters.
- */
-function exitWithSplitStderr(): void {
-  const [first, second] = Buffer.from(SPLIT_CHARACTER)
-  process.stderr.write(Buffer.concat([Buffer.from("resume failed: "), Buffer.from([first ?? 0])]))
-  setTimeout(() => {
-    process.stderr.write(Buffer.from([second ?? 0, NEWLINE_BYTE]), () => process.exit(EXIT_FAILURE))
-  }, STDERR_SPLIT_MS)
 }
 
 /** The stub's state: the session it serves and the turn in flight, if any. */

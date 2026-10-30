@@ -133,7 +133,14 @@ function settleTurn(session: Session, turn: Turn, result: TurnResult): void {
 
 function answerControl(session: Session, line: RoleControlLine): void {
   if (session.abandoned.delete(line.requestId)) {
-    // The interrupt was delivered; its waiter had already given up, and the process stays usable.
+    // A late refusal means the interrupt never reached the turn the engine already marked interrupted, so the
+    // session fails closed; a late success was delivered, and the process stays usable.
+    if (line.error !== undefined) {
+      failSession(
+        session,
+        `role control request was refused after its waiter gave up: ${line.error}`,
+      )
+    }
     return
   }
   const waiter = session.controls.get(line.requestId)

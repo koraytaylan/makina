@@ -206,6 +206,20 @@ test("an interrupt whose waiter gave up keeps the process up when its late ackno
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
 
+test("an interrupt whose waiter gave up fails the session closed when its late acknowledgement refuses it", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "late-interrupt-refusal" })
+  await within(role.send("admission-1", "long task"), "send")
+  const gaveUp = AbortSignal.timeout(ABANDON_AFTER_MS)
+  await expect(within(role.interrupt(gaveUp), "abandoned interrupt")).rejects.toThrow()
+  expect((await exitOf(role)).kind).toBe("exit")
+  const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  expect(turn.outcome).toBe("failed")
+  expect(turn.error).toContain(
+    "role control request was refused after its waiter gave up: nothing to interrupt",
+  )
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})
+
 test("a process that abandons more control requests than its bound fails closed", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "silent-interrupt" })
   const gone = AbortSignal.abort()
