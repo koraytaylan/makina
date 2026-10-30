@@ -12,6 +12,7 @@ import {
   checkout,
   createRole,
   engine,
+  environmentedRole,
   harness,
   MAIN_SESSION,
   promptedRole,
@@ -55,12 +56,7 @@ test("interrupt reaches a role whose process is still starting", async () => {
   bind(h)
   const directory = await checkout(scratch)
   const api = engine(directory, MAIN_SESSION)
-  const sessionId = await createRole(api, directory)
-  await api.environment?.({
-    [SESSION_ID_FIELD]: sessionId,
-    variables: { [TMP_VARIABLE]: "/x" },
-    checkout: directory,
-  })
+  const sessionId = await environmentedRole(api, directory)
   let openStart: () => void = () => undefined
   h.gateNextStart(
     new Promise<void>((resolve) => {

@@ -13,6 +13,7 @@ import {
   checkout,
   createRole,
   engine,
+  environmentedRole,
   harness,
   MAIN_SESSION,
   promptedRole,
@@ -67,12 +68,7 @@ test("a prompt without a bound runtime is refused, since no process can be start
   const h = await harness(scratch)
   const directory = await checkout(scratch)
   const api = engine(directory, MAIN_SESSION)
-  const sessionId = await createRole(api, directory)
-  await api.environment?.({
-    [SESSION_ID_FIELD]: sessionId,
-    variables: { [TMP_VARIABLE]: "/x" },
-    checkout: directory,
-  })
+  const sessionId = await environmentedRole(api, directory)
   expect(
     await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
   ).toBe("refused: the Claude Code role runtime is not running, so role sessions cannot be driven")
@@ -84,12 +80,7 @@ test("a start that fails closes its process, reports the failure and leaves the 
   bind(h)
   const directory = await checkout(scratch)
   const api = engine(directory, MAIN_SESSION)
-  const sessionId = await createRole(api, directory)
-  await api.environment?.({
-    [SESSION_ID_FIELD]: sessionId,
-    variables: { [TMP_VARIABLE]: "/x" },
-    checkout: directory,
-  })
+  const sessionId = await environmentedRole(api, directory)
   h.failNextStart(new Error("spawn EACCES"))
   expect(
     await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
