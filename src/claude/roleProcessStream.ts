@@ -185,14 +185,14 @@ function finish(session: Session): void {
   const turn = session.pendingTurn
   if (turn !== undefined) {
     let outcome: TurnOutcome = "failed"
-    if (session.closing) {
+    if (session.closing || turn.interruptRequested) {
       outcome = "interrupted"
     }
     settleTurn(session, turn, {
       outcome,
       error: exitMessage(session, exit),
       tokens: settledTokens(session, turn, emptyTokens()),
-      lostToExit: !session.closing,
+      lostToExit: outcome === "failed",
     })
   }
   for (const [id, waiter] of session.controls) {
