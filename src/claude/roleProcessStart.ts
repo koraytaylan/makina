@@ -220,6 +220,19 @@ function resumeFlagOf(resuming: boolean): string {
   return "--session-id"
 }
 
+/**
+ * Writes the record before the state it describes changes. A start whose record names no answered turn
+ * is started with `--session-id` (Claude has no transcript to resume), a start after an answered turn
+ * with `--resume` (its transcript exists, so `--session-id` would be refused as in use).
+ */
+function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void> {
+  return writeFileAtomic(
+    stateFiles(spec.stateDir).role,
+    JSON.stringify({ sessionId: spec.sessionId, turnSent }),
+    { mode: PRIVATE_FILE_MODE },
+  )
+}
+
 export async function startSession(
   session: Session,
   spec: RoleSpec,
@@ -262,19 +275,6 @@ export async function startSession(
     await session.exited.catch(() => undefined)
     throw error
   }
-}
-
-/**
- * Writes the record before the state it describes changes. A start whose record names no answered turn
- * is started with `--session-id` (Claude has no transcript to resume), a start after an answered turn
- * with `--resume` (its transcript exists, so `--session-id` would be refused as in use).
- */
-function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void> {
-  return writeFileAtomic(
-    stateFiles(spec.stateDir).role,
-    JSON.stringify({ sessionId: spec.sessionId, turnSent }),
-    { mode: PRIVATE_FILE_MODE },
-  )
 }
 
 export {

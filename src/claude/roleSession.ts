@@ -37,6 +37,12 @@ function abandonControl(session: Session, requestId: string): void {
   session.abandoned.add(requestId)
 }
 
+/** Whether the process's stdin still accepts lines: false once it is destroyed or its end was written. */
+function stdinOpen(session: Session): boolean {
+  const stdin = session.child?.stdin
+  return stdin !== undefined && !stdin.destroyed && !stdin.writableEnded
+}
+
 /** Derives a role's flags from its spec; production passes the rules module's roleFlags. */
 export type RoleFlagsOf = (spec: RoleSpec) => RoleFlags
 
@@ -205,12 +211,6 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
   })
 }
 
-/** Whether the process's stdin still accepts lines: false once it is destroyed or its end was written. */
-export function stdinOpen(session: Session): boolean {
-  const stdin = session.child?.stdin
-  return stdin !== undefined && !stdin.destroyed && !stdin.writableEnded
-}
-
 export function writeLine(session: Session, record: JsonRecord): Promise<void> {
   const stdin = session.child?.stdin
   if (stdin === undefined || !stdinOpen(session)) {
@@ -270,4 +270,4 @@ export async function settlesWithin(work: Promise<unknown>, timeoutMs: number): 
   }
 }
 
-export { WIRE_PARENT_TOOL_USE_ID, WIRE_REQUEST_ID, WIRE_SESSION_ID }
+export { WIRE_PARENT_TOOL_USE_ID, WIRE_SESSION_ID }
