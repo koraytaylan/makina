@@ -11,7 +11,7 @@ import { join } from "node:path"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
-import { unlessMissing } from "../fsPath.ts"
+import { canonicalPathSync, unlessMissing } from "../fsPath.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { startMakina } from "../plugin.ts"
 import { forEachSequentially } from "../sequential.ts"
@@ -235,7 +235,7 @@ function bindRoles(
       // Host-owned records (proofs, attempts, approval, planning) live under the state home.
       makinaStateHome(),
       ...[credentialPath].filter((path): path is string => path !== undefined),
-    ],
+    ].map((path) => canonicalPathSync(path)),
     invokeTool: (sessionId, name, args, signal) =>
       callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
     mainFacts,

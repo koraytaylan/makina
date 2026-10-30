@@ -6,7 +6,7 @@
 
 import process from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
+import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import { type ConfinementMask, confinedCommand } from "../roleConfinement.ts"
@@ -103,11 +103,13 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
 
 /**
  * The confinement masks for a sandboxed shell: each protected path that exists, as a directory the
- * shell sees empty or as a file it sees as /dev/null. Absent paths need no mask.
+ * shell sees empty or as a file it sees as /dev/null. Absent paths need no mask. A path is masked at
+ * its canonical location, since bubblewrap cannot mount over a symbolic link.
  */
 async function confinementMasks(protectedPaths: readonly string[]): Promise<ConfinementMask[]> {
   const found = await Promise.all(
-    protectedPaths.map(async (path): Promise<ConfinementMask | undefined> => {
+    protectedPaths.map(async (raw): Promise<ConfinementMask | undefined> => {
+      const path = await canonicalPath(raw)
       const stats = await lstatIfPresent(path)
       if (stats === undefined) {
         return undefined
