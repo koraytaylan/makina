@@ -242,8 +242,8 @@ reviewers must check these manually:
   harnesses `test/claudeRoleHarness.ts`, `test/claudeRoleBridgeHarness.ts`,
   `test/claudeRoleLifecycleFixtures.ts`, `test/claudeRoleProcessHarness.ts`,
   `test/claudeSessionApiHarness.ts`, the stub fixtures
-  `test/fixtures/claudeStub.ts`, `test/fixtures/claudeStubNames.ts`,
-  `test/fixtures/claudeStubRecords.ts` and
+  `test/fixtures/claudeStub.ts`, `test/fixtures/claudeStubExit.ts`,
+  `test/fixtures/claudeStubNames.ts`, `test/fixtures/claudeStubRecords.ts` and
   `test/fixtures/claudeStubTurns.ts`, the
   host-neutral `test/neutralSession.ts`, and `commitAll` from `src/git.ts`) and
   extend them in place.
