@@ -41,9 +41,6 @@ type HostRequestPayload =
   | ActivityRequestPayload
   | UiRefreshRequestPayload
 
-/** Kind of a queued host request, the discriminant of its payload. */
-type HostRequestKind = HostRequestPayload["kind"]
-
 /**
  * Whether a value is a host request payload: one of the four kinds with exactly its own fields, and
  * JSON that crosses the bridge. The mod checks each delivered payload with it before acting on the kind.
