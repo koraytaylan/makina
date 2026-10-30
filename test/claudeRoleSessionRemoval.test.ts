@@ -32,7 +32,6 @@ function supervisorWith(closeError: Error | undefined): {
     forget: (sessionId) => {
       forgotten.push(sessionId)
     },
-    size: () => 0,
     drain: () => Promise.resolve(),
   }
   return { supervisor, forgotten }

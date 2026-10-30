@@ -11,14 +11,17 @@ const LARGE_BOUND_BYTES = 64
 
 /** A handle that returns at most `chunk` bytes per read, like a short POSIX read of a regular file. */
 function shortReads(content: Buffer, chunk: number): Pick<FileHandle, "read"> {
-  return {
-    read: (buffer, offset, length, position) => {
-      const start = Number(position)
-      const count = Math.min(length, chunk, Math.max(0, content.length - start))
-      content.copy(buffer, offset, start, start + count)
-      return Promise.resolve({ bytesRead: count, buffer })
-    },
-  } as Pick<FileHandle, "read">
+  const read = (
+    target: Buffer,
+    offset: number,
+    length: number,
+    position: number,
+  ): Promise<{ bytesRead: number; buffer: Buffer }> => {
+    const count = Math.min(length, chunk, Math.max(0, content.length - position))
+    content.copy(target, offset, position, position + count)
+    return Promise.resolve({ bytesRead: count, buffer: target })
+  }
+  return { read } as unknown as Pick<FileHandle, "read">
 }
 
 test("a rules read that returns short chunks still collects the whole file", async () => {
