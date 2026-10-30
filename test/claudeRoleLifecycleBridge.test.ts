@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { MAX_MCP_LINE_BYTES } from "../src/claude/contract.ts"
 import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
+import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import { fixtureTool, initializeRequest } from "./claudeMcpHarness.ts"
 import { roleHeaders } from "./claudeRoleBridgeHarness.ts"
 import { LABEL, recordingInvoker, textAnswer } from "./claudeRoleLifecycleFixtures.ts"
@@ -26,8 +27,8 @@ const REFUSED_CALL_ID = 3
 const CALL_ID = 4
 
 /** The tool names the bridge's installed definitions carry. */
-const TASK_TOOL = "makina_task"
-const VERIFY_TOOL = "makina_verify"
+const TASK_TOOL = MAKINA_PERMISSIONS.task
+const VERIFY_TOOL = MAKINA_PERMISSIONS.verify
 
 /** The session each registered bearer token belongs to, so requests carry the header the bridge checks. */
 const SESSION_OF_TOKEN = new Map<string, string>()
@@ -177,8 +178,8 @@ test("registration refuses an uninstalled tool or a repeated session before any 
   try {
     const { invoke } = recordingInvoker()
     expect(() =>
-      registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: ["makina_plan"], invoke }),
-    ).toThrow("role tool makina_plan is not an installed tool")
+      registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [MAKINA_PERMISSIONS.plan], invoke }),
+    ).toThrow(`role tool ${MAKINA_PERMISSIONS.plan} is not an installed tool`)
     const { token } = registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [TASK_TOOL], invoke })
     expect(() =>
       registerRole(bridge, { sessionId: ROLE_IDS.r5, tools: [TASK_TOOL], invoke }),

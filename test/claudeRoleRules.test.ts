@@ -23,7 +23,7 @@ import {
   roleFlags,
 } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
-import { MAKINA_MCP_SERVER } from "../src/permissions.ts"
+import { MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import { confinedCommand } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
@@ -141,11 +141,11 @@ test("actionOfTool names each built-in and bridge tool and leaves unknown tools 
   for (const [tool, action] of TOOL_ACTIONS) {
     expect(actionOfTool(tool)).toBe(action)
   }
-  expect(actionOfTool(roleTool("verify"))).toBe("makina_verify")
+  expect(actionOfTool(roleTool("verify"))).toBe(MAKINA_PERMISSIONS.verify)
   for (const tool of [
     "SendMessage",
     "ToolSearch",
-    mcpToolName("other", "makina_verify"),
+    mcpToolName("other", MAKINA_PERMISSIONS.verify),
     roleTool("nothing"),
   ]) {
     expect(actionOfTool(tool)).toBeUndefined()

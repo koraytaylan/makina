@@ -7,6 +7,7 @@ import { RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { commitAll, gitOk } from "../src/git.ts"
+import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import { type Confinement, roleConfinement } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -54,9 +55,9 @@ export const DEVELOPER_RULES: PermissionRule[] = [
   { action: "edit", resource: "*", effect: "deny" },
   { action: "edit", resource: "src/a.ts", effect: "allow" },
   { action: "shell", resource: "*", effect: "deny" },
-  { action: "makina_verify", resource: "*", effect: "allow" },
+  { action: MAKINA_PERMISSIONS.verify, resource: "*", effect: "allow" },
   { action: "subagent", resource: "*", effect: "deny" },
-  { action: "makina_task", resource: "*", effect: "deny" },
+  { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "deny" },
 ]
 
 /** Claude Code's stdin for one tool call. */
