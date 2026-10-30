@@ -224,7 +224,7 @@ export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<
 }
 
 /** Interrupts the live turn; a role with no live process has no turn to interrupt. */
-export async function interruptRole(role: RoleSession, signal: AbortSignal): Promise<void> {
+export async function interruptRoleTurn(role: RoleSession, signal: AbortSignal): Promise<void> {
   const process = processesOf(role).at(-1)
   if (process === undefined || hasExited(process)) {
     return

@@ -5,7 +5,7 @@
 import type { TranscriptMessage } from "../sessionShapes.ts"
 import { totalTokens } from "../tokenUsage.ts"
 import type { RoleEvent, RoleProcess, TurnEvent } from "./roleContract.ts"
-import type { Admission, RoleSession } from "./sessionState.ts"
+import type { RoleSession, TurnAdmission } from "./sessionState.ts"
 
 /** Suffix of the usage-only assistant message a turn without a reply carries its tokens on. */
 const USAGE_MESSAGE_SUFFIX = ":usage"
@@ -108,7 +108,7 @@ export function turnEventOf(
 /** The last admission's turn with the live process running it; undefined when the role is idle or its process is gone. */
 export function runningTurn(
   role: RoleSession,
-): { readonly admission: Admission; readonly process: RoleProcess } | undefined {
+): { readonly admission: TurnAdmission; readonly process: RoleProcess } | undefined {
   const admission = role.admissions.at(-1)
   if (admission === undefined || hasExited(admission.process)) {
     return undefined
@@ -120,7 +120,7 @@ export function runningTurn(
 }
 
 /** The role's transcript: each admission's user message followed by its events, in admission order. */
-export function transcriptOf(role: RoleSession): TranscriptMessage[] {
+export function roleTranscript(role: RoleSession): TranscriptMessage[] {
   const events = allEvents(role)
   return role.admissions.flatMap((admission, index) => {
     const end = role.admissions[index + 1]?.start ?? events.length
