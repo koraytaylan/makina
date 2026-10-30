@@ -1,7 +1,15 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { MAX_GLOB_EXPANSIONS } from "../src/claude/roleFileUse.ts"
-import { ask, DEVELOPER_RULES, type Fixture, fixture } from "./claudeRoleHarness.ts"
+import {
+  ask,
+  DEVELOPER_RULES,
+  type Fixture,
+  fixture,
+  removeRoleHookFixtures,
+} from "./claudeRoleHarness.ts"
+
+afterEach(removeRoleHookFixtures)
 
 /** One Glob call's decision and reason, and whether the role state's rules file kept its content through it. */
 async function askGlob(

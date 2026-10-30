@@ -54,6 +54,19 @@ export async function removeFixtures(roots: readonly string[]): Promise<void> {
 export function scratchDirectories(prefix: string): () => Promise<string> {
   const directories: string[] = []
   afterEach(() => removeFixtures(directories.splice(0)))
+  return scratchInto(directories, prefix)
+}
+
+/**
+ * A factory of fresh `prefix`-named fixture directories under the Makina cache, each
+ * recorded in `directories` for the caller to remove with {@link removeFixtures}. It
+ * registers no lifecycle hook, so a helper module that owns `directories` must not
+ * register one at import time: Bun evaluates a shared module once per process, so only
+ * the first test file to import it would get the `afterEach`, and every later file's
+ * fixtures would leak. Each test file that makes fixtures drains the list in its own
+ * `afterEach`.
+ */
+export function scratchInto(directories: string[], prefix: string): () => Promise<string> {
   return async () => {
     await mkdir(fixtureScratchRoot(), { recursive: true })
     const directory = await mkdtemp(join(fixtureScratchRoot(), prefix))

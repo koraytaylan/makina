@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
@@ -15,6 +15,7 @@ import {
   FILE_PATH,
   fixture,
   INPUT_REFUSAL,
+  removeRoleHookFixtures,
   RULES_ENV_REFUSAL,
   scratch,
   sealFor,
@@ -24,6 +25,8 @@ import {
   verdictOf,
 } from "./claudeRoleHarness.ts"
 import { sh } from "./execution.ts"
+
+afterEach(removeRoleHookFixtures)
 
 const READ_SOURCE = { [FILE_PATH]: "src/a.ts" }
 

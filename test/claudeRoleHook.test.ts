@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { access, readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { mcpToolName } from "../src/claude/mcpToolNames.ts"
@@ -19,11 +19,14 @@ import {
   fixture,
   NEW_STRING,
   OLD_STRING,
+  removeRoleHookFixtures,
   roleSpec,
   scratch,
   stdin,
   TOKEN,
 } from "./claudeRoleHarness.ts"
+
+afterEach(removeRoleHookFixtures)
 
 const PATH = "PATH"
 const NOTEBOOK_PATH = "notebook_path"

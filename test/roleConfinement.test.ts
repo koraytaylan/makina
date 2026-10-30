@@ -10,12 +10,13 @@ import {
   type SandboxProbe,
   sandboxAvailable,
 } from "../src/roleConfinement.ts"
-import { CHECKOUT, CONFINEMENT } from "./claudeRoleHarness.ts"
+import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
 
 const scratch = scratchDirectories("makina-role-elsewhere-")
 const cleanups: Array<() => Promise<void>> = []
+afterEach(removeRoleHookFixtures)
 afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((close) => close()))
 })
