@@ -217,8 +217,12 @@ export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<
     turnEventOf(allEvents(role), admission.id) ??
     (await admission.process.awaitTurn(admission.id, signal))
   if (turn.lostToExit === true) {
+    let cause = ""
+    if (turn.error !== undefined) {
+      cause = `: ${turn.error}`
+    }
     throw new SessionLostError(
-      asRefusal(`role session ${role.sessionId} exited before its turn finished`),
+      asRefusal(`role session ${role.sessionId} exited before its turn finished${cause}`),
     )
   }
 }

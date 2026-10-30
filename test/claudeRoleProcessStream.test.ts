@@ -11,6 +11,7 @@ import {
 import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_ROLE_STREAM_LINE_BYTES, MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { ignoreRejection } from "../src/noop.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
@@ -38,6 +39,38 @@ test("a turn whose init omits a configured MCP server fails", async () => {
   const { role } = await startStub(scratch, { [STUB_INIT]: '{"mcp_servers":[]}' })
   const turn = await runTurn(role, "admission-1", "task")
   expect(turn.error).toBe("role init does not report MCP server makina")
+})
+
+test("a process failure that coincides with a requested interrupt settles the turn failed with its text", async () => {
+  const { role } = await startStub(scratch, {
+    [STUB_MODE]: "hang-turn",
+    [STUB_INIT]: '{"permissionMode":"default"}',
+  })
+  const sent = role.send("admission-1", "task")
+  ignoreRejection(role.interrupt(NO_SIGNAL))
+  await within(sent, "send")
+  const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  expect(turn).toMatchObject({
+    outcome: "failed",
+    lostToExit: true,
+    error: "role init reports permission mode default, not dontAsk",
+  })
+})
+
+test("a process failure that coincides with a close settles the turn failed with its text", async () => {
+  const { role } = await startStub(scratch, {
+    [STUB_MODE]: "hang-turn",
+    [STUB_INIT]: '{"permissionMode":"default"}',
+  })
+  const sent = role.send("admission-1", "task")
+  const closed = role.close(CLOSE_GRACE_MS)
+  await within(sent, "send")
+  const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  expect(turn).toMatchObject({
+    outcome: "failed",
+    error: "role init reports permission mode default, not dontAsk",
+  })
+  await within(closed, "close")
 })
 
 test("a result that arrives before its turn's init fails the turn", async () => {

@@ -176,7 +176,7 @@ test("a process that exits before its turn finishes loses the turn as a lost ses
   expect(isSessionLostError(failure)).toBe(true)
   expect(isRecoverableRoleSession(failure)).toBe(true)
   expect(errorMessage(failure)).toBe(
-    `refused: role session ${sessionId} exited before its turn finished`,
+    `refused: role session ${sessionId} exited before its turn finished: role process exited with code 1 before its turn result`,
   )
   expect(await api.context({ [SESSION_ID_FIELD]: sessionId })).toEqual([
     { type: "user", id: admissionId, text: "do the task" },

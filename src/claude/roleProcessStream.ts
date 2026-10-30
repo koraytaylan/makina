@@ -184,8 +184,9 @@ function finish(session: Session): void {
   recordEvent(session, exit)
   const turn = session.pendingTurn
   if (turn !== undefined) {
+    // A recorded process failure settles the turn as failed with its text, even when a stop or interrupt coincides.
     let outcome: TurnOutcome = "failed"
-    if (session.closing || turn.interruptRequested) {
+    if (session.failure === undefined && (session.closing || turn.interruptRequested)) {
       outcome = "interrupted"
     }
     settleTurn(session, turn, {
