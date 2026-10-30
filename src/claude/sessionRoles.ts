@@ -283,17 +283,25 @@ export async function clearRoleEnvironment(
   )
 }
 
-/** Forgets the role first, so no new call reaches it, then closes it and deletes its state directory. */
+/**
+ * Forgets the role first, so no new call reaches it, then closes it and deletes its state directory.
+ * A role whose close failed keeps its directory: a process that survived the close still has its pid
+ * record there, which the reaper needs to find it.
+ */
 export async function removeSession(context: SessionContext, sessionId: string): Promise<void> {
   const role = context.roles.get(sessionId)
   if (role === undefined) {
     return
   }
   context.roles.delete(sessionId)
+  let closed = false
   await disposeInOrder(
     [
-      () => closeRole(role),
-      () => removeStateDirectory(role),
+      async () => {
+        await closeRole(role)
+        closed = true
+      },
+      () => (closed ? removeStateDirectory(role) : Promise.resolve()),
       () => {
         role.roles?.forget(sessionId)
         return Promise.resolve()
