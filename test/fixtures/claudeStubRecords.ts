@@ -170,10 +170,27 @@ const INTERRUPTED_RESULT_USAGE = {
 /** Assistant records an "event-flood" turn writes: more than a role process may record. */
 const FLOOD_RECORDS = 100_001
 
+/** Writes `count` assistant records that carry no content, each a non-terminal event of the role record. */
+function emitFloodRecords(sessionId: string, count: number): void {
+  for (let index = 0; index < count; index += 1) {
+    emit({
+      type: "assistant",
+      message: {
+        id: `msg_flood_${index}`,
+        model: "claude-haiku-5-5",
+        stopReason: null,
+        content: [],
+      },
+      sessionId,
+    })
+  }
+}
+
 export {
   argValue,
   EXIT_ON_TURN_CODE,
   emit,
+  emitFloodRecords,
   FLOOD_RECORDS,
   IGNORE_CLOSE_TICK_MS,
   INTERRUPTED_RESULT_USAGE,

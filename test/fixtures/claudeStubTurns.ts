@@ -22,6 +22,7 @@ import {
   argValue,
   EXIT_ON_TURN_CODE,
   emit,
+  emitFloodRecords,
   FLOOD_RECORDS,
   IGNORE_CLOSE_TICK_MS,
   INTERRUPTED_RESULT_USAGE,
@@ -153,20 +154,16 @@ function finishTurn(
 /** Turns the "turn-flood" stub has settled; the process is started per role, so the count is per process. */
 let floodTurns = 0
 
-/** Writes `count` assistant records that carry no content, each a non-terminal event of the role record. */
-function emitFloodRecords(sessionId: string, count: number): void {
-  for (let index = 0; index < count; index += 1) {
-    emit({
-      type: "assistant",
-      message: {
-        id: `msg_flood_${index}`,
-        model: "claude-haiku-5-5",
-        stopReason: null,
-        content: [],
-      },
-      sessionId,
-    })
+/**
+ * Exits under the turn it has not answered. "flood-exit" first fills the event record to its bound, and its
+ * exit waits for the flush so the records land before the process goes.
+ */
+function exitUnderTurn(mode: string, sessionId: string): void {
+  if (mode === "exit-on-turn") {
+    process.exit(EXIT_ON_TURN_CODE)
   }
+  emitFloodRecords(sessionId, MAX_ROLE_PROCESS_EVENTS)
+  process.stdout.write("", () => process.exit(EXIT_ON_TURN_CODE))
 }
 
 function startTurn(state: StubState): void {
@@ -186,8 +183,9 @@ function startTurn(state: StubState): void {
     process.stdout.write(`${"x".repeat(MAX_ROLE_STREAM_LINE_BYTES + 1)}\n`)
     return
   }
-  if (mode === "exit-on-turn") {
-    process.exit(EXIT_ON_TURN_CODE)
+  if (mode === "exit-on-turn" || mode === "flood-exit") {
+    exitUnderTurn(mode, sessionId)
+    return
   }
   if (mode === "unsolicited-result") {
     emit(resultRecord(sessionId, "unasked", "success", ZERO_USAGE))

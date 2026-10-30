@@ -83,6 +83,27 @@ test(
 )
 
 test(
+  "a turn lost to an exit that fills the event bound settles as lost to that exit, not as a bound failure",
+  async () => {
+    const { role } = await startStub(scratch, { [STUB_MODE]: "flood-exit" })
+    await within(role.send("admission-1", "task", NO_SIGNAL), "send", FLOOD_TEST_TIMEOUT_MS)
+    const turn = await within(
+      role.awaitTurn("admission-1", NO_SIGNAL),
+      "turn",
+      FLOOD_TEST_TIMEOUT_MS,
+    )
+    // The turn takes the one slot past the bound, so the exit still records and the turn names the exit.
+    expect(turn).toMatchObject({ outcome: "failed", lostToExit: true })
+    expect(turn.error).not.toContain("recorded more than")
+    expect(role.events().some((event) => event.kind === "exit")).toBe(true)
+    expect(role.events().length).toBeLessThanOrEqual(
+      MAX_ROLE_PROCESS_EVENTS + MAX_TERMINAL_EVENTS_PAST_BOUND,
+    )
+  },
+  FLOOD_TEST_TIMEOUT_MS,
+)
+
+test(
   "a role process whose turn settlements pass its event bound fails closed",
   async () => {
     const { role } = await startStub(scratch, { [STUB_MODE]: "turn-flood" })

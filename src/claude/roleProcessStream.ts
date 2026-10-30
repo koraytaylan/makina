@@ -184,7 +184,7 @@ function finish(session: Session): void {
   session.child?.stdout.destroy()
   session.child?.stderr.destroy()
   const exit = session.exitRecord
-  recordEvent(session, exit)
+  // The turn settles before the exit is recorded, so an exit that fills the event bound cannot take the turn's slot.
   const turn = session.pendingTurn
   if (turn !== undefined) {
     // A recorded process failure settles the turn as failed with its text, even when a stop or interrupt coincides,
@@ -201,6 +201,7 @@ function finish(session: Session): void {
       lostToExit: outcome === "failed",
     })
   }
+  recordEvent(session, exit)
   for (const [id, waiter] of session.controls) {
     session.controls.delete(id)
     waiter.reject(new Error(asRefusal(exitedBefore(session, exit, "answering a control request"))))
