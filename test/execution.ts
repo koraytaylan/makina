@@ -1,9 +1,8 @@
 import { afterEach } from "bun:test"
 import { execFile } from "node:child_process"
-import { chmod, mkdtemp, readdir, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
-import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
+import { buildDirectory, fixtureScratchRoot, removeBuildDirectory } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 
 /** A path component naming Git metadata, which no gate ever runs inside. */
@@ -49,14 +48,15 @@ export async function removeFixtures(roots: readonly string[]): Promise<void> {
 /**
  * Register an `afterEach` that removes every fixture the returned factory made during
  * the test, with its build directories, and return that factory: each call creates a
- * fresh `prefix`-named directory under the system temporary directory. Call it once at
- * a test file's top level; the list is private to that suite.
+ * fresh `prefix`-named directory under the Makina cache, never the system temporary
+ * directory. Call it once at a test file's top level; the list is private to that suite.
  */
 export function scratchDirectories(prefix: string): () => Promise<string> {
   const directories: string[] = []
   afterEach(() => removeFixtures(directories.splice(0)))
   return async () => {
-    const directory = await mkdtemp(join(tmpdir(), prefix))
+    await mkdir(fixtureScratchRoot(), { recursive: true })
+    const directory = await mkdtemp(join(fixtureScratchRoot(), prefix))
     directories.push(directory)
     return directory
   }

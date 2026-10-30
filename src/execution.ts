@@ -3,6 +3,11 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { sha256Hex } from "./sha256.ts"
 
+/** The cache directory Makina owns under the home directory. */
+function cacheRoot(): string {
+  return join(homedir(), ".cache", "makina")
+}
+
 /** Directory-name prefix of each per-call scratch directory under a build directory. */
 export const SCRATCH_PREFIX = "scratch-"
 
@@ -17,7 +22,15 @@ export const BUILD_KEY = new RegExp(`^[0-9a-f]{${sha256Hex("").length}}$`)
  * the home directory can change at runtime (tests override `HOME`).
  */
 export function buildRoot(): string {
-  return join(homedir(), ".cache", "makina", "build")
+  return join(cacheRoot(), "build")
+}
+
+/**
+ * Root of the cache directories Makina creates for itself, read on each call like
+ * {@link buildRoot}; scratch made outside any checkout belongs under it.
+ */
+export function fixtureScratchRoot(): string {
+  return join(cacheRoot(), "fixtures")
 }
 
 /** Stable per-checkout artifacts shared by its sequential developer, gate, and reviewer. */
