@@ -185,7 +185,7 @@ function createMainSessionFacts(): MainSessionFactsStore {
   let recorded: MainSessionFacts = { model: undefined, effort: undefined }
   return {
     record: (args, expectedToken) => {
-      if (!tokenMatches(args, expectedToken)) {
+      if (!(isPlainRecord(args) && tokenMatches(args, expectedToken))) {
         return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
       }
       const facts = factsFields(args)
