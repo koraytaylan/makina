@@ -89,7 +89,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      --model <id> --effort <level> --permission-mode dontAsk
      --allowedTools=... --disallowedTools=...
      --settings '<PreToolUse hook>' --strict-mcp-config --mcp-config <role config>
-     --session-id <uuid>   (a restart of the same role passes --resume <uuid>)
+     --session-id <uuid>   (a restart after an answered turn passes --resume <uuid>)
    ```
 
    - The working directory is the role's checkout. The environment drops

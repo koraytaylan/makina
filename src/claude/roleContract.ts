@@ -31,7 +31,7 @@ export interface ClaudePin {
 }
 
 export interface RoleSpec {
-  /** RFC 4122 v4. A start passes --session-id until a turn is written; a restart after a turn passes --resume. */
+  /** RFC 4122 v4. A start passes --session-id until a turn is answered; a restart after that passes --resume. */
   readonly sessionId: string
   readonly title: string
   /** Realpath of the role checkout; the spawn cwd, never the engine's cwd. */
