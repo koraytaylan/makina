@@ -11,7 +11,6 @@ import {
   parseRoleRulesFile,
   parseRules,
   permittedTools,
-  ROLE_MCP_SERVER,
   ruleVerdict,
   TOOL_ACTIONS,
 } from "../src/claude/roleRules.ts"
@@ -24,6 +23,7 @@ import {
   roleFlags,
 } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { MAKINA_MCP_SERVER } from "../src/permissions.ts"
 import { confinedCommand } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
@@ -61,7 +61,7 @@ function developerSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
 }
 
 /** A tool the role MCP server contributes, spelled through the production server name. */
-const roleTool = (tool: string): string => mcpToolName(ROLE_MCP_SERVER, tool)
+const roleTool = (tool: string): string => mcpToolName(MAKINA_MCP_SERVER, tool)
 
 test("a developer's rules allow its file tools and verify, never Bash, delegation or task", () => {
   const { allowedTools, disallowedTools } = roleFlags(developerSpec())

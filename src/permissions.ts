@@ -28,6 +28,9 @@ export const MAKINA_TOOL_NAMESPACE = {
 /** Prefix every permission name carries; a tool's model-facing MCP name is the bare remainder after it. */
 export const MAKINA_PERMISSION_PREFIX = `${MAKINA_TOOL_NAMESPACE.name}_`
 
+/** The MCP server key the plugin and every role's MCP config configure the tool namespace under. */
+export const MAKINA_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
+
 /** The bare name of a permission, which its tool is served under; a name outside the namespace is a configuration error. */
 export function bareToolName(permission: string): string {
   if (!permission.startsWith(MAKINA_PERMISSION_PREFIX)) {

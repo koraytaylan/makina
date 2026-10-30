@@ -6,15 +6,11 @@
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal } from "../errorMessage.ts"
+import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { shellQuote } from "../roleConfinement.ts"
 import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
-import {
-  MAX_RULES_FILE_BYTES,
-  parseRoleRulesFile,
-  permittedTools,
-  ROLE_MCP_SERVER,
-} from "./roleRules.ts"
+import { MAX_RULES_FILE_BYTES, parseRoleRulesFile, permittedTools } from "./roleRules.ts"
 
 /**
  * Seconds Claude Code waits for one PreToolUse hook run. A timed-out or crashed hook would
@@ -89,7 +85,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
     rulesFile: { ...rulesFile },
     mcpConfig: {
       mcpServers: {
-        [ROLE_MCP_SERVER]: {
+        [MAKINA_MCP_SERVER]: {
           type: "http",
           url: spec.bridge.url,
           // The bridge requires the session header to name the token's own role, so both travel together.

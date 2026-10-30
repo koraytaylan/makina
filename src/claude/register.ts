@@ -11,7 +11,7 @@ import { doublingBackoffMs } from "../backoff.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
-import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
+import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_FACTS_TOOL,
@@ -29,9 +29,6 @@ import { isHostRequestPayload } from "./bridgeRequests.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
-
-/** MCP server key in .mcp.json, the tool namespace; the mod calls it as `plugin:<plugin name>:<key>`. */
-const MAKINA_MCP_SERVER_KEY = MAKINA_TOOL_NAMESPACE.name
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
 const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
@@ -62,7 +59,7 @@ interface PostedFacts {
 
 /** The namespaced MCP server key the mod calls the engine by. */
 function serverName($: ModHookContext): string {
-  return `plugin:${$.plugin.name}:${MAKINA_MCP_SERVER_KEY}`
+  return `plugin:${$.plugin.name}:${MAKINA_MCP_SERVER}`
 }
 
 /** Shows one line on the transcript, the only surface the mod writes to, with the mod's prefix. */
@@ -75,7 +72,7 @@ function logTranscript($: ModHookContext, text: string): void {
  * plugin's server `plugin_<plugin>_<server key>`.
  */
 function pluginMcpToolName(pluginName: string, tool: string): string {
-  return mcpToolName(`plugin_${pluginName}_${MAKINA_MCP_SERVER_KEY}`, tool)
+  return mcpToolName(`plugin_${pluginName}_${MAKINA_MCP_SERVER}`, tool)
 }
 
 /**

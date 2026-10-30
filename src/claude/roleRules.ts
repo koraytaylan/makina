@@ -5,7 +5,7 @@
  */
 
 import { asRefusal } from "../errorMessage.ts"
-import { bareToolName, MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
+import { bareToolName, MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "../permissions.ts"
 import { hasExactKeys, isPlainRecord } from "../record.ts"
 import type { Confinement } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
@@ -13,8 +13,6 @@ import { touchCovers } from "../touchClaims.ts"
 import type { PermissionRule } from "../types.ts"
 import { mcpToolPrefix } from "./mcpToolNames.ts"
 
-/** The name the role's HTTP MCP server is configured under; its tools are `mcp__<name>__<tool>`. */
-const ROLE_MCP_SERVER = MAKINA_TOOL_NAMESPACE.name
 const MAX_ROLE_RULES = 512
 /** The unit the rules-file bound is named in. */
 const BYTES_PER_KIBIBYTE = 1024
@@ -23,7 +21,7 @@ const MAX_RULES_FILE_KIBIBYTES = 256
 const MAX_RULES_FILE_BYTES = MAX_RULES_FILE_KIBIBYTES * BYTES_PER_KIBIBYTE
 const MAX_RULE_TEXT_LENGTH = 4096
 /** The prefix of the role server's tool names, as Claude Code spells MCP tools. */
-const BRIDGE_TOOL_PREFIX = mcpToolPrefix(ROLE_MCP_SERVER)
+const BRIDGE_TOOL_PREFIX = mcpToolPrefix(MAKINA_MCP_SERVER)
 const RULE_KEYS = ["action", "resource", "effect"]
 const CONFINEMENT_KEYS = ["checkout", "repository", "gitDirectory"]
 const RULES_FILE_KEYS = ["rules", "confinement", "protectedPaths"]
@@ -260,7 +258,6 @@ export {
   parseRoleRulesFile,
   parseRules,
   permittedTools,
-  ROLE_MCP_SERVER,
   type RoleRulesFile,
   rulesFileDigest,
   ruleVerdict,
