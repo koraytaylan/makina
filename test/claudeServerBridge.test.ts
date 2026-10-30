@@ -17,7 +17,7 @@ import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
-import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
+import { createMainSessionFacts, UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { BRIDGE_TOOL_DEFINITIONS, NO_SESSION_MESSAGE, routeCall } from "../src/claude/toolRouter.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import {
@@ -104,7 +104,7 @@ test("host_status with a missing token is refused and never reads the queue", as
   expect(textOf(result)).toEqual({
     ok: false,
     reason: "unauthorized",
-    message: "bridge token missing or wrong",
+    message: UNAUTHORIZED_MESSAGE,
   })
   expect(calls).toEqual([])
 })

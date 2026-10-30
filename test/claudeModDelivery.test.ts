@@ -6,6 +6,8 @@ import {
 } from "../src/claude/bridgeProtocol.ts"
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import { applyRequest, MOD_LOG_PREFIX, postFacts, register } from "../src/claude/register.ts"
+import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
+import { asRefusal } from "../src/errorMessage.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -184,14 +186,14 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
   const refusal = toolResult({
     ok: false,
     reason: "unauthorized",
-    message: "bridge token missing or wrong",
+    message: UNAUTHORIZED_MESSAGE,
   })
   const refused = deliveryHarness({ model: () => Promise.resolve(`${model}-refused`) })
   refused.$.mcp.call = (server, tool, args) => {
     refused.calls.push({ server, tool, args })
     return Promise.resolve(refusal)
   }
-  const refusedMessage = "refused: host facts: bridge token missing or wrong"
+  const refusedMessage = asRefusal(`host facts: ${UNAUTHORIZED_MESSAGE}`)
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   expect(refused.calls).toHaveLength(2)

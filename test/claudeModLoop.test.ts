@@ -6,6 +6,7 @@ import {
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoop.ts"
+import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -220,7 +221,7 @@ test("an unauthorized poll makes the loop read the credential file again before 
   const refused = toolResult({
     ok: false,
     reason: "unauthorized",
-    message: "bridge token missing or wrong",
+    message: UNAUTHORIZED_MESSAGE,
   })
   const h = scriptedPorts({ polls: [refused, CLOSED], tokens: ["stale-token", "rotated-token"] })
   expect(await run(h.ports)).toBe("closed")

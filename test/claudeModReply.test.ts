@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -13,7 +14,7 @@ test("an unauthorized reply is not an ack: the effect stays cached and is re-ack
   const refused = toolResult({
     ok: false,
     reason: "unauthorized",
-    message: "bridge token missing or wrong",
+    message: UNAUTHORIZED_MESSAGE,
   })
   const h = scriptedPorts({
     polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
