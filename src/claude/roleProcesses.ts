@@ -245,6 +245,22 @@ async function drainLive(
   }
 }
 
+/**
+ * Ends one live role without a restart. A close that fails keeps the role live: its process still runs,
+ * so a later drain closes it again and waits for that close.
+ */
+function endLiveRole(state: SupervisorState, role: LiveRole): Promise<void> {
+  const { live, closes, options } = state
+  const { sessionId } = role.spec
+  role.draining = true
+  live.delete(sessionId)
+  const close = closeRoleProcess(role, options.graceMs).catch((error: unknown) => {
+    live.set(sessionId, role)
+    throw error
+  })
+  return beginClose(closes, sessionId, close)
+}
+
 /** Creates the supervisor of one engine's roles over a process driver. */
 function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
   const live = new Map<string, LiveRole>()
@@ -295,9 +311,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
         // Already ending or drained: wait for that close rather than returning while the process lives.
         return Promise.all(closesOf(closes, sessionId)).then(noop)
       }
-      role.draining = true
-      live.delete(sessionId)
-      return beginClose(closes, sessionId, closeRoleProcess(role, options.graceMs))
+      return endLiveRole(state, role)
     },
     forget: (sessionId) => {
       if (!live.has(sessionId)) {

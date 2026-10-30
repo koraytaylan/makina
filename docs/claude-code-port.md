@@ -332,7 +332,7 @@ usage, a lower bound since those records carry stream-start usage snapshots; the
 role process's event record is bounded; skills and auto memory are disabled in
 role processes; project and local settings in a role's writable checkout never
 load (`--setting-sources user`); and the per-role stream log, which nothing read back, is
-gone, so every role state write is atomic; a failed API turn with null thinking details reads as no reasoning, so its error text settles the turn. The Phase 3 review follow-up keeps the plugin code root and the state home out of every role's reach (a role's own checkout stays reachable inside them), adopts a saved run from any subdirectory of the checkout root when its invoking session is unreadable, counts a failed launch against the role cap until its close settles, and keeps a pid record whenever a group signal could not be delivered.
+gone, so every role state write is atomic; a failed API turn with null thinking details reads as no reasoning, so its error text settles the turn. The Phase 3 review follow-up keeps the plugin code root and the state home out of every role's reach (a role's own checkout stays reachable inside them), adopts a saved run from any subdirectory of the checkout root when its invoking session is unreadable, counts a failed launch against the role cap until its close settles, and keeps a pid record whenever a group signal could not be delivered. A role whose close fails stays live, so a drain closes it again and reports the failure.
 
 Open items, each with the blocker that keeps it open. None waives a Safety article.
 

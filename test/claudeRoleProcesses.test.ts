@@ -210,3 +210,15 @@ test("an end of a role whose launch failed waits for that failed launch's close"
     "refused: role torn was closed while it started",
   )
 })
+
+test("a role whose close fails stays tracked, so a drain closes it again and reports the failure", async () => {
+  const fake = fakeRoles(() => ({ closeError: new Error("EPERM") }))
+  const supervisor = supervisorOver(fake.create)
+  await within(supervisor.start(lifecycleRoleSpec("stuck"), signal()), LABEL)
+  expect((await failureOf(supervisor.end("stuck"))).message).toBe("EPERM")
+  expect(supervisor.process("stuck")).toBeDefined()
+  expect(supervisor.handles("stuck")).toHaveLength(1)
+  const drainFailure = await failureOf(supervisor.drain())
+  expect(drainFailure.message).toContain("role process(es) failed to close")
+  expect(fake.made[0]?.closes()).toBe(2)
+})
