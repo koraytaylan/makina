@@ -152,12 +152,11 @@ function ruleCandidates(target: string, root: string): string[] {
 }
 
 /**
- * Judges one path a file tool reaches: protected state first, then write confinement (an edit a role has none
- * for is refused), then the rules. The
- * rules match a path inside the role's checkout by its checkout-relative name, so a leading `**` cannot reach
- * outside the checkout; a path outside it is covered only by a blanket rule. The role's own checkout may sit
- * inside protected state (a planning worktree does), so protected state that encloses the checkout stays
- * reachable from it; protected state nested inside the checkout never is.
+ * Judges one path a file tool reaches: protected state first, then the write-confinement refusals, then the
+ * rules. The rules match a path inside the role's checkout by its checkout-relative name, so a leading `**`
+ * cannot reach outside the checkout; a path outside it is covered only by a blanket rule. The role's own
+ * checkout may sit inside protected state (a planning worktree does), so protected state that encloses the
+ * checkout stays reachable from it; protected state nested inside the checkout never is.
  */
 async function judgePath(
   input: HookInput,
