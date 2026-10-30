@@ -54,6 +54,64 @@ function pathArgument(toolName: string, input: Record<string, unknown>, cwd: str
 /** A glob segment holding any wildcard metacharacter; the segments before the first such one are static. */
 const GLOB_WILDCARD = /[*?[\]{}]/
 
+/** The most plain patterns one Glob pattern's brace alternatives may stand for; more is refused, never judged in part. */
+const MAX_GLOB_EXPANSIONS = 64
+
+/** The top-level brace alternatives after the `{` at `open`, and the index of its matching `}`; undefined when unbalanced. */
+function braceAlternatives(
+  pattern: string,
+  open: number,
+): { readonly alternatives: string[]; readonly close: number } | undefined {
+  const alternatives: string[] = []
+  let depth = 0
+  let start = open + 1
+  for (let index = open; index < pattern.length; index += 1) {
+    const char = pattern[index]
+    if (char === "{") {
+      depth += 1
+    } else if (char === "}") {
+      depth -= 1
+      if (depth === 0) {
+        alternatives.push(pattern.slice(start, index))
+        return { alternatives, close: index }
+      }
+    } else if (char === "," && depth === 1) {
+      alternatives.push(pattern.slice(start, index))
+      start = index + 1
+    }
+  }
+  return undefined
+}
+
+/**
+ * The plain patterns a Glob pattern's brace alternatives stand for, nested braces included, or undefined
+ * when the braces are unbalanced or the expansion passes MAX_GLOB_EXPANSIONS.
+ */
+function expandBraces(pattern: string): string[] | undefined {
+  const open = pattern.indexOf("{")
+  if (open === -1) {
+    return [pattern]
+  }
+  const braces = braceAlternatives(pattern, open)
+  if (braces === undefined) {
+    return undefined
+  }
+  const prefix = pattern.slice(0, open)
+  const suffix = pattern.slice(braces.close + 1)
+  const expanded: string[] = []
+  for (const alternative of braces.alternatives) {
+    const plain = expandBraces(`${prefix}${alternative}${suffix}`)
+    if (plain === undefined) {
+      return undefined
+    }
+    expanded.push(...plain)
+    if (expanded.length > MAX_GLOB_EXPANSIONS) {
+      return undefined
+    }
+  }
+  return expanded
+}
+
 /** The literal leading path of a glob pattern. An absolute pattern with no static segment is the filesystem root. */
 function staticPrefix(pattern: string): string {
   const fixed: string[] = []
@@ -117,8 +175,9 @@ async function judgePath(
 }
 
 /**
- * Judges a Glob call: its search path as a search, and its pattern's static prefix as a path of its own.
- * A prefix that climbs out of the searched path is refused by name.
+ * Judges a Glob call: its search path as a search, then each plain pattern its brace alternatives stand for,
+ * by the static prefix of that pattern as a path of its own. A pattern whose expansion climbs out of the
+ * searched path ('..') or lands outside it is refused by name, so no alternative reaches state the search misses.
  */
 async function judgeGlob(input: HookInput, file: RoleRulesFile): Promise<HookVerdict> {
   const path = pathArgument(input.toolName, input.toolInput, input.cwd)
@@ -131,14 +190,44 @@ async function judgeGlob(input: HookInput, file: RoleRulesFile): Promise<HookVer
   if (typeof pattern !== "string" || pattern.length === 0) {
     return refuse("Glob call names no pattern")
   }
-  const prefix = staticPrefix(pattern)
+  const expansions = expandBraces(pattern)
+  if (expansions === undefined) {
+    return refuse(
+      `Glob pattern ${pattern} is unbalanced or expands past ${MAX_GLOB_EXPANSIONS} patterns`,
+    )
+  }
+  const escapes = refuse(`Glob pattern ${pattern} escapes the searched path ${path}`)
+  const verdicts = await Promise.all(
+    expansions.map((plain) => judgeExpansion(input, file, { base, path, plain, escapes })),
+  )
+  return verdicts.find((verdict) => verdict.decision === "deny") ?? ALLOW
+}
+
+/** The searched path and the refusal an expansion that escapes it carries. */
+interface GlobExpansion {
+  readonly base: string
+  readonly path: string
+  readonly plain: string
+  readonly escapes: HookVerdict
+}
+
+/** Judges one plain pattern of a Glob: it may not climb with '..', and its static prefix must pass the rules. */
+async function judgeExpansion(
+  input: HookInput,
+  file: RoleRulesFile,
+  { base, path, plain, escapes }: GlobExpansion,
+): Promise<HookVerdict> {
+  if (plain.split("/").includes("..")) {
+    return escapes
+  }
+  const prefix = staticPrefix(plain)
   const absolute = resolve(base, prefix)
   const prefixed = await judgePath(input, file, "glob", { absolute, path: prefix || path })
   if (prefixed.decision === "deny") {
     return prefixed
   }
   if (!inPathTree(await canonicalPath(absolute), await canonicalPath(base))) {
-    return refuse(`Glob pattern ${pattern} escapes the searched path ${path}`)
+    return escapes
   }
   return ALLOW
 }
@@ -157,4 +246,4 @@ function decideFileUse(
 }
 
 export type { HookInput, HookVerdict }
-export { ALLOW, decideFileUse, refuse }
+export { ALLOW, decideFileUse, MAX_GLOB_EXPANSIONS, refuse }
