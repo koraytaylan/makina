@@ -2,7 +2,10 @@ import { afterEach, expect, test } from "bun:test"
 import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES, type McpToolCallResult } from "../src/claude/contract.ts"
 import {
+  BUSY_MESSAGE,
   MAX_ROLE_REQUESTS_IN_FLIGHT,
+  METHOD_MESSAGE,
+  NOT_FOUND_MESSAGE,
   ROLE_HTTP_STATUS,
   ROLE_MCP_PATH,
   SESSION_MISMATCH_MESSAGE,
@@ -25,12 +28,6 @@ import {
 } from "./claudeRoleBridgeHarness.ts"
 import { pollUntil, within } from "./timing.ts"
 
-/** Refusal text of a request to a route other than the role MCP route. */
-const NOT_FOUND_MESSAGE = "no such bridge route"
-/** Refusal text of a method other than POST on the role route. */
-const METHOD_MESSAGE = "the role endpoint accepts POST only"
-/** Refusal text of a request over the role's in-flight bound. */
-const BUSY_MESSAGE = "too many requests from this role are in flight; retry once one settles"
 /** Padding that makes a request body one byte over the line cap, so only the cap can refuse it. */
 const OVER_CAP_PADDING = MAX_MCP_LINE_BYTES
 /** A Bearer header with no token after the scheme, which the credential check refuses. */

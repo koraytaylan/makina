@@ -145,8 +145,11 @@ function createRoleBridge(definitions: () => readonly McpToolDefinition[]): Role
 }
 
 export {
+  BUSY_MESSAGE,
   createRoleBridge,
   MAX_ROLE_REQUESTS_IN_FLIGHT,
+  METHOD_MESSAGE,
+  NOT_FOUND_MESSAGE,
   ROLE_HTTP_STATUS,
   ROLE_MCP_PATH,
   SESSION_MISMATCH_MESSAGE,
