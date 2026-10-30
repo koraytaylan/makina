@@ -3,6 +3,7 @@ import type {
   HostReplyArguments,
   HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_REPLY_TOOL } from "../src/claude/bridgeProtocol.ts"
 import {
   type ModLoopExit,
   type ModLoopPorts,
@@ -137,7 +138,7 @@ export function hookContext(
     mcp: {
       call: (server: string, tool: string, args: Json) => {
         calls.push({ server, tool, args })
-        if (tool === "host_reply") {
+        if (tool === BRIDGE_REPLY_TOOL) {
           replies.push(args)
           return Promise.resolve(toolResult({ ok: true, id: String(args.id), status: "acked" }))
         }

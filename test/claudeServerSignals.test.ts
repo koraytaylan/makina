@@ -3,7 +3,12 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import type { Subprocess } from "bun"
-import { BRIDGE_POLL_WAIT_MS, BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
+import {
+  BRIDGE_POLL_TOOL,
+  BRIDGE_POLL_WAIT_MS,
+  BRIDGE_STATUS_TOOL,
+  BRIDGE_TOKEN_RELATIVE_PATH,
+} from "../src/claude/bridgeProtocol.ts"
 import { frameChunks } from "../src/claude/mcpMessages.ts"
 import { stopSignalHandler } from "../src/claude/server.ts"
 import {
@@ -120,7 +125,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
         id: POLL_ID,
         method: "tools/call",
         params: {
-          name: "host_poll",
+          name: BRIDGE_POLL_TOOL,
           arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "signal-loop", token },
         },
       })
@@ -129,7 +134,7 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
         jsonrpc: "2.0",
         id: STATUS_ID,
         method: "tools/call",
-        params: { name: "host_status", arguments: { token } },
+        params: { name: BRIDGE_STATUS_TOOL, arguments: { token } },
       })
       const answered: string[] = []
       await within(replyWithId(replies, STATUS_ID, answered), "status reply", REPLY_TIMEOUT_MS)

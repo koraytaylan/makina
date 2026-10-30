@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import {
+  BRIDGE_FACTS_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
   type BridgeJson,
   type HostRequest,
@@ -180,7 +181,7 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
   expect(h.calls).toHaveLength(2)
   expect(h.calls[0]).toEqual({
     server: "plugin:makina:makina",
-    tool: "host_facts",
+    tool: BRIDGE_FACTS_TOOL,
     args: { model, effort: "medium", token: BRIDGE_TEST_TOKEN },
   })
   const refusal = toolResult({
@@ -216,7 +217,7 @@ test("a turn step posts the session's model and effort to the engine", async () 
   ).toBe(true)
   expect(h.calls[0]).toEqual({
     server: "plugin:makina:makina",
-    tool: "host_facts",
+    tool: BRIDGE_FACTS_TOOL,
     args: { model, effort: "high", token: BRIDGE_TEST_TOKEN },
   })
 })

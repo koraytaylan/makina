@@ -46,7 +46,7 @@ test("session.start runs the bridge loop on the plugin server and shows each req
     intervalMs: POLL_INTERVAL_MS,
   })
   expect(delivered).toBe(true)
-  expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: "host_poll" })
+  expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: BRIDGE_POLL_TOOL })
   expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
   expect(ctx.logs[0]).toBe(`${MOD_LOG_PREFIX}: first`)
@@ -110,7 +110,7 @@ test("a poll from another caller that supersedes the loop restarts it under a ne
   })
   expect(delivered).toBe(true)
   const loopIds = ctx.calls
-    .filter((call) => call.tool === "host_poll")
+    .filter((call) => call.tool === BRIDGE_POLL_TOOL)
     .map((call) => call.args.loopId)
   expect(loopIds).toHaveLength(RESTART_POLL_COUNT)
   expect(loopIds[1]).not.toBe(loopIds[0])

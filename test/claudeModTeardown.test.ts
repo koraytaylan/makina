@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { BRIDGE_RETRY_BACKOFF_MS } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_POLL_TOOL, BRIDGE_RETRY_BACKOFF_MS } from "../src/claude/bridgeProtocol.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import { captureHooks, hookContext, passThrough } from "./claudeModLoopHarness.ts"
 import { pollUntil } from "./timing.ts"
@@ -20,7 +20,7 @@ test("session.end settles the held poll with a zero-wait poll under a new loop i
   expect(settled).toBe(true)
   expect(ctx.calls[1]).toEqual({
     server: "plugin:makina:makina",
-    tool: "host_poll",
+    tool: BRIDGE_POLL_TOOL,
     args: { waitMs: 0, loopId: ctx.calls[1]?.args.loopId, token: BRIDGE_TEST_TOKEN },
   })
   expect(ctx.calls[1]?.args.loopId).not.toBe(ctx.calls[0]?.args.loopId)

@@ -2,8 +2,10 @@ import { expect, test } from "bun:test"
 import { Readable } from "node:stream"
 import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
 import {
+  BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REPLY_TOOL,
+  BRIDGE_STATUS_TOOL,
   MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
@@ -99,7 +101,7 @@ async function routedLifecycle(createHost: CreateClaudeHost, sessionId: string |
 
 test("host_status with a missing token is refused and never reads the queue", async () => {
   const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, "host_status", {})
+  const result = await bridgeCall(queue, BRIDGE_STATUS_TOOL, {})
   expect(result.isError).toBe(true)
   expect(textOf(result)).toEqual({
     ok: false,
@@ -111,7 +113,7 @@ test("host_status with a missing token is refused and never reads the queue", as
 
 test("host_poll with a wrong token is refused and never reaches the queue", async () => {
   const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, "host_poll", {
+  const result = await bridgeCall(queue, BRIDGE_POLL_TOOL, {
     waitMs: 0,
     loopId: "loop-1",
     token: "not-the-token",
@@ -123,7 +125,7 @@ test("host_poll with a wrong token is refused and never reaches the queue", asyn
 
 test("host_reply with a wrong token is refused and acks nothing", async () => {
   const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, "host_reply", {
+  const result = await bridgeCall(queue, BRIDGE_REPLY_TOOL, {
     id: "0-1",
     payload: null,
     token: `${BRIDGE_TEST_TOKEN}-extra`,
@@ -139,7 +141,7 @@ test("host_status with the right token reports the commands the core registered"
   commands.register([
     { name: "makina-plan", description: "plan", execute: () => Promise.resolve() },
   ])
-  const result = await bridgeCall(queue, "host_status", { token: BRIDGE_TEST_TOKEN }, commands)
+  const result = await bridgeCall(queue, BRIDGE_STATUS_TOOL, { token: BRIDGE_TEST_TOKEN }, commands)
   expect(result.isError).toBe(false)
   const expected: HostCommandEntry[] = [{ name: "makina-plan", description: "plan" }]
   expect(textOf(result)).toMatchObject({ ok: true, queued: 0, closed: false, commands: expected })
@@ -259,7 +261,7 @@ test("host_reply through the router refuses an oversize payload and never reache
 
 test("host_poll with an out-of-range wait is refused by the parser, not clamped", async () => {
   const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, "host_poll", {
+  const result = await bridgeCall(queue, BRIDGE_POLL_TOOL, {
     waitMs: Number.MAX_SAFE_INTEGER,
     loopId: "loop-1",
     token: BRIDGE_TEST_TOKEN,
@@ -284,7 +286,7 @@ test("input end starts the unload, so a held host_poll is answered closed well i
     id: 2,
     method: "tools/call",
     params: {
-      name: "host_poll",
+      name: BRIDGE_POLL_TOOL,
       arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "loop-1", token: BRIDGE_TEST_TOKEN },
     },
   })

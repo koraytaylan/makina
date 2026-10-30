@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { join } from "node:path"
+import { BRIDGE_FACTS_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import type { ClaudeHostParts } from "../src/claude/contract.ts"
@@ -131,7 +132,7 @@ test("host_facts stores the main session's model and effort, and refuses a wrong
   }
   const session = { tools: () => [], sessionId: undefined, signal: signal() }
   const recorded = await routeCall(bridge, session, {
-    name: "host_facts",
+    name: BRIDGE_FACTS_TOOL,
     args: { model: "sonnet", effort: "high", token: "bridge-token" },
     cancel: signal(),
   })
@@ -140,7 +141,7 @@ test("host_facts stores the main session's model and effort, and refuses a wrong
   expect(facts.current()).toEqual({ model: "sonnet", effort: "high" })
 
   const refused = await routeCall(bridge, session, {
-    name: "host_facts",
+    name: BRIDGE_FACTS_TOOL,
     args: { model: "opus", effort: "low", token: "wrong-token" },
     cancel: signal(),
   })
