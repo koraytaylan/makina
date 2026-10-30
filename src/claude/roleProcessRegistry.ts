@@ -172,10 +172,6 @@ async function processIdentity(pid: number): Promise<ProcessIdentity | undefined
   return { startTime, commandLine: command }
 }
 
-/**
- * Signals a role's process group. An empty group is success; other failures are returned as text,
- * so teardown callers keep going and report them.
- */
 /** Whether a live process is the one a pid record describes: its start time and a command line naming the session. */
 function isRecordedProcess(record: PidRecord, identity: ProcessIdentity): boolean {
   return identity.startTime === record.startTime && identity.commandLine.includes(record.sessionId)
