@@ -19,15 +19,13 @@ import {
 } from "../src/claude/roleProcessRegistry.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
-import { childExit } from "./claudeRoleProcessHarness.ts"
+import { childExit, OCTAL_MODE_BITS } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-role-registry-")
 /** A pid no process holds: above the kernel's pid limit on Linux, so kill reports ESRCH. */
 const ABSENT_PID = 2_147_483_646
-/** The low nine permission bits of a file mode, and the mode a private file gets. */
-const OCTAL_MODE_BITS = 0o1000
 const UNUSED = (): never => {
   throw new Error("not used by this test")
 }
