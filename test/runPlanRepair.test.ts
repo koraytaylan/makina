@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { registeredTask } from "../src/checkpoint.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { inspectRunPlanRecord, repairRunPlanRecord } from "../src/repair.ts"
 import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
@@ -21,7 +21,7 @@ async function fixture(): Promise<{
   root: string
   checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">
 }> {
-  const root = join(tmpdir(), `makina-run-repair-${crypto.randomUUID()}`)
+  const root = join(fixtureScratchRoot(), `makina-run-repair-${crypto.randomUUID()}`)
   roots.push(root)
   await mkdir(join(root, PLAN.relPath, "tasks"), { recursive: true })
   await writeFile(join(root, TASK_PATH), TASK)
@@ -354,7 +354,7 @@ test("an approved packet with malformed frontmatter fails with a named record er
 test("a plan directory under a tasks/ segment repairs PLAN.md and STATUS.md as plan documents", async () => {
   const plan = { slug: "0001-nested", relPath: "work/tasks/0001-nested" }
   const packet = `${plan.relPath}/tasks/0101-a.md`
-  const root = join(tmpdir(), `makina-run-repair-${crypto.randomUUID()}`)
+  const root = join(fixtureScratchRoot(), `makina-run-repair-${crypto.randomUUID()}`)
   roots.push(root)
   await mkdir(join(root, plan.relPath, "tasks"), { recursive: true })
   await writeFile(join(root, packet), TASK)

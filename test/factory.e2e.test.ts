@@ -13,7 +13,6 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
   acquireLock,
@@ -30,7 +29,7 @@ import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runTokens } from "../src/dashboard.ts"
 import { errorMessage } from "../src/errorMessage.ts"
-import { buildDirectory } from "../src/execution.ts"
+import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
 import type { ReadinessModelLookup } from "../src/feasibility.ts"
@@ -648,7 +647,7 @@ async function buildRepo(
   gateCommand: string,
   options: { independent?: boolean; fanout?: boolean; packetProofs?: boolean } = {},
 ): Promise<string> {
-  const root = join(tmpdir(), `makina-e2e-${name}-${crypto.randomUUID()}`)
+  const root = join(fixtureScratchRoot(), `makina-e2e-${name}-${crypto.randomUUID()}`)
   roots.push(root)
   const planDir = join(root, "docs", "plans", "0001-add-math-module")
   await mkdir(join(planDir, "tasks"), { recursive: true })
@@ -6344,7 +6343,7 @@ test(
  * roll-up board.
  */
 async function dependencyHarness(name: string, dependency: string | undefined): Promise<Harness> {
-  const root = join(tmpdir(), `makina-dep-${name}-${crypto.randomUUID()}`)
+  const root = join(fixtureScratchRoot(), `makina-dep-${name}-${crypto.randomUUID()}`)
   roots.push(root)
   const planDir = join(root, "docs", "plans", "0001-add-math-module")
   await writeDependencyFixture(root, planDir, dependency)

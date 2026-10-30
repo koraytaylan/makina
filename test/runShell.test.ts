@@ -1,10 +1,9 @@
 import { expect, spyOn, test } from "bun:test"
 import { spawnSync } from "node:child_process"
-import { access, mkdtemp, realpath } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { buildDirectory } from "../src/execution.ts"
+import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import { GATE_TIMEOUT_RULE, isGateTimeout, runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
@@ -176,7 +175,8 @@ test("a deadline after Bash exits never relabels its status while an escaped des
 })
 
 test("inherited Git repository and index overrides never redirect Git inside a gate", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-gate-git-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "makina-gate-git-"))
   try {
     const checkout = join(root, "checkout")
     const foreign = join(root, "foreign")
@@ -236,7 +236,8 @@ test("a command Node refuses to spawn synchronously settles as exit 127 instead 
 })
 
 test("an asynchronous spawn error such as a missing working directory settles as exit 127", async () => {
-  const root = await mkdtemp(join(tmpdir(), "makina-gate-spawn-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "makina-gate-spawn-"))
   try {
     const result = await runShell(join(root, "missing"), "echo unreachable")
     expect(result.code).toBe(SPAWN_ERROR_EXIT_CODE)

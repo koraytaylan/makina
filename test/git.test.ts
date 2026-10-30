@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test"
 import { chmod, lstat, mkdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
-import { buildDirectory } from "../src/execution.ts"
+import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import {
   acquireAll,
   branchHead,
@@ -465,7 +464,7 @@ test("inherited repository-locating variables cannot redirect host Git operation
 })
 
 test("a Git invocation failure names its arguments and directory", async () => {
-  const missing = join(tmpdir(), "makina-git-missing-directory")
+  const missing = join(fixtureScratchRoot(), "makina-git-missing-directory")
   const failure = git(missing, ["status", "--porcelain"])
   await expect(failure).rejects.toThrow(`git status --porcelain failed in ${missing}`)
   await expect(failure).rejects.toHaveProperty("cause")

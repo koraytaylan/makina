@@ -4,10 +4,10 @@
  */
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import process from "node:process"
 import { draftsBase, draftsDir, listDrafts, matchDraftNames } from "../src/drafts.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
 import { captureEnv, withEnv } from "./env.ts"
@@ -25,12 +25,15 @@ afterEach(async () => {
 
 describe("draft staging layout", () => {
   test("draftsBase honors MAKINA_DRAFTS_DIR", () => {
-    process.env.MAKINA_DRAFTS_DIR = join(tmpdir(), "makina-base-check")
-    expect(draftsBase()).toBe(join(tmpdir(), "makina-base-check"))
+    process.env.MAKINA_DRAFTS_DIR = join(fixtureScratchRoot(), "makina-base-check")
+    expect(draftsBase()).toBe(join(fixtureScratchRoot(), "makina-base-check"))
   })
 
   test("drafts default beneath the Makina state home", async () => {
-    const env = { XDG_STATE_HOME: join(tmpdir(), "makina-xdg-check"), MAKINA_DRAFTS_DIR: undefined }
+    const env = {
+      XDG_STATE_HOME: join(fixtureScratchRoot(), "makina-xdg-check"),
+      MAKINA_DRAFTS_DIR: undefined,
+    }
     await withEnv(env, () => {
       expect(draftsBase()).toBe(join(makinaStateHome(), "drafts"))
       return Promise.resolve()
@@ -39,7 +42,7 @@ describe("draft staging layout", () => {
   })
 
   test("draftsDir keys per repository: readable name plus a root-path hash", () => {
-    process.env.MAKINA_DRAFTS_DIR = join(tmpdir(), "makina-key-check")
+    process.env.MAKINA_DRAFTS_DIR = join(fixtureScratchRoot(), "makina-key-check")
     const dir = draftsDir("/home/me/Workspace/my repo")
     expect(dir.startsWith(draftsBase())).toBe(true)
     expect(dir).toContain("my-repo-")
@@ -50,7 +53,7 @@ describe("draft staging layout", () => {
   })
 
   test("listDrafts returns staged NNNN-slug names, sorted", async () => {
-    base = join(tmpdir(), `makina-drafts-list-${crypto.randomUUID()}`)
+    base = join(fixtureScratchRoot(), `makina-drafts-list-${crypto.randomUUID()}`)
     process.env.MAKINA_DRAFTS_DIR = base
     const root = "/repo/list-check"
     const staging = draftsDir(root)
@@ -61,7 +64,7 @@ describe("draft staging layout", () => {
   })
 
   test("listDrafts treats a missing staging area as empty but fails closed on other read errors", async () => {
-    base = join(tmpdir(), `makina-drafts-unreadable-${crypto.randomUUID()}`)
+    base = join(fixtureScratchRoot(), `makina-drafts-unreadable-${crypto.randomUUID()}`)
     process.env.MAKINA_DRAFTS_DIR = base
     const root = "/repo/unreadable-check"
     expect(await listDrafts(root)).toEqual([])
@@ -110,7 +113,8 @@ describe("draft argument matching", () => {
   })
 
   test("a relative path resolves only against the staging area, never the process cwd", async () => {
-    const parent = await mkdtemp(join(tmpdir(), "drafts-cwd-"))
+    await mkdir(fixtureScratchRoot(), { recursive: true })
+    const parent = await mkdtemp(join(fixtureScratchRoot(), "drafts-cwd-"))
     const local = join(parent, "repo-abc12345")
     await mkdir(join(local, "0005-other"), { recursive: true })
     const cwd = process.cwd()

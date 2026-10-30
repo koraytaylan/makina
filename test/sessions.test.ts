@@ -1,9 +1,8 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { doublingBackoffMs, RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
-import { buildDirectory } from "../src/execution.ts"
+import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
 import type { SessionInfo, TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
 import {
@@ -1939,7 +1938,8 @@ test("a session's directory is the one the host reports, and an absent one is re
 })
 
 test("a session's checkout root is the Git top level above its location, and a non-Git location is refused", async () => {
-  const scratch = await realpath(await mkdtemp(join(tmpdir(), "makina-session-root-")))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const scratch = await realpath(await mkdtemp(join(fixtureScratchRoot(), "makina-session-root-")))
   try {
     const repo = join(scratch, "repo")
     const nested = join(repo, "packages", "app")
