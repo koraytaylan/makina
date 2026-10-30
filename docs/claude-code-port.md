@@ -335,6 +335,16 @@ role processes; project and local settings in a role's writable checkout never
 load (`--setting-sources user`); and the per-role stream log, which nothing read back, is
 gone, so every role state write is atomic; a failed API turn with null thinking details reads as no reasoning, so its error text settles the turn. The Phase 3 review follow-up keeps the plugin code root and the state home out of every role's reach (a role's own checkout stays reachable inside them), adopts a saved run from any subdirectory of the checkout root when its invoking session is unreadable, counts a failed launch against the role cap until its close settles, and keeps a pid record whenever a group signal could not be delivered. A role whose close fails stays live, so a drain closes it again and reports the failure.
 
+The live saved-run resume proof is closed. Plan `0007-add-mathmod-module` ran on a
+scratch repository and was interrupted in the `develop` stage (checkpoint phase
+`running`). Its engine received SIGTERM, which wrote an auto-resume marker (reason
+`plugin unloaded`, one attempt) and left the checkpoint `stopped` in `develop`. A
+restarted session adopted the run from that checkpoint and settled it `landed` with
+one merge attempt, landing OID `116341c2404238508a36219732d3079f109cb4b3`. The
+driver logged the run as done. Evidence: the driver log, the checkpoints before and
+after SIGTERM and at landing, and the auto-resume marker, held in the proof's
+private evidence directory outside this repository.
+
 Open items, each with the blocker that keeps it open. None waives a Safety article.
 
 1. **Interactive-only surfaces.** Mods do not draw in `-p` or the SDK, so the
