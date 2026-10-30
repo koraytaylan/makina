@@ -54,7 +54,7 @@ export interface ClaudeSessionHost {
   readonly dispose: () => Promise<void>
 }
 
-export interface Admission {
+export interface TurnAdmission {
   readonly id: string
   readonly text: string
   /** Index in allEvents() of this turn's first event; the turn's events run to the next admission's start. */
@@ -81,7 +81,7 @@ export interface RoleSession extends RoleReservation {
   stateDir: string | undefined
   /** The supervisor that launched this role's processes, once one has started it. */
   roles: RoleSupervisor | undefined
-  readonly admissions: Admission[]
+  readonly admissions: TurnAdmission[]
 }
 
 export function requireTitle(value: unknown): string {
