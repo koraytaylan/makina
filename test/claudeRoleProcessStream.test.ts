@@ -7,7 +7,6 @@ import {
   PID_RECORD_FILE,
   readPidRecord,
   reapRecordedRoleProcess,
-  signalRoleGroup,
 } from "../src/claude/roleProcessRegistry.ts"
 import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
@@ -23,6 +22,7 @@ import {
   TMP_VARIABLE,
   treeSnapshot,
   turnEventsOf,
+  undeliverableGroupSignal,
 } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
@@ -153,13 +153,10 @@ test(
     const spec = stubSpec(root, randomUUID(), {
       env: { [TMP_VARIABLE]: join(root, "tmp"), [STUB_MODE]: "ignore-close" },
     })
-    const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined => {
-      if (signal === "SIGTERM") {
-        return "EPERM: injected"
-      }
-      return signalRoleGroup(groupPid, signal)
-    }
-    const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
+    const role = createRoleProcessFactory(
+      () => stubFlags(),
+      undeliverableGroupSignal("SIGTERM"),
+    )(executable)
     await within(role.start(spec, NO_SIGNAL), "start")
     // The close sends SIGTERM at once, then waits the terminate grace before its SIGKILL.
     await within(role.close(0), "close", UNDELIVERED_CLOSE_BUDGET_MS)
@@ -175,13 +172,10 @@ test("a leader exit whose group SIGKILL is undeliverable rejects the exit and ke
   const spec = stubSpec(root, randomUUID(), {
     env: { [TMP_VARIABLE]: join(root, "tmp"), [STUB_MODE]: "exit-on-turn" },
   })
-  const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined => {
-    if (signal === "SIGKILL") {
-      return "EPERM: injected"
-    }
-    return signalRoleGroup(groupPid, signal)
-  }
-  const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
+  const role = createRoleProcessFactory(
+    () => stubFlags(),
+    undeliverableGroupSignal("SIGKILL"),
+  )(executable)
   await within(role.start(spec, NO_SIGNAL), "start")
   const turn = await runTurn(role, "admission-1", "task")
   expect(turn.error).toContain("EPERM: injected")

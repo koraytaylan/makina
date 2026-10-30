@@ -11,7 +11,6 @@ import {
   closeStartedRoles,
   launchRecord,
   NO_SIGNAL,
-  persistTranscript,
   runTurn,
   SESSION_ID,
   startRejection,
@@ -19,7 +18,12 @@ import {
   startStub,
 } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
-import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
+import {
+  persistTranscript,
+  stubFlags,
+  stubSpec,
+  writeClaudeLauncher,
+} from "./fixtures/claudeStub.ts"
 import { STUB_MODE, STUB_RECORD } from "./fixtures/claudeStubNames.ts"
 import { within } from "./timing.ts"
 

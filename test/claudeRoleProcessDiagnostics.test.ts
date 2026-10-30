@@ -5,13 +5,12 @@ import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
   NO_SIGNAL,
-  persistTranscript,
   runTurn,
   startRole,
   startStub,
 } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
-import { stubFlags, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
+import { persistTranscript, stubFlags, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { STUB_MODE } from "./fixtures/claudeStubNames.ts"
 import { within } from "./timing.ts"
 

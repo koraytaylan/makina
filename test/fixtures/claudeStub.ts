@@ -6,7 +6,7 @@
  * start the stub.
  */
 
-import { chmod, writeFile } from "node:fs/promises"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
@@ -76,4 +76,14 @@ export function stubFlags(): RoleFlags {
       },
     },
   }
+}
+
+/**
+ * Writes the transcript Claude persists for a session under `home`, in one project directory, so a
+ * restart finds it the way the real CLI would after its first turn was written.
+ */
+export async function persistTranscript(home: string, sessionId: string): Promise<void> {
+  const project = join(home, ".claude", "projects", "-stub-project")
+  await mkdir(project, { recursive: true })
+  await writeFile(join(project, `${sessionId}.jsonl`), "")
 }

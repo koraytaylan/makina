@@ -5,11 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { ROLE_SESSION_ID_REFUSAL } from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import {
-  PID_RECORD_FILE,
-  reapRecordedRoleProcess,
-  signalRoleGroup,
-} from "../src/claude/roleProcessRegistry.ts"
+import { PID_RECORD_FILE, reapRecordedRoleProcess } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import {
   MAX_ROLE_PROCESS_EVENTS,
@@ -36,6 +32,7 @@ import {
   TMP_VARIABLE,
   treeSnapshot,
   turnEventsOf,
+  undeliverableGroupSignal,
 } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
@@ -124,13 +121,10 @@ test(
         [STUB_RECORD]: recordPath,
       },
     })
-    const undeliverable = (groupPid: number, signal: NodeJS.Signals): string | undefined => {
-      if (signal === "SIGKILL") {
-        return "EPERM: injected"
-      }
-      return signalRoleGroup(groupPid, signal)
-    }
-    const role = createRoleProcessFactory(() => stubFlags(), undeliverable)(executable)
+    const role = createRoleProcessFactory(
+      () => stubFlags(),
+      undeliverableGroupSignal("SIGKILL"),
+    )(executable)
     // Started outside startRole: this role's exit reports the undeliverable SIGKILL, so the suite's close must not see it.
     await within(role.start(spec, NO_SIGNAL), "start")
     const { pid } = await launchRecord(recordPath)

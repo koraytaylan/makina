@@ -5,7 +5,7 @@
 
 import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { readdir, readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import type {
   ExitEvent,
@@ -15,6 +15,8 @@ import type {
   TurnEvent,
 } from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
+import type { GroupSignal } from "../src/claude/roleSession.ts"
 import { settleAll } from "../src/dispose.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { unlessMissing } from "../src/fsPath.ts"
@@ -82,13 +84,16 @@ async function startStub(
 }
 
 /**
- * Writes the transcript Claude persists for a session under `home`, in one project directory, so a
- * restart finds it the way the real CLI would after its first turn was written.
+ * A group signaller that cannot deliver `undelivered` (its failure is EPERM) and delivers every other
+ * signal for real, so a test can break exactly one step of a process's teardown.
  */
-async function persistTranscript(home: string, sessionId: string): Promise<void> {
-  const project = join(home, ".claude", "projects", "-stub-project")
-  await mkdir(project, { recursive: true })
-  await writeFile(join(project, `${sessionId}.jsonl`), "")
+function undeliverableGroupSignal(undelivered: NodeJS.Signals): GroupSignal {
+  return (groupPid, signal) => {
+    if (signal === undelivered) {
+      return "EPERM: injected"
+    }
+    return signalRoleGroup(groupPid, signal)
+  }
 }
 
 async function runTurn(role: RoleProcess, admissionId: string, text: string) {
@@ -290,7 +295,6 @@ export {
   OCTAL_MODE_BITS,
   OTHER_SESSION_ID,
   PATH_VARIABLE,
-  persistTranscript,
   runTurn,
   SESSION_ID,
   SHORT_GRACE_MS,
@@ -301,4 +305,5 @@ export {
   TMP_VARIABLE,
   treeSnapshot,
   turnEventsOf,
+  undeliverableGroupSignal,
 }
