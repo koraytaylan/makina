@@ -29,32 +29,20 @@ import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-role-wiring-")
 
+type EngineLifecycle = Awaited<ReturnType<typeof startClaudeServer>>
+
 test("the lifecycle binds the role runtime until unload, so a role prompt reaches its process", async () => {
   const root = await scratch()
   await initTestRepository(root)
   const events: string[] = []
   const roles = fakeRoles(() => ({}), events)
   const supervisor = supervisorOver(roles.create)
-  let parts: ClaudeHostParts | undefined
-  const lifecycle = await within(
-    withStateHome("claude-role-wiring-", () =>
-      startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
-        createHost: (config) => {
-          parts = createClaudeHost(config)
-          return parts
-        },
-        serve: serveUntilAborted(),
-        createRoleBridge: () => fakeBridge(events),
-        roles: supervisor,
-        roleStateRoot: join(root, "roles"),
-      }),
-    ),
-    WAIT_LABEL,
-  )
-  const api = parts?.host.sessions.api
-  if (api === undefined) {
-    throw new Error("the engine host exposed no session API")
-  }
+  const { api, lifecycle } = await startWiredEngine({
+    root,
+    events,
+    queue: eventQueue(events),
+    roles: supervisor,
+  })
   const created = await createPromptableRole(api, root)
   // The fake process accepts its start; its send is the one unfinished fixture call, so the prompt
   // reaches the process and fails there, which proves the runtime is bound.
@@ -79,28 +67,13 @@ test("a role's mask covers the whole role state root and the bridge credential, 
   await initTestRepository(root)
   const events: string[] = []
   const roles = fakeRoles(() => ({}), events)
-  const supervisor = supervisorOver(roles.create)
-  let parts: ClaudeHostParts | undefined
-  const lifecycle = await within(
-    withStateHome("claude-role-wiring-", () =>
-      startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
-        createHost: (config) => {
-          parts = createClaudeHost(config)
-          return parts
-        },
-        serve: serveUntilAborted(),
-        createRoleBridge: () => fakeBridge(events),
-        roles: supervisor,
-        roleStateRoot: join(root, "roles"),
-        credentialPath: join(root, "credential", "bridge-token"),
-      }),
-    ),
-    WAIT_LABEL,
-  )
-  const api = parts?.host.sessions.api
-  if (api === undefined) {
-    throw new Error("the engine host exposed no session API")
-  }
+  const { api, lifecycle } = await startWiredEngine({
+    root,
+    events,
+    queue: eventQueue(events),
+    roles: supervisorOver(roles.create),
+    credentialPath: join(root, "credential", "bridge-token"),
+  })
   const created = await createPromptableRole(api, root)
   await failureOf(api.prompt({ [SESSION_ID_FIELD]: created.id, text: "task", id: "msg_1" }))
   expect(roles.made[0]?.specs()[0]?.maskPaths).toEqual([
@@ -127,26 +100,13 @@ test("a notice the bridge queue refuses reaches the core as that refusal, not as
     }),
   }
   const sessionId = "session-notice-refusal"
-  let parts: ClaudeHostParts | undefined
-  const lifecycle = await within(
-    withStateHome("claude-role-wiring-", () =>
-      startClaudeServer(engineConfig(projectDirectory(), sessionId), refusing, {
-        createHost: (config) => {
-          parts = createClaudeHost(config)
-          return parts
-        },
-        serve: serveUntilAborted(),
-        createRoleBridge: () => fakeBridge(events),
-        roles: supervisorOver(fakeRoles().create),
-        roleStateRoot: join(root, "roles"),
-      }),
-    ),
-    WAIT_LABEL,
-  )
-  const api = parts?.host.sessions.api
-  if (api === undefined) {
-    throw new Error("the engine host exposed no session API")
-  }
+  const { api, lifecycle } = await startWiredEngine({
+    root,
+    events,
+    queue: refusing,
+    roles: supervisorOver(fakeRoles().create),
+    sessionId,
+  })
   const refused = await failureOf(
     api.synthetic?.({ [SESSION_ID_FIELD]: sessionId, text: "milestone" }) ?? Promise.resolve(),
   )
@@ -183,6 +143,43 @@ test("host_facts stores the main session's model and effort, and refuses a wrong
   expect(refused.isError).toBe(true)
   expect(facts.current()).toEqual({ model: "sonnet", effort: "high" })
 })
+
+/**
+ * Starts the engine over `queue` with `roles` supervising, and returns the session API its host
+ * exposed, so a test drives prompts through the wiring the load path builds.
+ */
+async function startWiredEngine(wiring: {
+  readonly root: string
+  readonly events: string[]
+  readonly queue: ReturnType<typeof eventQueue>
+  readonly roles: ReturnType<typeof supervisorOver>
+  readonly sessionId?: string
+  readonly credentialPath?: string
+}): Promise<{ readonly api: SessionApi; readonly lifecycle: EngineLifecycle }> {
+  const { root, events, queue, roles, sessionId, credentialPath } = wiring
+  let parts: ClaudeHostParts | undefined
+  const lifecycle = await within(
+    withStateHome("claude-role-wiring-", () =>
+      startClaudeServer(engineConfig(projectDirectory(), sessionId), queue, {
+        createHost: (config) => {
+          parts = createClaudeHost(config)
+          return parts
+        },
+        serve: serveUntilAborted(),
+        createRoleBridge: () => fakeBridge(events),
+        roles,
+        roleStateRoot: join(root, "roles"),
+        credentialPath,
+      }),
+    ),
+    WAIT_LABEL,
+  )
+  const api = parts?.host.sessions.api
+  if (api === undefined) {
+    throw new Error("the engine host exposed no session API")
+  }
+  return { api, lifecycle }
+}
 
 /** A role created in `root` with its environment set, so a prompt reaches the runtime. */
 async function createPromptableRole(api: SessionApi, root: string): Promise<{ id: string }> {
