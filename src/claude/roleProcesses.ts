@@ -182,19 +182,12 @@ function failStartedRole(state: SupervisorState, role: LiveRole, error: unknown)
 /**
  * Follows one role's process: an exit outside a drain or an end restarts it within the restart budget,
  * and any other exit ends the role. A restart that fails to start closes its process and ends the role.
+ * A rejected exit leaves the role live, since its group may still hold a child: a later end or drain closes it.
  */
 async function superviseRole(role: LiveRole, state: SupervisorState): Promise<void> {
   const { live, records, options } = state
   const { sessionId } = role.spec
-  try {
-    await role.launch.handle.exited
-  } catch (error) {
-    // An exit whose bookkeeping failed ends the role: forgetting it lets a later start of its session proceed.
-    if (live.get(sessionId) === role) {
-      live.delete(sessionId)
-    }
-    throw error
-  }
+  await role.launch.handle.exited
   if (role.draining || live.get(sessionId) !== role) {
     return
   }

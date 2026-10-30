@@ -13,7 +13,7 @@ import {
   SETTLE_MS,
   supervisorOver,
 } from "./claudeRoleLifecycleFixtures.ts"
-import { pollUntil, within } from "./timing.ts"
+import { within } from "./timing.ts"
 
 /** Fails the first role's start with a spawn error; every later role starts normally. */
 function failingFirstStart(index: number): FakeRoleOptions {
@@ -22,9 +22,6 @@ function failingFirstStart(index: number): FakeRoleOptions {
   }
   return {}
 }
-
-/** Poll budget for a condition the supervisor reaches within a few event-loop turns. */
-const POLL = { attempts: 100, intervalMs: 5 }
 
 /**
  * Wraps fake role processes so every close waits for the returned release, then runs the fake's close.
@@ -161,19 +158,26 @@ test("a drain meeting a role whose initial start never completes cancels the sta
   expect(refusal.message).toBe("refused: role draining-start was closed while it started")
 })
 
-test("a role whose exit bookkeeping fails is forgotten, so a later start of its session is admitted", async () => {
-  const fake = fakeRoles((index) => {
-    if (index === 0) {
-      return { exitError: new Error("pid record unreadable") }
-    }
-    return {}
-  })
+test("a role whose exit rejects on an undeliverable group signal stays live, and a drain closes it again and reports the failure", async () => {
+  const groupFailure = new Error(
+    "refused: role process group could not be signalled after its exit: EPERM: injected",
+  )
+  const fake = fakeRoles(() => ({ exitError: groupFailure, closeError: groupFailure }))
   const supervisor = supervisorOver(fake.create)
-  await supervisor.start(lifecycleRoleSpec("bookkept"), signal())
+  await supervisor.start(lifecycleRoleSpec("undeliverable"), signal())
+  const handle = fake.made[0]?.handle
   fake.made[0]?.crash()
-  expect(await pollUntil(() => supervisor.process("bookkept") === undefined, POLL)).toBe(true)
-  await within(supervisor.start(lifecycleRoleSpec("bookkept"), signal()), LABEL)
-  expect(fake.made).toHaveLength(2)
+  await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
+  expect(supervisor.process("undeliverable")).toBe(handle)
+  const failed = await failureOf(supervisor.drain())
+  expect(failed.message).toContain("1 role process(es) failed to close")
+  expect(fake.made[0]?.closes()).toBe(1)
+  expect(supervisor.process("undeliverable")).toBe(handle)
+  expect((await failureOf(supervisor.drain())).message).toContain(
+    "1 role process(es) failed to close",
+  )
+  expect(fake.made[0]?.closes()).toBe(2)
+  expect(fake.made).toHaveLength(1)
 })
 
 test("a start whose launch fails counts against the cap until its close settles", async () => {
