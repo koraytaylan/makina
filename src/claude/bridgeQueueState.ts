@@ -1,8 +1,7 @@
 /**
  * Shared state of the bridge queue: the registered state's shape and the helpers every queue
  * operation reads or mutates. Process-wide state is registered by bridgeQueue.ts; nothing here is a
- * singleton. Items enter `unacked` only through a producer, and Phase 2 has none, so the queue
- * stays empty until the Phase 4 Notifier adds one.
+ * singleton. Items enter `unacked` only through the producer's enqueue in bridgeQueue.ts.
  */
 
 import {

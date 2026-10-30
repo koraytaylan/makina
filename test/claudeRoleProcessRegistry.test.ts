@@ -19,13 +19,13 @@ import {
 } from "../src/claude/roleProcessRegistry.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
+import { DEAD_PID } from "./claudeRoleLifecycleFixtures.ts"
 import { childExit, OCTAL_MODE_BITS } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-role-registry-")
 /** A pid no process holds: above the kernel's pid limit on Linux, so kill reports ESRCH. */
-const ABSENT_PID = 2_147_483_646
 const UNUSED = (): never => {
   throw new Error("not used by this test")
 }
@@ -288,9 +288,9 @@ test("a forced exit skips a recorded process whose identity no longer matches, a
 })
 
 test("signalling a group with no process is success", () => {
-  expect(signalRoleGroup(ABSENT_PID, "SIGKILL")).toBeUndefined()
+  expect(signalRoleGroup(DEAD_PID, "SIGKILL")).toBeUndefined()
 })
 
 test("identity of a pid with no process is absent", async () => {
-  expect(await processIdentity(ABSENT_PID)).toBeUndefined()
+  expect(await processIdentity(DEAD_PID)).toBeUndefined()
 })

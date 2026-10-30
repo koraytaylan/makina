@@ -3,6 +3,7 @@
  * engine over stream-json, with its tools reached through the engine's loopback MCP bridge.
  */
 
+import type { Confinement } from "../roleConfinement.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import type { TokenTotals } from "../tokenUsage.ts"
 import type { PermissionRule } from "../types.ts"
@@ -42,9 +43,7 @@ export interface RoleSpec {
   readonly env: Readonly<Record<string, string>>
   /** Private (0700) per-role directory: mcp config, rules file, stream log, pid record. */
   readonly stateDir: string
-  readonly confinement:
-    | { readonly checkout: string; readonly repository: string; readonly gitDirectory: string }
-    | undefined
+  readonly confinement: Confinement | undefined
   /** Role HTTP MCP endpoint and its bearer token. */
   readonly bridge: { readonly url: string; readonly token: string }
   /** State dirs and the bridge token file: tmpfs-masked inside a sandboxed Bash. */
