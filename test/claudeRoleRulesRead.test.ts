@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import type { FileHandle } from "node:fs/promises"
-import { readToLimit } from "../src/claude/roleHook.ts"
+import { readToLimit } from "../src/fsPath.ts"
 
 /** Bytes a short-read handle returns per read in these tests. */
 const SHORT_CHUNK_BYTES = 3

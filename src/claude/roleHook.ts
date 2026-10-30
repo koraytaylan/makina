@@ -4,12 +4,10 @@
  * Any failure answers a deny: a hook that crashed would let the call through.
  */
 
-import { constants } from "node:fs"
-import { type FileHandle, open } from "node:fs/promises"
 import { relative, resolve } from "node:path"
 import process from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { canonicalPath, lstatIfPresent } from "../fsPath.ts"
+import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { inPathTree } from "../planPaths.ts"
 import { isPlainRecord } from "../record.ts"
@@ -19,7 +17,6 @@ import {
   confinedWriteAllowed,
   confinementRefusal,
 } from "../roleConfinement.ts"
-import { REPEAT, repeatSequentially } from "../sequential.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import {
@@ -105,27 +102,9 @@ interface RulesSeal {
 }
 
 /**
- * Reads from the start of `handle` until the buffer is full or the file ends. A single read may return
- * fewer bytes than asked for without being the end, so one short read never truncates the file.
- */
-function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): Promise<number> {
-  let filled = 0
-  return repeatSequentially(async () => {
-    if (filled >= buffer.length) {
-      return filled
-    }
-    const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled)
-    if (bytesRead === 0) {
-      return filled
-    }
-    filled += bytesRead
-    return REPEAT
-  })
-}
-
-/**
- * Reads the rules file the engine wrote, through a no-follow, bounded, regular-file read, and refuses
- * any content whose SHA-256 is not the sealed digest, so a rewritten file never takes effect.
+ * Reads the rules file the engine wrote, through the shared no-follow, bounded, regular-file read, and
+ * refuses any content whose SHA-256 is not the sealed digest, so a rewritten file never takes effect.
+ * A missing file is refused too: the sealed rules must exist for the hook to decide anything.
  */
 async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
   const { path, digest } = seal
@@ -135,28 +114,16 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
   if (digest === undefined) {
     throw new Error(asRefusal(`${ROLE_RULES_DIGEST_VARIABLE} must seal the role's rules file`))
   }
-  const maxBytes = MAX_RULES_FILE_BYTES
-  const flags = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
-  const handle = await open(path, flags)
-  try {
-    if (!(await handle.stat()).isFile()) {
-      throw new Error(asRefusal("role rules file must be a regular file"))
-    }
-    const buffer = Buffer.alloc(maxBytes + 1)
-    const bytesRead = await readToLimit(handle, buffer)
-    if (bytesRead > maxBytes) {
-      throw new Error(asRefusal(`role rules file exceeds ${maxBytes} bytes`))
-    }
-    const bytes = buffer.subarray(0, bytesRead)
-    if (sha256Hex(bytes) !== digest) {
-      throw new Error(
-        asRefusal("role rules file does not match the digest the engine sealed it with"),
-      )
-    }
-    return parseRoleRulesFile(JSON.parse(bytes.toString("utf8")))
-  } finally {
-    await handle.close()
+  const bytes = await readBoundedStateBytes(path, MAX_RULES_FILE_BYTES)
+  if (bytes === undefined) {
+    throw new Error(asRefusal(`${path} is missing`))
   }
+  if (sha256Hex(bytes) !== digest) {
+    throw new Error(
+      asRefusal("role rules file does not match the digest the engine sealed it with"),
+    )
+  }
+  return parseRoleRulesFile(JSON.parse(bytes.toString("utf8")))
 }
 
 /**
@@ -316,4 +283,4 @@ if (import.meta.main) {
 }
 
 export type { RulesSeal }
-export { hookResponse, readToLimit }
+export { hookResponse }

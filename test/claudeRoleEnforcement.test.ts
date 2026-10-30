@@ -76,7 +76,9 @@ test("a missing or symbolically linked rules file is denied, never allowed or fo
   const input = stdin("Read", READ_SOURCE, f.checkout)
   const missing = verdictOf(await hookResponse(input, sealFor(f, join(f.stateDir, "absent.json"))))
   expect(missing.decision).toBe("deny")
-  expect(String(missing.reason)).toContain("ENOENT")
+  expect(missing.reason).toBe(
+    `refused: role enforcement failed: ${join(f.stateDir, "absent.json")} is missing`,
+  )
   const link = join(f.stateDir, "linked.json")
   await symlink(f.rulesPath, link)
   const linked = verdictOf(await hookResponse(input, sealFor(f, link)))
@@ -92,7 +94,7 @@ test("a rules file that is not a regular file is refused before it is parsed", a
     await hookResponse(stdin("Read", READ_SOURCE, f.checkout), sealFor(f, directory)),
   )
   expect(verdict.reason).toBe(
-    "refused: role enforcement failed: role rules file must be a regular file",
+    `refused: role enforcement failed: ${directory} is not a regular file`,
   )
 })
 
@@ -105,7 +107,7 @@ test("an oversized rules file is refused before it is parsed", async () => {
     await hookResponse(stdin("Read", READ_SOURCE, f.checkout), sealFor(f, oversized)),
   )
   expect(verdict.reason).toBe(
-    `refused: role enforcement failed: role rules file exceeds ${bytes} bytes`,
+    `refused: role enforcement failed: ${oversized} exceeds ${bytes} bytes`,
   )
 })
 
