@@ -5,7 +5,7 @@
 
 import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { readdir, readFile, realpath } from "node:fs/promises"
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type {
   ExitEvent,
@@ -79,6 +79,16 @@ async function startStub(
   const role = createRoleProcessFactory(() => stubFlags())(executable)
   await within(startRole(role, spec, NO_SIGNAL), "start")
   return { root, spec, role }
+}
+
+/**
+ * Writes the transcript Claude persists for a session under `home`, in one project directory, so a
+ * restart finds it the way the real CLI would after its first turn was written.
+ */
+async function persistTranscript(home: string, sessionId: string): Promise<void> {
+  const project = join(home, ".claude", "projects", "-stub-project")
+  await mkdir(project, { recursive: true })
+  await writeFile(join(project, `${sessionId}.jsonl`), "")
 }
 
 async function runTurn(role: RoleProcess, admissionId: string, text: string) {
@@ -280,6 +290,7 @@ export {
   OCTAL_MODE_BITS,
   OTHER_SESSION_ID,
   PATH_VARIABLE,
+  persistTranscript,
   runTurn,
   SESSION_ID,
   SHORT_GRACE_MS,

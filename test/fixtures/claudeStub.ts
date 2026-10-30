@@ -16,6 +16,8 @@ import { ROLE_EXECUTABLE } from "../../src/claude/roleProcesses.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
 const AUTHORIZATION_HEADER = "Authorization"
+/** The variable naming the home directory a role's Claude process reads its transcripts from. */
+const HOME_VARIABLE = "HOME"
 
 /** Executable mode for the launcher the stub is started through. */
 const EXECUTABLE_MODE = 0o755
@@ -33,11 +35,14 @@ export async function writeClaudeLauncher(directory: string): Promise<string> {
   return launcher
 }
 
-/** A spec whose state directory and checkout live under `root`; the stub reports `root` as the cwd. */
+/**
+ * A spec whose state directory and checkout live under `root`; the stub reports `root` as the cwd. Its
+ * HOME is `root/home`, so the transcripts a start looks for are the test's own.
+ */
 export function stubSpec(
   root: string,
   sessionId: string,
-  overrides: Partial<RoleSpec> = {},
+  { env = {}, ...overrides }: Partial<RoleSpec> = {},
 ): RoleSpec {
   return {
     sessionId,
@@ -45,7 +50,7 @@ export function stubSpec(
     cwd: root,
     pin: { model: "haiku", effort: "low" },
     rules: [],
-    env: {},
+    env: { [HOME_VARIABLE]: join(root, "home"), ...env },
     stateDir: join(root, "state"),
     confinement: undefined,
     bridge: { url: `http://${LOOPBACK_HOST}:0/mcp`, token: "stub-token" },

@@ -6,7 +6,6 @@ import type { Readable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../excerpt.ts"
-import { ignoreRejection } from "../noop.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, sumTokens, type TokenTotals, totalTokens } from "../tokenUsage.ts"
 import type { ExitEvent, TurnEvent } from "./roleContract.ts"
@@ -103,25 +102,11 @@ function completeTurn(session: Session, result: RoleResultLine): void {
   if (interrupted) {
     outcome = "interrupted"
   }
-  recordAnsweredTurn(session)
   settleTurn(session, turn, {
     outcome,
     error: result.error,
     tokens: settledTokens(session, turn, result.tokens),
   })
-}
-
-/**
- * Records the first answered turn as sent. Claude persists a turn's transcript before it answers, so only an
- * answered turn makes the record resumable. The write is awaited before the exit settles (see finish).
- */
-function recordAnsweredTurn(session: Session): void {
-  if (session.turnSent || session.writeAnswer === undefined) {
-    return
-  }
-  session.turnSent = true
-  session.recording = session.writeAnswer()
-  ignoreRejection(session.recording)
 }
 
 function settleTurn(session: Session, turn: Turn, result: TurnResult): void {
@@ -206,12 +191,10 @@ function finish(session: Session): void {
   if (session.exitSignalFailure === undefined && !session.undeliveredGroup) {
     record = removeRecordOf(session)
   }
-  record
-    .then(() => session.recording)
-    .then(
-      () => settleExit(session, exit),
-      (error: unknown) => session.rejectExited(new Error(errorMessage(error))),
-    )
+  record.then(
+    () => settleExit(session, exit),
+    (error: unknown) => session.rejectExited(new Error(errorMessage(error))),
+  )
 }
 
 /** Resolves the exit, or rejects it with the group's signal failure so the close and the state removal see it. */

@@ -2,14 +2,17 @@
  * Starts one role process: validates the spec, writes its state files and record, spawns the claude command line and runs the initialize handshake.
  */
 
-import { mkdir } from "node:fs/promises"
+import { mkdir, readdir } from "node:fs/promises"
+import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { env as hostEnvironment } from "node:process"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import {
+  lstatIfPresent,
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
   readBoundedStateFile,
+  unlessMissing,
   writeFileAtomic,
 } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
@@ -53,6 +56,11 @@ const ROLE_SETTING_SOURCES = "user"
 const MCP_CONFIG_FILE = "mcp.json"
 
 const RULES_FILE = "rules.json"
+
+/** Claude's configuration directory under the home directory, and the directory of its per-project transcripts. */
+const CLAUDE_HOME_DIRECTORY = ".claude"
+const CLAUDE_PROJECTS_DIRECTORY = "projects"
+const TRANSCRIPT_SUFFIX = ".jsonl"
 
 const ROLE_RECORD_FILE = "role.json"
 /** Largest role record read back: the record is a few keys, so this bound only refuses a runaway file. */
@@ -116,13 +124,13 @@ function stateFiles(stateDir: string) {
 }
 
 /**
- * The state directory's record: undefined when the role never started, else whether a turn was
- * written. A record naming another session refuses the start before anything is written.
+ * Checks the state directory's record, if any: it must name this session. A record naming another
+ * session refuses the start before anything is written.
  */
-async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: boolean } | undefined> {
+async function readRoleRecord(spec: RoleSpec): Promise<void> {
   const text = await readBoundedStateFile(stateFiles(spec.stateDir).role, MAX_ROLE_RECORD_BYTES)
   if (text === undefined) {
-    return undefined
+    return
   }
   const record = parseJsonText(text)
   if (record === undefined) {
@@ -134,10 +142,27 @@ async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: bool
   if (record.sessionId !== spec.sessionId) {
     throw new Error(asRefusal(`state directory belongs to role session ${record.sessionId}`))
   }
-  if (typeof record.turnSent !== "boolean") {
-    throw new Error(asRefusal(ROLE_RECORD_MALFORMED))
+}
+
+/**
+ * Whether Claude persisted the session's transcript in any project directory under the home's
+ * configuration. Claude refuses `--session-id` for an id whose transcript exists and `--resume` for one
+ * without, so the transcript alone decides the flag. An unreadable directory refuses the start.
+ */
+async function transcriptPersisted(sessionId: string, home: string): Promise<boolean> {
+  const projects = join(home, CLAUDE_HOME_DIRECTORY, CLAUDE_PROJECTS_DIRECTORY)
+  try {
+    const names = await unlessMissing(readdir(projects), [])
+    const stats = await Promise.all(
+      names.map((name) => lstatIfPresent(join(projects, name, `${sessionId}${TRANSCRIPT_SUFFIX}`))),
+    )
+    return stats.some((stat) => stat?.isFile() === true)
+  } catch (error) {
+    throw new Error(
+      asRefusal(`role transcripts under ${projects} could not be read: ${errorMessage(error)}`),
+      { cause: error },
+    )
   }
-  return { turnSent: record.turnSent }
 }
 
 /** Refuses a start whose signal aborted, before any process is spawned. */
@@ -221,15 +246,11 @@ function resumeFlagOf(resuming: boolean): string {
   return "--session-id"
 }
 
-/**
- * Writes the record before the state it describes changes. A start whose record names no answered turn
- * is started with `--session-id` (Claude has no transcript to resume), a start after an answered turn
- * with `--resume` (its transcript exists, so `--session-id` would be refused as in use).
- */
-function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void> {
+/** Writes the state directory's record of the session it belongs to, before the state it names changes. */
+function writeRoleRecord(spec: RoleSpec): Promise<void> {
   return writeFileAtomic(
     stateFiles(spec.stateDir).role,
-    JSON.stringify({ sessionId: spec.sessionId, turnSent }),
+    JSON.stringify({ sessionId: spec.sessionId }),
     { mode: PRIVATE_FILE_MODE },
   )
 }
@@ -245,8 +266,7 @@ export async function startSession(
   validateSpec(spec)
   throwIfStartAborted(signal)
   const flags = session.flagsOf(spec)
-  const record = await readRoleRecord(spec)
-  const resuming = record?.turnSent === true
+  await readRoleRecord(spec)
   assertRoleNotLive(spec.sessionId)
   // A record another live engine supervises is left untouched, so this start must not run beside it.
   if ((await reapRecordedRoleProcess(spec.stateDir)) === "owned") {
@@ -254,18 +274,18 @@ export async function startSession(
       asRefusal(`role session ${spec.sessionId} is still supervised by another live engine`),
     )
   }
+  // Read only after the previous process is reaped, since that process may still be persisting its transcript.
+  // The role's HOME is its own when it names one; the child inherits the host's otherwise.
+  const configuredHome: string | undefined = spec.env.HOME
+  const resuming = await transcriptPersisted(spec.sessionId, configuredHome ?? homedir())
   await mkdir(spec.stateDir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const paths = stateFiles(spec.stateDir)
   await writeFileAtomic(paths.mcp, JSON.stringify(flags.mcpConfig), { mode: PRIVATE_FILE_MODE })
   await writeFileAtomic(paths.rules, JSON.stringify(flags.rulesFile), { mode: PRIVATE_FILE_MODE })
-  if (record === undefined) {
-    await writeRoleRecord(spec, false)
-  }
+  await writeRoleRecord(spec)
   // A stop that landed while the state files were written spawns nothing.
   throwIfStartAborted(signal)
   session.spec = spec
-  session.turnSent = resuming
-  session.writeAnswer = () => writeRoleRecord(spec, true)
   session.flags = flags
   session.child = spawnChild(session.executable, spec, flags, resuming)
   attachListeners(session, session.child)

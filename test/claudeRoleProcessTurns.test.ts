@@ -183,7 +183,7 @@ test("a second send while the first turn is still being recorded is refused and 
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
 
-test("a first turn interrupted after Claude answers it is recorded as sent, so a restart resumes it", async () => {
+test("a turn interrupted after Claude answers it leaves the state directory's record naming only the session", async () => {
   const { spec, role } = await startStub(scratch)
   const sent = role.send("admission-a", "task")
   const interrupted = role.interrupt(NO_SIGNAL)
@@ -191,11 +191,9 @@ test("a first turn interrupted after Claude answers it is recorded as sent, so a
   await within(interrupted, "interrupt")
   const turn = await within(role.awaitTurn("admission-a", NO_SIGNAL), "turn")
   expect(turn.outcome).toBe("interrupted")
-  // The exit settles only after the answered-turn record is written, so the close is the read's barrier.
   await within(role.close(CLOSE_GRACE_MS), "close")
   expect(JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))).toEqual({
     sessionId: spec.sessionId,
-    turnSent: true,
   })
 })
 

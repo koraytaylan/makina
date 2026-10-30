@@ -324,8 +324,9 @@ closed these as well: a role process never runs the mod's bridge work; the
 PreToolUse hook is registered with `onFailure: "block"`, so a crashed or
 timed-out hook blocks the call; a role's `--settings` refuse cross-session
 messages; a restart after an unattended start is not bound to the prompt's
-signal; a role resumes only after Claude answered a turn (`turnSent` in the role
-record, written before the process exit settles); the in-flight bound is reserved before the body is read; a start beside
+signal; a role resumes exactly when Claude persisted its session's transcript, a check made
+after the previous process is reaped, so a turn Claude persisted but never answered also resumes
+(the record names only the session); the in-flight bound is reserved before the body is read; a start beside
 another live engine's process is refused; a prompt queued behind a remove or an
 aborted prompt starts nothing; an interrupted turn is billed from its assistant
 usage, a lower bound since those records carry stream-start usage snapshots; the close escalation is bounded and reports a failed group signal; each

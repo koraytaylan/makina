@@ -27,7 +27,7 @@ test("a turn sent after the role's stdin closed is refused and leaves the first-
   await expect(role.send("admission-1", "too late")).rejects.toThrow("role stdin is closed")
   await within(closing, "close")
   const record = JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))
-  expect(record).toEqual({ sessionId: spec.sessionId, turnSent: false })
+  expect(record).toEqual({ sessionId: spec.sessionId })
 })
 
 test("a stop that lands while a start writes its state files spawns no claude process", async () => {

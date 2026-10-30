@@ -1,9 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
+import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
   NO_SIGNAL,
+  persistTranscript,
   runTurn,
   startRole,
   startStub,
@@ -20,6 +22,7 @@ test("a restart that exits before answering its initialize reports the process's
   const { spec, role, root } = await startStub(scratch)
   await runTurn(role, "admission-1", "remember")
   await within(role.close(CLOSE_GRACE_MS), "close")
+  await persistTranscript(join(root, "home"), spec.sessionId)
   const executable = await writeClaudeLauncher(root)
   const again = createRoleProcessFactory(() => stubFlags())(executable)
   const failure = await within(

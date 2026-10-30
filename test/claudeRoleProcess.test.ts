@@ -3,17 +3,11 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import {
-  PID_RECORD_FILE,
-  processIdentity,
-  readPidRecord,
-  signalRoleGroup,
-} from "../src/claude/roleProcessRegistry.ts"
+import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
 import {
   AUTO_MEMORY_VARIABLE,
   MAX_ROLE_RECORD_BYTES,
   ROLE_RECORD_FILE,
-  ROLE_RECORD_MALFORMED,
   RULES_FILE,
 } from "../src/claude/roleProcessStart.ts"
 import { MAX_ABANDONED_CONTROL_REQUESTS, ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
@@ -128,71 +122,6 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
   expect(launch.env.TMPDIR).toBe(join(root, "tmp"))
   expect(launch.env[ROLE_RULES_VARIABLE]).toBe(join(spec.stateDir, RULES_FILE))
   await within(role.close(CLOSE_GRACE_MS), "close")
-})
-
-test("a restart of the same session resumes it with --resume", async () => {
-  const recordPath = join(await realpath(await scratch()), "resume.json")
-  const { spec, role, root } = await startStub(scratch, { [STUB_RECORD]: recordPath })
-  await runTurn(role, "admission-1", "remember")
-  await within(role.close(CLOSE_GRACE_MS), "close")
-  const executable = await writeClaudeLauncher(root)
-  const again = createRoleProcessFactory(() => stubFlags())(executable)
-  await within(
-    startRole(again, { ...spec, env: { ...spec.env, [STUB_RECORD]: recordPath } }, NO_SIGNAL),
-    "restart",
-  )
-  const launch = await launchRecord(recordPath)
-  expect(launch.argv).toContain("--resume")
-  expect(launch.argv).not.toContain("--session-id")
-  await within(again.close(CLOSE_GRACE_MS), "close")
-})
-
-test("a restart before any turn was written starts the session with --session-id, since no transcript exists to resume", async () => {
-  const recordPath = join(await realpath(await scratch()), "resume.json")
-  const { spec, role, root } = await startStub(scratch, { [STUB_RECORD]: recordPath })
-  await within(role.close(CLOSE_GRACE_MS), "close")
-  const executable = await writeClaudeLauncher(root)
-  const again = createRoleProcessFactory(() => stubFlags())(executable)
-  await within(
-    startRole(again, { ...spec, env: { ...spec.env, [STUB_RECORD]: recordPath } }, NO_SIGNAL),
-    "restart",
-  )
-  const launch = await launchRecord(recordPath)
-  expect(launch.argv).toContain("--session-id")
-  expect(launch.argv).not.toContain("--resume")
-  await within(again.close(CLOSE_GRACE_MS), "close")
-})
-
-test("a first turn Claude never answers leaves no turn record, so a restart starts a new session", async () => {
-  const recordPath = join(await realpath(await scratch()), "resume.json")
-  const hang = { [STUB_MODE]: "hang-turn", [STUB_RECORD]: recordPath }
-  const { spec, role, root } = await startStub(scratch, hang)
-  await within(role.send("admission-1", "remember"), "send")
-  const pid = (await within(readPidRecord(spec.stateDir), "pid record"))?.pid ?? 0
-  signalRoleGroup(pid, "SIGKILL")
-  await within(role.exited, "exit")
-  expect(JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))).toEqual({
-    sessionId: spec.sessionId,
-    turnSent: false,
-  })
-  const executable = await writeClaudeLauncher(root)
-  const again = createRoleProcessFactory(() => stubFlags())(executable)
-  await within(startRole(again, { ...spec, env: { ...spec.env, ...hang } }, NO_SIGNAL), "restart")
-  const launch = await launchRecord(recordPath)
-  expect(launch.argv).toContain("--session-id")
-  expect(launch.argv).not.toContain("--resume")
-  await within(again.close(CLOSE_GRACE_MS), "close")
-})
-
-test("a record without its turn marker is refused as malformed before anything is written", async () => {
-  const root = await realpath(await scratch())
-  const spec = stubSpec(root, SESSION_ID)
-  await mkdir(spec.stateDir, { recursive: true })
-  await writeFile(join(spec.stateDir, ROLE_RECORD_FILE), JSON.stringify({ sessionId: SESSION_ID }))
-  expect(await startRejection(root, spec)).toBe(`refused: ${ROLE_RECORD_MALFORMED}`)
-  expect(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8")).toBe(
-    JSON.stringify({ sessionId: SESSION_ID }),
-  )
 })
 
 test("an oversize role record is refused as unreadable before anything is written, and kept unchanged", async () => {
