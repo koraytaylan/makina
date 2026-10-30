@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { access, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { access, readFile, symlink, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import process from "node:process"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
@@ -10,9 +9,10 @@ import {
   type SandboxProbe,
   sandboxAvailable,
 } from "../src/roleConfinement.ts"
-import { removeFixtures } from "./execution.ts"
+import { scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
 
+const scratch = scratchDirectories("makina-role-elsewhere-")
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {
   await Promise.all(cleanups.splice(0).map((close) => close()))
@@ -48,8 +48,7 @@ test("a role's file-tool writes reach only its own checkout, never the rest of t
   await h.hooks.write(architect, join(checkout, "written"), "ok")
   expect(await readFile(join(checkout, "written"), "utf8")).toBe("ok")
   // Outside the repository (scratch and caches) the role writes as before.
-  const elsewhere = join(await mkdtemp(join(tmpdir(), "makina-role-elsewhere-")), "note")
-  cleanups.push(() => removeFixtures([dirname(elsewhere)]))
+  const elsewhere = join(await scratch(), "note")
   await h.hooks.write(architect, elsewhere, "ok")
   expect(await readFile(elsewhere, "utf8")).toBe("ok")
 })
