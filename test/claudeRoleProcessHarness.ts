@@ -31,9 +31,9 @@ const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
 const OTHER_SESSION_ID = "9d8c7b6a-5f4e-4d3c-8b2a-1f0e9d8c7b6a"
 const NO_SIGNAL = new AbortController().signal
 const EXIT_WAIT_MS = 10_000
-/** The low nine permission bits of a file mode, and the mode a private file gets. */
 const TMP_VARIABLE = "TMPDIR"
 const PATH_VARIABLE = "PATH"
+/** Modulus that keeps the low nine permission bits of a file mode. */
 const OCTAL_MODE_BITS = 0o1000
 
 const CLOSE_GRACE_MS = 1000
