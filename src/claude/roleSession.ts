@@ -130,17 +130,27 @@ export interface Session {
 }
 
 /**
- * Appends one event to the process's record. Past its bound a process fails closed: the event is dropped
- * and the process is killed. A turn settlement and the exit still record, since the in-flight turn and
- * the process's exit must stay visible; only {@link MAX_TERMINAL_EVENTS_PAST_BOUND} of them can follow.
+ * Appends one event to the process's record and returns whether it was recorded. Past its bound a process fails
+ * closed: the event is dropped and the process is killed. Past the bound only terminal events still record, one
+ * turn settlement and then the exit, so at most {@link MAX_TERMINAL_EVENTS_PAST_BOUND} events follow the bound.
  */
-export function recordEvent(session: Session, event: RoleEvent): void {
-  const terminal = event.kind === "turn" || event.kind === "exit"
-  if (session.events.length >= MAX_ROLE_PROCESS_EVENTS && !terminal) {
-    failSession(session, `role process recorded more than ${MAX_ROLE_PROCESS_EVENTS} events`)
-    return
+export function recordEvent(session: Session, event: RoleEvent): boolean {
+  if (session.events.length < MAX_ROLE_PROCESS_EVENTS) {
+    session.events.push(event)
+    return true
   }
-  session.events.push(event)
+  const past = session.events.length - MAX_ROLE_PROCESS_EVENTS
+  const allowance: Partial<Record<RoleEvent["kind"], number>> = {
+    turn: MAX_TERMINAL_EVENTS_PAST_BOUND - 1,
+    exit: MAX_TERMINAL_EVENTS_PAST_BOUND,
+  }
+  const slots = allowance[event.kind]
+  if (slots !== undefined && past < slots) {
+    session.events.push(event)
+    return true
+  }
+  failSession(session, `role process recorded more than ${MAX_ROLE_PROCESS_EVENTS} events`)
+  return false
 }
 
 /** Records the first failure and kills the group; the exit then settles the turn in flight. */

@@ -129,7 +129,11 @@ function settleTurn(session: Session, turn: Turn, result: TurnResult): void {
     session.pendingTurn = undefined
   }
   const event: TurnEvent = { kind: "turn", admissionId: turn.admissionId, ...result }
-  recordEvent(session, event)
+  // A settlement the bound refuses is not on the record, so its turn fails with the process.
+  if (!recordEvent(session, event)) {
+    turn.settle({ ...event, outcome: "failed", error: session.failure })
+    return
+  }
   turn.settle(event)
 }
 

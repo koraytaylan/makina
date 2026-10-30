@@ -86,6 +86,22 @@ test(
 )
 
 test(
+  "a role process whose turn settlements pass its event bound fails closed",
+  async () => {
+    const { role } = await startStub(scratch, { [STUB_MODE]: "turn-flood" })
+    expect((await runTurn(role, "admission-1", "fill")).outcome).not.toBe("failed")
+    // The first settlement past the bound records; the next one is refused and fails the process.
+    expect((await runTurn(role, "admission-2", "over")).outcome).toBe("failed")
+    expect(role.events().length).toBeLessThanOrEqual(
+      MAX_ROLE_PROCESS_EVENTS + MAX_TERMINAL_EVENTS_PAST_BOUND,
+    )
+    expect(await exitOf(role)).toMatchObject({ kind: "exit" })
+    await expect(role.send("admission-3", "late")).rejects.toThrow("no longer running")
+  },
+  FLOOD_TEST_TIMEOUT_MS,
+)
+
+test(
   "close escalates to SIGKILL when the process ignores SIGTERM and stdin close",
   async () => {
     const { role } = await startStub(scratch, { [STUB_MODE]: "ignore-term" })

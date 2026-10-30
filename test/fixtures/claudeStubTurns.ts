@@ -4,7 +4,7 @@
 
 import { writeFileSync } from "node:fs"
 import process from "node:process"
-import { ROLE_PERMISSION_MODE } from "../../src/claude/roleSession.ts"
+import { MAX_ROLE_PROCESS_EVENTS, ROLE_PERMISSION_MODE } from "../../src/claude/roleSession.ts"
 import {
   LATE_INTERRUPT_ACK_MS,
   STUB_INITIALIZE,
@@ -126,6 +126,25 @@ function finishTurn(
   }
 }
 
+/** Turns the "turn-flood" stub has settled; the process is started per role, so the count is per process. */
+let floodTurns = 0
+
+/** Writes `count` assistant records that carry no content, each a non-terminal event of the role record. */
+function emitFloodRecords(sessionId: string, count: number): void {
+  for (let index = 0; index < count; index += 1) {
+    emit({
+      type: "assistant",
+      message: {
+        id: `msg_flood_${index}`,
+        model: "claude-haiku-5-5",
+        stopReason: null,
+        content: [],
+      },
+      sessionId,
+    })
+  }
+}
+
 function startTurn(state: StubState): void {
   const { mode, sessionId } = state
   if (mode === "garbage") {
@@ -133,18 +152,7 @@ function startTurn(state: StubState): void {
     return
   }
   if (mode === "event-flood") {
-    for (let index = 0; index < FLOOD_RECORDS; index += 1) {
-      emit({
-        type: "assistant",
-        message: {
-          id: `msg_flood_${index}`,
-          model: "claude-haiku-5-5",
-          stopReason: null,
-          content: [],
-        },
-        sessionId,
-      })
-    }
+    emitFloodRecords(sessionId, FLOOD_RECORDS)
   }
   if (mode === "oversize") {
     process.stdout.write("x".repeat(OVERSIZE_RECORD_BYTES))
@@ -168,6 +176,15 @@ function startTurn(state: StubState): void {
       uuid: "11111111-2222-4333-8444-555555555555",
       compactMetadata: { trigger: "manual", preTokens: 25_563, postTokens: 5889 },
     })
+  }
+  if (mode === "turn-flood") {
+    // The first turn fills the record to its bound; every later turn settles with no assistant record.
+    if (floodTurns === 0) {
+      emitFloodRecords(sessionId, MAX_ROLE_PROCESS_EVENTS)
+    }
+    floodTurns += 1
+    finishTurn(state, "success", "flood-ok")
+    return
   }
   state.turnOpen = true
   if (mode === "hang-turn" || mode === "interrupt-error") {
