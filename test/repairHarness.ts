@@ -1,10 +1,10 @@
 import { mock } from "bun:test"
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info } from "@opencode/plugin/promise/tool"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
@@ -227,7 +227,8 @@ function repairRegistry(api: NativeSession) {
 }
 
 export async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) {
-  const root = await mkdtemp(join(tmpdir(), "makina-repair-command-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "makina-repair-command-"))
   if (options.git !== false) {
     await seedRepairRepository(root)
     await seedRepairPlan(root)
@@ -301,7 +302,8 @@ async function seedRepairPlan(root: string): Promise<void> {
 
 /** A committed Git checkout, the kind of directory every factory role works in; removed by `cleanups`. */
 export async function roleCheckout(cleanups: Array<() => Promise<void>>): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "makina-role-checkout-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "makina-role-checkout-"))
   cleanups.push(() => removeFixtures([root]))
   await initTestRepository(root)
   await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
@@ -314,7 +316,8 @@ export async function roleCheckout(cleanups: Array<() => Promise<void>>): Promis
  * session there or in another directory. Everything is disposed by `cleanups`.
  */
 export async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
-  const root = await mkdtemp(join(tmpdir(), "makina-native-plugin-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "makina-native-plugin-"))
   // Roles verify in a Git checkout, whose state the checked sweep guards.
   await initTestRepository(root)
   await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])

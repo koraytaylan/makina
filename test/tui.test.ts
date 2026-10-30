@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { MODEL_ROLES, parseFactoryConfig, readFactoryConfigText } from "../src/config.ts"
@@ -9,9 +8,11 @@ import { noop } from "../src/noop.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
 import plugin from "../src/tui.ts"
 import { LAND_STRATEGIES } from "../src/types.ts"
+import { scratchDirectories } from "./execution.ts"
 
 const EXPECTED_CONCURRENCY = 3
 const EDITED_CONCURRENCY = 5
+const scratch = scratchDirectories("makina-tui-")
 let root = ""
 let cleanup: (() => void | Promise<void>) | undefined
 afterEach(async () => {
@@ -26,7 +27,7 @@ async function fixture(
   onSelect?: () => Promise<void>,
   git = true,
 ) {
-  root = await mkdtemp(join(tmpdir(), "makina-tui-"))
+  root = await scratch()
   if (git) {
     await gitOk(root, ["init", "-q", "-b", "main"])
   }

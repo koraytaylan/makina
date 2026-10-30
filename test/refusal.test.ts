@@ -7,12 +7,12 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, readdir, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { approvePlan, startPlanAuthor } from "../src/author.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { draftsDir } from "../src/drafts.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { runFactory } from "../src/factory.ts"
 import { noop } from "../src/noop.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
@@ -33,7 +33,7 @@ afterEach(async () => {
 })
 
 async function plainDir(): Promise<string> {
-  dir = join(tmpdir(), `makina-refusal-${crypto.randomUUID()}`)
+  dir = join(fixtureScratchRoot(), `makina-refusal-${crypto.randomUUID()}`)
   await mkdir(join(dir, "docs", "plans", "0001-x", "tasks"), {
     recursive: true,
   })

@@ -1,8 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import { cp, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import { fixtureScratchRoot } from "../src/execution.ts"
 
 const RUNNER_TIMEOUT_MS = 10_000
 /** Exit status the coverage runner uses for a failed coverage gate. */
@@ -23,7 +23,8 @@ async function runFixture(options: {
   source: string
   bunfig?: string
 }): Promise<{ success: boolean; exitCode: number | null; stderr: string }> {
-  root = await mkdtemp(join(tmpdir(), options.prefix))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  root = await mkdtemp(join(fixtureScratchRoot(), options.prefix))
   await mkdir(join(root, "scripts"))
   await mkdir(join(root, "src"))
   await mkdir(join(root, "test"))

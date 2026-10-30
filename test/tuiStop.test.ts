@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test"
 import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import type {
@@ -16,6 +15,7 @@ import {
   startApprovalControl,
 } from "../src/approvalControl.ts"
 import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand } from "../src/opencode/tuiStop.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
@@ -506,7 +506,7 @@ test("outside a git repository the relevant sessions are still interrupted", asy
 })
 
 test("a rejected repository probe still interrupts the relevant sessions and names the unresolved runs and approvals", async () => {
-  const missing = join(tmpdir(), "makina-tui-stop-missing", "deleted-worktree")
+  const missing = join(fixtureScratchRoot(), "makina-tui-stop-missing", "deleted-worktree")
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
     currentSessionID: "ses-a",

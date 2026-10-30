@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -30,7 +30,8 @@ let sessionLocations: Record<string, string> = {}
 let locationLookups = 0
 
 async function fixture(): Promise<Tool> {
-  root = await mkdtemp(join(tmpdir(), "makina-plugin-validate-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  root = await mkdtemp(join(fixtureScratchRoot(), "makina-plugin-validate-"))
   await initTestRepository(root)
   sessionLocations = {}
   locationLookups = 0

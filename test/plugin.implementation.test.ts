@@ -1,7 +1,6 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
@@ -27,6 +26,7 @@ import {
   stopRequestReason,
 } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
@@ -130,7 +130,8 @@ async function repository(
   settings = PASSING_PROOF_SETTINGS,
   readiness = { preflight: "", architecture: PLAIN_ARCHITECTURE },
 ): Promise<void> {
-  root = await mkdtemp(join(tmpdir(), "makina-command-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  root = await mkdtemp(join(fixtureScratchRoot(), "makina-command-"))
   const plan = join(root, "docs/plans/0001-result")
   await mkdir(join(plan, "tasks"), { recursive: true })
   await mkdir(join(root, "src"))

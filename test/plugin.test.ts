@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { parseFactoryConfig } from "../src/config.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
 import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
@@ -53,7 +53,8 @@ let registeredNamespaces: unknown[] = []
  * `nested-session` (a subdirectory) and `outside-session` (a non-Git folder).
  */
 async function fixture(): Promise<ConfigTool> {
-  root = await mkdtemp(join(tmpdir(), "makina-plugin-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  root = await mkdtemp(join(fixtureScratchRoot(), "makina-plugin-"))
   await gitOk(root, ["init", "-q", "-b", "main"])
   const locations: Record<string, string> = {
     "nested-session": join(root, "src"),
@@ -277,7 +278,8 @@ test("config tool refuses untyped values that would inject TOML tables", async (
 })
 
 async function initCommandFixture(mode = "success") {
-  root = await mkdtemp(join(tmpdir(), "makina-init-command-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  root = await mkdtemp(join(fixtureScratchRoot(), "makina-init-command-"))
   let directory = root
   const prompts: Record<string, unknown>[] = []
   const notices: Record<string, unknown>[] = []
@@ -511,7 +513,8 @@ test("config tool refuses a subdirectory root instead of writing a config nothin
 
 test("config tool refuses another repository's root and a non-Git session", async () => {
   const config = await fixture()
-  const other = await mkdtemp(join(tmpdir(), "makina-plugin-other-"))
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const other = await mkdtemp(join(fixtureScratchRoot(), "makina-plugin-other-"))
   const outside = join(root, "..", `${basename(root)}-outside`)
   await mkdir(outside)
   try {
