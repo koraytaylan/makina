@@ -84,6 +84,7 @@ function canonicalCheckoutCwd(spec: RoleSpec): string {
       asRefusal(
         `role ${spec.title} checkout ${spec.cwd} could not be resolved: ${errorMessage(error)}`,
       ),
+      { cause: error },
     )
   }
 }
