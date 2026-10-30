@@ -11,9 +11,9 @@ import type {
   RoleProcess,
   RoleSpec,
 } from "../src/claude/roleContract.ts"
+import { ROLE_CAP_MESSAGE } from "../src/claude/roleProcessAdmission.ts"
 import {
   createRoleSupervisor,
-  ROLE_CAP_MESSAGE,
   ROLE_EXECUTABLE,
   type RoleSupervisor,
 } from "../src/claude/roleProcesses.ts"

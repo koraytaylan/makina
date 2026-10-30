@@ -17,7 +17,7 @@ import {
   type ClaudeHostParts,
   type CommandRegistry,
 } from "./contract.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcesses.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcessAdmission.ts"
 import { createClaudeSessionApi } from "./sessionApi.ts"
 import { CLAUDE_MODEL_GRAMMAR } from "./sessionModel.ts"
 

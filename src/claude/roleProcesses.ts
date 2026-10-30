@@ -1,40 +1,29 @@
 /**
- * Role processes of one Claude Code engine: the cap on tracked roles, the restart budget, the record of
- * every process a role has launched, and the drain of the supervisor. Reaping of role process groups
- * an earlier engine left behind lives in roleProcessRegistry.ts.
+ * Role processes of one Claude Code engine: the supervisor that starts, tracks and closes them, and the
+ * record of every process a role has launched. The cap and the start refusals live in
+ * roleProcessAdmission.ts, the restart loop in roleProcessSupervise.ts and the close and drain in
+ * roleProcessClose.ts. Reaping of role process groups an earlier engine left behind lives in
+ * roleProcessRegistry.ts.
  */
 
 import { appendDiagnostic } from "../diagnostics.ts"
-import { failAfterCleanup, settleAll } from "../dispose.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { noop } from "../noop.ts"
+import type { RoleProcess, RoleSpec } from "./roleContract.ts"
+import { admitRole } from "./roleProcessAdmission.ts"
+import { drainLive, failStartedRole, requestClose, watchExit } from "./roleProcessClose.ts"
+import { superviseRole } from "./roleProcessSupervise.ts"
 import {
-  type CreateRoleProcess,
-  ROLE_CLEANUP_LABEL,
-  type RoleProcess,
-  type RoleSpec,
-} from "./roleContract.ts"
-import { GroupUngroupableError } from "./roleProcessExit.ts"
-
-/**
- * Named cap on tracked role processes, closing ones included. It equals the host's default concurrent
- * subagent ceiling, so a role the engine admits always has a host slot; config validation keeps
- * `concurrency` under it.
- */
-const MAX_CONCURRENT_ROLE_PROCESSES = 20
-
-/** Restarts a role may spend, each with the same spec (the driver resumes), after an unexpected exit. */
-const MAX_ROLE_RESTARTS = 3
+  type Launch,
+  type LaunchRecords,
+  type LiveRole,
+  launchRole,
+  type RoleSupervisorOptions,
+  type SupervisorState,
+} from "./roleSupervisorState.ts"
 
 /** The executable each role process starts, resolved on the engine's PATH. */
 const ROLE_EXECUTABLE = "claude"
-
-/** The process driver the supervisor starts roles with, the executable it spawns and the drain grace. */
-interface RoleSupervisorOptions {
-  readonly createProcess: CreateRoleProcess
-  readonly executable: string
-  readonly graceMs: number
-}
 
 /**
  * Supervises one engine's role processes. A role whose process exits outside a drain or an `end` is
@@ -60,207 +49,6 @@ interface RoleSupervisor {
   readonly forget: (sessionId: string) => void
   /** Refuses every later start, then closes every tracked role and waits for each close. */
   readonly drain: () => Promise<void>
-}
-
-/** One spawned process of a role and the settlement of its start. */
-interface Launch {
-  readonly handle: RoleProcess
-  readonly started: Promise<void>
-}
-
-/**
- * Where one tracked role stands. A role stays in the supervisor's map in every state except after a
- * close has settled, so each end, drain and start reads this one record.
- */
-type RoleState =
-  /** Its process runs (or is starting); an exit outside a drain or an end restarts it. */
-  | "running"
-  /** A close is in flight; no exit restarts the role, and a start still pending is cancelled. */
-  | "closing"
-  /** Its last close rejected while its process may still run; an end or drain closes it again. */
-  | "close-failed"
-  /** Its process exited but its group could not be signalled, so it can neither restart nor start. */
-  | "exited-ungroupable"
-  /** Its process exited but its pid record could not be removed, so it can neither restart nor start. */
-  | "exit-unrecorded"
-
-/** The states a rejected launch exit leaves a role in; each forbids a restart or a start. */
-type ExitState = Extract<RoleState, "exited-ungroupable" | "exit-unrecorded">
-
-/** One role the supervisor holds: its spec, the launch serving it and its restart and close state. */
-interface LiveRole {
-  readonly spec: RoleSpec
-  launch: Launch
-  restarts: number
-  state: RoleState
-  /** The close in flight while `state` is "closing"; every end or drain meeting it awaits this promise. */
-  close: Promise<void> | undefined
-  /** The state a launch's rejected exit left; a close that then fails leaves the role in it. */
-  exitState: ExitState | undefined
-  /** Aborted when a close begins, cancelling a start or restart that is still pending. */
-  readonly cancel: AbortController
-}
-
-/** Every launch of each role, keyed by session id, until the role is forgotten. */
-type LaunchRecords = Map<string, RoleProcess[]>
-
-/** The supervisor's shared state, passed whole to the role follower and the failed-start path. */
-interface SupervisorState {
-  readonly live: Map<string, LiveRole>
-  readonly records: LaunchRecords
-  readonly options: RoleSupervisorOptions
-}
-
-/**
- * Closes one tracked role's process once its start has settled, so the close never races its spawn. The
- * start is cancelled first, so a restart stuck in its initialize handshake cannot hold the close.
- */
-async function closeRoleProcess(role: LiveRole, graceMs: number): Promise<void> {
-  role.cancel.abort()
-  await role.launch.started.catch(noop)
-  await role.launch.handle.close(graceMs)
-}
-
-/**
- * Begins closing a tracked role, or joins the close already in flight. The role leaves the map only when
- * its close succeeds; a failed close sets its state from what the exit recorded, so the role stays tracked.
- */
-function requestClose(state: SupervisorState, role: LiveRole): Promise<void> {
-  if (role.close !== undefined) {
-    return role.close
-  }
-  const { sessionId } = role.spec
-  role.state = "closing"
-  const close = closeRoleProcess(role, state.options.graceMs).then(
-    () => {
-      role.close = undefined
-      state.live.delete(sessionId)
-    },
-    (error: unknown) => {
-      role.close = undefined
-      role.state = role.exitState ?? "close-failed"
-      throw error
-    },
-  )
-  role.close = close
-  return close
-}
-
-/**
- * Records a launch's exit rejection on its role: its group could not be signalled or its pid record could
- * not be removed, so the role cannot restart or start again. A close in flight decides the state when it
- * settles; a role whose close already failed moves to the same state, so its refusal never tells the
- * operator to end a role that cannot end.
- */
-function watchExit(role: LiveRole, launch: Launch): void {
-  launch.handle.exited.then(noop, (error: unknown) => {
-    role.exitState = exitStateOf(error)
-    if (role.state === "running" || role.state === "close-failed") {
-      role.state = role.exitState
-    }
-  })
-}
-
-/** The state a rejected exit leaves: an ungroupable group, else a pid record that could not be removed. */
-function exitStateOf(error: unknown): ExitState {
-  if (error instanceof GroupUngroupableError) {
-    return "exited-ungroupable"
-  }
-  return "exit-unrecorded"
-}
-
-/** Spawns a fresh process for one role, records it and starts it. */
-function launchRole(
-  options: RoleSupervisorOptions,
-  records: LaunchRecords,
-  spec: RoleSpec,
-  signal: AbortSignal,
-): Launch {
-  const handle = options.createProcess(options.executable)
-  const launches = records.get(spec.sessionId) ?? []
-  launches.push(handle)
-  records.set(spec.sessionId, launches)
-  return { handle, started: handle.start(spec, signal) }
-}
-
-/** The message of a start refused because every role process slot is taken. */
-const ROLE_CAP_MESSAGE = `${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`
-
-/** The refusal for a start whose session is still tracked, named by the state that tracks it. */
-const TRACKED_ROLE_REFUSALS: Record<RoleState, (sessionId: string) => string> = {
-  running: (sessionId) => `role ${sessionId} is already running`,
-  closing: (sessionId) => `role ${sessionId} is still closing; wait for it to finish`,
-  "close-failed": (sessionId) =>
-    `role ${sessionId} failed to close; end it before starting it again`,
-  "exited-ungroupable": (sessionId) =>
-    `role ${sessionId} exited, but its process group could not be signalled; it stays tracked and cannot start again`,
-  "exit-unrecorded": (sessionId) =>
-    `role ${sessionId} exited, but its pid record could not be removed; it stays tracked and cannot start again`,
-}
-
-/**
- * Refuses a start whose session is tracked, or whose cap is full, before anything spawns. Every tracked
- * role counts against the cap, closing and close-failed ones included, since each may still hold a process.
- */
-function admitRole(live: ReadonlyMap<string, LiveRole>, sessionId: string): void {
-  const tracked = live.get(sessionId)
-  if (tracked !== undefined) {
-    throw new Error(asRefusal(TRACKED_ROLE_REFUSALS[tracked.state](sessionId)))
-  }
-  if (live.size >= MAX_CONCURRENT_ROLE_PROCESSES) {
-    throw new Error(asRefusal(ROLE_CAP_MESSAGE))
-  }
-}
-
-/**
- * Ends a role whose launch failed to start: closes the launch's process group, keeping the role tracked
- * until that close settles. A failed close leaves the role tracked with the state the close recorded.
- */
-function failStartedRole(state: SupervisorState, role: LiveRole, error: unknown): Promise<never> {
-  return failAfterCleanup(error, [() => requestClose(state, role)], ROLE_CLEANUP_LABEL)
-}
-
-/**
- * Follows one role's process: an exit outside a drain or an end restarts it within the restart budget,
- * and any other exit leaves the role. A restart that fails to start closes its process and ends the role.
- * A rejected exit is recorded by watchExit and rejects here, so the role's group is never forgotten.
- */
-async function superviseRole(role: LiveRole, state: SupervisorState): Promise<void> {
-  const { live, records, options } = state
-  const { sessionId } = role.spec
-  await role.launch.handle.exited
-  if (role.state !== "running" || live.get(sessionId) !== role) {
-    return
-  }
-  if (role.restarts >= MAX_ROLE_RESTARTS) {
-    live.delete(sessionId)
-    return
-  }
-  role.restarts += 1
-  // A restart has no caller to cancel it; closing the role cancels it instead.
-  const restart = launchRole(options, records, role.spec, role.cancel.signal)
-  role.launch = restart
-  watchExit(role, restart)
-  try {
-    await restart.started
-  } catch (error) {
-    // A restart cancelled by a close is closed by that close, which also waits for it. The close promise
-    // is set exactly while the role is closing, and a read here sees it after the await.
-    if (role.close !== undefined) {
-      return
-    }
-    return failStartedRole(state, role, error)
-  }
-  return superviseRole(role, state)
-}
-
-/**
- * Closes every tracked role at once and waits for every close, including ones an earlier `end` started.
- * Each failed close is reported, so no role process outlives the drain without the drain failing.
- */
-async function drainLive(state: SupervisorState): Promise<void> {
-  const closes = [...state.live.values()].map((role) => requestClose(state, role))
-  await settleAll(closes, (failed) => `${failed} role process(es) failed to close`)
 }
 
 /** A newly started role, tracked in the running state with its launch and cancel controller. */
@@ -346,10 +134,4 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
 }
 
 export type { RoleSupervisor }
-export {
-  createRoleSupervisor,
-  MAX_CONCURRENT_ROLE_PROCESSES,
-  MAX_ROLE_RESTARTS,
-  ROLE_CAP_MESSAGE,
-  ROLE_EXECUTABLE,
-}
+export { createRoleSupervisor, ROLE_EXECUTABLE }

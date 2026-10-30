@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import type { CreateRoleProcess } from "../src/claude/roleContract.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcessAdmission.ts"
 import { GroupUngroupableError } from "../src/claude/roleProcessExit.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcesses.ts"
 import { noop } from "../src/noop.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { signal } from "./claudeMcpHarness.ts"

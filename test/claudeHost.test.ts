@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcesses.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcessAdmission.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
