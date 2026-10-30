@@ -1,5 +1,6 @@
 import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import type { McpToolCallResult, McpToolDefinition } from "../src/claude/contract.ts"
+import { CREDENTIAL_HEX_LENGTH } from "../src/claude/credential.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
@@ -16,8 +17,6 @@ const DEFINITIONS: readonly McpToolDefinition[] = [
 /** Protocol revisions: an older one the server speaks, and one it does not. */
 const [, , OLDER_REVISION] = MCP_PROTOCOL_VERSIONS
 const UNKNOWN_REVISION = "1999-01-01"
-/** Lower-case hex digits in a bearer credential (256 random bits). */
-const CREDENTIAL_HEX_LENGTH = 64
 /** A bearer token of the right shape that no role holds. */
 const UNKNOWN_TOKEN = "0".repeat(CREDENTIAL_HEX_LENGTH)
 /** A tools/list request body, the simplest message a role sends. */

@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test"
-import { newCredential } from "../src/claude/credential.ts"
+import { CREDENTIAL_HEX_LENGTH, newCredential } from "../src/claude/credential.ts"
 
-/** Lower-case hex digits in a credential: 256 random bits at four bits per digit. */
-const CREDENTIAL_HEX_LENGTH = 64
 /** Lower-case hex of 256 random bits. */
 const CREDENTIAL_PATTERN = new RegExp(`^[0-9a-f]{${CREDENTIAL_HEX_LENGTH}}$`, "u")
 /** Number of credentials drawn, all of which must be distinct. */
