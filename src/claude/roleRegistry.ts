@@ -72,8 +72,11 @@ function tokensEqual(given: string, expected: string): boolean {
   return left.length === right.length && timingSafeEqual(left, right)
 }
 
-/** Whether untrusted bridge arguments carry exactly the expected token; a non-record or non-string token never matches. */
-function tokenMatches(args: unknown, expected: string): boolean {
+/**
+ * Whether untrusted bridge arguments are a record carrying exactly the expected token; a non-record or
+ * non-string token never matches, and a match narrows the arguments to their record.
+ */
+function tokenMatches(args: unknown, expected: string): args is Record<string, unknown> {
   if (!isPlainRecord(args) || typeof args.token !== "string") {
     return false
   }
@@ -185,7 +188,7 @@ function createMainSessionFacts(): MainSessionFactsStore {
   let recorded: MainSessionFacts = { model: undefined, effort: undefined }
   return {
     record: (args, expectedToken) => {
-      if (!(isPlainRecord(args) && tokenMatches(args, expectedToken))) {
+      if (!tokenMatches(args, expectedToken)) {
         return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
       }
       const facts = factsFields(args)

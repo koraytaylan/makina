@@ -155,6 +155,9 @@ test("a host_facts call without the bridge token is unauthorized, and the store 
   }
   expect(store.record(factsArgs("other", { effort: "low" }), FACTS_TOKEN)).toEqual(refusal)
   expect(store.record({ model: "opus", effort: "low" }, FACTS_TOKEN)).toEqual(refusal)
+  for (const given of [null, "facts", ["token"]]) {
+    expect(store.record(given, FACTS_TOKEN)).toEqual(refusal)
+  }
   expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
 })
 
