@@ -7,12 +7,10 @@ import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { claudeModelRefusal } from "../src/claude/sessionModel.ts"
 import type { SessionSpec } from "../src/sessionShapes.ts"
 import {
-  bind,
   boundSession,
   checkout,
   createRole,
   engine,
-  harness,
   MAIN_SESSION,
   promptedRole,
   refusalOf,
@@ -40,11 +38,8 @@ test("a role is reserved at create, with its checkout bound and the tool capabil
 })
 
 test("create refuses every invalid input before it reserves anything", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
+  const { h, directory, api } = await boundSession(scratch)
   const plain = await scratch()
-  const api = engine(directory, MAIN_SESSION)
   const permissions = [{ action: "allow", resource: "Read", effect: "allow" }]
   const cases: [string, Record<string, unknown>, string][] = [
     [
@@ -121,9 +116,7 @@ test("the main session's get reports its directory and the mod's model facts, an
 })
 
 test("an engine without a main session answers no session but its own roles", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
+  const { directory } = await boundSession(scratch)
   const api = engine(directory, undefined)
   expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
     NOT_THIS_SESSION_REFUSAL,
@@ -131,11 +124,8 @@ test("an engine without a main session answers no session but its own roles", as
 })
 
 test("move accepts only the bound checkout and refuses any other directory without moving the role", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
+  const { directory, api } = await boundSession(scratch)
   const elsewhere = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
   const sessionId = await createRole(api, directory)
   await api.move?.({ [SESSION_ID_FIELD]: sessionId, directory })
   expect(
@@ -149,11 +139,8 @@ test("move accepts only the bound checkout and refuses any other directory witho
 })
 
 test("environment refuses another checkout or non-string variables and stores neither", async () => {
-  const h = await harness(scratch)
-  bind(h)
-  const directory = await checkout(scratch)
+  const { h, directory, api } = await boundSession(scratch)
   const elsewhere = await checkout(scratch)
-  const api = engine(directory, MAIN_SESSION)
   const sessionId = await createRole(api, directory)
   expect(
     await refusalOf(
