@@ -8,7 +8,7 @@
 import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
-import type { RoleEvent } from "./roleContract.ts"
+import type { RoleEvent, TurnEvent } from "./roleContract.ts"
 import type { JsonRecord } from "./roleSession.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
@@ -26,12 +26,9 @@ interface RoleInitLine {
 }
 
 /** A `result` record, which ends the turn whose stdin message it answers. */
-interface RoleResultLine {
+type RoleResultLine = Pick<TurnEvent, "outcome" | "error" | "tokens"> & {
   readonly kind: "result"
   readonly sessionId: string
-  readonly outcome: TurnOutcome
-  readonly error: string | undefined
-  readonly tokens: TokenTotals
 }
 
 /** A `control_response` answering a control_request the engine wrote. */
@@ -201,24 +198,24 @@ function failureText(record: JsonRecord): string {
  * remainder after `reasoning`, keeping the five counters a partition of the billed total.
  */
 function tokensOf(usage: JsonRecord): TokenTotals {
-  const outputTokens = counter(usage, "output_tokens")
+  const outputTokens = nonNegativeCount(usage, "output_tokens")
   const details = usage.output_tokens_details
   if (details !== undefined && !isPlainRecord(details)) {
     throw new Error("role usage output_tokens_details is not a record")
   }
   let reasoning = 0
   if (details !== undefined) {
-    reasoning = counter(details, "thinking_tokens")
+    reasoning = nonNegativeCount(details, "thinking_tokens")
   }
   if (reasoning > outputTokens) {
     throw new Error("role usage reports more thinking tokens than output tokens")
   }
   return {
-    input: counter(usage, "input_tokens"),
+    input: nonNegativeCount(usage, "input_tokens"),
     output: outputTokens - reasoning,
     reasoning,
-    cacheRead: counter(usage, "cache_read_input_tokens"),
-    cacheWrite: counter(usage, "cache_creation_input_tokens"),
+    cacheRead: nonNegativeCount(usage, "cache_read_input_tokens"),
+    cacheWrite: nonNegativeCount(usage, "cache_creation_input_tokens"),
   }
 }
 
@@ -243,7 +240,7 @@ function controlLine(record: JsonRecord): RoleControlLine {
   throw new Error("role control response has an unknown subtype")
 }
 
-function counter(fields: JsonRecord, key: string): number {
+function nonNegativeCount(fields: JsonRecord, key: string): number {
   const value = fields[key]
   if (!isNonNegativeSafeInteger(value)) {
     throw new Error(`role usage ${key} is not a non-negative integer`)
