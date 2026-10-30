@@ -98,10 +98,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    - Start validates the `initialize` reply (permission mode and pid) and every
      stream `init` (session, cwd, permission mode, pinned model, no denied tool,
      every configured MCP server connected). Any mismatch kills the process group.
-   - `src/claude/roleProcesses.ts` owns the live cap (`MAX_CONCURRENT_ROLE_PROCESSES`,
-     20, the host's concurrent subagent ceiling), the restart budget
-     (`MAX_ROLE_RESTARTS`, 3) and the drain. A drain refuses every later start
-     before it takes its snapshot.
+   - The live cap (`MAX_CONCURRENT_ROLE_PROCESSES`, 20, the host's concurrent
+     subagent ceiling) lives in `src/claude/roleProcessAdmission.ts`, the restart
+     budget (`MAX_ROLE_RESTARTS`, 3) in `src/claude/roleProcessSupervise.ts`, and
+     `src/claude/roleProcesses.ts` owns the drain. A drain refuses every later
+     start before it takes its snapshot.
    - Each pid record names the engine that started the role. A later engine reaps
      a record only when that owner is dead, so a second session never signals
      another session's live roles.
