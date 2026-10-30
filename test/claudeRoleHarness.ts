@@ -13,6 +13,13 @@ import { type Confinement, roleConfinement } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { initTestRepository, removeFixtures, scratchInto } from "./execution.ts"
 
+/**
+ * Role hook fixture directories made and not yet removed. Each suite that makes fixtures
+ * registers {@link removeRoleHookFixtures} as its own top-level `afterEach`, because this
+ * module is evaluated once per test process and cannot register a hook for every file.
+ */
+const roleHookDirectories: string[] = []
+
 /** A role's checkout linked into a repository at `.makina/checkout`, as a task checkout is. */
 async function linkedCheckout(root: string): Promise<string> {
   await writeFile(join(root, "README.md"), "fixture\n")
@@ -40,16 +47,11 @@ export function partialSession(fields: Partial<Record<keyof Session, unknown>>):
   return { controls: new Map(), abandoned: new Set(), failure: undefined, ...fields } as Session
 }
 
-/**
- * Role hook fixture directories made and not yet removed. Each suite that makes fixtures
- * registers {@link removeRoleHookFixtures} as its own top-level `afterEach`, because this
- * module is evaluated once per test process and cannot register a hook for every file.
- */
-const roleHookDirectories: string[] = []
 /** Make a fresh role hook fixture directory under the Makina fixtures root. */
 export const scratch = scratchInto(roleHookDirectories, "makina-role-hook-")
 /** Remove every role hook fixture made so far, with its build directories. */
-export const removeRoleHookFixtures = (): Promise<void> => removeFixtures(roleHookDirectories.splice(0))
+export const removeRoleHookFixtures = (): Promise<void> =>
+  removeFixtures(roleHookDirectories.splice(0))
 
 export const TOKEN = "bridge-secret-7f3a"
 /** The checkout a role is confined to in the rules suites, and the confinement that names it. */

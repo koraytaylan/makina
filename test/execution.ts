@@ -7,14 +7,14 @@ import { gitOk } from "../src/git.ts"
 
 /** A path component naming Git metadata, which no gate ever runs inside. */
 const GIT_METADATA = ".git"
+/** Radix of file mode notation. */
+const OCTAL = 8
 /** Owner read and execute only: the directory's entries cannot be deleted. */
 export const UNDELETABLE_ENTRIES = 0o500
 /** Owner read, write and execute. */
 export const OWNER_ALL = 0o700
 /** Owner read/write/execute plus group and world read/execute: a runnable script or Git hook. */
 export const EXECUTABLE_MODE = 0o755
-/** Radix of file mode notation. */
-const OCTAL = 8
 /** Shell command that pins an undeletable entry beside its checkout in the scratch directory. */
 export const LOCK_SCRATCH_COMMAND = `mkdir ../locked && touch ../locked/pinned.txt && chmod ${UNDELETABLE_ENTRIES.toString(OCTAL)} ../locked`
 
