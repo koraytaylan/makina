@@ -293,7 +293,7 @@ function groupSettles(pgid: number): Promise<boolean> {
   })
 }
 
-export type { OwnerRecord, PidRecord, ProcessIdentity, ReapOutcome }
+export type { ProcessIdentity }
 export {
   assertRoleNotLive,
   killOwnedRoleGroups,

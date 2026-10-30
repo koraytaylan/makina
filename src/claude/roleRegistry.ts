@@ -195,7 +195,7 @@ function createMainSessionFacts(): MainSessionFactsStore {
   }
 }
 
-export type { HostFactsResult, MainSessionFactsStore, RoleEntry, RoleRegistration, RoleRegistry }
+export type { HostFactsResult, MainSessionFactsStore, RoleEntry, RoleRegistry }
 export {
   createMainSessionFacts,
   createRoleRegistry,

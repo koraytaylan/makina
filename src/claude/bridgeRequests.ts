@@ -60,12 +60,5 @@ function isHostRequestPayload(value: unknown): value is HostRequestPayload & Bri
   return textKind && fieldCount === KIND_AND_TEXT_FIELDS && typeof value.text === "string"
 }
 
-export type {
-  ActivityRequestPayload,
-  HostRequestKind,
-  HostRequestPayload,
-  NoticeRequestPayload,
-  ReportRequestPayload,
-  UiRefreshRequestPayload,
-}
+export type { HostRequestPayload }
 export { isHostRequestPayload }
