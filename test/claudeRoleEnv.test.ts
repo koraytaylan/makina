@@ -7,6 +7,7 @@ import {
   SCRUBBED_PREFIX,
   scrubbedEnvironment,
 } from "../src/claude/roleEnv.ts"
+import { TMP_VARIABLE } from "./env.ts"
 
 /** An environment record from name and value pairs; a name is a string, never a property key. */
 function envOf(entries: readonly (readonly [string, string])[]): Record<string, string> {
@@ -47,7 +48,7 @@ test("the role environment overlays the role's variables and then the spawner's 
   const environment = roleEnvironment(
     HOST,
     envOf([
-      ["TMPDIR", "/work/tmp"],
+      [TMP_VARIABLE, "/work/tmp"],
       ["PATH", "/role/bin"],
     ]),
     { [ROLE_RULES_VARIABLE]: "/state/rules.json" },
@@ -56,7 +57,7 @@ test("the role environment overlays the role's variables and then the spawner's 
     envOf([
       ["PATH", "/role/bin"],
       ["HOME", "/home/someone"],
-      ["TMPDIR", "/work/tmp"],
+      [TMP_VARIABLE, "/work/tmp"],
       [ROLE_RULES_VARIABLE, "/state/rules.json"],
     ]),
   )
