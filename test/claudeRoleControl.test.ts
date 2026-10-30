@@ -66,7 +66,7 @@ test("a control write that never drains is bounded by the timeout and no longer 
 test("a control write that never drains is cancelled by the caller's abort", async () => {
   const session = sessionWithStdin(stalledStdin())
   const abort = new AbortController()
-  const pending = sendControl(session, INTERRUPT, abort.signal, REFUSED_DEADLINE_MS)
+  const pending = sendControl(session, INTERRUPT, abort.signal, STALLED_DEADLINE_MS)
   abort.abort(new Error("cancelled by the caller"))
   await expect(pending).rejects.toThrow("cancelled by the caller")
   expect(session.controls.size).toBe(0)
