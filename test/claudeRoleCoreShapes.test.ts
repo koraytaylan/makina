@@ -34,7 +34,9 @@ interface Recorder {
   operations: string[]
 }
 
-function recordingHost(overrides: Partial<SessionApi> & { reportedDirectory?: string } = {}): {
+function recordingSessionHost(
+  overrides: Partial<SessionApi> & { reportedDirectory?: string } = {},
+): {
   api: SessionApi
   recorder: Recorder
 } {
@@ -80,7 +82,7 @@ function mutations(recorder: Recorder): [string[], string[], string[]] {
 
 describe("role spawn placement", () => {
   test("a host with neither move nor bindsCheckoutAtCreate is refused before any session is created", async () => {
-    const { api, recorder } = recordingHost({ modelGrammar: STRICT_GRAMMAR })
+    const { api, recorder } = recordingSessionHost({ modelGrammar: STRICT_GRAMMAR })
     await expect(spawnSession(api, SPAWN)).rejects.toThrow(
       "refused: host cannot move role children into their worktrees",
     )
@@ -88,7 +90,7 @@ describe("role spawn placement", () => {
   })
 
   test("a model the host grammar rejects is refused before any session is created", async () => {
-    const { api, recorder } = recordingHost({
+    const { api, recorder } = recordingSessionHost({
       modelGrammar: STRICT_GRAMMAR,
       bindsCheckoutAtCreate: true,
     })
@@ -99,7 +101,7 @@ describe("role spawn placement", () => {
   })
 
   test("a checkout-binding host whose session reports another directory is refused, and the child is removed", async () => {
-    const { api, recorder } = recordingHost({
+    const { api, recorder } = recordingSessionHost({
       bindsCheckoutAtCreate: true,
       reportedDirectory: "/elsewhere",
     })
@@ -116,7 +118,7 @@ describe("role spawn placement", () => {
   test(
     "a checkout-binding host reporting the requested directory admits the child without a move",
     async () => {
-      const { api, recorder } = recordingHost({ bindsCheckoutAtCreate: true })
+      const { api, recorder } = recordingSessionHost({ bindsCheckoutAtCreate: true })
       const id = await spawnSession(api, SPAWN)
       expect(id).toBe("child-1")
       expect(recorder.created[0]).toMatchObject({
@@ -133,14 +135,14 @@ describe("role spawn placement", () => {
 
 describe("main-chat and role model refusals", () => {
   test("a main-chat selection with no model is refused rather than falling back to a default", async () => {
-    const { api } = recordingHost({ modelGrammar: STRICT_GRAMMAR })
+    const { api } = recordingSessionHost({ modelGrammar: STRICT_GRAMMAR })
     await expect(selectedSessionModel(api, "parent")).rejects.toThrow(
       "refused: select a model in the main chat; unset Makina roles inherit that selection",
     )
   })
 
   test("a main-chat selection the host grammar rejects names the host's accepted form", async () => {
-    const { api } = recordingHost({
+    const { api } = recordingSessionHost({
       modelGrammar: STRICT_GRAMMAR,
       get: () => Promise.resolve({ id: "parent", directory: "/wt", model: "anthropic/x" }),
     })
@@ -150,7 +152,7 @@ describe("main-chat and role model refusals", () => {
   })
 
   test("a configured role model the host lacks is refused with the host's own wording and no fallback", async () => {
-    const { api } = recordingHost({
+    const { api } = recordingSessionHost({
       modelGrammar: STRICT_GRAMMAR,
       get: () => Promise.resolve({ id: "parent", directory: "/wt", model: "ok/alpha" }),
     })

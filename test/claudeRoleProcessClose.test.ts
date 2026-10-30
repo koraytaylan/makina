@@ -4,7 +4,6 @@ import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
-import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
@@ -75,7 +74,7 @@ test("a start whose initialize reply names another permission mode fails and kil
   })
   const role = createRoleProcessFactory(() => stubFlags())(executable)
   await expect(startRole(role, spec, NO_SIGNAL)).rejects.toThrow(
-    `refused: role initialize reports permission mode default, not ${ROLE_PERMISSION_MODE}`,
+    "refused: role initialize reports permission mode default, not dontAsk",
   )
   expect((await exitOf(role)).signal).toBe("SIGKILL")
   expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
@@ -125,7 +124,7 @@ test("a turn whose init reports another checkout fails", async () => {
 test("a turn whose init reports another permission mode fails", async () => {
   const { role } = await startStub(scratch, { [STUB_INIT]: '{"permissionMode":"default"}' })
   const turn = await runTurn(role, "admission-1", "task")
-  expect(turn.error).toBe(`role init reports permission mode default, not ${ROLE_PERMISSION_MODE}`)
+  expect(turn.error).toBe("role init reports permission mode default, not dontAsk")
 })
 
 test("a turn whose init reports a model other than the pin fails", async () => {

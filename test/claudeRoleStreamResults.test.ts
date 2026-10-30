@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
-import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
-import { wireLine } from "../src/claude/roleWire.ts"
+import { wireLine } from "./fixtures/claudeWire.ts"
 
 const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
 
@@ -129,7 +128,7 @@ test("an init with a malformed tool or MCP entry is refused", () => {
     subtype: "init",
     sessionId: SESSION_ID,
     cwd: "/c",
-    permissionMode: ROLE_PERMISSION_MODE,
+    permissionMode: "dontAsk",
     model: "m",
   }
   expect(() => parseRoleStreamLine(line({ ...base, tools: [1], mcpServers: [] }))).toThrow(
