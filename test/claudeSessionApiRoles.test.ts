@@ -5,7 +5,7 @@ import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
-import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
+import { failureOf, POLL } from "./claudeRoleLifecycleFixtures.ts"
 import {
   bind,
   CLEAR_TEST_TIMEOUT_MS,
@@ -22,6 +22,7 @@ import {
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
 import { scratchDirectories } from "./execution.ts"
+import { pollUntil } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-session-api-")
 afterEach(unbindHarnessRuntime)
@@ -47,6 +48,31 @@ test("interrupt reaches the live process and is a no-op for a role that has no p
       api.interrupt?.({ [SESSION_ID_FIELD]: MAIN_SESSION, resume: false }) ?? Promise.resolve(),
     ),
   ).toBe("refused: the main session's turn is interrupted through the mod, not the engine")
+})
+
+test("interrupt reaches a role whose process is still starting", async () => {
+  const h = await harness(scratch)
+  bind(h)
+  const directory = await checkout(scratch)
+  const api = engine(directory, MAIN_SESSION)
+  const sessionId = await createRole(api, directory)
+  await api.environment?.({
+    [SESSION_ID_FIELD]: sessionId,
+    variables: { [TMP_VARIABLE]: "/x" },
+    checkout: directory,
+  })
+  let openStart: () => void = () => undefined
+  h.gateNextStart(
+    new Promise<void>((resolve) => {
+      openStart = resolve
+    }),
+  )
+  const prompting = api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })
+  await pollUntil(() => h.processes.length === 1, POLL)
+  await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false })
+  expect(h.processes[0]?.interruptCalls).toBe(1)
+  openStart()
+  await prompting
 })
 
 test(

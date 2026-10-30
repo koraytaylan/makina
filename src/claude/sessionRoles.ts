@@ -86,6 +86,8 @@ async function ensureProcess(
   }
   const stateDir = join(runtime.stateRoot, role.sessionId)
   role.stateDir = stateDir
+  // Set before the start settles, so an interrupt or close that lands during the start reaches its process.
+  role.roles = runtime.roles
   await mkdir(stateDir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const spec: RoleSpec = {
     sessionId: role.sessionId,
@@ -100,7 +102,6 @@ async function ensureProcess(
     maskPaths: runtime.protectedPaths,
   }
   await runtime.roles.start(spec, signal)
-  role.roles = runtime.roles
   const started = runtime.roles.process(role.sessionId)
   if (started === undefined) {
     throw refusal(`role session ${role.sessionId} exited while it started`)
