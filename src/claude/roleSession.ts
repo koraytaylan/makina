@@ -210,8 +210,8 @@ export async function sendControl(
     return await untilAborted(answer, signal)
   } finally {
     clearTimeout(timer)
-    // A request whose write reached stdin and whose waiter is still pending gave up; its acknowledgement may still
-    // arrive, so it is remembered. A refused write was never sent, so there is nothing to remember.
+    // A request whose write was not refused and whose waiter is still pending gave up. Its write may still reach
+    // stdin and be answered, so it is remembered, even when the write never confirmed. A refused write was never sent.
     if (session.controls.delete(requestId) && !writeRefused) {
       abandonControl(session, requestId)
     }
