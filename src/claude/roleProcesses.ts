@@ -142,9 +142,10 @@ function requestClose(state: SupervisorState, role: LiveRole): Promise<void> {
 }
 
 /**
- * Records a launch's exit rejection on its role: its group could not be signalled, so the role cannot
- * restart or start again. A close in flight decides the state when it settles; a role whose close already
- * failed moves to the same state, so its refusal never tells the operator to end a role that cannot end.
+ * Records a launch's exit rejection on its role: its group could not be signalled or its pid record could
+ * not be removed, so the role cannot restart or start again. A close in flight decides the state when it
+ * settles; a role whose close already failed moves to the same state, so its refusal never tells the
+ * operator to end a role that cannot end.
  */
 function watchExit(role: LiveRole, launch: Launch): void {
   launch.handle.exited.then(noop, (error: unknown) => {

@@ -6,7 +6,7 @@ import { mkdir, readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
 import { env as hostEnvironment } from "node:process"
-import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import {
   lstatIfPresent,
   PRIVATE_DIRECTORY_MODE,
@@ -16,7 +16,6 @@ import {
   writeFileAtomic,
 } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
-import { noop } from "../noop.ts"
 import { isPlainRecord } from "../record.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import {
@@ -43,6 +42,8 @@ import {
   ROLE_START_TIMEOUT_MS,
   type Session,
   sendControl,
+  settlesWithin,
+  TERMINATE_GRACE_MS,
 } from "./roleSession.ts"
 
 /** The variable that turns the CLI's auto memory off for a role process, and its value to set it to. */
@@ -293,7 +294,15 @@ export async function startSession(
     await launchValidated(session, signal)
   } catch (error) {
     failSession(session, errorMessage(error))
-    await session.exited.catch(noop)
+    // The SIGKILL may be undeliverable, so the exit is awaited only for the terminate grace, never unbounded.
+    if (!(await settlesWithin(session.exited, TERMINATE_GRACE_MS))) {
+      throw new Error(
+        asRefusal(
+          `role ${spec.sessionId} did not exit within ${TERMINATE_GRACE_MS} ms after its start failed: ${refusalReason(errorMessage(error))}`,
+        ),
+        { cause: error },
+      )
+    }
     throw error
   }
 }
