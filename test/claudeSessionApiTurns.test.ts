@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { isRecoverableRoleSession } from "../src/factoryContext.ts"
@@ -176,13 +177,13 @@ test("a process failure that loses its turn names that failure in the lost-sessi
   const waiting = failureOf(api.wait({ [SESSION_ID_FIELD]: sessionId }))
   h.processes[0]?.emit({
     ...turn(admissionId, "failed"),
-    error: "role init reports permission mode default, not dontAsk",
+    error: `role init reports permission mode default, not ${ROLE_PERMISSION_MODE}`,
     lostToExit: true,
   })
   const failure = await waiting
   expect(failure).toBeInstanceOf(SessionLostError)
   expect(errorMessage(failure)).toBe(
-    `refused: role session ${sessionId} exited before its turn finished: role init reports permission mode default, not dontAsk`,
+    `refused: role session ${sessionId} exited before its turn finished: role init reports permission mode default, not ${ROLE_PERMISSION_MODE}`,
   )
 })
 

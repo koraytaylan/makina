@@ -9,7 +9,11 @@ import {
   reapRecordedRoleProcess,
 } from "../src/claude/roleProcessRegistry.ts"
 import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
-import { MAX_ROLE_STREAM_LINE_BYTES, MAX_ROLE_TURN_BYTES } from "../src/claude/roleSession.ts"
+import {
+  MAX_ROLE_STREAM_LINE_BYTES,
+  MAX_ROLE_TURN_BYTES,
+  ROLE_PERMISSION_MODE,
+} from "../src/claude/roleSession.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { ignoreRejection } from "../src/noop.ts"
 import {
@@ -53,7 +57,7 @@ test("a process failure that coincides with a requested interrupt settles the tu
   expect(turn).toMatchObject({
     outcome: "failed",
     lostToExit: true,
-    error: "role init reports permission mode default, not dontAsk",
+    error: `role init reports permission mode default, not ${ROLE_PERMISSION_MODE}`,
   })
 })
 
@@ -68,7 +72,7 @@ test("a process failure that coincides with a close settles the turn failed with
   const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
   expect(turn).toMatchObject({
     outcome: "failed",
-    error: "role init reports permission mode default, not dontAsk",
+    error: `role init reports permission mode default, not ${ROLE_PERMISSION_MODE}`,
   })
   await within(closed, "close")
 })
