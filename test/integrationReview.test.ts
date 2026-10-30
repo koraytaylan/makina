@@ -13,6 +13,7 @@ import {
   splitIntegrationMaterial,
 } from "../src/integrationReview.ts"
 import { scratchDirectories } from "./execution.ts"
+import { within } from "./timing.ts"
 
 const LARGE_TEST_TIMEOUT_MS = 60_000
 const MULTILEVEL_MATERIAL_BYTES = 26_000_000
@@ -215,6 +216,10 @@ test("batch reviews run concurrently up to the configured limit and findings kee
   let active = 0
   let peak = 0
   let calls = 0
+  let releaseWave: () => void = () => undefined
+  const waveStarted = new Promise<void>((resolve) => {
+    releaseWave = resolve
+  })
   const total = splitIntegrationMaterial(h.packet).length
   const verdict = await boundedIntegrationReview(
     { ...h, concurrency: PARALLEL_BATCHES },
@@ -222,6 +227,10 @@ test("batch reviews run concurrently up to the configured limit and findings kee
       calls++
       active++
       peak = Math.max(peak, active)
+      if (active === PARALLEL_BATCHES) {
+        releaseWave()
+      }
+      await within(waveStarted, "the concurrent batch wave", STALL_LIMIT_MS)
       const index = Number(BATCH_INDEX.exec(request.label)?.[1]) - 1
       await new Promise((resolve) =>
         setTimeout(resolve, index === 0 || index === total - 1 ? SLOW_REVIEW_MS : FAST_REVIEW_MS),
