@@ -9,10 +9,10 @@ import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
 import type { RoleEvent } from "./roleContract.ts"
+import type { JsonRecord } from "./roleSession.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
 type CompactionEvent = Extract<RoleEvent, { kind: "compaction" }>
-type RecordFields = Record<string, unknown>
 
 /** A `system/init` record: the session's identity and what it may use. */
 interface RoleInitLine {
@@ -41,7 +41,7 @@ interface RoleControlLine {
   /** Set when the process refused the request; undefined on success. */
   readonly error: string | undefined
   /** The payload of a successful request, such as the initialize reply. */
-  readonly response: RecordFields
+  readonly response: JsonRecord
 }
 
 interface RoleEventLine {
@@ -81,7 +81,7 @@ function parseRoleStreamLine(line: string): RoleStreamLine {
   }
 }
 
-function parseSystemRecord(record: RecordFields): RoleStreamLine {
+function parseSystemRecord(record: JsonRecord): RoleStreamLine {
   switch (record.subtype) {
     case "init":
       return initLine(record)
@@ -92,7 +92,7 @@ function parseSystemRecord(record: RecordFields): RoleStreamLine {
   }
 }
 
-function initLine(record: RecordFields): RoleInitLine {
+function initLine(record: JsonRecord): RoleInitLine {
   const sessionId = requiredString(record, "session_id")
   const cwd = requiredString(record, "cwd")
   const permissionMode = requiredString(record, "permissionMode")
@@ -112,7 +112,7 @@ function initLine(record: RecordFields): RoleInitLine {
   return { kind: "init", sessionId, cwd, permissionMode, model, tools, mcpServers }
 }
 
-function assistantEvent(record: RecordFields): AssistantEvent {
+function assistantEvent(record: JsonRecord): AssistantEvent {
   const message = requiredRecord(record, "message")
   const { stop_reason: stopReason } = message
   if (stopReason !== null && typeof stopReason !== "string") {
@@ -129,7 +129,7 @@ function assistantEvent(record: RecordFields): AssistantEvent {
 }
 
 /** A message's own usage, or none when the record reports no usage. */
-function messageTokens(message: RecordFields): TokenTotals {
+function messageTokens(message: JsonRecord): TokenTotals {
   if (message.usage === undefined) {
     return emptyTokens()
   }
@@ -153,7 +153,7 @@ function textOf(content: unknown): string {
   return text
 }
 
-function compactionEvent(record: RecordFields): CompactionEvent {
+function compactionEvent(record: JsonRecord): CompactionEvent {
   const metadata = requiredRecord(record, "compact_metadata")
   const { trigger, pre_tokens: preTokens } = metadata
   if (trigger !== "auto" && trigger !== "manual") {
@@ -168,7 +168,7 @@ function compactionEvent(record: RecordFields): CompactionEvent {
 /** The error text a control response carries when its error is not a string. */
 const UNSPECIFIED_CONTROL_ERROR = "unspecified error"
 
-function resultLine(record: RecordFields): RoleResultLine {
+function resultLine(record: JsonRecord): RoleResultLine {
   const succeeded = record.subtype === "success" && record.is_error === false
   let outcome: TurnOutcome = "failed"
   let failure: string | undefined
@@ -186,7 +186,7 @@ function resultLine(record: RecordFields): RoleResultLine {
   }
 }
 
-function failureText(record: RecordFields): string {
+function failureText(record: JsonRecord): string {
   if (typeof record.result === "string" && record.result !== "") {
     return record.result
   }
@@ -200,7 +200,7 @@ function failureText(record: RecordFields): string {
  * Per-turn usage. Anthropic's output count already includes thinking tokens, so `output` is the
  * remainder after `reasoning`, keeping the five counters a partition of the billed total.
  */
-function tokensOf(usage: RecordFields): TokenTotals {
+function tokensOf(usage: JsonRecord): TokenTotals {
   const outputTokens = counter(usage, "output_tokens")
   const details = usage.output_tokens_details
   if (details !== undefined && !isPlainRecord(details)) {
@@ -222,7 +222,7 @@ function tokensOf(usage: RecordFields): TokenTotals {
   }
 }
 
-function controlLine(record: RecordFields): RoleControlLine {
+function controlLine(record: JsonRecord): RoleControlLine {
   const response = requiredRecord(record, "response")
   const requestId = requiredString(response, "request_id")
   if (response.subtype === "success") {
@@ -243,7 +243,7 @@ function controlLine(record: RecordFields): RoleControlLine {
   throw new Error("role control response has an unknown subtype")
 }
 
-function counter(fields: RecordFields, key: string): number {
+function counter(fields: JsonRecord, key: string): number {
   const value = fields[key]
   if (!isNonNegativeSafeInteger(value)) {
     throw new Error(`role usage ${key} is not a non-negative integer`)
@@ -251,7 +251,7 @@ function counter(fields: RecordFields, key: string): number {
   return value
 }
 
-function requiredRecord(fields: RecordFields, key: string): RecordFields {
+function requiredRecord(fields: JsonRecord, key: string): JsonRecord {
   const value = fields[key]
   if (!isPlainRecord(value)) {
     throw new Error(`role stream field ${key} is not a record`)
@@ -259,7 +259,7 @@ function requiredRecord(fields: RecordFields, key: string): RecordFields {
   return value
 }
 
-function requiredArray(fields: RecordFields, key: string): unknown[] {
+function requiredArray(fields: JsonRecord, key: string): unknown[] {
   const value = fields[key]
   if (!Array.isArray(value)) {
     throw new Error(`role stream field ${key} is not an array`)
@@ -267,7 +267,7 @@ function requiredArray(fields: RecordFields, key: string): unknown[] {
   return value
 }
 
-function requiredString(fields: RecordFields, key: string): string {
+function requiredString(fields: JsonRecord, key: string): string {
   const value = fields[key]
   if (typeof value !== "string" || value === "") {
     throw new Error(`role stream field ${key} is not a non-empty string`)
