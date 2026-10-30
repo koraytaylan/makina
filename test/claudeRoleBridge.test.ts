@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
+import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { mapSequentially } from "../src/sequential.ts"
@@ -14,7 +15,6 @@ import {
   callTool,
   closeBridges,
   initialize,
-  NEWEST_REVISION,
   OLDER_REVISION,
   openBridge,
   recordingRoleInvoker,
@@ -118,7 +118,7 @@ test("initialize negotiates the client's revision, or the newest one the server 
     protocolVersion: OLDER_REVISION,
   })
   expect((await initialize(bridge, role, UNKNOWN_REVISION)).result).toMatchObject({
-    protocolVersion: NEWEST_REVISION,
+    protocolVersion: MCP_PROTOCOL_VERSIONS[0],
   })
 })
 

@@ -1,5 +1,6 @@
 import { BEARER_SCHEME, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
 import type { McpToolCallResult, McpToolDefinition } from "../src/claude/contract.ts"
+import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { AWAIT_MS } from "./claudeBridgeHarness.ts"
@@ -12,8 +13,7 @@ const DEFINITIONS: readonly McpToolDefinition[] = [
   { name: "status", description: "report status", inputSchema: { type: "object" } },
 ]
 
-/** Protocol revisions: the newest one the server speaks, an older one it speaks, and one it does not. */
-const NEWEST_REVISION = "2025-06-18"
+/** Protocol revisions: an older one the server speaks, and one it does not. */
 const OLDER_REVISION = "2024-11-05"
 const UNKNOWN_REVISION = "1999-01-01"
 /** Lower-case hex digits in a bearer credential (256 random bits). */
@@ -109,7 +109,7 @@ async function answerOf(pending: Promise<Response>): Promise<Answer> {
 function initialize(
   bridge: RoleBridge,
   role: Role,
-  protocolVersion = NEWEST_REVISION,
+  protocolVersion: string = MCP_PROTOCOL_VERSIONS[0],
 ): Promise<Answer> {
   return answerOf(
     rpc(bridge, role, {
@@ -149,7 +149,6 @@ export {
   DEFINITIONS,
   initialize,
   LIST_BODY,
-  NEWEST_REVISION,
   OLDER_REVISION,
   openBridge,
   recordingRoleInvoker,
