@@ -229,8 +229,9 @@ async function superviseRole(role: LiveRole, state: SupervisorState): Promise<vo
   try {
     await restart.started
   } catch (error) {
-    // A restart cancelled by a close is closed by that close, which also waits for it.
-    if (role.state === "closing") {
+    // A restart cancelled by a close is closed by that close, which also waits for it. The close promise
+    // is set exactly while the role is closing, and a read here sees it after the await.
+    if (role.close !== undefined) {
       return
     }
     return failStartedRole(state, role, error)
