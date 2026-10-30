@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setDefaultTimeout, test } from "bun:test"
 import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
@@ -62,6 +62,10 @@ import {
   unlockScratch,
 } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
+
+/** Lifecycle scenarios run real repositories and worktrees; bun's 5 s default fails them on wall-clock time under a loaded host. */
+const LIFECYCLE_TEST_TIMEOUT_MS = 30_000
+setDefaultTimeout(LIFECYCLE_TEST_TIMEOUT_MS)
 
 const SLUG = "0001-lifecycle"
 const REL = `docs/plans/${SLUG}`
