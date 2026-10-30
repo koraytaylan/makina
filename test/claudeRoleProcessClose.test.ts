@@ -228,7 +228,9 @@ test("a role whose exit could not remove its pid record stays tracked, refused w
   )
   expect(supervisor.process(SESSION_ID)).toBe(handle)
   expect(supervisor.handles(SESSION_ID)).toHaveLength(1)
-  await expect(within(supervisor.end(SESSION_ID), "end")).rejects.toThrow("Path is a directory")
+  await expect(within(supervisor.end(SESSION_ID), "end")).rejects.toThrow(
+    `refused: pid record ${join(spec.stateDir, PID_RECORD_FILE)} could not be removed, so it is kept: `,
+  )
   expect(supervisor.process(SESSION_ID)).toBe(handle)
   expect((await stat(join(spec.stateDir, PID_RECORD_FILE))).isDirectory()).toBe(true)
 })

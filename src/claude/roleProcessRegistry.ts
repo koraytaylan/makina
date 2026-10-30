@@ -10,7 +10,7 @@ import { readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { settleAll } from "../dispose.ts"
-import { asRefusal } from "../errorMessage.ts"
+import { asRefusal, errorCode } from "../errorMessage.ts"
 import {
   PRIVATE_FILE_MODE,
   readBoundedStateFile,
@@ -105,8 +105,19 @@ async function writePidRecord(stateDir: string, record: Omit<PidRecord, "owner">
   })
 }
 
+/** Removes the pid record; a failed removal is refused naming the record and its errno, with the record kept. */
 async function removePidRecord(stateDir: string): Promise<void> {
-  await rm(pidRecordPath(stateDir), { force: true })
+  const path = pidRecordPath(stateDir)
+  try {
+    await rm(path, { force: true })
+  } catch (error) {
+    throw new Error(
+      asRefusal(`pid record ${path} could not be removed, so it is kept: ${errorCode(error)}`),
+      {
+        cause: error,
+      },
+    )
+  }
 }
 
 /** The record, or undefined when none exists; an unreadable or malformed record throws and is kept. */
