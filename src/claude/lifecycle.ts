@@ -17,6 +17,7 @@ import type {
   ClaudeHostParts,
   ClaudeServerLifecycle,
   CreateClaudeHost,
+  LineWriter,
   McpToolDefinition,
 } from "./contract.ts"
 import type { serveMcp } from "./mcpServe.ts"
@@ -52,9 +53,6 @@ interface ClaudeServerDeps {
    */
   readonly roles?: RoleSupervisor
 }
-
-/** The reply writer the MCP loop drives, as the lifecycle contract types it. */
-type LineWriter = Parameters<ClaudeServerLifecycle["run"]>[1]
 
 /** Unload is idempotent: the first call runs the ordered teardown, later calls share its promise. */
 function unloadOnce(steps: readonly (() => Promise<unknown>)[]): () => Promise<void> {

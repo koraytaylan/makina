@@ -150,6 +150,7 @@ export type {
   CreateClaudeHost,
   JsonRpcId,
   JsonRpcResponse,
+  LineWriter,
   McpToolCallResult,
   McpToolDefinition,
   ToMcpTool,
