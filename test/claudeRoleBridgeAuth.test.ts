@@ -33,7 +33,6 @@ const OVER_CAP_PADDING = MAX_MCP_LINE_BYTES
 /** A Bearer header with no token after the scheme, which the credential check refuses. */
 const EMPTY_BEARER = `${BEARER_SCHEME} `
 
-/** Body of a `task` tools/call request; the id tells the requests of one burst apart. */
 /** Registers a role with one `task` tool, initializes it, and returns the headers of its raw requests. */
 async function initializedRoleHeaders(
   bridge: ReturnType<typeof openBridge>,
@@ -45,6 +44,7 @@ async function initializedRoleHeaders(
   return roleHeaders(token, sessionId)
 }
 
+/** Body of a `task` tools/call request; the id tells the requests of one burst apart. */
 const toolCallBody = (id: number): string =>
   JSON.stringify({
     jsonrpc: "2.0",
