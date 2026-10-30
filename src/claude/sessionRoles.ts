@@ -173,7 +173,7 @@ export async function reserveRole(input: SessionSpec): Promise<RoleReservation> 
 
 /**
  * Admits one turn. A repeated admission of a confirmed id is a no-op, so a retry never resubmits
- * work; a new turn waits for the running one, and needs the role's environment.
+ * work; a new turn is refused while the role's last turn is still running, and needs the role's environment.
  */
 export async function promptRole(
   runtime: ClaudeRoleRuntime,
