@@ -143,6 +143,13 @@ async function readRoleRecord(spec: RoleSpec): Promise<{ readonly turnSent: bool
   return { turnSent: record.turnSent }
 }
 
+/** Refuses a start whose signal aborted, before any process is spawned. */
+function throwIfStartAborted(signal: AbortSignal): void {
+  if (signal.aborted) {
+    throw new Error("role start was aborted before any process was spawned")
+  }
+}
+
 function spawnChild(
   executable: string,
   spec: RoleSpec,
@@ -226,9 +233,7 @@ export async function startSession(
     throw new Error(asRefusal(`role process for ${session.spec.sessionId} was already started`))
   }
   validateSpec(spec)
-  if (signal.aborted) {
-    throw new Error("role start was aborted before any process was spawned")
-  }
+  throwIfStartAborted(signal)
   const flags = session.flagsOf(spec)
   const record = await readRoleRecord(spec)
   const resuming = record?.turnSent === true
@@ -246,6 +251,8 @@ export async function startSession(
   if (record === undefined) {
     await writeRoleRecord(spec, false)
   }
+  // A stop that landed while the state files were written spawns nothing.
+  throwIfStartAborted(signal)
   session.spec = spec
   session.turnSent = resuming
   session.flags = flags
