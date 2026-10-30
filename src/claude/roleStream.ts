@@ -277,12 +277,5 @@ function requiredString(fields: JsonRecord, key: string): string {
   return value
 }
 
-export type {
-  RoleControlLine,
-  RoleEventLine,
-  RoleIgnoredLine,
-  RoleInitLine,
-  RoleResultLine,
-  RoleStreamLine,
-}
+export type { RoleControlLine, RoleInitLine, RoleResultLine, RoleStreamLine }
 export { parseRoleStreamLine }
