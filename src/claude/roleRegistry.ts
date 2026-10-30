@@ -24,7 +24,7 @@ import {
 const MAX_FACT_LENGTH = 128
 /** The exact fields of a host_facts call: the two facts and the bridge token. */
 const FACT_FIELDS = ["model", "effort", "token"] as const
-/** Refusal text of a host_facts call without the bridge token. */
+/** Refusal text of any bridge request whose bearer or bridge token is missing or wrong: the HTTP 401 body and each bridge tool's refusal. */
 const UNAUTHORIZED_MESSAGE = "bridge token missing or wrong"
 /** Refusal text of a host_facts call whose arguments are not the exact, bounded text fields. */
 const FACTS_INVALID_MESSAGE = `host_facts arguments must be exactly model and effort text of 1 to ${MAX_FACT_LENGTH} characters`
