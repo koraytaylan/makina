@@ -17,7 +17,7 @@ const MAX_FAILURE_DIAGNOSTIC_CHARACTERS = 500
 function failureText(record: JsonRecord): string {
   const diagnostics: string[] = []
   if (typeof record.result === "string" && record.result !== "") {
-    diagnostics.push(record.result)
+    diagnostics.push(excerpt(record.result, MAX_FAILURE_DIAGNOSTIC_CHARACTERS))
   }
   if (Array.isArray(record.errors)) {
     for (const error of record.errors.slice(0, MAX_FAILURE_DIAGNOSTICS)) {
