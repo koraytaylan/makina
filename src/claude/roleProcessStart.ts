@@ -269,7 +269,7 @@ export async function startSession(
  * is started with `--session-id` (Claude has no transcript to resume), a start after an answered turn
  * with `--resume` (its transcript exists, so `--session-id` would be refused as in use).
  */
-export function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void> {
+function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void> {
   return writeFileAtomic(
     stateFiles(spec.stateDir).role,
     JSON.stringify({ sessionId: spec.sessionId, turnSent }),
