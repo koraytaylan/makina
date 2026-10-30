@@ -4,9 +4,7 @@
 
 import { asRefusal } from "../errorMessage.ts"
 import { ignoreRejection } from "../noop.ts"
-import { SessionInterruptedError, TURN_INTERRUPTED_MESSAGE } from "../sessions.ts"
-import type { RoleSpec, TurnEvent } from "./roleContract.ts"
-import { writeRoleRecord } from "./roleProcessStart.ts"
+import type { TurnEvent } from "./roleContract.ts"
 import {
   MAX_ROLE_TURN_BYTES,
   ROLE_CONTROL_TIMEOUT_MS,
@@ -15,7 +13,6 @@ import {
   sendControl,
   settlesWithin,
   signalGroupRecorded,
-  stdinOpen,
   TERMINATE_GRACE_MS,
   type Turn,
   untilAborted,
@@ -54,43 +51,6 @@ async function terminateGroup(session: Session, pid: number | undefined): Promis
   }
 }
 
-/** Drops a turn reserved by sendTurn that never reached the process's stdin. */
-function releaseTurn(session: Session, turn: Turn): void {
-  session.turns.delete(turn.admissionId)
-  if (session.pendingTurn === turn) {
-    session.pendingTurn = undefined
-  }
-}
-
-/**
- * Records the session's first turn as sent, but only while stdin is open. A stop or close that lands
- * while the record is written takes the turn back, so the record never claims a turn Claude never received.
- */
-async function recordFirstTurn(session: Session, spec: RoleSpec, turn: Turn): Promise<void> {
-  if (!stdinOpen(session)) {
-    releaseTurn(session, turn)
-    throw new Error(asRefusal("role stdin is closed"))
-  }
-  try {
-    await writeRoleRecord(spec, true)
-  } catch (error) {
-    releaseTurn(session, turn)
-    throw error
-  }
-  if (turn.interruptRequested || !stdinOpen(session)) {
-    try {
-      await writeRoleRecord(spec, false)
-    } finally {
-      releaseTurn(session, turn)
-    }
-    if (turn.interruptRequested) {
-      throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
-    }
-    throw new Error(asRefusal("role stdin is closed"))
-  }
-  session.turnSent = true
-}
-
 export async function sendTurn(session: Session, admissionId: string, text: string): Promise<void> {
   requireLive(session)
   const { spec } = session
@@ -112,13 +72,10 @@ export async function sendTurn(session: Session, admissionId: string, text: stri
   if (session.pendingTurn !== undefined) {
     throw new Error(asRefusal("a turn is already in flight; one turn runs at a time"))
   }
-  // Reserved before the first await, so a concurrent send is refused while this one records its turn.
+  // Reserved before the write, so a concurrent send is refused while this one is written.
   const turn = newTurn(admissionId, session.events.length)
   session.turns.set(admissionId, turn)
   session.pendingTurn = turn
-  if (!session.turnSent) {
-    await recordFirstTurn(session, spec, turn)
-  }
   await writeLine(session, {
     type: "user",
     message: { role: "user", content: text },

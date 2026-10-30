@@ -110,8 +110,15 @@ export interface Session {
   child: ChildProcess | undefined
   streamLog: WriteStream | undefined
   pendingTurn: Turn | undefined
-  /** Whether a user turn was written, so Claude holds a transcript that only `--resume` can continue. */
+  /**
+   * Whether Claude answered a turn, so it persisted the transcript that only `--resume` can continue. A
+   * turn written but never answered leaves no such transcript, so a restart starts a new session.
+   */
   turnSent: boolean
+  /** Writes the record of the first answered turn; set by startSession before the process is spawned. */
+  writeAnswer: (() => Promise<void>) | undefined
+  /** The answered-turn record write in flight; the exit settles only after it, so a restart reads it. */
+  recording: Promise<void>
   failure: string | undefined
   closing: boolean
   exitRecord: ExitEvent | undefined

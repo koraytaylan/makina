@@ -49,6 +49,8 @@ function newRoleProcess(
     streamLog: undefined,
     pendingTurn: undefined,
     turnSent: false,
+    writeAnswer: undefined,
+    recording: Promise.resolve(),
     failure: undefined,
     closing: false,
     exitRecord: undefined,

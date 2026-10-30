@@ -3,7 +3,12 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
+import {
+  PID_RECORD_FILE,
+  processIdentity,
+  readPidRecord,
+  signalRoleGroup,
+} from "../src/claude/roleProcessRegistry.ts"
 import {
   AUTO_MEMORY_VARIABLE,
   MAX_ROLE_RECORD_BYTES,
@@ -152,6 +157,27 @@ test("a restart before any turn was written starts the session with --session-id
     startRole(again, { ...spec, env: { ...spec.env, [STUB_RECORD]: recordPath } }, NO_SIGNAL),
     "restart",
   )
+  const launch = await launchRecord(recordPath)
+  expect(launch.argv).toContain("--session-id")
+  expect(launch.argv).not.toContain("--resume")
+  await within(again.close(CLOSE_GRACE_MS), "close")
+})
+
+test("a first turn Claude never answers leaves no turn record, so a restart starts a new session", async () => {
+  const recordPath = join(await realpath(await scratch()), "resume.json")
+  const hang = { [STUB_MODE]: "hang-turn", [STUB_RECORD]: recordPath }
+  const { spec, role, root } = await startStub(scratch, hang)
+  await within(role.send("admission-1", "remember"), "send")
+  const pid = (await within(readPidRecord(spec.stateDir), "pid record"))?.pid ?? 0
+  signalRoleGroup(pid, "SIGKILL")
+  await within(role.exited, "exit")
+  expect(JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))).toEqual({
+    sessionId: spec.sessionId,
+    turnSent: false,
+  })
+  const executable = await writeClaudeLauncher(root)
+  const again = createRoleProcessFactory(() => stubFlags())(executable)
+  await within(startRole(again, { ...spec, env: { ...spec.env, ...hang } }, NO_SIGNAL), "restart")
   const launch = await launchRecord(recordPath)
   expect(launch.argv).toContain("--session-id")
   expect(launch.argv).not.toContain("--resume")

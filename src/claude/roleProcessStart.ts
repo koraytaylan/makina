@@ -255,6 +255,7 @@ export async function startSession(
   throwIfStartAborted(signal)
   session.spec = spec
   session.turnSent = resuming
+  session.writeAnswer = () => writeRoleRecord(spec, true)
   session.flags = flags
   session.child = spawnChild(session.executable, spec, flags, resuming)
   session.streamLog = createWriteStream(paths.stream, { flags: "a", mode: PRIVATE_FILE_MODE })
@@ -272,9 +273,9 @@ export async function startSession(
 }
 
 /**
- * Writes the record before the state it describes changes. A turn-less start is restarted with
- * `--session-id` (Claude has no transcript to resume), a start after a written turn with `--resume`
- * (its transcript exists, so `--session-id` would be refused as in use).
+ * Writes the record before the state it describes changes. A start whose record names no answered turn
+ * is started with `--session-id` (Claude has no transcript to resume), a start after an answered turn
+ * with `--resume` (its transcript exists, so `--session-id` would be refused as in use).
  */
 export function writeRoleRecord(spec: RoleSpec, turnSent: boolean): Promise<void> {
   return writeFileAtomic(

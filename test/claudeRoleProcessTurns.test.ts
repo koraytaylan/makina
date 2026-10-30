@@ -12,7 +12,6 @@ import {
   MAX_TERMINAL_EVENTS_PAST_BOUND,
 } from "../src/claude/roleSession.ts"
 import { asRefusal } from "../src/errorMessage.ts"
-import { TURN_INTERRUPTED_MESSAGE } from "../src/sessions.ts"
 import {
   ABORT_AFTER_MS,
   CLOSE_GRACE_MS,
@@ -162,21 +161,20 @@ test("a second send while the first turn is still being recorded is refused and 
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
 
-test("a stop that lands while the first turn is recorded keeps that turn from reaching the process", async () => {
+test("a first turn interrupted after Claude answers it is recorded as sent, so a restart resumes it", async () => {
   const { spec, role } = await startStub(scratch)
   const sent = role.send("admission-a", "task")
   const interrupted = role.interrupt(NO_SIGNAL)
-  await expect(sent).rejects.toThrow(TURN_INTERRUPTED_MESSAGE)
+  await within(sent, "send")
   await within(interrupted, "interrupt")
+  const turn = await within(role.awaitTurn("admission-a", NO_SIGNAL), "turn")
+  expect(turn.outcome).toBe("interrupted")
+  // The exit settles only after the answered-turn record is written, so the close is the read's barrier.
+  await within(role.close(CLOSE_GRACE_MS), "close")
   expect(JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))).toEqual({
     sessionId: spec.sessionId,
-    turnSent: false,
+    turnSent: true,
   })
-  expect(turnEventsOf(role)).toEqual([])
-  const turn = await runTurn(role, "admission-b", "task")
-  expect(turn.outcome).toBe("succeeded")
-  expect(turnEventsOf(role).map((event) => event.admissionId)).toEqual(["admission-b"])
-  await within(role.close(CLOSE_GRACE_MS), "close")
 })
 
 test("a start aborted before the spawn spawns nothing and writes nothing", async () => {
