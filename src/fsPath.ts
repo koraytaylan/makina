@@ -1,17 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { constants, lstatSync, readlinkSync, realpathSync, type Stats } from "node:fs"
-import {
-  chmod,
-  type FileHandle,
-  lstat,
-  open,
-  readlink,
-  realpath,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
+import { chmod, type FileHandle, lstat, open, rename, rm, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { failAfterCleanup } from "./dispose.ts"
 import { asRefusal } from "./errorMessage.ts"
@@ -149,40 +138,24 @@ export const MAX_SYMLINK_HOPS = 40
  * The canonical form of a path that may not exist: its deepest existing ancestor resolved through
  * links, with the missing segments appended, so a link inside a checkout cannot smuggle a write out
  * of it. A dangling link is followed to its target, which may lie outside the checkout. Only an
- * absent path walks upward; every other failure propagates.
+ * absent path walks upward; every other failure propagates. This is the single resolver; the async
+ * {@link canonicalPath} delegates to it.
  * @throws {Error} The failure of a non-absent path, or an `ELOOP` error once the chain exceeds
  * {@link MAX_SYMLINK_HOPS}.
  */
-export async function canonicalPath(
-  path: string,
-  missing: string[] = [],
-  hops = 0,
-): Promise<string> {
-  try {
-    return join(await realpath(path), ...missing)
-  } catch (error) {
-    if (!isAbsentPathError(error) || dirname(path) === path) {
-      throw error
-    }
-    const link = await lstatIfPresent(path)
-    if (link?.isSymbolicLink()) {
-      if (hops >= MAX_SYMLINK_HOPS) {
-        throw symlinkChainError(path)
-      }
-      const target = resolve(dirname(path), await readlink(path))
-      return canonicalPath(target, missing, hops + 1)
-    }
-    return canonicalPath(dirname(path), [basename(path), ...missing], hops)
-  }
+export function canonicalPathSync(path: string): string {
+  return canonicalWalk(path, [], 0)
 }
 
 /**
- * Synchronous {@link canonicalPath} for guards that cannot await: the same symlink
- * following and the same rule that only an absent path walks upward.
- * @throws {Error} The failure of a non-absent path, or an `ELOOP` error once the chain exceeds
- * {@link MAX_SYMLINK_HOPS}.
+ * {@link canonicalPathSync} as a promise: the same resolution and the same rejections, for callers on
+ * an async path.
  */
-export function canonicalPathSync(path: string, missing: string[] = [], hops = 0): string {
+export function canonicalPath(path: string): Promise<string> {
+  return Promise.resolve().then(() => canonicalPathSync(path))
+}
+
+function canonicalWalk(path: string, missing: readonly string[], hops: number): string {
   try {
     return join(realpathSync(path), ...missing)
   } catch (error) {
@@ -195,9 +168,9 @@ export function canonicalPathSync(path: string, missing: string[] = [], hops = 0
         throw symlinkChainError(path)
       }
       const target = resolve(dirname(path), readlinkSync(path))
-      return canonicalPathSync(target, missing, hops + 1)
+      return canonicalWalk(target, missing, hops + 1)
     }
-    return canonicalPathSync(dirname(path), [basename(path), ...missing], hops)
+    return canonicalWalk(dirname(path), [basename(path), ...missing], hops)
   }
 }
 

@@ -13,6 +13,7 @@ import { join } from "node:path"
 import process from "node:process"
 import {
   canonicalPath,
+  canonicalPathSync,
   isAbsentPathError,
   isMissingFileError,
   MAX_SYMLINK_HOPS,
@@ -206,25 +207,57 @@ test("canonicalPath fails closed with ELOOP on a dangling link chain it cannot r
   await symlink(join(root, "b"), join(root, "a"))
   await symlink(join(root, "a"), join(root, "b"))
   await expect(canonicalPath(join(root, "a"))).rejects.toMatchObject({ code: "ELOOP" })
+  expect(() => canonicalPathSync(join(root, "a"))).toThrow("too many symbolic links")
 })
 
-test("canonicalPath caps a dangling chain of links at its hop bound", async () => {
-  const root = await scratch()
-  // A chain one hop longer than the cap, ending at a path that does not exist.
-  const chainLength = MAX_SYMLINK_HOPS + 1
+/**
+ * A chain of `count` links where link i points at `missing/../link{i+1}`. The kernel stops at the absent
+ * `missing` segment after one hop, so each link is followed by canonicalPath's own walk and the hop bound
+ * is what ends the chain. The chain's last link points at a path that does not exist.
+ */
+async function lexicalChain(root: string, count: number): Promise<void> {
   await Promise.all(
-    Array.from({ length: chainLength }, (_, index) =>
-      symlink(join(root, `link${index + 1}`), join(root, `link${index}`)),
+    Array.from({ length: count }, (_, index) =>
+      symlink(`missing/../link${index + 1}`, join(root, `link${index}`)),
     ),
   )
-  await expect(canonicalPath(join(root, "link0"))).rejects.toMatchObject({ code: "ELOOP" })
-  // A chain at the cap resolves to its missing target.
-  const shortTargets = [
-    ...Array.from({ length: MAX_SYMLINK_HOPS - 1 }, (_, index) => join(root, `short${index + 1}`)),
-    join(root, "end"),
-  ]
-  await Promise.all(shortTargets.map((next, index) => symlink(next, join(root, `short${index}`))))
-  expect(await canonicalPath(join(root, "short0"))).toBe(join(await realpath(root), "end"))
+}
+
+test("canonicalPath caps a chain of links at its hop bound, failing with ELOOP and the cap's message", async () => {
+  const root = await scratch()
+  // Links 0 to MAX_SYMLINK_HOPS: the walk follows MAX_SYMLINK_HOPS hops and refuses the link it cannot follow.
+  await lexicalChain(root, MAX_SYMLINK_HOPS + 1)
+  const capped = join(root, `link${MAX_SYMLINK_HOPS}`)
+  const message = `${capped} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`
+  await expect(canonicalPath(join(root, "link0"))).rejects.toMatchObject({ code: "ELOOP", message })
+  expect(() => canonicalPathSync(join(root, "link0"))).toThrow(message)
+})
+
+test("canonicalPath resolves a chain of exactly the hop bound to its missing target", async () => {
+  const root = await scratch()
+  await lexicalChain(root, MAX_SYMLINK_HOPS)
+  const expected = join(await realpath(root), `link${MAX_SYMLINK_HOPS}`)
+  expect(await canonicalPath(join(root, "link0"))).toBe(expected)
+  expect(canonicalPathSync(join(root, "link0"))).toBe(expected)
+})
+
+test("canonicalPathSync resolves an absent path through its existing ancestor and a dangling link", async () => {
+  const root = await scratch()
+  const checkout = join(root, "checkout")
+  const outside = join(root, "outside")
+  await mkdir(join(checkout, "plain"), { recursive: true })
+  await mkdir(outside)
+  const realOutside = await realpath(outside)
+  await symlink(join(outside, "newfile"), join(checkout, "absolute-link"))
+  // Only an absent path walks upward: the missing segments hang off the deepest existing ancestor.
+  expect(canonicalPathSync(join(checkout, "plain", "missing", "deeper"))).toBe(
+    join(await realpath(checkout), "plain", "missing", "deeper"),
+  )
+  expect(canonicalPathSync(join(checkout, "absolute-link", "deeper"))).toBe(
+    join(realOutside, "newfile", "deeper"),
+  )
+  // A failure that does not prove absence propagates instead of walking up.
+  expect(() => canonicalPathSync(`${checkout}/bad\0name`)).toThrow()
 })
 
 test("a bounded state read returns a file within its bound and undefined when it is missing", async () => {
