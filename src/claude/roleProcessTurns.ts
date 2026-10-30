@@ -105,8 +105,8 @@ export async function sendTurn(session: Session, admissionId: string, text: stri
   await writeLine(session, {
     type: "user",
     message: { role: "user", content: text },
-    parentToolUseId: null,
-    sessionId: "",
+    parent_tool_use_id: null,
+    session_id: "",
   })
 }
 

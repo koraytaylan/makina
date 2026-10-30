@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs"
 import process from "node:process"
 import { ROLE_PERMISSION_MODE } from "../../src/claude/roleSession.ts"
-import { wireLine } from "../../src/claude/roleWire.ts"
+import { wireLine } from "./claudeWire.ts"
 import { STUB_INIT, STUB_MCP_STATUS, STUB_TOOLS } from "./claudeStubNames.ts"
 import type { StubState } from "./claudeStubTurns.ts"
 

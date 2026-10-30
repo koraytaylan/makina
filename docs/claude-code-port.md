@@ -341,8 +341,9 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
 3. **Session end and the held poll.** Claude Code waits for an in-flight `host_poll`
    before it sends SIGINT, so the hold sets the exit delay. The shipped hold is 250 ms
    (`BRIDGE_POLL_WAIT_MS`; each hold ends in one empty reply, so the loop polls about four
-   times a second). Measured on 2.1.312 with a trivial print-mode prompt, median of five
-   wall times: 25.9 s at the former 25 s hold, 5.3 s at 1 s, 4.6 s at 250 ms, against 4.7 s
+   times a second). Measured on 2.1.312 with a trivial print-mode prompt, median of the
+   recorded wall times (four runs at 25 s, five each otherwise): 25.9 s at the former
+   25 s hold, 5.3 s at 1 s, 4.6 s at 250 ms, against 4.7 s
    with no makina plugin on the same machine. Blocker: the 3 s exit target is below the
    no-plugin baseline measured here, so the user must confirm or re-scope that target.
 4. **Bridge credential scope and the session id after `/clear`.** The mod API

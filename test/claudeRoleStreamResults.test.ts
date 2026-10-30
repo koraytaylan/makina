@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
-import { wireLine } from "../src/claude/roleWire.ts"
+import { wireLine } from "./fixtures/claudeWire.ts"
 
 const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
 

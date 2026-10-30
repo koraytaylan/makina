@@ -8,7 +8,6 @@ import type { WriteStream } from "node:fs"
 import type { Readable, Writable } from "node:stream"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import type { RoleEvent, RoleFlags, RoleProcess, RoleSpec } from "./roleContract.ts"
-import { wireLine } from "./roleWire.ts"
 
 interface ControlWaiter {
   readonly resolve: (response: JsonRecord) => void
@@ -153,7 +152,7 @@ export async function sendControl(
     }, timeoutMs)
   })
   try {
-    await writeLine(session, { type: "control_request", requestId, request })
+    await writeLine(session, { type: "control_request", request_id: requestId, request })
     const answer = Promise.race([reply, deadline])
     if (signal === undefined) {
       return await answer
@@ -185,7 +184,7 @@ export function writeLine(session: Session, record: JsonRecord): Promise<void> {
     return Promise.reject(new Error(asRefusal("role stdin is closed")))
   }
   return new Promise((resolve, reject) => {
-    stdin.write(`${wireLine(record)}\n`, (error) => {
+    stdin.write(`${JSON.stringify(record)}\n`, (error) => {
       if (error) {
         failSession(session, `role stdin write failed: ${errorMessage(error)}`)
         reject(error)

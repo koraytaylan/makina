@@ -13,8 +13,9 @@ function isBoundedNonEmptyString(value: unknown, max: number): value is string {
 
 /**
  * Longest a held host_poll waits before returning empty. Session exit waits for an in-flight host_poll,
- * so this sets the exit delay. Measured on host 2.1.312, a trivial prompt's exit took 25.7 s at the former
- * 25 s hold, 5.3 s at 1 s and 4.6 s at 250 ms (median of five each), against 4.7 s with no makina plugin
+ * so this sets the exit delay. Measured on host 2.1.312, a trivial prompt's exit took 25.9 s at the former
+ * 25 s hold, 5.3 s at 1 s and 4.6 s at 250 ms (median of the recorded runs: four at 25 s, five each otherwise),
+ * against 4.7 s with no makina plugin
  * on the same machine. Each hold ends in one empty reply, so a shorter hold only raises the poll rate.
  * It must stay below HOST_REQUEST_TIMEOUT_MS.
  */
