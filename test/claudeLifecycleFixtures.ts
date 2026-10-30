@@ -54,10 +54,6 @@ function fakeQueue(events: string[] = []): { queue: BridgeProducer; calls: strin
       calls.push(`enqueue:${payload.kind}`)
       return { ok: true, id: `queued-${calls.length}`, status: "queued" }
     },
-    awaitAck: () => {
-      calls.push("awaitAck")
-      return Promise.resolve("acked")
-    },
     poll: (args) => {
       calls.push(`poll:${args.loopId}`)
       const result: HostPollResult = { ok: true, items: [], closed: false }

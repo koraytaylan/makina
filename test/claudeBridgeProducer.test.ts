@@ -4,25 +4,13 @@ import {
   type BridgeProducer,
   createBridgeQueue,
   type EnqueueResult,
-  MAX_ACK_WAIT_MS,
 } from "../src/claude/bridgeQueue.ts"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
-import {
-  AWAIT_MS,
-  closeQueues,
-  created,
-  FRACTIONAL_WAIT_MS,
-  UNCANCELLED,
-} from "./claudeBridgeHarness.ts"
+import { AWAIT_MS, closeQueues, created, UNCANCELLED } from "./claudeBridgeHarness.ts"
 import { within } from "./timing.ts"
 
 /** Loop identity the held polls use. */
 const LOOP = "producer-loop"
-/** Wait bounds the RangeError test names: below zero, not an integer, and one past the cap. */
-const NEGATIVE_WAIT_MS = -1
-const OVER_CAP_WAIT_MS = MAX_ACK_WAIT_MS + 1
-/** A request id the producer never issued. */
-const NEVER_ISSUED_ID = "req-999"
 /** Refusal text of a payload that is not a known request kind. */
 const UNKNOWN_KIND_MESSAGE = "host request payload is not a known request kind"
 /** Refusal text of a closed queue. */
@@ -140,76 +128,6 @@ test("enqueue: a closed queue refuses as closed, and nothing is queued", async (
     message: CLOSED_MESSAGE,
   })
   expect(queue.status([])).toMatchObject({ ok: true, queued: 0, closed: true })
-})
-
-test("awaitAck: resolves acked when the mod's reply acks the request", async () => {
-  const queue = openProducer()
-  const id = acceptedId(queue.enqueue(notice("ack me")))
-  const outcome = queue.awaitAck(id, { timeoutMs: AWAIT_MS, cancel: UNCANCELLED })
-  queue.reply({ id, payload: null })
-  expect(await within(outcome, "ack", AWAIT_MS)).toBe("acked")
-})
-
-test("awaitAck: every waiter of one id is woken by its ack", async () => {
-  const queue = openProducer()
-  const id = acceptedId(queue.enqueue(notice("shared")))
-  const waiters = [
-    queue.awaitAck(id, { timeoutMs: AWAIT_MS, cancel: UNCANCELLED }),
-    queue.awaitAck(id, { timeoutMs: AWAIT_MS, cancel: UNCANCELLED }),
-  ]
-  queue.reply({ id, payload: null })
-  expect(await within(Promise.all(waiters), "two waiters", AWAIT_MS)).toEqual(["acked", "acked"])
-})
-
-test("awaitAck: a wait that expires resolves timed-out and leaves the request queued", async () => {
-  const queue = openProducer()
-  const id = acceptedId(queue.enqueue(notice("slow")))
-  const outcome = await within(
-    queue.awaitAck(id, { timeoutMs: 0, cancel: UNCANCELLED }),
-    "expired wait",
-    AWAIT_MS,
-  )
-  expect(outcome).toBe("timed-out")
-  expect(queuedCount(queue)).toBe(1)
-})
-
-test("awaitAck: an aborted wait resolves aborted and leaves the request queued", async () => {
-  const queue = openProducer()
-  const id = acceptedId(queue.enqueue(notice("cancelled")))
-  const controller = new AbortController()
-  const outcome = queue.awaitAck(id, { timeoutMs: AWAIT_MS, cancel: controller.signal })
-  controller.abort()
-  expect(await within(outcome, "aborted wait", AWAIT_MS)).toBe("aborted")
-  expect(queuedCount(queue)).toBe(1)
-})
-
-test("awaitAck: a request already acked resolves acked at once, and an id never issued is unknown-id", async () => {
-  const queue = openProducer()
-  const id = acceptedId(queue.enqueue(notice("done")))
-  queue.reply({ id, payload: null })
-  expect(await queue.awaitAck(id, { timeoutMs: AWAIT_MS, cancel: UNCANCELLED })).toBe("acked")
-  expect(await queue.awaitAck(NEVER_ISSUED_ID, { timeoutMs: AWAIT_MS, cancel: UNCANCELLED })).toBe(
-    "unknown-id",
-  )
-})
-
-test("awaitAck: closing the queue settles a waiting ack as closed", async () => {
-  const queue = openProducer()
-  const id = acceptedId(queue.enqueue(notice("pending")))
-  const outcome = queue.awaitAck(id, { timeoutMs: AWAIT_MS, cancel: UNCANCELLED })
-  await queue.close()
-  expect(await within(outcome, "closed wait", AWAIT_MS)).toBe("closed")
-})
-
-test("awaitAck: a wait outside the named bound throws a RangeError and queues nothing", () => {
-  const queue = openProducer()
-  const id = acceptedId(queue.enqueue(notice("bounded")))
-  for (const timeoutMs of [NEGATIVE_WAIT_MS, FRACTIONAL_WAIT_MS, OVER_CAP_WAIT_MS]) {
-    expect(() => queue.awaitAck(id, { timeoutMs, cancel: UNCANCELLED })).toThrow(
-      `ack wait must be an integer from 0 to ${MAX_ACK_WAIT_MS} ms`,
-    )
-  }
-  expect(queuedCount(queue)).toBe(1)
 })
 
 test("replies: a repeat reply is already-acked, and a reply after close is refused as closed", async () => {
