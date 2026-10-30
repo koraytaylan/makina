@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import type { BridgeProducer } from "../src/claude/bridgeQueue.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
-import { startClaudeServer } from "../src/claude/lifecycle.ts"
+import { type ClaudeServerDeps, startClaudeServer } from "../src/claude/lifecycle.ts"
 import { startMakina } from "../src/plugin.ts"
 import { settleTo } from "./claudeBridgeHarness.ts"
 import {
@@ -19,6 +20,15 @@ import { within } from "./timing.ts"
 /** Words a host name appears under; the direct host's plan description must carry none of them. */
 const HOST_WORDING = /opencode|code mode/iu
 
+/** Starts the Claude lifecycle on the fake queue with the test's host and serve, bounded by `label`. */
+function startLifecycle(
+  queue: BridgeProducer,
+  deps: ClaudeServerDeps,
+  label = WAIT_LABEL,
+): ReturnType<typeof startClaudeServer> {
+  return within(startClaudeServer(engineConfig(projectDirectory()), queue, deps), label)
+}
+
 /** The rejection an awaited promise settles with, or a marker error when it resolves. */
 function labelledRejectionOf(work: Promise<unknown>, label: string): Promise<unknown> {
   return within(
@@ -34,11 +44,12 @@ function labelledRejectionOf(work: Promise<unknown>, label: string): Promise<unk
 test("unload disposes sessions before the bridge queue closes, after the abort", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
-  const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory()), queue, {
+  const lifecycle = await startLifecycle(
+    queue,
+    {
       createHost: coreHost(events),
       serve: serveUntilAborted(),
-    }),
+    },
     WAIT_LABEL,
   )
   const controller = new AbortController()
@@ -51,11 +62,12 @@ test("unload disposes sessions before the bridge queue closes, after the abort",
 test("a run that starts with an aborted signal unloads at once and resolves", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
-  const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory()), queue, {
+  const lifecycle = await startLifecycle(
+    queue,
+    {
       createHost: coreHost(events),
       serve: serveUntilAborted(),
-    }),
+    },
     WAIT_LABEL,
   )
   const aborted = new AbortController()
@@ -70,15 +82,16 @@ test("a run that starts with an aborted signal unloads at once and resolves", as
 test("a failed reply write unloads once, aborts the run and rethrows the write failure", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
-  const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory()), queue, {
+  const lifecycle = await startLifecycle(
+    queue,
+    {
       createHost: coreHost(events),
       serve: (_input, output, stop) =>
         new Promise<void>((resolve) => {
           stop.addEventListener("abort", () => resolve(), { once: true })
           output("reply")
         }),
-    }),
+    },
     WAIT_LABEL,
   )
   const error = await labelledRejectionOf(
@@ -99,15 +112,16 @@ test("a failed reply write unloads once, aborts the run and rethrows the write f
 test("an asynchronous write failure reported to the writer unloads once and rethrows it", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
-  const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory()), queue, {
+  const lifecycle = await startLifecycle(
+    queue,
+    {
       createHost: coreHost(events),
       serve: (_input, output, stop) =>
         new Promise<void>((resolve) => {
           stop.addEventListener("abort", () => resolve(), { once: true })
           output("reply")
         }),
-    }),
+    },
     WAIT_LABEL,
   )
   const error = await labelledRejectionOf(
@@ -129,11 +143,12 @@ test("a failing run keeps its own error when the cleanup also fails", async () =
   const boom = new Error("run exploded")
   const events: string[] = []
   const { queue } = fakeQueue(events)
-  const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory()), queue, {
+  const lifecycle = await startLifecycle(
+    queue,
+    {
       createHost: failingDisposeHost(events, new Error("session cleanup failed")),
       serve: () => Promise.reject(boom),
-    }),
+    },
     WAIT_LABEL,
   )
   const error = await labelledRejectionOf(
@@ -149,11 +164,12 @@ test("a failing run keeps its own error when the cleanup also fails", async () =
 test("a cleanup failure after a clean serve is reported and the queue still closes", async () => {
   const events: string[] = []
   const { queue } = fakeQueue(events)
-  const lifecycle = await within(
-    startClaudeServer(engineConfig(projectDirectory()), queue, {
+  const lifecycle = await startLifecycle(
+    queue,
+    {
       createHost: failingDisposeHost(events, new Error("transcript store busy")),
       serve: () => Promise.resolve(),
-    }),
+    },
     WAIT_LABEL,
   )
   const error = await labelledRejectionOf(
