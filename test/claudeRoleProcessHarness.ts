@@ -47,7 +47,6 @@ const CLOSE_GRACE_MS = 1000
 /** How long the abandoned-interrupt test waits before its interrupt's own signal gives up. */
 const ABANDON_AFTER_MS = 100
 const SHORT_GRACE_MS = 100
-const IDLE_GRACE_MS = 5000
 const INTERRUPT_GRACE_MS = 2000
 const ABORT_AFTER_MS = 50
 const COMPACT_PRE_TOKENS = 25_563
@@ -334,7 +333,6 @@ export {
   FakeRoleProcess,
   FLOOD_TEST_TIMEOUT_MS,
   type Harness,
-  IDLE_GRACE_MS,
   INTERRUPT_GRACE_MS,
   type LaunchRecord,
   launchRecord,

@@ -11,6 +11,7 @@ import {
   MAX_ROLE_PROCESS_EVENTS,
   MAX_TERMINAL_EVENTS_PAST_BOUND,
 } from "../src/claude/roleSession.ts"
+import { ROLE_CLOSE_GRACE_MS } from "../src/claude/sessionRoles.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
@@ -21,7 +22,6 @@ import {
   ESCALATION_TEST_TIMEOUT_MS,
   exitOf,
   FLOOD_TEST_TIMEOUT_MS,
-  IDLE_GRACE_MS,
   INTERRUPT_GRACE_MS,
   launchRecord,
   NO_SIGNAL,
@@ -44,7 +44,7 @@ afterEach(closeStartedRoles)
 
 test("close on an idle role ends the process on stdin close with exit code 0", async () => {
   const { role } = await startStub(scratch)
-  await within(role.close(IDLE_GRACE_MS), "close")
+  await within(role.close(ROLE_CLOSE_GRACE_MS), "close")
   expect(await exitOf(role)).toEqual({ kind: "exit", code: 0, signal: null })
 })
 
