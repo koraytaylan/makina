@@ -14,7 +14,7 @@ const DEFINITIONS: readonly McpToolDefinition[] = [
 ]
 
 /** Protocol revisions: an older one the server speaks, and one it does not. */
-const OLDER_REVISION = "2024-11-05"
+const [, , OLDER_REVISION] = MCP_PROTOCOL_VERSIONS
 const UNKNOWN_REVISION = "1999-01-01"
 /** Lower-case hex digits in a bearer credential (256 random bits). */
 const CREDENTIAL_HEX_LENGTH = 64
