@@ -9,7 +9,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
+import { isMissingFileError, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { noop } from "./noop.ts"
 import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
@@ -103,21 +103,38 @@ function autoResumePath(root: string, slug: string): string {
   return join(slugDir(root, slug), "auto-resume.json")
 }
 
-/** Read a marker without treating malformed local state as a reason to resume. */
+/**
+ * Read a marker without treating malformed local state as a reason to resume.
+ * Only a missing file or unparsable content reads as absent; any other read
+ * failure (such as EACCES) throws so an interrupted run is never skipped silently.
+ */
 export function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | undefined {
+  let text: string
   try {
-    const record = JSON.parse(readFileSync(autoResumePath(root, slug), "utf8")) as unknown
-    if (!isPlainRecord(record)) return undefined
-    if (
-      isFiniteNumber(record.at) &&
-      isNonNegativeSafeInteger(record.attempts) &&
-      typeof record.reason === "string"
-    )
-      return { at: record.at, attempts: record.attempts, reason: record.reason }
-    return undefined
+    text = readFileSync(autoResumePath(root, slug), "utf8")
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return undefined
+    }
+    throw error
+  }
+  let record: unknown
+  try {
+    record = JSON.parse(text)
   } catch {
     return undefined
   }
+  if (!isPlainRecord(record)) {
+    return undefined
+  }
+  if (
+    isFiniteNumber(record.at) &&
+    isNonNegativeSafeInteger(record.attempts) &&
+    typeof record.reason === "string"
+  ) {
+    return { at: record.at, attempts: record.attempts, reason: record.reason }
+  }
+  return undefined
 }
 
 /**

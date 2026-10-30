@@ -461,20 +461,27 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   })
   await Promise.allSettled(
     slugs.map(async (slug) => {
-      // A run an unload interrupted has a marker; an idle failed run is adopted
-      // for automatic repair; every other saved run is not ours to judge.
-      const marked = readAutoResumeMarker(root, slug) !== undefined
-      if (!(marked || (await adoptFailedRun(root, slug, log)))) {
-        return
-      }
-      const key = backgroundRunKey(root, slug)
-      const guard = autoResumeGuard()
-      if (guard.has(key)) return
-      guard.add(key)
       try {
-        await resumeInterruptedRun({ ...scope, directory, root, slug })
-      } finally {
-        guard.delete(key)
+        // A run an unload interrupted has a marker; an idle failed run is adopted
+        // for automatic repair; every other saved run is not ours to judge.
+        const marked = readAutoResumeMarker(root, slug) !== undefined
+        if (!(marked || (await adoptFailedRun(root, slug, log)))) {
+          return
+        }
+        const key = backgroundRunKey(root, slug)
+        const guard = autoResumeGuard()
+        if (guard.has(key)) {
+          return
+        }
+        guard.add(key)
+        try {
+          await resumeInterruptedRun({ ...scope, directory, root, slug })
+        } finally {
+          guard.delete(key)
+        }
+      } catch (error) {
+        // allSettled would otherwise drop this slug's failure without a trace.
+        log(`makina auto-resume for ${slug} failed: ${errorMessage(error)}`)
       }
     }),
   )

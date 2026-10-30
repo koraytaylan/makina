@@ -1,5 +1,5 @@
 import { afterEach, expect, setSystemTime, test } from "bun:test"
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   abortBackgroundRun,
@@ -207,7 +207,7 @@ test("a marker is renamed into place and a failed write leaves no temporary file
   await writeFile(join(slugDir(root, SLUG), "auto-resume.json", "keep", "data"), "user data")
   expect(writeAutoResumeMarker(root, SLUG, marker)).toBe(false)
   expect(await readdir(slugDir(root, SLUG))).toEqual(["auto-resume.json"])
-  expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
+  expect(() => readAutoResumeMarker(root, SLUG)).toThrow()
 })
 
 test("only an unload whose resume marker was written records attempts for that exact outcome", async () => {
@@ -281,4 +281,21 @@ test("a resume marker that cannot be written leaves a durable diagnostic", async
     settle("stopped")
     await outcome
   })
+})
+
+test("only a missing or unparsable resume marker reads as absent; another read failure throws", async () => {
+  const root = await fixture()
+  expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
+  await mkdir(slugDir(root, SLUG), { recursive: true })
+  await writeFile(join(slugDir(root, SLUG), "auto-resume.json"), "{ not json")
+  expect(readAutoResumeMarker(root, SLUG)).toBeUndefined()
+  await rm(join(slugDir(root, SLUG), "auto-resume.json"))
+  await mkdir(join(slugDir(root, SLUG), "auto-resume.json"))
+  let thrown: NodeJS.ErrnoException | undefined
+  try {
+    readAutoResumeMarker(root, SLUG)
+  } catch (error) {
+    thrown = error as NodeJS.ErrnoException
+  }
+  expect(thrown?.code).toBe("EISDIR")
 })

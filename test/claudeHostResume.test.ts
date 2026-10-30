@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
+import { mkdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { readAutoResumeMarker, UNLOAD_REASON, writeAutoResumeMarker } from "../src/backgroundRun.ts"
 import {
@@ -8,6 +8,7 @@ import {
   planBranchName,
   saveCheckpoint,
   selfRepairIsLive,
+  slugDir,
 } from "../src/checkpoint.ts"
 import type { CreateClaudeHost } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
@@ -213,4 +214,46 @@ test("a saved run whose invoking session is unreadable reports its skipped resum
   expect(prompts).toHaveLength(1)
   expect(prompts[0]).toContain(`Makina did not auto-resume ${planDirPath(root, slug)}`)
   expect(prompts[0]).toContain("skipped after 3 host reload attempts")
+})
+
+test("an unreadable resume marker is logged on load and leaves the saved run and its marker untouched", async () => {
+  const root = await scratch()
+  await initTestRepository(root)
+  await writeFile(join(root, "README.md"), "fixture\n")
+  await gitOk(root, ["add", "--", "README.md"])
+  await gitOk(root, ["commit", "-qm", "test: seed repository"])
+  const slug = "0001-unreadable-marker"
+  const checkpoint: Checkpoint = {
+    slug,
+    planDir: planDirPath(root, slug),
+    baseBranch: "main",
+    base: (await gitOk(root, ["rev-parse", "HEAD"])).trim(),
+    phase: "stopped",
+    planBranch: planBranchName(slug),
+    integrationWorktree: integrationWorktreePath(root, slug),
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    tasks: {},
+  }
+  checkpoint.invokingSessionID = SESSION_ID
+  await saveCheckpoint(root, checkpoint)
+  // A directory at the marker path makes its read fail with EISDIR, which is not absence.
+  const markerPath = join(slugDir(root, slug), "auto-resume.json")
+  await mkdir(markerPath, { recursive: true })
+  const logs: string[] = []
+  const parts = createClaudeHost(engineConfig(root, SESSION_ID))
+  const unload = await withStateHome("claude-host-unreadable-", () =>
+    startMakina(parts.host, { log: (line) => logs.push(line) }),
+  )
+  try {
+    await pollUntil(
+      () => logs.some((line) => line.startsWith(`makina auto-resume for ${slug} failed`)),
+      POLL,
+    )
+  } finally {
+    await unload()
+  }
+  expect(logs.find((line) => line.includes(slug))).toContain("EISDIR")
+  expect((await stat(markerPath)).isDirectory()).toBe(true)
+  expect((await loadCheckpoint(root, slug))?.phase).toBe("stopped")
 })
