@@ -158,7 +158,7 @@ describe("queue lifecycle", () => {
         AWAIT_MS,
       ),
     ).toEqual(NOTHING)
-    expect(performance.now() - started).toBeGreaterThanOrEqual(HoldMs - 10)
+    expect(performance.now() - started).toBeGreaterThanOrEqual(HoldMs - HOLD_TIMER_SLACK_MS)
   })
 
   test("two queue handles share one registry state", async () => {
