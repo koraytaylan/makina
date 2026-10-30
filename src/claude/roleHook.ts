@@ -4,21 +4,15 @@
  * Any failure answers a deny: a hook that crashed would let the call through.
  */
 
-import { relative, resolve } from "node:path"
 import process from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
+import { lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
-import { inPathTree } from "../planPaths.ts"
 import { isPlainRecord } from "../record.ts"
-import {
-  type ConfinementMask,
-  confinedCommand,
-  confinedWriteAllowed,
-  confinementRefusal,
-} from "../roleConfinement.ts"
+import { type ConfinementMask, confinedCommand } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
+import { ALLOW, decideFileUse, type HookInput, type HookVerdict, refuse } from "./roleFileUse.ts"
 import {
   actionOfTool,
   BYTES_PER_KIBIBYTE,
@@ -37,25 +31,6 @@ const ROLE_SHELL = "/bin/bash"
 
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
 const RUN_IN_BACKGROUND = "run_in_background"
-
-const ALLOW: HookVerdict = { decision: "allow" }
-
-/** The tool call the hook reads from Claude Code's stdin, under camelCase names. */
-interface HookInput {
-  readonly toolName: string
-  readonly toolInput: Record<string, unknown>
-  readonly cwd: string
-}
-
-/** The hook's answer: an allow (optionally with the rewritten tool input) or a deny with its reason. */
-type HookVerdict =
-  | { readonly decision: "allow"; readonly updatedInput?: Record<string, unknown> }
-  | { readonly decision: "deny"; readonly reason: string }
-
-/** A deny whose reason carries the refusal prefix, as every host refusal does. */
-function refuse(reason: string): HookVerdict {
-  return { decision: "deny", reason: asRefusal(reason) }
-}
 
 /** The JSON Claude Code reads from a PreToolUse hook's stdout. */
 function hookOutput(verdict: HookVerdict): Record<string, unknown> {
@@ -127,21 +102,6 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
 }
 
 /**
- * The path a file tool names: file_path or notebook_path, else for a search (Grep, Glob) its
- * optional path, which defaults to the working directory.
- */
-function pathArgument(toolName: string, input: Record<string, unknown>, cwd: string): string {
-  let candidate = input.file_path ?? input.notebook_path
-  if (candidate === undefined && (toolName === "Grep" || toolName === "Glob")) {
-    candidate = input.path ?? cwd
-  }
-  if (typeof candidate !== "string" || candidate.length === 0) {
-    throw new Error(asRefusal(`${toolName} call names no path`))
-  }
-  return candidate
-}
-
-/**
  * The confinement masks for a sandboxed shell: each protected path that exists, as a directory the
  * shell sees empty or as a file it sees as /dev/null. Absent paths need no mask.
  */
@@ -159,50 +119,6 @@ async function confinementMasks(protectedPaths: readonly string[]): Promise<Conf
     }),
   )
   return found.filter((mask): mask is ConfinementMask => mask !== undefined)
-}
-
-/** Judges a read, search or edit: protected state first, then the rules, then write confinement. */
-async function decideFileUse(
-  input: HookInput,
-  file: RoleRulesFile,
-  action: string,
-): Promise<HookVerdict> {
-  const path = pathArgument(input.toolName, input.toolInput, input.cwd)
-  const target = await canonicalPath(resolve(input.cwd, path))
-  const protectedPaths = await Promise.all(file.protectedPaths.map((p) => canonicalPath(p)))
-  // The role's own checkout may sit inside protected state (a planning worktree does), so protected state
-  // that encloses the checkout stays reachable from it; protected state nested inside the checkout never is.
-  const checkout = file.confinement?.checkout
-  const ownCheckout = checkout !== undefined && inPathTree(target, checkout)
-  const encloses = (protectedPath: string): boolean =>
-    ownCheckout && checkout !== undefined && inPathTree(checkout, protectedPath)
-  if (
-    protectedPaths.some(
-      (protectedPath) => inPathTree(target, protectedPath) && !encloses(protectedPath),
-    )
-  ) {
-    return refuse(`${path} holds role state and is not reachable from this role`)
-  }
-  // A search of a tree that holds role state would read the state through the search itself.
-  if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
-    return refuse(`${path} contains role state and is not searchable from this role`)
-  }
-  const root = checkout ?? (await canonicalPath(input.cwd))
-  const candidates = [target]
-  if (inPathTree(target, root)) {
-    candidates.push(relative(root, target) || ".")
-  }
-  if (ruleVerdict(file.rules, action, candidates) === "deny") {
-    return refuse(`${input.toolName} on ${path} is not allowed for this role`)
-  }
-  if (
-    action === "edit" &&
-    file.confinement !== null &&
-    !(await confinedWriteAllowed(target, input.cwd, file.confinement))
-  ) {
-    return refuse(confinementRefusal(path, file.confinement))
-  }
-  return ALLOW
 }
 
 /**

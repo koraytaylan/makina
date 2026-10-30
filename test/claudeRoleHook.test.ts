@@ -114,6 +114,26 @@ test("a read of protected state nested inside the role's checkout is refused as 
   )
 })
 
+test("a Glob whose pattern names role state outside the checkout is refused, and the state keeps its content", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const before = await readFile(f.rulesPath, "utf8")
+  const verdict = await ask(f, "Glob", { pattern: `${f.stateRoot}/**/*.json` })
+  expect(verdict).toMatchObject({
+    decision: "deny",
+    reason: `refused: ${f.stateRoot} holds role state and is not reachable from this role`,
+  })
+  expect(await readFile(f.rulesPath, "utf8")).toBe(before)
+  expect((await ask(f, "Glob", { pattern: "src/*.ts" })).decision).toBe("allow")
+})
+
+test("a Glob whose pattern climbs out of the searched checkout is refused by name", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  expect(await ask(f, "Glob", { pattern: "../../**" })).toMatchObject({
+    decision: "deny",
+    reason: `refused: Glob pattern ../../** escapes the searched path ${f.checkout}`,
+  })
+})
+
 test("an edit of a plan record is refused by its own rule while other files stay writable", async () => {
   const planRules: PermissionRule[] = [
     { action: "edit", resource: "*", effect: "allow" },
