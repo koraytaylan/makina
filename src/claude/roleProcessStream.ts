@@ -137,6 +137,9 @@ function answerControl(session: Session, line: RoleControlLine): void {
     // A late refusal means the interrupt never reached the turn the engine already marked interrupted, so the
     // session fails closed; a late success was delivered, and the process stays usable.
     if (line.error !== undefined) {
+      if (session.failure === undefined) {
+        session.interruptFailure = true
+      }
       failSession(
         session,
         `role control request was refused after its waiter gave up: ${line.error}`,
@@ -184,9 +187,11 @@ function finish(session: Session): void {
   recordEvent(session, exit)
   const turn = session.pendingTurn
   if (turn !== undefined) {
-    // A recorded process failure settles the turn as failed with its text, even when a stop or interrupt coincides.
+    // A recorded process failure settles the turn as failed with its text, even when a stop or interrupt coincides,
+    // unless the interrupt's own late refusal caused it: that failure is the interrupt's, so the turn stays interrupted.
     let outcome: TurnOutcome = "failed"
-    if (session.failure === undefined && (session.closing || turn.interruptRequested)) {
+    const stopCaused = session.failure === undefined || session.interruptFailure === true
+    if (stopCaused && (session.closing || turn.interruptRequested)) {
       outcome = "interrupted"
     }
     settleTurn(session, turn, {

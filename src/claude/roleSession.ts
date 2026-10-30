@@ -121,6 +121,8 @@ export interface Session {
   child: ChildProcess | undefined
   pendingTurn: Turn | undefined
   failure: string | undefined
+  /** Set when the recorded failure is the late refusal of an interrupt, whose turn then settles as interrupted. */
+  interruptFailure?: boolean
   /**
    * The signal failure of the SIGKILL sent when the leader exited, when its group could not be signalled. The
    * exit then rejects and the pid record is kept, so the surviving group stays reapable.
