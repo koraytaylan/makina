@@ -5,7 +5,7 @@
  */
 
 import { constants } from "node:fs"
-import { open } from "node:fs/promises"
+import { type FileHandle, open } from "node:fs/promises"
 import { relative, resolve } from "node:path"
 import process from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
@@ -19,6 +19,7 @@ import {
   confinedWriteAllowed,
   confinementRefusal,
 } from "../roleConfinement.ts"
+import { REPEAT, repeatSequentially } from "../sequential.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import {
@@ -104,6 +105,25 @@ interface RulesSeal {
 }
 
 /**
+ * Reads from the start of `handle` until the buffer is full or the file ends. A single read may return
+ * fewer bytes than asked for without being the end, so one short read never truncates the file.
+ */
+function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): Promise<number> {
+  let filled = 0
+  return repeatSequentially(async () => {
+    if (filled >= buffer.length) {
+      return filled
+    }
+    const { bytesRead } = await handle.read(buffer, filled, buffer.length - filled, filled)
+    if (bytesRead === 0) {
+      return filled
+    }
+    filled += bytesRead
+    return REPEAT
+  })
+}
+
+/**
  * Reads the rules file the engine wrote, through a no-follow, bounded, regular-file read, and refuses
  * any content whose SHA-256 is not the sealed digest, so a rewritten file never takes effect.
  */
@@ -123,7 +143,7 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
       throw new Error(asRefusal("role rules file must be a regular file"))
     }
     const buffer = Buffer.alloc(maxBytes + 1)
-    const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0)
+    const bytesRead = await readToLimit(handle, buffer)
     if (bytesRead > maxBytes) {
       throw new Error(asRefusal(`role rules file exceeds ${maxBytes} bytes`))
     }
@@ -296,4 +316,4 @@ if (import.meta.main) {
 }
 
 export type { RulesSeal }
-export { hookResponse }
+export { hookResponse, readToLimit }
