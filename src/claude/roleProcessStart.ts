@@ -47,6 +47,9 @@ const AUTO_MEMORY_VARIABLE = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
 
 const AUTO_MEMORY_OFF = "1"
 
+/** The only settings sources a role process loads: the user's own, never the writable checkout's project or local files. */
+const ROLE_SETTING_SOURCES = "user"
+
 const STREAM_LOG_FILE = "stream.jsonl"
 
 const MCP_CONFIG_FILE = "mcp.json"
@@ -190,8 +193,11 @@ function roleArguments(
     args.push(`--disallowedTools=${flags.disallowedTools.join(",")}`)
   }
   // Skills and commands are the user's, not the role's, and auto memory is never read into a role.
+  // Project and local settings live in the role's own writable checkout, so only user settings load.
   args.push(
     "--disable-slash-commands",
+    "--setting-sources",
+    ROLE_SETTING_SOURCES,
     "--settings",
     JSON.stringify(flags.settings),
     "--strict-mcp-config",

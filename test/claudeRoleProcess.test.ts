@@ -118,6 +118,8 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
   ])
   expect(launch.env[AUTO_MEMORY_VARIABLE]).toBe("1")
   expect(launch.argv).toContain("--disable-slash-commands")
+  // A role's checkout is writable by the role, so its project and local settings must never load.
+  expect(launch.argv[launch.argv.indexOf("--setting-sources") + 1]).toBe("user")
   expect(launch.env.TMPDIR).toBe(join(root, "tmp"))
   expect(launch.env[ROLE_RULES_VARIABLE]).toBe(join(spec.stateDir, RULES_FILE))
   await within(role.close(CLOSE_GRACE_MS), "close")
