@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { MAX_MCP_LINE_BYTES } from "../src/claude/contract.ts"
-import { createRoleBridge, ROLE_MCP_PATH } from "../src/claude/roleBridge.ts"
+import { createRoleBridge, ROLE_HTTP_STATUS, ROLE_MCP_PATH } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import { fixtureTool, initializeRequest } from "./claudeMcpHarness.ts"
@@ -11,14 +11,6 @@ import { within } from "./timing.ts"
 const ROLE_IDS: Record<string, string> = Object.fromEntries(
   ["r1", "r2", "r3", "r4", "r5", "r6", "r7"].map((name) => [name, crypto.randomUUID()]),
 )
-
-/** HTTP statuses the role bridge answers with. */
-const OK_STATUS = 200
-const ACCEPTED_STATUS = 202
-const UNAUTHORIZED_STATUS = 401
-const NOT_FOUND_STATUS = 404
-const METHOD_NOT_ALLOWED_STATUS = 405
-const TOO_LARGE_STATUS = 413
 
 /** Request ids of the JSON-RPC messages a test sends. */
 const INITIALIZE_ID = 1
@@ -81,9 +73,9 @@ test("the role bridge refuses a request without a registered bearer token and in
       invoke: recorder.invoke,
     })
     const missing = await within(post(bridge, undefined, initializeRequest(INITIALIZE_ID)), LABEL)
-    expect(missing.status).toBe(UNAUTHORIZED_STATUS)
+    expect(missing.status).toBe(ROLE_HTTP_STATUS.unauthorized)
     const wrong = await within(post(bridge, `${token}x`, initializeRequest(INITIALIZE_ID)), LABEL)
-    expect(wrong.status).toBe(UNAUTHORIZED_STATUS)
+    expect(wrong.status).toBe(ROLE_HTTP_STATUS.unauthorized)
     expect(recorder.calls).toEqual([])
   } finally {
     await within(bridge.close(), LABEL)
@@ -100,7 +92,7 @@ test("the role bridge lists and calls only the tools its role registered", async
       invoke: recorder.invoke,
     })
     const send = (body: string) => within(post(bridge, token, body), LABEL)
-    expect((await send(initializeRequest(INITIALIZE_ID))).status).toBe(OK_STATUS)
+    expect((await send(initializeRequest(INITIALIZE_ID))).status).toBe(ROLE_HTTP_STATUS.ok)
     const listed = await replyOf(
       await send(JSON.stringify({ jsonrpc: "2.0", id: LIST_ID, method: "tools/list" })),
     )
@@ -127,7 +119,7 @@ test("a request body past the line cap is refused before any tool runs", async (
       invoke: recorder.invoke,
     })
     const oversize = await within(post(bridge, token, "x".repeat(MAX_MCP_LINE_BYTES + 1)), LABEL)
-    expect(oversize.status).toBe(TOO_LARGE_STATUS)
+    expect(oversize.status).toBe(ROLE_HTTP_STATUS.payloadTooLarge)
     expect(recorder.calls).toEqual([])
   } finally {
     await within(bridge.close(), LABEL)
@@ -147,7 +139,7 @@ test("a notification is accepted without a reply body", async () => {
       post(bridge, token, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })),
       LABEL,
     )
-    expect(notified.status).toBe(ACCEPTED_STATUS)
+    expect(notified.status).toBe(ROLE_HTTP_STATUS.accepted)
   } finally {
     await within(bridge.close(), LABEL)
   }
@@ -163,11 +155,11 @@ test("unregistering a role revokes its bearer token", async () => {
     })
     expect(
       (await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)).status,
-    ).toBe(OK_STATUS)
+    ).toBe(ROLE_HTTP_STATUS.ok)
     bridge.unregister(ROLE_IDS.r4)
     bridge.unregister(ROLE_IDS.r4)
     const revoked = await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)
-    expect(revoked.status).toBe(UNAUTHORIZED_STATUS)
+    expect(revoked.status).toBe(ROLE_HTTP_STATUS.unauthorized)
   } finally {
     await within(bridge.close(), LABEL)
   }
@@ -186,7 +178,7 @@ test("registration refuses an uninstalled tool or a repeated session before any 
     ).toThrow(`role session ${ROLE_IDS.r5} is already registered`)
     expect(
       (await within(post(bridge, token, initializeRequest(INITIALIZE_ID)), LABEL)).status,
-    ).toBe(OK_STATUS)
+    ).toBe(ROLE_HTTP_STATUS.ok)
   } finally {
     await within(bridge.close(), LABEL)
   }
@@ -201,7 +193,7 @@ test("the role bridge refuses a non-POST method and an unknown path", async () =
       invoke: recordingInvoker().invoke,
     })
     const get = await within(fetch(bridge.url, { headers: requestHeaders(token) }), LABEL)
-    expect(get.status).toBe(METHOD_NOT_ALLOWED_STATUS)
+    expect(get.status).toBe(ROLE_HTTP_STATUS.methodNotAllowed)
     const other = await within(
       fetch(bridge.url.replace(ROLE_MCP_PATH, "/elsewhere"), {
         method: "POST",
@@ -210,7 +202,7 @@ test("the role bridge refuses a non-POST method and an unknown path", async () =
       }),
       LABEL,
     )
-    expect(other.status).toBe(NOT_FOUND_STATUS)
+    expect(other.status).toBe(ROLE_HTTP_STATUS.notFound)
   } finally {
     await within(bridge.close(), LABEL)
   }
