@@ -332,7 +332,7 @@ usage, a lower bound since those records carry stream-start usage snapshots; the
 role process's event record is bounded; skills and auto memory are disabled in
 role processes; project and local settings in a role's writable checkout never
 load (`--setting-sources user`); and the per-role stream log, which nothing read back, is
-gone, so every role state write is atomic.
+gone, so every role state write is atomic; a failed API turn with null thinking details reads as no reasoning, so its error text settles the turn.
 
 Open items, each with the blocker that keeps it open. None waives a Safety article.
 

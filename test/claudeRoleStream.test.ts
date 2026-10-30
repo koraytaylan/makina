@@ -130,6 +130,52 @@ test("a successful result settles succeeded with its usage split into a partitio
   })
 })
 
+test("an API failure's null thinking details read as no reasoning, so its error text is kept", () => {
+  const failure = parseRoleStreamLine(
+    wireLine({
+      type: "assistant",
+      message: {
+        id: "msg_err",
+        model: "<synthetic>",
+        stopReason: "stop_sequence",
+        content: [{ type: "text", text: "API Error: 400 forced" }],
+        usage: {
+          inputTokens: 0,
+          outputTokens: 0,
+          cacheReadInputTokens: 0,
+          cacheCreationInputTokens: 0,
+          outputTokensDetails: null,
+        },
+      },
+    }),
+  )
+  expect(failure).toMatchObject({
+    kind: "event",
+    event: { kind: "assistant", tokens: { output: 0, reasoning: 0 } },
+  })
+  const settled = parseRoleStreamLine(
+    wireLine({
+      type: "result",
+      subtype: "success",
+      isError: true,
+      result: "API Error: 400 forced",
+      sessionId: SESSION_ID,
+      usage: {
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        outputTokensDetails: { thinkingTokens: 0 },
+      },
+    }),
+  )
+  expect(settled).toMatchObject({
+    kind: "result",
+    outcome: "failed",
+    error: "API Error: 400 forced",
+  })
+})
+
 test("a result without thinking tokens reports zero reasoning", () => {
   const parsed = parseRoleStreamLine(
     line({

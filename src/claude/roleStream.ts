@@ -203,11 +203,13 @@ function failureText(record: JsonRecord): string {
 function tokensOf(usage: JsonRecord): TokenTotals {
   const outputTokens = nonNegativeCount(usage, "output_tokens")
   const details = usage.output_tokens_details
-  if (details !== undefined && !isPlainRecord(details)) {
-    throw new Error("role usage output_tokens_details is not a record")
-  }
   let reasoning = 0
-  if (details !== undefined) {
+  // Claude reports `null` here on the synthetic record it writes for an API failure, where no
+  // thinking tokens were billed, so null means the same as absent.
+  if (details !== undefined && details !== null) {
+    if (!isPlainRecord(details)) {
+      throw new Error("role usage output_tokens_details is not a record")
+    }
     reasoning = nonNegativeCount(details, "thinking_tokens")
   }
   if (reasoning > outputTokens) {
