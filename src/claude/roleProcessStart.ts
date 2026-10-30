@@ -13,6 +13,7 @@ import {
   writeFileAtomic,
 } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
+import { noop } from "../noop.ts"
 import { isPlainRecord } from "../record.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import {
@@ -272,7 +273,7 @@ export async function startSession(
     await launchValidated(session, signal)
   } catch (error) {
     failSession(session, errorMessage(error))
-    await session.exited.catch(() => undefined)
+    await session.exited.catch(noop)
     throw error
   }
 }
