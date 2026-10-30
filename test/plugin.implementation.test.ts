@@ -1630,19 +1630,28 @@ test("a plugin load ignores saved runs that no unload marked for resume", async 
   expect(resumeNotice(api)).toBeUndefined()
 })
 
-test("the checkout root's location adopts an interrupted run whose invoking session cannot be read", async () => {
+test("a factory worktree does not adopt an interrupted run whose invoking session cannot be read", async () => {
   await repository()
   const api = new CommandSessions()
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   api.failParentLookup = true
-  await command(api, true, undefined, { directory: join(root, "src") })
+  const worktree = join(root, ".makina/factory", RESULT_SLUG, "wt/result")
+  await mkdir(worktree, { recursive: true })
+  await command(api, true, undefined, { directory: worktree })
   await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
   expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
   expect(resumeNotice(api)).toBeUndefined()
-  // The root's instance takes the attempt; the unreadable session then fails its admission.
-  await command(api)
+})
+
+test("a subdirectory of the checkout root adopts an interrupted run whose invoking session cannot be read", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  api.failParentLookup = true
+  await command(api, true, undefined, { directory: join(root, "src") })
+  // The unreadable session fails the admission, so the run's notice names the lookup, not a skipped instance.
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
   expect(resumeNotice(api)).toContain("host session lookup unavailable")
 })

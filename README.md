@@ -484,7 +484,8 @@ hold the location, the invoking conversation is told that the run may be
 interrupted and resumed. Only the invoking conversation's location is anchored,
 so instances loaded for other locations (such as a task worktree, removed once
 its task lands) never adopt the run; when the invoking session cannot be read,
-the checkout root's instance resumes it.
+the checkout root's work tree resumes it, from the repository root or any of its
+subdirectories.
 
 #### Watching a background run
 

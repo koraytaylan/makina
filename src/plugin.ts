@@ -556,8 +556,8 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
  * worktree, removed once its task lands) would host the run only until its own
  * location is unloaded and unload it again. Only the invoking session's
  * location adopts the run; when that session cannot be read (deleted, or the
- * lookup failed), the checkout root's location does, and an unreadable
- * checkpoint is likewise judged there.
+ * lookup failed), the checkout root's work tree does, from its root or any
+ * subdirectory of it, and an unreadable checkpoint is likewise judged there.
  */
 async function hostsResume(input: ResumeInput): Promise<boolean> {
   const { api, log, root, slug } = input
@@ -567,7 +567,7 @@ async function hostsResume(input: ResumeInput): Promise<boolean> {
     () => undefined,
   )
   if (!invoking) {
-    return directory === root
+    return isRootWorkTreeLocation(directory, root)
   }
   try {
     const location = await sessionLocation(api, invoking, input.lifetime.signal)
@@ -576,8 +576,20 @@ async function hostsResume(input: ResumeInput): Promise<boolean> {
     log(
       `makina auto-resume for ${slug} could not read its invoking session: ${errorMessage(error)}`,
     )
-    return directory === root
+    return isRootWorkTreeLocation(directory, root)
   }
+}
+
+/**
+ * Whether `directory` lies in the checkout root's own work tree, at its root or in a subdirectory.
+ * A factory worktree is a separate work tree, so it never does, and a directory outside Git never does.
+ */
+async function isRootWorkTreeLocation(directory: string, root: string): Promise<boolean> {
+  const toplevel = await tryRepositoryRoot(directory)
+  return (
+    toplevel !== undefined &&
+    (await canonicalDirectory(toplevel)) === (await canonicalDirectory(root))
+  )
 }
 
 /**
