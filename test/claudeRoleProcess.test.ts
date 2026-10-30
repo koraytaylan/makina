@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
+import { ROLE_RULES_VARIABLE, SCRUBBED_PREFIX } from "../src/claude/roleEnv.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
 import {
@@ -112,7 +112,7 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
   expect(launch.env.CLAUDECODE).toBeUndefined()
   expect(launch.env.ANTHROPIC_API_KEY).toBeUndefined()
   // The only Claude Code variable a role carries is the one the engine sets to keep auto memory off.
-  expect(Object.keys(launch.env).filter((name) => name.startsWith("CLAUDE_"))).toEqual([
+  expect(Object.keys(launch.env).filter((name) => name.startsWith(SCRUBBED_PREFIX))).toEqual([
     AUTO_MEMORY_VARIABLE,
   ])
   expect(launch.env[AUTO_MEMORY_VARIABLE]).toBe("1")
