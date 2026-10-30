@@ -82,6 +82,9 @@ type RoleState =
   /** Its process exited but its pid record could not be removed, so it can neither restart nor start. */
   | "exit-unrecorded"
 
+/** The states a rejected launch exit leaves a role in; each forbids a restart or a start. */
+type ExitState = Extract<RoleState, "exited-ungroupable" | "exit-unrecorded">
+
 /** One role the supervisor holds: its spec, the launch serving it and its restart and close state. */
 interface LiveRole {
   readonly spec: RoleSpec
@@ -91,7 +94,7 @@ interface LiveRole {
   /** The close in flight while `state` is "closing"; every end or drain meeting it awaits this promise. */
   close: Promise<void> | undefined
   /** The state a launch's rejected exit left; a close that then fails leaves the role in it. */
-  exitState: "exited-ungroupable" | "exit-unrecorded" | undefined
+  exitState: ExitState | undefined
   /** Aborted when a close begins, cancelling a start or restart that is still pending. */
   readonly cancel: AbortController
 }
@@ -157,7 +160,7 @@ function watchExit(role: LiveRole, launch: Launch): void {
 }
 
 /** The state a rejected exit leaves: an ungroupable group, else a pid record that could not be removed. */
-function exitStateOf(error: unknown): "exited-ungroupable" | "exit-unrecorded" {
+function exitStateOf(error: unknown): ExitState {
   if (error instanceof GroupUngroupableError) {
     return "exited-ungroupable"
   }
