@@ -6,11 +6,9 @@
  */
 
 import { isAbsolute } from "node:path"
-import { asRefusal } from "../errorMessage.ts"
 import type { ReadinessModelLookup } from "../feasibility.ts"
 import { MAKINA_PERMISSION_PREFIX, MAKINA_PERMISSIONS } from "../permissions.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
-import type { ModelGrammar } from "../sessionShapes.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
 import {
@@ -21,24 +19,12 @@ import {
 } from "./contract.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcesses.ts"
 import { createClaudeSessionApi } from "./sessionApi.ts"
-import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
-
-/**
- * The Claude Code `<model>#<effort>` grammar, checked locally: it never calls a
- * catalog and never selects a substitute, and a malformed reference is refused
- * with the Claude wording.
- */
-const claudeModelGrammar: ModelGrammar = {
-  accepts: (reference) => parseClaudeModelReference(reference) !== undefined,
-  invalid: (_role, value) => claudeModelRefusal(value),
-  unavailable: (role, value) =>
-    asRefusal(`${role} model ${value} is not available to Claude Code roles`),
-}
+import { CLAUDE_MODEL_GRAMMAR } from "./sessionModel.ts"
 
 /** Readiness lookup over the Claude grammar; a malformed reference rejects, never resolves false. */
 const claudeModelLookup: ReadinessModelLookup = (model) => {
-  if (!claudeModelGrammar.accepts(model)) {
-    return Promise.reject(new Error(claudeModelGrammar.invalid("role", model)))
+  if (!CLAUDE_MODEL_GRAMMAR.accepts(model)) {
+    return Promise.reject(new Error(CLAUDE_MODEL_GRAMMAR.invalid("the model", model)))
   }
   return Promise.resolve(true)
 }
