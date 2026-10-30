@@ -126,6 +126,11 @@ export function supervisorOver(create: CreateRoleProcess): RoleSupervisor {
   return createRoleSupervisor({ createProcess: create, executable: "claude", graceMs: 0 })
 }
 
+/** How many of `sessionIds` the supervisor holds live, a starting role included. */
+export function liveCount(supervisor: RoleSupervisor, sessionIds: readonly string[]): number {
+  return sessionIds.filter((sessionId) => supervisor.process(sessionId) !== undefined).length
+}
+
 /** The rejection of `work`, waited for at most `timeoutMs`; the caller fails when the work resolves instead. */
 export async function failureOf(work: Promise<unknown>, timeoutMs?: number): Promise<Error> {
   const outcome = await within(

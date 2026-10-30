@@ -62,7 +62,7 @@ test("the lifecycle binds the role runtime until unload, so a role prompt reache
     api.prompt({ [SESSION_ID_FIELD]: created.id, text: "task", id: "msg_1" }),
   )
   expect(reached.message).toBe("role turns are not used here")
-  expect(supervisor.size()).toBe(1)
+  expect(supervisor.process(created.id)).toBeDefined()
 
   const controller = new AbortController()
   const running = lifecycle.run(framedInput([]), () => undefined, controller.signal)

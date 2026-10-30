@@ -80,7 +80,7 @@ test("a drain waits for a role whose end is still closing and closes it only onc
   gated.release()
   await within(Promise.all([ending, drained]), LABEL)
   expect(fake.made[0]?.closes()).toBe(1)
-  expect(supervisor.size()).toBe(0)
+  expect(supervisor.process("unloading")).toBeUndefined()
 })
 
 test("a drain started while an end's close is in flight still waits for every close", async () => {

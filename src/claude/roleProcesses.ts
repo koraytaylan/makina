@@ -50,8 +50,6 @@ interface RoleSupervisor {
   readonly end: (sessionId: string) => Promise<void>
   /** Drops a role's launch record once the role is over; a live role is never forgotten. */
   readonly forget: (sessionId: string) => void
-  /** Roles held, including ones still starting. */
-  readonly size: () => number
   /** Refuses every later start, then closes every role and waits for each close. */
   readonly drain: () => Promise<void>
 }
@@ -286,7 +284,6 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
         records.delete(sessionId)
       }
     },
-    size: () => live.size,
     drain: () => {
       draining = true
       return drainLive(live, closes, options)

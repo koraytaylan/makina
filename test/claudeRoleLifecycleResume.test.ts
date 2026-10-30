@@ -55,7 +55,7 @@ test("unload drains a running role after the sessions, before the bridge and the
     "bridge.close",
     "queue.close",
   ])
-  expect(supervisor.size()).toBe(0)
+  expect(supervisor.process("running")).toBeUndefined()
 })
 
 test("startup reaps an orphan role before the host loads", async () => {
