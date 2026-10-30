@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
+import { JSON_RPC_ERRORS } from "../src/claude/mcpMessages.ts"
 import { ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { mapSequentially } from "../src/sequential.ts"
@@ -12,7 +13,6 @@ import {
   type Call,
   callTool,
   closeBridges,
-  INVALID_PARAMS,
   initialize,
   NEWEST_REVISION,
   OLDER_REVISION,
@@ -74,7 +74,10 @@ test("a tool the role was not registered for is refused and never reaches the in
   const refused = ["status", BRIDGE_POLL_TOOL, BRIDGE_FACTS_TOOL]
   const answers = await mapSequentially(refused, (name) => callTool(bridge, role, name, {}))
   expect(answers.map((answer) => answer.error)).toEqual(
-    refused.map((name) => ({ code: INVALID_PARAMS, message: `unknown tool: ${name}` })),
+    refused.map((name) => ({
+      code: JSON_RPC_ERRORS.invalidParams,
+      message: `unknown tool: ${name}`,
+    })),
   )
   expect(calls).toEqual([])
 })
@@ -99,7 +102,7 @@ test("a role's calls reach only its own invoker", async () => {
     invoke: recordingRoleInvoker(otherCalls),
   })
   const answer = await callTool(bridge, own, "task", {})
-  expect(answer.error?.code).toBe(INVALID_PARAMS)
+  expect(answer.error?.code).toBe(JSON_RPC_ERRORS.invalidParams)
   expect(ownCalls).toEqual([])
   expect(otherCalls).toEqual([])
 })

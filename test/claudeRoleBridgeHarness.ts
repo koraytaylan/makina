@@ -17,8 +17,6 @@ const DEFINITIONS: readonly McpToolDefinition[] = [
 const NEWEST_REVISION = "2025-06-18"
 const OLDER_REVISION = "2024-11-05"
 const UNKNOWN_REVISION = "1999-01-01"
-/** JSON-RPC code of an invalid-params protocol error, which an unknown tool name yields. */
-const INVALID_PARAMS = -32_602
 /** A bearer token of the right shape that no role holds. */
 const UNKNOWN_TOKEN = "0".repeat(CREDENTIAL_HEX_LENGTH)
 /** A tools/list request body, the simplest message a role sends. */
@@ -148,7 +146,6 @@ export {
   callTool,
   closeBridges,
   DEFINITIONS,
-  INVALID_PARAMS,
   initialize,
   LIST_BODY,
   NEWEST_REVISION,
