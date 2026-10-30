@@ -36,6 +36,10 @@ function handleControl(state: StubState, record: Json): void {
     if (state.mode === "silent-init") {
       return
     }
+    if (state.mode === "exit-on-resume" && state.argv.includes("--resume")) {
+      exitWithSplitStderr()
+      return
+    }
     emit({
       type: "control_response",
       response: {
@@ -200,6 +204,28 @@ function handleStubLine(state: StubState, line: string): void {
   if (record.type === "user") {
     startTurn(state)
   }
+}
+
+/** Named delay between the two halves of the split stderr message, in milliseconds. */
+const STDERR_SPLIT_MS = 50
+
+/** A two-byte UTF-8 character, written across two stderr writes. */
+const SPLIT_CHARACTER = "\u00e9"
+
+const NEWLINE_BYTE = 0x0a
+
+const EXIT_FAILURE = 1
+
+/**
+ * Writes a stderr message whose two-byte character is split across two writes, then exits 1. A
+ * decoder that works per chunk turns the character into replacement characters.
+ */
+function exitWithSplitStderr(): void {
+  const [first, second] = Buffer.from(SPLIT_CHARACTER)
+  process.stderr.write(Buffer.concat([Buffer.from("resume failed: "), Buffer.from([first ?? 0])]))
+  setTimeout(() => {
+    process.stderr.write(Buffer.from([second ?? 0, NEWLINE_BYTE]), () => process.exit(EXIT_FAILURE))
+  }, STDERR_SPLIT_MS)
 }
 
 /** The stub's state: the session it serves and the turn in flight, if any. */

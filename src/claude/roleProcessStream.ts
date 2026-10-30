@@ -3,6 +3,7 @@
  */
 
 import type { Readable } from "node:stream"
+import { StringDecoder } from "node:string_decoder"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../excerpt.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
@@ -178,7 +179,7 @@ function finish(session: Session): void {
   }
   for (const [id, waiter] of session.controls) {
     session.controls.delete(id)
-    waiter.reject(new Error(asRefusal("role process exited before answering a control request")))
+    waiter.reject(new Error(asRefusal(exitedBefore(session, exit, "answering a control request"))))
   }
   if (session.handle !== undefined && session.child !== undefined) {
     untrackRoleProcess(session.handle)
@@ -190,12 +191,16 @@ function finish(session: Session): void {
 }
 
 function exitMessage(session: Session, exit: ExitEvent): string {
+  return exitedBefore(session, exit, "its turn result")
+}
+
+/** The failure of a process that exited before `what`: the session's failure, else its exit with the stderr tail. */
+function exitedBefore(session: Session, exit: ExitEvent, what: string): string {
   if (session.failure !== undefined) {
     return session.failure
   }
-  const status = exitStatusOf(exit)
   const tail = session.stderrTail.trim()
-  return `role process exited with ${status} before its turn result${tailDetailOf(tail)}`
+  return `role process exited with ${exitStatusOf(exit)} before ${what}${tailDetailOf(tail)}`
 }
 
 /** Removes the pid record of a session that started, and settles at once for one that never did. */
@@ -224,7 +229,8 @@ function tailDetailOf(tail: string): string {
 
 /**
  * The turn's billed usage: the result's total, or, when the result reports none (an interrupted turn
- * does), the sum of its assistant messages' usage, counting each message once with its last record.
+ * does), the sum of its assistant messages' last recorded usage, counting each message once. Those
+ * records carry usage taken as each message starts, so this sum is a lower bound on what was billed.
  */
 function settledTokens(session: Session, turn: Turn, reported: TokenTotals): TokenTotals {
   if (totalTokens(reported) > 0) {
@@ -241,9 +247,11 @@ function settledTokens(session: Session, turn: Turn, reported: TokenTotals): Tok
 
 export function attachListeners(session: Session, child: ChildProcess): void {
   readStdout(session, child.stdout)
+  // A decoder keeps a multi-byte character split across two stderr chunks whole.
+  const stderr = new StringDecoder("utf8")
   child.stderr.on("data", (chunk: Buffer) => {
     session.stderrTail = excerpt(
-      session.stderrTail + chunk.toString("utf8"),
+      session.stderrTail + stderr.write(chunk),
       MAX_ROLE_SUMMARY_CHARACTERS,
     )
   })

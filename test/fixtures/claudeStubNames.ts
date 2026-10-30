@@ -2,7 +2,7 @@
  * Part of the Claude role-process stub: see claudeStub.ts.
  */
 
-/** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result, ignore-close, ignore-term (ignores SIGTERM and stdin close), event-flood. */
+/** Scenario switches read from the environment. STUB_MODE: normal, silent-init, no-init, garbage, oversize, exit-on-turn, unsolicited-result, result-session, hang-turn, ignore-close, interrupt-error, compact, double-result, ignore-close, ignore-term (ignores SIGTERM and stdin close), event-flood, exit-on-resume (a resumed start exits 1 with a split stderr message before initialize). */
 export const STUB_MODE = "STUB_MODE"
 
 /** How long the late-interrupt-ack scenario delays its interrupt acknowledgement, in milliseconds. */
