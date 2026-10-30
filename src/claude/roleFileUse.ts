@@ -152,7 +152,8 @@ function ruleCandidates(target: string, root: string): string[] {
 }
 
 /**
- * Judges one path a file tool reaches: protected state first, then write confinement, then the rules. The
+ * Judges one path a file tool reaches: protected state first, then write confinement (an edit a role has none
+ * for is refused), then the rules. The
  * rules match a path inside the role's checkout by its checkout-relative name, so a leading `**` cannot reach
  * outside the checkout; a path outside it is covered only by a blanket rule. The role's own checkout may sit
  * inside protected state (a planning worktree does), so protected state that encloses the checkout stays
@@ -181,12 +182,14 @@ async function judgePath(
   if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
     return refuse(`${path} contains role state and is not searchable from this role`)
   }
-  if (
-    action === "edit" &&
-    file.confinement !== null &&
-    !inPathTree(target, file.confinement.checkout)
-  ) {
-    return refuse(confinementRefusal(path, file.confinement))
+  // An edit of a role with no confinement has no checkout to write under, so it is refused, as Bash is.
+  if (action === "edit") {
+    if (file.confinement === null) {
+      return refuse(`${path} has no confinement for this role, so it cannot be edited`)
+    }
+    if (!inPathTree(target, file.confinement.checkout)) {
+      return refuse(confinementRefusal(path, file.confinement))
+    }
   }
   const root = checkout ?? (await canonicalPath(input.cwd))
   if (ruleVerdict(file.rules, action, ruleCandidates(target, root)) === "deny") {

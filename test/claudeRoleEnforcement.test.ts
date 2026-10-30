@@ -189,6 +189,17 @@ test("Bash is refused when the role has no confinement to run it under", async (
   })
 })
 
+test("an edit is refused when the role has no confinement to write under, and creates nothing", async () => {
+  const f = await fixture([{ action: "*", resource: "*", effect: "allow" }], false)
+  const planted = join(await scratch(), "planted.ts")
+  expect(await ask(f, "Write", { [FILE_PATH]: planted, content: "x" })).toEqual({
+    decision: "deny",
+    reason: `refused: ${planted} has no confinement for this role, so it cannot be edited`,
+    input: undefined,
+  })
+  await expect(access(planted)).rejects.toThrow("ENOENT")
+})
+
 test("a Bash call with no command is refused, and a write of an edit with no path is refused", async () => {
   const f = await fixture([{ action: "*", resource: "*", effect: "allow" }])
   expect((await ask(f, "Bash", { command: "" })).reason).toBe("refused: Bash call names no command")
