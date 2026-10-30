@@ -46,7 +46,7 @@ test("a process failure that coincides with a requested interrupt settles the tu
     [STUB_MODE]: "hang-turn",
     [STUB_INIT]: '{"permissionMode":"default"}',
   })
-  const sent = role.send("admission-1", "task")
+  const sent = role.send("admission-1", "task", NO_SIGNAL)
   ignoreRejection(role.interrupt(NO_SIGNAL))
   await within(sent, "send")
   const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
@@ -62,7 +62,7 @@ test("a process failure that coincides with a close settles the turn failed with
     [STUB_MODE]: "hang-turn",
     [STUB_INIT]: '{"permissionMode":"default"}',
   })
-  const sent = role.send("admission-1", "task")
+  const sent = role.send("admission-1", "task", NO_SIGNAL)
   const closed = role.close(CLOSE_GRACE_MS)
   await within(sent, "send")
   const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
@@ -122,14 +122,16 @@ test("a process that exits mid-turn fails the turn with its exit code", async ()
 test("send refuses an empty admission, empty text, a reused admission and a second turn in flight", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "hang-turn" })
   const before = role.events().length
-  await expect(role.send("", "task")).rejects.toThrow("turn admission id is empty")
-  await expect(role.send("admission-1", "")).rejects.toThrow("turn text is empty")
-  await within(role.send("admission-1", "task"), "send")
-  await expect(role.send("admission-2", "again")).rejects.toThrow("a turn is already in flight")
+  await expect(role.send("", "task", NO_SIGNAL)).rejects.toThrow("turn admission id is empty")
+  await expect(role.send("admission-1", "", NO_SIGNAL)).rejects.toThrow("turn text is empty")
+  await within(role.send("admission-1", "task", NO_SIGNAL), "send")
+  await expect(role.send("admission-2", "again", NO_SIGNAL)).rejects.toThrow(
+    "a turn is already in flight",
+  )
   await within(role.interrupt(NO_SIGNAL), "interrupt")
   await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
   const settled = role.events().length
-  await expect(role.send("admission-1", "task")).rejects.toThrow(
+  await expect(role.send("admission-1", "task", NO_SIGNAL)).rejects.toThrow(
     "admission admission-1 was already sent",
   )
   expect(turnEventsOf(role).map((event) => event.admissionId)).toEqual(["admission-1"])
@@ -140,9 +142,9 @@ test("send refuses an empty admission, empty text, a reused admission and a seco
 
 test("send refuses text over the turn bound and leaves the role idle", async () => {
   const { role } = await startStub(scratch)
-  await expect(role.send("admission-1", "x".repeat(MAX_ROLE_TURN_BYTES + 1))).rejects.toThrow(
-    `turn text exceeds ${MAX_ROLE_TURN_BYTES} bytes`,
-  )
+  await expect(
+    role.send("admission-1", "x".repeat(MAX_ROLE_TURN_BYTES + 1), NO_SIGNAL),
+  ).rejects.toThrow(`turn text exceeds ${MAX_ROLE_TURN_BYTES} bytes`)
   expect((await runTurn(role, "admission-2", "fits")).outcome).toBe("succeeded")
   await within(role.close(CLOSE_GRACE_MS), "close")
 })
@@ -150,7 +152,7 @@ test("send refuses text over the turn bound and leaves the role idle", async () 
 test("send and interrupt refuse a role that was never started", async () => {
   const root = await realpath(await scratch())
   const role = createRoleProcessFactory(() => stubFlags())(join(root, "unused"))
-  await expect(role.send("admission-1", "task")).rejects.toThrow(
+  await expect(role.send("admission-1", "task", NO_SIGNAL)).rejects.toThrow(
     "role process has not been started",
   )
   await expect(role.interrupt(NO_SIGNAL)).rejects.toThrow("role process has not been started")
@@ -163,7 +165,7 @@ test("send and interrupt refuse a role that was never started", async () => {
 test("send refuses a role whose process has exited", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "exit-on-turn" })
   await runTurn(role, "admission-1", "task")
-  await expect(role.send("admission-2", "again")).rejects.toThrow("is no longer running")
+  await expect(role.send("admission-2", "again", NO_SIGNAL)).rejects.toThrow("is no longer running")
 })
 
 test("a missing turn admission is refused with its id", async () => {

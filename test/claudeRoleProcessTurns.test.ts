@@ -50,7 +50,7 @@ test("close on an idle role ends the process on stdin close with exit code 0", a
 
 test("close interrupts a running turn and then ends the process", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "hang-turn" })
-  await within(role.send("admission-1", "task"), "send")
+  await within(role.send("admission-1", "task", NO_SIGNAL), "send")
   await within(role.close(INTERRUPT_GRACE_MS), "close")
   expect(turnEventsOf(role)[0]?.outcome).toBe("interrupted")
   expect((await exitOf(role)).kind).toBe("exit")
@@ -66,7 +66,7 @@ test(
   "a role process that records more events than its bound fails closed",
   async () => {
     const { role } = await startStub(scratch, { [STUB_MODE]: "event-flood" })
-    await within(role.send("admission-1", "flood"), "send", FLOOD_TEST_TIMEOUT_MS)
+    await within(role.send("admission-1", "flood", NO_SIGNAL), "send", FLOOD_TEST_TIMEOUT_MS)
     const turn = await within(
       role.awaitTurn("admission-1", NO_SIGNAL),
       "turn",
@@ -93,7 +93,7 @@ test(
       MAX_ROLE_PROCESS_EVENTS + MAX_TERMINAL_EVENTS_PAST_BOUND,
     )
     expect(await exitOf(role)).toMatchObject({ kind: "exit" })
-    await expect(role.send("admission-3", "late")).rejects.toThrow("no longer running")
+    await expect(role.send("admission-3", "late", NO_SIGNAL)).rejects.toThrow("no longer running")
   },
   FLOOD_TEST_TIMEOUT_MS,
 )
@@ -156,7 +156,7 @@ test("a manual compaction is recorded from compact_boundary with its pre-compact
 
 test("awaitTurn rejects on its own signal and the turn keeps running", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "hang-turn" })
-  await within(role.send("admission-1", "task"), "send")
+  await within(role.send("admission-1", "task", NO_SIGNAL), "send")
   const controller = new AbortController()
   const waiting = role.awaitTurn("admission-1", controller.signal)
   controller.abort(new Error("stop waiting"))
@@ -167,8 +167,8 @@ test("awaitTurn rejects on its own signal and the turn keeps running", async () 
 
 test("a second send while the first turn is still being recorded is refused and the first turn runs alone", async () => {
   const { role } = await startStub(scratch)
-  const first = role.send("admission-a", "task")
-  const second = role.send("admission-b", "task")
+  const first = role.send("admission-a", "task", NO_SIGNAL)
+  const second = role.send("admission-b", "task", NO_SIGNAL)
   await expect(second).rejects.toThrow("a turn is already in flight; one turn runs at a time")
   await within(first, "first send")
   const turn = await within(role.awaitTurn("admission-a", NO_SIGNAL), "turn a")
@@ -179,7 +179,7 @@ test("a second send while the first turn is still being recorded is refused and 
 
 test("a turn interrupted after Claude answers it leaves the state directory's record naming only the session", async () => {
   const { spec, role } = await startStub(scratch)
-  const sent = role.send("admission-a", "task")
+  const sent = role.send("admission-a", "task", NO_SIGNAL)
   const interrupted = role.interrupt(NO_SIGNAL)
   await within(sent, "send")
   await within(interrupted, "interrupt")

@@ -15,9 +15,9 @@ import type {
   TurnEvent,
 } from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import type { GroupSignal } from "../src/claude/roleSession.ts"
+import { type GroupSignal, untilAborted } from "../src/claude/roleSession.ts"
 import { settleAll } from "../src/dispose.ts"
-import { errorMessage } from "../src/errorMessage.ts"
+import { asRefusal, errorMessage } from "../src/errorMessage.ts"
 import { unlessMissing } from "../src/fsPath.ts"
 import { signalProcessGroup } from "../src/runShell.ts"
 import { TMP_VARIABLE } from "./env.ts"
@@ -96,7 +96,7 @@ function undeliverableGroupSignal(undelivered: NodeJS.Signals): GroupSignal {
 }
 
 async function runTurn(role: RoleProcess, admissionId: string, text: string) {
-  await within(role.send(admissionId, text), "send")
+  await within(role.send(admissionId, text, NO_SIGNAL), "send")
   return within(role.awaitTurn(admissionId, NO_SIGNAL), `turn ${admissionId}`)
 }
 
@@ -159,6 +159,10 @@ class FakeRoleProcess implements RoleProcess {
   failClose: Error | undefined
   /** When set, the start settles only after this gate opens, so a test can act while the process starts. */
   startGate: Promise<void> | undefined
+  /** When set, sends stall until their signal aborts. */
+  stallSends?: boolean
+  /** The signal of every send, oldest first. */
+  readonly sendSignals: AbortSignal[] = []
   sessionId = ""
   private readonly recorded: RoleEvent[] = []
   private closing = false
@@ -182,7 +186,18 @@ class FakeRoleProcess implements RoleProcess {
     })
   }
 
-  send(admissionId: string, text: string): Promise<void> {
+  /**
+   * Like the real process, a turn sent before its start spawned is refused. A stalled send settles only
+   * when its signal aborts, as a stdin write held by a child that stopped reading does.
+   */
+  send(admissionId: string, text: string, signal: AbortSignal): Promise<void> {
+    this.sendSignals.push(signal)
+    if (this.started.length === 0) {
+      return Promise.reject(new Error(asRefusal("role process has not been started")))
+    }
+    if (this.stallSends) {
+      return untilAborted(new Promise<void>(() => undefined), signal)
+    }
     this.sent.push({ admissionId, text })
     return Promise.resolve()
   }

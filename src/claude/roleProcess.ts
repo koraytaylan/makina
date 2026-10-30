@@ -8,7 +8,12 @@ import { signalProcessGroup } from "../runShell.ts"
 import type { CreateRoleProcess, ExitEvent, RoleProcess } from "./roleContract.ts"
 import { startSession } from "./roleProcessStart.ts"
 import { awaitTurn, closeSession, interruptRoleProcess, sendTurn } from "./roleProcessTurns.ts"
-import type { GroupSignal, RoleFlagsOf, Session } from "./roleSession.ts"
+import {
+  type GroupSignal,
+  ROLE_TURN_WRITE_TIMEOUT_MS,
+  type RoleFlagsOf,
+  type Session,
+} from "./roleSession.ts"
 
 /** The factory the engine uses: each call yields a process for one role session, started later. */
 function createRoleProcessFactory(
@@ -62,7 +67,8 @@ function newRoleProcess(
       return session.spec?.sessionId ?? ""
     },
     start: (spec, signal) => startSession(session, spec, signal),
-    send: (admissionId, text) => sendTurn(session, admissionId, text),
+    send: (admissionId, text, signal) =>
+      sendTurn(session, { admissionId, text }, signal, ROLE_TURN_WRITE_TIMEOUT_MS),
     awaitTurn: (admissionId, signal) => awaitTurn(session, admissionId, signal),
     events: () => session.events,
     interrupt: (signal) => interruptRoleProcess(session, signal),

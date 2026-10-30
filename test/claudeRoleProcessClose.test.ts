@@ -189,7 +189,7 @@ test("a role whose exit left its group unsignalable stays tracked through the re
   if (handle === undefined) {
     throw new Error("the started role is not tracked")
   }
-  await within(handle.send("admission-1", "task"), "send")
+  await within(handle.send("admission-1", "task", NO_SIGNAL), "send")
   await within(handle.exited.catch(noop), "exit")
   await expect(supervisor.start(spec, NO_SIGNAL)).rejects.toThrow(
     `refused: role ${SESSION_ID} exited, but its process group could not be signalled; it stays tracked and cannot start again`,
@@ -221,7 +221,7 @@ test("a role whose exit could not remove its pid record stays tracked, refused w
   // A directory where the pid record sits makes its removal fail, as an unremovable record would.
   await rm(join(spec.stateDir, PID_RECORD_FILE))
   await mkdir(join(spec.stateDir, PID_RECORD_FILE))
-  await within(handle.send("admission-1", "task"), "send")
+  await within(handle.send("admission-1", "task", NO_SIGNAL), "send")
   await within(handle.exited.catch(noop), "exit")
   await expect(supervisor.start(spec, NO_SIGNAL)).rejects.toThrow(
     `refused: role ${SESSION_ID} exited, but its pid record could not be removed; it stays tracked and cannot start again`,

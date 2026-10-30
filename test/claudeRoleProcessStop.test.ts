@@ -8,6 +8,7 @@ import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
+  NO_SIGNAL,
   startRole,
   startStub,
 } from "./claudeRoleProcessHarness.ts"
@@ -24,7 +25,9 @@ test("a turn sent after the role's stdin closed is refused and leaves the first-
   const { role, spec } = await startStub(scratch)
   // The close is not awaited: the process is still running while its stdin is already ended.
   const closing = role.close(CLOSE_GRACE_MS)
-  await expect(role.send("admission-1", "too late")).rejects.toThrow("role stdin is closed")
+  await expect(role.send("admission-1", "too late", NO_SIGNAL)).rejects.toThrow(
+    "role stdin is closed",
+  )
   await within(closing, "close")
   const record = JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))
   expect(record).toEqual({ sessionId: spec.sessionId })

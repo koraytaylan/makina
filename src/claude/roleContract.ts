@@ -87,8 +87,8 @@ export interface RoleProcess {
   readonly sessionId: string
   /** Spawns claude -p in a detached process group; resolves once the initialize reply is validated, and each stream init is validated with the first turn. */
   start: (spec: RoleSpec, signal: AbortSignal) => Promise<void>
-  /** Writes one stdin user message; one turn is in flight at a time. */
-  send: (admissionId: string, text: string) => Promise<void>
+  /** Writes one stdin user message within the signal and a bounded deadline; one turn is in flight at a time. */
+  send: (admissionId: string, text: string, signal: AbortSignal) => Promise<void>
   awaitTurn: (admissionId: string, signal: AbortSignal) => Promise<TurnEvent>
   /** Append-only; the source of context(). */
   events: () => readonly RoleEvent[]

@@ -74,7 +74,7 @@ test("a first turn Claude never persisted leaves no transcript, so a restart sta
   const recordPath = join(await realpath(await scratch()), "resume.json")
   const hang = { [STUB_MODE]: "hang-turn", [STUB_RECORD]: recordPath }
   const { spec, role, root } = await startStub(scratch, hang)
-  await within(role.send("admission-1", "remember"), "send")
+  await within(role.send("admission-1", "remember", NO_SIGNAL), "send")
   const pid = (await within(readPidRecord(spec.stateDir), "pid record"))?.pid ?? 0
   signalProcessGroup(pid, "SIGKILL")
   await within(role.exited, "exit")
@@ -94,7 +94,7 @@ test("a first turn Claude persisted but never answered resumes its transcript, s
   const recordPath = join(await realpath(await scratch()), "resume.json")
   const hang = { [STUB_MODE]: "hang-turn", [STUB_RECORD]: recordPath }
   const { spec, role, root } = await startStub(scratch, hang)
-  await within(role.send("admission-1", "remember"), "send")
+  await within(role.send("admission-1", "remember", NO_SIGNAL), "send")
   await persistTranscript(join(root, "home"), spec.sessionId)
   const pid = (await within(readPidRecord(spec.stateDir), "pid record"))?.pid ?? 0
   signalProcessGroup(pid, "SIGKILL")

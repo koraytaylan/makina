@@ -240,3 +240,30 @@ test("a role whose process exited between turns restarts it with the next prompt
     "idle",
   ])
 })
+
+test("a prompt's signal bounds its turn write, so an abort cancels a stalled write and frees the role", async () => {
+  const { h, directory, api } = await boundSession(scratch)
+  const { sessionId, admissionId } = await promptedRole(api, directory)
+  h.processes[0]?.emit(turn(admissionId))
+  await api.wait({ [SESSION_ID_FIELD]: sessionId })
+  const [role] = h.processes
+  if (role === undefined) {
+    throw new Error("the role has no process")
+  }
+  role.stallSends = true
+  const caller = new AbortController()
+  const reason = new Error("the caller gave up on the prompt")
+  const stalled = api.prompt(
+    { [SESSION_ID_FIELD]: sessionId, text: "stalled", id: "msg_2" },
+    { signal: caller.signal },
+  )
+  // The role's first turn was sent before, so the stalled write is its second send.
+  expect(await pollUntil(() => role.sendSignals.length === 2, POLL_BUDGET)).toBe(true)
+  expect(role.sendSignals[1]?.aborted).toBe(false)
+  caller.abort(reason)
+  await expect(stalled).rejects.toBe(reason)
+  expect(role.sendSignals[1]?.aborted).toBe(true)
+  role.stallSends = false
+  await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "after", id: "msg_3" })
+  expect(role.sent.map((sent) => sent.admissionId)).toEqual([admissionId, "msg_3"])
+})

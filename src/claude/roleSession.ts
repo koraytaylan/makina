@@ -64,6 +64,9 @@ export const ROLE_START_TIMEOUT_MS = 30_000
 
 export const ROLE_CONTROL_TIMEOUT_MS = 30_000
 
+/** Bound on one turn's stdin write; a write still unconfirmed at the bound fails the process closed. */
+export const ROLE_TURN_WRITE_TIMEOUT_MS = 30_000
+
 /** Most events one role process records for its lifetime; past it the process fails closed. */
 export const MAX_ROLE_PROCESS_EVENTS = 100_000
 

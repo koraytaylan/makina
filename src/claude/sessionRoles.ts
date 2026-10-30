@@ -202,7 +202,7 @@ export async function promptRole(
     throw signal.reason
   }
   const start = allEvents(role).length
-  await process.send(admissionId, input.text)
+  await process.send(admissionId, input.text, signal)
   role.admissions.push({ id: admissionId, text: input.text, start, process })
   return { id: admissionId }
 }

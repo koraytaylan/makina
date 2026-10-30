@@ -7,6 +7,8 @@ import { ignoreRejection } from "../noop.ts"
 import type { TurnEvent } from "./roleContract.ts"
 import {
   ControlRefusedError,
+  failSession,
+  type JsonRecord,
   MAX_ROLE_TURN_BYTES,
   ROLE_CONTROL_TIMEOUT_MS,
   requireLive,
@@ -52,7 +54,61 @@ async function terminateGroup(session: Session, pid: number | undefined): Promis
   }
 }
 
-export async function sendTurn(session: Session, admissionId: string, text: string): Promise<void> {
+/**
+ * Writes one turn's stdin line, bounded by `timeoutMs` and the caller's signal. A write given up while
+ * unconfirmed may still reach stdin later, so the process fails closed rather than run an unadmitted turn.
+ */
+async function writeTurnLine(
+  session: Session,
+  record: JsonRecord,
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<void> {
+  let outcome: "pending" | "refused" = "pending"
+  const written = writeLine(session, record).catch((error: unknown) => {
+    outcome = "refused"
+    throw error
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(asRefusal(`role turn write timed out after ${timeoutMs} ms`)))
+    }, timeoutMs)
+  })
+  try {
+    await untilAborted(Promise.race([written, deadline]), signal)
+  } catch (error) {
+    if (outcome === "pending") {
+      failSession(
+        session,
+        asRefusal("role turn write was abandoned before the process confirmed it"),
+      )
+    }
+    throw error
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** Frees a turn's reservation and its pending slot, so the next send is admitted and nothing waits on the turn. */
+function releaseTurn(session: Session, turn: Turn): void {
+  session.turns.delete(turn.admissionId)
+  if (session.pendingTurn === turn) {
+    session.pendingTurn = undefined
+  }
+}
+
+/**
+ * Admits one turn by writing it to stdin, within `timeoutMs` and `signal`. A write that fails, times out or
+ * is aborted releases the turn, so the role's next prompt is not blocked by it.
+ */
+export async function sendTurn(
+  session: Session,
+  input: { readonly admissionId: string; readonly text: string },
+  signal: AbortSignal,
+  timeoutMs: number,
+): Promise<void> {
+  const { admissionId, text } = input
   requireLive(session)
   const { spec } = session
   if (spec === undefined) {
@@ -73,16 +129,29 @@ export async function sendTurn(session: Session, admissionId: string, text: stri
   if (session.pendingTurn !== undefined) {
     throw new Error(asRefusal("a turn is already in flight; one turn runs at a time"))
   }
+  if (signal.aborted) {
+    throw signal.reason
+  }
   // Reserved before the write, so a concurrent send is refused while this one is written.
   const turn = newTurn(admissionId, session.events.length)
   session.turns.set(admissionId, turn)
   session.pendingTurn = turn
-  await writeLine(session, {
-    type: "user",
-    message: { role: "user", content: text },
-    [WIRE_PARENT_TOOL_USE_ID]: null,
-    [WIRE_SESSION_ID]: "",
-  })
+  try {
+    await writeTurnLine(
+      session,
+      {
+        type: "user",
+        message: { role: "user", content: text },
+        [WIRE_PARENT_TOOL_USE_ID]: null,
+        [WIRE_SESSION_ID]: "",
+      },
+      signal,
+      timeoutMs,
+    )
+  } catch (error) {
+    releaseTurn(session, turn)
+    throw error
+  }
 }
 
 /** Resolves with the turn's event; an abort rejects only this wait, and the turn keeps running. */

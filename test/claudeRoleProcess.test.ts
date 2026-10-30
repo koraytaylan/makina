@@ -172,7 +172,7 @@ test("a start is refused while another live engine supervises the session's reco
 
 test("an interrupted turn is billed from its assistant usage, since its result reports none", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "hang-turn" })
-  await within(role.send("admission-1", "long task"), "send")
+  await within(role.send("admission-1", "long task", NO_SIGNAL), "send")
   await within(role.interrupt(NO_SIGNAL), "interrupt")
   const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
   expect(turn.outcome).toBe("interrupted")
@@ -183,7 +183,7 @@ test("an interrupted turn is billed from its assistant usage, since its result r
 
 test("interrupt ends the running turn as interrupted and the process stays up", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "hang-turn" })
-  await within(role.send("admission-1", "long task"), "send")
+  await within(role.send("admission-1", "long task", NO_SIGNAL), "send")
   await within(role.interrupt(NO_SIGNAL), "interrupt")
   const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
   expect(turn.outcome).toBe("interrupted")
@@ -195,7 +195,7 @@ test("interrupt ends the running turn as interrupted and the process stays up", 
 
 test("an interrupt whose waiter gave up keeps the process up when its late acknowledgement arrives", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "late-interrupt-ack" })
-  await within(role.send("admission-1", "long task"), "send")
+  await within(role.send("admission-1", "long task", NO_SIGNAL), "send")
   const gaveUp = AbortSignal.timeout(ABANDON_AFTER_MS)
   await expect(within(role.interrupt(gaveUp), "abandoned interrupt")).rejects.toThrow()
   const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
@@ -208,7 +208,7 @@ test("an interrupt whose waiter gave up keeps the process up when its late ackno
 
 test("an interrupt whose waiter gave up fails the session closed, settles its turn as interrupted, and spends no recovery when its late acknowledgement refuses it", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "late-interrupt-refusal" })
-  await within(role.send("admission-1", "long task"), "send")
+  await within(role.send("admission-1", "long task", NO_SIGNAL), "send")
   const gaveUp = AbortSignal.timeout(ABANDON_AFTER_MS)
   await expect(within(role.interrupt(gaveUp), "abandoned interrupt")).rejects.toThrow()
   expect((await exitOf(role)).kind).toBe("exit")
@@ -232,7 +232,7 @@ test("a process that abandons more control requests than its bound fails closed"
 
 test("a refused interrupt rejects with the refusal and leaves the turn running", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "interrupt-error" })
-  await within(role.send("admission-1", "task"), "send")
+  await within(role.send("admission-1", "task", NO_SIGNAL), "send")
   await expect(within(role.interrupt(NO_SIGNAL), "refused interrupt")).rejects.toThrow(
     "refused: role control request: nothing to interrupt",
   )
@@ -244,7 +244,7 @@ test("a refused interrupt rejects with the refusal and leaves the turn running",
 
 test("a provider failure after a refused interrupt settles the turn as failed, not interrupted", async () => {
   const { role } = await startStub(scratch, { [STUB_MODE]: "refused-interrupt-api-error" })
-  await within(role.send("admission-1", "task"), "send")
+  await within(role.send("admission-1", "task", NO_SIGNAL), "send")
   await expect(within(role.interrupt(NO_SIGNAL), "refused interrupt")).rejects.toThrow(
     "refused: role control request: nothing to interrupt",
   )
