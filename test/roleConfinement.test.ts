@@ -10,6 +10,7 @@ import {
   type SandboxProbe,
   sandboxAvailable,
 } from "../src/roleConfinement.ts"
+import { CHECKOUT, CONFINEMENT } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
 
@@ -96,8 +97,6 @@ test("without a sandbox, a role shell command that changed the main working tree
   }
 })
 
-const CHECKOUT = "/repo/.makina/checkout"
-const CONFINEMENT = { checkout: CHECKOUT, repository: "/repo", gitDirectory: "/repo/.git/wt" }
 test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
   const masks = [{ path: "/repo", kind: "directory" as const }]
   expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(

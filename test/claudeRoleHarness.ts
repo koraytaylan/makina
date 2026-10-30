@@ -44,6 +44,13 @@ export function partialSession(fields: Partial<Record<keyof Session, unknown>>):
 export const scratch = scratchDirectories("makina-role-hook-")
 
 export const TOKEN = "bridge-secret-7f3a"
+/** The checkout a role is confined to in the rules suites, and the confinement that names it. */
+export const CHECKOUT = "/repo/.makina/checkout"
+export const CONFINEMENT = {
+  checkout: CHECKOUT,
+  repository: "/repo",
+  gitDirectory: "/repo/.git/wt",
+}
 /** The role session id the stream-json fixtures and role process suites share. */
 export const SESSION_ID = "6f1c2a4e-8b7d-4c3a-9e2f-1a2b3c4d5e6f"
 export const TOOL_NAME = "tool_name"

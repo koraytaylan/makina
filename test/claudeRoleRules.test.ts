@@ -27,10 +27,8 @@ import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
-import { DEVELOPER_RULES, TOKEN } from "./claudeRoleHarness.ts"
+import { CHECKOUT, CONFINEMENT, DEVELOPER_RULES, TOKEN } from "./claudeRoleHarness.ts"
 
-const CHECKOUT = "/repo/.makina/checkout"
-const CONFINEMENT = { checkout: CHECKOUT, repository: "/repo", gitDirectory: "/repo/.git/wt" }
 const STATE_DIR = "/state/role"
 const RULE_REFUSAL =
   "refused: role rule 0 must name an action, a resource and an allow or deny effect"
