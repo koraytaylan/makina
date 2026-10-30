@@ -97,7 +97,8 @@ export function awaitTurn(
   return untilAborted(turn.done, signal)
 }
 
-export async function interruptSession(session: Session, signal: AbortSignal): Promise<void> {
+/** Sends the role's control interrupt and marks its running turn as interrupted; the process stays usable. */
+export async function interruptRoleProcess(session: Session, signal: AbortSignal): Promise<void> {
   requireLive(session)
   if (session.pendingTurn !== undefined) {
     session.pendingTurn.interruptRequested = true
