@@ -137,8 +137,8 @@ export interface Session {
    */
   undeliveredGroup: boolean
   /**
-   * Set when the exit could not remove the pid record, which then stays on disk. A later close removes it again
-   * (see removeKeptPidRecord), since the exit itself stays rejected.
+   * Set when the exit could not remove the pid record, which then stays on disk. The exit stays rejected, and a
+   * later `closeSession` removes the record and clears this flag.
    */
   pidRecordPending: boolean
   closing: boolean
