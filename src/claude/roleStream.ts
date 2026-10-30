@@ -9,6 +9,7 @@ import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
 import type { RoleEvent, TurnEvent } from "./roleContract.ts"
+import { failureText } from "./roleFailure.ts"
 import type { JsonRecord } from "./roleSession.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
@@ -184,16 +185,6 @@ function resultLine(record: JsonRecord): RoleResultLine {
     error: failure,
     tokens: tokensOf(requiredRecord(record, "usage")),
   }
-}
-
-function failureText(record: JsonRecord): string {
-  if (typeof record.result === "string" && record.result !== "") {
-    return record.result
-  }
-  if (typeof record.subtype === "string") {
-    return record.subtype
-  }
-  return "error"
 }
 
 /**

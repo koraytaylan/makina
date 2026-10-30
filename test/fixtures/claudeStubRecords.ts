@@ -145,15 +145,17 @@ function initRecord(argv: readonly string[], sessionId: string): Json {
   }
 }
 
+/**
+ * A turn's result record as Claude writes it: a success carries its result text, and an error subtype
+ * carries its provider diagnostics in an errors list instead.
+ */
 function resultRecord(sessionId: string, text: string, subtype: string, usage: Json): Json {
-  return {
-    type: "result",
-    subtype,
-    isError: subtype !== "success",
-    result: text,
-    sessionId,
-    usage,
+  const isError = subtype !== "success"
+  const record = { type: "result", subtype, isError, sessionId, usage }
+  if (isError) {
+    return { ...record, errors: [text] }
   }
+  return { ...record, result: text }
 }
 
 /** Usage an interrupted turn's result reports: none, as Claude Code's does for a stopped turn. */
