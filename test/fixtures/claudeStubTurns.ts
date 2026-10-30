@@ -11,6 +11,7 @@ import {
 } from "../../src/claude/roleSession.ts"
 import { exitWithSplitStderr } from "./claudeStubExit.ts"
 import {
+  HOLDING_TURN_MODES,
   LATE_INTERRUPT_ACK_MS,
   STUB_INITIALIZE,
   STUB_MODE,
@@ -60,43 +61,51 @@ function handleControl(state: StubState, record: Json): void {
     return
   }
   if (request.subtype === "interrupt") {
-    if (state.mode === "silent-interrupt") {
-      return
-    }
-    if (state.mode === "late-interrupt-ack") {
-      // The turn stops now, but the acknowledgement arrives only after the host's waiter has given up.
-      setTimeout(() => {
-        emit({
-          type: "control_response",
-          response: { subtype: "success", requestId, response: {} },
-        })
-      }, LATE_INTERRUPT_ACK_MS)
-      interruptTurn(state)
-      return
-    }
-    if (state.mode === "late-interrupt-refusal") {
-      // The turn keeps running, and the refusal arrives only after the host's waiter has given up.
-      setTimeout(() => {
-        emit({
-          type: "control_response",
-          response: { subtype: "error", requestId, error: "nothing to interrupt" },
-        })
-      }, LATE_INTERRUPT_ACK_MS)
-      return
-    }
-    if (state.mode === "interrupt-error") {
+    answerInterrupt(state, requestId)
+  }
+}
+
+/** Answers an interrupt request in the mode's way: a refusal, a late reply, a stopped turn, or a plain acknowledgement. */
+function answerInterrupt(state: StubState, requestId: string): void {
+  if (state.mode === "silent-interrupt") {
+    return
+  }
+  if (state.mode === "late-interrupt-ack") {
+    // The turn stops now, but the acknowledgement arrives only after the host's waiter has given up.
+    setTimeout(() => {
+      emit({
+        type: "control_response",
+        response: { subtype: "success", requestId, response: {} },
+      })
+    }, LATE_INTERRUPT_ACK_MS)
+    interruptTurn(state)
+    return
+  }
+  if (state.mode === "late-interrupt-refusal") {
+    // The turn keeps running, and the refusal arrives only after the host's waiter has given up.
+    setTimeout(() => {
       emit({
         type: "control_response",
         response: { subtype: "error", requestId, error: "nothing to interrupt" },
       })
-      return
-    }
+    }, LATE_INTERRUPT_ACK_MS)
+    return
+  }
+  if (state.mode === "interrupt-error" || state.mode === "refused-interrupt-api-error") {
     emit({
       type: "control_response",
-      response: { subtype: "success", requestId, response: {} },
+      response: { subtype: "error", requestId, error: "nothing to interrupt" },
     })
-    interruptTurn(state)
+    if (state.mode === "refused-interrupt-api-error") {
+      finishTurn(state, "error_during_execution", "API Error: 529 overloaded")
+    }
+    return
   }
+  emit({
+    type: "control_response",
+    response: { subtype: "success", requestId, response: {} },
+  })
+  interruptTurn(state)
 }
 
 /** Ends an open turn as interrupted: its partial assistant message carries the billed usage. */
@@ -206,7 +215,7 @@ function startTurn(state: StubState): void {
     return
   }
   state.turnOpen = true
-  if (mode === "hang-turn" || mode === "interrupt-error" || mode === "late-interrupt-refusal") {
+  if (HOLDING_TURN_MODES.has(mode)) {
     return
   }
   const text = Bun.env[STUB_TEXT] ?? "STUB-OK"

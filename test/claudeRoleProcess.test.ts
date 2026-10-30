@@ -240,3 +240,15 @@ test("a refused interrupt rejects with the refusal and leaves the turn running",
   expect((await exitOf(role)).kind).toBe("exit")
   expect(turnEventsOf(role)[0]?.outcome).toBe("interrupted")
 })
+
+test("a provider failure after a refused interrupt settles the turn as failed, not interrupted", async () => {
+  const { role } = await startStub(scratch, { [STUB_MODE]: "refused-interrupt-api-error" })
+  await within(role.send("admission-1", "task"), "send")
+  await expect(within(role.interrupt(NO_SIGNAL), "refused interrupt")).rejects.toThrow(
+    "refused: role control request: nothing to interrupt",
+  )
+  const turn = await within(role.awaitTurn("admission-1", NO_SIGNAL), "turn")
+  expect(turn.outcome).toBe("failed")
+  expect(turn.error).toBe("API Error: 529 overloaded")
+  await within(role.close(CLOSE_GRACE_MS), "close")
+})

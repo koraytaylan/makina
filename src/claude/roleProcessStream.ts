@@ -13,6 +13,7 @@ import { checkInit } from "./roleProcessInit.ts"
 import { removePidRecord, untrackRoleProcess } from "./roleProcessRegistry.ts"
 import {
   type ChildProcess,
+  ControlRefusedError,
   failSession,
   MAX_ROLE_STREAM_LINE_BYTES,
   NEWLINE,
@@ -152,7 +153,7 @@ function answerControl(session: Session, line: RoleControlLine): void {
   if (line.error === undefined) {
     waiter.resolve(line.response)
   } else {
-    waiter.reject(new Error(asRefusal(`role control request: ${line.error}`)))
+    waiter.reject(new ControlRefusedError(asRefusal(`role control request: ${line.error}`)))
   }
 }
 

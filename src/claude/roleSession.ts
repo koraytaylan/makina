@@ -81,10 +81,17 @@ export const TERMINATE_GRACE_MS = 5000
 
 export const NEWLINE = 0x0a
 
+/**
+ * A control request Claude answered with a refusal. Unlike a timeout or an abort, a refusal is a known
+ * outcome: the request was not carried out.
+ */
+export class ControlRefusedError extends Error {}
+
 export interface Turn {
   readonly admissionId: string
   /** Index in the process's events of the turn's first event; its assistant records are the turn's own. */
   readonly eventStart: number
+  /** Set while an interrupt for the turn is unanswered or acknowledged; a refusal clears it. */
   interruptRequested: boolean
   initValidated: boolean
   readonly done: Promise<TurnEvent>
