@@ -80,8 +80,8 @@ interface LiveRole {
 type LaunchRecords = Map<string, RoleProcess[]>
 
 /**
- * A role close in flight. `settled` never rejects, so a waiter that did not start the close only waits
- * for it; the caller that started it still receives the close's own failure.
+ * A role close in flight. `settled` is the close itself, so every waiter that did not start it (an end
+ * or drain meeting it) also receives a failed close, since the role is then live again.
  */
 interface RoleClose {
   readonly sessionId: string
@@ -111,11 +111,13 @@ async function closeRoleProcess(role: LiveRole, graceMs: number): Promise<void> 
 
 /** Registers a close in flight until it settles, and returns the close for its starter to await. */
 function beginClose(closes: RoleCloses, sessionId: string, close: Promise<void>): Promise<void> {
-  const entry: RoleClose = { sessionId, settled: close.then(noop, noop) }
+  const entry: RoleClose = { sessionId, settled: close }
   closes.add(entry)
-  entry.settled.then(() => {
+  // Both outcomes unregister the close; the handler also marks a waiter-less rejection as handled.
+  const unregister = (): void => {
     closes.delete(entry)
-  })
+  }
+  close.then(unregister, unregister)
   return close
 }
 
@@ -214,7 +216,8 @@ async function superviseRole(role: LiveRole, state: SupervisorState): Promise<vo
 /**
  * Closes every live role at once, marking each so no exit restarts it and taking each out of the live
  * map first, so a concurrent `end` cannot close it twice. It then waits for every close in flight,
- * including ones an earlier `end` started, so no role process outlives the drain.
+ * including ones an earlier `end` started, and reports each failed close, so no role process outlives
+ * the drain without the drain failing.
  */
 async function drainLive(state: SupervisorState): Promise<void> {
   const roles = [...state.live.values()]
@@ -222,14 +225,13 @@ async function drainLive(state: SupervisorState): Promise<void> {
     role.draining = true
     state.live.delete(role.spec.sessionId)
   }
-  try {
-    await settleAll(
-      roles.map((role) => closeLiveRole(state, role)),
-      (failed) => `${failed} role process(es) failed to close`,
-    )
-  } finally {
-    await Promise.all([...state.closes].map((close) => close.settled))
+  for (const role of roles) {
+    closeLiveRole(state, role)
   }
+  await settleAll(
+    [...state.closes].map((close) => close.settled),
+    (failed) => `${failed} role process(es) failed to close`,
+  )
 }
 
 /**
