@@ -21,7 +21,6 @@ import {
   OLD_STRING,
   removeRoleHookFixtures,
   roleSpec,
-  scratch,
   stdin,
   TOKEN,
 } from "./claudeRoleHarness.ts"
@@ -65,12 +64,6 @@ test("a write through a link out of the checkout is refused where the link leads
   const verdict = await ask(f, "Write", { [FILE_PATH]: "escape/stray.txt", content: "x" })
   expect(String(verdict.reason)).toContain("is outside your checkout")
   await expect(access(join(f.root, "stray.txt"))).rejects.toThrow("ENOENT")
-})
-
-test("a write outside the repository is allowed for a role the rules permit", async () => {
-  const f = await fixture(implementingArchitectRules())
-  const elsewhere = join(await scratch(), "note.txt")
-  expect((await ask(f, "Write", { [FILE_PATH]: elsewhere, content: "x" })).decision).toBe("allow")
 })
 
 test("a write to role state is refused and the state keeps its content", async () => {

@@ -8,7 +8,7 @@ import { relative, resolve } from "node:path"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
-import { confinedWriteAllowed, confinementRefusal } from "../roleConfinement.ts"
+import { confinementRefusal } from "../roleConfinement.ts"
 import { type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
 
 /** The tool call the hook reads from Claude Code's stdin, under camelCase names. */
@@ -141,9 +141,22 @@ function staticPrefix(pattern: string): string {
 }
 
 /**
- * Judges one path a file tool reaches: protected state first, then the rules, then write confinement.
- * The role's own checkout may sit inside protected state (a planning worktree does), so protected state
- * that encloses the checkout stays reachable from it; protected state nested inside the checkout never is.
+ * The names a rule's resource is matched against: a path inside the root by its absolute and root-relative
+ * forms, else the blanket candidate `*`, since a path outside the root has no root-relative name.
+ */
+function ruleCandidates(target: string, root: string): string[] {
+  if (!inPathTree(target, root)) {
+    return ["*"]
+  }
+  return [target, relative(root, target) || "."]
+}
+
+/**
+ * Judges one path a file tool reaches: protected state first, then write confinement, then the rules. The
+ * rules match a path inside the role's checkout by its checkout-relative name, so a leading `**` cannot reach
+ * outside the checkout; a path outside it is covered only by a blanket rule. The role's own checkout may sit
+ * inside protected state (a planning worktree does), so protected state that encloses the checkout stays
+ * reachable from it; protected state nested inside the checkout never is.
  */
 async function judgePath(
   input: HookInput,
@@ -168,20 +181,16 @@ async function judgePath(
   if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
     return refuse(`${path} contains role state and is not searchable from this role`)
   }
-  const root = checkout ?? (await canonicalPath(input.cwd))
-  const candidates = [target]
-  if (inPathTree(target, root)) {
-    candidates.push(relative(root, target) || ".")
-  }
-  if (ruleVerdict(file.rules, action, candidates) === "deny") {
-    return refuse(`${input.toolName} on ${path} is not allowed for this role`)
-  }
   if (
     action === "edit" &&
     file.confinement !== null &&
-    !(await confinedWriteAllowed(target, input.cwd, file.confinement))
+    !inPathTree(target, file.confinement.checkout)
   ) {
     return refuse(confinementRefusal(path, file.confinement))
+  }
+  const root = checkout ?? (await canonicalPath(input.cwd))
+  if (ruleVerdict(file.rules, action, ruleCandidates(target, root)) === "deny") {
+    return refuse(`${input.toolName} on ${path} is not allowed for this role`)
   }
   return ALLOW
 }
