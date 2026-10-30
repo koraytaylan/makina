@@ -4,8 +4,8 @@
  */
 
 import { ignoreRejection } from "../noop.ts"
+import { signalProcessGroup } from "../runShell.ts"
 import type { CreateRoleProcess, ExitEvent, RoleProcess } from "./roleContract.ts"
-import { signalRoleGroup } from "./roleProcessRegistry.ts"
 import { startSession } from "./roleProcessStart.ts"
 import { awaitTurn, closeSession, interruptRoleProcess, sendTurn } from "./roleProcessTurns.ts"
 import type { GroupSignal, RoleFlagsOf, Session } from "./roleSession.ts"
@@ -13,7 +13,7 @@ import type { GroupSignal, RoleFlagsOf, Session } from "./roleSession.ts"
 /** The factory the engine uses: each call yields a process for one role session, started later. */
 function createRoleProcessFactory(
   flagsOf: RoleFlagsOf,
-  signalGroup: GroupSignal = signalRoleGroup,
+  signalGroup: GroupSignal = signalProcessGroup,
 ): CreateRoleProcess {
   return (executable) => newRoleProcess(executable, flagsOf, signalGroup)
 }

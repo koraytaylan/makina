@@ -243,7 +243,7 @@ function groupReaper(
   let final = false
   const reap = (): void => {
     if (final) return
-    const failure = pid ? killGroup(pid) : undefined
+    const failure = pid ? signalProcessGroup(pid, "SIGKILL") : undefined
     if (failure) diagnostics.push(`gate process group could not be terminated: ${failure}`)
   }
   return {
@@ -352,12 +352,12 @@ class BoundedOutput {
 }
 
 /**
- * SIGKILL a process group; an already-empty group is success. Never throws, because
+ * Delivers `signal` to a process group; an already-empty group is success. Never throws, because
  * it runs from timer, abort and exit callbacks; returns the failure message instead.
  */
-function killGroup(pid: number): string | undefined {
+export function signalProcessGroup(pid: number, signal: NodeJS.Signals): string | undefined {
   try {
-    process.kill(-pid, "SIGKILL")
+    process.kill(-pid, signal)
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ESRCH") return errorMessage(error)
   }

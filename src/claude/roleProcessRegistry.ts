@@ -10,7 +10,7 @@ import { readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { settleAll } from "../dispose.ts"
-import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { asRefusal } from "../errorMessage.ts"
 import {
   PRIVATE_FILE_MODE,
   readBoundedStateFile,
@@ -20,6 +20,7 @@ import {
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
+import { signalProcessGroup } from "../runShell.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
 import type { RoleProcess } from "./roleContract.ts"
 
@@ -175,17 +176,6 @@ async function processIdentity(pid: number): Promise<ProcessIdentity | undefined
  * Signals a role's process group. An empty group is success; other failures are returned as text,
  * so teardown callers keep going and report them.
  */
-function signalRoleGroup(pid: number, signal: NodeJS.Signals): string | undefined {
-  try {
-    process.kill(-pid, signal)
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
-      return errorMessage(error)
-    }
-  }
-  return undefined
-}
-
 /** Whether a live process is the one a pid record describes: its start time and a command line naming the session. */
 function isRecordedProcess(record: PidRecord, identity: ProcessIdentity): boolean {
   return identity.startTime === record.startTime && identity.commandLine.includes(record.sessionId)
@@ -218,7 +208,7 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
     await removePidRecord(stateDir)
     return "stale"
   }
-  const failure = signalRoleGroup(record.pid, "SIGKILL")
+  const failure = signalProcessGroup(record.pid, "SIGKILL")
   if (failure !== undefined) {
     throw new Error(
       asRefusal(`orphan role process ${record.pid} could not be terminated: ${failure}`),
@@ -263,7 +253,7 @@ async function killOwnedRole(stateDir: string): Promise<void> {
   if (identity === undefined && !groupAlive(record.pid)) {
     return
   }
-  const failure = signalRoleGroup(record.pid, "SIGKILL")
+  const failure = signalProcessGroup(record.pid, "SIGKILL")
   if (failure !== undefined) {
     throw new Error(asRefusal(`role process ${record.pid} could not be killed: ${failure}`))
   }
@@ -303,7 +293,6 @@ export {
   readPidRecord,
   reapRecordedRoleProcess,
   removePidRecord,
-  signalRoleGroup,
   trackRoleProcess,
   untrackRoleProcess,
   writePidRecord,

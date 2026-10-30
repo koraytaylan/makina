@@ -12,13 +12,12 @@ import {
   readPidRecord,
   reapRecordedRoleProcess,
   removePidRecord,
-  signalRoleGroup,
   trackRoleProcess,
   untrackRoleProcess,
   writePidRecord,
 } from "../src/claude/roleProcessRegistry.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { spawnRoleProcess } from "../src/runShell.ts"
+import { signalProcessGroup, spawnRoleProcess } from "../src/runShell.ts"
 import { DEAD_PID } from "./claudeRoleLifecycleFixtures.ts"
 import { childExit, OCTAL_MODE_BITS } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -288,7 +287,7 @@ test("a forced exit skips a recorded process whose identity no longer matches, a
 })
 
 test("signalling a group with no process is success", () => {
-  expect(signalRoleGroup(DEAD_PID, "SIGKILL")).toBeUndefined()
+  expect(signalProcessGroup(DEAD_PID, "SIGKILL")).toBeUndefined()
 })
 
 test("identity of a pid with no process is absent", async () => {

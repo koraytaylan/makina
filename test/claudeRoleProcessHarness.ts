@@ -15,11 +15,11 @@ import type {
   TurnEvent,
 } from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
 import type { GroupSignal } from "../src/claude/roleSession.ts"
 import { settleAll } from "../src/dispose.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { unlessMissing } from "../src/fsPath.ts"
+import { signalProcessGroup } from "../src/runShell.ts"
 import { TMP_VARIABLE } from "./env.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { within } from "./timing.ts"
@@ -92,7 +92,7 @@ function undeliverableGroupSignal(undelivered: NodeJS.Signals): GroupSignal {
     if (signal === undelivered) {
       return "EPERM: injected"
     }
-    return signalRoleGroup(groupPid, signal)
+    return signalProcessGroup(groupPid, signal)
   }
 }
 

@@ -3,9 +3,10 @@ import { existsSync } from "node:fs"
 import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { readPidRecord, signalRoleGroup } from "../src/claude/roleProcessRegistry.ts"
+import { readPidRecord } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE, ROLE_RECORD_MALFORMED } from "../src/claude/roleProcessStart.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../src/fsPath.ts"
+import { signalProcessGroup } from "../src/runShell.ts"
 import {
   CLOSE_GRACE_MS,
   closeStartedRoles,
@@ -70,7 +71,7 @@ test("a first turn Claude never persisted leaves no transcript, so a restart sta
   const { spec, role, root } = await startStub(scratch, hang)
   await within(role.send("admission-1", "remember"), "send")
   const pid = (await within(readPidRecord(spec.stateDir), "pid record"))?.pid ?? 0
-  signalRoleGroup(pid, "SIGKILL")
+  signalProcessGroup(pid, "SIGKILL")
   await within(role.exited, "exit")
   expect(JSON.parse(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8"))).toEqual({
     sessionId: spec.sessionId,
@@ -91,7 +92,7 @@ test("a first turn Claude persisted but never answered resumes its transcript, s
   await within(role.send("admission-1", "remember"), "send")
   await persistTranscript(join(root, "home"), spec.sessionId)
   const pid = (await within(readPidRecord(spec.stateDir), "pid record"))?.pid ?? 0
-  signalRoleGroup(pid, "SIGKILL")
+  signalProcessGroup(pid, "SIGKILL")
   await within(role.exited, "exit")
   const executable = await writeClaudeLauncher(root)
   const again = createRoleProcessFactory(() => stubFlags())(executable)
