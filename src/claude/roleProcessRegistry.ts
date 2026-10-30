@@ -27,7 +27,7 @@ import type { RoleProcess } from "./roleContract.ts"
 const REGISTRY_NAME = "claudeRoleProcesses"
 /** The pid record of a role's current process, inside its private state directory. */
 const PID_RECORD_FILE = "pid.json"
-export const PROC_ROOT = "/proc"
+const PROC_ROOT = "/proc"
 /** Byte bounds for the pid record and the `/proc` files read for identity; a larger file fails the read closed. */
 const MAX_PID_RECORD_BYTES = 4096
 const MAX_PROC_STAT_BYTES = 4096
@@ -296,6 +296,7 @@ export {
   killOwnedRoleGroups,
   MAX_PID_RECORD_BYTES,
   PID_RECORD_FILE,
+  PROC_ROOT,
   processIdentity,
   readPidRecord,
   reapRecordedRoleProcess,
