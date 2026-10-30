@@ -243,7 +243,7 @@ test("a role whose process exited between turns restarts it with the next prompt
   ])
 })
 
-test("a prompt's signal bounds its turn write, so an abort cancels a stalled write and frees the role", async () => {
+test("a prompt's signal bounds its turn write, so an abort fails the stalled process closed and the restart takes the next prompt", async () => {
   const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   h.processes[0]?.emit(turn(admissionId))
@@ -265,9 +265,10 @@ test("a prompt's signal bounds its turn write, so an abort cancels a stalled wri
   caller.abort(reason)
   await expect(stalled).rejects.toBe(reason)
   expect(role.sendSignals[1]?.aborted).toBe(true)
-  role.stallSends = false
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "after", id: "msg_3" })
-  expect(role.sent.map((sent) => sent.admissionId)).toEqual([admissionId, "msg_3"])
+  expect(role.sent.map((sent) => sent.admissionId)).toEqual([admissionId])
+  expect(h.processes).toHaveLength(2)
+  expect(h.processes[1]?.sent.map((sent) => sent.admissionId)).toEqual(["msg_3"])
 })
 
 test("a prompt right after the role's process exits waits for the restart to start, instead of refusing", async () => {

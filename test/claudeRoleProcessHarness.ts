@@ -159,7 +159,7 @@ class FakeRoleProcess implements RoleProcess {
   failClose: Error | undefined
   /** When set, the start settles only after this gate opens, so a test can act while the process starts. */
   startGate: Promise<void> | undefined
-  /** When set, sends stall until their signal aborts. */
+  /** When set, sends stall until their signal aborts, and an aborted send fails the process closed as the real write does. */
   stallSends?: boolean
   /** The signal of every send, oldest first. */
   readonly sendSignals: AbortSignal[] = []
@@ -203,7 +203,11 @@ class FakeRoleProcess implements RoleProcess {
       )
     }
     if (this.stallSends) {
-      return untilAborted(new Promise<void>(() => undefined), signal)
+      return untilAborted(new Promise<void>(() => undefined), signal).catch((error: unknown) => {
+        // The real write given up while unconfirmed kills the group, so the process exits under the abort.
+        this.exit(137)
+        throw error
+      })
     }
     this.sent.push({ admissionId, text })
     return Promise.resolve()
