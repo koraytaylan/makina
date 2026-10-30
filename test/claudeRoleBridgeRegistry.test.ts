@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { createRoleBridge, ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
 import {
+  CONTEXT_WINDOW_SUFFIX,
   ROLE_SESSION_ID_REFUSAL,
   type RoleBridge,
   type RoleToolInvoker,
@@ -138,11 +139,11 @@ test("a closed bridge refuses every connection", async () => {
 
 /** Arguments of a host_facts call for the facts tests, with overrides for the field under test. */
 function factsArgs(token: string, overrides: Record<string, unknown> = {}) {
-  return { model: "claude-opus-5-5[1m]", effort: "high", token, ...overrides }
+  return { model: `claude-opus-5-5${CONTEXT_WINDOW_SUFFIX}`, effort: "high", token, ...overrides }
 }
 
 const FACTS_TOKEN = "facts-token-value"
-const FACTS_MODEL = "claude-opus-5-5[1m]"
+const FACTS_MODEL = `claude-opus-5-5${CONTEXT_WINDOW_SUFFIX}`
 
 test("a host_facts call without the bridge token is unauthorized, and the store keeps its facts", () => {
   const store = createMainSessionFacts()
