@@ -100,7 +100,8 @@ function releaseTurn(session: Session, turn: Turn): void {
 
 /**
  * Admits one turn by writing it to stdin, within `timeoutMs` and `signal`. A write that fails, times out or
- * is aborted releases the turn, so the role's next prompt is not blocked by it.
+ * is aborted releases the turn. A write given up while unconfirmed also fails the process closed and kills its
+ * group, so the unadmitted turn cannot run and a prompt is refused until the process's exit is recorded.
  */
 export async function sendTurn(
   session: Session,
