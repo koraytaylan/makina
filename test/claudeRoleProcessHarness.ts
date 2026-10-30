@@ -7,7 +7,13 @@ import type { ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { readdir, readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
-import type { RoleEvent, RoleProcess, RoleSpec } from "../src/claude/roleContract.ts"
+import type {
+  ExitEvent,
+  RoleEvent,
+  RoleProcess,
+  RoleSpec,
+  TurnEvent,
+} from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { settleAll } from "../src/dispose.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -127,11 +133,6 @@ async function startRejection(root: string, spec: RoleSpec): Promise<string> {
 async function treeSnapshot(directory: string): Promise<string[]> {
   return (await unlessMissing(readdir(directory), [] as string[])).sort()
 }
-
-/** The exit of a fake role process, as the role process emits it. */
-type ExitEvent = Extract<RoleEvent, { kind: "exit" }>
-/** A turn event of a fake role process. */
-type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
 
 /** Start, send, interrupt and close are recorded; the events a real process streams are injected. */
 class FakeRoleProcess implements RoleProcess {
@@ -283,7 +284,6 @@ export {
   startRole,
   startStub,
   TMP_VARIABLE,
-  type TurnEvent,
   treeSnapshot,
   turnEventsOf,
 }

@@ -78,23 +78,26 @@ export type RoleEvent =
     }
   | { readonly kind: "exit"; readonly code: number | null; readonly signal: string | null }
 
+/** One turn's settlement event in the role event record. */
+export type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
+
+/** The exit event of a role process, the last event of its record. */
+export type ExitEvent = Extract<RoleEvent, { kind: "exit" }>
+
 export interface RoleProcess {
   readonly sessionId: string
   /** Spawns claude -p in a detached process group; resolves once the initialize reply is validated, and each stream init is validated with the first turn. */
   start: (spec: RoleSpec, signal: AbortSignal) => Promise<void>
   /** Writes one stdin user message; one turn is in flight at a time. */
   send: (admissionId: string, text: string) => Promise<void>
-  awaitTurn: (
-    admissionId: string,
-    signal: AbortSignal,
-  ) => Promise<Extract<RoleEvent, { kind: "turn" }>>
+  awaitTurn: (admissionId: string, signal: AbortSignal) => Promise<TurnEvent>
   /** Append-only; the source of context() and of the stream log. */
   events: () => readonly RoleEvent[]
   /** control_request interrupt; resolves on a successful control_response. */
   interrupt: (signal: AbortSignal) => Promise<void>
   /** Idle: stdin close. A running tool is interrupted, then SIGTERM after graceMs; the group is killed. */
   close: (graceMs: number) => Promise<void>
-  readonly exited: Promise<Extract<RoleEvent, { kind: "exit" }>>
+  readonly exited: Promise<ExitEvent>
 }
 
 /** Tests inject a stub for the executable; production passes "claude". */

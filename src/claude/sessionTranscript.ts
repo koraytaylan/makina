@@ -4,13 +4,11 @@
 
 import type { TranscriptMessage } from "../sessionShapes.ts"
 import { totalTokens } from "../tokenUsage.ts"
-import type { RoleEvent, RoleProcess } from "./roleContract.ts"
+import type { RoleEvent, RoleProcess, TurnEvent } from "./roleContract.ts"
 import type { Admission, RoleSession } from "./sessionState.ts"
 
 /** Suffix of the usage-only assistant message a turn without a reply carries its tokens on. */
 const USAGE_MESSAGE_SUFFIX = ":usage"
-
-type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
 
 /** Maps the process's stop reason onto the finish reasons the core reads; an absent reason stays absent. */
 function finishOf(stopReason: string | null): string | undefined {

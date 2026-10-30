@@ -5,7 +5,7 @@
 import { asRefusal } from "../errorMessage.ts"
 import { ignoreRejection } from "../noop.ts"
 import { SessionInterruptedError, TURN_INTERRUPTED_MESSAGE } from "../sessions.ts"
-import type { RoleSpec } from "./roleContract.ts"
+import type { RoleSpec, TurnEvent } from "./roleContract.ts"
 import { writeRoleRecord } from "./roleProcessStart.ts"
 import {
   MAX_ROLE_TURN_BYTES,
@@ -18,7 +18,6 @@ import {
   stdinOpen,
   TERMINATE_GRACE_MS,
   type Turn,
-  type TurnEvent,
   untilAborted,
   WIRE_PARENT_TOOL_USE_ID,
   WIRE_SESSION_ID,

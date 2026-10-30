@@ -7,7 +7,14 @@ import { randomUUID } from "node:crypto"
 import type { WriteStream } from "node:fs"
 import type { Readable, Writable } from "node:stream"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
-import type { RoleEvent, RoleFlags, RoleProcess, RoleSpec } from "./roleContract.ts"
+import type {
+  ExitEvent,
+  RoleEvent,
+  RoleFlags,
+  RoleProcess,
+  RoleSpec,
+  TurnEvent,
+} from "./roleContract.ts"
 
 /** The stream-json wire names of the fields a role writes; the engine spells them in camelCase, the wire in snake_case. */
 const WIRE_PARENT_TOOL_USE_ID = "parent_tool_use_id"
@@ -33,10 +40,6 @@ function abandonControl(session: Session, requestId: string): void {
 
 /** Derives a role's flags from its spec; production passes the rules module's roleFlags. */
 export type RoleFlagsOf = (spec: RoleSpec) => RoleFlags
-
-export type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
-
-export type ExitEvent = Extract<RoleEvent, { kind: "exit" }>
 
 export type ChildProcess = ChildProcessByStdio<Writable, Readable, Readable>
 

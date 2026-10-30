@@ -8,11 +8,11 @@ import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../excerpt.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, sumTokens, type TokenTotals, totalTokens } from "../tokenUsage.ts"
+import type { ExitEvent, TurnEvent } from "./roleContract.ts"
 import { checkInit } from "./roleProcessInit.ts"
 import { removePidRecord, untrackRoleProcess } from "./roleProcessRegistry.ts"
 import {
   type ChildProcess,
-  type ExitEvent,
   failSession,
   MAX_ROLE_STREAM_LINE_BYTES,
   NEWLINE,
@@ -21,7 +21,6 @@ import {
   STREAM_DRAIN_MS,
   signalGroupRecorded,
   type Turn,
-  type TurnEvent,
   type TurnResult,
 } from "./roleSession.ts"
 import {
