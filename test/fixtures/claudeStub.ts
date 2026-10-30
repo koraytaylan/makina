@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url"
 import { BEARER_SCHEME, LOOPBACK_HOST } from "../../src/claude/bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 import { ROLE_EXECUTABLE } from "../../src/claude/roleProcesses.ts"
-import { AUTHORIZATION_HEADER } from "../../src/claude/roleSettings.ts"
+import { AUTHORIZATION_HEADER, CROSS_SESSION_INBOUND } from "../../src/claude/roleSettings.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
 /** The variable naming the home directory a role's Claude process reads its transcripts from. */
@@ -64,7 +64,7 @@ export function stubFlags(): RoleFlags {
   return {
     allowedTools: ["Read", "Write"],
     disallowedTools: ["WebFetch", "WebSearch"],
-    settings: { crossSessionInbound: "refuse" },
+    settings: { crossSessionInbound: CROSS_SESSION_INBOUND },
     rulesFile: { tools: ["Read", "Write"] },
     mcpConfig: {
       mcpServers: {
