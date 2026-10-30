@@ -19,7 +19,7 @@ import { CLAUDE_MODEL_GRAMMAR, formatModel, parseClaudeModelReference } from "./
 import {
   clearRoleEnvironment,
   closeRole,
-  interruptRole,
+  interruptRoleTurn,
   promptRole,
   removeSession,
   reserveRole,
@@ -35,7 +35,7 @@ import {
   requireTitle,
   type SessionContext,
 } from "./sessionState.ts"
-import { transcriptOf } from "./sessionTranscript.ts"
+import { roleTranscript } from "./sessionTranscript.ts"
 
 interface RoleRuntimeRegistry {
   runtime: ClaudeRoleRuntime | undefined
@@ -206,10 +206,10 @@ function contextSession(context: SessionContext, sessionId: string): TranscriptM
   if (isMainSession(context, sessionId)) {
     throw mainTranscriptRefusal("transcript")
   }
-  return transcriptOf(ownedRole(context, sessionId))
+  return roleTranscript(ownedRole(context, sessionId))
 }
 
-function interruptSession(
+function interruptSessionApi(
   context: SessionContext,
   sessionId: string,
   signal: AbortSignal | undefined,
@@ -217,7 +217,7 @@ function interruptSession(
   if (isMainSession(context, sessionId)) {
     throw refusal("the main session's turn is interrupted through the mod, not the engine")
   }
-  return interruptRole(
+  return interruptRoleTurn(
     ownedRole(context, sessionId),
     signal ?? AbortSignal.timeout(HOST_REQUEST_TIMEOUT_MS),
   )
@@ -251,7 +251,7 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
     context: ({ sessionID }) => attempt(() => contextSession(context, sessionID)),
     synthetic: (input) => attempt(() => notifySession(context, input)),
     interrupt: ({ sessionID }, options) =>
-      attempt(() => interruptSession(context, sessionID, options?.signal)),
+      attempt(() => interruptSessionApi(context, sessionID, options?.signal)),
     ownsCompactedTurn: ({ sessionID, promptID }) => {
       const role = context.roles.get(sessionID)
       return (
