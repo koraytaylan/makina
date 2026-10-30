@@ -55,6 +55,7 @@ function newRoleProcess(
     failure: undefined,
     exitSignalFailure: undefined,
     undeliveredGroup: false,
+    pidRecordPending: false,
     closing: false,
     exitRecord: undefined,
     finished: false,

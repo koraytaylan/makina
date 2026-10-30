@@ -3,8 +3,9 @@
  */
 
 import { asRefusal } from "../errorMessage.ts"
-import { ignoreRejection } from "../noop.ts"
+import { ignoreRejection, noop } from "../noop.ts"
 import type { TurnEvent } from "./roleContract.ts"
+import { removePidRecord } from "./roleProcessRegistry.ts"
 import {
   ControlRefusedError,
   failSession,
@@ -200,6 +201,13 @@ export async function closeSession(session: Session, graceMs: number): Promise<v
     return
   }
   if (session.exitRecord !== undefined) {
+    await session.exited.catch(noop)
+    // A pid record the exit could not remove is removed here, so a later end or drain frees the role.
+    if (session.pidRecordPending && session.spec !== undefined) {
+      await removePidRecord(session.spec.stateDir)
+      session.pidRecordPending = false
+      return
+    }
     // A group the exit could not signal rejects the exit, so the close names it and its state is kept.
     await session.exited
     return

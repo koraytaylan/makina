@@ -204,7 +204,7 @@ test("a role whose exit left its group unsignalable stays tracked through the re
   expect(await treeSnapshot(spec.stateDir)).toContain(PID_RECORD_FILE)
 })
 
-test("a role whose exit could not remove its pid record stays tracked, refused without relaunching, and its end keeps the record", async () => {
+test("a role whose exit could not remove its pid record stays tracked and refused while the obstruction lasts, then a later end frees its slot", async () => {
   const root = await realpath(await scratch())
   const executable = await writeClaudeLauncher(root)
   const spec = stubSpec(root, SESSION_ID, { env: { [STUB_MODE]: "exit-on-turn" } })
@@ -233,4 +233,11 @@ test("a role whose exit could not remove its pid record stays tracked, refused w
   )
   expect(supervisor.process(SESSION_ID)).toBe(handle)
   expect((await stat(join(spec.stateDir, PID_RECORD_FILE))).isDirectory()).toBe(true)
+  // Once the obstruction is cleared, a later end removes the kept record, closes the role and frees its slot.
+  await rm(join(spec.stateDir, PID_RECORD_FILE), { recursive: true })
+  await within(supervisor.end(SESSION_ID), "end after the obstruction is cleared")
+  expect(supervisor.process(SESSION_ID)).toBeUndefined()
+  expect(supervisor.handles(SESSION_ID)).toHaveLength(1)
+  expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
+  await within(supervisor.drain(), "drain after the role is freed")
 })

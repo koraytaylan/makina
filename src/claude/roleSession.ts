@@ -136,6 +136,11 @@ export interface Session {
    * way to reap a surviving child, so the record is kept whatever the exit.
    */
   undeliveredGroup: boolean
+  /**
+   * Set when the exit could not remove the pid record, which then stays on disk. A later close removes it again
+   * (see removeKeptPidRecord), since the exit itself stays rejected.
+   */
+  pidRecordPending: boolean
   closing: boolean
   exitRecord: ExitEvent | undefined
   finished: boolean

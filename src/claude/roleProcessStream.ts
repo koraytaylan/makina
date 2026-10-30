@@ -217,7 +217,10 @@ function finish(session: Session): void {
   }
   record.then(
     () => settleExit(session, exit),
-    (error: unknown) => session.rejectExited(new Error(errorMessage(error))),
+    (error: unknown) => {
+      session.pidRecordPending = true
+      session.rejectExited(new Error(errorMessage(error)))
+    },
   )
 }
 
