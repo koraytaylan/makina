@@ -40,3 +40,35 @@ test("a control request that was written and then gave up is remembered as aband
   expect(session.abandoned.size).toBe(1)
   expect(session.failure).toBeUndefined()
 })
+
+/** A stdin whose writes never call back, as a child that stopped reading with its pipe full. */
+function stalledStdin() {
+  return {
+    destroyed: false,
+    writableEnded: false,
+    write: () => false,
+  }
+}
+
+/** The deadline a stalled write must be refused at. */
+const STALLED_DEADLINE_MS = 20
+
+test("a control write that never drains is bounded by the timeout and no longer pending", async () => {
+  const session = sessionWithStdin(stalledStdin())
+  await expect(sendControl(session, INTERRUPT, undefined, STALLED_DEADLINE_MS)).rejects.toThrow(
+    `role control request timed out after ${STALLED_DEADLINE_MS} ms`,
+  )
+  expect(session.controls.size).toBe(0)
+  expect(session.abandoned.size).toBe(1)
+  expect(session.failure).toBeUndefined()
+})
+
+test("a control write that never drains is cancelled by the caller's abort", async () => {
+  const session = sessionWithStdin(stalledStdin())
+  const abort = new AbortController()
+  const pending = sendControl(session, INTERRUPT, abort.signal, REFUSED_DEADLINE_MS)
+  abort.abort(new Error("cancelled by the caller"))
+  await expect(pending).rejects.toThrow("cancelled by the caller")
+  expect(session.controls.size).toBe(0)
+  expect(session.abandoned.size).toBe(1)
+})

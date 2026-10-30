@@ -183,26 +183,33 @@ export async function sendControl(
   const reply = new Promise<JsonRecord>((resolve, reject) => {
     session.controls.set(requestId, { resolve, reject })
   })
+  // The deadline starts before the write, so a stdin that never drains is bounded by the timeout too.
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<never>((_resolve, reject) => {
     timer = setTimeout(() => {
       reject(new Error(asRefusal(`role control request timed out after ${timeoutMs} ms`)))
     }, timeoutMs)
   })
-  let written = false
+  let writeRefused = false
+  const written = writeLine(session, {
+    type: "control_request",
+    [WIRE_REQUEST_ID]: requestId,
+    request,
+  }).catch((error: unknown) => {
+    writeRefused = true
+    throw error
+  })
+  const answer = Promise.race([written.then(() => reply), deadline])
   try {
-    await writeLine(session, { type: "control_request", [WIRE_REQUEST_ID]: requestId, request })
-    written = true
-    const answer = Promise.race([reply, deadline])
     if (signal === undefined) {
       return await answer
     }
     return await untilAborted(answer, signal)
   } finally {
     clearTimeout(timer)
-    // A written request whose waiter is still pending gave up; its acknowledgement may still arrive, so it is
-    // remembered. A refused write was never sent, so there is nothing to remember.
-    if (session.controls.delete(requestId) && written) {
+    // A request whose write reached stdin and whose waiter is still pending gave up; its acknowledgement may still
+    // arrive, so it is remembered. A refused write was never sent, so there is nothing to remember.
+    if (session.controls.delete(requestId) && !writeRefused) {
       abandonControl(session, requestId)
     }
   }
