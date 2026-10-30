@@ -26,6 +26,8 @@ import {
 } from "./claudeRoleHarness.ts"
 
 const PATH = "PATH"
+const NOTEBOOK_PATH = "notebook_path"
+const NEW_SOURCE = "new_source"
 
 test("a write to a file the rules name is allowed, and the hook writes nothing itself", async () => {
   const f = await fixture(DEVELOPER_RULES)
@@ -241,4 +243,51 @@ test("the settings command judges from the plugin code root, so a checkout's bun
   expect(code).toBe(0)
   expect(JSON.parse(stdout).hookSpecificOutput.permissionDecision).toBe("deny")
   expect(await unlessMissing(readFile(marker, "utf8"), "absent")).toBe("absent")
+})
+
+test("a Grep naming a checkout file and role state as two paths is refused by name, and the state keeps its content", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const before = await readFile(f.rulesPath, "utf8")
+  expect(await ask(f, "Grep", { [FILE_PATH]: "src/a.ts", path: f.stateDir, pattern: "x" })).toEqual(
+    {
+      decision: "deny",
+      reason: `refused: Grep names two paths and ${f.stateDir} is outside this role's checkout`,
+    },
+  )
+  expect(await readFile(f.rulesPath, "utf8")).toBe(before)
+})
+
+test("a Glob naming a checkout path and role state as two paths is refused by name, and the state keeps its content", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const before = await readFile(f.rulesPath, "utf8")
+  expect(await ask(f, "Glob", { [FILE_PATH]: f.checkout, path: f.stateDir, pattern: "*" })).toEqual(
+    {
+      decision: "deny",
+      reason: `refused: Glob names two paths and ${f.stateDir} is outside this role's checkout`,
+    },
+  )
+  expect(await readFile(f.rulesPath, "utf8")).toBe(before)
+})
+
+test("a NotebookEdit naming a checkout file and a notebook outside the checkout is refused by name and writes nothing", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const notebook = join(f.root, "other.ipynb")
+  expect(
+    await ask(f, "NotebookEdit", {
+      [FILE_PATH]: "src/a.ts",
+      [NOTEBOOK_PATH]: notebook,
+      [NEW_SOURCE]: "x",
+    }),
+  ).toEqual({
+    decision: "deny",
+    reason: `refused: NotebookEdit names two paths and ${notebook} is outside this role's checkout`,
+  })
+  await expect(access(notebook)).rejects.toThrow("ENOENT")
+})
+
+test("a search naming two paths that both lie inside the checkout is judged on each and allowed", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  expect(
+    await ask(f, "Grep", { [FILE_PATH]: "src/a.ts", path: "src", pattern: "x" }),
+  ).toMatchObject({ decision: "allow" })
 })

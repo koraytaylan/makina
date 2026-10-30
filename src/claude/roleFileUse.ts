@@ -36,19 +36,31 @@ interface PathLocation {
   readonly path: string
 }
 
+/** The input fields a file tool may act on: a file, a notebook, or a search's root. */
+const PATH_FIELDS = ["file_path", "notebook_path", "path"] as const
+
 /**
- * The path a file tool names: file_path or notebook_path, else for a search (Grep, Glob) its
- * optional path, which defaults to the working directory.
+ * Every path field the call names, as the call names it. A search that names none searches its working
+ * directory; any other call with no path, or a path field that is not a non-empty string, is refused.
  */
-function pathArgument(toolName: string, input: Record<string, unknown>, cwd: string): string {
-  let candidate = input.file_path ?? input.notebook_path
-  if (candidate === undefined && (toolName === "Grep" || toolName === "Glob")) {
-    candidate = input.path ?? cwd
+function pathArguments(toolName: string, input: Record<string, unknown>, cwd: string): string[] {
+  const named: string[] = []
+  for (const field of PATH_FIELDS) {
+    const candidate = input[field]
+    if (candidate !== undefined) {
+      if (typeof candidate !== "string" || candidate.length === 0) {
+        throw new Error(asRefusal(`${toolName} call names no path`))
+      }
+      named.push(candidate)
+    }
   }
-  if (typeof candidate !== "string" || candidate.length === 0) {
+  if (named.length === 0) {
+    if (toolName === "Grep" || toolName === "Glob") {
+      return [cwd]
+    }
     throw new Error(asRefusal(`${toolName} call names no path`))
   }
-  return candidate
+  return named
 }
 
 /** A glob segment holding any wildcard metacharacter; the segments before the first such one are static. */
@@ -175,14 +187,17 @@ async function judgePath(
 }
 
 /**
- * Judges a Glob call: its search path as a search, then each plain pattern its brace alternatives stand for,
- * by the static prefix of that pattern as a path of its own. A pattern whose expansion climbs out of the
- * searched path ('..') or lands outside it is refused by name, so no alternative reaches state the search misses.
+ * Judges a Glob call's searched path: the search as a search, then each plain pattern its brace alternatives
+ * stand for, by the static prefix of that pattern as a path of its own. A pattern whose expansion climbs out
+ * of the searched path ('..') or lands outside it is refused by name, so no alternative reaches state the search misses.
  */
-async function judgeGlob(input: HookInput, file: RoleRulesFile): Promise<HookVerdict> {
-  const path = pathArgument(input.toolName, input.toolInput, input.cwd)
-  const base = resolve(input.cwd, path)
-  const searched = await judgePath(input, file, "glob", { absolute: base, path })
+async function judgeGlob(
+  input: HookInput,
+  file: RoleRulesFile,
+  location: PathLocation,
+): Promise<HookVerdict> {
+  const { absolute: base, path } = location
+  const searched = await judgePath(input, file, "glob", location)
   if (searched.decision === "deny") {
     return searched
   }
@@ -232,17 +247,52 @@ async function judgeExpansion(
   return ALLOW
 }
 
-/** Judges a read, search or edit of the file tools; a Glob is also judged on its pattern. */
-function decideFileUse(
+/**
+ * Judges a read, search or edit of the file tools on every path field the call names; a Glob is also judged
+ * on its pattern. Two different paths in one call must both lie inside the role's checkout, since the tool may
+ * act on either one, so one that does not is refused before any of them is judged.
+ */
+async function decideFileUse(
   input: HookInput,
   file: RoleRulesFile,
   action: string,
 ): Promise<HookVerdict> {
-  if (input.toolName === "Glob") {
-    return judgeGlob(input, file)
+  const locations = pathArguments(input.toolName, input.toolInput, input.cwd).map((path) => ({
+    absolute: resolve(input.cwd, path),
+    path,
+  }))
+  if (new Set(locations.map((location) => location.absolute)).size > 1) {
+    const root = await canonicalPath(file.confinement?.checkout ?? input.cwd)
+    const placed = await Promise.all(
+      locations.map(async (location) => ({
+        location,
+        inside: inPathTree(await canonicalPath(location.absolute), root),
+      })),
+    )
+    const outside = placed.find((entry) => !entry.inside)
+    if (outside !== undefined) {
+      return refuse(
+        `${input.toolName} names two paths and ${outside.location.path} is outside this role's checkout`,
+      )
+    }
   }
-  const path = pathArgument(input.toolName, input.toolInput, input.cwd)
-  return judgePath(input, file, action, { absolute: resolve(input.cwd, path), path })
+  const verdicts = await Promise.all(
+    locations.map((location) => judgeLocation(input, file, action, location)),
+  )
+  return verdicts.find((verdict) => verdict.decision === "deny") ?? ALLOW
+}
+
+/** Judges one path a file tool names: a Glob by its search and pattern, any other call as its action. */
+function judgeLocation(
+  input: HookInput,
+  file: RoleRulesFile,
+  action: string,
+  location: PathLocation,
+): Promise<HookVerdict> {
+  if (input.toolName === "Glob") {
+    return judgeGlob(input, file, location)
+  }
+  return judgePath(input, file, action, location)
 }
 
 export type { HookInput, HookVerdict }
