@@ -8,18 +8,17 @@ import {
   appendFile,
   chmod,
   mkdir,
-  mkdtemp,
   readdir,
   readFile,
   realpath,
   rm,
   writeFile,
 } from "node:fs/promises"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts } from "../src/drafts.ts"
+import { fixtureScratchRoot } from "../src/execution.ts"
 import { commitAll, gitOk, shortOid } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
@@ -32,7 +31,7 @@ import {
 } from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { captureEnv } from "./env.ts"
-import { initTestRepository, removeFixtures, sh } from "./execution.ts"
+import { initTestRepository, removeFixtures, scratchDirectories, sh } from "./execution.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
 const AUTHORING_TEST_TIMEOUT_MS = 60_000
@@ -45,12 +44,13 @@ const WRITABLE_DIRECTORY_MODE = 0o755
 const roots: string[] = []
 let stagingBases: string[] = []
 const restoreEnv = captureEnv(["MAKINA_DRAFTS_DIR", "XDG_STATE_HOME"])
+const scratch = scratchDirectories("author-state-")
 let stateHome = ""
 
 // Planning worktrees and records live under a private state home, never the user's.
-// Resolved so worktree path checks hold behind a symlinked tmpdir.
+// Resolved so worktree path checks hold behind a symlinked cache root.
 beforeEach(async () => {
-  stateHome = await realpath(await mkdtemp(join(tmpdir(), "author-state-")))
+  stateHome = await realpath(await scratch())
   process.env.XDG_STATE_HOME = stateHome
 })
 
@@ -73,7 +73,7 @@ async function refusal(approval: Promise<string>): Promise<string> {
 
 /** Point draft staging at a disposable directory for one test. */
 function stagingFor(): void {
-  const base = join(tmpdir(), `makina-drafts-${crypto.randomUUID()}`)
+  const base = join(fixtureScratchRoot(), `makina-drafts-${crypto.randomUUID()}`)
   stagingBases.push(base)
   process.env.MAKINA_DRAFTS_DIR = base
 }
@@ -135,7 +135,7 @@ function fakeAuthorApi(root: string, onPrompt?: (prompt: string) => Promise<void
 }
 
 async function buildRepo(name: string): Promise<string> {
-  const root = join(tmpdir(), `makina-author-${name}-${crypto.randomUUID()}`)
+  const root = join(fixtureScratchRoot(), `makina-author-${name}-${crypto.randomUUID()}`)
   roots.push(root)
   await mkdir(join(root, "docs", "plans"), { recursive: true })
   await writeFile(
@@ -825,9 +825,9 @@ test(
   "a proof-less draft approved on an unborn branch is published as its root commit",
   async () => {
     stagingFor()
-    const root = join(tmpdir(), `makina-author-unborn-${crypto.randomUUID()}`)
+    const root = join(fixtureScratchRoot(), `makina-author-unborn-${crypto.randomUUID()}`)
     roots.push(root)
-    await mkdir(root)
+    await mkdir(root, { recursive: true })
     await initTestRepository(root)
     await stageDraft(root, "0001-add-math-functions")
 

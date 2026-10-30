@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdir, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import {
@@ -14,7 +13,7 @@ import {
 } from "../src/approvalControl.ts"
 import { gitOk } from "../src/git.ts"
 import { captureEnv } from "./env.ts"
-import { initTestRepository } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pollUntil } from "./timing.ts"
 
 /** Fast marker polling so a requested stop is observed well inside the test window. */
@@ -29,17 +28,17 @@ const UNUSED_PID = 4_194_305
 /** Mirrors the module's bound on recreating a concurrently removed directory. */
 const LOCK_ATTEMPTS = 3
 const restoreEnv = captureEnv(["XDG_STATE_HOME"])
+const scratch = scratchDirectories("makina-approval-")
 let stateHome = ""
 const root = "/checkout/approval-control"
 
 beforeEach(async () => {
-  stateHome = await mkdtemp(join(tmpdir(), "makina-approval-state-"))
+  stateHome = await scratch()
   process.env.XDG_STATE_HOME = stateHome
 })
 
-afterEach(async () => {
+afterEach(() => {
   restoreEnv()
-  await rm(stateHome, { recursive: true, force: true })
 })
 
 test("the kill switch's stop marker aborts a registered approval and dispose releases it", async () => {
@@ -183,7 +182,7 @@ test("a stop request reports an unverifiable lock's real cause instead of a fini
 })
 
 test("approvals from every checkout of one repository share the kill switch's registry", async () => {
-  const main = await realpath(await mkdtemp(join(tmpdir(), "makina-approval-repo-")))
+  const main = await realpath(await scratch())
   const linked = `${main}-linked`
   try {
     await initTestRepository(main)

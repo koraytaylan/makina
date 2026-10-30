@@ -1,6 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { realpath, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { draftRepairScope, markDraftReviewed, verifyDraftRepair } from "../src/draftRepair.ts"
@@ -14,7 +13,7 @@ import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import { completeReport } from "./developerReport.ts"
 import { withStateHome } from "./env.ts"
-import { removeFixtures } from "./execution.ts"
+import { removeFixtures, scratchDirectories } from "./execution.ts"
 import { mathRepository, reviewedBatch } from "./planFixture.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
 
@@ -26,6 +25,7 @@ const mathCore: PlanBrief = {
   dependsOn: [],
 }
 const cleanup: string[] = []
+const scratch = scratchDirectories("draft-repair-")
 
 afterEach(async () => {
   await removeFixtures(cleanup.splice(0))
@@ -33,7 +33,7 @@ afterEach(async () => {
 
 /** A committed repository on `main` whose execution witness needs the seeded fixture. */
 async function fixture(): Promise<string> {
-  const root = await realpath(await mkdtemp(join(tmpdir(), "draft-repair-")))
+  const root = await realpath(await scratch())
   cleanup.push(root)
   await mathRepository(root, 'base_branch = "main"\n')
   return root
