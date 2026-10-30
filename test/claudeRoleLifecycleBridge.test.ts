@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { MAX_MCP_LINE_BYTES } from "../src/claude/contract.ts"
-import { createRoleBridge } from "../src/claude/roleBridge.ts"
+import { createRoleBridge, ROLE_MCP_PATH } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import { fixtureTool, initializeRequest } from "./claudeMcpHarness.ts"
@@ -203,7 +203,7 @@ test("the role bridge refuses a non-POST method and an unknown path", async () =
     const get = await within(fetch(bridge.url, { headers: requestHeaders(token) }), LABEL)
     expect(get.status).toBe(METHOD_NOT_ALLOWED_STATUS)
     const other = await within(
-      fetch(bridge.url.replace("/mcp", "/elsewhere"), {
+      fetch(bridge.url.replace(ROLE_MCP_PATH, "/elsewhere"), {
         method: "POST",
         headers: requestHeaders(token),
         body: initializeRequest(INITIALIZE_ID),
