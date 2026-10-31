@@ -8,7 +8,7 @@
 import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
 import { canonicalPath } from "./fsPath.ts"
-import { gitOk, owningCheckoutRoot } from "./git.ts"
+import { gitCommonDir, gitOk, owningCheckoutRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
 import { runShell } from "./runShell.ts"
@@ -37,24 +37,31 @@ export interface SandboxProbe {
   probe?: Promise<boolean>
 }
 
-/** Where a role may write: its own checkout and Git directory within the read-only repository. */
+/** Where a role may write: its own checkout and worktree Git directory within the read-only repository. */
 export interface Confinement {
   /** The role's checkout, the one part of the repository it may write. */
   checkout: string
-  /** The repository's main working tree, holding every other checkout and its factory state. */
+  /** The repository's owning checkout root (see owningCheckoutRoot), read-only except the checkout inside it. */
   repository: string
   /** The role checkout's own Git directory, which Git updates for that checkout's index. */
   gitDirectory: string
+  /**
+   * The shared Git directory every worktree of the repository reports (`--git-common-dir`), read-only even
+   * where the checkout is writable. It is the main working tree's own `.git`, or wherever a separate
+   * Git directory keeps it.
+   */
+  commonDirectory: string
 }
 
 /** Resolve the confinement of a role working in `checkout`. */
 export async function roleConfinement(checkout: string): Promise<Confinement> {
-  const [resolved, repository, gitDirectory] = await Promise.all([
+  const [resolved, repository, gitDirectory, commonDirectory] = await Promise.all([
     realpath(checkout),
     owningCheckoutRoot(checkout).then((root) => realpath(root)),
     gitOk(checkout, ["rev-parse", "--absolute-git-dir"]).then((output) => realpath(output.trim())),
+    gitCommonDir(checkout).then((dir) => realpath(dir)),
   ])
-  return { checkout: resolved, repository, gitDirectory }
+  return { checkout: resolved, repository, gitDirectory, commonDirectory }
 }
 
 /**
@@ -86,8 +93,11 @@ export interface ConfinementMask {
 
 /**
  * `command` rewritten to run under bubblewrap with the repository bound
- * read-only and only the role's checkout and Git directory writable again;
- * everything outside the repository keeps its normal access. A mask that holds
+ * read-only, the role's checkout writable again and the shared Git directory
+ * read-only, so no ref, object or config is writable from the role. A role
+ * whose worktree has its own Git directory may write that directory alone. For
+ * a main working tree that directory is the shared one, which stays read-only.
+ * Everything outside the repository keeps its normal access. A mask that holds
  * the checkout or its Git directory is applied before their binds, so the role
  * still reaches its own checkout through it; every other mask is applied after
  * the binds, so it hides its path even inside a writable tree.
@@ -98,17 +108,28 @@ export function confinedCommand(
   confinement: Confinement,
   masks: readonly ConfinementMask[] = [],
 ): string {
-  const { checkout, repository, gitDirectory } = confinement
+  const { checkout, repository, gitDirectory, commonDirectory } = confinement
   const holdsRoleTree = (mask: ConfinementMask): boolean =>
     inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
   const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
-  const roleBinds = [
-    ["--bind", checkout, checkout],
-    ["--bind", gitDirectory, gitDirectory],
-  ].flatMap((bind) => bind.map(shellQuote))
+  const checkoutBind = ["--bind", checkout, checkout].map(shellQuote)
+  // Bound after the checkout, since a main working tree's checkout contains the shared Git directory.
+  const sharedGitBind = ["--ro-bind", commonDirectory, commonDirectory].map(shellQuote)
+  // Bound after the shared Git directory, since a linked worktree's own directory lies inside it.
+  const worktreeBind: string[] = []
+  if (gitDirectory !== commonDirectory) {
+    worktreeBind.push(...["--bind", gitDirectory, gitDirectory].map(shellQuote))
+  }
   const ancestorHides = masks.filter(holdsRoleTree).flatMap(maskBinds)
   const hides = masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds)
-  const words = [...repositoryBind, ...ancestorHides, ...roleBinds, ...hides].join(" ")
+  const words = [
+    ...repositoryBind,
+    ...ancestorHides,
+    ...checkoutBind,
+    ...sharedGitBind,
+    ...worktreeBind,
+    ...hides,
+  ].join(" ")
   return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
 }
 

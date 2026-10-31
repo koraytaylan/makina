@@ -244,7 +244,12 @@ test("host state is unreachable from a role, but the role's own checkout inside 
   await mkdir(join(hostState, "proofs"))
   const proof = join(hostState, "proofs", "proof.json")
   await writeFile(proof, '{"passed":true}')
-  const confinement = { checkout, repository: checkout, gitDirectory: checkout }
+  const confinement = {
+    checkout,
+    repository: checkout,
+    gitDirectory: checkout,
+    commonDirectory: checkout,
+  }
   const body = JSON.stringify({
     rules: implementingArchitectRules(),
     confinement,

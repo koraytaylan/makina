@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { access, readFile, symlink, writeFile } from "node:fs/promises"
+import { access, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { commitAll, gitOk } from "../src/git.ts"
@@ -56,6 +56,25 @@ test("a role's file-tool writes reach only its own checkout, never the rest of t
   expect(await readFile(elsewhere, "utf8")).toBe("ok")
 })
 
+/**
+ * A repository whose Git directory lives outside its working tree (`git init --separate-git-dir`), with one
+ * linked checkout under its factory state, so its shared Git directory is not named `.git`.
+ */
+async function separateGitDirectoryCheckout(base: string) {
+  const main = join(base, "main")
+  const gitDir = join(base, "git-dir")
+  await mkdir(main)
+  await gitOk(main, ["init", "-q", "--separate-git-dir", gitDir])
+  await gitOk(main, ["config", "user.email", "test@example.invalid"])
+  await gitOk(main, ["config", "user.name", "test"])
+  await gitOk(main, ["config", "commit.gpgsign", "false"])
+  await writeFile(join(main, "README"), "readme\n")
+  await commitAll(main, "test: init")
+  const checkout = join(main, ".makina", "factory", "plan", "wt", "task")
+  await gitOk(main, ["worktree", "add", "-q", "--detach", checkout])
+  return { main, gitDir, checkout }
+}
+
 describe.skipIf(!(await sandboxAvailable(process.cwd())))("with a bubblewrap sandbox", () => {
   test("a role's shell writes its own checkout and reads Git, but the repository is read-only", async () => {
     const h = await fixture()
@@ -81,6 +100,69 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("with a bubblewrap san
   })
 })
 
+/** Whether a sandboxed role's shell command is refused by the read-only filesystem. */
+const READ_ONLY = "Read-only file system"
+
+describe.skipIf(!(await sandboxAvailable(process.cwd())))(
+  "with a bubblewrap sandbox over Git",
+  () => {
+    test("a linked checkout of a repository with a separate Git directory cannot write that directory's refs or config", async () => {
+      const h = await fixture()
+      const base = await realpath(await scratch())
+      const { gitDir, checkout } = await separateGitDirectoryCheckout(base)
+      const architect = await h.spawn(checkout, [], true)
+      await h.hooks.shell(architect, "printf ok > inside", checkout)
+      expect(await readFile(join(checkout, "inside"), "utf8")).toBe("ok")
+      // Git reads the shared directory and updates the checkout's own index.
+      const status = await h.hooks.shell(
+        architect,
+        "git status --short && git log -1 --format=%s",
+        checkout,
+      )
+      expect(status.content).toContain("test: init")
+      // The shared directory is not the role's: its refs and config are read-only.
+      const refs = join(gitDir, "refs", "heads", "evil")
+      await expect(h.hooks.shell(architect, `touch ${refs}`, checkout)).rejects.toThrow(READ_ONLY)
+      await expect(
+        h.hooks.shell(architect, `printf x >> ${join(gitDir, "config")}`, checkout),
+      ).rejects.toThrow(READ_ONLY)
+      await expect(
+        h.hooks.shell(architect, "git update-ref refs/heads/evil HEAD", checkout),
+      ).rejects.toThrow()
+      await expect(access(refs)).rejects.toThrow("ENOENT")
+    })
+  },
+)
+
+describe.skipIf(!(await sandboxAvailable(process.cwd())))(
+  "with a bubblewrap sandbox over a main working tree",
+  () => {
+    test("a role in a main working tree may write its checkout but not the shared .git it owns", async () => {
+      const h = await fixture()
+      const architect = await h.spawn(h.root, [], true)
+      await h.hooks.shell(architect, "printf ok > inside", h.root)
+      expect(await readFile(join(h.root, "inside"), "utf8")).toBe("ok")
+      // Git reads the shared directory: status and log work for the checkout.
+      const status = await h.hooks.shell(
+        architect,
+        "git status --short && git log -1 --format=%s",
+        h.root,
+      )
+      expect(status.content).toContain("test: empty checkout")
+      const gitDir = join(h.root, ".git")
+      const ref = join(gitDir, "refs", "heads", "evil-main")
+      await expect(h.hooks.shell(architect, `touch ${ref}`, h.root)).rejects.toThrow(READ_ONLY)
+      await expect(
+        h.hooks.shell(architect, `printf x >> ${join(gitDir, "config")}`, h.root),
+      ).rejects.toThrow(READ_ONLY)
+      await expect(
+        h.hooks.shell(architect, "git update-ref refs/heads/evil HEAD", h.root),
+      ).rejects.toThrow()
+      await expect(access(ref)).rejects.toThrow("ENOENT")
+    })
+  },
+)
+
 test("without a sandbox, a role shell command that changed the main working tree fails", async () => {
   const h = await fixture()
   const checkout = await linkedCheckout(h.root)
@@ -101,12 +183,12 @@ test("without a sandbox, a role shell command that changed the main working tree
 test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
   const masks = [{ path: "/repo", kind: "directory" as const }]
   expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(
-    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
   )
 })
 
 const COMMAND = "echo hi"
-const BIND_PREFIX = `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
+const BIND_PREFIX = `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
 
 test("without masks the confined command keeps the OpenCode form exactly", () => {
   expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT)).toBe(

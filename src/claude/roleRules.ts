@@ -23,7 +23,7 @@ const MAX_RULE_TEXT_LENGTH = 4096
 /** The prefix of the role server's tool names, as Claude Code spells MCP tools. */
 const BRIDGE_TOOL_PREFIX = mcpToolPrefix(MAKINA_MCP_SERVER)
 const RULE_KEYS = ["action", "resource", "effect"]
-const CONFINEMENT_KEYS = ["checkout", "repository", "gitDirectory"]
+const CONFINEMENT_KEYS = ["checkout", "repository", "gitDirectory", "commonDirectory"]
 const RULES_FILE_KEYS = ["rules", "confinement", "protectedPaths"]
 
 /** The built-in tool catalogue of Claude Code 2.1.312, as its init events list them. */
@@ -217,17 +217,21 @@ function parseConfinement(value: unknown): Confinement | null {
       hasExactKeys(value, CONFINEMENT_KEYS) &&
       isAbsoluteRulePath(value.checkout) &&
       isAbsoluteRulePath(value.repository) &&
-      isAbsoluteRulePath(value.gitDirectory)
+      isAbsoluteRulePath(value.gitDirectory) &&
+      isAbsoluteRulePath(value.commonDirectory)
     )
   ) {
     throw new Error(
-      asRefusal("role confinement must name absolute checkout, repository and gitDirectory paths"),
+      asRefusal(
+        "role confinement must name absolute checkout, repository, gitDirectory and commonDirectory paths",
+      ),
     )
   }
   return {
     checkout: value.checkout,
     repository: value.repository,
     gitDirectory: value.gitDirectory,
+    commonDirectory: value.commonDirectory,
   }
 }
 

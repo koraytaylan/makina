@@ -45,7 +45,12 @@ test("roleFlags refuses a spawn cwd that is the plugin's code root or inside it,
   const confined = (checkout: string): RoleSpec => ({
     ...spec([]),
     cwd: checkout,
-    confinement: { checkout, repository: checkout, gitDirectory: `${checkout}/.git` },
+    confinement: {
+      checkout,
+      repository: checkout,
+      gitDirectory: `${checkout}/.git`,
+      commonDirectory: `${checkout}/.git`,
+    },
   })
   for (const checkout of [PLUGIN_CODE_ROOT, `${PLUGIN_CODE_ROOT}/src/claude`]) {
     expect(() => roleFlags(confined(checkout))).toThrow(

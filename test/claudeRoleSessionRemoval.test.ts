@@ -60,7 +60,12 @@ async function roleWithState(
     sessionId: SESSION_ID,
     title: "removal",
     checkout: stateRoot,
-    confinement: { checkout: stateRoot, repository: stateRoot, gitDirectory: stateRoot },
+    confinement: {
+      checkout: stateRoot,
+      repository: stateRoot,
+      gitDirectory: stateRoot,
+      commonDirectory: stateRoot,
+    },
     pin: { model: "haiku", effort: "low" },
     rules: [],
     environment: undefined,

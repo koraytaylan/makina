@@ -39,7 +39,7 @@ interface PreToolUseSettings {
 }
 
 const CONFINEMENT_REFUSAL =
-  "refused: role confinement must name absolute checkout, repository and gitDirectory paths"
+  "refused: role confinement must name absolute checkout, repository, gitDirectory and commonDirectory paths"
 
 /** A role spec with every field valid, overridden per test. */
 function developerSpec(overrides: Partial<RoleSpec> = {}): RoleSpec {
