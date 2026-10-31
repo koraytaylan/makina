@@ -1024,11 +1024,13 @@ Two mechanisms enforce it:
 - **Shell commands.** With bubblewrap available (see
   [Recommended: bubblewrap](#recommended-bubblewrap)), each role shell command
   runs as `bwrap --dev-bind / / --ro-bind <repository> … --bind <checkout> …
-  --bind <checkout's Git directory> … --die-with-parent -- <shell> -c
-  <command>`: the whole filesystem stays as it was except that the repository
-  is mounted read-only with the role's checkout and that checkout's own Git
-  directory (`.git/worktrees/<name>` for a linked worktree) writable again. A
-  write there fails with `Read-only file system`. Git still reads history,
+  --ro-bind <shared Git directory> … --bind <checkout's Git directory> …
+  --die-with-parent -- <shell> -c <command>`: the whole filesystem stays as it
+  was except that the repository is mounted read-only with the role's checkout
+  writable again. The shared Git directory (`.git`, or wherever a separate Git
+  directory keeps it) stays read-only even inside that checkout, and only a
+  linked worktree's own Git directory (`.git/worktrees/<name>`) is writable
+  again. A write there fails with `Read-only file system`. Git still reads history,
   objects and refs and updates the checkout's own index, so `git status`,
   `git diff` and `git log` work, while `git commit`, `git stash` or any other
   write to shared objects or refs fails, as the host owns those. Build
