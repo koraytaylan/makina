@@ -1,0 +1,58 @@
+import { afterEach, expect, test } from "bun:test"
+import { chmod, realpath, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { ROLE_EXECUTABLE } from "../src/claude/roleProcesses.ts"
+import { assertRoleNotLive, PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
+import { errorMessage } from "../src/errorMessage.ts"
+import { REPEAT, repeatSequentially } from "../src/sequential.ts"
+import { SESSION_ID } from "./claudeRoleHarness.ts"
+import {
+  closeStartedRoles,
+  NO_SIGNAL,
+  startRole,
+  treeSnapshot,
+} from "./claudeRoleProcessHarness.ts"
+import { scratchDirectories } from "./execution.ts"
+import { stubFlags, stubSpec } from "./fixtures/claudeStub.ts"
+import { within } from "./timing.ts"
+
+const scratch = scratchDirectories("claude-role-early-exit-")
+/** Repeated starts of a launcher that exits at once: the exit lands in the window before the pid record is tracked. */
+const EARLY_EXIT_STARTS = 30
+/** Mode of the launcher written for the test. */
+const EXECUTABLE_MODE = 0o755
+const START_WAIT_MS = 10_000
+const EARLY_EXIT_LAUNCHER = "#!/bin/sh\nexit 1\n"
+
+afterEach(closeStartedRoles)
+
+test("a role process that exits at once is refused each time without staying live or leaving a pid record", async () => {
+  const root = await realpath(await scratch())
+  const executable = join(root, ROLE_EXECUTABLE)
+  await writeFile(executable, EARLY_EXIT_LAUNCHER)
+  await chmod(executable, EXECUTABLE_MODE)
+  const spec = stubSpec(root, SESSION_ID)
+  const factory = createRoleProcessFactory(() => stubFlags())
+
+  await repeatSequentially(async (attempt) => {
+    const role = factory(executable)
+    const message = await within(
+      startRole(role, spec, NO_SIGNAL).then(
+        () => "started",
+        (error: unknown) => errorMessage(error),
+      ),
+      `start ${attempt}`,
+      START_WAIT_MS,
+    )
+    // Every start of a process that exited is refused; a repeated start must not be refused as already live.
+    expect(message).toStartWith("refused: ")
+    expect(message).not.toContain("already live")
+    expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
+    expect(() => assertRoleNotLive(SESSION_ID)).not.toThrow()
+    if (attempt + 1 >= EARLY_EXIT_STARTS) {
+      return
+    }
+    return REPEAT
+  })
+})
