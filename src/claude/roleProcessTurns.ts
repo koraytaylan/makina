@@ -221,8 +221,8 @@ export async function closeSession(session: Session, graceMs: number): Promise<v
     ignoreRejection(sendControl(session, { subtype: "interrupt" }, undefined, graceMs))
   }
   child.stdin.end()
-  // The exit may have been recorded during the grace, after the leader was reaped, so it is rechecked before any signal.
-  if (!(await settlesWithin(session.exited, graceMs)) && session.exitRecord === undefined) {
+  // terminateGroup checks the exit record before its first signal, since an exit may have been recorded during the grace.
+  if (!(await settlesWithin(session.exited, graceMs))) {
     await terminateGroup(session, child.pid)
   }
   await session.exited
