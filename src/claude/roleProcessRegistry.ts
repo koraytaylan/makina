@@ -188,11 +188,27 @@ function isRecordedProcess(record: PidRecord, identity: ProcessIdentity): boolea
   return identity.startTime === record.startTime && identity.commandLine.includes(record.sessionId)
 }
 
+/** `gone`: no process at the pid, or the recorded leader as a zombie (same start time, empty command line). */
+type LeaderState = "gone" | "recorded" | "other"
+
+function leaderState(record: PidRecord, identity: ProcessIdentity | undefined): LeaderState {
+  if (
+    identity === undefined ||
+    (identity.commandLine === "" && identity.startTime === record.startTime)
+  ) {
+    return "gone"
+  }
+  if (isRecordedProcess(record, identity)) {
+    return "recorded"
+  }
+  return "other"
+}
+
 /**
  * Reaps the process group a state directory's pid record names, when that group is still the one the
  * record describes. A record whose leader and group are both gone is removed without any signal; a
- * record whose leader is gone but whose group has a surviving child is reaped like a live one. A
- * record whose pid now belongs to another process is removed without any signal.
+ * record whose leader is gone or a zombie but whose group has a surviving child is reaped like a live
+ * one. A record whose pid now belongs to another process is removed without any signal.
  */
 async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
   const record = await readPidRecord(stateDir)
@@ -203,17 +219,16 @@ async function reapRecordedRoleProcess(stateDir: string): Promise<ReapOutcome> {
   if (record.owner.pid !== process.pid && (await ownerIsLive(record.owner))) {
     return "owned"
   }
-  const identity = await processIdentity(record.pid)
-  if (identity === undefined) {
-    // The leader exited, but its group may still hold a child the role started: a pid is not reused
-    // while it names a live group, so a live group with no process at that pid is the recorded group.
-    if (!groupAlive(record.pid)) {
-      await removePidRecord(stateDir)
-      return "gone"
-    }
-  } else if (!isRecordedProcess(record, identity)) {
+  const state = leaderState(record, await processIdentity(record.pid))
+  if (state === "other") {
     await removePidRecord(stateDir)
     return "stale"
+  }
+  // The leader exited, but its group may still hold a child the role started: a pid is not reused
+  // while it names a live group, so a live group with no process at that pid is the recorded group.
+  if (state === "gone" && !groupAlive(record.pid)) {
+    await removePidRecord(stateDir)
+    return "gone"
   }
   const failure = signalProcessGroup(record.pid, "SIGKILL")
   if (failure !== undefined) {
@@ -252,12 +267,12 @@ async function killOwnedRole(stateDir: string): Promise<void> {
   if (record === undefined || record.owner.pid !== process.pid) {
     return
   }
-  const identity = await processIdentity(record.pid)
-  if (identity !== undefined && !isRecordedProcess(record, identity)) {
+  const state = leaderState(record, await processIdentity(record.pid))
+  if (state === "other") {
     return
   }
-  // With the leader gone, a live group is still the recorded one (see reapRecordedRoleProcess).
-  if (identity === undefined && !groupAlive(record.pid)) {
+  // With the leader gone or a zombie, a live group is still the recorded one (see reapRecordedRoleProcess).
+  if (state === "gone" && !groupAlive(record.pid)) {
     return
   }
   const failure = signalProcessGroup(record.pid, "SIGKILL")
