@@ -38,11 +38,15 @@ function newTurn(admissionId: string, eventStart: number): Turn {
  * terminate grace. A SIGKILL that still leaves the process running is refused with its failure.
  */
 async function terminateGroup(session: Session, pid: number | undefined): Promise<void> {
-  if (pid === undefined) {
+  if (pid === undefined || session.exitRecord !== undefined) {
     return
   }
   signalGroupRecorded(session, pid, "SIGTERM")
   if (await settlesWithin(session.exited, TERMINATE_GRACE_MS)) {
+    return
+  }
+  // An exit recorded during the grace has reaped the leader, so its pid is no longer signalled; the close awaits it.
+  if (session.exitRecord !== undefined) {
     return
   }
   const killFailure = signalGroupRecorded(session, pid, "SIGKILL")
@@ -217,7 +221,8 @@ export async function closeSession(session: Session, graceMs: number): Promise<v
     ignoreRejection(sendControl(session, { subtype: "interrupt" }, undefined, graceMs))
   }
   child.stdin.end()
-  if (!(await settlesWithin(session.exited, graceMs))) {
+  // The exit may have been recorded during the grace, after the leader was reaped, so it is rechecked before any signal.
+  if (!(await settlesWithin(session.exited, graceMs)) && session.exitRecord === undefined) {
     await terminateGroup(session, child.pid)
   }
   await session.exited
