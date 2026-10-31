@@ -25,7 +25,7 @@ import { createRoleProcessFactory } from "./roleProcess.ts"
 import { createRoleSupervisor, ROLE_EXECUTABLE } from "./roleProcesses.ts"
 import { killOwnedRoleGroups } from "./roleProcessRegistry.ts"
 import { roleFlags } from "./roleSettings.ts"
-import { ROLE_CLOSE_GRACE_MS } from "./sessionRoles.ts"
+import { ROLE_CLOSE_GRACE_MS } from "./sessionRoleProcess.ts"
 
 /** Signals that end the session the way input end does: the first one starts the same unload. */
 const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const

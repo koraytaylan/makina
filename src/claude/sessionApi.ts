@@ -16,9 +16,9 @@ import type { HostRequestPayload } from "./bridgeRequests.ts"
 import { type MainSessionFacts, ROLE_CLEANUP_LABEL } from "./roleContract.ts"
 import { attempt, notThisSession, refusal } from "./sessionErrors.ts"
 import { CLAUDE_MODEL_GRAMMAR, formatModel, parseClaudeModelReference } from "./sessionModel.ts"
+import { closeRole } from "./sessionRoleProcess.ts"
 import {
   clearRoleEnvironment,
-  closeRole,
   interruptRoleTurn,
   promptRole,
   removeSession,

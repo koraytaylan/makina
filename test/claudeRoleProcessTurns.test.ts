@@ -11,7 +11,7 @@ import {
   MAX_ROLE_PROCESS_EVENTS,
   MAX_TERMINAL_EVENTS_PAST_BOUND,
 } from "../src/claude/roleSession.ts"
-import { ROLE_CLOSE_GRACE_MS } from "../src/claude/sessionRoles.ts"
+import { ROLE_CLOSE_GRACE_MS } from "../src/claude/sessionRoleProcess.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
