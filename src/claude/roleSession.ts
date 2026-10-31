@@ -157,9 +157,12 @@ export interface Session {
 }
 
 /**
- * Appends one event to the process's record and returns whether it was recorded. Past its bound a process fails
- * closed: the event is dropped and the process is killed. Past the bound only terminal events still record, one
+ * Appends one event to the process's record and returns whether it was recorded. An assistant reply whose text
+ * would take the process past {@link MAX_ROLE_PROCESS_TEXT_CHARACTERS} in all is refused: it is dropped and the
+ * process fails closed, so its turn settles failed rather than with shortened text. Past
+ * {@link MAX_ROLE_PROCESS_EVENTS} events a process also fails closed, and only terminal events still record, one
  * turn settlement and then the exit, so at most {@link MAX_TERMINAL_EVENTS_PAST_BOUND} events follow the bound.
+ * Every refusal drops the event, records the failure and kills the group.
  */
 export function recordEvent(session: Session, event: RoleEvent): boolean {
   if (session.events.length < MAX_ROLE_PROCESS_EVENTS) {
