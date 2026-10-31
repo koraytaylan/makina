@@ -29,10 +29,10 @@ if (import.meta.main) {
   runSession(credentialRoot)
 }
 
-export const SERVER_INFO = ENGINE_SERVER_INFO
+const SERVER_INFO = ENGINE_SERVER_INFO
 
 /** An input stream that yields each line as a framed line in order, then ends. */
-export function framedInput(lines: readonly string[]): AsyncIterable<FramedLine> {
+function framedInput(lines: readonly string[]): AsyncIterable<FramedLine> {
   const queue = [...lines]
   return {
     [Symbol.asyncIterator]: () => ({
@@ -48,23 +48,21 @@ export function framedInput(lines: readonly string[]): AsyncIterable<FramedLine>
 }
 
 /** The bridge credential every fixture config carries and every bridge call presents. */
-export const BRIDGE_TEST_TOKEN = "bridge-token-value"
+const BRIDGE_TEST_TOKEN = "bridge-token-value"
 /** The environment variable the server reads for the project it serves. */
-export const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
+const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
 /** This harness module, the entry the server tests spawn as the MCP server. */
-export const MCP_HARNESS_ENTRY = join(import.meta.dir, "claudeMcpHarness.ts")
-export const POLL_ATTEMPTS = 200
+const MCP_HARNESS_ENTRY = join(import.meta.dir, "claudeMcpHarness.ts")
+const POLL_ATTEMPTS = 200
 /** Delay between the checks of a bounded poll on the suites' clocks. */
-export const POLL_INTERVAL_MS = 2
+const POLL_INTERVAL_MS = 2
 /** Session id the served engine is launched for; the tests' one session fixture. */
-export const SESSION_ID = "session-1"
+const SESSION_ID = "session-1"
 /** The model-facing names of the core tools in code-unit order: each permission's bare name. */
-export const CORE_TOOL_NAMES = Object.values(MAKINA_PERMISSIONS)
-  .map(bareToolName)
-  .sort(compareCodeUnits)
+const CORE_TOOL_NAMES = Object.values(MAKINA_PERMISSIONS).map(bareToolName).sort(compareCodeUnits)
 
 /** The initialize request an MCP client opens with, carrying the given request id. */
-export function initializeRequest(id: number): string {
+function initializeRequest(id: number): string {
   return JSON.stringify({
     jsonrpc: "2.0",
     id,
@@ -77,34 +75,34 @@ export function initializeRequest(id: number): string {
   })
 }
 
-export const INITIALIZE = initializeRequest(0)
+const INITIALIZE = initializeRequest(0)
 
 /** The queued host request the mod suites deliver, and the effect the mod's apply reports for it. */
-export const NOTICE: HostRequest = { id: "boot-1", payload: { kind: "notice", text: "first" } }
-export const EFFECT: BridgeJson = { handledBy: MOD_HANDLER, outcome: "shown" }
+const NOTICE: HostRequest = { id: "boot-1", payload: { kind: "notice", text: "first" } }
+const EFFECT: BridgeJson = { handledBy: MOD_HANDLER, outcome: "shown" }
 
 /** A host_poll MCP tool result carrying the given items and closed flag. */
-export function pollResult(items: readonly HostRequest[], closed = false): Json {
+function pollResult(items: readonly HostRequest[], closed = false): Json {
   return toolResult({ ok: true, items, closed })
 }
-export const CLOSED = pollResult([], true)
+const CLOSED = pollResult([], true)
 
 /** An MCP text result whose payload is the JSON of `value`, as a tool answer carries it. */
-export type Json = Record<string, unknown>
-export function toolResult(value: Json): Json {
+type Json = Record<string, unknown>
+function toolResult(value: Json): Json {
   return { content: [{ type: "text", text: JSON.stringify(value) }], isError: false }
 }
 
-export function signal(): AbortSignal {
+function signal(): AbortSignal {
   return new AbortController().signal
 }
 
-export function fixtureTool(name: string): McpToolDefinition {
+function fixtureTool(name: string): McpToolDefinition {
   return { name, description: `${name} tool`, inputSchema: { type: "object", properties: {} } }
 }
 
 /** What a test's fake tool body returns; the harness frames it as MCP text. */
-export interface HarnessToolOutput {
+interface HarnessToolOutput {
   readonly content: string
   readonly isError?: boolean
 }
@@ -118,14 +116,14 @@ interface HarnessOptions {
   ) => Promise<HarnessToolOutput>
 }
 
-export interface Harness {
+interface Harness {
   readonly protocol: McpProtocol
   readonly calls: Array<{ name: string; input: Readonly<Record<string, unknown>> }>
   /** Sends one raw text line and parses the reply; undefined when no reply is owed. */
   readonly send: (text: string) => Promise<unknown>
 }
 
-export function harness(options: Partial<HarnessOptions> = {}): Harness {
+function harness(options: Partial<HarnessOptions> = {}): Harness {
   const calls: Harness["calls"] = []
   const protocol = createMcpProtocol({
     serverInfo: SERVER_INFO,
@@ -153,12 +151,12 @@ export function harness(options: Partial<HarnessOptions> = {}): Harness {
 }
 
 /** Sends the mandatory initialize so tools/list and tools/call are allowed. */
-export async function initialize(h: Harness): Promise<void> {
+async function initialize(h: Harness): Promise<void> {
   await h.send(INITIALIZE)
 }
 
 /** A tool body that holds its call until the test releases it, recording each call's signal. */
-export function heldCalls() {
+function heldCalls() {
   const releases: Array<() => void> = []
   const signals: AbortSignal[] = []
   const callTool = (_name: string, _input: unknown, callSignal: AbortSignal) => {
@@ -170,4 +168,28 @@ export function heldCalls() {
   return { callTool, releases, signals }
 }
 
-export { CREDENTIAL_ROOT_VARIABLE }
+export type { Harness, HarnessToolOutput, Json }
+export {
+  BRIDGE_TEST_TOKEN,
+  CLOSED,
+  CORE_TOOL_NAMES,
+  CREDENTIAL_ROOT_VARIABLE,
+  EFFECT,
+  fixtureTool,
+  framedInput,
+  harness,
+  heldCalls,
+  INITIALIZE,
+  initialize,
+  initializeRequest,
+  MCP_HARNESS_ENTRY,
+  NOTICE,
+  POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  PROJECT_DIR_VARIABLE,
+  pollResult,
+  SERVER_INFO,
+  SESSION_ID,
+  signal,
+  toolResult,
+}

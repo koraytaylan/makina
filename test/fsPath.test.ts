@@ -49,8 +49,9 @@ function codedError(code: string): NodeJS.ErrnoException {
 test("isAbsentPathError accepts only proven absence and rejects every other failure", () => {
   expect(isAbsentPathError(codedError("ENOENT"))).toBe(true)
   expect(isAbsentPathError(codedError("ENOTDIR"))).toBe(true)
-  for (const code of ["EACCES", "EIO", "ELOOP", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"])
+  for (const code of ["EACCES", "EIO", "ELOOP", "ENAMETOOLONG", "ERR_INVALID_ARG_VALUE"]) {
     expect(isAbsentPathError(codedError(code))).toBe(false)
+  }
   expect(isAbsentPathError(new Error("no code"))).toBe(false)
   expect(isAbsentPathError(undefined)).toBe(false)
   expect(isAbsentPathError(null)).toBe(false)
@@ -145,8 +146,9 @@ test("a durable writeFileAtomic into a missing directory fails without creating 
 
 test("isMissingFileError accepts ENOENT alone", () => {
   expect(isMissingFileError(codedError("ENOENT"))).toBe(true)
-  for (const code of ["ENOTDIR", "EACCES", "EIO"])
+  for (const code of ["ENOTDIR", "EACCES", "EIO"]) {
     expect(isMissingFileError(codedError(code))).toBe(false)
+  }
   expect(isMissingFileError(new Error("plain"))).toBe(false)
   expect(isMissingFileError(undefined)).toBe(false)
 })
