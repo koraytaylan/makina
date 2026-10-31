@@ -70,6 +70,12 @@ export const ROLE_TURN_WRITE_TIMEOUT_MS = 30_000
 /** Most events one role process records for its lifetime; past it the process fails closed. */
 export const MAX_ROLE_PROCESS_EVENTS = 100_000
 
+/**
+ * Most characters of one assistant event's text a role process retains. A longer text keeps its head and
+ * tail around an omission marker, so the text retained for a process is at most its event bound times this.
+ */
+export const MAX_ROLE_EVENT_TEXT_CHARACTERS = 65_536
+
 /** Terminal events (a turn's settlement and the exit) recorded past the bound: at most one turn is in flight, plus the exit. */
 export const MAX_TERMINAL_EVENTS_PAST_BOUND = 2
 
