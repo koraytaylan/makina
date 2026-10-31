@@ -10,9 +10,9 @@ import {
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { removeSession } from "../src/claude/sessionRoles.ts"
 import type { RoleSession, SessionContext } from "../src/claude/sessionState.ts"
+import { FakeRoleProcess } from "./claudeFakeRoleProcess.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import { lifecycleRoleSpec } from "./claudeRoleLifecycleFixtures.ts"
-import { FakeRoleProcess } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 

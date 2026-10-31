@@ -14,8 +14,8 @@ import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/ses
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import { FakeRoleProcess } from "./claudeFakeRoleProcess.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
-import { FakeRoleProcess } from "./claudeRoleProcessHarness.ts"
 import { TMP_VARIABLE } from "./env.ts"
 import { initTestRepository } from "./execution.ts"
 
