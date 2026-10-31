@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test"
 import { existsSync, readFileSync } from "node:fs"
-import { readdir } from "node:fs/promises"
+import { readdir, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import { type ClaudeServerDeps, startClaudeServer } from "../src/claude/lifecycle.ts"
 import { diagnosticsPath } from "../src/diagnostics.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { pathPresent } from "../src/fsPath.ts"
+import { makinaStateHome } from "../src/stateHome.ts"
 import {
   coreHost,
   engineConfig,
@@ -26,6 +27,7 @@ import {
   supervisorOver,
   writePidRecord,
 } from "./claudeRoleLifecycleFixtures.ts"
+import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -125,4 +127,72 @@ test("a failed role bridge start unloads the host and closes the queue", async (
   )
   expect(failure.message).toBe("role port busy")
   expect(events).toEqual(["sessions.dispose:start", "sessions.dispose:end", "queue.close"])
+})
+
+/** Makes `root/name` a two-link symbolic loop, so any path beneath it cannot resolve; returns its path. */
+async function symlinkLoop(root: string, name: string): Promise<string> {
+  const a = join(root, name)
+  const b = join(root, `${name}-loop`)
+  await symlink(b, a)
+  await symlink(a, b)
+  return a
+}
+
+test("an unresolvable credential path refuses the start, releasing the host, bridge and queue", async () => {
+  const root = await scratch()
+  const credentialPath = join(await symlinkLoop(root, "loop"), "credential")
+  const events: string[] = []
+  const roles = fakeRoles(() => ({}), events)
+  const failure = await failureOf(
+    startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
+      createHost: coreHost(events),
+      serve: serveUntilAborted(),
+      createRoleBridge: () => fakeBridge(events),
+      roles: supervisorOver(roles.create),
+      roleStateRoot: join(root, "roles"),
+      credentialPath,
+    }),
+  )
+  expect(failure.message).toBe(
+    asRefusal(`protected path ${credentialPath} could not be resolved: ELOOP`),
+  )
+  expect(events).toEqual([
+    "sessions.dispose:start",
+    "sessions.dispose:end",
+    "bridge.close",
+    "queue.close",
+  ])
+  expect(roles.made).toEqual([])
+})
+
+test("an unresolvable state home refuses the start, releasing the host, bridge and queue", async () => {
+  const events: string[] = []
+  const roles = fakeRoles(() => ({}), events)
+  const { failure, statePath } = await withStateHome(
+    "claude-role-state-loop-",
+    async (stateHome) => {
+      // The state home's `makina` directory is a symbolic loop, so every host record beneath it cannot resolve.
+      await symlinkLoop(stateHome, "makina")
+      const refused = await failureOf(
+        startClaudeServer(engineConfig(projectDirectory()), eventQueue(events), {
+          createHost: coreHost(events),
+          serve: serveUntilAborted(),
+          createRoleBridge: () => fakeBridge(events),
+          roles: supervisorOver(roles.create),
+          roleStateRoot: join(stateHome, "roles"),
+        }),
+      )
+      return { failure: refused, statePath: makinaStateHome() }
+    },
+  )
+  expect(failure.message).toBe(
+    asRefusal(`protected path ${statePath} could not be resolved: ELOOP`),
+  )
+  expect(events).toEqual([
+    "sessions.dispose:start",
+    "sessions.dispose:end",
+    "bridge.close",
+    "queue.close",
+  ])
+  expect(roles.made).toEqual([])
 })

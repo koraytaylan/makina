@@ -10,7 +10,7 @@ import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
-import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { asRefusal, errorCode, errorMessage } from "../errorMessage.ts"
 import { canonicalPathSync, unlessMissing } from "../fsPath.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { startMakina } from "../plugin.ts"
@@ -169,17 +169,24 @@ async function startClaudeServer(
   }
   const facts = createMainSessionFacts()
   let bridge: RoleBridge | undefined
+  let unbindRuntime: () => void
   try {
     bridge = deps.createRoleBridge?.(() => parts.tools().map(toMcpTool))
+    // Bound before any role can be prompted; the session API reads it at each call, so no turn runs earlier.
+    unbindRuntime = bindRoles(deps, { bridge, mainFacts: facts.current, parts, queue })
   } catch (error) {
     return failAfterCleanup(
       error,
-      [() => unloadMakina(), () => queue.close()],
+      [
+        () => unloadMakina(),
+        async () => {
+          await bridge?.close()
+        },
+        () => queue.close(),
+      ],
       SERVER_CLEANUP_LABEL,
     )
   }
-  // Bound before any role can be prompted; the session API reads it at each call, so no turn runs earlier.
-  const unbindRuntime = bindRoles(deps, { bridge, mainFacts: facts.current, parts, queue })
   const context: RouterContext = {
     config,
     parts,
@@ -204,6 +211,23 @@ async function startClaudeServer(
   return {
     run: (input, output, signal) =>
       serveUntilStopped({ serve: deps.serve, context, unload }, input, output, signal),
+  }
+}
+
+/**
+ * The canonical form of a path the roles must never reach. A path that cannot be resolved (a symbolic
+ * loop, an unreadable ancestor) refuses the start, naming the path, rather than throwing a raw errno.
+ */
+function resolveProtectedPath(path: string): string {
+  try {
+    return canonicalPathSync(path)
+  } catch (error) {
+    throw new Error(
+      asRefusal(`protected path ${path} could not be resolved: ${errorCode(error)}`),
+      {
+        cause: error,
+      },
+    )
   }
 }
 
@@ -235,7 +259,7 @@ function bindRoles(
       // Host-owned records (proofs, attempts, approval, planning) live under the state home.
       makinaStateHome(),
       ...[credentialPath].filter((path): path is string => path !== undefined),
-    ].map((path) => canonicalPathSync(path)),
+    ].map(resolveProtectedPath),
     invokeTool: (sessionId, name, args, signal) =>
       callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
     mainFacts,
