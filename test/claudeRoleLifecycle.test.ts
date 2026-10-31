@@ -5,7 +5,7 @@ import process from "node:process"
 import type { Subprocess } from "bun"
 import { reapOrphanRoles } from "../src/claude/lifecycle.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcessAdmission.ts"
-import { PROC_ROOT, processIdentity } from "../src/claude/roleProcessIdentity.ts"
+import { PROC_ROOT, processIdentity, statProcessGroup } from "../src/claude/roleProcessIdentity.ts"
 import { MAX_ROLE_RESTARTS } from "../src/claude/roleProcessSupervise.ts"
 import { diagnosticsPath } from "../src/diagnostics.ts"
 import { asRefusal } from "../src/errorMessage.ts"
@@ -209,9 +209,9 @@ test("a record whose pid now belongs to another process is removed without signa
  * has exec'd, so a record written earlier would name a group that does not exist yet.
  */
 function leadsOwnGroup(pid: number): boolean {
-  const stat = readFileSync(join(PROC_ROOT, String(pid), "stat"), "utf8")
-  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
-  return Number(fields[2]) === pid
+  return (
+    statProcessGroup(readFileSync(join(PROC_ROOT, String(pid), "stat"), "utf8")) === String(pid)
+  )
 }
 
 test(
