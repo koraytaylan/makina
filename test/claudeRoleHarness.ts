@@ -65,7 +65,13 @@ export const STALLED_DEADLINE_MS = 20
  * empty collections or unset fields. The one cast of a partial session lives here.
  */
 export function partialSession(fields: Partial<Record<keyof Session, unknown>>): Session {
-  return { controls: new Map(), abandoned: new Set(), failure: undefined, ...fields } as Session
+  return {
+    controls: new Map(),
+    abandoned: new Set(),
+    failure: undefined,
+    retainedTextCharacters: 0,
+    ...fields,
+  } as Session
 }
 
 /** A session whose child carries the given stdin, with no control request in flight. */

@@ -71,10 +71,10 @@ export const ROLE_TURN_WRITE_TIMEOUT_MS = 30_000
 export const MAX_ROLE_PROCESS_EVENTS = 100_000
 
 /**
- * Most characters of one assistant event's text a role process retains. A longer text keeps its head and
- * tail around an omission marker, so the text retained for a process is at most its event bound times this.
+ * Most characters of assistant text one role process retains in all. A reply that would pass it fails the
+ * process closed, so a reply the core reads is never kept shortened.
  */
-export const MAX_ROLE_EVENT_TEXT_CHARACTERS = 65_536
+export const MAX_ROLE_PROCESS_TEXT_CHARACTERS = 16_777_216
 
 /** Terminal events (a turn's settlement and the exit) recorded past the bound: at most one turn is in flight, plus the exit. */
 export const MAX_TERMINAL_EVENTS_PAST_BOUND = 2
@@ -117,6 +117,8 @@ export interface Session {
   /** Delivers a signal to the role's process group; a failure is its text. */
   readonly signalGroup: GroupSignal
   readonly events: RoleEvent[]
+  /** Characters of assistant text in `events`, kept within {@link MAX_ROLE_PROCESS_TEXT_CHARACTERS}. */
+  retainedTextCharacters: number
   readonly turns: Map<string, Turn>
   readonly controls: Map<string, ControlWaiter>
   /** Request ids whose waiter gave up while the process may still answer them; a late refusal fails the process. */
@@ -161,6 +163,21 @@ export interface Session {
  */
 export function recordEvent(session: Session, event: RoleEvent): boolean {
   if (session.events.length < MAX_ROLE_PROCESS_EVENTS) {
+    // An assistant reply past the retained text bound is not recorded: the process fails closed, so its turn
+    // settles failed rather than with shortened text.
+    if (event.kind === "assistant") {
+      const retained = session.retainedTextCharacters + event.text.length
+      if (retained > MAX_ROLE_PROCESS_TEXT_CHARACTERS) {
+        failSession(
+          session,
+          asRefusal(
+            `role reply exceeded the ${MAX_ROLE_PROCESS_TEXT_CHARACTERS} character bound on text retained per process`,
+          ),
+        )
+        return false
+      }
+      session.retainedTextCharacters = retained
+    }
     session.events.push(event)
     return true
   }

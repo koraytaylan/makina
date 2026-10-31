@@ -11,10 +11,6 @@ const HIGH_SURROGATE_LAST = 0xdb_ff
 const LOW_SURROGATE_FIRST = 0xdc_00
 const LOW_SURROGATE_LAST = 0xdf_ff
 
-function omissionMarker(omitted: number): string {
-  return `...[${omitted} characters omitted]...`
-}
-
 function isHighSurrogate(code: number): boolean {
   return code >= HIGH_SURROGATE_FIRST && code <= HIGH_SURROGATE_LAST
 }
@@ -44,6 +40,11 @@ export function codePointPrefix(text: string, end: number): string {
 
 /** Bound on one role reply or report quoted in a host summary or tool result. */
 export const MAX_ROLE_SUMMARY_CHARACTERS = 4000
+
+/** The marker an over-limit excerpt places where its omitted middle was, naming how many code units it dropped. */
+export function omissionMarker(omitted: number): string {
+  return `...[${omitted} characters omitted]...`
+}
 
 /**
  * Quote `text` within `limit` UTF-16 code units: text that fits is returned

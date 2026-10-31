@@ -11,12 +11,7 @@ import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
 import type { RoleEvent, TurnEvent } from "./roleContract.ts"
 import { failureText, MAX_FAILURE_DIAGNOSTIC_CHARACTERS } from "./roleFailure.ts"
-import {
-  type JsonRecord,
-  MAX_ROLE_EVENT_TEXT_CHARACTERS,
-  WIRE_REQUEST_ID,
-  WIRE_SESSION_ID,
-} from "./roleSession.ts"
+import { type JsonRecord, WIRE_REQUEST_ID, WIRE_SESSION_ID } from "./roleSession.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
 type CompactionEvent = Extract<RoleEvent, { kind: "compaction" }>
@@ -128,7 +123,7 @@ function assistantEvent(record: JsonRecord): AssistantEvent {
   return {
     kind: "assistant",
     messageId: requiredString(message, "id"),
-    text: excerpt(textOf(message.content), MAX_ROLE_EVENT_TEXT_CHARACTERS),
+    text: textOf(message.content),
     model: requiredString(message, "model"),
     stopReason,
     tokens: messageTokens(message),

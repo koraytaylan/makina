@@ -41,6 +41,7 @@ function newRoleProcess(
     flagsOf,
     signalGroup,
     events: [],
+    retainedTextCharacters: 0,
     turns: new Map(),
     controls: new Map(),
     abandoned: new Set(),
