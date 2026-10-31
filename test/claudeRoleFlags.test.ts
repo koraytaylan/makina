@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { MAX_RULE_TEXT_LENGTH, MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
-import { PLUGIN_CODE_ROOT, roleFlags } from "../src/claude/roleSettings.ts"
+import { canonicalRolePath, PLUGIN_CODE_ROOT, roleFlags } from "../src/claude/roleSettings.ts"
 import { TOKEN } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -112,4 +112,21 @@ test("roleFlags refuses a protected path it cannot resolve, failing closed with 
     roleFlags({ ...spec([]), maskPaths: [unresolvable], confinement: undefined }),
   ).toThrow(`refused: role developer protected path ${unresolvable} could not be resolved: `)
   expect(readdirSync(root)).toEqual([])
+})
+
+test("a plugin code root that cannot be resolved is refused by name, never as a raw errno, and nothing is written", async () => {
+  const root = await scratch()
+  const unresolvable = `${root}/plugin\0code`
+  const before = readdirSync(root)
+  expect(() => canonicalRolePath(spec([]), "plugin code root", unresolvable)).toThrow(
+    `refused: role developer plugin code root ${unresolvable} could not be resolved: `,
+  )
+  expect(readdirSync(root)).toEqual(before)
+})
+
+test("the plugin code root resolves to its real path, and a valid spec still yields flags", () => {
+  expect(canonicalRolePath(spec([]), "plugin code root", PLUGIN_CODE_ROOT)).toBe(
+    realpathSync(PLUGIN_CODE_ROOT),
+  )
+  expect(() => roleFlags(spec([]))).not.toThrow()
 })

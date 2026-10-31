@@ -3,7 +3,6 @@
  * enforcement hook, the loopback MCP config, and the flags assembled from a role's rules.
  */
 
-import { realpathSync } from "node:fs"
 import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
@@ -101,7 +100,8 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   // A spawn cwd inside the plugin's code would hand the role the hook and its modules: the file tools and the
   // confined shell both reach that tree through the checkout, so such a role never starts. The cwd is judged
   // whether or not the spec is confined, since the process starts there either way.
-  if (inPathTree(canonicalRolePath(spec, "checkout", spec.cwd), realpathSync(PLUGIN_CODE_ROOT))) {
+  const pluginCodeRoot = canonicalRolePath(spec, "plugin code root", PLUGIN_CODE_ROOT)
+  if (inPathTree(canonicalRolePath(spec, "checkout", spec.cwd), pluginCodeRoot)) {
     throw new Error(
       asRefusal(`role ${spec.title} checkout ${spec.cwd} is inside the plugin's own code`),
     )
@@ -109,9 +109,10 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   const rulesFile = parseRoleRulesFile({
     rules: spec.rules,
     confinement: spec.confinement ?? null,
-    protectedPaths: [...spec.maskPaths, PLUGIN_CODE_ROOT].map((path) =>
-      canonicalRolePath(spec, "protected path", path),
-    ),
+    protectedPaths: [
+      ...spec.maskPaths.map((path) => canonicalRolePath(spec, "protected path", path)),
+      pluginCodeRoot,
+    ],
   })
   // The hook reads the rules file whole and refuses a larger one on every call, so a role never starts with one.
   if (Buffer.byteLength(JSON.stringify(rulesFile), "utf8") > MAX_RULES_FILE_BYTES) {
@@ -144,6 +145,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
 export {
   AUTHORIZATION_HEADER,
   CROSS_SESSION_INBOUND,
+  canonicalRolePath,
   HOOK_EVENT,
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,
