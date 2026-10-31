@@ -25,10 +25,10 @@ import {
   type RoleSpec,
 } from "./roleContract.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
+import { processIdentity } from "./roleProcessIdentity.ts"
 import { initializeProblem } from "./roleProcessInit.ts"
 import {
   assertRoleNotLive,
-  processIdentity,
   reapRecordedRoleProcess,
   trackRoleProcess,
   writePidRecord,

@@ -4,9 +4,9 @@ import { readFileSync } from "node:fs"
 import { mkdir, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { processIdentity } from "../src/claude/roleProcessIdentity.ts"
 import {
   killOwnedRoleGroups,
-  processIdentity,
   readPidRecord,
   reapRecordedRoleProcess,
   writePidRecord,

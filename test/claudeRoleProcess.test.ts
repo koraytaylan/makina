@@ -3,7 +3,8 @@ import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { ROLE_RULES_VARIABLE, SCRUBBED_PREFIX } from "../src/claude/roleEnv.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { PID_RECORD_FILE, processIdentity } from "../src/claude/roleProcessRegistry.ts"
+import { processIdentity } from "../src/claude/roleProcessIdentity.ts"
+import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import {
   AUTO_MEMORY_VARIABLE,
   MAX_ROLE_RECORD_BYTES,

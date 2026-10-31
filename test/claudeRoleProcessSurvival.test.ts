@@ -1,9 +1,8 @@
 import { expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { realpath } from "node:fs/promises"
+import { type ProcessIdentity, processIdentity } from "../src/claude/roleProcessIdentity.ts"
 import {
-  type ProcessIdentity,
-  processIdentity,
   readPidRecord,
   reapRecordedRoleProcess,
   writePidRecord,

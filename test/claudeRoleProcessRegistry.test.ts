@@ -4,11 +4,11 @@ import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import type { RoleProcess } from "../src/claude/roleContract.ts"
+import { processIdentity } from "../src/claude/roleProcessIdentity.ts"
 import {
   killOwnedRoleGroups,
   MAX_PID_RECORD_BYTES,
   PID_RECORD_FILE,
-  processIdentity,
   readPidRecord,
   reapRecordedRoleProcess,
   removePidRecord,

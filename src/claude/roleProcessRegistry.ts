@@ -23,24 +23,13 @@ import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"
 import { signalProcessGroup } from "../runShell.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
 import type { RoleProcess } from "./roleContract.ts"
+import { type ProcessIdentity, processIdentity } from "./roleProcessIdentity.ts"
 
 const REGISTRY_NAME = "claudeRoleProcesses"
 /** The pid record of a role's current process, inside its private state directory. */
 const PID_RECORD_FILE = "pid.json"
-const PROC_ROOT = "/proc"
-/** Byte bounds for the pid record and the `/proc` files read for identity; a larger file fails the read closed. */
+/** Byte bound for the pid record; a larger file fails the read closed. */
 const MAX_PID_RECORD_BYTES = 4096
-const MAX_PROC_STAT_BYTES = 4096
-const MAX_PROC_CMDLINE_BYTES = 1_048_576
-/** Field 22 of `/proc/<pid>/stat` (start time in clock ticks), counted from field 3 after the command name. */
-const STAT_START_TIME_INDEX = 19
-const DIGITS = /^\d+$/
-
-/** Identity of a process as Linux reports it: its start time and its full command line. */
-interface ProcessIdentity {
-  readonly startTime: string
-  readonly commandLine: string
-}
 
 /** The engine process that started a role: its identity decides whether the role is still supervised. */
 interface OwnerRecord {
@@ -157,30 +146,6 @@ function isOwnerRecord(value: unknown): value is OwnerRecord {
 async function ownerIsLive(owner: OwnerRecord): Promise<boolean> {
   const identity = await processIdentity(owner.pid)
   return identity !== undefined && identity.startTime === owner.startTime
-}
-
-/** The identity of a live process, or undefined when no process has this pid. */
-async function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
-  if (process.platform !== "linux") {
-    throw new Error(asRefusal("role process identity needs Linux /proc to verify a recorded pid"))
-  }
-  const stat = await readBoundedStateFile(join(PROC_ROOT, String(pid), "stat"), MAX_PROC_STAT_BYTES)
-  if (stat === undefined) {
-    return undefined
-  }
-  const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
-  const startTime = fields[STAT_START_TIME_INDEX]
-  if (startTime === undefined || !DIGITS.test(startTime)) {
-    throw new Error(asRefusal(`process ${pid} has an unreadable stat record`))
-  }
-  const command = await readBoundedStateFile(
-    join(PROC_ROOT, String(pid), "cmdline"),
-    MAX_PROC_CMDLINE_BYTES,
-  )
-  if (command === undefined) {
-    return undefined
-  }
-  return { startTime, commandLine: command }
 }
 
 /** Whether a live process is the one a pid record describes: its start time and a command line naming the session. */
@@ -305,14 +270,11 @@ function groupSettles(pgid: number): Promise<boolean> {
   })
 }
 
-export type { ProcessIdentity }
 export {
   assertRoleNotLive,
   killOwnedRoleGroups,
   MAX_PID_RECORD_BYTES,
   PID_RECORD_FILE,
-  PROC_ROOT,
-  processIdentity,
   readPidRecord,
   reapRecordedRoleProcess,
   removePidRecord,
