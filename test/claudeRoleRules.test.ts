@@ -200,6 +200,15 @@ test("parseRoleRulesFile refuses unknown keys, relative confinement and relative
   )
   const relative = { ...valid, confinement: { ...CONFINEMENT, checkout: "relative/checkout" } }
   expect(() => parseRoleRulesFile(relative)).toThrow(CONFINEMENT_REFUSAL)
+  // A rules file that predates the shared Git directory names no commonDirectory, so it is refused, not defaulted.
+  const withoutCommon = {
+    checkout: CONFINEMENT.checkout,
+    repository: CONFINEMENT.repository,
+    gitDirectory: CONFINEMENT.gitDirectory,
+  }
+  expect(() => parseRoleRulesFile({ ...valid, confinement: withoutCommon })).toThrow(
+    CONFINEMENT_REFUSAL,
+  )
   expect(() => parseRoleRulesFile({ ...valid, protectedPaths: ["state/role"] })).toThrow(
     "refused: role protectedPaths must be a list of absolute paths",
   )
