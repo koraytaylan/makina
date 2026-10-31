@@ -35,7 +35,10 @@ function splitsSurrogatePair(text: string, index: number): boolean {
  * leaves the pair's high half alone.
  */
 export function codePointPrefix(text: string, end: number): string {
-  return text.slice(0, splitsSurrogatePair(text, end) ? end - 1 : end)
+  if (splitsSurrogatePair(text, end)) {
+    return text.slice(0, end - 1)
+  }
+  return text.slice(0, end)
 }
 
 /** Bound on one role reply or report quoted in a host summary or tool result. */
@@ -55,12 +58,17 @@ export function omissionMarker(omitted: number): string {
  * pair is omitted whole, so either part may be one code unit shorter.
  */
 export function excerpt(text: string, limit: number): string {
-  if (text.length <= limit) return text
+  if (text.length <= limit) {
+    return text
+  }
   // The marker for the whole text's length is at least as long as the real one.
   const kept = Math.max(0, Math.floor((limit - omissionMarker(text.length).length) / EXCERPT_PARTS))
   const head = codePointPrefix(text, kept)
   const tailStart = text.length - kept
-  const tailFrom = splitsSurrogatePair(text, tailStart) ? tailStart + 1 : tailStart
+  let tailFrom = tailStart
+  if (splitsSurrogatePair(text, tailStart)) {
+    tailFrom = tailStart + 1
+  }
   const omitted = tailFrom - head.length
   return `${head}${omissionMarker(omitted)}${text.slice(tailFrom)}`
 }
