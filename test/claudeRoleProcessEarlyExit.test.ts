@@ -24,6 +24,8 @@ const EARLY_EXIT_STARTS = 30
 const EXECUTABLE_MODE = 0o755
 const START_WAIT_MS = 10_000
 const EARLY_EXIT_LAUNCHER = "#!/bin/sh\nexit 1\n"
+/** The refusals an early exit can name: its exit before the identity or the start, or a closed stdin once it exited. */
+const EARLY_EXIT_REFUSAL = /^refused: role (process exited|stdin is closed)/
 
 afterEach(closeStartedRoles)
 
@@ -46,7 +48,7 @@ test("a role process that exits at once is refused each time without staying liv
       START_WAIT_MS,
     )
     // Every start of a process that exited is refused; a repeated start must not be refused as already live.
-    expect(message).toStartWith("refused: ")
+    expect(message).toMatch(EARLY_EXIT_REFUSAL)
     expect(message).not.toContain("already live")
     expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
     expect(() => assertRoleNotLive(SESSION_ID)).not.toThrow()
