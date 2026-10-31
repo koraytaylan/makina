@@ -25,6 +25,7 @@ import {
   type RoleSpec,
 } from "./roleContract.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
+import { roleArguments } from "./roleProcessArguments.ts"
 import { processIdentity } from "./roleProcessIdentity.ts"
 import { initializeProblem } from "./roleProcessInit.ts"
 import {
@@ -38,7 +39,6 @@ import { rulesFileDigest } from "./roleRules.ts"
 import {
   type ChildProcess,
   failSession,
-  ROLE_PERMISSION_MODE,
   ROLE_START_TIMEOUT_MS,
   type Session,
   sendControl,
@@ -50,9 +50,6 @@ import {
 const AUTO_MEMORY_VARIABLE = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
 
 const AUTO_MEMORY_OFF = "1"
-
-/** The only settings sources a role process loads: the user's own, never the writable checkout's project or local files. */
-const ROLE_SETTING_SOURCES = "user"
 
 const MCP_CONFIG_FILE = "mcp.json"
 
@@ -193,58 +190,6 @@ function spawnChild(
       cause: error,
     })
   }
-}
-
-/** The claude command line for one role; the MCP config travels as a private file, never in argv. */
-function roleArguments(
-  spec: RoleSpec,
-  flags: RoleFlags,
-  mcpConfigPath: string,
-  resuming: boolean,
-): string[] {
-  const args = [
-    "-p",
-    "--input-format",
-    "stream-json",
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--model",
-    spec.pin.model,
-    "--effort",
-    spec.pin.effort,
-    "--permission-mode",
-    ROLE_PERMISSION_MODE,
-  ]
-  if (flags.allowedTools.length > 0) {
-    args.push(`--allowedTools=${flags.allowedTools.join(",")}`)
-  }
-  if (flags.disallowedTools.length > 0) {
-    args.push(`--disallowedTools=${flags.disallowedTools.join(",")}`)
-  }
-  // Skills and commands are the user's, not the role's, and auto memory is never read into a role.
-  // Project and local settings live in the role's own writable checkout, so only user settings load.
-  args.push(
-    "--disable-slash-commands",
-    "--setting-sources",
-    ROLE_SETTING_SOURCES,
-    "--settings",
-    JSON.stringify(flags.settings),
-    "--strict-mcp-config",
-    "--mcp-config",
-    mcpConfigPath,
-    resumeFlagOf(resuming),
-    spec.sessionId,
-  )
-  return args
-}
-
-/** The session flag of a launch: a resumed session names its transcript, a new one names its id. */
-function resumeFlagOf(resuming: boolean): string {
-  if (resuming) {
-    return "--resume"
-  }
-  return "--session-id"
 }
 
 /** Writes the state directory's record of the session it belongs to, before the state it names changes. */
