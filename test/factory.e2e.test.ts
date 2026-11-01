@@ -3383,7 +3383,7 @@ test(
             expect(prompt).toContain(prior)
           }
           const reason = `Cause ${ordinal}: existing approach cannot represent the input`
-          const failure = `Failed check ${ordinal}: exit 1, expected input rejected${ordinal === DEFAULT_DEVELOPER_ATTEMPTS ? "x".repeat(LONG_FAILURE_DETAILS) + " final diagnostic" : ""}`
+          const failure = `Failed check ${ordinal}: exit 1, expected input rejected${ordinal === DEFAULT_DEVELOPER_ATTEMPTS ? `${"x".repeat(LONG_FAILURE_DETAILS)} final diagnostic` : ""}`
           history.push(reason, `Approach ${ordinal}`, failure)
           return failedReport(reason, [`Approach ${ordinal}`], [failure])
         },
