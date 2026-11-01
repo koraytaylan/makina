@@ -311,7 +311,7 @@ Read the records this task's packet depends on; they are authoritative contract,
  * it, not predicting a tool's verdict, is what finishes its work.
  */
 function checkCatalog(checks: Gate[], architect: boolean): string {
-  const usage = `${JSON.stringify(checks)}. List the live catalog with ${MAKINA_PERMISSIONS.verify}, request a check by name, never by command text, or run them all in order with all=true.`
+  const usage = `${JSON.stringify(checks)}. This is the live catalog, so do not spend a step listing it again: request a check by name, never by command text, or run them all in order with all=true.`
   if (architect) {
     return `Configured gates available through ${MAKINA_PERMISSIONS.verify}: ${usage}`
   }
@@ -429,7 +429,7 @@ function sharedExecutionRules(): string {
   return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space for its own check execution; never request a check that unsets them, switches to a shared target directory, or hardlinks sibling build artifacts.
 - Raw shell execution is denied for non-architect factory roles; use ${MAKINA_PERMISSIONS.verify} for host-approved checks only, never another tool or interpreter to bypass this boundary.
 - The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; run a heavy check once after related edits are finished, not after each edit.
-- ${MAKINA_PERMISSIONS.verify} accepts only a host-approved check's name (or all=true), not arbitrary command text; list checks with ${MAKINA_PERMISSIONS.verify} before requesting one, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
+- ${MAKINA_PERMISSIONS.verify} accepts only a host-approved check's name (or all=true), not arbitrary command text; when your packet does not already name your checks, list them once with ${MAKINA_PERMISSIONS.verify} and never again, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
 - Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it.
 - Use host-recorded actual output; identical inputs (declared, or else the whole checkout) reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
 - All checks are awaited by the host; never use sleep-based polling, and never end your turn with a promise to report later.

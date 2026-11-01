@@ -484,3 +484,11 @@ test("every factory role packet asks for batched independent lookups, and repair
     "do not read the Makina plugin's or the host application's own source",
   )
 })
+
+test("a developer packet names its live check catalog, so it never asks for a listing step", () => {
+  const gate = { name: "proof", command: "true" }
+  const developer = developBriefPacket({ ...input, checks: [gate] })
+  expect(developer).toContain("This is the live catalog, so do not spend a step listing it again")
+  expect(developer).not.toContain("List the live catalog")
+  expect(packets.task).toContain("list them once with")
+})
