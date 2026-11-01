@@ -5,6 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
+import { HOME_VARIABLE } from "./fixtures/claudeStub.ts"
 
 /**
  * Two suites that import the role harness. Run in one process, the second one used to leak its
@@ -19,9 +20,6 @@ const CHILD_TIMEOUT_MS = 180_000
 const TEST_HEADROOM_MS = 30_000
 /** Subdirectory of the HOME that holds the Makina fixtures root. */
 const FIXTURES_ROOT = join(".cache", "makina", "fixtures")
-
-/** The environment variable that points the child suites at the private fixtures root. */
-const HOME_VARIABLE = "HOME"
 
 const scratch = scratchDirectories("role-harness-home-")
 

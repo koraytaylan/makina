@@ -13,15 +13,13 @@ import {
   startRole,
   treeSnapshot,
 } from "./claudeRoleProcessHarness.ts"
-import { scratchDirectories } from "./execution.ts"
+import { EXECUTABLE_MODE, scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec } from "./fixtures/claudeStub.ts"
 import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-role-early-exit-")
 /** Repeated starts of a launcher that exits at once: the exit lands in the window before the pid record is tracked. */
 const EARLY_EXIT_STARTS = 30
-/** Mode of the launcher written for the test. */
-const EXECUTABLE_MODE = 0o755
 const START_WAIT_MS = 10_000
 const EARLY_EXIT_LAUNCHER = "#!/bin/sh\nexit 1\n"
 /** The refusals an early exit can name: its exit before the identity or the start, or a closed stdin once it exited. */

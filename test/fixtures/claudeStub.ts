@@ -14,13 +14,11 @@ import { BEARER_SCHEME, LOOPBACK_HOST } from "../../src/claude/bridgeProtocol.ts
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 import { ROLE_EXECUTABLE } from "../../src/claude/roleProcesses.ts"
 import { AUTHORIZATION_HEADER, CROSS_SESSION_INBOUND } from "../../src/claude/roleSettings.ts"
+import { EXECUTABLE_MODE } from "../execution.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
 /** The variable naming the home directory a role's Claude process reads its transcripts from. */
-const HOME_VARIABLE = "HOME"
-
-/** Executable mode for the launcher the stub is started through. */
-const EXECUTABLE_MODE = 0o755
+export const HOME_VARIABLE = "HOME"
 
 if (import.meta.main) {
   runClaudeStub(process.argv.slice(2))
