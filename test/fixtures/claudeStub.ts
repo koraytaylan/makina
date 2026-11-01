@@ -17,12 +17,12 @@ import { AUTHORIZATION_HEADER, CROSS_SESSION_INBOUND } from "../../src/claude/ro
 import { EXECUTABLE_MODE } from "../execution.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
-/** The variable naming the home directory a role's Claude process reads its transcripts from. */
-export const HOME_VARIABLE = "HOME"
-
 if (import.meta.main) {
   runClaudeStub(process.argv.slice(2))
 }
+
+/** The variable naming the home directory a role's Claude process reads its transcripts from. */
+export const HOME_VARIABLE = "HOME"
 
 /**
  * Writes an executable launcher that runs this stub with the current Bun, and returns its path. `prelude`
