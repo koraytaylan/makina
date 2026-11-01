@@ -67,16 +67,34 @@ export async function roleConfinement(checkout: string): Promise<Confinement> {
 }
 
 /**
- * Whether a role confined to `confinement` may write `path`, resolved against
- * `cwd`: anywhere outside the repository, or inside its own checkout.
+ * The named rule for the shared Git directory of a main working tree's role. Its checkout is the repository
+ * itself, so Bash reaches that directory through the checkout's writable bind, and `git commit` and ref updates
+ * work for the repair architect that commits there. The file tools still refuse every path inside it
+ * (sharedGitRefusal), so only Git writes it. A linked role's shared directory lies outside its checkout and
+ * stays read-only to Bash.
  */
-export async function confinedWriteAllowed(
+export function bashWritesSharedGit(confinement: Confinement): boolean {
+  return confinement.gitDirectory === confinement.commonDirectory
+}
+
+/**
+ * The refusal a file-tool write to `path`, resolved against `cwd`, gets under `confinement`, or undefined when
+ * the write may proceed. The shared Git directory is refused wherever it lies, even outside the repository when
+ * it is separate; otherwise a path outside the repository or inside the role's checkout is allowed.
+ */
+export async function confinedWriteRefusal(
   path: string,
   cwd: string,
   confinement: Confinement,
-): Promise<boolean> {
+): Promise<string | undefined> {
   const target = await canonicalPath(resolve(cwd, path))
-  return inPathTree(target, confinement.checkout) || !inPathTree(target, confinement.repository)
+  if (inPathTree(target, confinement.commonDirectory)) {
+    return sharedGitRefusal(path, confinement)
+  }
+  if (inPathTree(target, confinement.checkout) || !inPathTree(target, confinement.repository)) {
+    return undefined
+  }
+  return confinementRefusal(path, confinement)
 }
 
 /** The refusal a confined role receives for a write outside its checkout. */
@@ -84,9 +102,9 @@ export function confinementRefusal(path: string, confinement: Confinement): stri
   return `refused: ${path} is outside your checkout ${confinement.checkout}; a factory role writes only inside its own checkout, and the rest of the repository is read-only to it`
 }
 
-/** The refusal a confined role receives for an edit inside the shared Git directory, which no role writes. */
+/** The refusal a confined role receives for an edit inside the shared Git directory, which only Git writes. */
 export function sharedGitRefusal(path: string, confinement: Confinement): string {
-  return `refused: ${path} is inside the shared Git directory ${confinement.commonDirectory}, which is read-only to this role`
+  return `refused: ${path} is inside the shared Git directory ${confinement.commonDirectory}, which edit and write tools never change`
 }
 
 /**
@@ -101,13 +119,14 @@ export interface ConfinementMask {
 /**
  * `command` rewritten to run under bubblewrap with the repository bound
  * read-only, the role's checkout writable again and the shared Git directory
- * read-only, so no ref, object or config is writable from the role. A role
+ * read-only, so no ref, object or config is writable from a linked role. A role
  * whose worktree has its own Git directory may write that directory alone. For
- * a main working tree that directory is the shared one, which stays read-only.
- * Everything outside the repository keeps its normal access. A mask that holds
- * the checkout or its Git directory is applied before their binds, so the role
- * still reaches its own checkout through it; every other mask is applied after
- * the binds, so it hides its path even inside a writable tree.
+ * a main working tree the shared directory is inside its checkout and so stays
+ * writable through it (see bashWritesSharedGit). Everything outside the
+ * repository keeps its normal access. A mask that holds the checkout or its Git
+ * directory is applied before their binds, so the role still reaches its own
+ * checkout through it; every other mask is applied after the binds, so it hides
+ * its path even inside a writable tree.
  */
 export function confinedCommand(
   command: string,
@@ -120,8 +139,12 @@ export function confinedCommand(
     inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
   const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
   const checkoutBind = ["--bind", checkout, checkout].map(shellQuote)
-  // Bound after the checkout, since a main working tree's checkout contains the shared Git directory.
-  const sharedGitBind = ["--ro-bind", commonDirectory, commonDirectory].map(shellQuote)
+  // Bound after the checkout, since a main working tree's checkout contains the shared Git directory, which a
+  // main working tree's role keeps writable through that checkout, so it is bound read-only only for a linked role.
+  const sharedGitBinds: string[] = []
+  if (!bashWritesSharedGit(confinement)) {
+    sharedGitBinds.push(...["--ro-bind", commonDirectory, commonDirectory].map(shellQuote))
+  }
   // Bound after the shared Git directory, since a linked worktree's own directory lies inside it.
   const worktreeBind: string[] = []
   if (gitDirectory !== commonDirectory) {
@@ -133,7 +156,7 @@ export function confinedCommand(
     ...repositoryBind,
     ...ancestorHides,
     ...checkoutBind,
-    ...sharedGitBind,
+    ...sharedGitBinds,
     ...worktreeBind,
     ...hides,
   ].join(" ")

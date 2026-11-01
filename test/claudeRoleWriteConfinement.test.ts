@@ -48,7 +48,7 @@ test("a repository-relative touch with a leading ** never allows a file outside 
   expect((await ask(f, "Write", { [FILE_PATH]: "src/a.ts", content: "x" })).decision).toBe("allow")
 })
 
-test("a main-tree role's file-tool edits may not reach the shared Git directory, which its Bash is bound read-only to", async () => {
+test("a main-tree role's file-tool edits may not reach the shared Git directory, which its Bash writes only through Git", async () => {
   const f = await fixture(implementingArchitectRules(), true, true)
   const gitConfig = join(f.checkout, ".git", "config")
   const hook = join(f.checkout, ".git", "hooks", "pre-commit")

@@ -1010,7 +1010,10 @@ write only inside its own checkout: the task worktree, the integration
 worktree, a disposable review checkout, or, for a repair architect, the main
 working tree it repairs. The rest of the repository is read-only to it: your
 main working tree, every other worktree, the factory state under `.makina/`,
-and Git's shared objects and refs. This keeps a role from, for example, copying
+and Git's shared objects and refs. A repair architect in your main working tree
+is the one exception to the Git rule: its shell may commit and update refs, which
+it needs to land a repair, while its file tools never write Git's own directory.
+This keeps a role from, for example, copying
 amended plan records into your `develop` checkout, which would make the next
 `/makina-implement` refuse a dirty tree. The main chat and your own shells are
 never confined.
@@ -1020,20 +1023,27 @@ Two mechanisms enforce it:
 - **File tools.** The `edit` and `write` tools refuse a path inside the
   repository but outside the role's checkout, after resolving `..` steps and
   symbolic links, with `refused: <path> is outside your checkout <checkout>`.
-  This needs nothing installed.
+  They also refuse every path inside the shared Git directory (`.git`, or
+  wherever a separate Git directory keeps it), with `refused: <path> is inside
+  the shared Git directory <directory>`, so only Git writes it. This needs
+  nothing installed.
 - **Shell commands.** With bubblewrap available (see
   [Recommended: bubblewrap](#recommended-bubblewrap)), each role shell command
   runs as `bwrap --dev-bind / / --ro-bind <repository> … --bind <checkout> …
   --ro-bind <shared Git directory> … --bind <checkout's Git directory> …
   --die-with-parent -- <shell> -c <command>`: the whole filesystem stays as it
   was except that the repository is mounted read-only with the role's checkout
-  writable again. The shared Git directory (`.git`, or wherever a separate Git
-  directory keeps it) stays read-only even inside that checkout, and only a
-  linked worktree's own Git directory (`.git/worktrees/<name>`) is writable
-  again. A write there fails with `Read-only file system`. Git still reads history,
-  objects and refs and updates the checkout's own index, so `git status`,
-  `git diff` and `git log` work, while `git commit`, `git stash` or any other
-  write to shared objects or refs fails, as the host owns those. Build
+  writable again. For a linked worktree the shared Git directory (`.git`, or
+  wherever a separate Git directory keeps it) stays read-only, and only its own
+  Git directory (`.git/worktrees/<name>`) is writable again; a write to the shared
+  directory fails with `Read-only file system`. Git still reads history, objects
+  and refs and updates the checkout's own index, so `git status`, `git diff` and
+  `git log` work, while `git commit`, `git stash` or any other write to shared
+  objects or refs fails, as the host owns those. A repair architect in a main
+  working tree is the named exception: its checkout holds the shared Git
+  directory, so that directory stays writable through the checkout and
+  `git commit` and ref updates work there, while its file tools still refuse it.
+  Build
   directories, `TMPDIR` scratch, package caches and everything else outside the
   repository stay writable, and the network, processes and environment are
   unchanged.

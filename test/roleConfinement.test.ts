@@ -5,6 +5,7 @@ import process from "node:process"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
+  bashWritesSharedGit,
   confinedCommand,
   SANDBOX_REGISTRY_KEY,
   type SandboxProbe,
@@ -155,31 +156,64 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))(
 describe.skipIf(!(await sandboxAvailable(process.cwd())))(
   "with a bubblewrap sandbox over a main working tree",
   () => {
-    test("a role in a main working tree may write its checkout but not the shared .git it owns", async () => {
+    test("a role in a main working tree commits through Bash into the shared .git, which its file tools never write", async () => {
       const h = await fixture()
       const architect = await h.spawn(h.root, [], true)
-      await h.hooks.shell(architect, "printf ok > inside", h.root)
-      expect(await readFile(join(h.root, "inside"), "utf8")).toBe("ok")
-      // Git reads the shared directory: status and log work for the checkout.
-      const status = await h.hooks.shell(
+      await h.hooks.shell(
         architect,
-        "git status --short && git log -1 --format=%s",
+        "printf ok > inside && git add inside && git commit -qm 'test: role commit'",
         h.root,
       )
-      expect(status.content).toContain("test: empty checkout")
-      const gitDir = join(h.root, ".git")
-      const ref = join(gitDir, "refs", "heads", "evil-main")
-      await expect(h.hooks.shell(architect, `touch ${ref}`, h.root)).rejects.toThrow(READ_ONLY)
-      await expect(
-        h.hooks.shell(architect, `printf x >> ${join(gitDir, "config")}`, h.root),
-      ).rejects.toThrow(READ_ONLY)
-      await expect(
-        h.hooks.shell(architect, "git update-ref refs/heads/evil HEAD", h.root),
-      ).rejects.toThrow()
-      await expect(access(ref)).rejects.toThrow("ENOENT")
+      expect(await readFile(join(h.root, "inside"), "utf8")).toBe("ok")
+      // The commit landed in the repository's own history, so the role's Bash wrote the shared .git.
+      expect((await gitOk(h.root, ["log", "-1", "--format=%s"])).trim()).toBe("test: role commit")
+      await h.hooks.shell(architect, "git update-ref refs/heads/role-made HEAD", h.root)
+      expect((await gitOk(h.root, ["rev-parse", "refs/heads/role-made"])).trim()).toBe(
+        (await gitOk(h.root, ["rev-parse", "HEAD"])).trim(),
+      )
     })
   },
 )
+
+test("a main working tree's file tools refuse its shared .git, whatever its Bash may write", async () => {
+  const h = await fixture()
+  const architect = await h.spawn(h.root, [], true)
+  const config = join(h.root, ".git", "config")
+  const before = await readFile(config, "utf8")
+  await expect(h.hooks.write(architect, config, "x")).rejects.toThrow(
+    `refused: ${config} is inside the shared Git directory ${join(h.root, ".git")}`,
+  )
+  await expect(
+    h.hooks.write(architect, join(h.root, ".git", "hooks", "pre-commit"), "x"),
+  ).rejects.toThrow("is inside the shared Git directory")
+  expect(await readFile(config, "utf8")).toBe(before)
+})
+
+test("a linked role's file tools refuse a separate shared Git directory, which lies outside the repository", async () => {
+  const h = await fixture()
+  const { gitDir, checkout } = await separateGitDirectoryCheckout(await realpath(await scratch()))
+  const architect = await h.spawn(checkout, [], true)
+  const config = join(gitDir, "config")
+  const before = await readFile(config, "utf8")
+  await expect(h.hooks.write(architect, config, "x")).rejects.toThrow(
+    `refused: ${config} is inside the shared Git directory ${gitDir}`,
+  )
+  expect(await readFile(config, "utf8")).toBe(before)
+})
+
+test("the named Bash rule binds a main working tree's shared .git through its writable checkout, and no other", () => {
+  const mainTree = {
+    checkout: "/repo",
+    repository: "/repo",
+    gitDirectory: "/repo/.git",
+    commonDirectory: "/repo/.git",
+  }
+  expect(bashWritesSharedGit(mainTree)).toBe(true)
+  expect(confinedCommand(COMMAND, "/bin/bash", mainTree)).toBe(
+    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  )
+  expect(bashWritesSharedGit(CONFINEMENT)).toBe(false)
+})
 
 test("without a sandbox, a role shell command that changed the main working tree fails", async () => {
   const h = await fixture()

@@ -189,8 +189,9 @@ async function judgePath(
     if (!inPathTree(target, file.confinement.checkout)) {
       return refuse(confinementRefusal(path, file.confinement))
     }
-    // A main working tree's checkout holds the shared Git directory, which Bash binds read-only; a linked
-    // worktree's own Git directory lies outside its checkout, so the check above already refuses it.
+    // A main working tree's checkout holds the shared Git directory, which Bash writes through that checkout
+    // (bashWritesSharedGit) while edits never do; a linked worktree's own Git directory lies outside its
+    // checkout, so the check above already refuses it.
     if (inPathTree(target, file.confinement.commonDirectory)) {
       return refuse(sharedGitRefusal(path, file.confinement))
     }

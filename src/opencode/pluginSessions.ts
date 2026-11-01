@@ -13,7 +13,7 @@ import { isPlainRecord } from "../record.ts"
 import {
   type Confinement,
   confinedCommand,
-  confinedWriteAllowed,
+  confinedWriteRefusal,
   confinementRefusal,
   roleConfinement,
   sandboxAvailable,
@@ -198,8 +198,9 @@ async function assertConfinedWrite(input: unknown, confinement: Confinement): Pr
   if (typeof path !== "string") {
     return
   }
-  if (!(await confinedWriteAllowed(path, confinement.checkout, confinement))) {
-    throw new Error(confinementRefusal(path, confinement))
+  const refusal = await confinedWriteRefusal(path, confinement.checkout, confinement)
+  if (refusal !== undefined) {
+    throw new Error(refusal)
   }
 }
 

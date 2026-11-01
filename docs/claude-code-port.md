@@ -139,9 +139,10 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      own `.git` is never writable by an edit;
    - a Bash call runs under bubblewrap with the repository read-only except the
      role's own checkout, the role's own Git directory when it is a linked
-     worktree, and with the protected paths masked; the shared Git directory is
-     read-only even where the checkout is writable, so a main-tree role cannot
-     write its refs, objects or config through Bash either;
+     worktree, and with the protected paths masked; for a linked role the shared
+     Git directory is read-only, while a main-tree role's shared `.git` is writable
+     through its checkout by the named rule `bashWritesSharedGit`, so it can commit
+     and update refs, and edits still refuse every path inside it;
    - the protected paths are the shared role state root (every role's bridge token
      and rules file) and the main session's bridge credential, so no role can read,
      write or search another role's state;
