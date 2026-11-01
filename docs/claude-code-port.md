@@ -134,8 +134,14 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    (`src/claude/roleHook.ts`, passed through `--settings`) reads the file only when
    its digest matches, refuses any other content, and judges each call:
    - the rules and the role's confinement decide file reads, searches and edits;
+     an edit is refused outside the role's checkout, and inside the shared Git
+     directory (`--git-common-dir`) wherever it lies, so a main working tree's
+     own `.git` is never writable by an edit;
    - a Bash call runs under bubblewrap with the repository read-only except the
-     role's own checkout, and with the protected paths masked;
+     role's own checkout, the role's own Git directory when it is a linked
+     worktree, and with the protected paths masked; the shared Git directory is
+     read-only even where the checkout is writable, so a main-tree role cannot
+     write its refs, objects or config through Bash either;
    - the protected paths are the shared role state root (every role's bridge token
      and rules file) and the main session's bridge credential, so no role can read,
      write or search another role's state;
