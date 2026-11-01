@@ -22,7 +22,7 @@ import {
   untilAborted,
   WIRE_PARENT_TOOL_USE_ID,
   WIRE_SESSION_ID,
-  writeLine,
+  writeWithDeadline,
 } from "./roleSession.ts"
 
 function newTurn(admissionId: string, eventStart: number): Turn {
@@ -69,29 +69,25 @@ async function writeTurnLine(
   signal: AbortSignal,
   timeoutMs: number,
 ): Promise<void> {
-  let outcome: "pending" | "refused" = "pending"
-  const written = writeLine(session, record).catch((error: unknown) => {
-    outcome = "refused"
-    throw error
-  })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(asRefusal(`role turn write timed out after ${timeoutMs} ms`)))
-    }, timeoutMs)
-  })
+  const write = writeWithDeadline(
+    session,
+    record,
+    {
+      timeoutMs,
+      timeoutMessage: `role turn write timed out after ${timeoutMs} ms`,
+      signal,
+      onUnconfirmed: () =>
+        failSession(
+          session,
+          asRefusal("role turn write was abandoned before the process confirmed it"),
+        ),
+    },
+    (confirmed) => confirmed,
+  )
   try {
-    await untilAborted(Promise.race([written, deadline]), signal)
-  } catch (error) {
-    if (outcome === "pending") {
-      failSession(
-        session,
-        asRefusal("role turn write was abandoned before the process confirmed it"),
-      )
-    }
-    throw error
+    await write.answer
   } finally {
-    clearTimeout(timer)
+    write.dispose()
   }
 }
 

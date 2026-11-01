@@ -6,6 +6,7 @@ import type { ChildProcessByStdio } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import type { Readable, Writable } from "node:stream"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { noop } from "../noop.ts"
 import type {
   ExitEvent,
   RoleEvent,
@@ -206,6 +207,65 @@ export function failSession(session: Session, message: string): void {
   }
 }
 
+/** A stdin write whose answer is bounded by a deadline; see {@link writeWithDeadline}. */
+export interface DeadlineWrite<T> {
+  /** The answer, which rejects at the deadline, on abort, or with the write's own refusal. */
+  readonly answer: Promise<T>
+  /** Whether stdin refused the write, so the process never received it. */
+  readonly refused: () => boolean
+  /** Clears the deadline timer; the caller invokes it in `finally`. */
+  readonly dispose: () => void
+}
+
+/**
+ * Writes one stdin record and bounds its answer by `timeoutMs` and `signal`. The deadline starts before the write, so a
+ * stdin that never drains is bounded too. `answerOf` maps the write's confirmation to the answer. A write given up while
+ * stdin has neither confirmed nor refused it runs `onUnconfirmed`, since it may still reach stdin later.
+ */
+export function writeWithDeadline<T>(
+  session: Session,
+  record: JsonRecord,
+  bound: {
+    readonly timeoutMs: number
+    readonly timeoutMessage: string
+    readonly signal: AbortSignal | undefined
+    readonly onUnconfirmed: () => void
+  },
+  answerOf: (confirmed: Promise<void>) => Promise<T>,
+): DeadlineWrite<T> {
+  let state: "pending" | "confirmed" | "refused" = "pending"
+  const written = writeLine(session, record).then(
+    () => {
+      state = "confirmed"
+    },
+    (error: unknown) => {
+      state = "refused"
+      throw error
+    },
+  )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const deadline = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error(asRefusal(bound.timeoutMessage)))
+    }, bound.timeoutMs)
+  })
+  let bounded = Promise.race([answerOf(written), deadline])
+  if (bound.signal !== undefined) {
+    bounded = untilAborted(bounded, bound.signal)
+  }
+  const answer = bounded.catch((error: unknown) => {
+    if (state === "pending") {
+      bound.onUnconfirmed()
+    }
+    throw error
+  })
+  return {
+    answer,
+    refused: () => state === "refused",
+    dispose: () => clearTimeout(timer),
+  }
+}
+
 /** One control request, bounded by `timeoutMs`; a `signal`, when given, also abandons the wait. */
 export async function sendControl(
   session: Session,
@@ -217,33 +277,24 @@ export async function sendControl(
   const reply = new Promise<JsonRecord>((resolve, reject) => {
     session.controls.set(requestId, { resolve, reject })
   })
-  // The deadline starts before the write, so a stdin that never drains is bounded by the timeout too.
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const deadline = new Promise<never>((_resolve, reject) => {
-    timer = setTimeout(() => {
-      reject(new Error(asRefusal(`role control request timed out after ${timeoutMs} ms`)))
-    }, timeoutMs)
-  })
-  let writeRefused = false
-  const written = writeLine(session, {
-    type: "control_request",
-    [WIRE_REQUEST_ID]: requestId,
-    request,
-  }).catch((error: unknown) => {
-    writeRefused = true
-    throw error
-  })
-  const answer = Promise.race([written.then(() => reply), deadline])
+  const write = writeWithDeadline<JsonRecord>(
+    session,
+    { type: "control_request", [WIRE_REQUEST_ID]: requestId, request },
+    {
+      timeoutMs,
+      timeoutMessage: `role control request timed out after ${timeoutMs} ms`,
+      signal,
+      onUnconfirmed: noop,
+    },
+    (confirmed) => confirmed.then(() => reply),
+  )
   try {
-    if (signal === undefined) {
-      return await answer
-    }
-    return await untilAborted(answer, signal)
+    return await write.answer
   } finally {
-    clearTimeout(timer)
+    write.dispose()
     // A request whose write was not refused and whose waiter is still pending gave up. Its write may still reach
     // stdin and be answered, so it is remembered, even when the write never confirmed. A refused write was never sent.
-    if (session.controls.delete(requestId) && !writeRefused) {
+    if (session.controls.delete(requestId) && !write.refused()) {
       abandonControl(session, requestId)
     }
   }
