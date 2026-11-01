@@ -2,7 +2,8 @@
  * Keep a failed implementation run going: a run that settles failed is
  * repaired by the host-driven repair workflow under the plan owner's standing,
  * intent-preserving authorization, then admitted again, and this repeats until
- * a run settles without failing. Only a stop, a plugin unload, or a fatal
+ * a run settles without failing. A run that failed only because a role turn
+ * failed in delivery is first admitted again directly, without a repair. Only a stop, a plugin unload, or a fatal
  * host fault (disk, memory or file-system integrity) ends the loop.
  */
 
@@ -10,6 +11,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { SessionInterruptedError, TransientError } from "./sessions.ts"
 
 /** Earlier attempts quoted in a repair request; older ones are summarized by count. */
 const MAX_QUOTED_ATTEMPTS = 5
@@ -29,20 +31,25 @@ const FATAL_ERROR_CODES: ReadonlySet<string> = new Set([
 /** Nesting followed through `cause` and `AggregateError.errors` when classifying a fault. */
 const MAX_FAULT_DEPTH = 4
 
-/** Whether `error`, or an error it wraps, is a fatal host fault by its errno code. */
-function hasFatalCode(error: unknown, depth: number): boolean {
+/** Whether `error`, or an error it wraps (through `cause` and aggregates), satisfies `matches`. */
+function someWrappedError(error: unknown, matches: (error: Error) => boolean, depth = 0): boolean {
   if (!(error instanceof Error) || depth > MAX_FAULT_DEPTH) {
     return false
   }
-  const { code } = error as NodeJS.ErrnoException
-  if (code !== undefined && FATAL_ERROR_CODES.has(code)) {
+  if (matches(error)) {
     return true
   }
   const nested: unknown[] = [error.cause]
   if (error instanceof AggregateError) {
     nested.push(...error.errors)
   }
-  return nested.some((inner) => hasFatalCode(inner, depth + 1))
+  return nested.some((inner) => someWrappedError(inner, matches, depth + 1))
+}
+
+/** Whether `error` is a fatal host fault by its errno code. */
+function hasFatalCode(error: Error): boolean {
+  const { code } = error as NodeJS.ErrnoException
+  return code !== undefined && FATAL_ERROR_CODES.has(code)
 }
 
 /** Wait between repair attempts: none before the first, then doubling up to the cap. */
@@ -85,6 +92,29 @@ function attemptHistory(attempts: readonly RepairAttempt[]): string {
 }
 
 /**
+ * Admit a run that failed on a role delivery failure again without a repair: the
+ * admitted run, or REPEAT with the refusal recorded so the repair loop takes over.
+ */
+async function resumeWithoutRepair(
+  options: SelfRepairOptions,
+  attempts: RepairAttempt[],
+): Promise<ResumedRun | typeof REPEAT> {
+  const { planPath, cause, log } = options
+  await options
+    .notice(
+      `Makina is resuming the run of ${planPath} directly: it failed because a role session's turn failed, which no plan repair addresses. Failure: ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+    )
+    .catch((error: unknown) => log(`makina self-repair notice failed: ${errorMessage(error)}`))
+  const admission = await options.resume()
+  if ("outcome" in admission) {
+    log(`makina resumed ${planPath} directly after a role session failure`)
+    return admission
+  }
+  attempts.push({ cause, outcome: `resuming directly was refused: ${admission.refused}` })
+  return REPEAT
+}
+
+/**
  * The repair request: the failure to repair, earlier attempts, and the plan
  * owner's standing authorization, which preserves the plan's objective and
  * never covers a material scope or user-visible behavior change.
@@ -121,6 +151,11 @@ export interface SelfRepairOptions {
   signal: AbortSignal
   /** Abortable sleep, resolving early when the signal aborts. */
   delay: (milliseconds: number, signal: AbortSignal) => Promise<void>
+  /**
+   * The run failed on a role delivery failure ({@link isRoleDeliveryFailure}):
+   * admit it again once before any repair, which only follows if that admission is refused.
+   */
+  resumeFirst?: boolean
 }
 
 /**
@@ -128,7 +163,30 @@ export interface SelfRepairOptions {
  * as failed instead of starting an automatic repair.
  */
 export function isFatalRunFault(error: unknown): boolean {
-  return hasFatalCode(error, 0)
+  return someWrappedError(error, hasFatalCode)
+}
+
+/**
+ * Whether a failed run is resumed directly before any repair: its thrown error
+ * is a role delivery failure ({@link isRoleDeliveryFailure}) and the failed run
+ * was not itself such a direct resume, so a delivery failure that recurs right
+ * after one is repaired instead of resumed again.
+ */
+export function resumesDirectly(error: unknown, resumedDirectly: boolean): boolean {
+  return !resumedDirectly && isRoleDeliveryFailure(error)
+}
+
+/**
+ * Whether a settled run's thrown error is a role turn that failed in delivery
+ * (a turn deadline, a compaction or provider failure, retries exhausted) rather
+ * than a judged plan or implementation outcome: no plan repair can address it,
+ * so the run is admitted again directly before any repair is attempted.
+ */
+export function isRoleDeliveryFailure(error: unknown): boolean {
+  return someWrappedError(
+    error,
+    (inner) => inner instanceof TransientError && !(inner instanceof SessionInterruptedError),
+  )
 }
 
 /**
@@ -141,6 +199,9 @@ export function repairUntilResumed(options: SelfRepairOptions): Promise<ResumedR
   const attempts: RepairAttempt[] = []
   let { cause } = options
   return repeatSequentially(async (attempt): Promise<ResumedRun | undefined | typeof REPEAT> => {
+    if (attempt === 0 && options.resumeFirst) {
+      return resumeWithoutRepair(options, attempts)
+    }
     await options.delay(repairBackoff(attempt), signal)
     if (signal.aborted) {
       return

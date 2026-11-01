@@ -521,7 +521,11 @@ reviewers must check these manually:
   lock, the host repairs it through the repair workflow (fresh repair architect,
   independent review, host continuation proof) and admits it again, retrying an
   unclosed repair or refused resume with its attempt history and a doubling,
-  capped delay until the run settles any other way. Only its stop marker, a
+  capped delay until the run settles any other way. A run whose thrown failure
+  is a role turn's delivery failure (a turn deadline, compaction or provider
+  failure, never a judged outcome or a stop) is first admitted again directly
+  under that lock, without a repair; the same failure right after such a resume
+  is repaired. Only its stop marker, a
   plugin unload (whose resume marker makes the next instance continue the
   repair) or a fatal host fault (`EIO`, `ENOSPC`, `EDQUOT`, `EROFS`, `ENOMEM`)
   ends that loop, and a manual start is refused while the lock is held. A

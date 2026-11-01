@@ -87,7 +87,12 @@ import { recoverFactoryRun } from "./recover.ts"
 import { RepairAgents } from "./repairAgent.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { interruptSession, parentAbortCause, startStopMonitor } from "./runControl.ts"
-import { isFatalRunFault, repairUntilResumed, type SelfRepairAdmission } from "./selfRepair.ts"
+import {
+  isFatalRunFault,
+  repairUntilResumed,
+  resumesDirectly,
+  type SelfRepairAdmission,
+} from "./selfRepair.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   admitSessionPrompt,
@@ -1046,13 +1051,20 @@ function superviseRun(
   priorAttempts: number,
 ): Promise<RunSettlement> {
   let current = outcome
+  // A run resumed directly after a role delivery failure is repaired if it fails that way again.
+  let resumedDirectly = false
   return repeatSequentially(async (): Promise<RunSettlement | typeof REPEAT> => {
     const settlement = await settleRun(deps, current)
     const cause = await selfRepairCause(deps, settlement)
     if (cause === undefined) {
       return settlement
     }
-    const repaired = await repairFailedRun(deps, cause, supervision, priorAttempts)
+    const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
+    resumedDirectly = resumeFirst
+    const repaired = await repairFailedRun(deps, cause, supervision, {
+      prior: priorAttempts,
+      resumeFirst,
+    })
     if ("kind" in repaired) {
       return { ...settlement, repair: repaired }
     }
@@ -1095,15 +1107,17 @@ async function selfRepairCause(
  * Repair a failed run until an admission resumes it, under the plan's
  * kill-switch marker and the plugin lifetime, holding the plan's self-repair
  * lock so stop routes reach the repair. An unload leaves a resume marker so the
- * next makina load continues the repair, unless `priorAttempts` is undefined:
+ * next makina load continues the repair, unless `attempts.prior` is undefined:
  * a plan refused at a manual start has no saved run a reload could continue.
+ * With `attempts.resumeFirst` the run is admitted again once before any repair.
  */
 async function repairFailedRun(
   deps: RunDependencies,
   cause: string,
   supervision: RunSupervision,
-  priorAttempts: number | undefined,
+  attempts: { prior: number | undefined; resumeFirst?: boolean },
 ): Promise<{ outcome: Promise<string> } | RepairEnd> {
+  const { prior: priorAttempts, resumeFirst = false } = attempts
   const { api, log, root, invokingSessionID } = deps
   const { slug, relPath: planPath } = deps.plan
   const { lifetime, repairs } = supervision
@@ -1141,6 +1155,7 @@ async function repairFailedRun(
       log,
       signal: monitor.controller.signal,
       delay: abortableDelay,
+      resumeFirst,
     })
     if (resumed) {
       return resumed
@@ -1170,8 +1185,8 @@ async function repairFailedRun(
  * repair removes, and the run it starts is supervised and reported like any
  * other. The invoking location stays loaded and unload waits until the repair
  * either hands its run over or ends; a repair a stop or unload ended is
- * reported with the refusal it was repairing. `priorAttempts` is as in
- * {@link repairFailedRun}.
+ * reported with the refusal it was repairing. `priorAttempts` is `attempts.prior`
+ * of {@link repairFailedRun}.
  */
 function repairRefusedAdmission(
   deps: RunDependencies,
@@ -1184,7 +1199,7 @@ function repairRefusedAdmission(
   const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
   const repair = async (): Promise<void> => {
     try {
-      const repaired = await repairFailedRun(deps, refusal, supervision, priorAttempts)
+      const repaired = await repairFailedRun(deps, refusal, supervision, { prior: priorAttempts })
       if ("outcome" in repaired) {
         deliverRunReport(deps, repaired.outcome, supervision, priorAttempts ?? 0)
         return

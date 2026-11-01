@@ -564,6 +564,10 @@ behavior change is never authorized, so the repair picks the correction closest
 to the plan's objective. Once the review is accepted and the host's continuation
 proof passes, the run is admitted again with its plan and settings reloaded,
 failed tasks retry with fresh budgets and integration starts a fresh campaign.
+A run that failed only because a role turn failed in delivery (a turn deadline,
+a compaction or provider failure) is first admitted again directly, without a
+repair, since no plan correction addresses it; if it fails that way again right
+after, it is repaired as above.
 A repair that does not close, or a resume that is refused, is retried with the
 growing history of earlier attempts after a delay that doubles from one minute
 up to thirty minutes, and this repeats until the run settles any other way; only

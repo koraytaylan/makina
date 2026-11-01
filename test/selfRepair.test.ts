@@ -2,13 +2,21 @@ import { expect, test } from "bun:test"
 import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
 import {
   isFatalRunFault,
+  isRoleDeliveryFailure,
   MAX_SELF_REPAIR_BACKOFF_MS,
   repairUntilResumed,
+  resumesDirectly,
   SELF_REPAIR_BACKOFF_MS,
   type SelfRepairAdmission,
   type SelfRepairOptions,
   selfRepairInstructions,
 } from "../src/selfRepair.ts"
+import {
+  SessionInterruptedError,
+  SessionNoReplyError,
+  SessionTransportError,
+  SessionTurnError,
+} from "../src/sessions.ts"
 
 const PLAN = "docs/plans/0001-result"
 /** Earlier attempts the repair request quotes in full. */
@@ -175,4 +183,45 @@ test("only disk, memory and file-system faults are fatal, including wrapped ones
   for (const error of [fault("EACCES"), new Error("review rejected"), "EIO", undefined]) {
     expect(isFatalRunFault(error)).toBe(false)
   }
+})
+
+test("a run that failed on a role delivery failure is resumed directly, without a repair", async () => {
+  const { options, requests, delays, notices } = scripted({
+    repairs: [],
+    admissions: [{ outcome: Promise.resolve("completed") }],
+  })
+  const resumed = await repairUntilResumed({ ...options, resumeFirst: true })
+  expect(await resumed?.outcome).toBe("completed")
+  expect(requests).toHaveLength(0)
+  expect(delays).toHaveLength(0)
+  expect(notices[0]).toContain("resuming the run of docs/plans/0001-result directly")
+})
+
+test("a refused direct resume falls back to a repair that carries the refusal in its history", async () => {
+  const { options, requests } = scripted({
+    repairs: ["repaired"],
+    admissions: [{ refused: "admission refused" }, { outcome: Promise.resolve("completed") }],
+  })
+  const resumed = await repairUntilResumed({ ...options, resumeFirst: true })
+  expect(await resumed?.outcome).toBe("completed")
+  expect(requests).toHaveLength(1)
+  expect(requests[0]).toContain("resuming directly was refused: admission refused")
+})
+
+test("only delivery failures of a role turn, wrapped or not, are role delivery failures", () => {
+  expect(isRoleDeliveryFailure(new SessionTurnError("session turn exceeded 1 ms"))).toBe(true)
+  expect(isRoleDeliveryFailure(new SessionTransportError("provider.transport: reset"))).toBe(true)
+  expect(
+    isRoleDeliveryFailure(new Error("run failed", { cause: new SessionNoReplyError("silent") })),
+  ).toBe(true)
+  expect(isRoleDeliveryFailure(new SessionInterruptedError("stopped"))).toBe(false)
+  expect(isRoleDeliveryFailure(new Error("task(s) a did not complete"))).toBe(false)
+  expect(isRoleDeliveryFailure("session turn exceeded")).toBe(false)
+})
+
+test("a delivery failure right after a direct resume is repaired, not resumed again", () => {
+  const failure = new SessionTurnError("compaction.failed: summary reached the output limit")
+  expect(resumesDirectly(failure, false)).toBe(true)
+  expect(resumesDirectly(failure, true)).toBe(false)
+  expect(resumesDirectly(new Error("task(s) a did not complete"), false)).toBe(false)
 })
