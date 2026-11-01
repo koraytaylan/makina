@@ -493,7 +493,7 @@ async function reviewLevel(
       findings.push(...outcome.findings)
     }
   }
-  if (!findings.length) {
+  if (findings.length === 0) {
     return accepted
   }
   const invalid = outcomes.filter((outcome) => "invalid" in outcome).length
@@ -537,14 +537,15 @@ async function rejectedScope(
       2,
     ),
   )
-  const findings = decision.findings.length
-    ? decision.findings
-    : [
-        {
-          title: "Reviewer rejected this scope without actionable findings",
-          severity: "blocker" as const,
-        },
-      ]
+  const findings =
+    decision.findings.length > 0
+      ? decision.findings
+      : [
+          {
+            title: "Reviewer rejected this scope without actionable findings",
+            severity: "blocker" as const,
+          },
+        ]
   return findings.map((finding) => ({
     ...finding,
     note: `${finding.note ?? ""}\nHost scope ${node.id}; complete reviewer report and evidence: ${evidence.file}`.trim(),
@@ -598,7 +599,7 @@ function synthesisNodes(
   }
   return Promise.all(
     groups.map(async (group, index) => {
-      if (!group.length) {
+      if (group.length === 0) {
         throw new Error("Integration synthesis has an empty scope")
       }
       const material = group.map((child) => child.material).join("\n")

@@ -161,7 +161,7 @@ async function preparedGate(
       ? proof
       : { ...proof, precomputedDigest: lookup.digest },
   )
-  return preparationEvidence.length
+  return preparationEvidence.length > 0
     ? { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
     : result
 }
@@ -210,7 +210,7 @@ async function checkedGate(
           `gate '${gate.name}' changed the shared ${SHARED_CONTROL_CHANGE}; gates may write only ignored output.`,
         ]),
   ]
-  if (!violations.length) {
+  if (violations.length === 0) {
     return run
   }
   log(`gate '${gate.name}': changed project files or Git state`)
@@ -265,7 +265,7 @@ function preparationViolation(
       (change) => `shared Git ${change}`,
     ),
   ]
-  return violations.length ? violations.join("; ") : undefined
+  return violations.length > 0 ? violations.join("; ") : undefined
 }
 
 /**

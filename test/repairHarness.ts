@@ -137,7 +137,7 @@ function repairMethodMocks(
   state: MockRepairState,
 ) {
   const create = mock((input: Record<string, unknown> = {}) => {
-    const id = sessions.size ? `repair-role-${sessions.size}` : "repair-child"
+    const id = sessions.size > 0 ? `repair-role-${sessions.size}` : "repair-child"
     sessions.set(id, input)
     return Promise.resolve({ id })
   })

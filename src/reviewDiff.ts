@@ -25,12 +25,12 @@ async function mergeBases(worktree: string, left: string, right: string): Promis
   const args = ["merge-base", "--all", left, right]
   const result = await git(worktree, args)
   const bases = result.stdout.trim().split("\n").filter(Boolean).sort()
-  if (result.code === 0 && bases.length) {
+  if (result.code === 0 && bases.length > 0) {
     return bases
   }
   const disjoint =
     result.code === 0 ||
-    (result.code === NO_MERGE_BASE_EXIT_CODE && !bases.length && !result.stderr.trim())
+    (result.code === NO_MERGE_BASE_EXIT_CODE && bases.length === 0 && !result.stderr.trim())
   if (disjoint) {
     throw new Error("Review has no common implementation ancestry")
   }
@@ -47,7 +47,7 @@ async function mergeReviewBases(
   const { code, tree, conflicts } = await mergeTree(worktree, left, right)
   if (
     code !== 0 &&
-    (!conflicts.length || conflicts.some((path) => !omittedReviewPath(path, planPath)))
+    (conflicts.length === 0 || conflicts.some((path) => !omittedReviewPath(path, planPath)))
   ) {
     throw new AmbiguousReviewBaseline(
       `Cannot construct an unambiguous review baseline from inherited changes: ${conflicts.join(", ")}`,

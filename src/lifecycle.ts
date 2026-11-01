@@ -68,7 +68,7 @@ export async function runExecutionChecks(
     signal?.throwIfAborted()
     const tasks = pendingTasks(plan).filter((task) => check.tasks.includes(task.id))
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
-    if (!(tasks.length || integration)) {
+    if (!(tasks.length > 0 || integration)) {
       return
     }
     const witnessRef = integration ? (options.integrationBaselineRef ?? baselineRef) : baselineRef
@@ -427,7 +427,7 @@ export function guardedCheckout<T>(
       )
     }
     const changes = changesSince(await sharedGitState(root))
-    if (changes.length) {
+    if (changes.length > 0) {
       throw new Error(`${label} changed shared Git state: ${changes.join("; ")}`)
     }
     return result
@@ -502,7 +502,7 @@ export async function isolatedCheckout<T>(
         throw new Error(`${errorMessage(error)}\n${violations.join("\n")}`, { cause: error })
       }
       const violations = await checkoutViolations(checkout, base, label)
-      if (violations.length) {
+      if (violations.length > 0) {
         throw new Error(violations.join("\n"))
       }
       return result

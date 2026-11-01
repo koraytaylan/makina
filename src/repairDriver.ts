@@ -140,7 +140,7 @@ export class RepairDriver implements TaskDriver {
         : await this.repair(instructions, signal)
     } catch (error) {
       signal.throwIfAborted()
-      if (this.children.size) {
+      if (this.children.size > 0) {
         return this.fail(`Role cleanup could not be confirmed: ${errorMessage(error)}`)
       }
       if (error instanceof HostSnapshotError) {
@@ -220,7 +220,7 @@ export class RepairDriver implements TaskDriver {
     }
     const claimed = [...new Set(review.targets as string[])]
     const omitted = required.filter((target) => !claimed.includes(target))
-    if (omitted.length) {
+    if (omitted.length > 0) {
       return this.reviewAgain(
         `Independent review omitted host-required targets ${omitted.join(", ")}; every plan the repair was admitted for must be independently reviewed and is verified by the host regardless of the reviewer's targets.\n${reply}`,
       )

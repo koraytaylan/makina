@@ -250,7 +250,7 @@ class PlanningApi {
     if (this.controls.has("missingFindingsField")) {
       const review = JSON.parse(payload)
       return JSON.stringify({
-        verdict: review.findings.length ? "REJECT" : "ACCEPT",
+        verdict: review.findings.length > 0 ? "REJECT" : "ACCEPT",
         recordedFindings: review.findings,
         findings: review.findings,
       })
@@ -512,7 +512,7 @@ const REVIEW_FORMATS: Array<[string, (reply: string) => string]> = [
     (reply) => {
       const review = JSON.parse(reply)
       return JSON.stringify({
-        verdict: review.findings.length ? "REJECT" : "ACCEPT",
+        verdict: review.findings.length > 0 ? "REJECT" : "ACCEPT",
         recordedFindings: review.findings,
       })
     },

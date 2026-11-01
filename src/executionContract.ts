@@ -186,7 +186,7 @@ function parseExecutionCheck(
     ...(operations ? { operations } : {}),
     constraints,
   }
-  if (undeclared.length) {
+  if (undeclared.length > 0) {
     check[UNDECLARED_FIELDS] = undeclared
   }
   return check
@@ -196,7 +196,7 @@ function parseConstraints(value: unknown, where: string): ExecutionConstraint[] 
   if (value === undefined) {
     return undefined
   }
-  if (!(Array.isArray(value) && value.length)) {
+  if (!(Array.isArray(value) && value.length > 0)) {
     throw new Error("execution constraints must be a nonempty list")
   }
   return value.map((entry: unknown, index) => {
@@ -221,7 +221,7 @@ function parseConstraint(entry: unknown, at: string): ExecutionConstraint {
   ) {
     throw new Error("execution constraint requires task, name and executable checks")
   }
-  if (!(Array.isArray(raw.sources) && raw.sources.length && raw.sources.every(executionPath))) {
+  if (!(Array.isArray(raw.sources) && raw.sources.length > 0 && raw.sources.every(executionPath))) {
     throw new Error("execution constraint requires safe, nonempty source paths")
   }
   if (checks.some((gate) => gate.inputs)) {

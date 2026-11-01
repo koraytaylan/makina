@@ -180,18 +180,20 @@ export async function verifiedExecutionBaseline(
   // Every read below is pinned to the admitted integration OID, never the movable branch name.
   const issues = await planRecordIntegrityIssues(root, checkpoint.planDir, approved, integration)
   // Startup already repairs committed derived-record drift; prove that exact projection without moving a branch.
-  const ref = issues.length
-    ? await projectedExecutionRef(root, plan, checkpoint, integration)
-    : integration
-  const integrated = issues.length
-    ? undefined
-    : await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
-        log,
-        integration,
-        // An absent checkout has no working records; read the admitted commit's instead.
-        fromCommit:
-          !(await pathPresent(checkout.path)) || (await protectedPlanRecordsDirty(checkout.path)),
-      })
+  const ref =
+    issues.length > 0
+      ? await projectedExecutionRef(root, plan, checkpoint, integration)
+      : integration
+  const integrated =
+    issues.length > 0
+      ? undefined
+      : await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
+          log,
+          integration,
+          // An absent checkout has no working records; read the admitted commit's instead.
+          fromCommit:
+            !(await pathPresent(checkout.path)) || (await protectedPlanRecordsDirty(checkout.path)),
+        })
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
     ref,
@@ -543,7 +545,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
     approvedPlanRef(checkpoint),
     integration.head,
   )
-  if (issues.length) {
+  if (issues.length > 0) {
     throw new Error(`Implementation records still need repair: ${issues.join("; ")}`)
   }
   // Pin the integration head and resumable interrupted edits across the whole read-only proof.
@@ -647,9 +649,10 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   }
   checkpoint.base = base
   await saveCheckpoint(root, checkpoint)
-  const adoption = adopted.size
-    ? `; adopted verified landing(s): ${[...adopted].map(([id, oid]) => `${id} at ${oid}`).join(", ")}`
-    : ""
+  const adoption =
+    adopted.size > 0
+      ? `; adopted verified landing(s): ${[...adopted].map(([id, oid]) => `${id} at ${oid}`).join(", ")}`
+      : ""
   return `Recovered ${plan.slug} at ${base}; preserved task progress and all prior commits${adoption}${mutations}; backup: ${backup}; implementation was not started.`
 }
 

@@ -394,14 +394,15 @@ export async function integrationReviewRound(
   }
   // A bare REJECT still blocks: a reviewer that supplies no actionable finding
   // cannot be treated as an accepted minor-only result.
-  const findings = verdict.findings.length
-    ? verdict.findings
-    : [
-        {
-          title: "integration reviewer rejected the scope without actionable findings",
-          severity: "blocker" as const,
-        },
-      ]
+  const findings =
+    verdict.findings.length > 0
+      ? verdict.findings
+      : [
+          {
+            title: "integration reviewer rejected the scope without actionable findings",
+            severity: "blocker" as const,
+          },
+        ]
   const blocking = blockingFindings(findings)
   if (blocking.length === 0) {
     return acceptMinorFindings(deps, round, findings)
