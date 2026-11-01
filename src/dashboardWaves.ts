@@ -129,9 +129,9 @@ interface Node<T extends WaveTask = WaveTask> {
 }
 
 function indexNodes<T extends WaveTask>(tasks: readonly T[]): Node<T>[] {
-  const nodes = tasks.map((task): Node<T> => {
-    return { task, reasons: new Set(), dependencies: [], dependents: [] }
-  })
+  const nodes = tasks.map(
+    (task): Node<T> => ({ task, reasons: new Set(), dependencies: [], dependents: [] }),
+  )
   const byId = new Map<string, Node<T>[]>()
   for (const node of nodes) {
     const occurrences = byId.get(node.task.id) ?? []
