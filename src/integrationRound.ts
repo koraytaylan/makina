@@ -45,6 +45,7 @@ import {
   type IntegrationDecision,
   type IntegrationReviewProgress,
   type IntegrationReviewRequest,
+  type IntegrationReviewVerdict,
   integrationReceiptInstructions,
   parseIntegrationDecision,
 } from "./integrationReview.ts"
@@ -417,25 +418,30 @@ async function integrationReviewRound(options: IntegrationRoundOptions): Promise
   if (protectedRecord) {
     return protectedRecord
   }
-  return await integrationFixPass(options, findings, blocking)
+  return await integrationFixPass(options, findings, blocking, !verdict.incomplete)
 }
 
 /**
  * Send a rejected review's blocking findings to one fix pass. The in-flight
  * action is persisted first so a thrown fix-pass failure still names this
- * round's review rather than an earlier settled round.
+ * round's review rather than an earlier settled round. A fix after an
+ * `incomplete` review is not `complete`, so convergence never judges it by that review.
  */
 async function integrationFixPass(
   options: IntegrationRoundOptions,
   findings: Finding[],
   blocking: Finding[],
+  complete: boolean,
 ): Promise<IntegrationRound> {
   const { deps, checkpoint, integrationWorktree, round, progress } = options
   const minor = findings.length - blocking.length
   deps.log(
     `integration round ${round}: REJECT with ${blocking.length} blocking finding(s) (${minor} minor recorded), running a fix pass`,
   )
-  const rejected = `round ${round}: review rejected ${blocking.length} blocking finding(s) (${minor} minor recorded)`
+  let rejected = `round ${round}: review rejected ${blocking.length} blocking finding(s) (${minor} minor recorded)`
+  if (!complete) {
+    rejected += " by an incomplete review"
+  }
   progress.lastDetail = `${rejected}; fix pass running`
   await saveCheckpoint(deps.root, checkpoint)
   const changed = await integrationFix(deps, { integrationWorktree, findings: blocking, round })
@@ -443,7 +449,7 @@ async function integrationFixPass(
     kind: "fix",
     changed,
     findings: blocking.length,
-    complete: true,
+    complete,
     detail: `${rejected}; fix pass ${changed ? "committed changes" : "made no product change"}`,
   }
 }
@@ -497,7 +503,7 @@ type CheckedVerdict =
   | { kind: "stop"; concurrent: string }
   | { kind: "changed" }
   | { kind: "blocked"; detail: string }
-  | { kind: "verdict"; verdict: Verdict | null }
+  | { kind: "verdict"; verdict: IntegrationReviewVerdict | null }
 
 /**
  * Judge the gate group and run one gate fix pass; undefined means gates passed
@@ -595,7 +601,7 @@ async function checkedIntegrationVerdict(
   const { reviewedHead, snapshot, reviewBase, incremental, hasDelta } = pinned
   // Only an incremental closure starts from this seed without a delta, and it
   // always proceeds to the fresh bounded delta-closure review below.
-  let verdict: Verdict | null = { verdict: "ACCEPT", findings: [] }
+  let verdict: IntegrationReviewVerdict | null = { verdict: "ACCEPT", findings: [] }
   if (hasDelta) {
     const delta = await runDeltaReview(options, {
       reviewBase,
@@ -614,12 +620,7 @@ async function checkedIntegrationVerdict(
     return changed
   }
   if (verdict !== null) {
-    progress.reviewedHead = reviewedHead
-    // A skipped delta is an unchanged head: retain the open findings until
-    // the final delta-closure review has actually verified them.
-    if (hasDelta) {
-      progress.openFindings = verdict.verdict === "REJECT" ? compactFindings(verdict.findings) : []
-    }
+    recordReviewedRange(progress, verdict, { reviewedHead, hasDelta })
     await saveCheckpoint(deps.root, checkpoint)
   }
   if (incremental && deltaClearsForFinalReview(verdict)) {
@@ -635,14 +636,36 @@ async function checkedIntegrationVerdict(
 }
 
 /**
+ * Record what a review verdict covered. An incomplete review left material
+ * unreviewed, so the reviewed head stays and the next round reviews this range
+ * again (reusing the receipts of unchanged batches) instead of only the delta
+ * after it. A skipped delta is an unchanged head: its open findings are kept
+ * until the final delta-closure review has actually verified them.
+ */
+function recordReviewedRange(
+  progress: IntegrationProgress,
+  verdict: IntegrationReviewVerdict,
+  range: { reviewedHead: string; hasDelta: boolean },
+): void {
+  if (!verdict.incomplete) {
+    progress.reviewedHead = range.reviewedHead
+  }
+  if (range.hasDelta) {
+    progress.openFindings = verdict.verdict === "REJECT" ? compactFindings(verdict.findings) : []
+  }
+}
+
+/**
  * Whether an incremental delta verdict may proceed to the fresh bounded
  * delta-closure review: an ACCEPT, or a REJECT whose findings are all minor. A
  * delta covers only the fix-pass changes, so neither may close the plan by
  * itself; a bare REJECT without findings, or any blocking finding, still
  * blocks and goes to a fix pass instead.
  */
-function deltaClearsForFinalReview(verdict: Verdict | null): verdict is Verdict {
-  if (verdict === null) {
+function deltaClearsForFinalReview(
+  verdict: IntegrationReviewVerdict | null,
+): verdict is IntegrationReviewVerdict {
+  if (verdict === null || verdict.incomplete) {
     return false
   }
   if (verdict.verdict === "ACCEPT") {

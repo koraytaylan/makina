@@ -61,6 +61,16 @@ interface IntegrationReviewRequest {
   signal?: AbortSignal
 }
 
+/**
+ * A bounded review's verdict. `incomplete` marks a REJECT from a level where
+ * some scopes also produced no valid verdict: its findings are the real
+ * rejections only, and the material of the scopes without a verdict was not
+ * reviewed, so the caller must review that range again.
+ */
+export interface IntegrationReviewVerdict extends Verdict {
+  incomplete?: true
+}
+
 /** Bounded progress for one review level or final synthesis. */
 interface IntegrationReviewProgress {
   completed: number
@@ -516,8 +526,9 @@ async function scopeOutcome(
 
 /**
  * Review every scope of one level: all accepted scopes with their receipts, or a
- * level-wide REJECT retaining every finding. Beside a real rejection, a scope without
- * a valid verdict becomes a blocker finding marking coverage incomplete; when invalid
+ * level-wide REJECT. Beside a real rejection, a scope without a valid verdict is
+ * recorded in the level's evidence as a blocker marking coverage incomplete, and
+ * the REJECT carries only the real rejections, marked `incomplete`; when invalid
  * delivery is the only obstacle, the level returns null, so the caller retries the
  * review of the unchanged head instead of sending an architect to fix a transport
  * failure. Invalid delivery never establishes coverage either way.
@@ -552,7 +563,7 @@ async function reviewLevel(
   nodes: ReviewNode[],
   kind: string,
   concurrency: number,
-): Promise<ReviewNode[] | Verdict | null> {
+): Promise<ReviewNode[] | IntegrationReviewVerdict | null> {
   context.progress?.({ completed: 0, total: nodes.length, label: kind })
   // One label per scope names both its judge session and its REJECT log line.
   const scopes = nodes.map((node, index) => ({
@@ -567,11 +578,16 @@ async function reviewLevel(
   )
   const accepted: ReviewNode[] = []
   const findings: Finding[] = []
+  // Real rejections only: a scope without a verdict names no defect a fix could close.
+  const rejections: Finding[] = []
   for (const outcome of outcomes) {
     if ("node" in outcome) {
       accepted.push(outcome.node)
     } else {
       findings.push(...outcome.findings)
+      if (!("invalid" in outcome)) {
+        rejections.push(...outcome.findings)
+      }
     }
   }
   if (findings.length === 0) {
@@ -601,6 +617,12 @@ async function reviewLevel(
   context.log?.(
     `Integration ${kind}: ${findings.length} finding(s) retained at ${evidence.file}; no synthesis or acceptance is permitted`,
   )
+  if (invalid > 0) {
+    context.log?.(
+      `Integration ${kind}: ${invalid} scope(s) produced no valid verdict; only the real rejections go to a fix, and the range is reviewed again`,
+    )
+    return { verdict: "REJECT" as const, findings: rejections, incomplete: true }
+  }
   return { verdict: "REJECT" as const, findings }
 }
 
@@ -702,7 +724,9 @@ interface FinishReviewOptions {
 /** Progress and scope label of the single review that closes every batched synthesis. */
 const FINAL_CROSS_CUTTING_LABEL = "final cross-cutting review"
 
-async function finishReview(options: FinishReviewOptions): Promise<Verdict | null> {
+async function finishReview(
+  options: FinishReviewOptions,
+): Promise<IntegrationReviewVerdict | null> {
   const { context, accepted, total, concurrency, tier = 0 } = options
   assertCoverage(accepted, 0, total)
   const parents = await synthesisNodes(context, accepted, tier)
@@ -799,7 +823,7 @@ async function directReview(
 async function boundedIntegrationReview(
   input: BoundedIntegrationReviewInput,
   judge: ReviewContext["judge"],
-): Promise<Verdict | null> {
+): Promise<IntegrationReviewVerdict | null> {
   input.signal?.throwIfAborted()
   const concurrency = Math.max(1, Math.floor(input.concurrency ?? 1))
   const direct = directReviewPacket(input.packet, input.receiptId)

@@ -409,9 +409,11 @@ reviewers must check these manually:
   acceptance are always judged afresh.
 - Collect every valid rejection across an unchanged review level before fixing,
   preserving original reports and all findings; invalid/incomplete delivery
-  never establishes coverage, aggregated fix requests remain bounded/lossless,
-  and no accepted old scope may substitute for fresh review after an
-  implementation edit.
+  never establishes coverage (a review with any scope lacking a verdict leaves
+  its range to be reviewed again and is never a complete review), only real
+  rejections go to a fix, aggregated fix requests remain bounded/lossless, and
+  no accepted old scope may substitute for fresh review of material an
+  implementation edit changed.
 - Review batches may run concurrently only within the configured worker cap and
   in disposable per-batch checkouts; serialize worktree registration/removal and
   force-remove/prune every isolated checkout in `finally` on success or failure,

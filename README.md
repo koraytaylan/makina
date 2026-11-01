@@ -317,7 +317,10 @@ split into focused architect sessions of at most eight findings so one turn is
 not asked to clear an unbounded list. Source/Git or evidence mutation,
 missing/stale scope receipts, invalid verdicts, cancellation or provider
 rejection still fails closed; a review round without a valid verdict is retried
-without a blind code fix. A run remembers each accepted batch receipt in its
+without a blind code fix. When some batches reject and others return no valid
+verdict, only the real rejections go to the fix pass, and the review is not
+complete: the next round reviews the same range again (reusing the unchanged
+accepted batches) and that round never counts as convergence progress. A run remembers each accepted batch receipt in its
 review evidence (`receipts.json`), so a review interrupted by a reload or stop
 resumes, and a review after a fix round, a repair or a recovered baseline does
 not re-judge material it already accepted: a batch whose exact material and

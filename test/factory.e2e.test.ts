@@ -4080,6 +4080,87 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
+interface IncompleteReviewState {
+  phase: number
+  invalidPending: boolean
+  fixes: string[]
+  /** Batches the review after the second fix judged rather than reused. */
+  rejudged: string[]
+  unanswered?: string
+}
+
+/** Phase 1 rejects batch 1 and delivers no verdict for the last batch; later phases accept. */
+function incompleteReviewHandler(state: IncompleteReviewState): ScriptHandler {
+  return ({ prompt }) => {
+    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) {
+      if (state.invalidPending) {
+        return "still not a verdict"
+      }
+      return verdictReply("REJECT", [{ title: "seed full review", severity: "major" }])
+    }
+    const batch = BOUNDED_BATCH_NUMBER.exec(prompt)
+    if (!batch) {
+      return boundedReceipt(prompt)
+    }
+    if (state.phase === 2) {
+      state.rejudged.push(`${batch[1]}/${batch[2]}`)
+    }
+    if (state.phase !== 1) {
+      return boundedReceipt(prompt)
+    }
+    if (batch[1] === "1") {
+      return verdictReply("REJECT", [{ title: "real defect", severity: "major" }])
+    }
+    if (batch[1] === batch[2]) {
+      state.invalidPending = true
+      state.unanswered = `${batch[1]}/${batch[2]}`
+      return "not a verdict"
+    }
+    return boundedReceipt(prompt)
+  }
+}
+
+test(
+  "an incomplete integration review sends only real findings to the fix and reviews its range again",
+  async () => {
+    const state: IncompleteReviewState = {
+      phase: 0,
+      invalidPending: false,
+      fixes: [],
+      rejudged: [],
+    }
+    const h = await largeIntegrationHarness(
+      "incomplete-review",
+      incompleteReviewHandler(state),
+      async ({ prompt }) => {
+        state.fixes.push(prompt)
+        state.invalidPending = false
+        if (state.fixes.length === 1) {
+          await writeFile(
+            join(checkoutOf(prompt), "docs", "large-collateral.md"),
+            "X".repeat(MAX_INTEGRATION_PACKET_BYTES * 2),
+          )
+        } else {
+          await writeFile(join(checkoutOf(prompt), "docs", "defect-fixed.md"), "fixed\n")
+        }
+        state.phase += 1
+        return "Fix complete; the host still owns proof and acceptance."
+      },
+      ({ prompt }) => finalVerdictReply(prompt),
+    )
+    h.config.integrationReviewIterations = DEFAULT_INTEGRATION_REVIEW_ROUNDS
+    expect(await h.run()).toStartWith("completed:")
+    expect(state.fixes).toHaveLength(2)
+    expect(state.fixes[1]).toContain("real defect")
+    expect(state.fixes[1]).not.toContain("produced no valid verdict")
+    // The incomplete review did not advance the reviewed head, so the next review covered
+    // its range again: the unanswered batch was judged, accepted unchanged ones were reused.
+    expect(state.rejudged).toContain(String(state.unanswered))
+    expect(state.rejudged.length).toBeLessThan(Number(String(state.unanswered).split("/")[1]))
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test(
   "factory delivery bounds an oversized finding set while the architect can read every original obligation",
   async () => {

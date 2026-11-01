@@ -32,6 +32,7 @@ const SUMMARY =
   "Checked shared parser inputs, consumers and fail-closed ownership boundaries against source and gate evidence."
 const MANIFEST_PATH = /Read the host manifest at (.+?);/u
 const REPORT_PATH = /complete reviewer report and evidence: (.+)$/u
+const RETAINED_FINDINGS_PATH = /finding\(s\) retained at (.+?);/u
 const FIX_MANIFEST_PATH = /preserved losslessly in (.+?manifest\.json)/u
 
 const scratch = scratchDirectories("makina-bounded-review-")
@@ -347,17 +348,23 @@ test("early and late rejections are both collected on the full snapshot with the
   ).toBe(true)
 })
 
-test("an invalid later verdict retains earlier findings but cannot claim full review coverage", async () => {
+test("an invalid later verdict keeps only the real findings for a fix and marks the review incomplete", async () => {
   const h = await fixture()
   let calls = 0
-  const verdict = await boundedIntegrationReview(h, () => {
+  const logs: string[] = []
+  const verdict = await boundedIntegrationReview({ ...h, log: (line) => logs.push(line) }, () => {
     calls += 1
     return calls === 1 ? { verdict: "REJECT", findings: [{ title: "known real defect" }] } : null
   })
   expect(calls).toBe(splitIntegrationMaterial(h.packet).length)
   expect(verdict?.verdict).toBe("REJECT")
-  expect(verdict?.findings[0]?.title).toBe("known real defect")
-  expect(verdict?.findings[1]?.note).toContain("coverage cannot be accepted")
+  expect(verdict?.incomplete).toBe(true)
+  expect(verdict?.findings.map((finding) => finding.title)).toEqual(["known real defect"])
+  // The retained evidence still records every scope that produced no verdict.
+  const retained = RETAINED_FINDINGS_PATH.exec(logs.join("\n"))?.[1]
+  const evidence = JSON.parse(await readFile(String(retained), "utf8"))
+  expect(evidence.complete).toBe(false)
+  expect(JSON.stringify(evidence.findings)).toContain("coverage cannot be accepted")
 })
 
 test("invalid delivery without any real rejection is retried, never sent to a fix pass or final review", async () => {
