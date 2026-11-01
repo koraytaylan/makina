@@ -441,6 +441,31 @@ async function scopeOutcome(
  * review of the unchanged head instead of sending an architect to fix a transport
  * failure. Invalid delivery never establishes coverage either way.
  */
+/** Judges every scope of one review level, bounded by `concurrency`, in scope order. */
+function judgeLevel(
+  context: ReviewContext,
+  scopes: { node: ReviewNode; label: string }[],
+  kind: string,
+  concurrency: number,
+): Promise<(IntegrationDecision | null)[]> {
+  return mapBounded(
+    scopes,
+    concurrency,
+    ({ node, label }, _index, signal) => {
+      signal.throwIfAborted()
+      // Only exhaustive leaf batches may resume; synthesis always judges afresh.
+      if (kind === BATCH_REVIEW_LABEL) {
+        return decideBatch({ ...context, signal }, node, label)
+      }
+      return decide({ ...context, signal }, node, label)
+    },
+    {
+      onDone: (completed) => context.progress?.({ completed, total: scopes.length, label: kind }),
+      parent: context.signal,
+    },
+  )
+}
+
 async function reviewLevel(
   context: ReviewContext,
   nodes: ReviewNode[],
@@ -453,22 +478,7 @@ async function reviewLevel(
     node,
     label: `${kind} ${index + 1}/${nodes.length}`,
   }))
-  const decisions = await mapBounded(
-    scopes,
-    concurrency,
-    ({ node, label }, _index, signal) => {
-      signal.throwIfAborted()
-      // Only exhaustive leaf batches may resume; synthesis always judges afresh.
-      if (kind === BATCH_REVIEW_LABEL) {
-        return decideBatch({ ...context, signal }, node, label)
-      }
-      return decide({ ...context, signal }, node, label)
-    },
-    {
-      onDone: (completed) => context.progress?.({ completed, total: nodes.length, label: kind }),
-      parent: context.signal,
-    },
-  )
+  const decisions = await judgeLevel(context, scopes, kind, concurrency)
   const outcomes = await Promise.all(
     scopes.map(({ node, label }, index) =>
       scopeOutcome(context, node, decisions[index]!, { kind, label }),

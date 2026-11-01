@@ -135,6 +135,14 @@ interface ExitStatus {
   exitSignal: NodeJS.Signals | null
 }
 
+/** The first stop reason sticks, except that an interrupt always replaces it. */
+function firstStopReason(current: StopReason | undefined, cause: StopReason): StopReason {
+  if (cause === "interrupt" || !current) {
+    return cause
+  }
+  return current
+}
+
 function executeShell(
   workdir: string,
   command: string,
@@ -179,15 +187,11 @@ function executeShell(
       drain ??= setTimeout(forceSettle, STOP_DRAIN_GRACE_MS)
     }
     function stop(cause: StopReason): void {
-      if (cause === "interrupt" || !reason) {
-        reason = cause
-      }
+      reason = firstStopReason(reason, cause)
       group.reap()
       armDrain()
     }
-    function cancel(): void {
-      stop("interrupt")
-    }
+    const cancel = (): void => stop("interrupt")
     signal?.addEventListener("abort", cancel, { once: true })
     if (signal?.aborted) {
       cancel()

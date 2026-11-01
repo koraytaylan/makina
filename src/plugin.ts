@@ -862,6 +862,18 @@ async function runDependencies(
  * unload during admission abandons the attempt and keeps the marker (a run
  * admitted mid-unload is aborted with a fresh marker instead).
  */
+/** An unload interrupted this failed run's automatic repair: continue the repair, not the run. */
+function resumeFailedRepair(
+  input: ResumeInput,
+  checkpoint: ResumableCheckpoint,
+  dependencies: RunDependencies,
+  priorAttempts: number,
+): "started" {
+  clearAutoResumeMarker(input.root, input.slug)
+  deliverRunReport(dependencies, Promise.resolve(failedRunReport(checkpoint)), input, priorAttempts)
+  return "started"
+}
+
 async function startResumedRun(
   input: ResumeInput,
   checkpoint: ResumableCheckpoint,
@@ -874,15 +886,7 @@ async function startResumedRun(
     checkpoint.planDir,
   )
   if (checkpoint.phase === "failed") {
-    // An unload interrupted this failed run's automatic repair: continue the repair, not the run.
-    clearAutoResumeMarker(root, slug)
-    deliverRunReport(
-      dependencies,
-      Promise.resolve(failedRunReport(checkpoint)),
-      input,
-      priorAttempts,
-    )
-    return "started"
+    return resumeFailedRepair(input, checkpoint, dependencies, priorAttempts)
   }
   const admission = await admitBackgroundRun({
     lifetime: input.lifetime,
@@ -1995,15 +1999,12 @@ async function implementTool(
   try {
     // The tool signal abandons the bounded host session lookup at once.
     const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
-    const invokingSessionId = execution.sessionID
     const deps = await runDependencies(
-      { api, log, root, invokingSessionID: invokingSessionId },
+      { api, log, root, invokingSessionID: execution.sessionID },
       input.plan.trim(),
     )
     const planPath = deps.plan.relPath
-    const framed = (text: string) => ({
-      content: `Makina factory report for ${planPath}:\n\n${text}`,
-    })
+    const framed = (text: string) => frameReport(planPath, text)
     if (execution.signal.aborted) {
       return framed(INTERRUPTED_BEFORE_START)
     }
@@ -2027,10 +2028,7 @@ async function implementTool(
         return failedStart(admission.error)
       case "refused":
         if (admission.repairable) {
-          repairRefusedAdmission(deps, admission.message, dependencies, undefined)
-          return {
-            content: `Makina could not start ${planPath} yet: ${refusalReason(admission.message)}. Makina is repairing the plan automatically and starts the run once an independent review accepts the repair; repair progress and the verified final report will arrive in this conversation, and /makina-stop-plan ${planPath} stops the repair.`,
-          }
+          return repairingStart(deps, dependencies, planPath, admission.message)
         }
         return refusedStart(admission.message, framed)
       case "cancelled":
@@ -2048,6 +2046,24 @@ async function implementTool(
       return { content: UNFRAMED_INTERRUPTION }
     }
     return failedStart(error)
+  }
+}
+
+/** Frames a result under the plan's report heading. */
+function frameReport(planPath: string, text: string): MakinaToolResult {
+  return { content: `Makina factory report for ${planPath}:\n\n${text}` }
+}
+
+/** Hands a repairable admission refusal to the automatic repair and reports that to the conversation. */
+function repairingStart(
+  deps: RunDependencies,
+  dependencies: ImplementDependencies,
+  planPath: string,
+  message: string,
+): MakinaToolResult {
+  repairRefusedAdmission(deps, message, dependencies, undefined)
+  return {
+    content: `Makina could not start ${planPath} yet: ${refusalReason(message)}. Makina is repairing the plan automatically and starts the run once an independent review accepts the repair; repair progress and the verified final report will arrive in this conversation, and /makina-stop-plan ${planPath} stops the repair.`,
   }
 }
 

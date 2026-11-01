@@ -224,24 +224,7 @@ export class RepairAgents {
     try {
       result = await driveTaskOrchestrator(task, driver)
     } catch (caught) {
-      const recorded = await recordOutcome(run.root, {
-        request: run.prompt.text,
-        targets: run.targets,
-        phase: "error",
-        detail: errorMessage(caught),
-      })
-      // The orchestrator throws only before the host reached a terminal outcome. A failure whose
-      // coordinator finish was confirmed is reported as itself, and the coordinator is released so
-      // cancelRun never finishes it twice; only an unconfirmed finish keeps it set for a retry.
-      const finished = caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
-      if (finished) {
-        run.child = undefined
-      }
-      let primary = caught
-      if (finished) {
-        primary = caught.cause
-      }
-      throw await this.cleanupFailure(parentId, run, withNote(primary, recorded))
+      throw await this.orchestrationFailure(parentId, run, caught)
     }
     // An unconfirmed finish after the host's terminal outcome keeps the orchestrator's real
     // summary and the coordinator set so cancelRun retries the finish; a confirmed finish
@@ -334,6 +317,34 @@ export class RepairAgents {
    * Clean up a run after a primary failure; the failure stays the reported outcome
    * and any cleanup failure is appended to it rather than replacing it.
    */
+  /**
+   * Records a thrown orchestrator failure. The orchestrator throws only before the host reached
+   * a terminal outcome. A failure whose coordinator finish was confirmed is reported as itself,
+   * and the coordinator is released so cancelRun never finishes it twice; only an unconfirmed
+   * finish keeps it set for a retry.
+   */
+  private async orchestrationFailure(
+    parentId: string,
+    run: RepairRun,
+    caught: unknown,
+  ): Promise<unknown> {
+    const recorded = await recordOutcome(run.root, {
+      request: run.prompt.text,
+      targets: run.targets,
+      phase: "error",
+      detail: errorMessage(caught),
+    })
+    const finished = caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
+    if (finished) {
+      run.child = undefined
+    }
+    let primary = caught
+    if (finished) {
+      primary = caught.cause
+    }
+    return this.cleanupFailure(parentId, run, withNote(primary, recorded))
+  }
+
   private async cleanupFailure(parentId: string, run: RepairRun, error: unknown): Promise<unknown> {
     try {
       await this.cancelRun(parentId, run)

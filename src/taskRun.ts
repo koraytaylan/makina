@@ -1557,8 +1557,15 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   if (!("error" in turn)) {
     return { verdict: turn.value, reviewedHead }
   }
-  const deliveryError = turn.error
-  // Cleanup and snapshot errors must remain terminal, never be mistaken for a recoverable model reply.
+  reviewDeliveryFailure(turn.error)
+}
+
+/**
+ * Rethrows a failed review turn unless it is a transient delivery failure, which becomes a
+ * retryable ReviewDeliveryError. Cleanup and snapshot errors must remain terminal, never be
+ * mistaken for a recoverable model reply.
+ */
+function reviewDeliveryFailure(deliveryError: unknown): never {
   if (!(deliveryError instanceof TransientError)) {
     throw deliveryError
   }

@@ -124,6 +124,13 @@ function fileMarkdown(file: DashboardPlan["files"][number]): string {
   return `# ${file.path}\n\n${file.content || "_This file is empty._"}`
 }
 
+/** Opens the selected plan's timeline details pane from its first row. */
+function enterTimelineDetails(state: DashboardSignals): void {
+  state.setTimelineFile(undefined)
+  state.setTimelineSelected(0)
+  state.setFocusedPane("details")
+}
+
 function dashboardTimelineNavigation(options: {
   state: DashboardSignals
   selection: DashboardSelection
@@ -137,11 +144,7 @@ function dashboardTimelineNavigation(options: {
   const selected = createMemo(() => items()[Math.min(state.timelineSelected(), items().length - 1)])
   const setCollapsed = (key: string, value: boolean) =>
     setWorkstreamCollapsed(state, owner(), key, value)
-  const enter = () => {
-    state.setTimelineFile(undefined)
-    state.setTimelineSelected(0)
-    state.setFocusedPane("details")
-  }
+  const enter = () => enterTimelineDetails(state)
   const right = () => {
     const item = selected()
     if (!item) {

@@ -574,14 +574,16 @@ export async function recoverFactoryRun(directory: string, requested: string): P
  * evidence named in the returned report, which also names every checkout
  * reattachment and branch creation, even when the baseline was already current.
  */
-async function recoverLocked(root: string, plan: Plan): Promise<string> {
-  const checkpoint = await loadCheckpoint(root, plan.slug)
-  if (!checkpoint) {
-    return `No saved run to recover for ${plan.slug}.`
-  }
-  if (!recoverablePhase(checkpoint)) {
-    throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
-  }
+/**
+ * Refuses recovery unless the saved base branch is checked out and configured, the plan records
+ * are clean, no Git operation is pending and the saved base is still an ancestor of HEAD.
+ * Returns HEAD.
+ */
+async function assertRecoverableBase(
+  root: string,
+  plan: Plan,
+  checkpoint: Checkpoint,
+): Promise<string> {
   const config = await loadFactoryConfig(root)
   if (
     (await currentBranch(root)) !== config.baseBranch ||
@@ -599,6 +601,18 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
       `refused: saved base ${checkpoint.base} is no longer an ancestor of HEAD ${base}`,
     )
   }
+  return base
+}
+
+async function recoverLocked(root: string, plan: Plan): Promise<string> {
+  const checkpoint = await loadCheckpoint(root, plan.slug)
+  if (!checkpoint) {
+    return `No saved run to recover for ${plan.slug}.`
+  }
+  if (!recoverablePhase(checkpoint)) {
+    throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
+  }
+  const base = await assertRecoverableBase(root, plan, checkpoint)
   const { checkouts, adopted, actions } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
     mode: "recover",
