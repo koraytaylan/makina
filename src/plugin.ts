@@ -450,9 +450,14 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   if (!directory) return
   // A folder outside Git cannot own a factory run.
   // A factory worktree location resolves to the checkout that owns its factory state.
-  const root = await owningCheckoutRoot(directory).catch((error: unknown) => {
-    if (!isRefusal(errorMessage(error)))
+  const root = await owningCheckoutRoot(directory).catch(async (error: unknown) => {
+    // Git's own failure outside a work tree is the expected skip, so it logs only when Git sees a work tree.
+    if (isRefusal(errorMessage(error))) {
+      return
+    }
+    if ((await tryRepositoryRoot(directory)) !== undefined) {
       log(`auto-resume skipped for ${directory}: ${errorMessage(error)}`)
+    }
   })
   if (!root) return
   const slugs = await factoryStateSlugs(root).catch((error: unknown) => {

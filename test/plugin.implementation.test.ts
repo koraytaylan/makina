@@ -2729,3 +2729,20 @@ test("the env helpers restore set and unset variables and remove the state home 
     delete process.env[name]
   }
 })
+
+test("a folder outside Git loads without an auto-resume skip diagnostic, since Git's own failure there is the expected skip", async () => {
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const outside = await mkdtemp(join(fixtureScratchRoot(), "makina-outside-"))
+  const logs: string[] = []
+  try {
+    const { dispose } = await command(new CommandSessions(), true, undefined, {
+      directory: outside,
+      setup: { log: (message: string) => logs.push(message) },
+    })
+    // Unload drains the held auto-resume pass before the log is read.
+    await dispose()
+    expect(logs.filter((line) => line.startsWith("auto-resume skipped for"))).toEqual([])
+  } finally {
+    await removeFixtures([outside])
+  }
+})
