@@ -47,7 +47,7 @@ export const NO_MERGE_BASE_EXIT_CODE = 1
 const MERGE_TREE_CONFLICT_EXIT_CODE = 1
 
 /** Captured process exit and output; invocation failures are rejected separately. */
-export interface RunResult {
+interface RunResult {
   code: number
   stdout: string
   stderr: string
@@ -99,7 +99,7 @@ const gitEnvironment = (): NodeJS.ProcessEnv => ({
 })
 
 /** Optional per-invocation Git process inputs. */
-export interface GitOptions {
+interface GitOptions {
   /** Text written to Git's standard input, which is then closed. */
   input?: string
   /** Kill Git after this many milliseconds; absent leaves the invocation unbounded. */
@@ -825,7 +825,7 @@ const WORKTREE_BRANCH_PREFIX = "branch "
 const WORKTREE_PRUNABLE_FIELD = "prunable"
 
 /** One registered checkout of a porcelain worktree listing. */
-export interface WorktreeRecord {
+interface WorktreeRecord {
   /** The path exactly as Git registered it. */
   path: string
   /** Full ref name of the checked-out branch; absent when detached or bare. */
@@ -881,7 +881,7 @@ export type CleanupStep = [string, () => Promise<unknown>]
 export type CleanupFailure = (step: string, error: unknown) => void
 
 /** Where a disposable checkout lives and how its cleanup failures are reported. */
-export interface DisposableWorktree {
+interface DisposableWorktree {
   /** Commit-ish to check out detached. */
   ref: string
   /** Unique path for the checkout; it is deleted on every exit. */
@@ -955,7 +955,7 @@ export async function runCleanupSteps(
 }
 
 /** A disposable checkout placed in its own fresh execution scratch directory. */
-export interface DisposableScratchCheckout {
+interface DisposableScratchCheckout {
   /** Commit-ish to check out detached. */
   ref: string
   /** Checkout directory name inside the fresh scratch directory. */
