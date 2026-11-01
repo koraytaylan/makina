@@ -50,6 +50,17 @@ interface Session {
   status: "idle" | "running"
 }
 
+/** The fixture's family lookup: a configured throw, else the configured family or the session alone. */
+function familyOf(
+  options: Pick<Parameters<typeof fixture>[0], "families" | "familyThrows">,
+  sessionId: string,
+): string[] {
+  if (options.familyThrows?.has(sessionId)) {
+    throw new Error(`unknown session ${sessionId}`)
+  }
+  return options.families?.[sessionId] ?? [sessionId]
+}
+
 async function fixture(options: {
   sessions: Session[]
   confirm?: boolean
@@ -93,12 +104,7 @@ async function fixture(options: {
           })),
         status: (sessionId: string) =>
           options.sessions.find((session) => session.id === sessionId)?.status ?? "idle",
-        family: (sessionId: string) => {
-          if (options.familyThrows?.has(sessionId)) {
-            throw new Error(`unknown session ${sessionId}`)
-          }
-          return options.families?.[sessionId] ?? [sessionId]
-        },
+        family: (sessionId: string) => familyOf(options, sessionId),
       },
     },
     client: {

@@ -868,6 +868,29 @@ function defaultFinalReview({ prompt }: Scripted): string {
     : finalVerdictReply(prompt)
 }
 
+/**
+ * Spies the checkpoint save so the first save that marks task `id` done throws, as a crash
+ * between the landing record commit and its checkpoint save would; that save and every later one
+ * never reach the disk.
+ */
+function crashOnLandingSave(id: string) {
+  const realSave = checkpointModule.saveCheckpoint
+  let crashed = false
+  const save = spyOn(checkpointModule, "saveCheckpoint").mockImplementation(
+    async (root, checkpoint) => {
+      if (crashed) {
+        return
+      }
+      if (checkpoint.tasks[id]?.stage === "done") {
+        crashed = true
+        throw new Error("simulated crash before the landing checkpoint save")
+      }
+      await realSave(root, checkpoint)
+    },
+  )
+  return { save, crashed: () => crashed }
+}
+
 const DEVELOP: ScriptHandler = async ({ prompt }) => devWork(prompt)
 /** The retired `caps.reviewer_iterations` default; review retries now share `developer_retries`. */
 const LEGACY_REVIEWER_ITERATIONS = 3
@@ -6716,28 +6739,13 @@ test(
       review: ACCEPT,
       integration: ACCEPT,
     })
-    const realSave = checkpointModule.saveCheckpoint
-    let crashed = false
-    // The process dies between the landing record commit and its checkpoint save:
-    // that save and every later one never reach the disk.
-    const save = spyOn(checkpointModule, "saveCheckpoint").mockImplementation(
-      async (root, checkpoint) => {
-        if (crashed) {
-          return
-        }
-        if (checkpoint.tasks[id]?.stage === "done") {
-          crashed = true
-          throw new Error("simulated crash before the landing checkpoint save")
-        }
-        await realSave(root, checkpoint)
-      },
-    )
+    const crash = crashOnLandingSave(id)
     try {
       await h.run().catch((error: unknown) => String(error))
     } finally {
-      save.mockRestore()
+      crash.save.mockRestore()
     }
-    expect(crashed).toBe(true)
+    expect(crash.crashed()).toBe(true)
     const interrupted = await loadCheckpoint(h.root, slug)
     if (!interrupted) {
       throw new Error("missing fixture checkpoint")

@@ -159,10 +159,12 @@ function dashboardTokens() {
   return { text, background, markdown, syntax, hue }
 }
 
-function dashboardHarness(running = false) {
-  let tick = noop
-  const commands = new Map<string, { run: () => unknown; enabled?: boolean | (() => boolean) }>()
-  const modes = new Map<string, string | undefined>()
+/**
+ * Replaces the dashboard's poll interval with a manual trigger: the returned `run` fires the
+ * most recently registered poll handler, and the interval itself never runs.
+ */
+function captureDashboardPoll(): { run: () => void } {
+  const poll = { run: noop }
   const originalSetInterval = globalThis.setInterval
   spyOn(globalThis, "setInterval").mockImplementation(
     new Proxy(originalSetInterval, {
@@ -171,7 +173,7 @@ function dashboardHarness(running = false) {
         if (interval !== POLL_INTERVAL_MS) {
           return Reflect.apply(target, receiver, args)
         }
-        tick = () => {
+        poll.run = () => {
           if (typeof handler === "function") {
             Reflect.apply(handler, receiver, parameters)
           }
@@ -180,6 +182,13 @@ function dashboardHarness(running = false) {
       },
     }),
   )
+  return poll
+}
+
+function dashboardHarness(running = false) {
+  const poll = captureDashboardPoll()
+  const commands = new Map<string, { run: () => unknown; enabled?: boolean | (() => boolean) }>()
+  const modes = new Map<string, string | undefined>()
   const layer: TuiContext["keymap"]["layer"] = (factory) => {
     const declared = factory()
     for (const command of declared.commands ?? []) {
@@ -205,7 +214,7 @@ function dashboardHarness(running = false) {
   return {
     context,
     onClose: mock(noop),
-    tick: () => tick(),
+    tick: () => poll.run(),
     /**
      * Whether the host keymap would dispatch a command while `active` is the
      * current input mode: a layer without a mode belongs to the base mode and

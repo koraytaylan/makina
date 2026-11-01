@@ -114,6 +114,15 @@ interface FakeSession {
 }
 
 /** Offline models drive real nested tools, file writes, scoped commits and Git landing. */
+/** Writes the math task's execution fixture, which its developer gate copies into `src/math.ts`. */
+async function writeMathExecution(path: string): Promise<void> {
+  await mkdir(join(path, "execution"), { recursive: true })
+  await writeFile(
+    join(path, "execution/math.ts"),
+    "export function add(a: number, b: number): number { return a + b }\n",
+  )
+}
+
 class PlanningApi {
   readonly sessions = new Map<string, FakeSession>()
   readonly prompts: string[] = []
@@ -303,11 +312,10 @@ class PlanningApi {
     return MATH_TASK_PACKET
   }
   private async authorPlan(session: FakeSession, text: string): Promise<string> {
-    const match = planOwnerPattern.exec(text)
-    if (!match) {
+    const slug = planOwnerPattern.exec(text)?.[1]
+    if (!slug) {
       throw new Error("missing plan owner")
     }
-    const slug = match[1]
     await this.earlyRequests?.(session.id)
     // `driftDependencies` makes one math-ui pass drop its agreed prerequisite.
     const drift = slug.endsWith("math-ui") && this.controls.delete("driftDependencies")
@@ -317,11 +325,7 @@ class PlanningApi {
       join(path, "PLAN.md"),
       `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${this.controls.has("missingGroupChecks") ? "" : `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`}---\n# Math\n\nImplement addition only.\n`,
     )
-    await mkdir(join(path, "execution"), { recursive: true })
-    await writeFile(
-      join(path, "execution/math.ts"),
-      "export function add(a: number, b: number): number { return a + b }\n",
-    )
+    await writeMathExecution(path)
     await writeFile(join(path, "ARCHITECTURE.md"), MATH_ARCHITECTURE)
     await writeFile(
       join(path, "STATUS.md"),

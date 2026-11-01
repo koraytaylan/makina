@@ -23,6 +23,18 @@ afterEach(async () => {
   }
 })
 
+/** A client that records each created session's input and answers with one fixed new session. */
+function fakeClient(created: unknown[]) {
+  return {
+    session: {
+      create: (input: unknown) => {
+        created.push(input)
+        return Promise.resolve({ id: "new-session" })
+      },
+    },
+  }
+}
+
 async function fixture(
   answers: string[] = [],
   nested = false,
@@ -53,14 +65,7 @@ async function fixture(
       ],
     },
     data: { session: { list: () => [] }, location: { default: () => ({ directory: root }) } },
-    client: {
-      session: {
-        create: (input: unknown) => {
-          created.push(input)
-          return Promise.resolve({ id: "new-session" })
-        },
-      },
-    },
+    client: fakeClient(created),
     keymap: {
       layer: (factory: () => { commands: Array<{ id: string; run: () => void }> }) => {
         for (const command of factory().commands) {
