@@ -8,7 +8,11 @@ import { modelReferencePattern } from "../patterns.ts"
 import type { ModelGrammar } from "../sessionShapes.ts"
 
 /** A parsed `provider/model[#variant]` reference, as OpenCode's session-create model field. */
-export type ModelRef = { providerID: string; id: string; variant?: string }
+export interface ModelRef {
+  providerID: string
+  id: string
+  variant?: string
+}
 
 /** Parse a `provider/model` (optional `#variant`) id into a session Model.Ref. */
 export function parseModelRef(model: string): ModelRef {

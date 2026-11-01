@@ -138,7 +138,11 @@ export interface Gate {
  * One host tool-permission rule for a created session: `effect` applies to
  * `action` (a tool name or `*`) on resources matching the `resource` pattern.
  */
-export type PermissionRule = { action: string; resource: string; effect: "allow" | "deny" }
+export interface PermissionRule {
+  action: string
+  resource: string
+  effect: "allow" | "deny"
+}
 
 /**
  * Per-role subagent models from `.makina/factory.toml [models]`. Each host's grammar
