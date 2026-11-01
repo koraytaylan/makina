@@ -57,9 +57,9 @@ export async function executionBaselineIssues(
     refs,
     INSPECTION_CONCURRENCY,
     async (ref) =>
-      (await resolveRevision(root, `${ref}^{tree}`)) !== undefined
-        ? undefined
-        : `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`,
+      (await resolveRevision(root, `${ref}^{tree}`)) === undefined
+        ? `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`
+        : undefined,
     { parent: options.signal },
   )
   const invalid = new Set(refs.filter((_, index) => refIssues[index] !== undefined))
