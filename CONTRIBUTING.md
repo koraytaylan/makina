@@ -400,10 +400,11 @@ reviewers must check these manually:
 - Hash-check evidence and checkout state between review sessions; never truncate
   logs/diffs, omit collateral edits, reuse partial acceptance or treat batch
   acceptance as whole-plan acceptance; synthesis must also be bounded. The one
-  reuse is a run's own accepted leaf batch receipt, re-issued only for
-  byte-identical batch material and coverage on the same pinned base..head and
-  reviewer model; rejections, synthesis and final acceptance are always judged
-  afresh.
+  reuse is a plan's own accepted leaf batch receipt, re-issued only for
+  byte-identical batch material judged by the same reviewer model, across fix
+  rounds, resumes and repairs; batches are content-defined at section starts so
+  unchanged material keeps its exact bytes, and rejections, synthesis and final
+  acceptance are always judged afresh.
 - Collect every valid rejection across an unchanged review level before fixing,
   preserving original reports and all findings; invalid/incomplete delivery
   never establishes coverage, aggregated fix requests remain bounded/lossless,

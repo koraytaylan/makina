@@ -10,6 +10,7 @@ import {
   integrationReceiptInstructions,
   MAX_INTEGRATION_PACKET_BYTES,
   parseIntegrationDecision,
+  partitionIntegrationMaterial,
   splitIntegrationMaterial,
 } from "../src/integrationReview.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -59,6 +60,41 @@ test("UTF-8 partitioning preserves every byte, including long lines and multi-by
   expect(() => splitIntegrationMaterial("😀", 1)).toThrow("UTF-8 scalar")
   expect(() => splitIntegrationMaterial("x", 0)).toThrow("positive integer")
   expect(splitIntegrationMaterial("")).toEqual([])
+})
+
+/** A review packet of `count` file diffs, each about `bytes` long, the `edited` one changed in place. */
+function diffPacket(count: number, bytes: number, edited = -1): string {
+  const sections = Array.from({ length: count }, (_, index) => {
+    const line = `+line ${index}\n`
+    const body = line.repeat(Math.ceil(bytes / line.length))
+    if (index === edited) {
+      return `diff --git a/f${index} b/f${index}\n@@ -1 +1 @@\n${body.replaceAll("+", "-")}`
+    }
+    return `diff --git a/f${index} b/f${index}\n@@ -1 +1 @@\n${body}`
+  })
+  return `# Range under review\n${sections.join("")}gate 'check' (true) -> exit 0\n`
+}
+
+test("content-defined partitioning is lossless, ends batches at section starts and re-batches only around an edit", () => {
+  const sectionCount = 400
+  const sectionBytes = 4096
+  const editedSection = 200
+  const before = partitionIntegrationMaterial(diffPacket(sectionCount, sectionBytes))
+  const after = partitionIntegrationMaterial(diffPacket(sectionCount, sectionBytes, editedSection))
+  expect(before.join("")).toBe(diffPacket(sectionCount, sectionBytes))
+  expect(after.join("")).toBe(diffPacket(sectionCount, sectionBytes, editedSection))
+  expect(before.length).toBeGreaterThan(1)
+  for (const batch of before) {
+    expect(Buffer.byteLength(batch)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
+    expect(["diff --git ", "gate '", "# "].some((start) => batch.startsWith(start))).toBe(true)
+  }
+  const unchanged = new Set(before)
+  const rebatched = after.filter((batch) => !unchanged.has(batch))
+  expect(rebatched.length).toBeGreaterThan(0)
+  expect(rebatched.length).toBeLessThanOrEqual(2)
+  // A section beyond the material bound is still split exactly.
+  const huge = `diff --git a/big b/big\n${"x".repeat(MAX_INTEGRATION_PACKET_BYTES * 2)}`
+  expect(partitionIntegrationMaterial(huge).join("")).toBe(huge)
 })
 
 test("small packets retain the ordinary fresh review without unnecessary batching or artifacts", async () => {
@@ -434,7 +470,7 @@ test("transport failure and cancellation never reuse accepted partial coverage",
   expect(fresh).toBeGreaterThan(1)
 })
 
-test("an interrupted review resumes from its accepted batches, but synthesis and changed scopes judge afresh", async () => {
+test("an interrupted or re-pinned review reuses accepted batches of identical material, but synthesis and changed scopes judge afresh", async () => {
   const h = await fixture()
   const ledger = { path: join(h.worktree, "receipts.json"), reviewer: "provider/reviewer" }
   const interrupted = new AbortController()
@@ -460,7 +496,6 @@ test("an interrupted review resumes from its accepted batches, but synthesis and
   // Every batch the first review accepted is reused; the rest and the final review are judged.
   expect(batches.length).toBeLessThan(total)
   expect(resumed.at(-1)?.label).toBe("final cross-cutting review")
-  // A different pinned head or reviewer model reuses nothing.
   const judgedBatches = async (input: typeof h & { ledger: typeof ledger }) => {
     const fresh: IntegrationReviewRequest[] = []
     await boundedIntegrationReview(input, (request) => {
@@ -469,9 +504,13 @@ test("an interrupted review resumes from its accepted batches, but synthesis and
     })
     return fresh.filter((request) => request.label.startsWith("batch")).length
   }
-  expect(await judgedBatches({ ...h, ledger, head: "another-oid" })).toBe(total)
+  // Byte-identical material keeps its receipts on a new pinned range (a fix round or a
+  // repaired baseline), while another reviewer model judges each distinct material once.
+  expect(await judgedBatches({ ...h, ledger, head: "another-oid" })).toBe(0)
+  const distinct = new Set(partitionIntegrationMaterial(h.packet)).size
+  expect(distinct).toBeLessThanOrEqual(total)
   expect(await judgedBatches({ ...h, ledger: { ...ledger, reviewer: "provider/other" } })).toBe(
-    total,
+    distinct,
   )
   // Trailing material that changed (such as fresh gate output) re-judges only its own batch.
   expect(await judgedBatches({ ...h, ledger, packet: `${h.packet}x` })).toBe(1)

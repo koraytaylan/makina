@@ -157,6 +157,67 @@ function assertIntegrationPacket(packet: string): void {
   }
 }
 
+/**
+ * Where a packet section starts: a file's diff, a gate's output or a heading.
+ * Batches end only at these boundaries (or inside one oversized section), so
+ * material that did not change keeps its exact batch bytes from one review to the next.
+ */
+const SECTION_START = /^(?=diff --git |gate '|# )/mu
+
+/**
+ * Expected UTF-8 bytes per content-defined batch: a section ends its batch with
+ * probability proportional to its size, so batches average this much below the
+ * material bound and a change re-batches only up to the next such boundary.
+ */
+const CONTENT_BATCH_TARGET_BYTES = 131_072
+
+/** Exclusive bound of a boundary draw: a section SHA-256's leading 32-bit word. */
+const BOUNDARY_DRAW_RANGE = 4_294_967_296
+
+/** Whether `section` ends its batch: a deterministic, size-weighted draw from its own bytes. */
+function endsContentBatch(section: string, bytes: number): boolean {
+  const draw = Buffer.from(sha256Hex(section), "hex").readUInt32BE(0)
+  return draw / BOUNDARY_DRAW_RANGE < bytes / CONTENT_BATCH_TARGET_BYTES
+}
+
+/**
+ * Exact, ordered, content-defined partition of a review packet within the
+ * material bound. Boundaries depend only on each section's own bytes, so an
+ * edit changes the batch holding it (and at most the batches up to the next
+ * content boundary) while every other batch stays byte-identical, and its
+ * remembered receipt can be re-issued. An oversized section is split exactly.
+ */
+export function partitionIntegrationMaterial(text: string, limit = MATERIAL_BYTES): string[] {
+  const batches: string[] = []
+  let batch = ""
+  let batchBytes = 0
+  const flush = () => {
+    if (batch) {
+      batches.push(batch)
+      batch = ""
+      batchBytes = 0
+    }
+  }
+  for (const section of text.split(SECTION_START)) {
+    const bytes = Buffer.byteLength(section)
+    if (bytes > limit) {
+      flush()
+      batches.push(...splitIntegrationMaterial(section, limit))
+    } else {
+      if (batchBytes + bytes > limit) {
+        flush()
+      }
+      batch += section
+      batchBytes += bytes
+      if (endsContentBatch(section, bytes)) {
+        flush()
+      }
+    }
+  }
+  flush()
+  return batches
+}
+
 /** Exact, ordered UTF-8 partitioning also handles a single huge diff line, binary patch or Unicode scalar. */
 function splitIntegrationMaterial(text: string, limit = MATERIAL_BYTES): string[] {
   if (!Number.isSafeInteger(limit) || limit <= 0) {
@@ -259,20 +320,14 @@ async function decide(
 }
 
 /**
- * The ledger key of one batch: the reviewer model, the pinned range, the batch's
- * byte coverage of the original packet and the exact bytes of its material.
+ * The ledger key of one batch: the reviewer model and the exact bytes of its
+ * material. Neither the pinned range nor the batch's offset in the packet is
+ * part of it, so byte-identical material keeps its receipt across fix rounds,
+ * resumes and repairs of the run, while synthesis and the final review, which
+ * judge the whole range, are always fresh.
  */
-function ledgerKey(context: ReviewContext, ledger: ReceiptLedger, node: ReviewNode): string {
-  return sha256Hex(
-    JSON.stringify([
-      ledger.reviewer,
-      context.base,
-      context.head,
-      node.start,
-      node.end,
-      sha256Hex(node.material),
-    ]),
-  )
+function ledgerKey(ledger: ReceiptLedger, node: ReviewNode): string {
+  return sha256Hex(JSON.stringify([ledger.reviewer, sha256Hex(node.material)]))
 }
 
 /** The run's remembered receipts; an unparsable or malformed ledger remembers nothing. */
@@ -299,7 +354,7 @@ async function readLedger(ledger: ReceiptLedger): Promise<Record<string, string>
 
 /**
  * The accepted receipt an earlier review of this run recorded for byte-identical
- * batch material on the same pinned range and reviewer model, re-issued for this
+ * batch material and the same reviewer model, re-issued for this
  * scope; never a rejection, a synthesis or a final acceptance.
  */
 async function rememberedDecision(
@@ -310,7 +365,7 @@ async function rememberedDecision(
   if (!ledger) {
     return undefined
   }
-  const summary = (await readLedger(ledger))[ledgerKey(context, ledger, node)]
+  const summary = (await readLedger(ledger))[ledgerKey(ledger, node)]
   if (summary === undefined) {
     return undefined
   }
@@ -333,7 +388,7 @@ function rememberDecision(
   }
   const { summary } = decision
   return context.ledgerWrites(async () => {
-    const receipts = { ...(await readLedger(ledger)), [ledgerKey(context, ledger, node)]: summary }
+    const receipts = { ...(await readLedger(ledger)), [ledgerKey(ledger, node)]: summary }
     const keys = Object.keys(receipts)
     for (const stale of keys.slice(0, Math.max(0, keys.length - MAX_LEDGER_RECEIPTS))) {
       delete receipts[stale]
@@ -738,7 +793,7 @@ async function boundedIntegrationReview(
   const original = await store(context, "original-packet.txt", input.packet)
   let offset = 0
   const nodes = await mapSequentially(
-    splitIntegrationMaterial(input.packet),
+    partitionIntegrationMaterial(input.packet),
     async (material, index): Promise<ReviewNode> => {
       const start = offset
       offset += Buffer.byteLength(material)

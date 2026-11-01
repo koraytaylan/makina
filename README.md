@@ -289,7 +289,8 @@ Integration review packets have a 256 KiB UTF-8 **packet-byte** envelope (not a
 token/context-limit override). Small reviews retain one fresh session; larger
 ones preserve the entire original packet—diff, instructions, every task's
 acceptance criteria and all supplied gate evidence—in private `.makina/factory/<slug>/reviews/`
-artifacts, then deliver exact ordered chunks of at most 192 KiB to fresh pinned
+artifacts, then deliver exact ordered chunks of at most 192 KiB (about 128 KiB
+on average, each ending where a file diff, gate output or heading starts) to fresh pinned
 architect reviewers, concurrently within the configured worker cap. Nothing is
 truncated or filtered to `touches`; long lines, Unicode and binary patches remain
 lossless, including paths outside task ownership hints.
@@ -312,9 +313,12 @@ missing/stale scope receipts, invalid verdicts, cancellation or provider
 rejection still fails closed; a review round without a valid verdict is retried
 without a blind code fix. A run remembers each accepted batch receipt in its
 review evidence (`receipts.json`), so a review interrupted by a reload or stop
-resumes: a batch whose exact material, byte coverage, pinned range and reviewer
-model are unchanged reuses its receipt, while rejected or changed batches, every
-synthesis tier and the final cross-cutting review are judged afresh.
+resumes, and a review after a fix round, a repair or a recovered baseline does
+not re-judge material it already accepted: a batch whose exact material and
+reviewer model are unchanged reuses its receipt (chunk boundaries depend only on
+each section's own bytes, so an edit re-batches only the material around it),
+while rejected or changed batches, every synthesis tier and the final
+cross-cutting review are judged afresh.
 Integration task proofs are content-addressed: each packet gate derives its
 input closure from the packet's touched files plus the shared proof toolchain
 and configuration, so an unchanged task proof reuses its successful host
