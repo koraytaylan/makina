@@ -440,8 +440,10 @@ reviewers must check these manually:
   retry permanent request failures as missing assistant text, leak raw response
   bodies, resubmit admitted work (including merely because waiting or extraction
   failed) or silently change role models/context limits.
-- A provider failure or interrupt after a turn's own baseline is permanent or a
-  stop.
+- A provider failure or interrupt after a turn's own baseline is permanent for
+  that conversation or a stop; a provider connection failure
+  (`provider.transport`) is never resubmitted there but, like a lost session,
+  restarts its stage in a fresh role session.
 - Compaction recovery requires host-observed exclusive admission evidence and a
   fresh completed compaction, never a summary's claims or merely the latest
   reply; intervening admissions invalidate fallback and retries preserve their
@@ -476,8 +478,9 @@ reviewers must check these manually:
 - Retry, merge, amendment and integration-round budgets are validated checkpoint
   fields that survive intermediate successes and resumes.
 - Charge a retry only once the attempt is judged, never for a requested stop.
-- A role session lost other than to a stop spends no retry or merge budget, only
-  the bounded `MAX_ROLE_SESSION_RECOVERIES` budget (`src/factoryContext.ts`).
+- A role session lost other than to a stop, or whose turn lost its provider
+  connection, spends no retry or merge budget, only the bounded
+  `MAX_ROLE_SESSION_RECOVERIES` budget (`src/factoryContext.ts`).
 - A fresh invocation resets only the no-progress (`stalled`), session-recovery
   and review-recovery counters; cumulative rounds keep counting toward the
   ceiling.

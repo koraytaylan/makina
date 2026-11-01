@@ -19,6 +19,7 @@ import {
   publishProgress,
   repairFactoryPlanRecord,
   resolvedRoleModel,
+  roleSessionLossLabel,
   roleTurnOptions,
   runArchitectScope,
   runStopRequested,
@@ -59,7 +60,7 @@ import {
   integrationFinalReviewPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
-import { roleMilestone, SessionNoReplyError } from "./sessions.ts"
+import { roleMilestone, SessionNoReplyError, SessionTransportError } from "./sessions.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
@@ -1066,9 +1067,10 @@ function integrationVerdict(options: {
     turn: (sessionId) => integrationVerdictAttempt(deps, sessionId, options),
     onSuccess: (decision) => Promise.resolve(decision),
     // A lost review session falls through to the round-level recovery instead.
-    restartable: (error) => error instanceof SessionNoReplyError,
-    restartLog: (_error, attempt) =>
-      `Integration review round ${round}${scope}: no assistant reply; retrying the scope in a fresh review session (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS})`,
+    restartable: (error) =>
+      error instanceof SessionNoReplyError || error instanceof SessionTransportError,
+    restartLog: (error, attempt) =>
+      `Integration review round ${round}${scope}: the review session ${roleSessionLossLabel(error)}; retrying the scope in a fresh review session (${attempt + 1}/${MAX_SCOPE_SESSION_RESTARTS})`,
   })
 }
 

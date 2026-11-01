@@ -30,6 +30,7 @@ import {
   SessionInterruptedError,
   SessionLostError,
   SessionNoReplyError,
+  SessionTransportError,
   type SpawnOptions,
   spawnSession,
 } from "./sessions.ts"
@@ -122,7 +123,11 @@ const PRIOR_FINDING_TRUNCATION_MARKER = "…"
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
 function isRecoverableRoleSession(error: unknown): boolean {
-  return error instanceof SessionLostError || error instanceof SessionNoReplyError
+  return (
+    error instanceof SessionLostError ||
+    error instanceof SessionNoReplyError ||
+    error instanceof SessionTransportError
+  )
 }
 
 /**
@@ -131,6 +136,9 @@ function isRecoverableRoleSession(error: unknown): boolean {
  * host no longer has.
  */
 function roleSessionLossLabel(error: unknown): string {
+  if (error instanceof SessionTransportError) {
+    return "lost its provider connection"
+  }
   return error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"
 }
 

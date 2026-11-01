@@ -3,6 +3,7 @@ import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { doublingBackoffMs, RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
+import { isRecoverableRoleSession } from "../src/factoryContext.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
 import type { SessionInfo, TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
 import {
@@ -19,6 +20,7 @@ import {
   type SessionApi,
   SessionLostError,
   SessionNoReplyError,
+  SessionTransportError,
   SessionTurnError,
   selectedSessionModel,
   sessionCheckoutRoot,
@@ -940,6 +942,25 @@ test.each([
     await expect(turn).rejects.toThrow(text)
   },
 )
+
+test("a provider connection failure is a fresh-session-recoverable failed turn, never resubmitted", async () => {
+  const api = failedTurnApi({ type: "provider.transport", message: "getaddrinfo EAI_AGAIN host" })
+  const turn = promptAndExtract(api, "developer", "implement", { retries: 2, backoffMs: 1 })
+  await expect(turn).rejects.toBeInstanceOf(SessionTransportError)
+  await expect(turn).rejects.toThrow("provider.transport: getaddrinfo EAI_AGAIN host")
+  expect(api.prompts).toHaveLength(1)
+  expect(isRecoverableRoleSession(await turn.catch((error: unknown) => error))).toBe(true)
+  const permanent = promptAndExtract(
+    failedTurnApi({ type: "provider.invalid-request", message: "context rejected" }),
+    "developer",
+    "implement",
+    { retries: 2, backoffMs: 1 },
+  )
+  const failure = await permanent.catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SessionTurnError)
+  expect(failure).not.toBeInstanceOf(SessionTransportError)
+  expect(isRecoverableRoleSession(failure)).toBe(false)
+})
 
 test("a recovered assistant continuation supersedes an earlier failed provider attempt in the same turn", async () => {
   const api = new Fake()

@@ -44,7 +44,7 @@ import { acceptanceChecks, architectTaskChecks, taskChecks } from "../src/planCh
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
-import { type SessionApi, SessionInterruptedError } from "../src/sessions.ts"
+import { type SessionApi, SessionInterruptedError, SessionTransportError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
 import { emptyTokens, totalTokens } from "../src/tokenUsage.ts"
@@ -1458,6 +1458,32 @@ test("a vanished developer session restarts the stage without spending a develop
   expect(task?.developerFailures ?? []).toHaveLength(0)
   expect(task?.transientRetries).toBe(1)
   expect(h.logs.some((line) => line.includes("restarting the stage in a fresh session"))).toBe(true)
+})
+
+test("a developer turn that lost its provider connection restarts the stage without spending a developer retry", async () => {
+  let developers = 0
+  const h = await harness("transport-developer-session", "true", {
+    develop: ({ prompt }) => {
+      developers += 1
+      if (developers === 1) {
+        throw new SessionTransportError("provider.transport: getaddrinfo EAI_AGAIN host")
+      }
+      return devWork(prompt)
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(task?.developerFailureCount ?? 0).toBe(0)
+  expect(task?.developerFailures ?? []).toHaveLength(0)
+  expect(task?.transientRetries).toBe(1)
+  expect(
+    h.logs.some((line) =>
+      line.includes("role session lost its provider connection at develop; restarting the stage"),
+    ),
+  ).toBe(true)
 })
 
 /** Delete the live task coordinator for one task file, as the host would on a session deletion. */

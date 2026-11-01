@@ -254,7 +254,12 @@ moves a branch, index, checkout or checkpoint.
 Native assistant/idle failure records retain their error type, HTTP status and
 message rather than becoming “no assistant reply”; terminal turn failures and
 permanent admission rejections are surfaced immediately, without observation
-retry churn or automatic model/context-limit changes. Uncertain transport errors
+retry churn or automatic model/context-limit changes. A turn whose provider
+connection failed (`provider.transport`, such as a DNS or connection reset after
+the host's own retries) is not resubmitted in that conversation: like a lost
+session, its stage restarts in a fresh role session within the task's session
+recovery budget, so it never costs a developer, review or merge attempt.
+Uncertain transport errors
 still use bounded idempotent admission/observation retries, and failures still
 require bounded architect resolution plus independent acceptance.
 Auto-compaction may remove the admitted request from effective context: the native

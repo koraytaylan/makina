@@ -242,6 +242,31 @@ class SessionLostError extends TransientError {}
  */
 class SessionNoReplyError extends TransientError {}
 
+/**
+ * A turn the provider connection failed before the model answered (DNS,
+ * connect or reset, after the host's own retries). It stays a failed turn of
+ * that conversation, never resubmitted there, but the owning stage restarts in
+ * a fresh role session within the bounded session-recovery budget instead of
+ * charging the role's attempt.
+ */
+export class SessionTransportError extends SessionTurnError {}
+
+/** The host error type of a provider connection failure. */
+const PROVIDER_TRANSPORT_ERROR_TYPE = "provider.transport"
+
+/** The failed-turn error a host diagnostic is: a transport failure or any other failed turn. */
+function failedTurnError(error: unknown): SessionTurnError {
+  const message = formatTurnError(error)
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { type?: unknown }).type === PROVIDER_TRANSPORT_ERROR_TYPE
+  ) {
+    return new SessionTransportError(message)
+  }
+  return new SessionTurnError(message)
+}
+
 /** A session turn the host cancellation interrupted: fallout of a stop, not a role failure. */
 class SessionInterruptedError extends TransientError {}
 
@@ -1242,7 +1267,7 @@ function assertTurnSucceeded(
       throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
     }
     if (outcome === "failed") {
-      throw new SessionTurnError(formatTurnError(message.error))
+      throw failedTurnError(message.error)
     }
     if (outcome === "succeeded") {
       return
