@@ -41,7 +41,9 @@ export interface SandboxProbe {
 export interface Confinement {
   /** The role's checkout, the one part of the repository it may write. */
   checkout: string
-  /** The repository's owning checkout root (see owningCheckoutRoot), read-only except the checkout inside it. */
+  /**
+   * The repository's main working tree (see commonDirectoryAndOwner), read-only except the checkout inside it.
+   */
   repository: string
   /** The role checkout's own Git directory, which Git updates for that checkout's index. */
   gitDirectory: string

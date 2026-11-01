@@ -1047,6 +1047,13 @@ than prevents, does not undo the write, and cannot see ignored paths or other
 worktrees, so a missed restore still leaves the next run refusing a dirty tree.
 A role whose directory is not a Git checkout cannot have its confinement
 resolved, so that role session fails to start.
+A repository whose Git directory is separate from its working tree (`git init
+--separate-git-dir`) must record that working tree in `core.worktree` (`git config
+core.worktree <main working tree>`): Git records no main working tree for such a
+repository otherwise, so its linked roles refuse to start with the name of the
+missing `core.worktree`, and nothing is guessed. Without bubblewrap, a write a role
+makes to that main working tree is detected after its command runs, not prevented:
+the file stays written, the command fails with the refusal, and the role must restore it.
 
 Confinement is a guardrail against a model writing in the wrong place, not a
 security boundary: a role still has your user's access to everything outside

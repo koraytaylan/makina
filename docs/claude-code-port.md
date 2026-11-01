@@ -147,6 +147,9 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      write or search another role's state;
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.
+   - the main working tree of a repository whose Git directory is separate is the
+     one its `core.worktree` records; a role refuses to start when none is recorded,
+     and confinement is never guessed from the layout.
 
    The static `--allowedTools` and `--disallowedTools` lists are a second fence.
    The original design put this in a `--plugin-dir` mod; the documented command

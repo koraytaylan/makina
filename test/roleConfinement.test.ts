@@ -68,6 +68,8 @@ async function separateGitDirectoryCheckout(base: string) {
   await gitOk(main, ["config", "user.email", "test@example.invalid"])
   await gitOk(main, ["config", "user.name", "test"])
   await gitOk(main, ["config", "commit.gpgsign", "false"])
+  // Git records no main working tree for a separate Git directory; confinement needs it recorded.
+  await gitOk(main, ["config", "core.worktree", main])
   await writeFile(join(main, "README"), "readme\n")
   await commitAll(main, "test: init")
   const checkout = join(main, ".makina", "factory", "plan", "wt", "task")
@@ -106,6 +108,22 @@ const READ_ONLY = "Read-only file system"
 describe.skipIf(!(await sandboxAvailable(process.cwd())))(
   "with a bubblewrap sandbox over Git",
   () => {
+    test("a linked checkout of a separate Git directory cannot write the main working tree it lives in", async () => {
+      const h = await fixture()
+      const { main, checkout } = await separateGitDirectoryCheckout(await realpath(await scratch()))
+      const architect = await h.spawn(checkout, [], true)
+      const stray = join(main, "stray")
+      await expect(h.hooks.shell(architect, `printf stray > ${stray}`, checkout)).rejects.toThrow(
+        READ_ONLY,
+      )
+      await expect(h.hooks.write(architect, stray, "stray")).rejects.toThrow(
+        `refused: ${stray} is outside your checkout ${checkout}`,
+      )
+      await expect(access(stray)).rejects.toThrow("ENOENT")
+      await h.hooks.shell(architect, "printf ok > inside", checkout)
+      expect(await readFile(join(checkout, "inside"), "utf8")).toBe("ok")
+    })
+
     test("a linked checkout of a repository with a separate Git directory cannot write that directory's refs or config", async () => {
       const h = await fixture()
       const base = await realpath(await scratch())
@@ -175,6 +193,25 @@ test("without a sandbox, a role shell command that changed the main working tree
       h.hooks.shell(architect, `printf stray > ${join(h.root, "stray")}`, checkout),
     ).rejects.toThrow("is outside your checkout")
     await h.hooks.shell(architect, "printf ok > inside", checkout)
+  } finally {
+    probe.probe = saved
+  }
+})
+
+test("without a sandbox, a separate-Git-directory role's write to its main working tree is detected after it runs, not prevented", async () => {
+  const h = await fixture()
+  const { main, checkout } = await separateGitDirectoryCheckout(await realpath(await scratch()))
+  const probe = reloadSafeRegistry<SandboxProbe>(SANDBOX_REGISTRY_KEY, () => ({}))
+  const saved = probe.probe
+  probe.probe = Promise.resolve(false)
+  try {
+    const architect = await h.spawn(checkout, [], true)
+    const stray = join(main, "stray")
+    await expect(h.hooks.shell(architect, `printf stray > ${stray}`, checkout)).rejects.toThrow(
+      `refused: ${main} is outside your checkout`,
+    )
+    // The limit, stated in the role's documentation: the write landed before the refusal and nothing undoes it.
+    expect(await readFile(stray, "utf8")).toBe("stray")
   } finally {
     probe.probe = saved
   }

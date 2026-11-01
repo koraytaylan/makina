@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
 import process from "node:process"
 import type { Writable } from "node:stream"
+import { asRefusal } from "./errorMessage.ts"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { noop } from "./noop.ts"
@@ -472,10 +473,12 @@ function ownerOfQuery(result: RunResult): string | undefined {
 }
 
 /**
- * The shared Git directory of the repository containing `cwd` together with its owning checkout root. The
- * `--git-common-dir` query runs once; only a common directory not named `.git` (a separate Git directory)
- * costs a second query, for the work tree root.
- * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics, including outside a work tree.
+ * The shared Git directory of the repository containing `cwd` together with its main working tree. The
+ * `--git-common-dir` query runs once; the owner is the parent of a common directory named `.git`, and for
+ * a separate Git directory (named otherwise) the main working tree its `core.worktree` records, never the
+ * checkout `cwd` is in, which may be a linked worktree.
+ * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics, including outside a work tree;
+ * a refusal when the separate Git directory records no main working tree that shares it.
  */
 export async function commonDirectoryAndOwner(
   cwd: string,
@@ -484,9 +487,44 @@ export async function commonDirectoryAndOwner(
   if (result.code !== 0) {
     throw exitFailure(COMMON_DIR_QUERY, cwd, result)
   }
-  const owner = ownerOfQuery(result) ?? (await repositoryRoot(cwd))
-  return { common: result.stdout.trim(), owner }
+  const common = result.stdout.trim()
+  const owner = ownerOfQuery(result) ?? (await recordedMainWorktree(cwd, common))
+  return { common, owner }
 }
+
+/** The key Git reads for a separate Git directory's main working tree. */
+const CORE_WORKTREE_KEY = "core.worktree"
+
+/**
+ * The main working tree a separate shared Git directory records in `core.worktree`. Git's worktree listing
+ * names the Git directory itself for such a repository, so this key is the only Git data naming the tree. The
+ * recorded tree is accepted only when it is a work tree whose shared Git directory is `common`.
+ * @throws {Error} `refused:` when no tree is recorded or the recorded path is not a work tree of `common`.
+ */
+async function recordedMainWorktree(cwd: string, common: string): Promise<string> {
+  const recorded = await git(cwd, ["config", "--path", "--get", CORE_WORKTREE_KEY])
+  if (recorded.code === GIT_CONFIG_UNSET_EXIT_CODE) {
+    throw new Error(
+      asRefusal(`${cwd} has a separate Git directory ${common} that records no main working tree`),
+    )
+  }
+  if (recorded.code !== 0) {
+    throw exitFailure(["config", "--path", "--get", CORE_WORKTREE_KEY], cwd, recorded)
+  }
+  const candidate = posix.resolve(common, recorded.stdout.trim())
+  const owner = await tryRepositoryRoot(candidate)
+  if (owner === undefined || (await git(owner, COMMON_DIR_QUERY)).stdout.trim() !== common) {
+    throw new Error(
+      asRefusal(
+        `${candidate} is recorded as the main working tree of ${common}, but is not a work tree of it`,
+      ),
+    )
+  }
+  return owner
+}
+
+/** `git config --get` reports an unset key with this exit code. */
+const GIT_CONFIG_UNSET_EXIT_CODE = 1
 
 /** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */
 const NOT_ANCESTOR_EXIT_CODE = 1

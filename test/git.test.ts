@@ -349,6 +349,69 @@ test("a bare repository answers the common-directory query without a work tree, 
   expect(await owningFailure(bare)).toBe(`refused: ${bare} is not a git repository`)
 })
 
+/** A repository whose Git directory lies outside its main working tree, with one linked checkout under the main tree. */
+async function separateGitDirectory(): Promise<{ main: string; gitDir: string; linked: string }> {
+  const base = await realpath(await scratchDirectory())
+  const main = join(base, "main")
+  const gitDir = join(base, "git-dir")
+  await mkdir(main)
+  await gitOk(main, ["init", "-q", "--separate-git-dir", gitDir])
+  await gitOk(main, ["config", "user.email", "test@example.invalid"])
+  await gitOk(main, ["config", "user.name", "test"])
+  await gitOk(main, ["config", "commit.gpgsign", "false"])
+  await writeFile(join(main, "README"), "readme\n")
+  await commitAll(main, "test: init")
+  const linked = join(main, ".makina", "factory", "0003-sep", "wt", "task")
+  await mkdir(dirname(linked), { recursive: true })
+  await gitOk(main, ["worktree", "add", "-q", "--detach", linked])
+  return { main, gitDir, linked }
+}
+
+test("a separate Git directory's owner is the main working tree its core.worktree records, never the linked checkout", async () => {
+  const { main, gitDir, linked } = await separateGitDirectory()
+  await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", main])
+  expect(await commonDirectoryAndOwner(linked)).toEqual({ common: gitDir, owner: main })
+  expect(await commonDirectoryAndOwner(main)).toEqual({ common: gitDir, owner: main })
+})
+
+test("a separate Git directory that records no main working tree is refused, never owned by the linked checkout", async () => {
+  const { gitDir, linked } = await separateGitDirectory()
+  const message = await commonFailure(linked)
+  expect(message).toBe(
+    `refused: ${linked} has a separate Git directory ${gitDir} that records no main working tree`,
+  )
+})
+
+test("a recorded main working tree that is gone fails closed, naming its path", async () => {
+  const { main, gitDir } = await separateGitDirectory()
+  await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", main])
+  await rm(main, { recursive: true, force: true })
+  const message = await commonFailure(gitDir)
+  expect(message).toContain(`git rev-parse --show-toplevel failed in ${main}`)
+})
+
+test("a recorded main working tree of another repository is refused by its path", async () => {
+  const { gitDir, main } = await separateGitDirectory()
+  const other = join(await scratchDirectory(), "other")
+  await mkdir(other)
+  await initTestRepository(other)
+  await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", other])
+  expect(await commonFailure(gitDir)).toBe(
+    `refused: ${other} is recorded as the main working tree of ${gitDir}, but is not a work tree of it`,
+  )
+})
+
+test("a recorded main working tree that exists but is not a work tree of the Git directory is refused by its path", async () => {
+  const { main, gitDir } = await separateGitDirectory()
+  const stranger = join(await scratchDirectory(), "stranger")
+  await mkdir(stranger)
+  await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", stranger])
+  const message = await commonFailure(gitDir)
+  expect(message).toBe(
+    `refused: ${stranger} is recorded as the main working tree of ${gitDir}, but is not a work tree of it`,
+  )
+})
+
 /** The message `commonDirectoryAndOwner` rejects with for `cwd`; a resolved call fails the test. */
 async function commonFailure(cwd: string): Promise<string> {
   try {
