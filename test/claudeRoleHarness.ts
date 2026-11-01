@@ -21,11 +21,16 @@ import { initTestRepository, removeFixtures, scratchInto } from "./execution.ts"
  */
 const roleHookDirectories: string[] = []
 
-/** A role's checkout linked into a repository at `.makina/checkout`, as a task checkout is. */
-async function linkedCheckout(root: string): Promise<string> {
+/** Commits the fixture files every role checkout starts from. */
+async function seedRepository(root: string): Promise<void> {
   await writeFile(join(root, "README.md"), "fixture\n")
   await writeFile(join(root, ".gitignore"), ".makina/\n")
   await commitAll(root, "test: seed repository")
+}
+
+/** A role's checkout linked into a repository at `.makina/checkout`, as a task checkout is. */
+async function linkedCheckout(root: string): Promise<string> {
+  await seedRepository(root)
   await mkdir(join(root, ".makina"))
   const checkout = join(root, ".makina", "checkout")
   await gitOk(root, ["worktree", "add", "-q", "--detach", checkout])
@@ -180,11 +185,23 @@ export function roleSpec(f: Fixture, rules: PermissionRule[], confined = true): 
   }
 }
 
-/** A role with the given rules, its rules file written as the engine writes it. */
-export async function fixture(rules: PermissionRule[], confined = true): Promise<Fixture> {
+/**
+ * A role with the given rules, its rules file written as the engine writes it. A `mainTree` role's checkout
+ * is the repository's main working tree, whose `.git` is the shared Git directory; otherwise it is a linked checkout.
+ */
+export async function fixture(
+  rules: PermissionRule[],
+  confined = true,
+  mainTree = false,
+): Promise<Fixture> {
   const root = await scratch()
   await initTestRepository(root)
-  const checkout = await linkedCheckout(root)
+  let checkout = root
+  if (mainTree) {
+    await seedRepository(root)
+  } else {
+    checkout = await linkedCheckout(root)
+  }
   const stateRoot = await scratch()
   const stateDir = join(stateRoot, "role")
   await mkdir(stateDir)

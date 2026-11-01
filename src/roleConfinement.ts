@@ -82,6 +82,11 @@ export function confinementRefusal(path: string, confinement: Confinement): stri
   return `refused: ${path} is outside your checkout ${confinement.checkout}; a factory role writes only inside its own checkout, and the rest of the repository is read-only to it`
 }
 
+/** The refusal a confined role receives for an edit inside the shared Git directory, which no role writes. */
+export function sharedGitRefusal(path: string, confinement: Confinement): string {
+  return `refused: ${path} is inside the shared Git directory ${confinement.commonDirectory}, which is read-only to this role`
+}
+
 /**
  * A path the sandboxed shell must not see: a directory is hidden behind an empty tmpfs, a file
  * behind /dev/null. Both must exist when the command runs.
