@@ -675,6 +675,13 @@ and verified document repairs are committed only on the current branch without i
 unrelated staged files, creating branches, or automatically implementing.
 This is model-driven work, not a zero-spend status rewrite; a genuinely unfinished
 dependency is reported as still blocked even when its records are consistent.
+After every repair pass that reports COMPLETE, the host runs this same recovery
+itself for each targeted plan with a failed or stopped saved run, before the
+independent review, so no repair attempt is spent re-pinning a saved baseline
+its own commits advanced; when the repair changed the published plan record
+after the run's in-run amendment, that reviewed record supersedes the amendment
+instead of being refused as drift. A recovery failure returns the repair to an
+architect pass with the host's reason, before any reviewer starts.
 
 `/makina` runs from the same TUI entry using the dashboard session panel
 (`src/opencode/tuiDashboard.tsx`); plan review has no separate full-page route or command.

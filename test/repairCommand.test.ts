@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { attemptRecordDirectory } from "../src/attemptRecord.ts"
-import { saveCheckpoint } from "../src/checkpoint.ts"
+import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
 import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
@@ -756,7 +756,37 @@ test("a driver failure with an unconfirmed coordinator finish retries the finish
   expect(coordinatorFinishes(h)).toBe(RETRIED_FINISH)
 })
 
-test("a partial documentation fix and ACCEPT cannot hide an unresolved continuation failure", async () => {
+test("a host baseline recovery failure after a repair rejects it before any reviewer, leaving the saved run unchanged", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  const rewritten = (
+    await gitOk(h.root, ["commit-tree", "HEAD^{tree}", "-m", "test: rewritten base"])
+  ).trim()
+  await saveCheckpoint(h.root, {
+    slug: "0004-target",
+    planDir: "docs/plans/0004-target",
+    baseBranch: "main",
+    base: rewritten,
+    phase: "stopped",
+    planBranch: "plan/0004-target",
+    integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    tasks: {},
+  })
+  const state = await readFile(join(slugDir(h.root, "0004-target"), "state.json"), "utf8")
+  await h.invoke("repair repeated checks")
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Host baseline recovery after the repair failed")
+  expect(result.error).toContain(`saved base ${rewritten} is no longer an ancestor`)
+  expect(
+    h.create.mock.calls.some(([input]) => String(input?.title).startsWith("Architect review")),
+  ).toBe(false)
+  expect(await readFile(join(slugDir(h.root, "0004-target"), "state.json"), "utf8")).toBe(state)
+})
+
+test("the host re-pins a repaired run's saved base itself, and ACCEPT still cannot hide an unresolved readiness failure", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
   const base = (await gitOk(h.root, ["rev-parse", "HEAD"])).trim()
@@ -778,9 +808,14 @@ test("a partial documentation fix and ACCEPT cannot hide an unresolved continuat
   await h.invoke("repair repeated checks")
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
-  expect(result.error).toContain("Implementation cannot resume safely")
-  // The reviewer finished; the host's own continuation proof is what failed.
+  // The base the repair's own commit advanced is recovered by the host, not left to a role.
+  expect(result.error).not.toContain("Implementation cannot resume safely")
+  expect((await loadCheckpoint(h.root, "0004-target"))?.base).toBe(
+    (await gitOk(h.root, ["rev-parse", "HEAD"])).trim(),
+  )
+  // The reviewer finished; the host's own readiness proof is what failed.
   expect(result.error).toContain("Host continuation proof failed after independent ACCEPT")
+  expect(result.error).toContain("preflight_checks")
   expect(result.error).not.toContain("Role execution failed")
   expect(
     h.create.mock.calls.some(([input]) => String(input?.title).startsWith("Architect review")),

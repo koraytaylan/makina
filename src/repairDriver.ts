@@ -37,7 +37,7 @@ import { existingPlans, parsePlanNumber } from "./planNumbers.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir, relativeInside } from "./planPaths.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
-import { verifyFactoryRunRecovery } from "./recover.ts"
+import { recoverRepairedRun, verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { type PromptOptions, promptAndExtract, type SessionApi, taskRoleApi } from "./sessions.ts"
@@ -178,11 +178,42 @@ class RepairDriver implements TaskDriver {
     if (report.status !== "COMPLETE") {
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
     }
+    let recovered: string[]
+    try {
+      recovered = await this.recoverBaselines()
+    } catch (error) {
+      signal.throwIfAborted()
+      return this.reject(`Host baseline recovery after the repair failed: ${errorMessage(error)}`)
+    }
     this.revision = await hostRepairSnapshot(this.checkout)
     this.stage = "review"
-    return this.progress(
-      `Worker report (not acceptance):\n${this.report}\nAn independent reviewer must now verify the targeted plans and original refusal.`,
+    const evidence = [`Worker report (not acceptance):\n${this.report}`]
+    if (recovered.length > 0) {
+      evidence.push(`Host baseline recovery:\n${recovered.join("\n")}`)
+    }
+    evidence.push(
+      "An independent reviewer must now verify the targeted plans and original refusal.",
     )
+    return this.progress(evidence.join("\n"))
+  }
+
+  /**
+   * Recover every required target's saved run onto the base the repair left, before
+   * the review snapshot, so the reviewer judges and the host proves the recovered run.
+   * A planning batch has no saved run.
+   */
+  private async recoverBaselines(): Promise<string[]> {
+    if (this.options.draft) {
+      return []
+    }
+    const reports: string[] = []
+    await forEachSequentially(this.required, async (target) => {
+      const report = await recoverRepairedRun(this.options.root, target)
+      if (report !== undefined) {
+        reports.push(report)
+      }
+    })
+    return reports
   }
 
   private async review(

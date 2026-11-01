@@ -29,6 +29,7 @@ import { loadPlan, withFrontmatter } from "../src/plan.ts"
 import {
   preserveIntegrationEdits,
   recoverFactoryRun,
+  recoverRepairedRun,
   verifiedExecutionBaseline,
   verifyFactoryRunAdmission,
   verifyFactoryRunRecovery,
@@ -51,7 +52,8 @@ setDefaultTimeout(RECOVERY_TEST_TIMEOUT_MS)
 
 const SLUG = "0004-recovery"
 const REL = `docs/plans/${SLUG}`
-const TWO_REPAIR_REVIEW_ROUNDS = 4
+/** Sessions one repair round spawns: its architect and its independent reviewer. */
+const ONE_REPAIR_REVIEW_ROUND = 2
 /** The fixture's factory settings: its base branch is `develop`. */
 const DEVELOP_FACTORY_CONFIG = `base_branch = "develop"\n`
 /** Larger than any pipe buffer, so Git exits before consuming it. */
@@ -525,15 +527,14 @@ test("continuation proof refuses unsafe targets, live locks and user edits witho
   expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(checkpoint)
 })
 
-test("repair drives a partial success back to an architect, fixes the run, and only then accepts fresh review", async () => {
+test("repair recovers the stale saved baseline itself, so one architect pass and one fresh review accept it", async () => {
   const h = await fixture()
   await mkdir(join(h.taskPath, "src"))
   await writeFile(join(h.taskPath, "src/b.ts"), "export const b = true\n")
   await commitAll(h.taskPath, "chore: fixture")
   await repairFeasibilityManifest(h.root)
   const sessions = repairSessionHarness(h.root)
-  let passes = 0
-  sessions.setWorker(async (role, text) => {
+  sessions.setWorker(async (role) => {
     if (role === "reviewer") {
       await gitOk(h.root, ["diff", "--check"])
       const review = JSON.stringify({
@@ -543,12 +544,6 @@ test("repair drives a partial success back to an architect, fixes the run, and o
         checks: [{ command: "git diff --check", exitCode: 0, output: "" }],
       })
       return `Independently verified.\n\`\`\`json\n${review}\n\`\`\`\nReview finished.`
-    }
-    const hadPass = passes > 0
-    passes += 1
-    if (hadPass) {
-      expect(text).toContain("Implementation cannot resume safely")
-      await recoverFactoryRun(h.root, "4")
     }
     return `All verification passed.\n\`\`\`json\n${completeReport("Document fix complete")}\n\`\`\``
   })
@@ -571,14 +566,12 @@ test("repair drives a partial success back to an architect, fixes the run, and o
   })
   const { signal } = new AbortController()
   try {
-    expect(await driver.advance("", signal)).toMatchObject({ stage: "review" })
-    const rejected = await driver.advance("", signal)
-    expect(rejected.stage).toBe("architect")
-    expect(rejected.done).toBe(false)
-    expect((await driver.advance("Fix the remaining failure", signal)).stage).toBe("review")
+    const repaired = await driver.advance("", signal)
+    expect(repaired.stage).toBe("review")
+    expect(repaired.evidence).toContain(`Host baseline recovery:\nRecovered ${SLUG}`)
     expect((await driver.advance("Verify safe continuation", signal)).outcome?.ok).toBe(true)
     await verifyFactoryRunRecovery(h.root, SLUG)
-    expect(sessions.create).toHaveBeenCalledTimes(TWO_REPAIR_REVIEW_ROUNDS)
+    expect(sessions.create).toHaveBeenCalledTimes(ONE_REPAIR_REVIEW_ROUND)
   } finally {
     await driver.dispose()
   }
@@ -1046,6 +1039,35 @@ test("recovery refuses a published plan record that drifted after the approved a
     "published plan record changed after the approved amendment",
   )
   expect(await revParse(h.path, "HEAD")).toBe(amendment)
+  expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
+})
+
+test("a repair's recovery lets its changed published plan record supersede the in-run amendment", async () => {
+  const h = await completedFixture()
+  await writeFile(join(h.path, REL, "SCOPE.md"), "# Amended scope\n")
+  const amendment = await commitAll(h.path, "chore: fixture")
+  h.checkpoint.planApproved = amendment
+  await saveCheckpoint(h.root, h.checkpoint)
+  await writeFile(join(h.root, REL, "SCOPE.md"), "# Repaired published scope\n")
+  const repaired = await commitAll(h.root, "chore: fixture")
+  const report = await recoverRepairedRun(h.root, SLUG)
+  expect(report).toContain(`Recovered ${SLUG} at ${repaired}`)
+  expect(report).toContain(
+    "the repaired published plan record superseded the run's in-run amendment",
+  )
+  const saved = await loadCheckpoint(h.root, SLUG)
+  expect(saved?.planApproved).toBeUndefined()
+  expect(saved?.base).toBe(repaired)
+  expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Repaired published scope\n")
+  await verifyFactoryRunRecovery(h.root, SLUG)
+})
+
+test("a repair's recovery skips a plan without a recoverable saved run", async () => {
+  const h = await fixture()
+  h.checkpoint.phase = "landed"
+  await saveCheckpoint(h.root, h.checkpoint)
+  const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
+  expect(await recoverRepairedRun(h.root, SLUG)).toBeUndefined()
   expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)
 })
 

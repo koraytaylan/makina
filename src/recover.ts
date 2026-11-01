@@ -555,8 +555,22 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
   }
 }
 
+/** How a baseline recovery treats an in-run amendment the published record has since changed. */
+interface RecoveryOptions {
+  /**
+   * Set only by a host-driven stopped-run repair, whose independently reviewed
+   * published record then supersedes the run's earlier in-run amendment instead
+   * of refusing as drift.
+   */
+  repairSupersedesAmendment?: boolean
+}
+
 /** Recover stale run baselines without starting workers or discarding preserved implementation. */
-async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
+async function recoverFactoryRun(
+  directory: string,
+  requested: string,
+  options: RecoveryOptions = {},
+): Promise<string> {
   const root = await repositoryRoot(directory)
   const dir = await resolvePlanDir(root, requested)
   // Publication is checked before the plan is parsed, as implementation admission does.
@@ -564,10 +578,57 @@ async function recoverFactoryRun(directory: string, requested: string): Promise<
   const plan = await loadPlan(dir)
   const release = await acquireLock(root, plan.slug)
   try {
-    return await recoverLocked(root, plan)
+    return await recoverLocked(root, plan, options)
   } finally {
     await release()
   }
+}
+
+/**
+ * The host's own baseline recovery after a completed repair pass, so no repair
+ * attempt has to re-pin the saved run onto the base its own commits advanced:
+ * a failed or stopped saved run is recovered onto the current base, and a plan
+ * record the repair changed supersedes the run's in-run amendment. Returns the
+ * recovery report, or undefined when the plan has no recoverable saved run.
+ */
+export async function recoverRepairedRun(root: string, slug: string): Promise<string | undefined> {
+  const checkpoint = await loadCheckpoint(root, slug)
+  if (!(checkpoint && recoverablePhase(checkpoint))) {
+    return undefined
+  }
+  return await recoverFactoryRun(root, slug, { repairSupersedesAmendment: true })
+}
+
+/**
+ * Drop the run's in-run amendment pointer when a repair changed the published
+ * plan record after it, so recovery refreshes records from that repaired
+ * record; returns whether it did. Without the repair option the drift still
+ * refuses in {@link recoveryContext}.
+ */
+async function supersedeAmendmentForRepair(
+  root: string,
+  checkpoint: Checkpoint,
+  base: string,
+  options: RecoveryOptions,
+): Promise<boolean> {
+  if (!(options.repairSupersedesAmendment && checkpoint.planApproved)) {
+    return false
+  }
+  if ((await amendmentDrift(root, checkpoint, checkpoint.planApproved, base)).length === 0) {
+    return false
+  }
+  checkpoint.planApproved = undefined
+  return true
+}
+
+/** How the published plan record at `base` differs from the record the in-run amendment `approved` was made on. */
+function amendmentDrift(
+  root: string,
+  checkpoint: Checkpoint,
+  approved: string,
+  base: string,
+): Promise<string[]> {
+  return planRecordIntegrityIssues(root, checkpoint.planDir, base, `${approved}^`)
 }
 
 /**
@@ -606,7 +667,7 @@ async function assertRecoverableBase(
   return base
 }
 
-async function recoverLocked(root: string, plan: Plan): Promise<string> {
+async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions): Promise<string> {
   const checkpoint = await loadCheckpoint(root, plan.slug)
   if (!checkpoint) {
     return `No saved run to recover for ${plan.slug}.`
@@ -615,12 +676,17 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
     throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
   }
   const base = await assertRecoverableBase(root, plan, checkpoint)
+  const superseded = await supersedeAmendmentForRepair(root, checkpoint, base, options)
   const { checkouts, adopted, actions } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
     mode: "recover",
   })
+  if (superseded) {
+    actions.unshift("the repaired published plan record superseded the run's in-run amendment")
+  }
   const mutations = actions.map((action) => `; ${action}`).join("")
   if (
+    !superseded &&
     checkpoint.base === base &&
     adopted.size === 0 &&
     (await checkoutsCurrent(root, checkouts, base))
@@ -901,12 +967,7 @@ async function recoveryContext(
   // authorized amendment supplies a later approved revision.
   const approved = checkpoint.planApproved ?? base
   if (checkpoint.planApproved) {
-    const drift = await planRecordIntegrityIssues(
-      root,
-      checkpoint.planDir,
-      base,
-      `${checkpoint.planApproved}^`,
-    )
+    const drift = await amendmentDrift(root, checkpoint, checkpoint.planApproved, base)
     if (drift.length > 0) {
       throw new Error(
         `refused: published plan record changed after the approved amendment; reconcile it before recovery: ${drift.join("; ")}`,

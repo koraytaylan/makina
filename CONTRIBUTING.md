@@ -357,7 +357,9 @@ reviewers must check these manually:
   protected-record integration review findings, which the reviewer flags
   structurally or locates in the plan record, and once per task for an
   architect-owned plan blocker) or through host-owned stopped-run repair and
-  baseline recovery.
+  baseline recovery, which the host runs itself after each completed repair pass
+  and in which the repair's published record supersedes an earlier in-run
+  amendment before independent review judges it.
 - The recorded amendment is approved context for independent review, which must
   not demand the superseded criterion.
 - An amendment not recorded in `AUTHORIZATION.md` fails closed, and
