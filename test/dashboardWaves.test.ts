@@ -365,7 +365,15 @@ describe("degenerate widths", () => {
   test("normalizes degenerate widths to an identical complete compact view", () => {
     const NEGATIVE_WIDTH = -20
     const SUBUNIT_WIDTH = 0.5
-    const widths = [0, 1, NEGATIVE_WIDTH, SUBUNIT_WIDTH, Number.NaN, Infinity, -Infinity]
+    const widths = [
+      0,
+      1,
+      NEGATIVE_WIDTH,
+      SUBUNIT_WIDTH,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]
     const expected = layoutTaskWaves(chain, COMPACT_WIDTH)
     expect(expected.mode).toBe("compact")
     expect(expected.header).toBe("")
@@ -677,7 +685,13 @@ describe("timelineView", () => {
   })
 
   test("returns exact empty output and Timeline subtitles", () => {
-    for (const width of [COMPACT_WIDTH, WIDE_WIDTH, Number.NaN, Infinity, -Infinity]) {
+    for (const width of [
+      COMPACT_WIDTH,
+      WIDE_WIDTH,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]) {
       expect(timelineView([], width)).toEqual({
         mode: "compact",
         subtitle: "",
@@ -721,7 +735,14 @@ describe("timelineView", () => {
     )
     const NEGATIVE_WIDTH = -20
     const SUBUNIT_WIDTH = 0.5
-    for (const width of [0, NEGATIVE_WIDTH, SUBUNIT_WIDTH, Number.NaN, Infinity, -Infinity]) {
+    for (const width of [
+      0,
+      NEGATIVE_WIDTH,
+      SUBUNIT_WIDTH,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]) {
       expect(timelineView(inputs, width)).toEqual(timelineView(inputs, COMPACT_WIDTH))
     }
   })
