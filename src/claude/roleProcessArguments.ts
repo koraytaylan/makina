@@ -60,4 +60,4 @@ function resumeFlagOf(resuming: boolean): string {
   return "--session-id"
 }
 
-export { roleArguments }
+export { ROLE_SETTING_SOURCES, roleArguments }

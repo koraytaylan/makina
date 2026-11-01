@@ -6,6 +6,7 @@ import process from "node:process"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { liveApprovals } from "../src/approvalControl.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { omissionMarker } from "../src/excerpt.ts"
 import { buildDirectory, executionEnvironment, fixtureScratchRoot } from "../src/execution.ts"
 import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
@@ -60,7 +61,6 @@ const planOwnerPattern = /OWNER of docs\/plans\/([^/]+)\//u
 const worktreeEntryPattern = /^worktree /gmu
 /** The PLAN.md frontmatter line declaring the integration-scoped group check. */
 const groupChecksLinePattern = /^checks: \[\{name: group,.*\n/mu
-const omissionMarkerPattern = /\.\.\.\[\d+ characters omitted\]\.\.\./u
 const OVER_LIMIT_REPLY_WORDS = 1000
 /** No permission bits: reading the file fails with EACCES for a non-root test user. */
 const UNREADABLE_MODE = 0o000
@@ -2366,7 +2366,14 @@ test("an over-limit architect reply is quoted by head and tail with an omission 
   expect(excerpt.length).toBeLessThan(reply.length)
   expect(excerpt).toStartWith("start start")
   expect(excerpt).toEndWith("BLOCKED: packet delegation unavailable")
-  expect(excerpt).toMatch(omissionMarkerPattern)
+  // The marker counts the code units the excerpt dropped: the reply's length less the excerpt's, plus the marker itself.
+  let omitted = 0
+  let previous = -1
+  while (omitted !== previous) {
+    previous = omitted
+    omitted = reply.length - excerpt.length + omissionMarker(omitted).length
+  }
+  expect(excerpt).toContain(omissionMarker(omitted))
 })
 
 test("review snapshots frame entries so shifting a deleted file into its neighbour is detected", async () => {

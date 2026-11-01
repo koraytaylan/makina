@@ -1,11 +1,11 @@
 import { createHash, type Hash } from "node:crypto"
-import { constants, type Stats } from "node:fs"
+import type { Stats } from "node:fs"
 import { open, readdir, readlink, realpath } from "node:fs/promises"
 import { join, relative, sep } from "node:path"
 import { PLAN_BRANCH_PREFIX, PLANNING_BRANCH_PREFIX, TASK_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { BUILD_KEY, buildRoot, SCRATCH_PREFIX } from "./execution.ts"
-import { isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
+import { BOUNDED_READ_FLAGS, isAbsentPathError, lstatIfPresent, unlessAbsent } from "./fsPath.ts"
 import {
   currentBranch,
   git,
@@ -30,9 +30,6 @@ import { sha256Hex } from "./sha256.ts"
 export const SNAPSHOT_DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary"]
 
 const READ_CHUNK_BYTES = 65_536
-// Distinct single-bit flags, so their sum is their union; O_NONBLOCK keeps a
-// file swapped for a FIFO after lstat from stalling the snapshot.
-const SAFE_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
 const MAX_NESTED_REPOSITORY_DEPTH = 8
 /**
  * Every dirty byte relative to HEAD: untracked-inclusive status, the working
@@ -144,7 +141,7 @@ export async function hashRegularFile(
 ): Promise<RegularFileHash> {
   const { expected, signal } = options
   signal?.throwIfAborted()
-  const handle = await open(path, SAFE_READ_FLAGS)
+  const handle = await open(path, BOUNDED_READ_FLAGS)
   try {
     const info = await handle.stat()
     if (

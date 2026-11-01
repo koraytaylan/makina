@@ -208,7 +208,7 @@ export function failSession(session: Session, message: string): void {
 }
 
 /** A stdin write whose answer is bounded by a deadline; see {@link writeWithDeadline}. */
-export interface DeadlineWrite<T> {
+interface DeadlineWrite<T> {
   /** The answer, which rejects at the deadline, on abort, or with the write's own refusal. */
   readonly answer: Promise<T>
   /** Whether stdin refused the write, so the process never received it. */
@@ -311,7 +311,7 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
   })
 }
 
-export function writeLine(session: Session, record: JsonRecord): Promise<void> {
+function writeLine(session: Session, record: JsonRecord): Promise<void> {
   const stdin = session.child?.stdin
   if (stdin === undefined || !stdinOpen(session)) {
     return Promise.reject(new Error(asRefusal("role stdin is closed")))

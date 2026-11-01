@@ -79,7 +79,7 @@ export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): 
 /**
  * Open flags for reading an untrusted host file: a symbolic link is refused and a FIFO cannot block.
  */
-const BOUNDED_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+export const BOUNDED_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
 
 /**
  * Reads from the start of `handle` until the buffer is full or the file ends. A single read may return
