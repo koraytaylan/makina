@@ -244,11 +244,13 @@ test("host state is unreachable from a role, but the role's own checkout inside 
   await mkdir(join(hostState, "proofs"))
   const proof = join(hostState, "proofs", "proof.json")
   await writeFile(proof, '{"passed":true}')
+  // A main working tree's shared Git directory is its own `.git`, which the role's edits may not reach.
+  const sharedGit = join(checkout, ".git")
   const confinement = {
     checkout,
     repository: checkout,
-    gitDirectory: checkout,
-    commonDirectory: checkout,
+    gitDirectory: sharedGit,
+    commonDirectory: sharedGit,
   }
   const body = JSON.stringify({
     rules: implementingArchitectRules(),
