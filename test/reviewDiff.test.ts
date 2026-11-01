@@ -26,10 +26,14 @@ async function mergeInherited(
   conflictingSource: boolean,
 ): Promise<void> {
   const result = await git(root, ["merge", "--no-ff", "--no-commit", branch])
-  if (result.code !== 0 && result.code !== 1) throw new Error(result.stderr)
+  if (result.code !== 0 && result.code !== 1) {
+    throw new Error(result.stderr)
+  }
   await write(root, `${PLAN_PATH}/STATUS.md`, "approved repaired record\n")
   await write(root, "bun.lock", "approved inherited lock\n")
-  if (conflictingSource) await write(root, "shared.ts", "resolved inherited source\n")
+  if (conflictingSource) {
+    await write(root, "shared.ts", "resolved inherited source\n")
+  }
   await commitAll(root, "test: recover published changes while preserving first-parent history")
 }
 
@@ -55,7 +59,9 @@ async function fixture(options: { thirdBase?: boolean; conflictingSource?: boole
   await write(root, "published-prerequisite.ts", "published prerequisite\n")
   await write(root, `${PLAN_PATH}/STATUS.md`, "repaired record\n")
   await write(root, "bun.lock", "published lock\n")
-  if (options.conflictingSource) await write(root, "shared.ts", "different published source\n")
+  if (options.conflictingSource) {
+    await write(root, "shared.ts", "different published source\n")
+  }
   const published = await commitAll(root, "test: published repair")
   if (options.thirdBase) {
     await gitOk(root, ["checkout", "-qb", "third", origin])
@@ -64,14 +70,18 @@ async function fixture(options: { thirdBase?: boolean; conflictingSource?: boole
   }
   await gitOk(root, ["checkout", "-qb", "plan", accepted])
   await mergeInherited(root, "published", Boolean(options.conflictingSource))
-  if (options.thirdBase) await mergeInherited(root, "third", false)
+  if (options.thirdBase) {
+    await mergeInherited(root, "third", false)
+  }
   await gitOk(root, ["checkout", "-qb", "task", accepted])
   await write(root, "owned.ts", "task-owned implementation\n")
   await write(root, "collateral.ts", "unexpected collateral edit must remain reviewable\n")
   await write(root, "shared.ts", "original source\n")
   await commitAll(root, "test: task changes including a reversion matching another base")
   await mergeInherited(root, "published", Boolean(options.conflictingSource))
-  if (options.thirdBase) await mergeInherited(root, "third", false)
+  if (options.thirdBase) {
+    await mergeInherited(root, "third", false)
+  }
   return { root, accepted, published }
 }
 
@@ -232,8 +242,11 @@ test("inherited pathspec overrides cannot leak the plan record or lockfiles into
     }
   } finally {
     for (const [name, value] of saved) {
-      if (value === undefined) delete process.env[name]
-      else process.env[name] = value
+      if (value === undefined) {
+        delete process.env[name]
+      } else {
+        process.env[name] = value
+      }
     }
   }
 })

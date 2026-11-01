@@ -37,8 +37,9 @@ test.each([
 })
 
 test("accepts a count only when it is a safe positive integer", () => {
-  for (const value of [1, 2, Number.MAX_SAFE_INTEGER])
+  for (const value of [1, 2, Number.MAX_SAFE_INTEGER]) {
     expect(isPositiveSafeInteger(value)).toBe(true)
+  }
   const fraction = 0.5
   const unsafe = Number.MAX_SAFE_INTEGER + 2
   for (const value of [0, -1, 1 + fraction, unsafe, Number.NaN, "2", 2n, undefined]) {

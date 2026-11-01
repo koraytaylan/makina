@@ -194,7 +194,9 @@ async function landingDuringGates() {
   const log = options.deps.log
   options.deps.log = (message) => {
     log(message)
-    if (!message.startsWith("gate 'record': started")) return
+    if (!message.startsWith("gate 'record': started")) {
+      return
+    }
     options.checkpoint.tasks["only-task"] = {
       ...registeredTask(),
       stage: "done",

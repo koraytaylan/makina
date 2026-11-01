@@ -45,10 +45,11 @@ describe("plan number formatting and matching", () => {
       MAX_PLAN_NUMBER + 1,
       Number.NaN,
       Number.POSITIVE_INFINITY,
-    ])
+    ]) {
       expect(() => formatPlanNumber(invalid)).toThrow(
         `refused: plan number ${invalid} exceeds 9999`,
       )
+    }
   })
 
   test("parsePlanNumber reads only a canonical NNNN- prefix", () => {

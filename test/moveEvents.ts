@@ -6,10 +6,14 @@ export function moveEvents() {
   return {
     active: () => subscribers.size,
     emit: (event: unknown) => {
-      for (const subscriber of subscribers) subscriber.enqueue(event)
+      for (const subscriber of subscribers) {
+        subscriber.enqueue(event)
+      }
     },
     close: () => {
-      for (const subscriber of subscribers) subscriber.close()
+      for (const subscriber of subscribers) {
+        subscriber.close()
+      }
       subscribers.clear()
     },
     event: {
@@ -18,7 +22,9 @@ export function moveEvents() {
         return new ReadableStream<unknown>({
           start: (controller) => {
             const abort = () => {
-              if (subscribers.delete(controller)) controller.close()
+              if (subscribers.delete(controller)) {
+                controller.close()
+              }
             }
             subscribers.add(controller)
             signal.addEventListener("abort", abort, { once: true })
@@ -26,7 +32,9 @@ export function moveEvents() {
               subscribers.delete(controller)
               signal.removeEventListener("abort", abort)
             }
-            if (signal.aborted) abort()
+            if (signal.aborted) {
+              abort()
+            }
           },
           cancel: () => cleanup(),
         })

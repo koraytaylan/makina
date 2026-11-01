@@ -72,7 +72,9 @@ async function fixture(options: {
   completion: Promise<ToastOptions>
 }> {
   const root = await scratch()
-  if (options.git !== false) await gitOk(root, ["init", "-q", "-b", "main"])
+  if (options.git !== false) {
+    await gitOk(root, ["init", "-q", "-b", "main"])
+  }
   const commands = new Map<string, KeymapCommand>()
   const interrupts: string[] = []
   const dialogs: DialogConfirmOptions[] = []
@@ -92,7 +94,9 @@ async function fixture(options: {
         status: (sessionId: string) =>
           options.sessions.find((session) => session.id === sessionId)?.status ?? "idle",
         family: (sessionId: string) => {
-          if (options.familyThrows?.has(sessionId)) throw new Error(`unknown session ${sessionId}`)
+          if (options.familyThrows?.has(sessionId)) {
+            throw new Error(`unknown session ${sessionId}`)
+          }
           return options.families?.[sessionId] ?? [sessionId]
         },
       },
@@ -109,7 +113,9 @@ async function fixture(options: {
     },
     keymap: {
       layer: (factory: () => { commands: KeymapCommand[] }) => {
-        for (const command of factory().commands) commands.set(command.id ?? "", command)
+        for (const command of factory().commands) {
+          commands.set(command.id ?? "", command)
+        }
       },
     },
     ui: {
@@ -391,7 +397,9 @@ test("a plan approval proving in the background is named and receives its stop m
     const control = await startApprovalControl(root, new AbortController().signal)
     try {
       const [approval] = await liveApprovals(root)
-      if (!approval) throw new Error("approval is not registered")
+      if (!approval) {
+        throw new Error("approval is not registered")
+      }
       h.commands.get("makina.stop")?.run()
       const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
@@ -598,7 +606,9 @@ test("a plan approval that finished while the confirmation was open is reported 
     dispose = () => control.dispose()
     try {
       const [approval] = await liveApprovals(root)
-      if (!approval) throw new Error("approval is not registered")
+      if (!approval) {
+        throw new Error("approval is not registered")
+      }
       h.commands.get("makina.stop")?.run()
       const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")

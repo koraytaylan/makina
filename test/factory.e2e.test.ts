@@ -307,8 +307,9 @@ function orchestratorDispatch(
       prompt.startsWith("Invalid task delegation") ||
       prompt.startsWith("Task orchestration finished")
     )
-  )
+  ) {
     return undefined
+  }
   return {
     kind: "orchestrate",
     handler:
@@ -327,22 +328,27 @@ function integrationDispatch(
   lastKind: Kind,
 ): { kind: Kind; handler: ScriptHandler | undefined } | undefined {
   // The verdict retry answers whichever review asked for it in this session.
-  if (prompt.startsWith("Your reply was not a valid verdict"))
+  if (prompt.startsWith("Your reply was not a valid verdict")) {
     return { kind: lastKind, handler: script[lastKind] }
+  }
   if (
     prompt.startsWith("You are the host-authorized plan amendment architect") ||
     prompt.startsWith(AMENDMENT_CORRECTION_PREFIX)
-  )
+  ) {
     return { kind: "amendment", handler: script.amendment }
-  if (prompt.includes("Integration review round"))
+  }
+  if (prompt.includes("Integration review round")) {
     return { kind: "integrationFix", handler: script.integrationFix }
-  if (prompt.startsWith("You are the final integration reviewer"))
+  }
+  if (prompt.startsWith("You are the final integration reviewer")) {
     return { kind: "finalIntegration", handler: script.finalIntegration ?? defaultFinalReview }
+  }
   if (
     prompt.includes("You are the factory integration review") ||
     prompt.includes("You are the integration reviewer")
-  )
+  ) {
     return { kind: "integration", handler: script.integration }
+  }
   return undefined
 }
 
@@ -421,8 +427,9 @@ class FakeApi {
 
   get(input: { sessionID: string }): Promise<Record<string, unknown>> {
     const session = this.sessions.get(input.sessionID)
-    if (!session)
+    if (!session) {
       return Promise.reject(new Error(`Session.NotFoundError: ${input.sessionID} was deleted`))
+    }
     return Promise.resolve({
       id: input.sessionID,
       model: this.parentModel,
@@ -432,7 +439,9 @@ class FakeApi {
 
   move(input: SessionMoveInput): Promise<unknown> {
     const session = this.sessions.get(input.sessionID)
-    if (!session) return Promise.reject(new Error("unknown child"))
+    if (!session) {
+      return Promise.reject(new Error("unknown child"))
+    }
     session.directory = input.directory
     this.moves.push(input)
     return Promise.resolve(undefined)
@@ -488,7 +497,9 @@ class FakeApi {
     prompt: string,
   ): { kind: Kind; handler: ScriptHandler | undefined } {
     const failureDelegate = this.failureDelegate(prompt)
-    if (failureDelegate) return failureDelegate
+    if (failureDelegate) {
+      return failureDelegate
+    }
     // A gate correction continues the implementer's own conversation, whichever role owns it.
     if (prompt.startsWith(GATE_CORRECTION_LEAD)) {
       if (session.lastKind === "takeover") {
@@ -497,12 +508,16 @@ class FakeApi {
       return { kind: "develop", handler: this.script.develop }
     }
     const taskDispatch = orchestratorDispatch(this.script, prompt)
-    if (taskDispatch) return taskDispatch
+    if (taskDispatch) {
+      return taskDispatch
+    }
     if (prompt.startsWith("You are a read-only task architect")) {
       return { kind: "architect", handler: this.script.architect }
     }
     const reviewDispatch = integrationDispatch(this.script, prompt, session.lastKind)
-    if (reviewDispatch) return reviewDispatch
+    if (reviewDispatch) {
+      return reviewDispatch
+    }
     if (prompt.includes("Resolve the conflict markers")) {
       return { kind: "resolve", handler: this.script.resolve }
     }
@@ -607,7 +622,9 @@ class FakeApi {
     const key = `orchestrate:${task}`
     const ordinal = (this.counts.get(key) ?? 0) + 1
     this.counts.set(key, ordinal)
-    if (packet.includes("Architect guidance:")) this.prompts.push(packet)
+    if (packet.includes("Architect guidance:")) {
+      this.prompts.push(packet)
+    }
     return (
       this.script.orchestrate?.({ kind: "orchestrate", prompt: packet, task, ordinal }) ??
       JSON.stringify({
@@ -618,10 +635,11 @@ class FakeApi {
   }
 
   wait(input: { sessionID: string }): Promise<unknown> {
-    if (this.taskToolOwner.getStore() === input.sessionID)
+    if (this.taskToolOwner.getStore() === input.sessionID) {
       return Promise.reject(
         new Error("task tool attempted to wait on its own running orchestrator"),
       )
+    }
     return this.sessions.get(input.sessionID)?.actorTurn ?? Promise.resolve(undefined)
   }
 
@@ -768,12 +786,15 @@ async function harness(
  */
 function architectCatalogLine(prompt: string, plan: Plan, config: FactoryConfig): string {
   const task = plan.tasks.find((candidate) => prompt.includes(`# Task ${candidate.file} `))
-  if (!task) throw new Error("architect packet names no fixture task")
+  if (!task) {
+    throw new Error("architect packet names no fixture task")
+  }
   const catalog = JSON.stringify(architectTaskChecks(plan, task, config))
-  if (catalog === JSON.stringify(taskChecks(task, config)))
+  if (catalog === JSON.stringify(taskChecks(task, config))) {
     throw new Error(
       `fixture task ${task.file} does not distinguish architect gates from task checks`,
     )
+  }
   return `Configured gates available through makina_verify: ${catalog}.`
 }
 
@@ -785,8 +806,9 @@ function checkoutOf(prompt: string): string {
     CHECKOUT_PATTERN.exec(prompt)?.[1] ??
     ""
   ).replace(CHECKOUT_PUNCTUATION, "")
-  if (!checkout)
+  if (!checkout) {
     throw new Error("Test packet did not name a checkout; refusing relative fixture writes")
+  }
   return checkout
 }
 
@@ -997,7 +1019,9 @@ test(
     try {
       expect(await h.run()).toStartWith("completed:")
       const checkpoint = await loadCheckpoint(h.root, slug)
-      if (!checkpoint) throw new Error("the landed run left no checkpoint")
+      if (!checkpoint) {
+        throw new Error("the landed run left no checkpoint")
+      }
       expect(checkpoint.phase).toBe("landed")
       expect(
         [
@@ -1141,7 +1165,9 @@ test(
       "true",
       {
         develop: ({ prompt }) => {
-          if (!prompt.includes("# Task 0102-")) return devWork(prompt)
+          if (!prompt.includes("# Task 0102-")) {
+            return devWork(prompt)
+          }
           // The independent task runs after 0101 failed with an unconfirmed coordinator finish.
           // The stopped run stops waiting for it, so the test awaits its late write instead.
           const attempts = coordinatorInterrupts
@@ -1151,11 +1177,12 @@ test(
           return lateDevelopment
         },
         review: async ({ prompt }) => {
-          if (prompt.includes("0101-add-math-functions"))
+          if (prompt.includes("0101-add-math-functions")) {
             await writeFile(
               join(checkoutOf(prompt), "src/mathmod.ts"),
               "unverified reviewer edit\n",
             )
+          }
           return verdictReply("ACCEPT")
         },
         integration: ACCEPT,
@@ -1172,7 +1199,9 @@ test(
       )
     const interrupt = h.api.interrupt.bind(h.api)
     const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {
-      if (!coordinators().includes(input.sessionID)) return interrupt(input)
+      if (!coordinators().includes(input.sessionID)) {
+        return interrupt(input)
+      }
       coordinatorInterrupts++
       return Promise.reject(new Error("coordinator cancellation unavailable"))
     })
@@ -1264,8 +1293,9 @@ test("failed reviewer cleanup is terminal rather than admitting overlapping arch
       h.api
         .promptsOf(input.sessionID)
         .some((prompt) => prompt.includes("You are the factory reviewer"))
-    )
+    ) {
       return Promise.reject(new Error("review cleanup unavailable"))
+    }
     return interrupt(input)
   })
   try {
@@ -1309,7 +1339,9 @@ test("a vanished integration review session restarts the same round in a fresh s
     review: ACCEPT,
     integration: () => {
       reviews++
-      if (reviews === 1) throw new Error("Session.NotFoundError: review session deleted")
+      if (reviews === 1) {
+        throw new Error("Session.NotFoundError: review session deleted")
+      }
       return verdictReply("ACCEPT")
     },
   })
@@ -1339,8 +1371,9 @@ test("an integration session lost to a requested stop reports the stop instead o
     integrationFix: async () => {
       fixers++
       // The last in-call replacement is lost to a kill switch whose marker is not yet an abort.
-      if (fixers > SCOPE_SESSION_RESTARTS)
+      if (fixers > SCOPE_SESSION_RESTARTS) {
         await writeFile(stopRequestPath(h.root, "0001-add-math-module"), '{"source":"dashboard"}')
+      }
       throw new Error("Session.NotFoundError: fixer deleted")
     },
   })
@@ -1361,7 +1394,9 @@ test("a vanished reviewer session restarts review without spending a review or d
     develop: DEVELOP,
     review: () => {
       reviews++
-      if (reviews === 1) throw new Error("Session.NotFoundError: reviewer deleted")
+      if (reviews === 1) {
+        throw new Error("Session.NotFoundError: reviewer deleted")
+      }
       return verdictReply("ACCEPT")
     },
     integration: ACCEPT,
@@ -1381,7 +1416,9 @@ test("a vanished developer session restarts the stage without spending a develop
   const h = await harness("lost-developer-session", "true", {
     develop: ({ prompt }) => {
       developers++
-      if (developers === 1) throw new Error("Session.NotFoundError: developer deleted")
+      if (developers === 1) {
+        throw new Error("Session.NotFoundError: developer deleted")
+      }
       return devWork(prompt)
     },
     review: ACCEPT,
@@ -1402,7 +1439,9 @@ function loseCoordinator(api: FakeApi, taskFile: string): string {
   const index = api.created.findLastIndex((entry) =>
     String(entry.title).startsWith(`Task orchestrator: ${taskFile}`),
   )
-  if (index < 0) throw new Error(`no coordinator was created for ${taskFile}`)
+  if (index < 0) {
+    throw new Error(`no coordinator was created for ${taskFile}`)
+  }
   const id = `child-${index + 1}`
   api.loseSession(id)
   return id
@@ -1485,7 +1524,9 @@ test(
     }
     const interrupt = h.api.interrupt.bind(h.api)
     h.api.interrupt = async (input) => {
-      if (input.sessionID === replacement) await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+      if (input.sessionID === replacement) {
+        await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+      }
       return interrupt(input)
     }
     try {
@@ -1493,7 +1534,9 @@ test(
     } finally {
       await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
     }
-    if (!replacement) throw new Error("no replacement coordinator was created")
+    if (!replacement) {
+      throw new Error("no replacement coordinator was created")
+    }
     expect(h.api.interrupted).toContain(replacement)
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -1521,7 +1564,9 @@ test(
     }
     const interrupt = h.api.interrupt.bind(h.api)
     h.api.interrupt = async (input) => {
-      if (input.sessionID === reviewer) await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+      if (input.sessionID === reviewer) {
+        await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
+      }
       return interrupt(input)
     }
     try {
@@ -1529,7 +1574,9 @@ test(
     } finally {
       await chmod(stateDir, WRITABLE_DIRECTORY_MODE)
     }
-    if (!reviewer) throw new Error("no reviewer was created")
+    if (!reviewer) {
+      throw new Error("no reviewer was created")
+    }
     expect(h.api.interrupted).toContain(reviewer)
     expect(h.api.promptsOf(reviewer)).toEqual([])
   },
@@ -1543,8 +1590,9 @@ test(
     const h = await harness("coordinator-recovery-budget", "true", {
       develop: async ({ prompt }) => {
         developers++
-        if (developers <= ROLE_SESSION_RECOVERY_BUDGET)
+        if (developers <= ROLE_SESSION_RECOVERY_BUDGET) {
           throw new Error("Session.NotFoundError: developer deleted")
+        }
         const reply = await devWork(prompt)
         loseCoordinator(h.api, "0101-add-math-functions")
         return reply
@@ -1678,7 +1726,9 @@ test.each(["develop", "review"] as const)(
     let interrupted = false
     /** Interrupt only the first task's first turn in the chosen role. */
     const interrupts = (kind: string, task: string): boolean => {
-      if (interrupted || kind !== role || !task.startsWith("0101-")) return false
+      if (interrupted || kind !== role || !task.startsWith("0101-")) {
+        return false
+      }
       interrupted = true
       return true
     }
@@ -1851,7 +1901,9 @@ test("a vanished integration fixer restarts with the same findings and still con
         : verdictReply("ACCEPT"),
     integrationFix: async ({ prompt }) => {
       fixers++
-      if (fixers === 1) throw new Error("Session.NotFoundError: fixer deleted")
+      if (fixers === 1) {
+        throw new Error("Session.NotFoundError: fixer deleted")
+      }
       await writeFile(
         join(checkoutOf(prompt), "docs", "lost-fixer-recovery.md"),
         "the reported finding was fixed\n",
@@ -1886,7 +1938,9 @@ test(
     const report = await h.run().catch((error: unknown) => String(error))
     expect(report).toContain("session produced no assistant reply")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    if (!checkpoint) {
+      throw new Error("missing fixture checkpoint")
+    }
     expect(checkpoint.phase).toBe("failed")
     const fixerSessions = h.api.created.filter((entry) =>
       String(entry.title).startsWith("Architect: integration fix"),
@@ -1973,7 +2027,9 @@ test("task edits between accepted review and landing cannot bypass verification"
     orchestrate: async ({ prompt }) => {
       if (prompt.includes("# Current stage\nland")) {
         const worktree = ORCHESTRATOR_WORKTREE.exec(prompt)?.[1]
-        if (!worktree) throw new Error("Missing task worktree in orchestration fixture")
+        if (!worktree) {
+          throw new Error("Missing task worktree in orchestration fixture")
+        }
         await writeFile(join(worktree, "src/mathmod.ts"), "late unverified edit\n")
       }
       return JSON.stringify({ role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer" })
@@ -2005,7 +2061,9 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
     })
     const refusal = await h.run().catch((error: unknown) => String(error))
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    if (!checkpoint) {
+      throw new Error("missing fixture checkpoint")
+    }
     const refusals: Record<string, string> = {
       "user plan edit": `refused: base checkout ${h.root} has uncommitted changes`,
       "advanced base": `refused: main moved from the run's base ${shortOid(checkpoint.base)} to `,
@@ -2020,10 +2078,12 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
         "User edit: preserve me.\n",
       )
     }
-    if (kind === "advanced base")
+    if (kind === "advanced base") {
       expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toContain("user advanced base")
-    if (kind === "switched branch")
+    }
+    if (kind === "switched branch") {
       expect(await gitOk(h.root, ["branch", "--show-current"])).toBe("user-branch\n")
+    }
     expect(checkpoint.phase).toBe("failed")
     expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
     expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
@@ -2543,7 +2603,9 @@ test("exhausted reviewer delivery escalates to architect and still needs a fresh
         return devWork(prompt)
       },
       review: ({ ordinal }) => {
-        if (ordinal <= 2) throw new Error("reviewer transport unavailable")
+        if (ordinal <= 2) {
+          throw new Error("reviewer transport unavailable")
+        }
         return verdictReply("ACCEPT")
       },
       integration: ACCEPT,
@@ -2557,8 +2619,9 @@ test("exhausted reviewer delivery escalates to architect and still needs a fresh
     String(entry.title).startsWith("Reviewer: 0101"),
   )
   expect(reviewers).toHaveLength(2)
-  for (const reviewer of reviewers)
+  for (const reviewer of reviewers) {
     expect(reviewer.model).toEqual({ providerID: "test", id: "rev-model" })
+  }
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
   ).toHaveLength(1)
@@ -3290,15 +3353,21 @@ test(
               : "Implement the approved API and report the real proof output.",
           }),
         develop: ({ task, ordinal, prompt }) => {
-          if (task !== "0101-add-math-functions") return devWork(prompt)
-          for (const prior of history) expect(prompt).toContain(prior)
+          if (task !== "0101-add-math-functions") {
+            return devWork(prompt)
+          }
+          for (const prior of history) {
+            expect(prompt).toContain(prior)
+          }
           const reason = `Cause ${ordinal}: existing approach cannot represent the input`
           const failure = `Failed check ${ordinal}: exit 1, expected input rejected${ordinal === DEFAULT_DEVELOPER_ATTEMPTS ? "x".repeat(LONG_FAILURE_DETAILS) + " final diagnostic" : ""}`
           history.push(reason, `Approach ${ordinal}`, failure)
           return failedReport(reason, [`Approach ${ordinal}`], [failure])
         },
         takeover: ({ prompt }) => {
-          for (const prior of history) expect(prompt).toContain(prior)
+          for (const prior of history) {
+            expect(prompt).toContain(prior)
+          }
           expect(prompt).toContain("Address this task yourself")
           expect(prompt).toContain(architectCatalogLine(prompt, h.plan, h.config))
           expect(prompt).toContain("do not merely advise")
@@ -3365,8 +3434,12 @@ test(
       "bun run checks/verify-mathmod.ts && test -f .gate-magic",
       {
         develop: async ({ task, ordinal, prompt }) => {
-          if (task !== "0101-add-math-functions") return devWork(prompt)
-          if (ordinal === 1) return devWork(prompt)
+          if (task !== "0101-add-math-functions") {
+            return devWork(prompt)
+          }
+          if (ordinal === 1) {
+            return devWork(prompt)
+          }
           if (ordinal === 2) {
             await writeFile(join(checkoutOf(prompt), ".gate-magic"), "ok")
             return devWork(prompt)
@@ -3422,9 +3495,15 @@ test(
       "bun run checks/verify-mathmod.ts && test -f .gate-magic",
       {
         develop: async ({ task, ordinal, prompt }) => {
-          if (task !== "0101-add-math-functions") return devWork(prompt)
-          if (ordinal === 1) return '{"status":"COMPLETE"}'
-          if (ordinal === 2) return devWork(prompt)
+          if (task !== "0101-add-math-functions") {
+            return devWork(prompt)
+          }
+          if (ordinal === 1) {
+            return '{"status":"COMPLETE"}'
+          }
+          if (ordinal === 2) {
+            return devWork(prompt)
+          }
           expect(prompt).toContain('Worker report and diagnosis:\n{"status":"COMPLETE"}')
           expect(prompt).toContain("Failure diagnosis unavailable:")
           expect(prompt).toContain("diagnosis transport failed")
@@ -3783,15 +3862,20 @@ interface BoundedReviewState {
 
 function boundedReviewHandler(mode: string, state: BoundedReviewState): ScriptHandler {
   return async ({ prompt }) => {
-    if (!isBoundedReviewPrompt(prompt)) return missingCollateralReview()
+    if (!isBoundedReviewPrompt(prompt)) {
+      return missingCollateralReview()
+    }
     assertBoundedPacket(prompt)
     const seeded = seedFinalIfNeeded(mode, state, prompt)
-    if (seeded) return seeded
-    if (mode === "mutate")
+    if (seeded) {
+      return seeded
+    }
+    if (mode === "mutate") {
       await writeFile(
         join(checkoutOf(prompt), "src", "collateral-mutation.ts"),
         "unexpected review edit\n",
       )
+    }
     return boundedReviewDecision(mode, state, prompt)
   }
 }
@@ -3808,8 +3892,9 @@ function missingCollateralReview(): string {
 }
 
 function assertBoundedPacket(prompt: string): void {
-  if (Buffer.byteLength(prompt) > MAX_INTEGRATION_PACKET_BYTES)
+  if (Buffer.byteLength(prompt) > MAX_INTEGRATION_PACKET_BYTES) {
     throw new Error("bounded review packet exceeded its transport envelope")
+  }
 }
 
 function seedFinalIfNeeded(
@@ -3817,9 +3902,13 @@ function seedFinalIfNeeded(
   state: BoundedReviewState,
   prompt: string,
 ): string | undefined {
-  if (!prompt.includes("; final cross-cutting review;")) return undefined
+  if (!prompt.includes("; final cross-cutting review;")) {
+    return undefined
+  }
   state.finalReviews++
-  if (mode !== "final-reject" || state.seeded) return undefined
+  if (mode !== "final-reject" || state.seeded) {
+    return undefined
+  }
   state.seeded = true
   return verdictReply("REJECT", [{ title: "seed a fix before final review", severity: "major" }])
 }
@@ -3832,10 +3921,11 @@ function boundedReviewDecision(mode: string, state: BoundedReviewState, prompt: 
 function boundedFinalHandler(mode: string, state: BoundedReviewState): ScriptHandler {
   return ({ prompt }) => {
     state.finalReviews++
-    if (mode === "final-reject")
+    if (mode === "final-reject") {
       return finalVerdictReply(prompt, "REJECT", [
         { title: "joint invariant violates a cross-batch consumer", severity: "major" },
       ])
+    }
     return mode === "invalid-scope" ? verdictReply("ACCEPT") : finalVerdictReply(prompt)
   }
 }
@@ -3849,14 +3939,22 @@ interface CollectFindingsState {
 
 function collectFindingsReview(state: CollectFindingsState): ScriptHandler {
   return ({ prompt }) => {
-    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) return seedOrAcceptReview(prompt, state)
+    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) {
+      return seedOrAcceptReview(prompt, state)
+    }
     const batch = BOUNDED_BATCH_NUMBER.exec(prompt)
-    if (!batch) return boundedReceipt(prompt)
+    if (!batch) {
+      return boundedReceipt(prompt)
+    }
     const index = Number(batch[1])
     state.expected = Number(batch[2])
-    if (state.fixed) return boundedReceipt(prompt)
+    if (state.fixed) {
+      return boundedReceipt(prompt)
+    }
     state.scanned++
-    if (index !== 1 && index !== state.expected) return boundedReceipt(prompt)
+    if (index !== 1 && index !== state.expected) {
+      return boundedReceipt(prompt)
+    }
     return verdictReply("REJECT", [
       { title: index === 1 ? "early defect" : "late defect", severity: "major" },
     ])
@@ -3864,8 +3962,9 @@ function collectFindingsReview(state: CollectFindingsState): ScriptHandler {
 }
 
 function seedOrAcceptReview(prompt: string, state: CollectFindingsState): string {
-  if (prompt.startsWith("You are the integration reviewer for plan ") && state.fixes > 0)
+  if (prompt.startsWith("You are the integration reviewer for plan ") && state.fixes > 0) {
     return verdictReply("ACCEPT")
+  }
   return verdictReply("REJECT", [{ title: "seed full review", severity: "major" }])
 }
 
@@ -4058,8 +4157,9 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       expect(scopedIntegrationActivity(h.api.activity)).toEqual({ batch: true, final: true })
       for (const entry of h.api.created.filter((created) =>
         String(created.title).startsWith("Architect: integration review"),
-      ))
+      )) {
         expect(entry.model).toEqual({ providerID: "test", id: "architect", variant: "max" })
+      }
       expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
     } else {
       expect(await revParse(h.root, "HEAD")).toBe(
@@ -4067,14 +4167,20 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       )
       expect(await Bun.file(join(h.root, "docs", "large-collateral.md")).exists()).toBe(false)
       h.api.created.forEach((entry, index) => {
-        if (String(entry.title).includes(" — batch "))
+        if (String(entry.title).includes(" — batch ")) {
           expect(h.api.interrupted).toContain(`child-${index + 1}`)
+        }
       })
       // Invalid scope delivery is retried on the unchanged head, never fixed blindly or
       // covered by a final review, so it fails closed on the exhausted verdict budget.
-      if (mode === "final-reject") expect(state.finalReviews).toBeGreaterThan(0)
-      else expect(state.finalReviews).toBe(0)
-      if (mode === "invalid-scope") expect(result).toContain("no valid independent verdict")
+      if (mode === "final-reject") {
+        expect(state.finalReviews).toBeGreaterThan(0)
+      } else {
+        expect(state.finalReviews).toBe(0)
+      }
+      if (mode === "invalid-scope") {
+        expect(result).toContain("no valid independent verdict")
+      }
     }
     expect(await danglingReviewWorktrees(h.root)).toEqual([])
     expect(h.logs.some((line) => line.startsWith(`${RUN_LOG}Integration review evidence:`))).toBe(
@@ -4091,10 +4197,13 @@ test(
     let finals = 0
     const scopes: string[] = []
     const h = await largeIntegrationHarness("bounded-stop", async ({ prompt }) => {
-      if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX))
+      if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) {
         return verdictReply("REJECT", [{ title: "missing collateral", severity: "major" }])
+      }
       scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)![1]!)
-      if (prompt.includes("; final cross-cutting review;")) finals++
+      if (prompt.includes("; final cross-cutting review;")) {
+        finals++
+      }
       if (!stopped) {
         stopped = true
         await requestStop(h.root, "0001-add-math-module", "dashboard")
@@ -4156,8 +4265,9 @@ test(
         h.api.created.some((entry) => String(entry.title).includes("final cross-cutting")),
       ).toBe(false)
       h.api.created.forEach((entry, index) => {
-        if (String(entry.title).includes(" — batch "))
+        if (String(entry.title).includes(" — batch ")) {
           expect(h.api.interrupted).toContain(`child-${index + 1}`)
+        }
       })
       expect(await revParse(h.root, "HEAD")).toBe(
         (await loadCheckpoint(h.root, "0001-add-math-module"))!.base,
@@ -4204,8 +4314,9 @@ function siblingBatchScript() {
   const started = Promise.withResolvers<void>()
   const released = Promise.withResolvers<void>()
   const handler: ScriptHandler = async ({ prompt }) => {
-    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX))
+    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) {
       return verdictReply("REJECT", [{ title: "missing collateral", severity: "major" }])
+    }
     if (state.failing === undefined) {
       state.failing = prompt
       await started.promise
@@ -4240,7 +4351,9 @@ test(
     )
     const interrupt = h.api.interrupt.bind(h.api)
     const interruptStub = spyOn(h.api, "interrupt").mockImplementation((input) => {
-      if (promptedWith(input.sessionID, script.state.sibling)) script.interrupted()
+      if (promptedWith(input.sessionID, script.state.sibling)) {
+        script.interrupted()
+      }
       return interrupt(input)
     })
     try {
@@ -4286,7 +4399,9 @@ test(
     const repairSessions = new Set<string>()
     const promptStub = spyOn(h.api, "prompt").mockImplementation(async (input) => {
       const result = await originalPrompt(input)
-      if (!String(input.text).startsWith("Integration review round")) return result
+      if (!String(input.text).startsWith("Integration review round")) {
+        return result
+      }
       repairSessions.add(String(input.sessionID))
       return { id: "msg-0" }
     })
@@ -4387,7 +4502,9 @@ async function recordAmendmentAuthorization(prompt: string): Promise<void> {
 /** The task criterion file beside the authorization record a packet names. */
 function criterionFileOf(prompt: string): string {
   const path = AUTHORIZATION_PATH.exec(prompt)?.[1]
-  if (!path) throw new Error("amendment packet did not name the authorization record")
+  if (!path) {
+    throw new Error("amendment packet did not name the authorization record")
+  }
   return join(path, "..", "tasks", "0101-add-math-functions.md")
 }
 
@@ -4503,7 +4620,7 @@ test("later rounds and the landing run the amended plan's checks and criteria", 
     develop: DEVELOP,
     review: ACCEPT,
     integration: ({ ordinal, prompt }) => {
-      if (ordinal === 1)
+      if (ordinal === 1) {
         return verdictReply("REJECT", [
           {
             title: "the approved check needs the owner's recorded amendment",
@@ -4511,6 +4628,7 @@ test("later rounds and the landing run the amended plan's checks and criteria", 
             file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
           },
         ])
+      }
       if (ordinal === 2) {
         seen.gatesOutput = prompt
         return verdictReply("REJECT", [
@@ -4794,7 +4912,9 @@ test("a vanished amendment architect is replaced with the same finding and the a
       ordinal === 1 ? PROTECTED_CRITERION_REJECT() : verdictReply("ACCEPT"),
     amendment: async ({ prompt }) => {
       amendments++
-      if (amendments === 1) throw new Error("Session.NotFoundError: amendment architect deleted")
+      if (amendments === 1) {
+        throw new Error("Session.NotFoundError: amendment architect deleted")
+      }
       const criterion = criterionFileOf(prompt)
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
       await recordAmendmentAuthorization(prompt)
@@ -5155,8 +5275,9 @@ test("every protected-record finding of one review rides the single amendment es
     "2. Title: the architecture record repeats the superseded criterion",
     "architecture cites the old bound",
     "align the architecture record",
-  ])
+  ]) {
     expect(packet).toContain(text)
+  }
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
   ).toHaveLength(1)
@@ -5635,7 +5756,9 @@ test("a task id naming the integration checkout is refused before any Git write 
     {
       editPlan: (plan) => {
         const [first] = plan.tasks
-        if (first) first.id = "plan"
+        if (first) {
+          first.id = "plan"
+        }
       },
     },
   )
@@ -6223,13 +6346,16 @@ test.each([
           ),
         takeover: ({ prompt }) => {
           expect(prompt).toContain("Existing API cannot represent the input")
-          if (failureKind === "session") throw new Error("architect session unavailable")
-          if (failureKind === "report")
+          if (failureKind === "session") {
+            throw new Error("architect session unavailable")
+          }
+          if (failureKind === "report") {
             return failedReport(
               "Repair is blocked",
               ["Inspected both failed approaches"],
               ["Required API is unavailable"],
             )
+          }
           return devWork(prompt)
         },
         review: ACCEPT,
@@ -6269,8 +6395,9 @@ test("a rejected landing milestone cannot invalidate an already-landed task", as
     integration: ACCEPT,
   })
   h.api.synthetic = (input) => {
-    if ((input.metadata as { stage?: string }).stage === "done")
+    if ((input.metadata as { stage?: string }).stage === "done") {
       return Promise.reject(new Error("activity transport unavailable"))
+    }
     h.api.activity.push(input)
     return Promise.resolve({})
   }
@@ -6513,7 +6640,9 @@ test("a squash index that drifts from the plan branch refuses to land and keeps 
     "the squash index does not match the plan branch; unexpected staged path(s): stray-staged.txt — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved",
   )
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
   expect(checkpoint.phase).toBe("failed")
   // Nothing was committed on the base, and the unlanded plan branch survives.
   expect(await revParse(h.root, "HEAD")).toBe(checkpoint.base)
@@ -6552,7 +6681,9 @@ test("an existing plan branch that is not built on the pinned base is refused be
   await gitOk(h.root, ["commit", "-q", "--allow-empty", "-m", "chore: the base moves on"])
   const report = await h.run().catch((error: unknown) => String(error))
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
   expect(checkpoint.base).not.toBe(stale)
   expect(report).toContain(
     `refused: existing plan branch plan/0001-add-math-module does not descend from the run's pinned base ${shortOid(checkpoint.base)}`,
@@ -6591,7 +6722,9 @@ test(
     // that save and every later one never reach the disk.
     const save = spyOn(checkpointModule, "saveCheckpoint").mockImplementation(
       async (root, checkpoint) => {
-        if (crashed) return
+        if (crashed) {
+          return
+        }
         if (checkpoint.tasks[id]?.stage === "done") {
           crashed = true
           throw new Error("simulated crash before the landing checkpoint save")
@@ -6606,10 +6739,14 @@ test(
     }
     expect(crashed).toBe(true)
     const interrupted = await loadCheckpoint(h.root, slug)
-    if (!interrupted) throw new Error("missing fixture checkpoint")
+    if (!interrupted) {
+      throw new Error("missing fixture checkpoint")
+    }
     expect(interrupted.tasks[id].stage).not.toBe("done")
     const { branch } = interrupted.tasks[id]
-    if (!branch) throw new Error("missing saved task branch")
+    if (!branch) {
+      throw new Error("missing saved task branch")
+    }
     const landed = await revParse(h.root, branch)
     const packet = await gitOk(h.root, [
       "show",
@@ -6653,7 +6790,9 @@ test("an attached plan checkout that is not built on the pinned base is refused 
   await gitOk(h.root, ["worktree", "add", "-q", attached, "plan/0001-add-math-module"])
   const report = await h.run().catch((error: unknown) => String(error))
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
   expect(checkpoint.base).not.toBe(stale)
   expect(report).toContain(
     `refused: integration checkout ${attached} on plan/0001-add-math-module does not descend from the run's pinned base ${shortOid(checkpoint.base)}`,
@@ -6726,7 +6865,9 @@ test("a failure after a plain integration ACCEPT names the accepted round as the
   const report = await h.run().catch((error: unknown) => String(error))
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   const head = checkpoint?.integration?.reviewedHead
-  if (!head) throw new Error("missing reviewed integration head")
+  if (!head) {
+    throw new Error("missing reviewed integration head")
+  }
   const accepted = `round 1: independent review accepted ${shortOid(head)}`
   expect(checkpoint?.integration?.lastDetail).toBe(accepted)
   expect(report).toContain("has uncommitted changes")
@@ -6956,7 +7097,9 @@ test("repairs a drifted preserved branch before task loading and resumes only in
   h.config.integrationReviewIterations = 1
   expect(await h.run()).toStartWith("failed: integration review")
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
   await rm(
     join(checkpoint.integrationWorktree, PLAN_RECORD_PATH, "tasks/0101-add-math-functions.md"),
   )
@@ -6986,10 +7129,11 @@ test.each(["accept", "gate-failure"])(
       develop: DEVELOP,
       review: ACCEPT,
       integration: async ({ ordinal, prompt }) => {
-        if (ordinal === 1)
+        if (ordinal === 1) {
           return verdictReply("REJECT", [
             { title: "missing integration fix", severity: "major", file: "docs/unaccepted.md" },
           ])
+        }
         expect(prompt).toContain("unaccepted integration fix")
         expect(await gitOk(checkoutOf(prompt), ["status", "--porcelain"])).toBe("")
         return verdictReply("ACCEPT")
@@ -7007,7 +7151,9 @@ test.each(["accept", "gate-failure"])(
     expect(checkpoint.phase).toBe("failed")
     expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
     const base = await revParse(h.root, "HEAD")
-    if (outcome === "gate-failure") h.config.gates = [{ name: "fresh-proof", command: "false" }]
+    if (outcome === "gate-failure") {
+      h.config.gates = [{ name: "fresh-proof", command: "false" }]
+    }
     if (outcome === "accept") {
       const head = await revParse(checkpoint.integrationWorktree, "HEAD")
       const release = await acquireLock(h.root, "0001-add-math-module")
@@ -7213,7 +7359,9 @@ test("recurring plan drift exhausts existing integration rounds and preserves al
   )
   expect(report).toContain("last action:")
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
   expect(checkpoint.phase).toBe("failed")
   expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
   expect(h.logs.filter((line) => line.includes("repaired plan record"))).toHaveLength(2)
@@ -7438,8 +7586,9 @@ test(
       integrationFix: async ({ prompt }) => {
         fixes += 1
         // The second review's fix pass makes no product change.
-        if (fixes !== 2)
+        if (fixes !== 2) {
           await writeFile(join(checkoutOf(prompt), "docs", `regression-${fixes}.md`), "fixed\n")
+        }
         return "Fix pass finished; the host owns proof and acceptance."
       },
     })
@@ -7476,7 +7625,9 @@ test(
     h.config.integrationReviewIterations = 1
     expect(await h.run()).toStartWith("failed: integration review")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    if (!checkpoint) {
+      throw new Error("missing fixture checkpoint")
+    }
     checkpoint.phase = "stopped"
     checkpoint.integration = { rounds: 2, stalled: 0 }
     await saveCheckpoint(h.root, checkpoint)
@@ -7522,7 +7673,9 @@ test(
     expect(reviews).toBe(ceiling)
     expect(fixes).toBe(ceiling)
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-    if (!checkpoint) throw new Error("missing fixture checkpoint")
+    if (!checkpoint) {
+      throw new Error("missing fixture checkpoint")
+    }
     expect(checkpoint.integration).toMatchObject({ rounds: ceiling, stalled: 0 })
     expect(checkpoint.failureReason).toContain(detail)
     // A fresh invocation of the stopped run resumes the spent budget instead of resetting it.
@@ -7600,14 +7753,16 @@ test(
           : verdictReply("ACCEPT"),
       integrationFix: async ({ prompt }) => {
         fixPrompts.push(prompt)
-        if (fixPrompts.length === 1)
+        if (fixPrompts.length === 1) {
           await writeFile(join(checkoutOf(prompt), "docs", "contract.md"), "documented\n")
+        }
         return "Fix pass finished; the host owns proof and acceptance."
       },
       finalIntegration: async ({ prompt }) => {
         finals++
-        if (finals === 1)
+        if (finals === 1) {
           await writeFile(join(checkoutOf(prompt), "docs", "final-reviewer-edit.md"), "edit\n")
+        }
         return finalVerdictReply(prompt)
       },
     })
@@ -7651,8 +7806,9 @@ test(
           return boundedReceipt(prompt)
         }
         reviews++
-        if (reviews === 1)
+        if (reviews === 1) {
           return verdictReply("REJECT", [{ title: "seed a delta round", severity: "major" }])
+        }
         return verdictReply(
           "REJECT",
           Array.from({ length: minorFindings }, (_, index) => ({
@@ -7706,8 +7862,9 @@ test(
           return boundedReceipt(prompt)
         }
         reviews++
-        if (reviews === 1)
+        if (reviews === 1) {
           return verdictReply("REJECT", [{ title: "seed a delta round", severity: "major" }])
+        }
         return verdictReply(
           "REJECT",
           Array.from({ length: minorFindings }, (_, index) => ({
@@ -7748,7 +7905,9 @@ test("unrecoverable landing evidence is refused before admitting a resumed run",
   h.config.integrationReviewIterations = 1
   expect(await h.run()).toStartWith("failed: integration review")
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
   checkpoint.tasks["add-math-functions"].landingOid = undefined
   await saveCheckpoint(h.root, checkpoint)
   expect(await h.run()).toContain("saved completion for add-math-functions has no landing OID")
@@ -7778,8 +7937,9 @@ test("parallel task workers serialize shared Git worktree registration", async (
       args[0] !== "worktree" ||
       args[1] !== "add" ||
       !args.some((arg) => arg.startsWith("makina/"))
-    )
+    ) {
       return original(cwd, args, options)
+    }
     registrations++
     active++
     peak = Math.max(peak, active)
@@ -7895,7 +8055,7 @@ test.each(["report", "markers"])(
         },
         review: ACCEPT,
         resolve: async ({ prompt, ordinal }) => {
-          if (ordinal <= 2)
+          if (ordinal <= 2) {
             return failureKind === "report"
               ? failedReport(
                   "Cannot reconcile the headings",
@@ -7903,6 +8063,7 @@ test.each(["report", "markers"])(
                   ["Conflicting bun.lock headings remain"],
                 )
               : "Claimed to fix it but left the markers."
+          }
           expect(prompt).toContain("Address this task yourself")
           expect(prompt).toContain(architectCatalogLine(prompt, h.plan, h.config))
           expect(prompt).toContain(
@@ -8014,7 +8175,9 @@ test(
     const h = await conflictingReadmeHarness(
       "conflict-lost-worker",
       async ({ prompt, ordinal }) => {
-        if (ordinal === 1) throw new Error("Session.NotFoundError: conflict worker deleted")
+        if (ordinal === 1) {
+          throw new Error("Session.NotFoundError: conflict worker deleted")
+        }
         await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
         return "Resolved without git writes."
       },
@@ -8038,7 +8201,9 @@ test(
       review: ACCEPT,
       resolve: async ({ prompt }) => {
         resolutions++
-        if (resolutions === 2) throw new Error("Session.NotFoundError: conflict worker deleted")
+        if (resolutions === 2) {
+          throw new Error("Session.NotFoundError: conflict worker deleted")
+        }
         await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod resolved\n")
         return "Resolved without git writes."
       },
@@ -8054,21 +8219,23 @@ test(
     const merge = spyOn(gitModule, "mergeBranch").mockImplementation((cwd, branch, message) => {
       if (cwd === integration && isTaskLandingMerge(message)) {
         planMerges++
-        if (planMerges <= 2)
+        if (planMerges <= 2) {
           return Promise.resolve({
             code: 1,
             stdout: "",
             stderr: "CONFLICT (simulated)",
             conflicts: ["bun.lock"],
           })
+        }
       }
-      if (branch.startsWith("plan/") && planMerges <= 2)
+      if (branch.startsWith("plan/") && planMerges <= 2) {
         return Promise.resolve({
           code: 1,
           stdout: "",
           stderr: "CONFLICT (simulated)",
           conflicts: ["bun.lock"],
         })
+      }
       return originalMerge(cwd, branch, message)
     })
     const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) =>
@@ -8099,12 +8266,13 @@ test(
     const h = await conflictingReadmeHarness(
       "conflict-plan-blocker",
       async ({ prompt, ordinal }) => {
-        if (ordinal === 1)
+        if (ordinal === 1) {
           return planBlockerReport(
             "Both headings are frozen by the contract",
             ["Inspected both sides"],
             ["The contract forbids both"],
           )
+        }
         expect(prompt).toContain("Both headings are frozen by the contract")
         await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
         return "Resolved both headings within the contract."
@@ -8240,7 +8408,9 @@ test(
     })
     const landing = await simulateLandingConflicts(h.root, {
       onPlanMerge: async (count) => {
-        if (count !== MERGES_BEFORE_INTERRUPTION) return
+        if (count !== MERGES_BEFORE_INTERRUPTION) {
+          return
+        }
         const interrupted = h.api.interrupted.length
         await requestStop(h.root, PLAN_SLUG, "dashboard")
         await pollUntil(() => h.api.interrupted.length > interrupted, INTERRUPT_WAIT)
@@ -8396,7 +8566,9 @@ test.each([
     const original = gitModule.gitOk
     let refused = 0
     const stub = spyOn(gitModule, "gitOk").mockImplementation(async (cwd, args, options) => {
-      if (cwd !== h.root || !refuse(args)) return original(cwd, args, options)
+      if (cwd !== h.root || !refuse(args)) {
+        return original(cwd, args, options)
+      }
       refused++
       if (strategy === "merge") {
         const at = args.indexOf("--no-ff") + 1
@@ -8537,7 +8709,9 @@ test("a task verdict recovered by the verdict retry is still reported in the mai
   const h = await harness("verdict-retry-milestone", "true", {
     develop: DEVELOP,
     review: () => {
-      if (malformed) return verdictReply("ACCEPT")
+      if (malformed) {
+        return verdictReply("ACCEPT")
+      }
       malformed = true
       return "Looks fine to me."
     },
@@ -8569,7 +8743,9 @@ test("an integration verdict recovered by the verdict retry is still reported in
     develop: DEVELOP,
     review: ACCEPT,
     integration: () => {
-      if (malformed) return verdictReply("ACCEPT")
+      if (malformed) {
+        return verdictReply("ACCEPT")
+      }
       malformed = true
       return "The integration looks fine to me."
     },
@@ -8860,7 +9036,9 @@ test("a plan-record integrity failure at landing persists its cause in the check
         ["commit", "-qm", "chore: simulate late plan drift"],
       ]) {
         const result = Bun.spawnSync(["git", ...args], { cwd: worktree })
-        if (result.exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`)
+        if (result.exitCode !== 0) {
+          throw new Error(`git ${args.join(" ")} failed`)
+        }
       }
     }
     return record(...lines)
@@ -8884,7 +9062,9 @@ test("a thrown integration failure names the last integration action", async () 
       integration: () => verdictReply("REJECT", [{ title: "keep finding", severity: "major" }]),
       integrationFix: async ({ prompt }) => {
         fixes += 1
-        if (fixes > 1) throw new Error("fixer unavailable")
+        if (fixes > 1) {
+          throw new Error("fixer unavailable")
+        }
         await writeFile(join(checkoutOf(prompt), "docs", "first-fix.md"), "fixed\n")
         return "Fix committed; the host must review again."
       },
@@ -9273,8 +9453,9 @@ test("an amendment architect that loses every replacement session refunds the es
     finalIntegration: PROTECTED_CRITERION_REJECT,
     amendment: async ({ prompt }) => {
       amendments++
-      if (amendments <= AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART)
+      if (amendments <= AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART) {
         throw new Error("Session.NotFoundError: amendment architect deleted")
+      }
       const criterion = criterionFileOf(prompt)
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
       await recordAmendmentAuthorization(prompt)
@@ -9297,8 +9478,9 @@ test("an amendment architect that loses every replacement session refunds the es
 test("a task worker that switches its checkout to another branch fails closed before gates, review or landing", async () => {
   const h = await harness("task-switched-branch", "true", {
     develop: async ({ prompt }) => {
-      if (prompt.includes("# Task 0101-add-math-functions"))
+      if (prompt.includes("# Task 0101-add-math-functions")) {
         await sh(checkoutOf(prompt), "git switch -q -c other")
+      }
       return devWork(prompt)
     },
     review: ACCEPT,

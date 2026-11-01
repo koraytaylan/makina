@@ -47,7 +47,9 @@ test("the kill switch's stop marker aborts a registered approval and dispose rel
   const [live, ...others] = await liveApprovals(root)
   expect(others).toEqual([])
   expect(live?.lockError).toBeUndefined()
-  if (!live) throw new Error("registered approval is not listed")
+  if (!live) {
+    throw new Error("registered approval is not listed")
+  }
   expect(control.signal.aborted).toBe(false)
   await requestApprovalStop(root, live.token)
   expect(await pollUntil(() => control.signal.aborted, ABORT_WAIT)).toBe(true)
@@ -94,8 +96,9 @@ test("dead locks are skipped and unverifiable locks fail toward stopping", async
   ])
   expect(live[0]?.lockError).toContain("cannot parse")
   // Every lock without a valid owner pid shares the run-lock owner rule.
-  for (const ownerless of live.slice(1))
+  for (const ownerless of live.slice(1)) {
     expect(ownerless.lockError).toContain("cannot determine the owner")
+  }
   // The dead owner's lock and marker are reaped; unverifiable locks and unrelated files stay.
   expect((await readdir(directory)).toSorted()).toEqual([
     "corrupt.lock",
@@ -119,7 +122,9 @@ test("a lock write racing another approval's empty-directory cleanup recreates t
   let removals = 0
   await writeApprovalLock(root, "racing", async () => {
     // A concurrent dispose removes the empty directory once, between creation and the lock write.
-    if (removals === 0) await rm(directory, { recursive: true })
+    if (removals === 0) {
+      await rm(directory, { recursive: true })
+    }
     removals += 1
   })
   expect(removals).toBe(2)
@@ -193,7 +198,9 @@ test("approvals from every checkout of one repository share the kill switch's re
       // The main checkout's kill switch sees and stops the linked checkout's approval.
       const [approval, ...others] = await liveApprovals(main)
       expect(others).toEqual([])
-      if (!approval) throw new Error("linked approval is not listed from the main checkout")
+      if (!approval) {
+        throw new Error("linked approval is not listed from the main checkout")
+      }
       expect(await Bun.file(approvalStopPath(main, approval.token)).exists()).toBe(false)
       await requestApprovalStop(main, approval.token)
       expect(await pollUntil(() => control.signal.aborted, ABORT_WAIT)).toBe(true)

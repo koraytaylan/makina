@@ -53,7 +53,9 @@ test("forEachSequentially visits a snapshot strictly in order", async () => {
   const trace = tracer()
   const items = ["a", "b", "c"]
   await forEachSequentially(items, async (item, index) => {
-    if (index === 0) items.push("late")
+    if (index === 0) {
+      items.push("late")
+    }
     await trace.run(`${index}:${item}`, item)
   })
   expect(trace.state.peak).toBe(1)
@@ -72,7 +74,9 @@ test("forEachSequentially stops at the first rejection", async () => {
   const items = [1, PIVOT, PIVOT + 1]
   const run = forEachSequentially(items, async (item) => {
     visited.push(item)
-    if (item === PIVOT) throw new Error("pivot failed")
+    if (item === PIVOT) {
+      throw new Error("pivot failed")
+    }
     await later(item)
   })
   await expect(run).rejects.toThrow("pivot failed")
@@ -137,7 +141,9 @@ test("a step that throws synchronously rejects the sequence instead of escaping"
   const attempts: number[] = []
   const run = repeatSequentially((attempt): Promise<typeof REPEAT> => {
     attempts.push(attempt)
-    if (attempt === PIVOT) throw failure
+    if (attempt === PIVOT) {
+      throw failure
+    }
     return Promise.resolve(REPEAT)
   })
   await expect(run).rejects.toBe(failure)
@@ -298,7 +304,9 @@ test("mapBounded aborts in-flight siblings, starts nothing new and rethrows the 
   await expect(result).rejects.toBe(failure)
   expect(started).toEqual(items.slice(0, BOUNDED_WIDTH))
   expect(aborted).toHaveLength(BOUNDED_WIDTH - 1)
-  for (const reason of aborted) expect((reason as Error).cause).toBe(failure)
+  for (const reason of aborted) {
+    expect((reason as Error).cause).toBe(failure)
+  }
   expect(done).toEqual([])
 })
 
@@ -311,7 +319,9 @@ test("mapBounded checks its parent before each item and links it to the item sig
     1,
     (item, _index, signal) => {
       started.push(item)
-      if (item === PIVOT) parent.abort(stop)
+      if (item === PIVOT) {
+        parent.abort(stop)
+      }
       expect(signal.aborted).toBe(item === PIVOT)
       return Promise.resolve(item)
     },

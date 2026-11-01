@@ -18,7 +18,9 @@ let cleanup: (() => void | Promise<void>) | undefined
 afterEach(async () => {
   await cleanup?.()
   cleanup = undefined
-  if (root) await rm(root, { recursive: true, force: true })
+  if (root) {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 async function fixture(
@@ -32,7 +34,9 @@ async function fixture(
     await gitOk(root, ["init", "-q", "-b", "main"])
   }
   const directory = nested ? join(root, "src") : root
-  if (nested) await mkdir(directory)
+  if (nested) {
+    await mkdir(directory)
+  }
   const commands = new Map<string, { run: () => void }>()
   const alerts: unknown[] = []
   const created: unknown[] = []
@@ -59,7 +63,9 @@ async function fixture(
     },
     keymap: {
       layer: (factory: () => { commands: Array<{ id: string; run: () => void }> }) => {
-        for (const command of factory().commands) commands.set(command.id, command)
+        for (const command of factory().commands) {
+          commands.set(command.id, command)
+        }
       },
     },
     ui: {

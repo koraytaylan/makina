@@ -438,7 +438,9 @@ test.each([
 test("every declared phase and task stage loads back from a saved checkpoint", async () => {
   await fixture()
   const checkpoint = baseCheckpoint()
-  for (const stage of TASK_STAGES) taskState(checkpoint, stage).stage = stage
+  for (const stage of TASK_STAGES) {
+    taskState(checkpoint, stage).stage = stage
+  }
   // Sequential: each snapshot must be loaded before the next one replaces it.
   await forEachSequentially(CHECKPOINT_PHASES, async (phase) => {
     checkpoint.phase = phase
@@ -563,8 +565,9 @@ test("parseLockOwner keeps a valid pid, a JSON failure and an ownerless record d
   expect(parseLockOwner(JSON.stringify({ pid: 42 }))).toEqual({ pid: 42 })
   const corrupt = parseLockOwner("{not json")
   expect("parseError" in corrupt && corrupt.parseError instanceof SyntaxError).toBe(true)
-  for (const text of ["null", "[]", '{"pid":0}', '{"pid":-1}', '{"pid":1.5}', '{"pid":"7"}'])
+  for (const text of ["null", "[]", '{"pid":0}', '{"pid":-1}', '{"pid":1.5}', '{"pid":"7"}']) {
     expect(parseLockOwner(text)).toEqual({ ownerless: true })
+  }
   expect(parseLockOwner(JSON.stringify({ pid: Number.MAX_SAFE_INTEGER + 1 }))).toEqual({
     ownerless: true,
   })
@@ -678,7 +681,9 @@ test("concurrent polls only ever see no marker or a fully attributed marker", as
     const poll = async (): Promise<void> => {
       observed.add(await stopRequestReason(root, "0001-a"))
       observed.add(stopRequestReasonSync(root, "0001-a"))
-      if (writing) await poll()
+      if (writing) {
+        await poll()
+      }
     }
     await Promise.all([writes, poll()])
     expect([...observed].every((reason) => reason !== UNATTRIBUTED_STOP_REASON)).toBe(true)

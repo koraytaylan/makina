@@ -149,11 +149,15 @@ async function referenceControlDigest(commonDir: string): Promise<string> {
   const emptied = new Set<string>()
   const nested = await Promise.all(
     CONTROL_PATHS.map(async (path) => {
-      if ((await snapshotEntry(commonDir, path)).kind !== "directory") return [path]
+      if ((await snapshotEntry(commonDir, path)).kind !== "directory") {
+        return [path]
+      }
       const children = (await readdir(join(commonDir, path), { recursive: true }))
         .map((child) => join(path, child))
         .filter((child) => child !== GENERATED_INFO_REFS)
-      if (children.length === 0) emptied.add(path)
+      if (children.length === 0) {
+        emptied.add(path)
+      }
       return [path, ...children]
     }),
   )
@@ -165,7 +169,9 @@ async function referenceControlDigest(commonDir: string): Promise<string> {
   )
   const hash = createHash("sha256")
   frameRecord(hash, String(paths.length))
-  for (const entry of entries) frameRecord(hash, JSON.stringify(entry))
+  for (const entry of entries) {
+    frameRecord(hash, JSON.stringify(entry))
+  }
   return hash.digest("hex")
 }
 
@@ -289,7 +295,9 @@ test("frameUntrackedEntries frames the sorted count and entries, visiting each a
   const paths = ["a.txt", "b.txt", "link"]
   frameRecord(expected, String(paths.length))
   const entries = await Promise.all(paths.map((path) => snapshotEntry(root, path)))
-  for (const entry of entries) frameRecord(expected, JSON.stringify(entry))
+  for (const entry of entries) {
+    frameRecord(expected, JSON.stringify(entry))
+  }
   expect(hash.digest("hex")).toBe(expected.digest("hex"))
   expect(visited).toEqual(["a.txt:file", "b.txt:file", "link:symlink"])
 })
@@ -301,12 +309,16 @@ test("a refusing visitor aborts frameUntrackedEntries after framing the refused 
   const hash = createHash("sha256")
   await expect(
     frameUntrackedEntries(hash, root, (path) => {
-      if (path === "b.txt") throw new Error(`refused: ${path}`)
+      if (path === "b.txt") {
+        throw new Error(`refused: ${path}`)
+      }
     }),
   ).rejects.toThrow("refused: b.txt")
   const expected = createHash("sha256")
   frameRecord(expected, "2")
   const entries = await Promise.all(["a.txt", "b.txt"].map((path) => snapshotEntry(root, path)))
-  for (const entry of entries) frameRecord(expected, JSON.stringify(entry))
+  for (const entry of entries) {
+    frameRecord(expected, JSON.stringify(entry))
+  }
   expect(hash.digest("hex")).toBe(expected.digest("hex"))
 })

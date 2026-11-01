@@ -77,7 +77,9 @@ function nativeSteps(contexts: Set<ContextCallback>) {
     } as unknown as SessionContext
     Promise.allSettled([...contexts].map(async (callback) => callback(event))).then(() => {
       end()
-      if (steps.get(sessionId) === current) steps.delete(sessionId)
+      if (steps.get(sessionId) === current) {
+        steps.delete(sessionId)
+      }
     })
   }
   return {
@@ -293,8 +295,10 @@ export function withPluginHooks(context: PluginContext) {
   const writeTool = nativeWrite()
   const nativeContext = new Proxy(context, {
     get(target, key) {
-      if (key === "session") return session
-      if (key === "shell")
+      if (key === "session") {
+        return session
+      }
+      if (key === "shell") {
         return {
           hook: (
             _name: "create.before",
@@ -309,8 +313,10 @@ export function withPluginHooks(context: PluginContext) {
             })
           },
         }
-      if (key === "tool")
+      }
+      if (key === "tool") {
         return nativeToolDomain(target.tool, { shell: shellTool, write: writeTool })
+      }
       return Reflect.get(target, key, target)
     },
   })
@@ -332,8 +338,11 @@ function executeShell(event: ShellCreateBefore): Promise<string> {
       ["-c", event.command],
       { cwd: event.cwd, env: event.env, timeout: event.timeout },
       (error, stdout) => {
-        if (error) reject(error)
-        else resolve(stdout)
+        if (error) {
+          reject(error)
+        } else {
+          resolve(stdout)
+        }
       },
     )
   })

@@ -53,7 +53,9 @@ function footerHarness(sessionRoot = () => "session-root") {
     apply(target, receiver: unknown, args: unknown[]) {
       const [handler, interval, ...parameters] = args
       tick = () => {
-        if (typeof handler === "function") Reflect.apply(handler, receiver, parameters)
+        if (typeof handler === "function") {
+          Reflect.apply(handler, receiver, parameters)
+        }
       }
       return Reflect.apply(target, receiver, [() => undefined, interval])
     },

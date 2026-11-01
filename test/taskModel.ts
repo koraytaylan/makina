@@ -33,7 +33,9 @@ async function modelStep(
   } catch {
     return text
   }
-  if (request.role !== role && request.role !== "architect") return text
+  if (request.role !== role && request.role !== "architect") {
+    return text
+  }
   const action = request.role === "architect" ? "architect" : "advance"
   input.observe?.(action, stage)
   const progress = await (input.invoke ?? executeTaskAction)(
@@ -49,7 +51,9 @@ function afterAction(
   action: string,
   progress: TaskProgress,
 ): Promise<string> {
-  if (progress.done) return Promise.resolve(`Verified task ${progress.stage}: ${progress.evidence}`)
+  if (progress.done) {
+    return Promise.resolve(`Verified task ${progress.stage}: ${progress.evidence}`)
+  }
   return modelStep(
     input,
     progress.stage,

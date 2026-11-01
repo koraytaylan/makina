@@ -28,7 +28,9 @@ let unload: (() => Promise<void>) | undefined
 afterEach(async () => {
   await unload?.()
   unload = undefined
-  if (root) await rm(root, { recursive: true, force: true })
+  if (root) {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 type ConfigTool = (input: unknown, sessionId?: string) => Promise<{ content: string }>
@@ -200,9 +202,12 @@ test("the repair tool frames a missing plan and a failed session lookup as tool 
 test("every server tool registrar declares the shared makina namespace", async () => {
   await fixture()
   expect(registeredNamespaces.length).toBeGreaterThan(0)
-  for (const info of registeredNamespaces) expect(info).toBe(MAKINA_TOOL_NAMESPACE)
-  for (const tool of registeredTools.values())
+  for (const info of registeredNamespaces) {
+    expect(info).toBe(MAKINA_TOOL_NAMESPACE)
+  }
+  for (const tool of registeredTools.values()) {
     expect(tool.options?.namespace).toBe(MAKINA_TOOL_NAMESPACE.name)
+  }
 })
 
 test("the config tool declares the makina_config permission that role rule sets deny", async () => {
@@ -291,7 +296,7 @@ async function initCommandFixture(mode = "success") {
     session: {
       get: () => {
         const previous = directory
-        if (pending)
+        if (pending) {
           queueMicrotask(() => {
             directory = pending
             pending = ""
@@ -300,6 +305,7 @@ async function initCommandFixture(mode = "success") {
               data: { sessionID: "test", location: { directory } },
             })
           })
+        }
         return Promise.resolve({ location: { directory: previous } })
       },
       move:
@@ -307,10 +313,16 @@ async function initCommandFixture(mode = "success") {
           ? undefined
           : (input: { sessionID: string; directory: string; delivery: string }) => {
               moves.push(input)
-              if (mode === "failure") return Promise.reject(new Error("move unavailable"))
-              if (mode === "stale") events.close()
-              else if (mode === "delayed") pending = input.directory
-              else directory = input.directory
+              if (mode === "failure") {
+                return Promise.reject(new Error("move unavailable"))
+              }
+              if (mode === "stale") {
+                events.close()
+              } else if (mode === "delayed") {
+                pending = input.directory
+              } else {
+                directory = input.directory
+              }
               return Promise.resolve()
             },
       prompt: (input: Record<string, unknown>) => {

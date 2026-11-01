@@ -73,7 +73,9 @@ async function main(): Promise<void> {
     initial: { stage: "develop", done: false, evidence: "ready" },
     advance: () => Promise.resolve(COMPLETE),
   })
-  if (!result.outcome.ok) throw new Error("the reloaded instance did not advance the bound task")
+  if (!result.outcome.ok) {
+    throw new Error("the reloaded instance did not advance the bound task")
+  }
   const released = await reloaded
     .executeTaskAction(task.id, { action: "advance" }, new AbortController().signal)
     .then(

@@ -606,8 +606,12 @@ async function refusedFixture(kind: string) {
       ),
     )
   }
-  if (kind === "dirty checkout") await writeFile(join(root, "user.txt"), "preserve me\n")
-  if (kind === "wrong branch") await gitOk(root, ["switch", "-c", "other"])
+  if (kind === "dirty checkout") {
+    await writeFile(join(root, "user.txt"), "preserve me\n")
+  }
+  if (kind === "wrong branch") {
+    await gitOk(root, ["switch", "-c", "other"])
+  }
   if (kind === "unfinished dependency") {
     await replaceRecord(
       root,
@@ -673,7 +677,9 @@ async function fileAppears(path: string): Promise<void> {
     () => true,
     () => false,
   )
-  if (present) return
+  if (present) {
+    return
+  }
   await Bun.sleep(WITNESS_POLL_MS)
   return fileAppears(path)
 }
@@ -745,7 +751,9 @@ test("admission refuses a hijacked preserved checkout before any work is dispatc
   const { root } = await fixture()
   await savedRun(root)
   const checkpoint = await loadCheckpoint(root, SLUG)
-  if (!checkpoint) throw new Error("missing fixture checkpoint")
+  if (!checkpoint) {
+    throw new Error("missing fixture checkpoint")
+  }
   await gitOk(checkpoint.integrationWorktree, ["switch", "-c", "user-branch"])
   await expect(
     verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),

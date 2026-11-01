@@ -608,25 +608,36 @@ test.each(["missing", "old", "running", "summary-only", "tool-only", "stale-answ
   "%s compaction evidence cannot establish completion",
   async (kind) => {
     const h = compactedTurn()
-    if (kind === "missing") h.compacted.shift()
+    if (kind === "missing") {
+      h.compacted.shift()
+    }
     if (kind === "old") {
       const context = h.api.context
       let first = true
       h.api.context = (input, options) => {
-        if (!first) return context(input, options)
+        if (!first) {
+          return context(input, options)
+        }
         first = false
         return Promise.resolve([h.compacted[0], ...(kind === "old" ? [h.answer] : [])])
       }
     }
-    if (kind === "running")
+    if (kind === "running") {
       h.compacted[0] = { type: "compaction", id: "running", status: "running" }
-    if (kind === "summary-only") h.compacted.splice(1, 1)
-    if (kind === "tool-only") h.compacted[1] = { ...h.answer, finish: "tool-calls" }
+    }
+    if (kind === "summary-only") {
+      h.compacted.splice(1, 1)
+    }
+    if (kind === "tool-only") {
+      h.compacted[1] = { ...h.answer, finish: "tool-calls" }
+    }
     if (kind === "stale-answer") {
       const context = h.api.context
       let first = true
       h.api.context = (input, options) => {
-        if (!first) return context(input, options)
+        if (!first) {
+          return context(input, options)
+        }
         first = false
         return Promise.resolve([h.answer])
       }
@@ -754,7 +765,9 @@ test.each(TRANSIENT_HTTP_STATUSES)(
     const prompt = api.prompt.bind(api)
     let failed = false
     api.prompt = (input) => {
-      if (failed) return prompt(input)
+      if (failed) {
+        return prompt(input)
+      }
       failed = true
       api.prompts.push(input)
       return Promise.reject({ status, message: "temporarily unavailable" })
@@ -1020,9 +1033,13 @@ test.each(["developer", "reviewer", "architect", "orchestrator"])(
     let waits = 0
     sessionApi.wait = (_input, options) => {
       waits++
-      if (waits > EXPIRED_WAIT_SLICES) return Promise.resolve()
+      if (waits > EXPIRED_WAIT_SLICES) {
+        return Promise.resolve()
+      }
       const signal = options?.signal
-      if (!signal) throw new Error("observation must be cancellable")
+      if (!signal) {
+        throw new Error("observation must be cancellable")
+      }
       signals.push(signal)
       return new Promise((_resolve, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true })
@@ -1070,7 +1087,9 @@ test("unbounded turns retry transport failures without resubmitting admitted wor
   let waits = 0
   api.wait = () => {
     waits++
-    if (waits === 1) return Promise.reject(new Error("wait transport failed"))
+    if (waits === 1) {
+      return Promise.reject(new Error("wait transport failed"))
+    }
     return Promise.resolve()
   }
   expect(
@@ -1529,8 +1548,9 @@ test("a deleted parent session yields a durable parentless replacement child", a
     },
     wait: () => Promise.resolve(undefined),
     get: (input: { sessionID: string }) => {
-      if (input.sessionID === "lost-parent")
+      if (input.sessionID === "lost-parent") {
         return Promise.reject(new Error("Session.NotFoundError: parent deleted"))
+      }
       return Promise.resolve({ directory })
     },
     interrupt: () => Promise.resolve(undefined),
@@ -1749,7 +1769,9 @@ describe("session-loss classification", () => {
   test("a deeply nested acyclic marker is still found", () => {
     const depth = 10_000
     let error: unknown = new Error("Session.NotFoundError: deleted")
-    for (let index = 0; index < depth; index++) error = { message: `wrap ${index}`, cause: error }
+    for (let index = 0; index < depth; index++) {
+      error = { message: `wrap ${index}`, cause: error }
+    }
     expect(isSessionLostError(error)).toBe(true)
   })
 
@@ -1761,8 +1783,9 @@ describe("session-loss classification", () => {
       "session ses_1 was deleted",
       "Session no longer exists",
       "Session.NotFoundError: ses_1",
-    ])
+    ]) {
       expect(isSessionLostError(new Error(message))).toBe(true)
+    }
     expect(isSessionLostError({ _tag: "SessionNotFoundError" })).toBe(true)
     for (const value of [
       { message: "session.failed: Model not found: x/y" },
@@ -1774,8 +1797,9 @@ describe("session-loss classification", () => {
       { name: "ToolError", message: "remote Session.NotFound while opening tab" },
       { _tag: "UpstreamSessionNotFoundError" },
       { code: "SessionNotFoundError: remote tab" },
-    ])
+    ]) {
       expect(isSessionLostError(value)).toBe(false)
+    }
   })
 
   test("a permanent 404 that merely mentions a session is a terminal turn failure", async () => {

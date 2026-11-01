@@ -241,7 +241,9 @@ test("only an unload whose resume marker was written records attempts for that e
   abortBackgroundRun(failingKey)
   expect(controller.signal.aborted).toBe(true)
   expect(backgroundRunResumeAttempts(failingKey, unmarked)).toBeUndefined()
-  for (const settle of settlers) settle("stopped")
+  for (const settle of settlers) {
+    settle("stopped")
+  }
 })
 
 test("a freshly evaluated module copy shares the registry and sees a predecessor's run", async () => {

@@ -124,7 +124,9 @@ test("legacy task_grain and iteration caps parse without being retained", () => 
 test("the land strategy guard accepts exactly the documented values", () => {
   expect(LAND_STRATEGIES).toEqual(["squash", "merge"])
   expect(Object.isFrozen(LAND_STRATEGIES)).toBe(true)
-  for (const strategy of LAND_STRATEGIES) expect(isLandStrategy(strategy)).toBe(true)
+  for (const strategy of LAND_STRATEGIES) {
+    expect(isLandStrategy(strategy)).toBe(true)
+  }
   expect(LAND_STRATEGY_REQUIREMENT).toBe("land_strategy must be 'squash' or 'merge'")
   // Inherited object keys and near misses are not strategies.
   for (const value of ["constructor", "toString", "__proto__", "Squash", "", 1, null, undefined]) {

@@ -19,7 +19,9 @@ const scratch = scratchDirectories("makina-run-control-")
 const monitors: StopMonitor[] = []
 
 afterEach(() => {
-  for (const started of monitors.splice(0)) started.dispose()
+  for (const started of monitors.splice(0)) {
+    started.dispose()
+  }
 })
 
 async function fixture(): Promise<string> {
@@ -55,7 +57,9 @@ function fakeApi(interrupts: string[]): SessionApi {
 }
 
 function aborted(signal: AbortSignal): Promise<void> {
-  if (signal.aborted) return Promise.resolve()
+  if (signal.aborted) {
+    return Promise.resolve()
+  }
   return new Promise((resolve) => signal.addEventListener("abort", () => resolve(), { once: true }))
 }
 

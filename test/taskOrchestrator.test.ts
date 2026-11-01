@@ -661,7 +661,9 @@ test("an unconfirmed interrupt over an unrestorable mutation keeps both refusal 
       await writeFile(join(worktree, "README.md"), "# architect edit\n")
       return "advice"
     }
-    if (text.startsWith("Your task is still")) return "Stopped for recovery."
+    if (text.startsWith("Your task is still")) {
+      return "Stopped for recovery."
+    }
     const refusal = await executeTaskAction(
       id,
       { action: "architect", instructions: "Where?" },
@@ -800,7 +802,9 @@ test("stages and the task orchestrator's final reply report upwards without star
 test("title updates remain readable for live task bindings created before the numbered-title reload", async () => {
   const worktree = await repository()
   const h = fixture(async (_text, id) => {
-    if (id === "architect") return "advice"
+    if (id === "architect") {
+      return "advice"
+    }
     await executeTaskAction(id, { action: "architect" }, new AbortController().signal)
     await executeTaskAction(id, { action: "advance" }, new AbortController().signal)
     return "done"

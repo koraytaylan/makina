@@ -319,11 +319,12 @@ test(
     ])
     expect(fromMain.plans.map((plan) => plan.slug)).toEqual(["0002-math-ui"])
     const listings = await Promise.all([root, linked].map(listPlanningRecords))
-    for (const listing of listings)
+    for (const listing of listings) {
       expect(listing.map((record) => record.branch).toSorted(compareCodeUnits)).toEqual([
         "plans/linked-math",
         "plans/main-math",
       ])
+    }
 
     const reviewed = await reviewedBatch(fromLinked)
     expect(selectPlanningRecord(await listPlanningRecords(root), "0001").branch).toBe(

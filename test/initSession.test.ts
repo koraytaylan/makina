@@ -8,7 +8,9 @@ const TARGET = "/target"
 
 /** The fake host with its move capability bound, as the plugin binds the real one. */
 function initHost(api: SessionApi): InitHost {
-  if (!api.move) throw new Error("fake host lacks move")
+  if (!api.move) {
+    throw new Error("fake host lacks move")
+  }
   return { api, move: api.move.bind(api) }
 }
 

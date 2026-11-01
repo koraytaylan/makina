@@ -205,8 +205,9 @@ test(
     // dashboard never keeps showing a finished level.
     const levels = [...new Set(progress.map((event) => event.label))]
     expect(levels.some((label) => label.startsWith("synthesis tier"))).toBe(true)
-    for (const label of levels)
+    for (const label of levels) {
       expect(progress.find((event) => event.label === label)?.completed).toBe(0)
+    }
   },
   LARGE_TEST_TIMEOUT_MS,
 )
@@ -283,7 +284,9 @@ test("early and late rejections are both collected on the full snapshot with the
   let calls = 0
   const result = await boundedIntegrationReview(h, (request) => {
     calls++
-    if (calls !== 1 && calls !== total) return accept(request)
+    if (calls !== 1 && calls !== total) {
+      return accept(request)
+    }
     return parseIntegrationDecision(
       JSON.stringify({
         verdict: "REJECT",
@@ -543,7 +546,9 @@ test("a slow batch never stalls queued batches that an idle reviewer could take"
           setTimeout(() => reject(new Error("queued batches stalled")), STALL_LIMIT_MS),
         ),
       ])
-    } else if (request.label.startsWith("batch") && ++othersDone === total - 1) releaseSlow()
+    } else if (request.label.startsWith("batch") && ++othersDone === total - 1) {
+      releaseSlow()
+    }
     return accept(request)
   })
   expect(verdict?.verdict).toBe("ACCEPT")

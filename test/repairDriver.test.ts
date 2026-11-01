@@ -54,7 +54,9 @@ test.each(["before", "after"] as const)(
     const sessions = repairSessionHarness(root)
     sessions.setWorker(async (_role, text) => {
       const correction = text.includes(FORMAT_CORRECTION)
-      if (correction === (when === "after")) await chmod(settings, UNREADABLE_MODE)
+      if (correction === (when === "after")) {
+        await chmod(settings, UNREADABLE_MODE)
+      }
       return correction ? completeReport("Repair complete") : "not a report"
     })
     const repair = driver(root, sessions)
@@ -155,7 +157,9 @@ test("a format correction that changes the repository is still the role's failur
   const { root } = await repository()
   const sessions = repairSessionHarness(root)
   sessions.setWorker(async (_role, text) => {
-    if (!text.includes(FORMAT_CORRECTION)) return "not a report"
+    if (!text.includes(FORMAT_CORRECTION)) {
+      return "not a report"
+    }
     await writeFile(join(root, "drift.txt"), "changed during correction\n")
     return completeReport("Repair complete")
   })

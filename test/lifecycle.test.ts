@@ -1919,8 +1919,9 @@ test("failed witness scratch cleanup never replaces the witness's result or erro
     await expect(lockedRun(() => Promise.reject(failure))).rejects.toBe(failure)
     expect(locked).toHaveLength(2)
     expect(reported).toHaveLength(2)
-    for (const line of reported)
+    for (const line of reported) {
       expect(line).toStartWith("witness checkout cleanup could not delete scratch: ")
+    }
     // Cleanup still removed each checkout and kept only the scratch it failed to delete.
     const remaining = await Promise.all(
       locked.flatMap((entry) => [
@@ -1969,8 +1970,9 @@ test("replay and repair witness cleanup failures reach their sinks without chang
     const cleanup = evidence.at(-1)!.split("\n")
     expect(cleanup[0]).toBe("Disposable checkout cleanup failed (proof results unchanged):")
     expect(cleanup.slice(1)).toHaveLength(2)
-    for (const line of cleanup.slice(1))
+    for (const line of cleanup.slice(1)) {
       expect(line).toStartWith("execution witness checkout cleanup could not delete scratch: ")
+    }
   } finally {
     await unlockScratch(root)
   }
@@ -2067,7 +2069,9 @@ for (const [edit, command, hideUntracked] of [
   test(`an execution witness that ${edit} the approved plan record is refused`, async () => {
     const { root } = await fixture()
     // The disposable worktree shares this config; the audit must list untracked files anyway.
-    if (hideUntracked) await gitOk(root, ["config", UNTRACKED_LISTING, "no"])
+    if (hideUntracked) {
+      await gitOk(root, ["config", UNTRACKED_LISTING, "no"])
+    }
     const tamper: Gate = { name: "tamper-record", command, scope: "task" }
     const checks = executionChecks().map((check) =>
       check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, tamper] } : check,

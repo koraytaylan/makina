@@ -59,7 +59,9 @@ function tree(plans: DashboardPlan[], branches: string[] = []) {
 
 function expand(owner: DashboardPlan, item: TreeItem): string {
   const key = treeBranchKey(planIdentity(owner), item)
-  if (!key) throw new Error("Expected an expandable task branch")
+  if (!key) {
+    throw new Error("Expected an expandable task branch")
+  }
   return key
 }
 

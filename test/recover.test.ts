@@ -310,19 +310,32 @@ test.each([
   const h = await completedFixture()
   const before = await revParse(h.path, "HEAD")
   await writeFile(join(h.path, "unaccepted.ts"), "preserve this work\n")
-  if (kind === "pending") h.checkpoint.tasks.b.stage = "failed"
-  if (kind === "active") h.checkpoint.phase = "integrating"
-  if (kind === "wrong-branch") await gitOk(h.path, ["checkout", "-b", "unowned"])
-  if (kind === "operation")
+  if (kind === "pending") {
+    h.checkpoint.tasks.b.stage = "failed"
+  }
+  if (kind === "active") {
+    h.checkpoint.phase = "integrating"
+  }
+  if (kind === "wrong-branch") {
+    await gitOk(h.path, ["checkout", "-b", "unowned"])
+  }
+  if (kind === "operation") {
     await writeFile(
       (
         await gitOk(h.path, ["rev-parse", "--path-format=absolute", "--git-path", "MERGE_HEAD"])
       ).trim(),
       before,
     )
-  if (kind === "missing-landing") h.checkpoint.tasks.b.landingOid = undefined
-  if (kind === "base-dirty") await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
-  if (kind === "base-branch") await gitOk(h.root, ["checkout", "-b", "other-base"])
+  }
+  if (kind === "missing-landing") {
+    h.checkpoint.tasks.b.landingOid = undefined
+  }
+  if (kind === "base-dirty") {
+    await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
+  }
+  if (kind === "base-branch") {
+    await gitOk(h.root, ["checkout", "-b", "other-base"])
+  }
   await saveCheckpoint(h.root, h.checkpoint)
   await expect(preserveIntegrationEdits(h.root, h.plan, h.config)).rejects.toThrow()
   expect(await revParse(h.path, "HEAD")).toBe(before)
@@ -335,8 +348,12 @@ test.each(["base-dirty", "base-branch"])(
   async (kind) => {
     const h = await completedFixture()
     await writeFile(join(h.path, "unaccepted.ts"), "preserve this work\n")
-    if (kind === "base-dirty") await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
-    if (kind === "base-branch") await gitOk(h.root, ["checkout", "-b", "other-base"])
+    if (kind === "base-dirty") {
+      await writeFile(join(h.root, "user.ts"), "unrelated user work\n")
+    }
+    if (kind === "base-branch") {
+      await gitOk(h.root, ["checkout", "-b", "other-base"])
+    }
     const failure = preserveIntegrationEdits(h.root, h.plan, h.config)
     await expect(failure).rejects.toThrow(
       "Execution baseline checkout changed before preserving interrupted integration edits",
@@ -456,8 +473,11 @@ test.each(["missing OID", "unreachable OID"])(
   "repair refuses %s accepted progress without mutation",
   async (kind) => {
     const h = await fixture()
-    if (kind === "missing OID") h.checkpoint.tasks.a!.landingOid = undefined
-    else h.checkpoint.tasks.a!.landingOid = h.published
+    if (kind === "missing OID") {
+      h.checkpoint.tasks.a!.landingOid = undefined
+    } else {
+      h.checkpoint.tasks.a!.landingOid = h.published
+    }
     await saveCheckpoint(h.root, h.checkpoint)
     const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
     await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
@@ -672,25 +692,40 @@ test.each(["base", "plan", "task", "conflict", "completion", "ownership", "activ
   "refuses unsafe %s recovery before changing any checkout or checkpoint",
   async (kind) => {
     const h = await fixture()
-    if (kind === "base") await writeFile(join(h.root, REL, "STATUS.md"), "user work\n")
-    if (kind === "plan") await writeFile(join(h.path, "user.txt"), "keep\n")
-    if (kind === "task") await writeFile(join(h.taskPath, "user.txt"), "keep\n")
+    if (kind === "base") {
+      await writeFile(join(h.root, REL, "STATUS.md"), "user work\n")
+    }
+    if (kind === "plan") {
+      await writeFile(join(h.path, "user.txt"), "keep\n")
+    }
+    if (kind === "task") {
+      await writeFile(join(h.taskPath, "user.txt"), "keep\n")
+    }
     if (kind === "conflict") {
       await writeFile(join(h.taskPath, "implementation.ts"), "keep\n")
       await commitAll(h.taskPath, "chore: fixture")
       await writeFile(join(h.root, "implementation.ts"), "different\n")
       await commitAll(h.root, "chore: fixture")
     }
-    if (kind === "completion") h.checkpoint.tasks.a!.landingOid = "not-a-commit"
-    if (kind === "ownership") h.checkpoint.integrationWorktree = h.root
-    if (kind === "active") h.checkpoint.phase = "running"
+    if (kind === "completion") {
+      h.checkpoint.tasks.a!.landingOid = "not-a-commit"
+    }
+    if (kind === "ownership") {
+      h.checkpoint.integrationWorktree = h.root
+    }
+    if (kind === "active") {
+      h.checkpoint.phase = "running"
+    }
     await saveCheckpoint(h.root, h.checkpoint)
     const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
     const head = await revParse(h.path, "HEAD")
     const taskHead = await revParse(h.taskPath, "HEAD")
     const refusal = recoverFactoryRun(h.root, "4")
-    if (kind === "conflict") await expect(refusal).rejects.toThrow(CONFLICT_REFUSAL)
-    else await expect(refusal).rejects.toThrow()
+    if (kind === "conflict") {
+      await expect(refusal).rejects.toThrow(CONFLICT_REFUSAL)
+    } else {
+      await expect(refusal).rejects.toThrow()
+    }
     expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)
     expect(await revParse(h.path, "HEAD")).toBe(head)
     expect(await revParse(h.taskPath, "HEAD")).toBe(taskHead)
@@ -903,7 +938,9 @@ test("the repair tool recovers the invoking session repository and returns expli
   const dispose = await setupMakina(withPluginHooks(context).context)
   try {
     const tool = tools.get("repair")
-    if (!tool) throw new Error("repair tool not registered")
+    if (!tool) {
+      throw new Error("repair tool not registered")
+    }
     const execution = { sessionID: "invoking-session" }
     expect(JSON.parse((await tool.execute({ plan: "4" }, execution)).content)).toMatchObject({
       ok: true,
@@ -1073,8 +1110,12 @@ test.each(["unverified landing", "registered", "registered integration"])(
       )
       await commitAll(h.path, "chore: fixture")
     }
-    if (kind === "registered") await rm(h.taskPath, { recursive: true, force: true })
-    if (kind === "registered integration") await rm(h.path, { recursive: true, force: true })
+    if (kind === "registered") {
+      await rm(h.taskPath, { recursive: true, force: true })
+    }
+    if (kind === "registered integration") {
+      await rm(h.path, { recursive: true, force: true })
+    }
     const state = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
     await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(expected)
     expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(state)

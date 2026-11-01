@@ -36,7 +36,9 @@ const restores: (() => void)[] = []
 let clock = START_MS
 
 afterEach(() => {
-  for (const restore of restores.splice(0)) restore()
+  for (const restore of restores.splice(0)) {
+    restore()
+  }
 })
 
 const scratch = scratchDirectories("makina-reporters-")

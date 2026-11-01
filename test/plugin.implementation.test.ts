@@ -122,7 +122,9 @@ afterEach(async () => {
   // Each instance's unload aborts and drains only the runs it owns.
   await Promise.all([...disposers].map((dispose) => dispose()))
   disposers.clear()
-  if (root) await removeFixtures([root])
+  if (root) {
+    await removeFixtures([root])
+  }
 })
 
 /** Real Git fixture with one approved packet and a host-run proof, optionally with other factory settings. */
@@ -308,19 +310,29 @@ class CommandSessions {
       if (text.includes("[makina final report")) {
         this.reports.push(text)
         this.removedAnchorsAtReports.push(this.removedAnchors.length)
-        for (const resolve of this.reportWaiters.splice(0)) resolve(text)
+        for (const resolve of this.reportWaiters.splice(0)) {
+          resolve(text)
+        }
       }
-      if (this.admissionUnavailable()) throw new Error("prompt admission unavailable")
+      if (this.admissionUnavailable()) {
+        throw new Error("prompt admission unavailable")
+      }
       this.turns.get("parent")?.push({ type: "user", content: [{ type: "text", text }] })
       return {}
     }
     const messages = this.turns.get(sessionId)
-    if (!messages) throw new Error("unknown child")
+    if (!messages) {
+      throw new Error("unknown child")
+    }
     this.childInputs.push(input)
     const creation = this.children.find((_entry, index) => `child-${index + 1}` === sessionId)
-    if (!creation) throw new Error("missing child creation")
+    if (!creation) {
+      throw new Error("missing child creation")
+    }
     const directory = this.directories.get(sessionId)
-    if (!directory) throw new Error("missing effective child location")
+    if (!directory) {
+      throw new Error("missing effective child location")
+    }
     if (
       text.startsWith("You are the task orchestrator") ||
       String(creation.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)
@@ -390,13 +402,17 @@ class CommandSessions {
     input: unknown,
     signal: AbortSignal,
   ): Promise<TaskProgress> {
-    if (!this.taskTool) throw new Error("task tool is not registered")
+    if (!this.taskTool) {
+      throw new Error("task tool is not registered")
+    }
     const result = await this.taskTool.execute(input, {
       sessionID: sessionId,
       signal,
       progress: () => Promise.resolve(),
     } as unknown as ToolContext)
-    if (typeof result.content !== "string") throw new Error("expected task progress")
+    if (typeof result.content !== "string") {
+      throw new Error("expected task progress")
+    }
     return JSON.parse(result.content) as TaskProgress
   }
 
@@ -424,7 +440,9 @@ class CommandSessions {
       return Promise.reject(new Error("activity delivery unavailable"))
     }
     this.notices.push(input)
-    for (const notify of this.noticeWaiters.splice(0)) notify()
+    for (const notify of this.noticeWaiters.splice(0)) {
+      notify()
+    }
     // The real host drains queue inputs as new turns even when resume=false; steer joins the current turn.
     if (input.sessionID === "parent" && input.delivery === "queue") {
       this.queuedNotices.push(String(input.description))
@@ -442,11 +460,16 @@ class CommandSessions {
   /** Await a framed final report containing `text`, delivered by background work when it settles. */
   waitForReportContaining(text: string): Promise<string> {
     const delivered = this.reports.find((report) => report.includes(text))
-    if (delivered !== undefined) return Promise.resolve(delivered)
+    if (delivered !== undefined) {
+      return Promise.resolve(delivered)
+    }
     return new Promise((resolve) => {
       const wait = (report: string): void => {
-        if (report.includes(text)) resolve(report)
-        else this.reportWaiters.push(wait)
+        if (report.includes(text)) {
+          resolve(report)
+        } else {
+          this.reportWaiters.push(wait)
+        }
       }
       this.reportWaiters.push(wait)
     })
@@ -468,8 +491,11 @@ class CommandSessions {
     return new Promise((resolve) => {
       const check = (): void => {
         const found = matching()
-        if (found) resolve(found)
-        else this.noticeWaiters.push(check)
+        if (found) {
+          resolve(found)
+        } else {
+          this.noticeWaiters.push(check)
+        }
       }
       check()
     })
@@ -478,7 +504,9 @@ class CommandSessions {
   /** Await the framed final report delivered after a background run settles. */
   waitForReport(): Promise<string> {
     const last = this.reports.at(-1)
-    if (last !== undefined) return Promise.resolve(last)
+    if (last !== undefined) {
+      return Promise.resolve(last)
+    }
     return new Promise((resolve) => this.reportWaiters.push(resolve))
   }
   /** When set, every interrupt confirmation waits for it, holding role cleanup open. */
@@ -525,13 +553,21 @@ async function command(
   }
   disposers.add(dispose)
   const selected = commands.get("makina-implement")
-  if (!selected) throw new Error("implementation command missing")
+  if (!selected) {
+    throw new Error("implementation command missing")
+  }
   const tool = tools.get("implement")
-  if (!tool) throw new Error("factory tool missing")
+  if (!tool) {
+    throw new Error("factory tool missing")
+  }
   const stop = commands.get("makina-stop-plan")
-  if (!stop) throw new Error("stop command missing")
+  if (!stop) {
+    throw new Error("stop command missing")
+  }
   api.taskTool = tools.get("task")
-  if (!api.taskTool) throw new Error("task tool missing")
+  if (!api.taskTool) {
+    throw new Error("task tool missing")
+  }
   return { command: selected, tool, stop, dispose, commands, tools, shell: hooks.shell }
 }
 
@@ -544,14 +580,20 @@ async function executeFactory(
     signal: options.signal ?? new AbortController().signal,
     progress: () => Promise.resolve(),
   } as unknown as ToolContext)
-  if (typeof result.content !== "string") throw new Error("expected textual factory outcome")
-  if (!result.content.startsWith("Makina implementation started")) return result.content
+  if (typeof result.content !== "string") {
+    throw new Error("expected textual factory outcome")
+  }
+  if (!result.content.startsWith("Makina implementation started")) {
+    return result.content
+  }
   // The admission notice must describe the dashboard's immediate stop, not a deferred safe stop.
   if (!result.content.includes("Makina dashboard, where the run can be stopped immediately.")) {
     throw new Error(`admission notice misdescribes the dashboard stop: ${result.content}`)
   }
   const outcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
-  if (!outcome) throw new Error("background factory outcome is missing")
+  if (!outcome) {
+    throw new Error("background factory outcome is missing")
+  }
   return outcome.catch((error) => `Makina factory failed: ${errorMessage(error)}`)
 }
 
@@ -774,7 +816,9 @@ test.each([
   const api = new CommandSessions()
   const { tool } = await command(api)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
-  if (config !== undefined) await writeFile(join(root, ".makina/factory.toml"), config)
+  if (config !== undefined) {
+    await writeFile(join(root, ".makina/factory.toml"), config)
+  }
   const report = await executeFactory(tool, { input: { plan } })
   expect(report).toStartWith(`Makina factory refused to start: ${cause}`)
   expect(await admissionTrace(api)).toEqual(notAdmitted(before))
@@ -787,7 +831,9 @@ test.each([
   await repository()
   const api = new CommandSessions()
   const { tool } = await command(api)
-  if (config !== undefined) await writeFile(join(root, ".makina/factory.toml"), config)
+  if (config !== undefined) {
+    await writeFile(join(root, ".makina/factory.toml"), config)
+  }
   const result = await tool.execute({ plan }, {
     sessionID: "parent",
     signal: new AbortController().signal,
@@ -1400,9 +1446,12 @@ async function interruptedRun(api: CommandSessions): Promise<void> {
   api.onDevelop = unloadFixtureRun
   const report = await executeFactory(tool)
   api.onDevelop = undefined
-  if (!report.includes("reason: interrupted: plugin unloaded"))
+  if (!report.includes("reason: interrupted: plugin unloaded")) {
     throw new Error(`expected a plugin-unload interruption, got: ${report}`)
-  if (!readAutoResumeMarker(root, RESULT_SLUG)) throw new Error("auto-resume marker missing")
+  }
+  if (!readAutoResumeMarker(root, RESULT_SLUG)) {
+    throw new Error("auto-resume marker missing")
+  }
 }
 
 const resumeNotice = (api: CommandSessions) =>
@@ -1744,7 +1793,9 @@ test("auto-resume waits for a predecessor's run lock and starts once it is relea
     expect(await resumed).toContain("completed: plan 0001-result")
     expect(resumeNotice(api)).toBeUndefined()
   } finally {
-    if (!released) await release()
+    if (!released) {
+      await release()
+    }
   }
 })
 
@@ -1774,7 +1825,9 @@ test("a stop requested while the unloaded predecessor drains cancels its auto-re
     expect(state.phase).toBe("stopped")
     expect(api.children).toHaveLength(children)
   } finally {
-    if (!released) await release()
+    if (!released) {
+      await release()
+    }
   }
 })
 
@@ -1829,7 +1882,9 @@ test("auto-resume judges the checkpoint only after a still-running predecessor r
     expect(await resumed).toContain("completed: plan 0001-result")
     expect(resumeNotice(api)).toBeUndefined()
   } finally {
-    if (!released) await release()
+    if (!released) {
+      await release()
+    }
   }
 })
 
@@ -1858,7 +1913,9 @@ test("unload keeps the worker raw-shell restriction until its aborted run has dr
     } as unknown as ToolContext)
     expect(String(started.content)).toStartWith("Makina implementation started")
     const outcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
-    if (!outcome) throw new Error("background factory outcome is missing")
+    if (!outcome) {
+      throw new Error("background factory outcome is missing")
+    }
     let settled = false
     const settle = (): void => {
       settled = true
@@ -2014,7 +2071,9 @@ function hangingCatalog(onCall: () => void): () => Promise<unknown> {
     }
     const signal = options?.signal
     return new Promise((_resolve, reject) => {
-      if (signal?.aborted) reject(signal.reason)
+      if (signal?.aborted) {
+        reject(signal.reason)
+      }
       signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
     })
   }) as () => Promise<unknown>
@@ -2299,7 +2358,9 @@ async function runCommand(
   prompt: Record<string, unknown>,
 ): Promise<void> {
   const definition = commands.get(name)
-  if (!definition) throw new Error(`${name} is not registered`)
+  if (!definition) {
+    throw new Error(`${name} is not registered`)
+  }
   await definition.execute({ sessionID: "parent", prompt, delivery: "steer" } as never)
 }
 
@@ -2607,7 +2668,9 @@ test("a later plan command refused before begin keeps an admitted request's atta
   const api = new CommandSessions()
   const { commands, tools, dispose } = await command(api)
   const plan = tools.get("plan")
-  if (!plan) throw new Error("planning tool missing")
+  if (!plan) {
+    throw new Error("planning tool missing")
+  }
   const goal = { uri: "file:///source/goal.md" }
   try {
     await runCommand(commands, "makina-plan", { text: "/makina-plan add math", files: [goal] })
@@ -2660,7 +2723,9 @@ test("a cancelled implement or repair tool abandons a hung session lookup at onc
   )
   expect(await admissionTrace(api)).toEqual(notAdmitted(before))
   const repair = tools.get("repair")
-  if (!repair) throw new Error("repair tool missing")
+  if (!repair) {
+    throw new Error("repair tool missing")
+  }
   const repairCall = new AbortController()
   api.hangParentLookup = () => repairCall.abort(new Error("tool call cancelled"))
   const result = await repair.execute({ plan: "1" }, {
@@ -2677,7 +2742,9 @@ test("a plan command refused before admission keeps the conversation's retained 
   const api = new CommandSessions()
   const { commands, tools } = await command(api)
   const plan = tools.get("plan")
-  if (!plan) throw new Error("planning tool missing")
+  if (!plan) {
+    throw new Error("planning tool missing")
+  }
   const execute = async (
     input: unknown,
   ): Promise<{ ok: boolean; result?: unknown; error?: string }> => {

@@ -37,7 +37,9 @@ function strayLostFixerApi(worktree: string, prompts: string[]): SessionApi {
     create: () => Promise.resolve({ id: `fixer-${prompts.length}` }),
     prompt: async (input) => {
       prompts.push(input.sessionID)
-      if (prompts.length === 1) await gitOk(worktree, ["checkout", "--quiet", "-b", STRAY_BRANCH])
+      if (prompts.length === 1) {
+        await gitOk(worktree, ["checkout", "--quiet", "-b", STRAY_BRANCH])
+      }
       throw new SessionLostError(`role session ${input.sessionID} no longer exists`)
     },
   })

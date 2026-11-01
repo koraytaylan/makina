@@ -14,7 +14,9 @@ const UNCOVERED_SOURCE = `${COVERED_SOURCE}export function sub(a: number, b: num
 const LCOV_ONLY_BUNFIG = '[test]\ncoverageReporter = ["lcov"]\n'
 let root = ""
 afterEach(async () => {
-  if (root) await rm(root, { recursive: true, force: true })
+  if (root) {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 /** Run the real coverage runner over a one-test fixture checkout and decode its result. */
@@ -34,7 +36,9 @@ async function runFixture(options: {
     join(root, "test/math.test.ts"),
     'import { expect, test } from "bun:test"\nimport { add } from "../src/math.ts"\ntest("add", () => expect(add(1, 1)).toBe(2))\n',
   )
-  if (options.bunfig !== undefined) await writeFile(join(root, "bunfig.toml"), options.bunfig)
+  if (options.bunfig !== undefined) {
+    await writeFile(join(root, "bunfig.toml"), options.bunfig)
+  }
   const result = Bun.spawnSync([process.execPath, "run", "scripts/test.ts"], {
     cwd: root,
     stdout: "pipe",

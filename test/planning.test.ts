@@ -168,7 +168,9 @@ class PlanningApi {
   }
   move(input: { sessionID: string; directory: string }): Promise<void> {
     const session = this.sessions.get(input.sessionID)
-    if (session) session.directory = input.directory
+    if (session) {
+      session.directory = input.directory
+    }
     return Promise.resolve()
   }
   environment(): Promise<void> {
@@ -184,11 +186,12 @@ class PlanningApi {
     if (
       session?.title.startsWith("Architect review: 0001-math-core") &&
       this.controls.delete("mutateReviewOnInterrupt")
-    )
+    ) {
       await writeFile(
         join(session.directory, "docs", "plans", "0001-math-core", "STATUS.md"),
         "mutated while interrupted",
       )
+    }
   }
   wait(): Promise<void> {
     return Promise.resolve()
@@ -207,7 +210,9 @@ class PlanningApi {
       this.files.push(input.files)
       this.fileTitles.push(session?.title ?? "")
     }
-    if (!session) return { id: input.id }
+    if (!session) {
+      return { id: input.id }
+    }
     session.messages.push({ type: "user", id: input.id, text: input.text })
     const reply = await this.respond(session, input.text)
     session.messages.push({
@@ -220,14 +225,18 @@ class PlanningApi {
   private async correctReviewReply(session: FakeSession): Promise<string> {
     this.correctionStarted?.()
     await this.holdCorrection?.()
-    if (this.controls.has("malformedReview")) return "ACCEPT"
+    if (this.controls.has("malformedReview")) {
+      return "ACCEPT"
+    }
     if (this.controls.has("mutateCorrection")) {
       await writeFile(
         join(session.directory, "docs/plans/0001-math-core/STATUS.md"),
         "mutated during format correction",
       )
     }
-    if (this.controls.has("changeReviewDecision")) return EMPTY_PLANNING_REVIEW
+    if (this.controls.has("changeReviewDecision")) {
+      return EMPTY_PLANNING_REVIEW
+    }
     const payload = this.reviewPayloads.get(session.id) ?? EMPTY_PLANNING_REVIEW
     if (this.controls.has("missingFindingsField")) {
       const review = JSON.parse(payload)
@@ -240,36 +249,51 @@ class PlanningApi {
     return payload
   }
   private async respond(session: FakeSession, text: string): Promise<string> {
-    if (text.startsWith("Format correction only, not another audit:"))
+    if (text.startsWith("Format correction only, not another audit:")) {
       return await this.correctReviewReply(session)
+    }
     if (session.title.startsWith("Architect: planning discovery")) {
       this.discoveryDirectory = session.directory
       this.discoveryStarted?.()
       await this.holdDiscovery?.()
-      if (this.controls.has("mutateDiscovery"))
+      if (this.controls.has("mutateDiscovery")) {
         await writeFile(join(session.directory, "stray.txt"), "discovery must stay read-only")
+      }
       return "Two plans: math-core owns addition; math-ui consumes it; no material user decision needed."
     }
     if (session.title.startsWith("Reviewer packet author:")) {
       const match = packetPathPattern.exec(text)
-      if (!match) throw new Error("missing packet path")
+      if (!match) {
+        throw new Error("missing packet path")
+      }
       await this.packetStarted?.(session.id)
-      if (this.controls.has("failedDelegation")) throw new Error("packet author unavailable")
-      if (this.controls.has("omitPacket")) return "COMPLETE"
-      if (this.controls.has("blockedPacket")) return BLOCKED_PACKET_REPLY
+      if (this.controls.has("failedDelegation")) {
+        throw new Error("packet author unavailable")
+      }
+      if (this.controls.has("omitPacket")) {
+        return "COMPLETE"
+      }
+      if (this.controls.has("blockedPacket")) {
+        return BLOCKED_PACKET_REPLY
+      }
       await writeFile(
         join(session.directory, "docs", "plans", match[1], "tasks", match[2]),
         this.packetContent(),
       )
       return "COMPLETE"
     }
-    if (session.title.startsWith("Architect review:")) return this.review(session)
+    if (session.title.startsWith("Architect review:")) {
+      return this.review(session)
+    }
     return await this.authorPlan(session, text)
   }
   private packetContent(): string {
-    if (this.controls.has("invalidPacket")) return "invalid task"
-    if (this.controls.has("precomplete"))
+    if (this.controls.has("invalidPacket")) {
+      return "invalid task"
+    }
+    if (this.controls.has("precomplete")) {
       return MATH_TASK_PACKET.replace("status: todo", "status: done")
+    }
     if (this.controls.has("missingTaskChecks")) {
       return MATH_TASK_PACKET.replace(
         "checks: [{name: addition, command: 'bun run checks/math.ts'}]\n",
@@ -280,7 +304,9 @@ class PlanningApi {
   }
   private async authorPlan(session: FakeSession, text: string): Promise<string> {
     const match = planOwnerPattern.exec(text)
-    if (!match) throw new Error("missing plan owner")
+    if (!match) {
+      throw new Error("missing plan owner")
+    }
     const slug = match[1]
     await this.earlyRequests?.(session.id)
     // `driftDependencies` makes one math-ui pass drop its agreed prerequisite.
@@ -311,9 +337,15 @@ class PlanningApi {
       await writeFile(join(path, "tasks", "0101-addition.md"), MATH_TASK_PACKET)
       return "BLOCKED: packet delegation unavailable"
     }
-    if (this.controls.has("noDelegation")) return "BLOCKED: packet delegation unavailable"
-    if (this.controls.has("reusePacket") && text.includes("Clarify the public addition interface"))
+    if (this.controls.has("noDelegation")) {
+      return "BLOCKED: packet delegation unavailable"
+    }
+    if (
+      this.controls.has("reusePacket") &&
+      text.includes("Clarify the public addition interface")
+    ) {
       return "COMPLETE"
+    }
     await this.invalidRequests?.(session.id)
     await this.checkpoint(session.id, path)
     const packet = {
@@ -327,8 +359,12 @@ class PlanningApi {
         this.planner.execute(session.id, packet, signal()),
         this.planner.execute(session.id, packet, signal()),
       ])
-    } else await this.planner.execute(session.id, packet, signal())
-    if (this.controls.has("retirePacket")) await this.retireObsoletePacket(session.id, text, packet)
+    } else {
+      await this.planner.execute(session.id, packet, signal())
+    }
+    if (this.controls.has("retirePacket")) {
+      await this.retireObsoletePacket(session.id, text, packet)
+    }
     await this.disturbDelegatedPackets(path, text)
     return "COMPLETE"
   }
@@ -353,10 +389,12 @@ class PlanningApi {
     if (this.controls.has("undelegatedPacket")) {
       await writeFile(join(path, "tasks", "0102-extra.md"), MATH_TASK_PACKET)
     }
-    if (this.controls.has("removedDelegatedPackets"))
+    if (this.controls.has("removedDelegatedPackets")) {
       await rm(join(path, "tasks"), { recursive: true, force: true })
-    if (this.controls.has("emptyDelegatedPackets"))
+    }
+    if (this.controls.has("emptyDelegatedPackets")) {
       await rm(join(path, "tasks", "0101-addition.md"))
+    }
   }
   /**
    * The initial pass delegates an extra packet that duplicates the addition task; the
@@ -389,7 +427,9 @@ class PlanningApi {
   }
   private async checkpoint(sessionId: string, path: string): Promise<void> {
     await this.planner.execute(sessionId, { action: "checkpoint" }, signal())
-    if (this.controls.delete("emptyExecution")) await this.emptyExecution(sessionId, path)
+    if (this.controls.delete("emptyExecution")) {
+      await this.emptyExecution(sessionId, path)
+    }
   }
   /**
    * Remove every tracked execution fixture while keeping the directory, re-checkpoint,
@@ -410,12 +450,16 @@ class PlanningApi {
    * following review snapshot hits a host read fault.
    */
   private integrationCommand(path: string): string {
-    if (!this.controls.has("unreadableReviewScope")) return "git diff --check"
+    if (!this.controls.has("unreadableReviewScope")) {
+      return "git diff --check"
+    }
     const planted = join(path, "unreadable.txt")
     return `git diff --check && printf fault > '${planted}' && chmod ${UNREADABLE_MODE.toString(OCTAL_RADIX)} '${planted}'`
   }
   private baselineCommand(): string {
-    if (this.controls.has("baseSensitivePreflight")) return "test ! -f baseline-blocker"
+    if (this.controls.has("baseSensitivePreflight")) {
+      return "test ! -f baseline-blocker"
+    }
     return this.controls.has("failedPreflight") ? "test 24 -ge 31" : "git diff --check"
   }
   private async review(session: FakeSession): Promise<string> {
@@ -425,7 +469,9 @@ class PlanningApi {
         "mutated",
       )
     }
-    if (this.controls.has("malformedReview")) return "ACCEPT"
+    if (this.controls.has("malformedReview")) {
+      return "ACCEPT"
+    }
     const integration = session.title.includes("plan integration")
     const reject =
       this.controls.has("failReview") ||
@@ -864,10 +910,11 @@ test("only structured medium-or-higher findings block acceptance", () => {
   expect(() => planningFindings("ACCEPT", briefs)).toThrow()
   expect(() => planningFindings("{}", briefs)).toThrow()
   // Non-object entries fail through the single validator with the same message as bad fields.
-  for (const raw of ["null", '"text"', "7"])
+  for (const raw of ["null", '"text"', "7"]) {
     expect(() => planningFindings(`{"findings":[${raw}]}`, briefs)).toThrow(
       "invalid planning finding severity, plan or evidence",
     )
+  }
   expect(() =>
     planningFindings('{"findings":[{"severity":"high","plan":"other","message":"bad"}]}', briefs),
   ).toThrow()
@@ -1022,7 +1069,9 @@ test.each([
   async ({ modes }) => {
     const root = await fixture()
     const { planner, api } = plannerFor(root)
-    for (const mode of modes) api.controls.add(mode)
+    for (const mode of modes) {
+      api.controls.add(mode)
+    }
     await expect(author(planner, [briefs[0]])).rejects.toThrow()
     expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
     const reviewers = [...api.sessions.values()].filter((session) =>
@@ -1064,7 +1113,9 @@ test(
       const reviewer = [...api.sessions.values()].find((session) =>
         session.title.startsWith("Architect review:"),
       )
-      if (!reviewer) throw new Error("format-correction reviewer was not admitted")
+      if (!reviewer) {
+        throw new Error("format-correction reviewer was not admitted")
+      }
       expect(api.interrupted).toContain(reviewer.id)
     } finally {
       hold.resolve()
@@ -1143,7 +1194,9 @@ class LocationShapeApi extends PlanningApi {
     super(root)
   }
   override get(input: { sessionID: string }): Promise<Record<string, unknown>> {
-    if (input.sessionID !== this.invokingSession) return super.get(input)
+    if (input.sessionID !== this.invokingSession) {
+      return super.get(input)
+    }
     return Promise.resolve({
       location: this.location,
       ...(this.legacyDirectory === undefined ? {} : { directory: this.legacyDirectory }),
@@ -1554,7 +1607,9 @@ test(
         "run discovery",
       )
       const role = [...api.sessions.values()].at(-1)
-      if (!role) throw new Error("discovery role was not admitted")
+      if (!role) {
+        throw new Error("discovery role was not admitted")
+      }
       await expect(peer.execute(role.id, { action: "checkpoint" }, signal())).rejects.toThrow(
         "not authorized",
       )
@@ -1695,14 +1750,20 @@ async function executeRegisteredPlan(
   requestSignal: AbortSignal,
 ): Promise<unknown> {
   const tool = tools.get("plan")
-  if (!tool) throw new Error("planning tool was not registered")
+  if (!tool) {
+    throw new Error("planning tool was not registered")
+  }
   const output = await tool.execute(input, {
     sessionID: sessionId,
     signal: requestSignal,
   } as ToolContext)
-  if (typeof output.content !== "string") throw new Error("expected JSON tool content")
+  if (typeof output.content !== "string") {
+    throw new Error("expected JSON tool content")
+  }
   const result = JSON.parse(output.content) as { ok: boolean; result?: unknown; error?: string }
-  if (!result.ok) throw new Error(result.error)
+  if (!result.ok) {
+    throw new Error(result.error)
+  }
   return result.result
 }
 
@@ -1742,7 +1803,9 @@ test(
     try {
       const command = wired.commands.get("makina-plan")
       const approve = wired.commands.get("makina-approve")
-      if (!(command && approve)) throw new Error("planning commands were not registered")
+      if (!(command && approve)) {
+        throw new Error("planning commands were not registered")
+      }
       await command.execute({
         sessionID: "main",
         prompt: { text: "Build math" },
@@ -1837,7 +1900,9 @@ test(
       const packet = [...origin.api.sessions.values()].find((session) =>
         session.title.startsWith("Reviewer packet author:"),
       )
-      if (!packet) throw new Error("nested packet author was not admitted")
+      if (!packet) {
+        throw new Error("nested packet author was not admitted")
+      }
       await expect(
         executeRegisteredPlan(worktree.tools, "unbound-session", { action: "packet" }, signal()),
       ).rejects.toThrow("not authorized")
@@ -2335,7 +2400,9 @@ test(
     const { planner, api } = plannerFor(root)
     let early = true
     api.earlyRequests = async (sessionId) => {
-      if (!early) return
+      if (!early) {
+        return
+      }
       early = false
       await expect(planner.execute(sessionId, { action: "checkpoint" }, signal())).rejects.toThrow(
         "checkpoint requires an existing plan document",
@@ -2549,7 +2616,9 @@ test(
         log: (message) => {
           messages.push(message)
           // The kill switch fires once the first proof starts.
-          if (message.startsWith("approval proof 1/1")) controller.abort(new Error("stopped"))
+          if (message.startsWith("approval proof 1/1")) {
+            controller.abort(new Error("stopped"))
+          }
         },
       }),
     ).rejects.toThrow("stopped")
@@ -2849,7 +2918,9 @@ test("discovery hands the caller's signal to the self-bounded model lookup and k
     failing.execute("main", { action: "discover", objective: "math" }, caller),
   ).rejects.toBe(outage)
   expect(received.length).toBeGreaterThan(0)
-  for (const lookupSignal of received) expect(lookupSignal).toBe(caller)
+  for (const lookupSignal of received) {
+    expect(lookupSignal).toBe(caller)
+  }
   expect(await listPlanningRecords(root)).toEqual([])
 })
 
@@ -2969,8 +3040,9 @@ test(
       approvePlanningBranch(root, "math-tools", {
         log: (message) => {
           // The user dirties the invoking checkout once the isolated proofs start.
-          if (message.startsWith("approval proof 1/1"))
+          if (message.startsWith("approval proof 1/1")) {
             writeFileSync(join(root, "concurrent.txt"), "user edit during approval")
+          }
         },
       }),
     ).rejects.toThrow("base checkout changed during approval; nothing landed")
@@ -3005,7 +3077,9 @@ test(
     api.controls.add("retirePacket")
     const result = (await author(planner, [briefs[0]])) as { branch: string }
     const outcomes = api.retireOutcomes
-    if (!outcomes) throw new Error("the correction pass never retired the obsolete packet")
+    if (!outcomes) {
+      throw new Error("the correction pass never retired the obsolete packet")
+    }
     expect(outcomes.retired).toEqual({ file: "0102-obsolete.md", retired: true, committed: true })
     // Retiring a packet that is being authored is refused; the authoring itself proceeds.
     expect(outcomes.concurrent[0]?.status).toBe("fulfilled")

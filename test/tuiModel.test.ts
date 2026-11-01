@@ -52,14 +52,18 @@ interface FixtureOptions {
 
 async function fixtureLocation(options: FixtureOptions) {
   const root = await scratch()
-  if (options.git !== false) await gitOk(root, ["init", "-q", "-b", "main"])
+  if (options.git !== false) {
+    await gitOk(root, ["init", "-q", "-b", "main"])
+  }
   const path = join(root, ".makina", "factory.toml")
   if (options.text !== undefined) {
     await mkdir(join(root, ".makina"))
     await writeFile(path, options.text)
   }
   const directory = options.nested ? join(root, "src") : root
-  if (options.nested) await mkdir(directory)
+  if (options.nested) {
+    await mkdir(directory)
+  }
   const location = { directory }
   return { root, path, location }
 }
@@ -92,7 +96,9 @@ async function fixture(options: FixtureOptions = {}) {
     client: { session: { create, switchModel } },
     keymap: {
       layer: (factory: () => { commands: KeymapCommand[] }) => {
-        for (const command of factory().commands) commands.set(command.id ?? "", command)
+        for (const command of factory().commands) {
+          commands.set(command.id ?? "", command)
+        }
       },
     },
     ui: {

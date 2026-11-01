@@ -234,7 +234,9 @@ test(
     })
     expect(seen.sessionID).toBe("main-1")
     expect(seen.delivery).toBe("steer")
-    for (const instruction of AUTHORING_INSTRUCTIONS) expect(seen.prompt).toContain(instruction)
+    for (const instruction of AUTHORING_INSTRUCTIONS) {
+      expect(seen.prompt).toContain(instruction)
+    }
     expect(seen.prompt).not.toContain("git commit")
     expect(await existingPlans(root)).toEqual(["0003-existing-thing"])
     const status = await sh(root, "git status --porcelain")

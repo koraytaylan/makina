@@ -180,8 +180,9 @@ test("inherited Git repository and index overrides never redirect Git inside a g
   try {
     const checkout = join(root, "checkout")
     const foreign = join(root, "foreign")
-    for (const directory of [checkout, foreign])
+    for (const directory of [checkout, foreign]) {
       spawnSync("git", ["init", "-q", directory], { stdio: "ignore" })
+    }
     const redirect = {
       GIT_DIR: join(foreign, ".git"),
       GIT_INDEX_FILE: join(foreign, ".git", "index"),
@@ -259,7 +260,9 @@ test("a non-Error group-kill failure still reaches the gate diagnostics", async 
   // The group really dies, then the kill reports a thrown non-Error value.
   const spy = spyOn(process, "kill").mockImplementation((pid: number, signal?: string | number) => {
     const delivered = kill(pid, signal)
-    if (pid < 0 && signal === "SIGKILL") throw "kill denied"
+    if (pid < 0 && signal === "SIGKILL") {
+      throw "kill denied"
+    }
     return delivered
   })
   try {

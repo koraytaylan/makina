@@ -16,7 +16,9 @@ let dispose: (() => Promise<void>) | undefined
 afterEach(async () => {
   await dispose?.()
   dispose = undefined
-  if (root) await rm(root, { recursive: true, force: true })
+  if (root) {
+    await rm(root, { recursive: true, force: true })
+  }
 })
 
 interface Tool {
@@ -46,7 +48,9 @@ async function fixture(): Promise<Tool> {
   })
   dispose = await setupMakina(withPluginHooks(context).context)
   const tool = tools.get("validate_plan")
-  if (!tool) throw new Error("validate_plan tool was not registered")
+  if (!tool) {
+    throw new Error("validate_plan tool was not registered")
+  }
   return tool
 }
 

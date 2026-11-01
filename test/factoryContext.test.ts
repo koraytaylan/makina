@@ -241,7 +241,9 @@ function scriptedReplies(replies: string[], prompts: string[]): SessionApi {
       prompts.push(input.text)
       turns.push({ id: input.id ?? "", type: "user", text: input.text })
       const reply = replies.shift()
-      if (reply === undefined) return Promise.reject(new SessionNoReplyError("no scripted reply"))
+      if (reply === undefined) {
+        return Promise.reject(new SessionNoReplyError("no scripted reply"))
+      }
       turns.push({ id: `${input.id}-reply`, type: "assistant", text: reply, finish: "stop" })
       return Promise.resolve({ id: input.id })
     },

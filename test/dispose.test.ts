@@ -6,7 +6,9 @@ test("ordered cleanup runs every later step after a failing one and still reject
   const step = (name: string, failure?: Error) => async (): Promise<void> => {
     await Promise.resolve()
     order.push(name)
-    if (failure) throw failure
+    if (failure) {
+      throw failure
+    }
   }
   const repairFailure = new Error("repair session finish failed")
   const drainFailure = new Error("drain failed")

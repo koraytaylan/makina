@@ -87,7 +87,9 @@ afterEach(async () => {
   await setup?.dispose()
   setup = undefined
   mock.restore()
-  if (root) await rm(root, { recursive: true, force: true })
+  if (root) {
+    await rm(root, { recursive: true, force: true })
+  }
   root = ""
 })
 
@@ -107,7 +109,9 @@ async function waitFrame(
   diagnostic = "",
   attempt = 0,
 ): Promise<string> {
-  if (!setup) throw new Error("Missing renderer")
+  if (!setup) {
+    throw new Error("Missing renderer")
+  }
   const needles = typeof needle === "string" ? [needle] : needle
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
@@ -164,9 +168,13 @@ function dashboardHarness(running = false) {
     new Proxy(originalSetInterval, {
       apply(target, receiver: unknown, args: unknown[]) {
         const [handler, interval, ...parameters] = args
-        if (interval !== POLL_INTERVAL_MS) return Reflect.apply(target, receiver, args)
+        if (interval !== POLL_INTERVAL_MS) {
+          return Reflect.apply(target, receiver, args)
+        }
         tick = () => {
-          if (typeof handler === "function") Reflect.apply(handler, receiver, parameters)
+          if (typeof handler === "function") {
+            Reflect.apply(handler, receiver, parameters)
+          }
         }
         return Reflect.apply(target, receiver, [noop, interval])
       },
@@ -205,19 +213,27 @@ function dashboardHarness(running = false) {
      */
     reachable(id: string, active: string) {
       const command = `makina.dashboard.${id}`
-      if (!commands.has(command)) throw new Error(`Missing command ${id}`)
+      if (!commands.has(command)) {
+        throw new Error(`Missing command ${id}`)
+      }
       const mode = modes.get(command) ?? "base"
       return mode === "global" || mode === active
     },
     run(id: string) {
       const command = commands.get(`makina.dashboard.${id}`)
-      if (!command) throw new Error(`Missing command ${id}`)
+      if (!command) {
+        throw new Error(`Missing command ${id}`)
+      }
       command.run()
     },
     enabled(id: string) {
       const command = commands.get(`makina.dashboard.${id}`)
-      if (!command) throw new Error(`Missing command ${id}`)
-      if (typeof command.enabled !== "function") throw new Error(`Missing enabled closure ${id}`)
+      if (!command) {
+        throw new Error(`Missing command ${id}`)
+      }
+      if (typeof command.enabled !== "function") {
+        throw new Error(`Missing enabled closure ${id}`)
+      }
       return command.enabled()
     },
   }
@@ -366,7 +382,9 @@ test("sidebar and chart timeline expose readable statuses for every task state",
   harness.run("plan.next") // First task.
   const frame = await waitFrame([...statuses, "Packet body Todo"])
   expect(frame).not.toContain(SUBTITLE)
-  for (const status of statuses) expect(occurrences(frame, status)).toBe(1)
+  for (const status of statuses) {
+    expect(occurrences(frame, status)).toBe(1)
+  }
 })
 
 test("legacy gated packets stay visible, read as gated and reconcile every task count", async () => {
@@ -395,7 +413,9 @@ function checkpointTask(stage: TaskCheckpoint["stage"], id: string): TaskCheckpo
 
 /** Exact substring occurrences; an empty needle would match everywhere and hide regressions. */
 function occurrences(frame: string, substring: string): number {
-  if (substring.length === 0) throw new Error("Assertion substring must be non-empty")
+  if (substring.length === 0) {
+    throw new Error("Assertion substring must be non-empty")
+  }
   return frame.split(substring).length - 1
 }
 
@@ -536,7 +556,9 @@ test("Timeline first child renders six glyphs and waves without overview content
   expect(frame.indexOf("Timeline")).toBeLessThan(frame.indexOf("PLAN.md"))
   expect(frame).toContain("6 tasks")
   expect(occurrences(frame, "Timeline")).toBe(FLAT_TIMELINE_OCCURRENCES)
-  for (const glyph of ["░", "▓", "▒", "█", "×", "?"]) expect(frame).toContain(glyph)
+  for (const glyph of ["░", "▓", "▒", "█", "×", "?"]) {
+    expect(frame).toContain(glyph)
+  }
   for (const label of ["a: Alpha", "b: Beta", "c: Gamma", "d: Delta", "e: Epsilon", "f: Zeta"]) {
     expect(occurrences(frame, label)).toBe(1)
   }
@@ -1136,7 +1158,9 @@ const RUN_TOKENS = { input: 10_000, output: 2000, reasoning: 0, cacheRead: 300, 
 
 /** Let pending promise callbacks and a few render frames run. */
 async function settle(frames = 10, frame = 0): Promise<void> {
-  if (frame >= frames) return
+  if (frame >= frames) {
+    return
+  }
   await new Promise<void>((resolve) => setImmediate(resolve))
   await setup?.renderOnce()
   return settle(frames, frame + 1)
@@ -1535,7 +1559,9 @@ for (const width of SIDEBAR_GEOMETRY_WIDTHS) {
     const sidebar = setup?.renderer.root.findDescendantById(DASHBOARD_SIDEBAR_ID)
     const detail = setup?.renderer.root.findDescendantById(DASHBOARD_DETAIL_ID)
     expect(sidebar?.width).toBe(dashboardSidebarWidth(width))
-    if (!(detail instanceof ScrollBoxRenderable)) throw new Error("Missing detail scrollbox")
+    if (!(detail instanceof ScrollBoxRenderable)) {
+      throw new Error("Missing detail scrollbox")
+    }
     // Full-width markdown spans exactly the columns the timeline is laid out for, so the
     // layout's detail padding matches the pane's rendered padding and scrollbar.
     const markdown = detail.content

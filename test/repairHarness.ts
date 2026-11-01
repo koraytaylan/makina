@@ -55,7 +55,9 @@ async function simulateRepairTurn(
   input: PromptInput,
   signal: AbortSignal,
 ): Promise<unknown> {
-  if (!state.sessions.has(input.sessionID)) return {}
+  if (!state.sessions.has(input.sessionID)) {
+    return {}
+  }
   const before = state.messages.get(input.sessionID) ?? []
   before.push({ type: "user", id: input.id, content: [{ type: "text", text: input.text }] })
   state.messages.set(input.sessionID, before)
@@ -66,7 +68,9 @@ async function simulateRepairTurn(
     state.earlyOnce = false
   }
   const role = title.startsWith("Architect review") ? "reviewer" : "architect"
-  if (!title.startsWith("Repair orchestrator")) await state.probe?.(input.sessionID)
+  if (!title.startsWith("Repair orchestrator")) {
+    await state.probe?.(input.sessionID)
+  }
   const text = title.startsWith("Repair orchestrator")
     ? (earlySummary ??
       (await runTaskModel({

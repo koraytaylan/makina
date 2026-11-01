@@ -136,7 +136,9 @@ test("the orchestrator runs repair then independent review architects and relays
   await Promise.all(
     h.shellEnvironments.map(async (input) => {
       const scratch = input.variables.TMPDIR
-      if (!scratch) throw new Error("scratch was not configured")
+      if (!scratch) {
+        throw new Error("scratch was not configured")
+      }
       await expect(stat(scratch)).rejects.toThrow()
     }),
   )
@@ -201,10 +203,12 @@ test("repair architects are denied nested lifecycle runs and review architects e
     expect(decision(reviewer, action)).toBe("deny")
     expect(decision(architect, action)).toBe(ARCHITECT_DENIED.includes(action) ? "deny" : "allow")
   }
-  for (const action of ["edit", "makina_repair", "shell", "makina_verify"])
+  for (const action of ["edit", "makina_repair", "shell", "makina_verify"]) {
     expect(decision(architect, action)).toBe("allow")
-  for (const action of ["read", "grep", "shell", "makina_verify"])
+  }
+  for (const action of ["read", "grep", "shell", "makina_verify"]) {
     expect(decision(reviewer, action)).toBe("allow")
+  }
 })
 
 test("repair review architects share the factory's single read-only architect rule set", () => {
@@ -235,8 +239,9 @@ test.each(["architect", "reviewer"] as const)(
       "git checkout-index -a",
       "git reset --hard",
       "git switch topic",
-    ])
+    ]) {
       expect(decision(permitted)).toBe("allow")
+    }
   },
 )
 
@@ -280,10 +285,15 @@ test.each(["check plan 4 against 17", "/makina-repair check plan 4 against 17"])
     for (const [input] of delegated) {
       expect(input.text).toStartWith(`${original}\n\n`)
       expect({ ...input }).toMatchObject(attachments)
-      for (const attachment of [...attachments.files, ...attachments.skills, ...attachments.agents])
+      for (const attachment of [
+        ...attachments.files,
+        ...attachments.skills,
+        ...attachments.agents,
+      ]) {
         expect(input.text.slice(attachment.mention.start, attachment.mention.end)).toBe(
           attachment.mention.text,
         )
+      }
     }
   },
 )
@@ -312,8 +322,12 @@ test("review findings return to a fresh architect with the accumulated evidence"
   const h = await fixture()
   let reviews = 0
   h.setWorker((role, text) => {
-    if (role === "reviewer") return Promise.resolve(reviews++ === 0 ? REJECT : ACCEPT_REPAIR)
-    if (reviews > 0) expect(text).toContain("Recover the stale baseline")
+    if (role === "reviewer") {
+      return Promise.resolve(reviews++ === 0 ? REJECT : ACCEPT_REPAIR)
+    }
+    if (reviews > 0) {
+      expect(text).toContain("Recover the stale baseline")
+    }
     return Promise.resolve(completeReport("Repaired the original refusal"))
   })
   await h.invoke()
@@ -332,7 +346,9 @@ test("a rejected architect review guides a fresh repair architect and independen
   let architect = false
   h.setWorker((role, text) => {
     if (role === "architect") {
-      if (architect) expect(text).toContain("Original refusal remains")
+      if (architect) {
+        expect(text).toContain("Original refusal remains")
+      }
       architect = true
       expect(text).toContain("perform the repair yourself")
     }
@@ -379,7 +395,7 @@ test("failed architect repair exhausts its bounded budget without spawning devel
   await h.configure(FAST_RETRIES)
   let failures = 0
   h.setWorker((role) => {
-    if (role === "architect")
+    if (role === "architect") {
       return Promise.resolve(
         failedReport(
           `baseline conflict, attempt ${++failures}`,
@@ -387,6 +403,7 @@ test("failed architect repair exhausts its bounded budget without spawning devel
           ["original refusal remains"],
         ),
       )
+    }
     return Promise.resolve(
       role === "reviewer" ? ACCEPT_REPAIR : completeReport("Architect fixed the conflict"),
     )
@@ -407,11 +424,15 @@ test.each(["bare", "fenced", "prose wrapped", "negative test"])(
     const h = await fixture()
     h.setWorker(async (role) => {
       await gitOk(h.root, ["diff", "--check"])
-      if (role !== "reviewer")
+      if (role !== "reviewer") {
         return completeReport("Recovered baseline with implementation preserved")
-      if (kind === "fenced") return `\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\``
-      if (kind === "prose wrapped")
+      }
+      if (kind === "fenced") {
+        return `\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\``
+      }
+      if (kind === "prose wrapped") {
         return `Independent proofs passed.\n\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\`\nReview complete.`
+      }
       if (kind === "negative test") {
         const verdict = JSON.parse(ACCEPT_REPAIR)
         verdict.checks.push({
@@ -454,8 +475,10 @@ test("malformed completion is corrected once in the same architect session witho
   const h = await fixture()
   let attempts = 0
   h.setWorker((role, text) => {
-    if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
-    if (attempts++ === 0)
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    if (attempts++ === 0) {
       return Promise.resolve(
         JSON.stringify({
           status: "COMPLETE",
@@ -463,6 +486,7 @@ test("malformed completion is corrected once in the same architect session witho
           attempted: ["Recovered baseline"],
         }),
       )
+    }
     expect(text).toContain("Invalid repair report")
     expect(text).toContain("status, summary, attempted, reason, and failed")
     expect(text).toContain("Format correction only")
@@ -490,9 +514,12 @@ test("an annotated negative proof is corrected by its original reviewer, not ano
     note: "silent, exit 1 — intentional negative proof, expectedExitCode=1: implementation is unlanded",
   })
   h.setWorker((role, text) => {
-    if (role === "architect")
+    if (role === "architect") {
       return Promise.resolve(`All proofs are complete: ${completeReport("Run recovered")}`)
-    if (reviewTurns++ === 0) return Promise.resolve(JSON.stringify(review))
+    }
+    if (reviewTurns++ === 0) {
+      return Promise.resolve(JSON.stringify(review))
+    }
     expect(text).toContain("Format correction only")
     expect(text).toContain("checks[1]")
     expect(text).toContain("expectedExitCode must be a JSON field")
@@ -521,13 +548,27 @@ test.each(["exit code", "new expectation", "output", "targets", "mutation"])(
     review.checks[0].exitCode = 1
     review.checks[0].output = "required proof failed"
     h.setWorker(async (role) => {
-      if (role === "architect") return completeReport("Claimed repair complete")
-      if (turns++ === 0) return JSON.stringify(review)
-      if (kind === "exit code") review.checks[0].exitCode = 0
-      if (kind === "new expectation") review.checks[0].expectedExitCode = 1
-      if (kind === "output") review.checks[0].output = "expectedExitCode=1"
-      if (kind === "targets") review.targets = ["0005-other"]
-      if (kind === "mutation") await writeFile(join(h.root, "mutation.txt"), "unauthorized\n")
+      if (role === "architect") {
+        return completeReport("Claimed repair complete")
+      }
+      if (turns++ === 0) {
+        return JSON.stringify(review)
+      }
+      if (kind === "exit code") {
+        review.checks[0].exitCode = 0
+      }
+      if (kind === "new expectation") {
+        review.checks[0].expectedExitCode = 1
+      }
+      if (kind === "output") {
+        review.checks[0].output = "expectedExitCode=1"
+      }
+      if (kind === "targets") {
+        review.targets = ["0005-other"]
+      }
+      if (kind === "mutation") {
+        await writeFile(join(h.root, "mutation.txt"), "unauthorized\n")
+      }
       return JSON.stringify(review)
     })
     await h.invoke()
@@ -586,8 +627,12 @@ test.each([true, false])(
     report.attempted.push(proof)
     let turns = 0
     h.setWorker((role, text) => {
-      if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
-      if (turns++ === 0) return Promise.resolve(JSON.stringify(report))
+      if (role === "reviewer") {
+        return Promise.resolve(ACCEPT_REPAIR)
+      }
+      if (turns++ === 0) {
+        return Promise.resolve(JSON.stringify(report))
+      }
       expect(text).toContain("serialize that object losslessly as a JSON string")
       report.attempted[1] = lossless ? JSON.stringify(proof) : "review passed"
       return Promise.resolve(JSON.stringify(report))
@@ -615,13 +660,24 @@ test.each([
     await writeFile(join(h.root, "docs/plans/0004-target/STATUS.md"), "target plan\n")
   }
   h.setWorker(async (role) => {
-    if (role !== "reviewer") return completeReport("Claimed repair complete")
-    if (kind === "contradictory") return REJECT.replace('"REJECT"', '"ACCEPT"')
-    if (kind === "malformed") return "All good"
-    if (kind === "missing proofs") return '{"verdict":"ACCEPT","findings":[]}'
-    if (kind === "failed proofs") return ACCEPT_REPAIR.replace('"exitCode":0', '"exitCode":1')
-    if (kind === "mismatched negative proof")
+    if (role !== "reviewer") {
+      return completeReport("Claimed repair complete")
+    }
+    if (kind === "contradictory") {
+      return REJECT.replace('"REJECT"', '"ACCEPT"')
+    }
+    if (kind === "malformed") {
+      return "All good"
+    }
+    if (kind === "missing proofs") {
+      return '{"verdict":"ACCEPT","findings":[]}'
+    }
+    if (kind === "failed proofs") {
+      return ACCEPT_REPAIR.replace('"exitCode":0', '"exitCode":1')
+    }
+    if (kind === "mismatched negative proof") {
       return ACCEPT_REPAIR.replace('"exitCode":0', '"exitCode":1,"expectedExitCode":2')
+    }
     if (kind === "checkpoint edits") {
       await mkdir(join(h.root, ".makina/factory/0004-target"), { recursive: true })
       await writeFile(
@@ -754,7 +810,9 @@ test("review cannot change ignored factory configuration to make admission pass"
   const h = await fixture()
   await h.configure(FAST_RETRIES)
   h.setWorker(async (role) => {
-    if (role !== "reviewer") return completeReport("Claimed repair complete")
+    if (role !== "reviewer") {
+      return completeReport("Claimed repair complete")
+    }
     await writeFile(join(h.root, ".makina/factory.toml"), 'base_branch="other"\n')
     return ACCEPT_REPAIR
   })
@@ -829,9 +887,15 @@ test.each(["non-repository", "missing location", "unavailable model", "missing s
   "%s refuses before spawning",
   async (kind) => {
     const h = await fixture({ git: kind !== "non-repository" })
-    if (kind === "missing location") h.setInfo({})
-    if (kind === "unavailable model") h.models.mockResolvedValue({ data: [] })
-    if (kind === "missing selection") h.setInfo({ location: { directory: h.root } })
+    if (kind === "missing location") {
+      h.setInfo({})
+    }
+    if (kind === "unavailable model") {
+      h.models.mockResolvedValue({ data: [] })
+    }
+    if (kind === "missing selection") {
+      h.setInfo({ location: { directory: h.root } })
+    }
     await h.invoke("audit", "queue")
     expect(h.create).not.toHaveBeenCalled()
     expect(h.prompt).not.toHaveBeenCalled()
@@ -927,8 +991,11 @@ test.each(["cancellation", "plugin unload"])(
     const pending = h.feedback("invoking-session", cancellation.signal)
     await started
     expect(JSON.parse((await h.feedback()).content).ok).toBe(false)
-    if (kind === "cancellation") cancellation.abort()
-    else await h.dispose()
+    if (kind === "cancellation") {
+      cancellation.abort()
+    } else {
+      await h.dispose()
+    }
     expect(JSON.parse((await pending).content).ok).toBe(false)
     const stopped = h.interrupt.mock.calls.map(([input]) => input.sessionID)
     expect(stopped).toContain("repair-child")
@@ -936,7 +1003,9 @@ test.each(["cancellation", "plugin unload"])(
     await Promise.all(
       h.shellEnvironments.map(async (input) => {
         const scratch = input.variables.TMPDIR
-        if (!scratch) throw new Error("scratch was not configured")
+        if (!scratch) {
+          throw new Error("scratch was not configured")
+        }
         await expect(stat(scratch)).rejects.toThrow()
       }),
     )
@@ -965,8 +1034,9 @@ test("the repair contract retains evidence, completion, lifecycle, and user-work
     "Verify the original refusal condition without starting implementation",
     "explicitly report it as still blocked",
     "never claim success from inspection",
-  ])
+  ]) {
     expect(packet).toContain(rule)
+  }
 })
 
 test("the orchestrator may only delegate through makina_task; every other side effect is denied", () => {
@@ -988,10 +1058,12 @@ test("the orchestrator may only delegate through makina_task; every other side e
     "webfetch",
     "websearch",
     "an_unlisted_future_tool",
-  ])
+  ]) {
     expect(decision(action)).toBe("deny")
-  for (const action of ["read", "grep", "glob", "external_directory", "execute"])
+  }
+  for (const action of ["read", "grep", "glob", "external_directory", "execute"]) {
     expect(decision(action)).toBe("allow")
+  }
   expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" })
   expect(rules.filter((rule) => rule.action === "makina_task")).toEqual([
     { action: "makina_task", resource: "*", effect: "allow" },
@@ -1020,8 +1092,12 @@ test.each([
   const h = await fixture()
   let turns = 0
   h.setWorker((role) => {
-    if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
-    if (turns++ === 0) return Promise.resolve(JSON.stringify(original))
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    if (turns++ === 0) {
+      return Promise.resolve(JSON.stringify(original))
+    }
     const attempted = (original.attempted as unknown[]).map((entry) =>
       typeof entry === "string" ? entry : JSON.stringify(entry),
     )
@@ -1055,8 +1131,12 @@ test("an architect format correction may serialize attempted records without fab
     failed: ["proof still fails"],
   }
   h.setWorker((role) => {
-    if (role === "reviewer") return Promise.resolve(ACCEPT_REPAIR)
-    if (turns++ === 0) return Promise.resolve(JSON.stringify(original))
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    if (turns++ === 0) {
+      return Promise.resolve(JSON.stringify(original))
+    }
     return Promise.resolve(JSON.stringify({ ...original, attempted: ['{"command":"probe"}'] }))
   })
   await h.invoke()
@@ -1076,8 +1156,12 @@ test("command output that merely prints an expectedExitCode cannot relabel a fai
     output: "fixture: {expectedExitCode: 1}\n1 fail",
   })
   h.setWorker((role) => {
-    if (role === "architect") return Promise.resolve(completeReport("Run recovered"))
-    if (reviewTurns++ === 0) return Promise.resolve(JSON.stringify(review))
+    if (role === "architect") {
+      return Promise.resolve(completeReport("Run recovered"))
+    }
+    if (reviewTurns++ === 0) {
+      return Promise.resolve(JSON.stringify(review))
+    }
     review.checks[1].expectedExitCode = 1
     return Promise.resolve(JSON.stringify(review))
   })
@@ -1100,7 +1184,7 @@ test.each(["interrupted run", "named plan"])(
     const h = await fixture()
     await h.configure(FAST_RETRIES)
     await seedHealthyPlan(h.root)
-    if (kind === "interrupted run")
+    if (kind === "interrupted run") {
       await saveCheckpoint(h.root, {
         slug: "0004-target",
         planDir: "docs/plans/0004-target",
@@ -1113,6 +1197,7 @@ test.each(["interrupted run", "named plan"])(
         updatedAt: Date.now(),
         tasks: {},
       })
+    }
     h.setWorker((role) =>
       Promise.resolve(
         role === "reviewer"
@@ -1163,7 +1248,9 @@ test("the orchestrator protocol carries the host-required targets between its co
   await h.feedback()
   const protocol = h.prompt.mock.calls.find(([input]) => input.sessionID === "repair-child")?.[0]
     .text
-  if (!protocol) throw new Error("the orchestrator was never prompted")
+  if (!protocol) {
+    throw new Error("the orchestrator was never prompted")
+  }
   const contract = protocol.indexOf("You are the Makina repair orchestrator")
   const notice = protocol.indexOf(
     "# Host-required repair targets\n0004-target: the independent review must name every one",
@@ -1227,16 +1314,20 @@ test.each(["branch ref", "owned worktree commit", "owned worktree untracked byte
     await gitOk(h.root, ["worktree", "add", "-q", "-b", "plan/0004-target", owned])
     await writeFile(join(owned, "scratch.txt"), "before\n")
     h.setWorker(async (role) => {
-      if (role !== "reviewer") return completeReport("Claimed repair complete")
-      if (kind === "branch ref")
+      if (role !== "reviewer") {
+        return completeReport("Claimed repair complete")
+      }
+      if (kind === "branch ref") {
         await gitOk(h.root, ["branch", "-f", "makina/0004-target/proof", "plan/0004-target"])
+      }
       if (kind === "owned worktree commit") {
         await writeFile(join(owned, "fix.txt"), "self-repaired\n")
         await gitOk(owned, ["add", "fix.txt"])
         await gitOk(owned, ["commit", "-qm", "fix: reviewer self-repair"])
       }
-      if (kind === "owned worktree untracked bytes")
+      if (kind === "owned worktree untracked bytes") {
         await writeFile(join(owned, "scratch.txt"), "after\n")
+      }
       if (kind === "checkpoint") {
         await mkdir(join(h.root, ".makina/factory/0099-orphan"), { recursive: true })
         await writeFile(join(h.root, ".makina/factory/0099-orphan/state.json"), "{}\n")
@@ -1258,7 +1349,9 @@ test("a host snapshot failure during review is reported as the host's, not a rol
   const h = await fixture()
   await h.configure(FAST_RETRIES)
   h.setWorker(async (role) => {
-    if (role !== "reviewer") return completeReport("Claimed repair complete")
+    if (role !== "reviewer") {
+      return completeReport("Claimed repair complete")
+    }
     // An unreadable untracked file makes the host's own snapshot fail, not the reviewer's turn.
     await writeFile(join(h.root, "unreadable.txt"), "secret\n", { mode: 0 })
     return ACCEPT_REPAIR
@@ -1283,10 +1376,14 @@ test.each(["nested commit", "nested tracked edit"])(
     await gitOk(nested, ["commit", "-qm", "chore: nested baseline"])
     expect(await gitOk(h.root, ["status", "--porcelain"])).toContain("vendor/")
     h.setWorker(async (role) => {
-      if (role !== "reviewer") return completeReport("Claimed repair complete")
-      if (kind === "nested commit")
+      if (role !== "reviewer") {
+        return completeReport("Claimed repair complete")
+      }
+      if (kind === "nested commit") {
         await gitOk(nested, ["commit", "--allow-empty", "-qm", "fix: reviewer self-repair"])
-      else await writeFile(join(nested, "lib.txt"), "after\n")
+      } else {
+        await writeFile(join(nested, "lib.txt"), "after\n")
+      }
       return ACCEPT_REPAIR
     })
     await h.invoke()
@@ -1328,7 +1425,9 @@ function failCoordinatorInterrupt(
 ): void {
   let calls = 0
   h.interrupt.mockImplementation((input) => {
-    if (input.sessionID !== "repair-child" || !failing.includes(++calls)) return Promise.resolve()
+    if (input.sessionID !== "repair-child" || !failing.includes(++calls)) {
+      return Promise.resolve()
+    }
     return Promise.reject(new Error("host interrupt rejected"))
   })
 }
@@ -1409,7 +1508,9 @@ test("a superseding repair cancels the previous admission's pending model catalo
   const lookups = Promise.withResolvers<void>()
   const hang = ((_input: unknown, options: { signal: AbortSignal }) => {
     pending.add(options.signal)
-    if (pending.size === CATALOG_LOOKUPS) lookups.resolve()
+    if (pending.size === CATALOG_LOOKUPS) {
+      lookups.resolve()
+    }
     return new Promise((_resolve, reject) => {
       options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true })
     })
