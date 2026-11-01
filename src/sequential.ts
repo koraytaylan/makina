@@ -188,7 +188,7 @@ export interface KeyedSerializer {
    * Run `fn` after every step previously submitted under `key` settled; its
    * rejection reaches only this caller and never blocks the key's later steps.
    */
-  run<T>(key: string, fn: () => Promise<T>): Promise<T>
+  run: <T>(key: string, fn: () => Promise<T>) => Promise<T>
   /** Number of keys with a queued or running step; an idle key removes itself. */
   readonly size: number
 }
