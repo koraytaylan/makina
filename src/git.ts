@@ -457,7 +457,9 @@ export async function owningCheckoutRoot(cwd: string): Promise<string> {
  */
 function ownerOfQuery(result: RunResult): string | undefined {
   const common = result.stdout.trim()
-  if (result.code !== 0 || posix.basename(common) !== ".git") return undefined
+  if (result.code !== 0 || posix.basename(common) !== ".git") {
+    return undefined
+  }
   return posix.dirname(common)
 }
 
@@ -471,7 +473,9 @@ export async function commonDirectoryAndOwner(
 ): Promise<{ readonly common: string; readonly owner: string }> {
   const result = await git(cwd, COMMON_DIR_QUERY)
   const owner = ownerOfQuery(result) ?? (await repositoryRoot(cwd))
-  if (result.code !== 0) throw exitFailure(COMMON_DIR_QUERY, cwd, result)
+  if (result.code !== 0) {
+    throw exitFailure(COMMON_DIR_QUERY, cwd, result)
+  }
   return { common: result.stdout.trim(), owner }
 }
 
