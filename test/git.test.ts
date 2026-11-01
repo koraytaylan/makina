@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test"
-import { chmod, lstat, mkdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  lstat,
+  mkdir,
+  readdir,
+  realpath,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
@@ -9,6 +19,7 @@ import {
   checkoutAt,
   commitAll,
   commitTree,
+  commonDirectoryAndOwner,
   diffNameOnly,
   git,
   gitCommonDir,
@@ -317,6 +328,23 @@ test("a linked factory worktree resolves to the checkout that owns its factory s
   await expect(owningCheckoutRoot(outside)).rejects.toThrow(
     `refused: ${outside} is not a git repository`,
   )
+})
+
+test("the common directory and its owning checkout come from one query, and a non-repository is refused unchanged", async () => {
+  const { root } = await repository()
+  const canonical = await realpath(root)
+  const worktree = join(root, ".makina", "factory", "0002-pair", "wt", "task")
+  await mkdir(dirname(worktree), { recursive: true })
+  await gitOk(root, ["worktree", "add", "-q", "-b", "pair-task", worktree])
+  expect(await commonDirectoryAndOwner(worktree)).toEqual({
+    common: await gitCommonDir(root),
+    owner: canonical,
+  })
+  const outside = await scratchDirectory()
+  await expect(commonDirectoryAndOwner(outside)).rejects.toThrow(
+    `refused: ${outside} is not a git repository`,
+  )
+  expect(await readdir(outside)).toEqual([])
 })
 
 test("the repository root is found from a nested directory and refused outside a work tree", async () => {

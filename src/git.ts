@@ -400,12 +400,15 @@ export async function mergeTree(
   return { code: result.code, tree, conflicts: end === -1 ? fields : fields.slice(0, end) }
 }
 
+/** The `--git-common-dir` query every common-directory read shares, so one query serves each caller. */
+const COMMON_DIR_QUERY = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+
 /**
  * Resolve the absolute shared (common) Git directory of the repository containing `cwd`,
  * which every linked worktree of one repository reports identically; throws outside one.
  */
 export async function gitCommonDir(cwd: string): Promise<string> {
-  return (await gitOk(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])).trim()
+  return (await gitOk(cwd, COMMON_DIR_QUERY)).trim()
 }
 
 /** Resolve a Git reference to its trimmed revision output, refusing unresolved references. */
@@ -445,10 +448,31 @@ export async function repositoryRoot(cwd: string): Promise<string> {
  * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree.
  */
 export async function owningCheckoutRoot(cwd: string): Promise<string> {
-  const result = await git(cwd, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
+  return ownerOfQuery(await git(cwd, COMMON_DIR_QUERY)) ?? repositoryRoot(cwd)
+}
+
+/**
+ * The owning checkout root a `--git-common-dir` result names: the parent of a `.git` common directory. Undefined
+ * for a failed query or any other layout, which the caller resolves from the work tree instead.
+ */
+function ownerOfQuery(result: RunResult): string | undefined {
   const common = result.stdout.trim()
-  if (result.code === 0 && posix.basename(common) === ".git") return posix.dirname(common)
-  return repositoryRoot(cwd)
+  if (result.code !== 0 || posix.basename(common) !== ".git") return undefined
+  return posix.dirname(common)
+}
+
+/**
+ * The shared Git directory of the repository containing `cwd` together with its owning checkout root, from a
+ * single Git query. Failures match gitCommonDir's, so callers that need both never spawn a second query.
+ * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree, else the `--git-common-dir` failure.
+ */
+export async function commonDirectoryAndOwner(
+  cwd: string,
+): Promise<{ readonly common: string; readonly owner: string }> {
+  const result = await git(cwd, COMMON_DIR_QUERY)
+  const owner = ownerOfQuery(result) ?? (await repositoryRoot(cwd))
+  if (result.code !== 0) throw exitFailure(COMMON_DIR_QUERY, cwd, result)
+  return { common: result.stdout.trim(), owner }
 }
 
 /** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */

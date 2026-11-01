@@ -8,7 +8,7 @@
 import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
 import { canonicalPath } from "./fsPath.ts"
-import { gitCommonDir, gitOk, owningCheckoutRoot } from "./git.ts"
+import { commonDirectoryAndOwner, gitOk } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
 import { runShell } from "./runShell.ts"
@@ -55,12 +55,12 @@ export interface Confinement {
 
 /** Resolve the confinement of a role working in `checkout`. */
 export async function roleConfinement(checkout: string): Promise<Confinement> {
-  const [resolved, repository, gitDirectory, commonDirectory] = await Promise.all([
+  const [resolved, gitDirectory, { common, owner }] = await Promise.all([
     realpath(checkout),
-    owningCheckoutRoot(checkout).then((root) => realpath(root)),
     gitOk(checkout, ["rev-parse", "--absolute-git-dir"]).then((output) => realpath(output.trim())),
-    gitCommonDir(checkout).then((dir) => realpath(dir)),
+    commonDirectoryAndOwner(checkout),
   ])
+  const [repository, commonDirectory] = await Promise.all([realpath(owner), realpath(common)])
   return { checkout: resolved, repository, gitDirectory, commonDirectory }
 }
 
