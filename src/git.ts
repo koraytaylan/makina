@@ -464,18 +464,19 @@ function ownerOfQuery(result: RunResult): string | undefined {
 }
 
 /**
- * The shared Git directory of the repository containing `cwd` together with its owning checkout root, from a
- * single Git query. Failures match gitCommonDir's, so callers that need both never spawn a second query.
- * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree, else the `--git-common-dir` failure.
+ * The shared Git directory of the repository containing `cwd` together with its owning checkout root. The
+ * `--git-common-dir` query runs once; only a common directory not named `.git` (a separate Git directory)
+ * costs a second query, for the work tree root.
+ * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics, including outside a work tree.
  */
 export async function commonDirectoryAndOwner(
   cwd: string,
 ): Promise<{ readonly common: string; readonly owner: string }> {
   const result = await git(cwd, COMMON_DIR_QUERY)
-  const owner = ownerOfQuery(result) ?? (await repositoryRoot(cwd))
   if (result.code !== 0) {
     throw exitFailure(COMMON_DIR_QUERY, cwd, result)
   }
+  const owner = ownerOfQuery(result) ?? (await repositoryRoot(cwd))
   return { common: result.stdout.trim(), owner }
 }
 

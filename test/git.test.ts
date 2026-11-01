@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
+import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import {
   acquireAll,
@@ -330,7 +331,17 @@ test("a linked factory worktree resolves to the checkout that owns its factory s
   )
 })
 
-test("the common directory and its owning checkout come from one query, and a non-repository is refused unchanged", async () => {
+/** The message `commonDirectoryAndOwner` rejects with for `cwd`; a resolved call fails the test. */
+async function commonFailure(cwd: string): Promise<string> {
+  try {
+    await commonDirectoryAndOwner(cwd)
+  } catch (error) {
+    return errorMessage(error)
+  }
+  throw new Error(`commonDirectoryAndOwner resolved for ${cwd}`)
+}
+
+test("the common directory and its owning checkout come from one query, and a non-repository reports Git's own failure", async () => {
   const { root } = await repository()
   const canonical = await realpath(root)
   const worktree = join(root, ".makina", "factory", "0002-pair", "wt", "task")
@@ -341,10 +352,23 @@ test("the common directory and its owning checkout come from one query, and a no
     owner: canonical,
   })
   const outside = await scratchDirectory()
-  await expect(commonDirectoryAndOwner(outside)).rejects.toThrow(
-    `refused: ${outside} is not a git repository`,
+  const message = await commonFailure(outside)
+  expect(message).toContain(
+    `git rev-parse --path-format=absolute --git-common-dir failed in ${outside}`,
   )
+  expect(message).not.toContain("refused:")
   expect(await readdir(outside)).toEqual([])
+})
+
+test("a checkout whose Git directory is missing reports the real --git-common-dir failure, not a refusal", async () => {
+  const broken = await scratchDirectory()
+  await writeFile(join(broken, ".git"), `gitdir: ${join(broken, "missing-gitdir")}\n`)
+  const message = await commonFailure(broken)
+  expect(message).toContain(
+    `git rev-parse --path-format=absolute --git-common-dir failed in ${broken}`,
+  )
+  expect(message).toContain("not a git repository")
+  expect(message).not.toContain("refused:")
 })
 
 test("the repository root is found from a nested directory and refused outside a work tree", async () => {
