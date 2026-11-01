@@ -111,7 +111,7 @@ test("a timeout, a failed setup or a host-detected violation is never offered fo
 })
 
 test("gate progress reports each ordered gate before it runs", async () => {
-  const seen: Array<[number, number, string]> = []
+  const seen: [number, number, string][] = []
   const results = await runGates(
     [
       { name: "first", command: "true" },

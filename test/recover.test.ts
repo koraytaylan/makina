@@ -749,9 +749,10 @@ test("refuses recovery over a plan record hidden by a self-ignoring nested .giti
 })
 
 /** Recovery refusals that guard foreign or hijacked checkouts, each with its exact message. */
-const OWNERSHIP_REFUSALS: Array<
-  [string, (h: Awaited<ReturnType<typeof fixture>>) => Promise<string> | string]
-> = [
+const OWNERSHIP_REFUSALS: [
+  string,
+  (h: Awaited<ReturnType<typeof fixture>>) => Promise<string> | string,
+][] = [
   [
     "a root checkout on a non-base branch",
     async (h) => {

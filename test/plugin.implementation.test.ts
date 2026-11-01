@@ -1085,7 +1085,7 @@ test("each reload that interrupts an automatic repair adds one attempt to its ma
   const api = new CommandSessions()
   let disposeInstance: () => Promise<void> = () => Promise.resolve()
   let interruptions = 0
-  const disposals: Array<Promise<void>> = []
+  const disposals: Promise<void>[] = []
   api.onRepair = () => {
     interruptions += 1
     const dispose = disposeInstance

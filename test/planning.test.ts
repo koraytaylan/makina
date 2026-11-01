@@ -130,7 +130,7 @@ class PlanningApi {
   /** Titles of the sessions whose prompts carried request attachments, in order. */
   readonly fileTitles: string[] = []
   readonly interrupted: string[] = []
-  readonly milestones: Array<Parameters<NonNullable<SessionApi["synthetic"]>>[0]> = []
+  readonly milestones: Parameters<NonNullable<SessionApi["synthetic"]>>[0][] = []
   planner!: Pick<Planning, "execute">
   readonly controls = new Set<string>()
   discoveryStarted?: () => void
@@ -499,7 +499,7 @@ class PlanningApi {
 }
 
 /** Reviewer reply shapes selected by test controls, in priority order. */
-const REVIEW_FORMATS: Array<[string, (reply: string) => string]> = [
+const REVIEW_FORMATS: [string, (reply: string) => string][] = [
   ["majorSeverityReview", (reply) => reply.replace('"severity":"medium"', '"severity":"major"')],
   [
     "unnumberedPlanReview",

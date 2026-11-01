@@ -416,7 +416,7 @@ test("lists published and staged plans with task and execution status", () =>
     expect(Object.hasOwn(plans[1]?.tasks[0] ?? {}, "workstream")).toBe(false)
   }))
 
-const stageCases: Array<[stage: string, status: DashboardTask["status"]]> = [
+const stageCases: [stage: string, status: DashboardTask["status"]][] = [
   ["registered", "todo"],
   ["develop", "in_progress"],
   ["gate", "in_progress"],
