@@ -153,6 +153,8 @@ Repair readiness includes the feasibility of EVERY pending packet, including tas
 # Repair boundaries
 - ${PLAN_PATH_GUIDANCE}
 - Repair only the invoking repository; never edit the Makina plugin, its installation, or another repository as part of this workflow, even when diagnostics identify a tooling defect; report that separate defect instead, since editing a live plugin reloads it and cancels active repairs.
+- Diagnose the repository, its plans and the run's recorded failure, checkpoint and evidence, not the host: do not read the Makina plugin's or the host application's own source, installation, databases or logs to explain host behaviour; a host behaviour the recorded failure does not explain is a separate defect to report, not something this repair can fix.
+${toolEconomyRule()}
 - Choose the investigation and minimal repair yourself within the objective, asking only when evidence or authorization is genuinely insufficient; preserve user objectives, safety invariants, dependencies and task identities, and never change version numbers. While a run is stopped, correct a demonstrably contradictory derived acceptance requirement only when the repair request authorizes it and the original user intent is preserved; record the old contradiction, source-backed derivation, corrected units/bounds and executable witness in the plan. Material changes to user-visible behavior or scope still require explicit user approval; never silently drop a requirement or merely lower a threshold until tests pass.
 - For document repairs, edit only relevant plan/task documents and affected docs/plans/STATUS.md rows; recover lost records from Git when justified, preserving legacy SCOPE.md rather than silently migrating or reauthoring it, and align human-readable status/progress text with machine-readable markers without discarding run history.
 - Do not delete unfinished tasks, change gated flags, add gated or externally owned/verification-only tasks, remove dependencies, weaken proofs, or fabricate completion to make an implementation start; correct falsely completed records only when the evidence supports the correction, otherwise leave them intact and report the contradiction as a blocker.
@@ -434,6 +436,14 @@ function sharedExecutionRules(): string {
 - Verify the expected named tests actually ran rather than accepting a zero-test success.`
 }
 
+/**
+ * Tool economy shared by every factory role: each model step resends the whole
+ * conversation, so independent lookups belong in one step.
+ */
+function toolEconomyRule(): string {
+  return "- Every tool step resends your whole conversation, so explore economically: issue independent reads, searches and listings together as parallel tool calls in one step, read only the line ranges you need, and do not re-read a file whose content you still have unchanged in context."
+}
+
 /** The touches rule: architects may roam within intent, developers are held to their exact files. */
 function touchesRule(architect: boolean): string {
   if (architect) {
@@ -445,6 +455,7 @@ function touchesRule(architect: boolean): string {
 /** Developer rules: edit-tool implementation plus the shared shell-free execution boundary. */
 function developerExecutionRules(): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
+${toolEconomyRule()}
 - Run every command in the foreground to completion within its timeout. Never start a background process, poll it, sleep, or wait on a job; a check you did not wait for is not evidence, and a report that a check is still running is a failure.
 ${sharedExecutionRules()}`
 }
@@ -452,12 +463,14 @@ ${sharedExecutionRules()}`
 /** Reviewer rules: read-only inspection plus the shared shell-free execution boundary. */
 function reviewExecutionRules(): string {
   return `- Judge with read/grep/glob and named ${MAKINA_PERMISSIONS.verify} checks only; never modify the working tree.
+${toolEconomyRule()}
 ${sharedExecutionRules()}`
 }
 
 /** Architect tools are unrestricted; accepted progress still requires independent host evidence. */
 function architectExecutionRules(): string {
-  return `- Architect exemption: no plugin-imposed tool-permission restrictions apply; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
+  return `${toolEconomyRule()}
+- Architect exemption: no plugin-imposed tool-permission restrictions apply; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 - You write only inside your own checkout: the rest of the repository (its main working tree, other checkouts and factory state, and Git's shared objects and refs) is read-only to you, so never copy, move or write files there.
 - Run a configured gate through ${MAKINA_PERMISSIONS.verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).

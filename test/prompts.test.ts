@@ -468,3 +468,19 @@ test("developer packets confine edits to exact touches and forbid background wai
   expect(developer).toContain("Never start a background process")
   expect(developer).not.toContain("The `touches` list is a hint, not a limit")
 })
+
+test("every factory role packet asks for batched independent lookups, and repair keeps to the repository", () => {
+  const roles = [
+    developBriefPacket(input),
+    architectTakeoverPacket(input),
+    packets.task,
+    packets.integration,
+    repairPacket({ root: "/repo", instructions: "" }),
+  ]
+  for (const packet of roles) {
+    expect(packet).toContain("parallel tool calls in one step")
+  }
+  expect(repairPacket({ root: "/repo", instructions: "" })).toContain(
+    "do not read the Makina plugin's or the host application's own source",
+  )
+})
