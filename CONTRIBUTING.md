@@ -241,7 +241,10 @@ reviewers must check these manually:
   `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process
   harnesses `test/claudeRoleHarness.ts`, `test/claudeRoleBridgeHarness.ts`,
   `test/claudeRoleLifecycleFixtures.ts`, `test/claudeRoleProcessHarness.ts`,
-  `test/claudeSessionApiHarness.ts`, the stub fixtures
+  `test/claudeSessionApiHarness.ts`, the round-16 role and router modules
+  `test/claudeFakeRoleProcess.ts`, `test/claudeServerRouter.test.ts`,
+  `test/claudeRoleStreamFailure.test.ts` and `test/claudeSessionApiFailure.test.ts`,
+  the stub fixtures
   `test/fixtures/claudeStub.ts`, `test/fixtures/claudeStubExit.ts`,
   `test/fixtures/claudeStubNames.ts`, `test/fixtures/claudeStubRecords.ts` and
   `test/fixtures/claudeStubTurns.ts`, the
