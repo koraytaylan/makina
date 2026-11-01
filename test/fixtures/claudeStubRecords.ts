@@ -13,6 +13,8 @@ import type { StubState } from "./claudeStubTurns.ts"
 
 /** The stream-json fields the fixtures spell in camelCase; {@link wireLine} writes each one in its snake_case wire name. */
 const WIRE_SNAKE_FIELDS = [
+  "api_error_status",
+  "is_api_error_message",
   "parent_tool_use_id",
   "request_id",
   "session_id",

@@ -29,6 +29,20 @@ function finishOf(stopReason: string | null): string | undefined {
   }
 }
 
+/** An assistant message; an API failure finishes as an error that carries its message, not with its stop reason. */
+function assistantMessage(event: Extract<RoleEvent, { kind: "assistant" }>): TranscriptMessage {
+  const base = {
+    type: "assistant" as const,
+    id: event.messageId,
+    text: event.text,
+    model: event.model,
+  }
+  if (event.error === undefined) {
+    return { ...base, finish: finishOf(event.stopReason) }
+  }
+  return { ...base, finish: "error", error: event.error }
+}
+
 /**
  * The transcript messages of one admission's events. A turn's tokens are carried once, on its last
  * assistant message, or on a usage-only assistant message when the turn produced none.
@@ -37,13 +51,7 @@ function segmentMessages(admissionId: string, events: readonly RoleEvent[]): Tra
   const messages: TranscriptMessage[] = []
   for (const event of events) {
     if (event.kind === "assistant") {
-      messages.push({
-        type: "assistant",
-        id: event.messageId,
-        text: event.text,
-        model: event.model,
-        finish: finishOf(event.stopReason),
-      })
+      messages.push(assistantMessage(event))
     } else if (event.kind === "compaction") {
       messages.push({ type: "compaction", id: event.eventId, status: "completed" })
     } else if (event.kind === "turn") {

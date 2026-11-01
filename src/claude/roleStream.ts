@@ -127,7 +127,26 @@ function assistantEvent(record: JsonRecord): AssistantEvent {
     model: requiredString(message, "model"),
     stopReason,
     tokens: messageTokens(message),
+    ...apiErrorOf(record),
   }
+}
+
+/** Named fallback for an API failure whose record names no error. */
+const UNNAMED_API_ERROR = "api error"
+
+/**
+ * The error of a record Claude wrote for a failed API request, which carries the failure as an assistant message
+ * with its text as a model reply. An ordinary reply carries neither field, so it yields no error.
+ */
+function apiErrorOf(record: JsonRecord): { readonly error?: string } {
+  const named = record.error !== undefined && record.error !== null
+  if (record.is_api_error_message !== true && !named) {
+    return {}
+  }
+  if (typeof record.error === "string" && record.error !== "") {
+    return { error: excerpt(record.error, MAX_FAILURE_DIAGNOSTIC_CHARACTERS) }
+  }
+  return { error: UNNAMED_API_ERROR }
 }
 
 /** A message's own usage, or none when the record reports no usage. */
