@@ -1,5 +1,6 @@
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { excerpt } from "./excerpt.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
@@ -27,7 +28,7 @@ const PACKET_FRAMING_HEADROOM_BYTES = 65_536
  */
 const MATERIAL_BYTES = MAX_INTEGRATION_PACKET_BYTES - PACKET_FRAMING_HEADROOM_BYTES
 /** Caps a receipt summary carried into synthesis material, measured in UTF-8 bytes as a JSON string. */
-const SUMMARY_BYTES = 2048
+const RECEIPT_SUMMARY_BYTES = 2048
 /** Bound on remembered batch receipts per run; the oldest receipt is forgotten first. */
 const MAX_LEDGER_RECEIPTS = 512
 
@@ -107,7 +108,7 @@ interface ReviewContext {
  * The single scope-receipt rule, re-checked at every layer: after parsing, after the
  * injectable judge returns, and before a receipt is stored. A receipt has zero
  * findings, names exactly the host scope, and carries a nonempty summary within
- * {@link SUMMARY_BYTES} as a JSON string.
+ * {@link RECEIPT_SUMMARY_BYTES} as a JSON string.
  */
 function validReceipt(
   decision: { findings?: unknown; review_id?: unknown; summary?: unknown },
@@ -119,7 +120,7 @@ function validReceipt(
     decision.review_id === id &&
     typeof decision.summary === "string" &&
     decision.summary.trim() !== "" &&
-    Buffer.byteLength(JSON.stringify(decision.summary)) <= SUMMARY_BYTES
+    Buffer.byteLength(JSON.stringify(decision.summary)) <= RECEIPT_SUMMARY_BYTES
   )
 }
 
@@ -142,10 +143,35 @@ function parseIntegrationDecision(text: string, id?: string): IntegrationDecisio
   if (!id) {
     return verdict
   }
-  if (!validReceipt(raw, id)) {
+  const scoped = { ...raw, summary: boundedReceiptSummary(raw.summary) }
+  if (!validReceipt(scoped, id)) {
     return null
   }
-  return { ...verdict, review_id: id, summary: raw.summary as string }
+  return { ...verdict, review_id: id, summary: scoped.summary as string }
+}
+
+/** Share of the code-unit limit kept on each shortening pass of an over-bound summary. */
+const SUMMARY_SHRINK_NUMERATOR = 9
+const SUMMARY_SHRINK_DENOMINATOR = 10
+
+/**
+ * A receipt summary within {@link RECEIPT_SUMMARY_BYTES} as a JSON string: an oversized
+ * one is shortened by the host with a marked omission, so a reviewer never
+ * spends turns measuring its own prose. Anything but a string is returned
+ * unchanged for {@link validReceipt} to refuse.
+ */
+function boundedReceiptSummary(summary: unknown): unknown {
+  if (typeof summary !== "string") {
+    return summary
+  }
+  // A UTF-8 JSON string is never shorter in bytes than its text in code units.
+  let limit = Math.min(summary.length, RECEIPT_SUMMARY_BYTES)
+  let bounded = summary
+  while (Buffer.byteLength(JSON.stringify(bounded)) > RECEIPT_SUMMARY_BYTES) {
+    limit = Math.floor((limit * SUMMARY_SHRINK_NUMERATOR) / SUMMARY_SHRINK_DENOMINATOR)
+    bounded = excerpt(summary, limit)
+  }
+  return bounded
 }
 
 /** The transport bound is enforced on the complete rendered packet, not merely its diff. */
@@ -271,7 +297,7 @@ async function verifyEvidence(context: Pick<ReviewContext, "files" | "signal">):
 
 /** Strict receipt instructions are also used for the single verdict-format retry. */
 function integrationReceiptInstructions(id: string): string {
-  return `Return exactly one JSON verdict with "review_id":${JSON.stringify(id)}, "verdict":"ACCEPT" or "REJECT", "findings":[], and "summary":"...". ACCEPT requires zero findings and a nonempty summary of cross-file interfaces, invariants, risks and checks (at most ${SUMMARY_BYTES} UTF-8 bytes as a JSON string); identify actual components, not just "looks good". A receipt for any other scope cannot count as acceptance.`
+  return `Return exactly one JSON verdict with "review_id":${JSON.stringify(id)}, "verdict":"ACCEPT" or "REJECT", "findings":[], and "summary":"...". ACCEPT requires zero findings and a nonempty summary of cross-file interfaces, invariants, risks and checks of at most about ${RECEIPT_SUMMARY_BYTES} UTF-8 bytes (the host shortens a longer one itself, so never spend a step measuring it); identify actual components, not just "looks good". A receipt for any other scope cannot count as acceptance.`
 }
 
 function scopePacket(
@@ -832,6 +858,7 @@ async function boundedIntegrationReview(
 export {
   MAX_INTEGRATION_PACKET_BYTES,
   MAX_LEDGER_RECEIPTS,
+  RECEIPT_SUMMARY_BYTES,
   parseIntegrationDecision,
   assertIntegrationPacket,
   splitIntegrationMaterial,

@@ -300,7 +300,8 @@ architect reviewers, concurrently within the configured worker cap. Nothing is
 truncated or filtered to `touches`; long lines, Unicode and binary patches remain
 lossless, including paths outside task ownership hints.
 Every batch must explicitly accept its snapshot-bound scope with zero findings
-and a bounded cross-file summary; the host verifies gap-free coverage and hashes
+and a cross-file summary of about 2 KiB, which the host shortens with a marked
+omission when it is longer instead of refusing the receipt; the host verifies gap-free coverage and hashes
 the original packet, manifest, chunks and receipts before/after each session.
 Fresh synthesis sessions reduce summaries hierarchically when necessary, followed
 by a fresh cross-cutting review of the complete coverage tree and actual source;

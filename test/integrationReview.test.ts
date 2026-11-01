@@ -11,6 +11,7 @@ import {
   MAX_INTEGRATION_PACKET_BYTES,
   parseIntegrationDecision,
   partitionIntegrationMaterial,
+  RECEIPT_SUMMARY_BYTES,
   splitIntegrationMaterial,
 } from "../src/integrationReview.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -536,7 +537,7 @@ test("a rejected batch is never remembered, and a corrupt ledger reuses nothing"
   expect(Object.keys(remembered).length).toBe(judged - 1)
 })
 
-test("batch receipt parsing preserves real rejections and requires the exact scope and bounded nonempty synthesis", () => {
+test("batch receipt parsing preserves real rejections, requires the exact scope and a nonempty synthesis, and bounds a long one", () => {
   expect(
     parseIntegrationDecision(JSON.stringify(accept({ packet: "", label: "", id: ID })), ID)
       ?.review_id,
@@ -551,14 +552,17 @@ test("batch receipt parsing preserves real rejections and requires the exact sco
   expect(
     parseIntegrationDecision(JSON.stringify(accept({ packet: "", label: "", id: "stale" })), ID),
   ).toBeNull()
-  expect(
-    parseIntegrationDecision(
-      JSON.stringify(
-        accept({ packet: "", label: "", id: ID }, "x".repeat(MAX_INTEGRATION_PACKET_BYTES)),
-      ),
-      ID,
-    ),
-  ).toBeNull()
+  // An oversized summary is shortened by the host, within the bound and marked, never refused.
+  const long = `${"head ".repeat(MAX_INTEGRATION_PACKET_BYTES)}😀 tail`
+  const bounded = parseIntegrationDecision(
+    JSON.stringify(accept({ packet: "", label: "", id: ID }, long)),
+    ID,
+  )?.summary
+  expect(bounded).toBeDefined()
+  expect(Buffer.byteLength(JSON.stringify(bounded))).toBeLessThanOrEqual(RECEIPT_SUMMARY_BYTES)
+  expect(bounded).toStartWith("head head")
+  expect(bounded).toContain("characters omitted")
+  expect(bounded).not.toContain("\uFFFD")
   expect(
     parseIntegrationDecision('{"verdict":"ACCEPT","findings":[{"title":"real defect"}]}', ID)
       ?.verdict,
