@@ -444,11 +444,19 @@ export async function repositoryRoot(cwd: string): Promise<string> {
  * The checkout that owns a directory's factory state. A linked worktree (a
  * factory task or integration checkout under `.makina/factory/<slug>/wt`) shares
  * its owner's `.git` directory, so the owner is the parent of the common Git
- * directory; any other layout falls back to the work tree root.
- * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree.
+ * directory; any other layout that Git answers for falls back to the work tree
+ * root. A failed `--git-common-dir` query is Git's own failure, reported before
+ * any fallback runs.
+ * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics when Git cannot
+ * run in `cwd`, including outside any repository; `refused: <cwd> is not a git repository`
+ * when Git answers but the directory has no work tree (inside a `.git` directory or a bare repository).
  */
 export async function owningCheckoutRoot(cwd: string): Promise<string> {
-  return ownerOfQuery(await git(cwd, COMMON_DIR_QUERY)) ?? repositoryRoot(cwd)
+  const result = await git(cwd, COMMON_DIR_QUERY)
+  if (result.code !== 0) {
+    throw exitFailure(COMMON_DIR_QUERY, cwd, result)
+  }
+  return ownerOfQuery(result) ?? repositoryRoot(cwd)
 }
 
 /**

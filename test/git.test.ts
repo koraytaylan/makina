@@ -326,9 +326,27 @@ test("a linked factory worktree resolves to the checkout that owns its factory s
   await mkdir(join(root, "a"), { recursive: true })
   expect(await owningCheckoutRoot(join(root, "a"))).toBe(canonical)
   const outside = await scratchDirectory()
-  await expect(owningCheckoutRoot(outside)).rejects.toThrow(
-    `refused: ${outside} is not a git repository`,
+  const outsideMessage = await owningFailure(outside)
+  expect(outsideMessage).toContain(
+    `git rev-parse --path-format=absolute --git-common-dir failed in ${outside}`,
   )
+  expect(outsideMessage).not.toContain("refused:")
+})
+
+/** The message `owningCheckoutRoot` rejects with for `cwd`; a resolved call fails the test. */
+async function owningFailure(cwd: string): Promise<string> {
+  try {
+    await owningCheckoutRoot(cwd)
+  } catch (error) {
+    return errorMessage(error)
+  }
+  throw new Error(`owningCheckoutRoot resolved for ${cwd}`)
+}
+
+test("a bare repository answers the common-directory query without a work tree, so its owner is refused by name", async () => {
+  const bare = join(await scratchDirectory(), "bare.git")
+  await gitOk(dirname(bare), ["init", "-q", "--bare", bare])
+  expect(await owningFailure(bare)).toBe(`refused: ${bare} is not a git repository`)
 })
 
 /** The message `commonDirectoryAndOwner` rejects with for `cwd`; a resolved call fails the test. */
