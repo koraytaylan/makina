@@ -1,6 +1,6 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join, resolve, sep } from "node:path"
+import { join, resolve, sep } from "node:path"
 import { DEFAULT_BASE_BRANCH } from "./config.ts"
 import { canonicalPath } from "./fsPath.ts"
 import { currentBranch, git, gitOk, MAKINA_DIR, resolveRevision, tryRepositoryRoot } from "./git.ts"

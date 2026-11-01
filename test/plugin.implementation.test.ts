@@ -48,7 +48,6 @@ import {
   type MakinaTool,
   startMakina,
 } from "../src/plugin.ts"
-import type { SessionApi } from "../src/sessions.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"

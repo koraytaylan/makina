@@ -9,12 +9,7 @@ import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
-import {
-  finishRoleSession,
-  type PromptInput,
-  type SessionApi,
-  spawnSession,
-} from "../src/sessions.ts"
+import { finishRoleSession, type PromptInput, spawnSession } from "../src/sessions.ts"
 import type { Gate } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"

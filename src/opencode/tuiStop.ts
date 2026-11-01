@@ -8,7 +8,6 @@ import {
   markerTargetEnded,
   runMarker,
   type StopMarker,
-  type StopOperation,
   type StopPlan,
   sessionLabel,
   stopMessage,
