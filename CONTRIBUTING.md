@@ -460,10 +460,11 @@ reviewers must check these manually:
   sandbox with the repository read-only except that checkout and its own Git
   directory; where no sandbox is available, a shell command that changed the
   repository's main working tree fails instead.
-- A factory role's model request may clear only its oldest tool outputs, never
-  its most recent ones, a prompt, a reply or the stored transcript, and an
-  output once cleared stays cleared for the turn so the request prefix only
-  changes when a new clearing pass runs.
+- A factory role's model request may clear only its oldest tool outputs and the
+  text of its oldest plain-text reasoning, never the most recent ones, a prompt,
+  a reply's text or tool calls, signed or encrypted reasoning, or the stored
+  transcript, and a part once cleared stays cleared for the turn so the request
+  prefix only changes when a new clearing pass runs.
 - Role models are explicitly pinned to the corresponding override or invoking
   chat's selected model, including variant; never silently use a catalog
   default.

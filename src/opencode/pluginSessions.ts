@@ -3,7 +3,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
 import { checkoutSnapshot } from "../checkoutSnapshot.ts"
-import { clearOldToolOutputs } from "../contextBudget.ts"
+import { clearOldContext } from "../contextBudget.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
@@ -49,8 +49,8 @@ interface RoleEnvironment {
   confinement?: Confinement
   /** Whether its shell commands run in a bubblewrap sandbox enforcing the confinement. */
   sandboxed?: boolean
-  /** Tool call ids whose outputs this role's requests no longer resend. */
-  clearedToolOutputs?: Set<string>
+  /** Tool call ids and reasoning hashes whose payloads this role's requests no longer resend. */
+  clearedContext?: Set<string>
 }
 
 /** One held session step; `held` is what the host's `context` hook awaits. */
@@ -263,7 +263,8 @@ function purgeOwnedEnvironments(registry: EnvironmentRegistry, owner: symbol): P
  * the session's execution before any model request. A location anchor no live
  * hold claims (a turn the host resumed after a restart) fails at once, so it
  * never reaches a model either. A factory role's request is bounded by clearing
- * its oldest tool outputs; the stored transcript is never changed.
+ * its oldest tool outputs and older reasoning; the stored transcript is never
+ * changed.
  */
 function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
   return context.session.hook("context", (event: SessionContext) => {
@@ -277,8 +278,8 @@ function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
     }
     const role = registry.sessions.get(event.sessionID)
     if (role) {
-      role.clearedToolOutputs ??= new Set()
-      clearOldToolOutputs(event.messages, role.clearedToolOutputs)
+      role.clearedContext ??= new Set()
+      clearOldContext(event.messages, role.clearedContext)
     }
   })
 }

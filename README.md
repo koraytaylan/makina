@@ -1090,11 +1090,14 @@ without doing the role's work; full role results stay in their task coordinator'
 conversation, and all completed sessions retain inspectable transcripts.
 A long role turn resends its whole conversation with every model step, so on
 OpenCode a factory role's request is bounded: once it exceeds about 120k tokens
-of messages, its oldest tool outputs (beyond the eight most recent) are replaced
-with a short note until it is back to about 60k, and the same outputs stay
+of messages, its oldest tool outputs (beyond the eight most recent) and the text
+of its oldest plain-text reasoning (beyond the four most recent parts) are
+replaced with a short note until it is back to about 60k, and the same parts stay
 cleared for the rest of the turn so the provider's cached prefix stays stable.
-The role can rerun a tool to see a cleared output again; prompts, replies and the
-stored transcript are never changed.
+Providers replay every earlier step's reasoning, so without this a long turn's
+old thoughts, not its tool outputs, dominate the request. The role can rerun a
+tool to see a cleared output again; prompts, reply text, tool calls, signed or
+encrypted reasoning and the stored transcript are never changed.
 Sessions the Makina dashboard creates (run sessions and the
 Makina tab) are pinned to the TUI's selected model, and the dashboard
 refuses to create a run session when no model is selected, because a
