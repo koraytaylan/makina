@@ -123,7 +123,9 @@ async function settleIntegrationRound(options: {
     await saveCheckpoint(deps.root, checkpoint)
     return undefined
   }
-  if (result.kind === "accept") return settleAcceptedRound(options, result)
+  if (result.kind === "accept") {
+    return settleAcceptedRound(options, result)
+  }
   if (result.kind === "stop") {
     await saveCheckpoint(deps.root, checkpoint)
     const concurrent = result.concurrent ?? ""
@@ -195,7 +197,9 @@ export function runIntegrationRounds(
   // Each review/fix round changes the tree judged by the next, so rounds run strictly in order.
   return repeatSequentially(async () => {
     const budget = integrationBudgetFailure(progress, noProgressCap, ceiling)
-    if (budget) return budget
+    if (budget) {
+      return budget
+    }
     const round = progress.rounds + 1
     let result: IntegrationRound
     try {
@@ -218,7 +222,9 @@ export function runIntegrationRounds(
       return recovered ?? REPEAT
     }
     progress.sessionRecoveries = 0
-    if (result.kind === "amend") deps = { ...deps, plan: result.plan }
+    if (result.kind === "amend") {
+      deps = { ...deps, plan: result.plan }
+    }
     const settled = await settleIntegrationRound({
       deps,
       checkpoint,
@@ -244,10 +250,14 @@ async function recoverLostIntegrationSession(options: {
   error: unknown
 }): Promise<IntegrationOutcome | undefined> {
   const { deps, checkpoint, progress, round, error } = options
-  if (!isSessionLostError(error)) throw error
+  if (!isSessionLostError(error)) {
+    throw error
+  }
   // A kill switch interrupts role turns before its marker becomes an abort; a session lost
   // to a requested stop goes to the stop report, never counted as a recovery or restart.
-  if (await runStopRequested(deps)) throw error
+  if (await runStopRequested(deps)) {
+    throw error
+  }
   const recoveries = (progress.sessionRecoveries ?? 0) + 1
   progress.sessionRecoveries = recoveries
   const exhausted = recoveries > MAX_ROLE_SESSION_RECOVERIES
@@ -259,7 +269,9 @@ async function recoverLostIntegrationSession(options: {
   const counter = exhausted ? "" : ` (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`
   deps.log(`integration ${progress.lastDetail}${counter}: ${errorMessage(error)}`)
   await saveCheckpoint(deps.root, checkpoint)
-  if (!exhausted) return undefined
+  if (!exhausted) {
+    return undefined
+  }
   return {
     ok: false,
     detail: `role sessions disappeared ${recoveries} consecutive times at round ${round} after all tasks were accepted; the host keeps deleting the run's session family, so a fresh invocation or a durable host session is required`,

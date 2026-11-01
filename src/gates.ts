@@ -119,14 +119,18 @@ async function preparedGate(
   const { prepared, signal, rejectCheckoutChanges } = options
   const proof = { signal, checked: rejectCheckoutChanges }
   const lookup = await reusableProof(gate, worktree, proof)
-  if (lookup.proof) return lookup.proof
+  if (lookup.proof) {
+    return lookup.proof
+  }
   const preparationEvidence: string[] = []
   let preparationRan = false
   const setupFailure = await findSequentially(
     gate.setup ?? [],
     async (setup): Promise<GateResult | undefined> => {
       const key = JSON.stringify(setup)
-      if (prepared.has(key)) return
+      if (prepared.has(key)) {
+        return
+      }
       signal?.throwIfAborted()
       preparationRan = true
       const before = await preparationState(worktree)
@@ -206,7 +210,9 @@ async function checkedGate(
           `gate '${gate.name}' changed the shared ${SHARED_CONTROL_CHANGE}; gates may write only ignored output.`,
         ]),
   ]
-  if (!violations.length) return run
+  if (!violations.length) {
+    return run
+  }
   log(`gate '${gate.name}': changed project files or Git state`)
   return failedExecution(run, ...violations)
 }
@@ -310,14 +316,18 @@ function lastLines(output: string): string {
  */
 function byteBounded(detail: string): string {
   const total = Buffer.byteLength(detail)
-  if (total <= MAX_GATE_OUTPUT_BYTES) return detail
+  if (total <= MAX_GATE_OUTPUT_BYTES) {
+    return detail
+  }
   // Every UTF-16 code unit encodes to at least one UTF-8 byte, so the byte suffix fits in
   // MAX_GATE_OUTPUT_BYTES + 1 trailing units; the extra unit covers a surrogate pair split
   // at the slice start, whose three-byte replacement character the cut below always skips.
   const bytes = Buffer.from(detail.slice(-(MAX_GATE_OUTPUT_BYTES + 1)))
   let cut = Math.max(0, bytes.byteLength - MAX_GATE_OUTPUT_BYTES)
   // Advance past continuation bytes so the retained suffix starts on a scalar boundary.
-  while (cut < bytes.byteLength && isUtf8Continuation(bytes[cut])) cut += 1
+  while (cut < bytes.byteLength && isUtf8Continuation(bytes[cut])) {
+    cut += 1
+  }
   const kept = bytes.subarray(cut)
   return `[${total - kept.byteLength} earlier bytes omitted]\n${kept.toString("utf8")}`
 }

@@ -32,7 +32,9 @@ export function formatPlanNumber(value: number): string {
 /** The numeric prefix of a canonical `NNNN-slug` plan name, or undefined when it has none. */
 export function parsePlanNumber(name: string): number | undefined {
   const prefix = name.slice(0, PLAN_NUMBER_WIDTH)
-  if (!(decimalArgumentPattern.test(prefix) && name[PLAN_NUMBER_WIDTH] === "-")) return undefined
+  if (!(decimalArgumentPattern.test(prefix) && name[PLAN_NUMBER_WIDTH] === "-")) {
+    return undefined
+  }
   return Number.parseInt(prefix, DECIMAL_RADIX)
 }
 

@@ -199,9 +199,13 @@ export function trackBackgroundRun(
   active.set(key, run)
   outcomes.set(key, run)
   const settle = (): void => {
-    if (active.get(key) !== run) return
+    if (active.get(key) !== run) {
+      return
+    }
     active.delete(key)
-    if (!run.reloadAborted) clearAutoResumeMarker(run.root, run.slug)
+    if (!run.reloadAborted) {
+      clearAutoResumeMarker(run.root, run.slug)
+    }
   }
   outcome.then(settle, settle).catch(noop)
 }
@@ -242,7 +246,9 @@ function ownedRuns(registry: Map<string, BackgroundRun>, owner: object): [string
  * before it settles record one reload attempt rather than inflating the budget.
  */
 export function abortBackgroundRuns(owner: object): void {
-  for (const [key] of ownedRuns(active, owner)) abortBackgroundRun(key)
+  for (const [key] of ownedRuns(active, owner)) {
+    abortBackgroundRun(key)
+  }
 }
 
 /**
@@ -256,7 +262,9 @@ export function abortBackgroundRuns(owner: object): void {
  */
 export function abortBackgroundRun(key: string): void {
   const run = active.get(key)
-  if (!run || run.reloadAborted) return
+  if (!run || run.reloadAborted) {
+    return
+  }
   let attempts = run.priorAttempts + 1
   if (Date.now() - run.admittedAt >= STABLE_RUN_MS) {
     attempts = 1
@@ -285,7 +293,11 @@ export async function drainBackgroundRuns(owner: object): Promise<void> {
   const drained = ownedRuns(outcomes, owner)
   await Promise.allSettled(drained.map(([, run]) => run.outcome))
   for (const [key, run] of drained) {
-    if (active.get(key) === run) active.delete(key)
-    if (outcomes.get(key) === run) outcomes.delete(key)
+    if (active.get(key) === run) {
+      active.delete(key)
+    }
+    if (outcomes.get(key) === run) {
+      outcomes.delete(key)
+    }
   }
 }

@@ -42,7 +42,9 @@ function throttledReporter<T>(
     const report = describe(progress)
     const activity = factoryActivity(report.activity)
     ignoreRejection(writeRunActivity(deps, activity))
-    if (!report.final && now - last < INTEGRATION_MILESTONE_INTERVAL_MS) return
+    if (!report.final && now - last < INTEGRATION_MILESTONE_INTERVAL_MS) {
+      return
+    }
     last = now
     const { text, metadata } = report.milestone(activity, now)
     ignoreRejection(roleMilestone(deps.api, deps.invokingSessionID, text, metadata))

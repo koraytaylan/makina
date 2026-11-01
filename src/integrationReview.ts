@@ -124,40 +124,55 @@ function validReceipt(
 }
 
 function assertAcceptedReceipt(decision: IntegrationDecision | null, id: string): void {
-  if (decision?.verdict === "ACCEPT" && !validReceipt(decision, id))
+  if (decision?.verdict === "ACCEPT" && !validReceipt(decision, id)) {
     throw new Error("Integration review acceptance has no valid bounded scope receipt")
+  }
 }
 
 /** Preserve the ordinary verdict parser, but fail closed on missing, stale or oversized batch receipts. */
 export function parseIntegrationDecision(text: string, id?: string): IntegrationDecision | null {
   const record = parseVerdictRecord(text)
-  if (!record) return null
+  if (!record) {
+    return null
+  }
   const { verdict, raw } = record
-  if (verdict.verdict === "REJECT") return { ...verdict, report: text }
-  if (!id) return verdict
-  if (!validReceipt(raw, id)) return null
+  if (verdict.verdict === "REJECT") {
+    return { ...verdict, report: text }
+  }
+  if (!id) {
+    return verdict
+  }
+  if (!validReceipt(raw, id)) {
+    return null
+  }
   return { ...verdict, review_id: id, summary: raw.summary as string }
 }
 
 /** The transport bound is enforced on the complete rendered packet, not merely its diff. */
 export function assertIntegrationPacket(packet: string): void {
-  if (Buffer.byteLength(packet) > MAX_INTEGRATION_PACKET_BYTES)
+  if (Buffer.byteLength(packet) > MAX_INTEGRATION_PACKET_BYTES) {
     throw new Error(
       `Integration review packet exceeds the ${MAX_INTEGRATION_PACKET_BYTES}-byte transport envelope`,
     )
+  }
 }
 
 /** Exact, ordered UTF-8 partitioning also handles a single huge diff line, binary patch or Unicode scalar. */
 export function splitIntegrationMaterial(text: string, limit = MATERIAL_BYTES): string[] {
-  if (!Number.isSafeInteger(limit) || limit <= 0)
+  if (!Number.isSafeInteger(limit) || limit <= 0) {
     throw new Error("Integration material bound must be a positive integer")
+  }
   const bytes = Buffer.from(text)
   const chunks: string[] = []
   let start = 0
   while (start < bytes.length) {
     let end = Math.min(start + limit, bytes.length)
-    while (end < bytes.length && isUtf8Continuation(bytes[end])) end -= 1
-    if (end === start) throw new Error("Integration material bound cannot hold one UTF-8 scalar")
+    while (end < bytes.length && isUtf8Continuation(bytes[end])) {
+      end -= 1
+    }
+    if (end === start) {
+      throw new Error("Integration material bound cannot hold one UTF-8 scalar")
+    }
     chunks.push(bytes.subarray(start, end).toString())
     start = end
   }
@@ -183,11 +198,13 @@ async function store(
 async function verifyEvidence(context: Pick<ReviewContext, "files" | "signal">): Promise<void> {
   await forEachSequentially(context.files, async (evidence) => {
     context.signal?.throwIfAborted()
-    if (!(await lstat(evidence.file)).isFile())
+    if (!(await lstat(evidence.file)).isFile()) {
       throw new Error("Integration review evidence is not a regular file")
+    }
     const content = await readFile(evidence.file)
-    if (content.length !== evidence.bytes || sha256Hex(content) !== evidence.sha256)
+    if (content.length !== evidence.bytes || sha256Hex(content) !== evidence.sha256) {
       throw new Error(`Integration review evidence changed: ${evidence.file}`)
+    }
   })
 }
 
@@ -350,11 +367,14 @@ async function decideBatch(
 function assertCoverage(nodes: ReviewNode[], start: number, end: number): void {
   let next = start
   for (const node of nodes) {
-    if (node.start !== next || node.end <= node.start)
+    if (node.start !== next || node.end <= node.start) {
       throw new Error("Integration review has missing or overlapping coverage")
+    }
     next = node.end
   }
-  if (next !== end) throw new Error("Integration review coverage is incomplete")
+  if (next !== end) {
+    throw new Error("Integration review coverage is incomplete")
+  }
 }
 
 async function receipt(
@@ -362,7 +382,9 @@ async function receipt(
   node: ReviewNode,
   decision: IntegrationDecision,
 ): Promise<ReviewNode> {
-  if (decision.verdict !== "ACCEPT") throw new Error("Integration review scope was not accepted")
+  if (decision.verdict !== "ACCEPT") {
+    throw new Error("Integration review scope was not accepted")
+  }
   assertAcceptedReceipt(decision, node.id)
   const material = JSON.stringify({
     review_id: node.id,
@@ -371,8 +393,9 @@ async function receipt(
     input: node.evidence,
     summary: decision.summary,
   })
-  if (Buffer.byteLength(material) > MATERIAL_BYTES)
+  if (Buffer.byteLength(material) > MATERIAL_BYTES) {
     throw new Error("Integration review receipt exceeds the synthesis envelope")
+  }
   const evidence = await store(context, `receipt-${node.id}.json`, material)
   return { ...node, evidence, material }
 }
@@ -389,7 +412,7 @@ async function scopeOutcome(
   decision: IntegrationDecision | null,
   scope: { kind: string; label: string },
 ): Promise<ScopeOutcome> {
-  if (!decision)
+  if (!decision) {
     return {
       invalid: true,
       findings: [
@@ -400,6 +423,7 @@ async function scopeOutcome(
         },
       ],
     }
+  }
   if (decision.verdict === "REJECT") {
     context.log?.(
       `Integration ${scope.label}: REJECT; findings retained with the level's other scope results`,
@@ -453,10 +477,15 @@ async function reviewLevel(
   const accepted: ReviewNode[] = []
   const findings: Finding[] = []
   for (const outcome of outcomes) {
-    if ("node" in outcome) accepted.push(outcome.node)
-    else findings.push(...outcome.findings)
+    if ("node" in outcome) {
+      accepted.push(outcome.node)
+    } else {
+      findings.push(...outcome.findings)
+    }
   }
-  if (!findings.length) return accepted
+  if (!findings.length) {
+    return accepted
+  }
   const invalid = outcomes.filter((outcome) => "invalid" in outcome).length
   if (outcomes.every((outcome) => "node" in outcome || "invalid" in outcome)) {
     context.log?.(
@@ -519,8 +548,9 @@ export async function boundedIntegrationFix(input: {
   worktree: string
   round: number
 }): Promise<{ packet: string; verify: () => Promise<void> }> {
-  if (Buffer.byteLength(input.packet) <= MAX_INTEGRATION_PACKET_BYTES)
+  if (Buffer.byteLength(input.packet) <= MAX_INTEGRATION_PACKET_BYTES) {
     return { packet: input.packet, verify: () => Promise.resolve() }
+  }
   await mkdir(input.evidenceRoot, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const directory = await mkdtemp(join(input.evidenceRoot, "fix-"))
   const context = { directory, files: [] as Evidence[] }
@@ -558,7 +588,9 @@ function synthesisNodes(
   }
   return Promise.all(
     groups.map(async (group, index) => {
-      if (!group.length) throw new Error("Integration synthesis has an empty scope")
+      if (!group.length) {
+        throw new Error("Integration synthesis has an empty scope")
+      }
       const material = group.map((child) => child.material).join("\n")
       const id = sha256Hex(JSON.stringify([context.manifest, tier, index, material]))
       const evidence = await store(context, `synthesis-${id}.jsonl`, material)
@@ -586,15 +618,21 @@ async function finishReview(options: FinishReviewOptions): Promise<Verdict | nul
     context.progress?.({ completed: 0, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
     const decision = await decide(context, parents[0]!, FINAL_CROSS_CUTTING_LABEL)
     context.progress?.({ completed: 1, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
-    if (decision?.verdict === "REJECT")
+    if (decision?.verdict === "REJECT") {
       return { verdict: "REJECT", findings: await rejectedScope(context, parents[0]!, decision) }
-    if (decision?.verdict === "ACCEPT") await receipt(context, parents[0]!, decision)
+    }
+    if (decision?.verdict === "ACCEPT") {
+      await receipt(context, parents[0]!, decision)
+    }
     return decision
   }
-  if (parents.length >= accepted.length)
+  if (parents.length >= accepted.length) {
     throw new Error("Integration review synthesis cannot reduce its input")
+  }
   const reviewed = await reviewLevel(context, parents, `synthesis tier ${tier + 1}`, concurrency)
-  if (!Array.isArray(reviewed)) return reviewed
+  if (!Array.isArray(reviewed)) {
+    return reviewed
+  }
   return finishReview({ context, accepted: reviewed, total, concurrency, tier: tier + 1 })
 }
 
@@ -652,7 +690,9 @@ async function directReview(
     ...(input.receiptId === undefined ? {} : { id: input.receiptId }),
     ...(input.signal ? { signal: input.signal } : {}),
   })
-  if (input.receiptId !== undefined) assertAcceptedReceipt(verdict, input.receiptId)
+  if (input.receiptId !== undefined) {
+    assertAcceptedReceipt(verdict, input.receiptId)
+  }
   input.progress?.({ completed: 1, total: 1, label: DIRECT_REVIEW_LABEL })
   return verdict
 }
@@ -671,7 +711,9 @@ export async function boundedIntegrationReview(
   input.signal?.throwIfAborted()
   const concurrency = Math.max(1, Math.floor(input.concurrency ?? 1))
   const direct = directReviewPacket(input.packet, input.receiptId)
-  if (direct !== undefined) return await directReview(input, direct, judge)
+  if (direct !== undefined) {
+    return await directReview(input, direct, judge)
+  }
   await mkdir(input.evidenceRoot, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const directory = await mkdtemp(join(input.evidenceRoot, "review-"))
   const context: ReviewContext = {
@@ -715,6 +757,8 @@ export async function boundedIntegrationReview(
     `Integration review evidence: ${context.manifest}; ${original.bytes} original UTF-8 bytes; ${nodes.length} exhaustive batches; pinned ${input.base}..${input.head}`,
   )
   const leaves = await reviewLevel(context, nodes, BATCH_REVIEW_LABEL, concurrency)
-  if (!Array.isArray(leaves)) return leaves
+  if (!Array.isArray(leaves)) {
+    return leaves
+  }
   return finishReview({ context, accepted: leaves, total: original.bytes, concurrency })
 }

@@ -93,13 +93,18 @@ export async function startApprovalControl(
   await writeApprovalLock(repository, token)
   const controller = new AbortController()
   const onParentAbort = (): void => controller.abort(parent.reason)
-  if (parent.aborted) onParentAbort()
-  else parent.addEventListener("abort", onParentAbort, { once: true })
+  if (parent.aborted) {
+    onParentAbort()
+  } else {
+    parent.addEventListener("abort", onParentAbort, { once: true })
+  }
   // Only a provably absent marker means "no stop"; an unreadable one fails toward stopping.
   const poll = setInterval(() => {
     pathPresent(approvalStopPath(repository, token)).then(
       (present) => {
-        if (present) controller.abort(new Error(APPROVAL_STOP_REASON))
+        if (present) {
+          controller.abort(new Error(APPROVAL_STOP_REASON))
+        }
       },
       (error: unknown) =>
         controller.abort(
@@ -113,7 +118,9 @@ export async function startApprovalControl(
   return {
     signal: controller.signal,
     dispose: async () => {
-      if (disposed) return
+      if (disposed) {
+        return
+      }
       disposed = true
       clearInterval(poll)
       parent.removeEventListener("abort", onParentAbort)
@@ -146,7 +153,9 @@ export async function writeApprovalLock(
       { flag: "wx", mode: PRIVATE_FILE_MODE },
     )
   } catch (error) {
-    if (!isMissingFileError(error) || attempt >= APPROVAL_LOCK_ATTEMPTS) throw error
+    if (!isMissingFileError(error) || attempt >= APPROVAL_LOCK_ATTEMPTS) {
+      throw error
+    }
     await writeApprovalLock(repository, token, afterDirectory, attempt + 1)
   }
 }
@@ -176,7 +185,9 @@ export async function liveApprovals(checkout: string): Promise<ApprovalStopTarge
       try {
         const state = await approvalLockState(repository, token)
         // Only the owner writes its lock, so a dead owner's lock can never again be live.
-        if (state === "dead") await releaseApproval(repository, token, noop)
+        if (state === "dead") {
+          await releaseApproval(repository, token, noop)
+        }
         return state === "live" ? { token } : undefined
       } catch (error) {
         return { token, lockError: errorMessage(error) }
@@ -204,11 +215,15 @@ export async function requestApprovalStop(checkout: string, token: string): Prom
     await writeFile(marker, `${Date.now()}\n`, { mode: PRIVATE_FILE_MODE })
   } catch (error) {
     // The last approval's dispose removed the per-repository directory.
-    if (isMissingFileError(error)) throw finished
+    if (isMissingFileError(error)) {
+      throw finished
+    }
     throw error
   }
   // Only a provably absent lock is a finished approval; other stat failures propagate.
-  if (await pathPresent(lockPath(repository, token))) return
+  if (await pathPresent(lockPath(repository, token))) {
+    return
+  }
   await rm(marker, { force: true })
   await pruneApprovalDirectory(repository)
   throw finished
@@ -247,12 +262,17 @@ function pruneApprovalDirectory(repository: string): Promise<void> {
 async function approvalLockState(repository: string, token: string): Promise<ApprovalLockState> {
   const path = lockPath(repository, token)
   const text = await unlessMissing(readFile(path, "utf8"))
-  if (text === undefined) return "vanished"
+  if (text === undefined) {
+    return "vanished"
+  }
   const owner = parseLockOwner(text)
-  if ("parseError" in owner)
+  if ("parseError" in owner) {
     throw new Error(`cannot parse ${path}: ${errorMessage(owner.parseError)}`, {
       cause: owner.parseError,
     })
-  if (!("pid" in owner)) throw new Error(`cannot determine the owner of ${path}`)
+  }
+  if (!("pid" in owner)) {
+    throw new Error(`cannot determine the owner of ${path}`)
+  }
   return pidIsLive(owner.pid) ? "live" : "dead"
 }

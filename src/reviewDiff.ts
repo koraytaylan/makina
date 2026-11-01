@@ -25,11 +25,15 @@ async function mergeBases(worktree: string, left: string, right: string): Promis
   const args = ["merge-base", "--all", left, right]
   const result = await git(worktree, args)
   const bases = result.stdout.trim().split("\n").filter(Boolean).sort()
-  if (result.code === 0 && bases.length) return bases
+  if (result.code === 0 && bases.length) {
+    return bases
+  }
   const disjoint =
     result.code === 0 ||
     (result.code === NO_MERGE_BASE_EXIT_CODE && !bases.length && !result.stderr.trim())
-  if (disjoint) throw new Error("Review has no common implementation ancestry")
+  if (disjoint) {
+    throw new Error("Review has no common implementation ancestry")
+  }
   throw exitFailure(args, worktree, result)
 }
 
@@ -88,8 +92,9 @@ export async function reviewBaseline(
   input: { planBranch: string; planPath: string; head?: string },
 ): Promise<ReviewBaseline> {
   const { planBranch, planPath } = input
-  if (!(executionPath(planPath) && planPath.startsWith(`${PLAN_RECORDS_ROOT}/`)))
+  if (!(executionPath(planPath) && planPath.startsWith(`${PLAN_RECORDS_ROOT}/`))) {
     throw new Error("Review requires a safe published plan record path")
+  }
   const head = await revParse(worktree, input.head ?? "HEAD")
   const integration = await branchHead(worktree, planBranch)
   const bases = await mergeBases(worktree, integration, head)

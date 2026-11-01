@@ -140,7 +140,9 @@ export interface CanonicalCheckoutChild {
  */
 export function relativeInside(root: string, path: string): string | undefined {
   const rel = relative(root, path)
-  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return undefined
+  if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+    return undefined
+  }
   return rel
 }
 

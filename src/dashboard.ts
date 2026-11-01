@@ -325,7 +325,9 @@ export function taskCompletionCounts(
  * is unsettled. A settled task from before timing was recorded has none.
  */
 export function taskElapsedMs(state: TaskCheckpoint, end: number): number | undefined {
-  if (state.startedAt === undefined) return undefined
+  if (state.startedAt === undefined) {
+    return undefined
+  }
   const settled = state.stage === "done" || state.stage === "failed"
   const finish = state.finishedAt ?? (settled ? undefined : end)
   return finish === undefined ? undefined : Math.max(0, finish - state.startedAt)
@@ -355,7 +357,9 @@ function runMetrics(
   checkpoint: Checkpoint | undefined,
   execution: RunStateLabel,
 ): { end: number; metrics: Pick<DashboardPlan, "elapsedMs" | "tokens"> } {
-  if (!checkpoint) return { end: Date.now(), metrics: {} }
+  if (!checkpoint) {
+    return { end: Date.now(), metrics: {} }
+  }
   const end = executionMayBeLive(execution) ? Date.now() : checkpoint.updatedAt
   const tokens = runTokens(checkpoint)
   return {
@@ -488,8 +492,12 @@ function formatTaskCompletionCounts(progress: TaskCompletionCounts): string {
  */
 /** The status record of a plan's STATUS.md as {@link readPlanFiles} read it. */
 function planStatusRecordOf(file: DashboardFile | undefined): PlanStatusRecord {
-  if (!file) return { kind: "absent" }
-  if (file.unreadable !== undefined) return { kind: "unreadable", code: file.unreadable }
+  if (!file) {
+    return { kind: "absent" }
+  }
+  if (file.unreadable !== undefined) {
+    return { kind: "unreadable", code: file.unreadable }
+  }
   return planStatusRecordFromText(file.content)
 }
 

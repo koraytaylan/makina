@@ -234,7 +234,9 @@ class PluginLifetime {
 
   /** Resolve once every held admission has settled, including ones held while waiting. */
   async settled(): Promise<void> {
-    if (this.pending.size === 0) return
+    if (this.pending.size === 0) {
+      return
+    }
     await Promise.allSettled([...this.pending])
     await this.settled()
   }
@@ -447,7 +449,9 @@ type AutoResumeScope = Pick<
  */
 async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
   const { directory, log } = scope
-  if (!directory) return
+  if (!directory) {
+    return
+  }
   // A folder outside Git cannot own a factory run.
   // A factory worktree location resolves to the checkout that owns its factory state.
   const root = await owningCheckoutRoot(directory).catch(async (error: unknown) => {
@@ -459,7 +463,9 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
       log(`auto-resume skipped for ${directory}: ${errorMessage(error)}`)
     }
   })
-  if (!root) return
+  if (!root) {
+    return
+  }
   const slugs = await factoryStateSlugs(root).catch((error: unknown) => {
     log(`auto-resume could not list saved runs under ${root}: ${errorMessage(error)}`)
     return []
@@ -544,8 +550,11 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
       await noticeResumeHeld(input, result.message)
       return
     }
-    if (result.kind === "started") log(`makina auto-resumed ${slug} after a host plugin reload`)
-    else log(`makina auto-resume for ${slug} ended without starting: ${result.kind}`)
+    if (result.kind === "started") {
+      log(`makina auto-resumed ${slug} after a host plugin reload`)
+    } else {
+      log(`makina auto-resume for ${slug} ended without starting: ${result.kind}`)
+    }
   } catch (error) {
     // An unload mid-admission keeps the marker so the next plugin instance retries the run.
     if (input.lifetime.signal.aborted) {
@@ -553,12 +562,18 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
       return
     }
     // A refusal keeps the marker for a later load; every other failure is not retryable.
-    if (isRetainableRefusal(errorMessage(error))) retainRefusedMarker(root, slug)
-    else clearAutoResumeMarker(root, slug)
+    if (isRetainableRefusal(errorMessage(error))) {
+      retainRefusedMarker(root, slug)
+    } else {
+      clearAutoResumeMarker(root, slug)
+    }
     const cause = resumeFailureCause(errorMessage(error))
     const { checkpoint } = loaded
-    if (checkpoint) await noticeResumeNotStarted({ ...input, checkpoint }, cause)
-    else log(`makina auto-resume for ${slug} ${cause}`)
+    if (checkpoint) {
+      await noticeResumeNotStarted({ ...input, checkpoint }, cause)
+    } else {
+      log(`makina auto-resume for ${slug} ${cause}`)
+    }
   }
 }
 
@@ -734,8 +749,12 @@ async function startWhenLockReleases(
 ): Promise<LockWaitResult> {
   const { root, slug } = input
   const signal = input.lifetime.signal
-  if (attempt > 0) await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
-  if (signal.aborted || !readAutoResumeMarker(root, slug)) return { kind: "abandoned" }
+  if (attempt > 0) {
+    await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
+  }
+  if (signal.aborted || !readAutoResumeMarker(root, slug)) {
+    return { kind: "abandoned" }
+  }
   // The unloaded predecessor still drains in this process: wait for its outcome within the same
   // bounded budget as a held lock, then judge the marker; abandoning here would never resume.
   if (backgroundRunActive(backgroundRunKey(root, slug))) {
@@ -751,10 +770,14 @@ async function startWhenLockReleases(
       return { kind: await resumeReleasedRun(input, loaded) }
     }
   } catch (error) {
-    if (!(error instanceof LockHeldError)) throw error
+    if (!(error instanceof LockHeldError)) {
+      throw error
+    }
     message = errorMessage(error)
   }
-  if (attempt >= input.lockWait.retries) return { kind: "held", message }
+  if (attempt >= input.lockWait.retries) {
+    return { kind: "held", message }
+  }
   return startWhenLockReleases(input, loaded, attempt + 1)
 }
 
@@ -786,7 +809,9 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
     return "skipped"
   }
   const marker = readAutoResumeMarker(root, slug)
-  if (!marker) return "abandoned"
+  if (!marker) {
+    return "abandoned"
+  }
   if (marker.attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
     clearAutoResumeMarker(root, slug)
     await noticeResumeNotStarted(
@@ -865,7 +890,9 @@ async function startResumedRun(
     priorAttempts,
     dependencies,
   })
-  if (admission.kind === "failed") throw admission.error
+  if (admission.kind === "failed") {
+    throw admission.error
+  }
   if (admission.kind === "cancelled") {
     // A run admitted as the unload landed is tracked and aborted with a fresh
     // marker; its interruption notice, or its final report when no resume is
@@ -883,8 +910,11 @@ async function startResumedRun(
   if (admission.kind === "refused") {
     // A kill-switch stop during preflight returns like a refusal but is labelled as the stop it is.
     const refused = isRetainableRefusal(admission.message)
-    if (refused) retainRefusedMarker(root, slug)
-    else clearAutoResumeMarker(root, slug)
+    if (refused) {
+      retainRefusedMarker(root, slug)
+    } else {
+      clearAutoResumeMarker(root, slug)
+    }
     const cause = refused ? asRefusal(admission.message) : admission.message
     const attempts = readAutoResumeMarker(root, slug)?.attempts
     await noticeResumeNotStarted(
@@ -1241,7 +1271,9 @@ async function awaitsAutoResume(input: {
   log: Log
 }): Promise<boolean> {
   const { root, slug, attempts, log } = input
-  if (attempts === undefined || attempts >= MAX_AUTO_RESUME_ATTEMPTS) return false
+  if (attempts === undefined || attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
+    return false
+  }
   try {
     return (await resumableCheckpoint(root, slug)) !== undefined
   } catch (error) {
@@ -1312,11 +1344,19 @@ function admitBackgroundRun(options: {
   const admit = async (): Promise<Admission> => {
     let start: FactoryStart
     try {
-      if (lifetime.signal.aborted) onUnload()
-      else lifetime.signal.addEventListener("abort", onUnload, { once: true })
-      if (caller?.aborted) onInterrupt()
-      else caller?.addEventListener("abort", onInterrupt, { once: true })
-      if (cause) return { kind: "cancelled", cause }
+      if (lifetime.signal.aborted) {
+        onUnload()
+      } else {
+        lifetime.signal.addEventListener("abort", onUnload, { once: true })
+      }
+      if (caller?.aborted) {
+        onInterrupt()
+      } else {
+        caller?.addEventListener("abort", onInterrupt, { once: true })
+      }
+      if (cause) {
+        return { kind: "cancelled", cause }
+      }
       start = await startFactory({ ...dependencies, signal: controller.signal, modelExists })
     } catch (error) {
       return cause ? { kind: "cancelled", cause } : { kind: "failed", error }
@@ -1324,14 +1364,18 @@ function admitBackgroundRun(options: {
       lifetime.signal.removeEventListener("abort", onUnload)
       caller?.removeEventListener("abort", onInterrupt)
     }
-    if (start.kind === "refused") return cause ? { kind: "cancelled", cause } : start
+    if (start.kind === "refused") {
+      return cause ? { kind: "cancelled", cause } : start
+    }
     trackBackgroundRun(
       { root: dependencies.root, slug: dependencies.plan.slug },
       controller,
       start.outcome,
       { owner: lifetime, priorAttempts },
     )
-    if (lifetime.signal.aborted) abortBackgroundRun(key)
+    if (lifetime.signal.aborted) {
+      abortBackgroundRun(key)
+    }
     return cause ? { kind: "cancelled", cause, outcome: start.outcome } : start
   }
   return lifetime.hold(admit())
@@ -1614,7 +1658,9 @@ async function validatePlanTool(
   try {
     const path = await validationPath(api, { path: input.path, root: input.root }, execution)
     const { plan, issues } = await validatePlan(path)
-    if (!plan) return toolResult({ ok: false, issues })
+    if (!plan) {
+      return toolResult({ ok: false, issues })
+    }
     return toolResult({
       ok: true,
       slug: plan.slug,
@@ -1766,7 +1812,9 @@ async function configRoot(
   execution: Pick<ToolExecution, "sessionID" | "signal">,
 ): Promise<string> {
   const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
-  if (supplied === undefined) return root
+  if (supplied === undefined) {
+    return root
+  }
   const [actual, expected] = await Promise.all([
     realpath(supplied).catch(() => resolve(supplied)),
     realpath(root),
@@ -1816,8 +1864,9 @@ async function writeConfigTool(options: {
   try {
     const edited = editedConfig(text, values)
     // An edit that changes nothing never creates .makina/ or rewrites the file.
-    if (edited.text === text)
+    if (edited.text === text) {
       return toolResult({ ok: true, unchanged: true, config: edited.config })
+    }
     await writeFactoryConfigText(root, edited.text)
     log(`config updated in ${path}`)
     return toolResult({ ok: true, config: edited.config })
@@ -1898,7 +1947,9 @@ function taskToolDefinition(api: SessionApi): MakinaTool {
       } catch (error) {
         // Only a refusal is a tool result; a stop or abort must unwind the caller.
         const message = errorMessage(error)
-        if (!isRefusal(message)) throw error
+        if (!isRefusal(message)) {
+          throw error
+        }
         return toolResult({ ok: false, error: message })
       }
     },
@@ -1935,8 +1986,12 @@ async function implementTool(
     return { content: "Makina factory refused to start: plan is required", failed: true }
   }
   // The plan path is not resolved yet, so this early interruption cannot name it.
-  if (execution.signal.aborted) return { content: UNFRAMED_INTERRUPTION }
-  if (lifetime.signal.aborted) return { content: UNLOADING_REFUSAL, failed: true }
+  if (execution.signal.aborted) {
+    return { content: UNFRAMED_INTERRUPTION }
+  }
+  if (lifetime.signal.aborted) {
+    return { content: UNLOADING_REFUSAL, failed: true }
+  }
   try {
     // The tool signal abandons the bounded host session lookup at once.
     const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
@@ -1949,7 +2004,9 @@ async function implementTool(
     const framed = (text: string) => ({
       content: `Makina factory report for ${planPath}:\n\n${text}`,
     })
-    if (execution.signal.aborted) return framed(INTERRUPTED_BEFORE_START)
+    if (execution.signal.aborted) {
+      return framed(INTERRUPTED_BEFORE_START)
+    }
     // An automatic repair resumes the run itself; a second start would race it.
     if (await selfRepairIsLive(root, deps.plan.slug).catch(() => true)) {
       return failedStart(
@@ -1987,7 +2044,9 @@ async function implementTool(
     }
   } catch (error) {
     // A cancelled session lookup throws; it is an interruption, not a failed start.
-    if (execution.signal.aborted) return { content: UNFRAMED_INTERRUPTION }
+    if (execution.signal.aborted) {
+      return { content: UNFRAMED_INTERRUPTION }
+    }
     return failedStart(error)
   }
 }
@@ -2002,7 +2061,9 @@ function refusedStart(
   message: string,
   framed: (text: string) => MakinaToolResult,
 ): MakinaToolResult {
-  if (isRefusal(message)) return failedStart(new Error(message))
+  if (isRefusal(message)) {
+    return failedStart(new Error(message))
+  }
   return framed(message)
 }
 
@@ -2074,7 +2135,9 @@ function initCommandDefinition(
       const notify = notifier(api, input.sessionID)
       let initialized: Awaited<ReturnType<typeof initializeMakina>>
       try {
-        if (!moveSession) throw new Error(INIT_MOVE_UNAVAILABLE_REFUSAL)
+        if (!moveSession) {
+          throw new Error(INIT_MOVE_UNAVAILABLE_REFUSAL)
+        }
         initialized = await initializeMakina(
           await sessionLocation(api, input.sessionID),
           folder,
@@ -2250,7 +2313,9 @@ async function planCommand(dependencies: PlanDependencies, input: CommandRequest
     // owner registration: the old run is not restored, because a partly
     // admitted prompt must not author from a decomposition for a different
     // objective.
-    if (begun) planning.abandon(input.sessionID)
+    if (begun) {
+      planning.abandon(input.sessionID)
+    }
     log(`plan command failed: ${errorMessage(error)}`)
     await notifier(api, input.sessionID).notice(
       `Makina plan authoring failed: ${errorMessage(error)}`,

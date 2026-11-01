@@ -26,7 +26,9 @@ const SEVERITY_SYNONYMS: Readonly<Record<string, Severity>> = {
 
 /** Normalize a reviewer severity case-insensitively; unknown values stay unset (blocking). */
 function parseSeverity(value: unknown): Severity | undefined {
-  if (typeof value !== "string") return undefined
+  if (typeof value !== "string") {
+    return undefined
+  }
   const key = value.trim().toLowerCase()
   return Object.hasOwn(SEVERITY_SYNONYMS, key) ? SEVERITY_SYNONYMS[key] : undefined
 }
@@ -35,14 +37,18 @@ function parseSeverity(value: unknown): Severity | undefined {
 function firstString(record: Record<string, unknown>, keys: readonly string[]): string | undefined {
   for (const key of keys) {
     const value = record[key]
-    if (typeof value === "string") return value
+    if (typeof value === "string") {
+      return value
+    }
   }
   return undefined
 }
 
 function parseFinding(item: unknown): Finding | null {
   const finding = isPlainRecord(item) ? item : {}
-  if (typeof finding.title !== "string" || finding.title.trim() === "") return null
+  if (typeof finding.title !== "string" || finding.title.trim() === "") {
+    return null
+  }
   return {
     title: finding.title,
     severity: parseSeverity(finding.severity),
@@ -57,17 +63,23 @@ function parseFinding(item: unknown): Finding | null {
 }
 
 function coerce(raw: unknown): Verdict | null {
-  if (!isPlainRecord(raw)) return null
+  if (!isPlainRecord(raw)) {
+    return null
+  }
   const verdict = raw.verdict
   if (verdict !== "ACCEPT" && verdict !== "REJECT") {
     return null
   }
   const findingsRaw = raw.findings
-  if (findingsRaw !== undefined && !Array.isArray(findingsRaw)) return null
+  if (findingsRaw !== undefined && !Array.isArray(findingsRaw)) {
+    return null
+  }
   let findings: Finding[] = []
   if (Array.isArray(findingsRaw)) {
     const parsed = findingsRaw.map(parseFinding)
-    if (parsed.some((finding) => finding === null)) return null
+    if (parsed.some((finding) => finding === null)) {
+      return null
+    }
     findings = parsed as Finding[]
   }
   // Findings are authoritative: a contradictory ACCEPT must never land or
@@ -108,7 +120,9 @@ function directRejection(record: Record<string, unknown>): boolean {
  */
 function spanSignalsRejection(text: string, span: JsonSpan): boolean {
   const raw = parseJsonSpan(text, span)
-  if (raw !== undefined) return signalsRejection(raw)
+  if (raw !== undefined) {
+    return signalsRejection(raw)
+  }
   const source = text.slice(span[0], span[1])
   return REJECTION_TEXT_PATTERNS.some((pattern) => pattern.test(source))
 }
@@ -120,7 +134,9 @@ function spanSignalsRejection(text: string, span: JsonSpan): boolean {
 function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number): boolean {
   for (let next = index + 1; next <= spans.length; next++) {
     const gap = text.slice(spans[next - 1][1], next < spans.length ? spans[next][0] : text.length)
-    if (VERDICT_KEY_PATTERN.test(gap)) return true
+    if (VERDICT_KEY_PATTERN.test(gap)) {
+      return true
+    }
   }
   return false
 }
@@ -165,7 +181,9 @@ export function parseVerdictRecord(
     // `{"review":{"verdict":"REJECT"}}`) is an unrecognized final decision:
     // fail closed instead of falling back to an earlier quoted verdict.
     // Unrelated spans are skipped.
-    if (VERDICT_KEY_PATTERN.test(text.slice(spans[i][0], spans[i][1]))) return null
+    if (VERDICT_KEY_PATTERN.test(text.slice(spans[i][0], spans[i][1]))) {
+      return null
+    }
   }
   return null
 }
@@ -179,8 +197,12 @@ export function parseVerdictRecord(
  * earlier), so only a later verdict-less findings list adds a signal.
  */
 function ambiguous(text: string, spans: JsonSpan[], index: number, verdict: Verdict): boolean {
-  if (trailingVerdictFragment(text, spans, index)) return true
-  if (verdict.verdict !== "ACCEPT") return false
+  if (trailingVerdictFragment(text, spans, index)) {
+    return true
+  }
+  if (verdict.verdict !== "ACCEPT") {
+    return false
+  }
   return spans.some((span) => spanSignalsRejection(text, span))
 }
 

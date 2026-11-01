@@ -31,8 +31,11 @@ export function repeatSequentially<T>(
       Promise.resolve()
         .then(() => step(attempt))
         .then((result) => {
-          if (result === REPEAT) run(attempt + 1)
-          else resolve(result)
+          if (result === REPEAT) {
+            run(attempt + 1)
+          } else {
+            resolve(result)
+          }
         }, reject)
     }
     run(0)
@@ -64,7 +67,9 @@ export function findSequentially<T, R>(
 ): Promise<R | undefined> {
   const snapshot = Array.from(items)
   return repeatSequentially<R | undefined>(async (index) => {
-    if (index >= snapshot.length) return
+    if (index >= snapshot.length) {
+      return
+    }
     const found = await visit(snapshot[index] as T, index)
     return found === undefined ? REPEAT : found
   })
@@ -118,7 +123,9 @@ export async function mapBounded<T, R>(
   work: (item: T, index: number, signal: AbortSignal) => Promise<R>,
   options: MapBoundedOptions = {},
 ): Promise<R[]> {
-  if (items.length === 0) return []
+  if (items.length === 0) {
+    return []
+  }
   const results = new Array<R>(items.length)
   const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
   const siblings = new AbortController()
@@ -129,7 +136,9 @@ export async function mapBounded<T, R>(
   let completed = 0
   let next = 0
   const worker = async (): Promise<void> => {
-    if (failure || next >= items.length) return
+    if (failure || next >= items.length) {
+      return
+    }
     const index = next
     next += 1
     try {
@@ -138,7 +147,9 @@ export async function mapBounded<T, R>(
       completed += 1
       options.onDone?.(completed)
     } catch (error) {
-      if (failure) return
+      if (failure) {
+        return
+      }
       failure = { error }
       siblings.abort(new Error("A sibling bounded work item failed", { cause: error }))
       return
@@ -146,7 +157,9 @@ export async function mapBounded<T, R>(
     await worker()
   }
   await Promise.all(Array.from({ length: width }, worker))
-  if (failure) throw failure.error
+  if (failure) {
+    throw failure.error
+  }
   return results
 }
 
@@ -194,7 +207,9 @@ export function createKeyedSerializer(): KeyedSerializer {
       tails.set(key, tail)
       // The tail never rejects, so this cleanup cannot raise an unhandled rejection.
       tail.then(() => {
-        if (tails.get(key) === tail) tails.delete(key)
+        if (tails.get(key) === tail) {
+          tails.delete(key)
+        }
       })
       return run
     },

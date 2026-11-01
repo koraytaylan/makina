@@ -256,12 +256,16 @@ export function isSessionLostError(value: unknown): boolean {
   const visited = new Set<object>()
   let node = value
   while (node && typeof node === "object" && !visited.has(node)) {
-    if (node instanceof SessionLostError) return true
+    if (node instanceof SessionLostError) {
+      return true
+    }
     visited.add(node)
     const record = node as Record<string, unknown>
     for (const key of LOST_SESSION_FIELDS) {
       const field = record[key]
-      if (typeof field === "string" && lostSessionField(key, field)) return true
+      if (typeof field === "string" && lostSessionField(key, field)) {
+        return true
+      }
     }
     node = record.cause
   }
@@ -296,14 +300,17 @@ function lostSessionField(key: (typeof LOST_SESSION_FIELDS)[number], field: stri
  * `cause`; an existing SessionLostError and every other failure are returned unchanged.
  */
 function asSessionLost(error: unknown, message: string): unknown {
-  if (error instanceof SessionLostError || !isSessionLostError(error)) return error
+  if (error instanceof SessionLostError || !isSessionLostError(error)) {
+    return error
+  }
   return new SessionLostError(message, { cause: error })
 }
 
 /** A deleted session will never answer; retrying it would only burn the transport budget. */
 function throwIfSessionLost(error: unknown, sessionId: string): void {
-  if (isSessionLostError(error))
+  if (isSessionLostError(error)) {
     throw asSessionLost(error, `role session ${sessionId} no longer exists`)
+  }
 }
 
 /** The one report-recovery request for a turn whose admitted request a compaction hid. */
@@ -356,14 +363,18 @@ export function forwardActivityWarnings(
   parentId: string,
 ): string[] {
   const warnings = takeActivityWarnings(api, childId)
-  for (const warning of warnings) recordActivityWarning(api, parentId, warning)
+  for (const warning of warnings) {
+    recordActivityWarning(api, parentId, warning)
+  }
   return warnings
 }
 
 function recordActivityWarning(api: SessionApi, parentId: string, error: unknown): void {
   const sessions = activityWarnings.get(api) ?? new Map<string, Set<string>>()
   const warnings = sessions.get(parentId) ?? new Set<string>()
-  if (warnings.size < MAX_ACTIVITY_WARNINGS) warnings.add(describeHostError(error))
+  if (warnings.size < MAX_ACTIVITY_WARNINGS) {
+    warnings.add(describeHostError(error))
+  }
   sessions.set(parentId, warnings)
   activityWarnings.set(api, sessions)
 }
@@ -425,7 +436,9 @@ export async function resolveRoleModels<Role extends ModelRole>(options: {
     [...new Set(roles.map((role) => models[role]))].map(async (model) => {
       if (!(await options.available(model))) {
         const pinned = roles.find((role) => overrides[role] === model)
-        if (pinned) throw new Error(configuredModelRefusal(pinned, model, options.api.modelGrammar))
+        if (pinned) {
+          throw new Error(configuredModelRefusal(pinned, model, options.api.modelGrammar))
+        }
         const named = roles.filter((role) => models[role] === model).join("/")
         throw new Error(
           `refused: ${named} model ${model} is unavailable; select an available main-chat model or ${named} override`,
@@ -444,7 +457,9 @@ export async function roleMilestone(
   metadata: Record<string, string | number | boolean | null> = {},
 ): Promise<void> {
   const synthetic = api.synthetic?.bind(api)
-  if (!synthetic) return
+  if (!synthetic) {
+    return
+  }
   try {
     await sendSyntheticNotice(
       synthetic,
@@ -485,9 +500,13 @@ export function startActivityHeartbeat(
     options.progress?.({ status: "running", detail: text }).catch(() => undefined)
   }
   const tick = (): void => {
-    if (stopped) return
+    if (stopped) {
+      return
+    }
     progress()
-    if (!options.notify || reporting) return
+    if (!options.notify || reporting) {
+      return
+    }
     reporting = true
     roleMilestone(api, sessionId, text, { action: "activity-heartbeat" })
       .catch(() => undefined)
@@ -499,7 +518,9 @@ export function startActivityHeartbeat(
   const timer = setInterval(tick, options.intervalMs ?? ACTIVITY_HEARTBEAT_MS)
   timer.unref?.()
   return () => {
-    if (stopped) return
+    if (stopped) {
+      return
+    }
     stopped = true
     clearInterval(timer)
   }
@@ -514,7 +535,9 @@ export function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi
           input: Parameters<NonNullable<SessionApi["synthetic"]>>[0],
           options?: { signal?: AbortSignal },
         ) => {
-          if (input.sessionID === orchestratorId) return Promise.resolve()
+          if (input.sessionID === orchestratorId) {
+            return Promise.resolve()
+          }
           return target.synthetic?.(input, options) ?? Promise.resolve()
         }
       }
@@ -536,7 +559,9 @@ export async function taskSessionTitle(
   title: string,
 ): Promise<void> {
   const update = api.update?.bind(api)
-  if (!update) return
+  if (!update) {
+    return
+  }
   try {
     await boundedHostRequest(
       (signal) => update({ sessionID: sessionId, title }, { signal }),
@@ -584,9 +609,13 @@ function extractAssistantText(messages: readonly TranscriptMessage[]): Assistant
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i] as Message
     if (message.type === "assistant" && message.id) {
-      if (message.error || message.finish === "tool-calls") return undefined
+      if (message.error || message.finish === "tool-calls") {
+        return undefined
+      }
       const reply: AssistantReply = { id: message.id, text: messageText(message) }
-      if (typeof message.finish === "string") reply.finish = message.finish
+      if (typeof message.finish === "string") {
+        reply.finish = message.finish
+      }
       return reply
     }
   }
@@ -671,17 +700,25 @@ export async function spawnSession(api: SessionApi, options: SpawnOptions): Prom
     throw new Error(api.modelGrammar.invalid("role model", options.model))
   }
   const move = api.move?.bind(api)
-  if (!(move || api.bindsCheckoutAtCreate)) throw new Error(MOVE_UNAVAILABLE_REFUSAL)
-  if (!api.interrupt) throw new Error("refused: host cannot cancel role child execution")
+  if (!(move || api.bindsCheckoutAtCreate)) {
+    throw new Error(MOVE_UNAVAILABLE_REFUSAL)
+  }
+  if (!api.interrupt) {
+    throw new Error("refused: host cannot cancel role child execution")
+  }
   const isolate = api.environment?.bind(api)
-  if (!isolate) throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
+  if (!isolate) {
+    throw new Error(ENVIRONMENT_UNAVAILABLE_REFUSAL)
+  }
   const session = await createRoleSession(api, options)
   try {
     await prepareRoleSession(api, { move, isolate }, options, session.id)
   } catch (error) {
     const primary = asSessionLost(error, `role session ${session.id} disappeared during setup`)
     const cleanupFailures = await discardFailedRoleSession(api, session.id)
-    if (cleanupFailures.length === 0) throw primary
+    if (cleanupFailures.length === 0) {
+      throw primary
+    }
     // Name the actual setup failure first; the cause chain keeps session-loss
     // detection, and the leaked-child failures stay reported rather than swallowed.
     const message = describeHostError(primary)
@@ -703,7 +740,9 @@ async function discardFailedRoleSession(api: SessionApi, sessionId: string): Pro
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
-    if (!isSessionLostError(error)) failures.push(error)
+    if (!isSessionLostError(error)) {
+      failures.push(error)
+    }
   }
   try {
     await disposeRoleEnvironment(api, sessionId)
@@ -736,13 +775,14 @@ async function prepareRoleSession(
     )
   }
   await isolateRoleEnvironment(api, capabilities.isolate, sessionId, options.directory)
-  if (options.verification)
+  if (options.verification) {
     bindVerification(
       sessionId,
       options.directory,
       options.verification,
       options.unrestrictedVerification,
     )
+  }
   await roleMilestone(
     api,
     options.parentID,
@@ -766,7 +806,9 @@ async function createRoleSession(api: SessionApi, options: SpawnOptions): Promis
   try {
     return await createChildSession(api, options, parentId)
   } catch (error) {
-    if (!(parentId && isSessionLostError(error))) throw error
+    if (!(parentId && isSessionLostError(error))) {
+      throw error
+    }
     return createChildSession(api, options, undefined)
   }
 }
@@ -848,7 +890,9 @@ export async function sessionLocation(
     "host session lookup timed out",
     signal,
   )
-  if (!info.directory) throw new Error("cannot determine the session's repository directory")
+  if (!info.directory) {
+    throw new Error("cannot determine the session's repository directory")
+  }
   return info.directory
 }
 
@@ -923,10 +967,11 @@ export async function finishRoleSession(
 
 async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: number): Promise<void> {
   const interrupt = api.interrupt?.bind(api)
-  if (!interrupt)
+  if (!interrupt) {
     throw new TransientError(
       `cannot confirm interruption of role session ${sessionId}: host cancellation is unavailable`,
     )
+  }
   try {
     await boundedHostRequest(
       (signal) => interrupt({ sessionID: sessionId, resume: false }, { signal }),
@@ -935,7 +980,9 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
   } catch (error) {
     // The session is already gone: there is no turn left to interrupt, and
     // cleanup must not replace the stage outcome with a NotFound failure.
-    if (isSessionLostError(error)) return
+    if (isSessionLostError(error)) {
+      return
+    }
     throw new TransientError(
       `cannot confirm interruption of role session ${sessionId}: ${describeHostError(error)}`,
       { cause: error },
@@ -981,7 +1028,9 @@ export async function boundedHostRequest<T>(
   const controller = new AbortController()
   let abort: (() => void) | undefined
   try {
-    if (signal?.aborted) throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
+    if (signal?.aborted) {
+      throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
+    }
     const cancelled = new Promise<never>((_resolve, reject) => {
       abort = () => {
         reject(new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE))
@@ -1001,7 +1050,9 @@ export async function boundedHostRequest<T>(
     ])
   } finally {
     clearTimeout(timer)
-    if (abort) signal?.removeEventListener("abort", abort)
+    if (abort) {
+      signal?.removeEventListener("abort", abort)
+    }
   }
 }
 
@@ -1116,13 +1167,19 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     return freshReplyText(turnMessages && extractAssistantText(turnMessages), state)
   } catch (error) {
     throwIfSessionLost(error, sessionId)
-    if (error instanceof SessionTurnError) throw error
-    if (permanentProviderError(error)) throw new SessionTurnError(formatTurnError(error))
+    if (error instanceof SessionTurnError) {
+      throw error
+    }
+    if (permanentProviderError(error)) {
+      throw new SessionTurnError(formatTurnError(error))
+    }
     if (error instanceof SessionInterruptedError) {
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
       throw error
     }
-    if (attempt < options.retries) return promptAttempt(context, attempt + 1)
+    if (attempt < options.retries) {
+      return promptAttempt(context, attempt + 1)
+    }
     return exhaustedTurn(context, error)
   }
 }
@@ -1148,10 +1205,14 @@ function exhaustedTurn(context: TurnContext, error: unknown): Promise<string> {
 /** Hand the tokens a turn's new messages report to `onUsage`, including those of a failed turn. */
 function reportTurnUsage(context: TurnContext, turnMessages?: readonly TranscriptMessage[]): void {
   const { onUsage } = context.options
-  if (!(onUsage && turnMessages)) return
+  if (!(onUsage && turnMessages)) {
+    return
+  }
   const fresh = turnMessages.filter((raw) => !context.state.previousIds.has((raw as Message).id))
   const tokens = newMessageTokens(fresh, context.state.countedIds)
-  if (totalTokens(tokens) > 0) onUsage(tokens)
+  if (totalTokens(tokens) > 0) {
+    onUsage(tokens)
+  }
 }
 
 /**
@@ -1165,7 +1226,9 @@ function freshReplyText(reply: AssistantReply | undefined, state: TurnContext["s
     if (reply.finish && TRUNCATED_FINISHES.has(reply.finish)) {
       throw new SessionTurnError(`assistant reply ended with finish=${reply.finish}`)
     }
-    if (reply.text.trim() !== "") return reply.text
+    if (reply.text.trim() !== "") {
+      return reply.text
+    }
   }
   throw new SessionNoReplyError("session produced no assistant reply")
 }
@@ -1174,28 +1237,46 @@ function assertTurnSucceeded(
   context: TurnContext,
   turnMessages?: readonly TranscriptMessage[],
 ): void {
-  if (!turnMessages) return
+  if (!turnMessages) {
+    return
+  }
   const fresh = turnMessages.filter((raw) => !context.state.previousIds.has((raw as Message).id))
   for (const raw of fresh.toReversed()) {
     const message = raw as Message
     const outcome = messageOutcome(message)
-    if (outcome === "interrupted") throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
-    if (outcome === "failed") throw new SessionTurnError(formatTurnError(message.error))
-    if (outcome === "succeeded") return
+    if (outcome === "interrupted") {
+      throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
+    }
+    if (outcome === "failed") {
+      throw new SessionTurnError(formatTurnError(message.error))
+    }
+    if (outcome === "succeeded") {
+      return
+    }
   }
 }
 
 function messageOutcome(message: Message): string | undefined {
-  if (message.type === "idle") return message.outcome
-  if (message.type === "assistant" && (message.error || message.finish === "error")) return "failed"
-  if (message.type === "assistant" && message.finish === "stop") return "succeeded"
+  if (message.type === "idle") {
+    return message.outcome
+  }
+  if (message.type === "assistant" && (message.error || message.finish === "error")) {
+    return "failed"
+  }
+  if (message.type === "assistant" && message.finish === "stop") {
+    return "succeeded"
+  }
   return undefined
 }
 
 function permanentProviderError(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false
+  if (!error || typeof error !== "object") {
+    return false
+  }
   const value = error as { type?: unknown; status?: unknown }
-  if (value.type === "provider.invalid-request") return true
+  if (value.type === "provider.invalid-request") {
+    return true
+  }
   return (
     typeof value.status === "number" &&
     value.status >= HTTP_CLIENT_ERROR_MIN &&
@@ -1217,8 +1298,9 @@ const MISSING_TURN_DIAGNOSTIC = "host supplied no diagnostic"
  * condition never surfaces in two spellings.
  */
 function formatTurnError(error: unknown): string {
-  if (!error || typeof error !== "object")
+  if (!error || typeof error !== "object") {
     return `${DEFAULT_TURN_ERROR_TYPE}: ${typeof error === "string" && error ? error : MISSING_TURN_DIAGNOSTIC}`
+  }
   const value = error as { type?: unknown; message?: unknown; status?: unknown }
   const type = typeof value.type === "string" ? value.type : DEFAULT_TURN_ERROR_TYPE
   const status = typeof value.status === "number" ? ` (HTTP ${value.status})` : ""
@@ -1271,12 +1353,16 @@ async function readTurnMessages(
   signal: AbortSignal,
 ): Promise<readonly TranscriptMessage[]> {
   const { api, sessionId, text, options, state } = context
-  if (attempt > 0) await sleep(doublingBackoffMs(options.backoffMs, attempt), signal)
+  if (attempt > 0) {
+    await sleep(doublingBackoffMs(options.backoffMs, attempt), signal)
+  }
   if (!state.baselineCaptured) {
     const before = await turnHostRequest(context, (requestSignal) =>
       api.context({ sessionID: sessionId }, { signal: requestSignal }),
     )
-    for (const message of before) state.previousIds.add((message as Message).id)
+    for (const message of before) {
+      state.previousIds.add((message as Message).id)
+    }
     state.baselineCaptured = true
   }
   if (!state.submitted) {
@@ -1286,7 +1372,9 @@ async function readTurnMessages(
       id: state.admissionId,
       text,
     }
-    if (options.delivery) input.delivery = options.delivery
+    if (options.delivery) {
+      input.delivery = options.delivery
+    }
     state.admitted = (await turnHostRequest(context, (requestSignal) =>
       api.prompt(input, { signal: requestSignal }),
     )) as { id?: string } | undefined
@@ -1302,7 +1390,9 @@ async function readTurnMessages(
     api.context({ sessionID: sessionId }, { signal: requestSignal }),
   )
   const promptId = state.admitted?.id
-  if (!promptId || messages.some((raw) => (raw as Message).id === promptId)) return messages
+  if (!promptId || messages.some((raw) => (raw as Message).id === promptId)) {
+    return messages
+  }
   return compactedTurnMessages(context, messages, promptId)
 }
 

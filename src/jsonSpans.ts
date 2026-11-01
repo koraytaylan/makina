@@ -40,8 +40,12 @@ function scanFrame(
       return frame.index
     } else if (character === "{") {
       const nested = closes.get(frame.index)
-      if (nested === undefined) return undefined
-      if (nested === UNMATCHED) return UNMATCHED
+      if (nested === undefined) {
+        return undefined
+      }
+      if (nested === UNMATCHED) {
+        return UNMATCHED
+      }
       frame.index = nested
     }
     frame.index += 1
@@ -57,7 +61,9 @@ function scanFrame(
  */
 function closingBrace(text: string, open: number, closes: Map<number, number>): number {
   const known = closes.get(open)
-  if (known !== undefined) return known
+  if (known !== undefined) {
+    return known
+  }
   const stack: BraceFrame[] = []
   let frame: BraceFrame = { start: open, index: open + 1, inString: false, escaped: false }
   for (;;) {
@@ -69,7 +75,9 @@ function closingBrace(text: string, open: number, closes: Map<number, number>): 
     }
     closes.set(frame.start, close)
     const parent = stack.pop()
-    if (!parent) return close
+    if (!parent) {
+      return close
+    }
     // The parent rescans the nested brace and now finds its memoized result.
     frame = parent
   }
@@ -134,9 +142,15 @@ export function someNestedRecord(
   const pending: unknown[] = [raw]
   while (pending.length > 0) {
     const node = pending.pop()
-    if (typeof node !== "object" || node === null) continue
-    if (!Array.isArray(node) && predicate(node as Record<string, unknown>)) return true
-    for (const child of Object.values(node)) pending.push(child)
+    if (typeof node !== "object" || node === null) {
+      continue
+    }
+    if (!Array.isArray(node) && predicate(node as Record<string, unknown>)) {
+      return true
+    }
+    for (const child of Object.values(node)) {
+      pending.push(child)
+    }
   }
   return false
 }

@@ -112,7 +112,9 @@ function modelLookup(context: PluginContext): ReadinessModelLookup {
         ),
       (error: unknown) => {
         // Caller cancellation keeps its own error; only host outages are relabelled.
-        if (signal?.aborted) throw error
+        if (signal?.aborted) {
+          throw error
+        }
         throw new Error(`model catalog lookup failed: ${errorMessage(error)}`, { cause: error })
       },
     )

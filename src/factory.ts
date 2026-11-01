@@ -224,8 +224,12 @@ export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     monitor.dispose()
     const releaseNote = await releaseSettledRun(deps, release)
     const suffix = `${warnings.length > 0 ? `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}` : ""}${releaseNote}`
-    if (!("error" in run)) return `${run.value}${suffix}`
-    if (suffix === "") throw run.error
+    if (!("error" in run)) {
+      return `${run.value}${suffix}`
+    }
+    if (suffix === "") {
+      throw run.error
+    }
     throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
   })()
   return { kind: "started", outcome }
@@ -299,11 +303,17 @@ async function admissionDecision(
   signal: AbortSignal,
 ): Promise<RoleModelResolution> {
   const reserved = reservedTaskIdRefusal(deps.plan)
-  if (reserved !== undefined) return { kind: "refused", message: reserved, repairable: true }
+  if (reserved !== undefined) {
+    return { kind: "refused", message: reserved, repairable: true }
+  }
   const structural = await structuralRefusal(deps)
-  if (structural !== undefined) return structural
+  if (structural !== undefined) {
+    return structural
+  }
   const resolution = await resolveRoleDependencies(deps)
-  if (resolution.kind === "refused") return resolution
+  if (resolution.kind === "refused") {
+    return resolution
+  }
   const refusal = await preflightRefusal({ ...deps, signal })
   if (signal.aborted) {
     return unrepairable(`stopped safely before admission: ${parentAbortCause(signal.reason)}`)
@@ -326,7 +336,9 @@ function structuralRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefi
  */
 function reservedTaskIdRefusal(plan: Plan): string | undefined {
   const task = plan.tasks.find((candidate) => candidate.id === INTEGRATION_CHECKOUT_NAME)
-  if (!task) return
+  if (!task) {
+    return
+  }
   return `refused: task ${task.file} uses the reserved id "${INTEGRATION_CHECKOUT_NAME}", which names the run's integration checkout; rename the task id before implementation`
 }
 
@@ -412,7 +424,9 @@ function catalogLookup(deps: FactoryDeps): (model: string) => Promise<boolean> {
   const lookup = deps.modelExists
   const results = new Map<string, Promise<boolean>>()
   return (model) => {
-    if (!lookup) return Promise.resolve(true)
+    if (!lookup) {
+      return Promise.resolve(true)
+    }
     let result = results.get(model)
     if (!result) {
       result = lookup(model, deps.root, deps.signal)
@@ -472,16 +486,19 @@ async function resolveRoleDependencies(deps: FactoryDeps): Promise<RoleModelReso
  */
 async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined): Promise<string> {
   const { root, plan, config, log } = deps
-  if (await runStopRequested(deps)) return stoppedBeforeStart(deps)
+  if (await runStopRequested(deps)) {
+    return stoppedBeforeStart(deps)
+  }
   const slug = plan.slug
   if (saved?.phase === "landed") {
     return `nothing to run: plan ${slug} is already landed`
   }
   const preserved = await preserveIntegrationEdits(root, plan, config, log)
-  if (preserved)
+  if (preserved) {
     log(
       `Preserved unaccepted interrupted integration edits at ${preserved}; fresh integration gates and independent review remain required`,
     )
+  }
   const planBranch = planBranchName(slug)
   const integrationWorktree = integrationWorktreePath(root, slug)
   const checkpoint = await initializeCheckpoint(deps, saved, planBranch, integrationWorktree)
@@ -489,7 +506,9 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
     return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
   } catch (error) {
     // The base already holds a landed plan; a late failure must never rewrite it as failed or stopped.
-    if (checkpoint.phase === "landed") throw error
+    if (checkpoint.phase === "landed") {
+      throw error
+    }
     if (await runStopRequested(deps)) {
       const cause = await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
       return stoppedCheckpointReport(deps, checkpoint, cause)
@@ -516,8 +535,9 @@ function stoppedBeforeStart(deps: FactoryDeps): string {
     deps.signal?.aborted &&
     reason instanceof Error &&
     reason.message === INTERRUPTED_BEFORE_START
-  )
+  ) {
     return INTERRUPTED_BEFORE_START
+  }
   return `stopped safely before starting: ${stopCause(deps)}`
 }
 
@@ -670,7 +690,9 @@ async function adoptCommittedLandings(
     const entry = checkpoint.tasks[task.id]
     return oid && entry ? [{ task, entry, oid }] : []
   })
-  if (adopted.length === 0) return
+  if (adopted.length === 0) {
+    return
+  }
   for (const { task, entry, oid } of adopted) {
     checkpoint.tasks[task.id] = { ...entry, stage: "done", landingOid: oid, finishedAt: Date.now() }
   }

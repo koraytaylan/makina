@@ -40,8 +40,12 @@ const MAIN_GIT_DIRECTORY = ".git"
  */
 export async function repositoryIdentity(root: string): Promise<string> {
   const common = await gitCommonDir(root).catch(() => "")
-  if (!common) return root
-  if (basename(common) !== MAIN_GIT_DIRECTORY) return common
+  if (!common) {
+    return root
+  }
+  if (basename(common) !== MAIN_GIT_DIRECTORY) {
+    return common
+  }
   const main = dirname(common)
   const [checkout, owner] = await Promise.all([realpath(root), realpath(main)])
   return checkout === owner ? root : main

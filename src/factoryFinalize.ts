@@ -98,7 +98,9 @@ export function stoppedReport(slug: string, facts: StoppedReportFacts): string {
 /** Stop tracking local factory settings while preserving the user's working copy. */
 async function untrackFactorySettings(root: string): Promise<boolean> {
   const tracked = await git(root, ["ls-files", "--error-unmatch", "--", LOCAL_FACTORY_SETTINGS])
-  if (tracked.code !== 0) return false
+  if (tracked.code !== 0) {
+    return false
+  }
   await gitOk(root, ["rm", "--cached", "-f", "--", LOCAL_FACTORY_SETTINGS])
   return true
 }
@@ -113,10 +115,14 @@ async function untrackFactorySettings(root: string): Promise<boolean> {
  * @throws {Error} When the index gained a path the migration did not stage.
  */
 export async function migrateLocalSettings(root: string): Promise<boolean> {
-  if (!(await statusClean(root))) return false
+  if (!(await statusClean(root))) {
+    return false
+  }
   const ignoreChanged = await ensureGitignore(root)
   const untracked = await untrackFactorySettings(root)
-  if (!(ignoreChanged || untracked)) return true
+  if (!(ignoreChanged || untracked)) {
+    return true
+  }
   const owned = new Set([".gitignore", `${MAKINA_DIR}/.gitignore`, LOCAL_FACTORY_SETTINGS])
   await gitOk(root, ["add", "--", ".gitignore"])
   if (await pathPresent(join(root, MAKINA_DIR, ".gitignore"))) {
@@ -513,14 +519,18 @@ function singleLine(text: string): string {
 /** The completion report's follow-up suffix, naming where the host recorded them. */
 function followUpReport(findings: readonly Finding[], plan: Plan): string {
   const entries = followUpEntries(findings)
-  if (entries.length === 0) return ""
+  if (entries.length === 0) {
+    return ""
+  }
   return `; ${entries.length} minor follow-up(s) recorded in ${plan.relPath}/${PLAN_STATUS_DOCUMENT} and the landing commit: ${entries.join("; ")}`
 }
 
 /** A landing commit body section listing accepted minor findings, or nothing when there are none. */
 function followUpSection(findings: readonly Finding[]): string {
   const entries = followUpEntries(findings)
-  if (entries.length === 0) return ""
+  if (entries.length === 0) {
+    return ""
+  }
   return `Follow-ups (minor integration findings accepted at review):\n${entries.map((entry) => `- ${entry}`).join("\n")}\n`
 }
 

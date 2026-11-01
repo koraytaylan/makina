@@ -16,9 +16,15 @@ const PLAN_GUIDE_FILE = "README.md"
 
 /** Expand the current user's home prefix without invoking a shell or expanding other shell syntax. */
 export function expandInitializationPath(path: string): string {
-  if (path === "~") return homedir()
-  if (path.startsWith(HOME_PREFIX)) return join(homedir(), path.slice(HOME_PREFIX.length))
-  if (path.startsWith("~")) throw new Error("refused: use ~ or ~/path, not ~user paths")
+  if (path === "~") {
+    return homedir()
+  }
+  if (path.startsWith(HOME_PREFIX)) {
+    return join(homedir(), path.slice(HOME_PREFIX.length))
+  }
+  if (path.startsWith("~")) {
+    throw new Error("refused: use ~ or ~/path, not ~user paths")
+  }
   return path
 }
 
@@ -30,7 +36,9 @@ export async function initializeMakina(
 ): Promise<{ directory: string; report: string }> {
   const { root, isRoot } = await initializationDirectory(directory, folder)
   // Explicit paths initialize that folder, not an enclosing repository.
-  if (!isRoot) await gitOk(root, ["init", "-q", "-b", "main"])
+  if (!isRoot) {
+    await gitOk(root, ["init", "-q", "-b", "main"])
+  }
   if ((await resolveRevision(root, "HEAD")) === undefined) {
     await gitOk(root, ["symbolic-ref", "HEAD", "refs/heads/main"])
     await gitOk(root, ["commit", "--allow-empty", "--only", "-m", "chore: initial commit"])
@@ -73,7 +81,9 @@ export async function initializeMakina(
  * so a rerun recreates and commits them instead of reporting them as preserved.
  */
 async function commitScaffold(root: string, paths: string[]): Promise<void> {
-  if (paths.length === 0) return
+  if (paths.length === 0) {
+    return
+  }
   try {
     await gitOk(root, ["add", "--", ...paths])
     await gitOk(root, ["commit", "--only", "-m", SCAFFOLD_COMMIT_SUBJECT, "--", ...paths])
@@ -102,7 +112,9 @@ async function initializationDirectory(
   }
   const base = await realpath(directory)
   const root = await canonicalPath(resolve(base, expandInitializationPath(folder)))
-  if (root.split(sep).includes(".git")) throw new Error("refused: cannot initialize inside .git")
+  if (root.split(sep).includes(".git")) {
+    throw new Error("refused: cannot initialize inside .git")
+  }
   await mkdir(root, { recursive: true })
   const found = await tryRepositoryRoot(root)
   const target = !folder && found !== undefined ? found : root
@@ -113,8 +125,12 @@ async function ensureDirectory(path: string): Promise<void> {
   try {
     await mkdir(path)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    if (!(await lstat(path)).isDirectory()) throw new Error(`refused: ${path} is not a directory`)
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw error
+    }
+    if (!(await lstat(path)).isDirectory()) {
+      throw new Error(`refused: ${path} is not a directory`)
+    }
   }
 }
 
@@ -123,8 +139,12 @@ async function createFile(path: string, text: string): Promise<string> {
     await writeFile(path, text, { flag: "wx" })
     return "created"
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    if (!(await lstat(path)).isFile()) throw new Error(`refused: ${path} is not a regular file`)
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
+      throw error
+    }
+    if (!(await lstat(path)).isFile()) {
+      throw new Error(`refused: ${path} is not a regular file`)
+    }
     return "preserved (already exists)"
   }
 }

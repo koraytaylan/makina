@@ -60,7 +60,9 @@ export function validatedConfigValues(input: unknown): ConfigValues {
   }
   const { base_branch: baseBranch, land_strategy: landStrategy, concurrency } = input
   const result: ConfigValues = {}
-  if (baseBranch !== undefined) result.base_branch = validatedBaseBranch(baseBranch)
+  if (baseBranch !== undefined) {
+    result.base_branch = validatedBaseBranch(baseBranch)
+  }
   if (landStrategy !== undefined) {
     if (!isLandStrategy(landStrategy)) {
       throw new ConfigEditError(LAND_STRATEGY_REQUIREMENT)
@@ -183,7 +185,9 @@ export function spliceTomlLines(
     endings.splice(start, 0, ...replacement.map(() => eol))
   }
   lines.splice(start, count, ...replacement)
-  if (lines.length === 0) lines.push("")
+  if (lines.length === 0) {
+    lines.push("")
+  }
 }
 
 /**

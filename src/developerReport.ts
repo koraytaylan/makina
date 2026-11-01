@@ -24,7 +24,9 @@ function competesAsReport(raw: unknown): boolean {
 
 /** Whether one object entry is report-like: a decision key, or a non-numeric `failed`. */
 function reportEntry([key, value]: [string, unknown]): boolean {
-  if (DECISION_KEYS.has(key)) return true
+  if (DECISION_KEYS.has(key)) {
+    return true
+  }
   return key === "failed" && !(typeof value === "number" && Number.isFinite(value))
 }
 
@@ -54,8 +56,12 @@ function removalBounds(text: string, spans: JsonSpan[]): JsonSpan[] {
     const inside = spans.filter(
       ([start, end]) => start >= fence.contentStart && end <= fence.contentEnd,
     )
-    if (inside.length === 0) continue
-    for (const span of inside) claimed.add(span)
+    if (inside.length === 0) {
+      continue
+    }
+    for (const span of inside) {
+      claimed.add(span)
+    }
     let cursor = fence.contentStart
     let emptied = true
     for (const [start, end] of inside) {
@@ -63,8 +69,11 @@ function removalBounds(text: string, spans: JsonSpan[]): JsonSpan[] {
       cursor = end
     }
     emptied &&= WHITESPACE_ONLY.test(text.slice(cursor, fence.contentEnd))
-    if (emptied) removals.push([fence.start, fence.end])
-    else removals.push(...inside)
+    if (emptied) {
+      removals.push([fence.start, fence.end])
+    } else {
+      removals.push(...inside)
+    }
   }
   removals.push(...spans.filter((span) => !claimed.has(span)))
   return removals.sort(([left], [right]) => left - right)
@@ -100,7 +109,9 @@ function stringList(value: unknown): value is string[] {
 /** Parse only a complete report, refusing missing diagnostics and contradictory success claims. */
 export function parseDeveloperReport(text: string): DeveloperReport | null {
   const raw = reportReply(text)
-  if (!raw) return null
+  if (!raw) {
+    return null
+  }
   const report = raw as unknown as DeveloperReport
   if (
     (report.status !== "COMPLETE" && report.status !== "FAILED") ||
@@ -111,8 +122,9 @@ export function parseDeveloperReport(text: string): DeveloperReport | null {
     typeof report.reason !== "string" ||
     !absentOrPlanBlocker(report) ||
     !stringList(report.failed)
-  )
+  ) {
     return null
+  }
   if (report.status === "FAILED") {
     return report.reason.trim() !== "" && report.failed.length > 0
       ? withoutNullBlocker(report)
@@ -126,7 +138,9 @@ export function parseDeveloperReport(text: string): DeveloperReport | null {
 /** JSON null spells an absent optional blocker; only a FAILED report may claim a plan blocker. */
 function absentOrPlanBlocker(report: DeveloperReport): boolean {
   const blocker: unknown = report.blocker
-  if (blocker === undefined || blocker === null) return true
+  if (blocker === undefined || blocker === null) {
+    return true
+  }
   return blocker === "plan" && report.status === "FAILED"
 }
 

@@ -39,7 +39,9 @@ export async function markerTargetEnded(
   marker: StopMarker,
   result: PromiseSettledResult<unknown>,
 ): Promise<boolean> {
-  if (result.status !== "rejected" || !marker.ended) return false
+  if (result.status !== "rejected" || !marker.ended) {
+    return false
+  }
   return await marker.ended().catch(() => false)
 }
 

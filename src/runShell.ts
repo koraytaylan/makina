@@ -81,11 +81,15 @@ export async function runShell(
   if (signal?.aborted) {
     return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }
   }
-  if (!isGateTimeout(timeoutMs)) throw new Error(`gate timeout ${GATE_TIMEOUT_RULE}`)
+  if (!isGateTimeout(timeoutMs)) {
+    throw new Error(`gate timeout ${GATE_TIMEOUT_RULE}`)
+  }
   const environment = await executionEnvironment(workdir)
   try {
     const variables = { ...environment.variables, ...(await executionPathVariables()) }
-    if (signal?.aborted) return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }
+    if (signal?.aborted) {
+      return { code: INTERRUPTED_EXIT_CODE, output: "gate interrupted" }
+    }
     return await executeShell(workdir, command, {
       variables,
       signal,
@@ -153,7 +157,9 @@ function executeShell(
     const group = groupReaper(child.pid, diagnostics)
     const timer = setTimeout(() => stop("timeout"), timeoutMs)
     const finish = (result: ShellResult): void => {
-      if (settled) return
+      if (settled) {
+        return
+      }
       settled = true
       clearTimeout(timer)
       clearTimeout(drain)
@@ -173,7 +179,9 @@ function executeShell(
       drain ??= setTimeout(forceSettle, STOP_DRAIN_GRACE_MS)
     }
     function stop(cause: StopReason): void {
-      if (cause === "interrupt" || !reason) reason = cause
+      if (cause === "interrupt" || !reason) {
+        reason = cause
+      }
       group.reap()
       armDrain()
     }
@@ -181,7 +189,9 @@ function executeShell(
       stop("interrupt")
     }
     signal?.addEventListener("abort", cancel, { once: true })
-    if (signal?.aborted) cancel()
+    if (signal?.aborted) {
+      cancel()
+    }
     captureOutput(child, output, () => stop("overflow"))
     child.once("error", (error) => finish({ code: SPAWN_ERROR_EXIT_CODE, output: error.message }))
     // Bash has exited: reap leftover group members, then let "close" drain the pipes.
@@ -242,9 +252,13 @@ function groupReaper(
 ): { reap: () => void; reapFinal: () => void } {
   let final = false
   const reap = (): void => {
-    if (final) return
+    if (final) {
+      return
+    }
     const failure = pid ? signalProcessGroup(pid, "SIGKILL") : undefined
-    if (failure) diagnostics.push(`gate process group could not be terminated: ${failure}`)
+    if (failure) {
+      diagnostics.push(`gate process group could not be terminated: ${failure}`)
+    }
   }
   return {
     reap,
@@ -262,10 +276,14 @@ function captureOutput(
   overflow: () => void,
 ): void {
   child.stdout.on("data", (chunk: Buffer) => {
-    if (output.add(output.stdout, chunk)) overflow()
+    if (output.add(output.stdout, chunk)) {
+      overflow()
+    }
   })
   child.stderr.on("data", (chunk: Buffer) => {
-    if (output.add(output.stderr, chunk)) overflow()
+    if (output.add(output.stderr, chunk)) {
+      overflow()
+    }
   })
 }
 
@@ -281,18 +299,22 @@ function shellResult(outcome: {
   const { code, exitSignal, reason, timeoutMs, diagnostics, text } = outcome
   const lines = [...diagnostics]
   let status: number
-  if (reason === "interrupt") status = INTERRUPTED_EXIT_CODE
-  else if (reason === "timeout") {
+  if (reason === "interrupt") {
+    status = INTERRUPTED_EXIT_CODE
+  } else if (reason === "timeout") {
     status = TERMINATED_EXIT_CODE
     lines.unshift(`gate timed out after ${timeoutMs} ms; process group terminated`)
   } else if (reason === "overflow") {
     status = TERMINATED_EXIT_CODE
     lines.unshift(`gate output exceeded ${MAX_OUTPUT_BYTES} bytes; process group terminated`)
-  } else if (code !== null) status = code
-  else if (exitSignal) {
+  } else if (code !== null) {
+    status = code
+  } else if (exitSignal) {
     status = SIGNAL_EXIT_CODE_BASE + (constants.signals[exitSignal] ?? 0)
     lines.unshift(`gate process killed by ${exitSignal}`)
-  } else status = SPAWN_ERROR_EXIT_CODE
+  } else {
+    status = SPAWN_ERROR_EXIT_CODE
+  }
   return {
     code: status,
     output: [text.trim(), ...lines].filter((line) => line !== "").join("\n"),
@@ -331,7 +353,9 @@ class BoundedOutput {
     this.retained += bytes
     while (this.retained > RETAINED_OUTPUT_BYTES && this.parts.length > 1) {
       const oldest = this.parts.shift()
-      if (!oldest) break
+      if (!oldest) {
+        break
+      }
       this.retained -= oldest.bytes
       this.dropped += oldest.bytes
     }
@@ -359,7 +383,9 @@ export function signalProcessGroup(pid: number, signal: NodeJS.Signals): string 
   try {
     process.kill(-pid, signal)
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "ESRCH") return errorMessage(error)
+    if ((error as NodeJS.ErrnoException).code !== "ESRCH") {
+      return errorMessage(error)
+    }
   }
   return undefined
 }

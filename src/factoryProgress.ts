@@ -57,7 +57,9 @@ export async function loadFactoryProgress(
         right.updatedAt - left.updatedAt ||
         compareCodeUnits(right.slug, left.slug),
     )[0]
-  if (!checkpoint) return undefined
+  if (!checkpoint) {
+    return undefined
+  }
   const [{ tasks, readError }, observed] = await Promise.all([
     readPlanTasks(join(root, checkpoint.planDir)),
     observeRunState(root, checkpoint.slug, checkpoint),

@@ -73,7 +73,9 @@ export function planAmendmentPacket(input: {
   authorizationPath: string
 }): string {
   const { planRelPath, round, findings, authorizationPath } = input
-  if (findings.length === 0) throw new Error("plan amendment packet requires at least one finding")
+  if (findings.length === 0) {
+    throw new Error("plan amendment packet requires at least one finding")
+  }
   const count =
     findings.length === 1
       ? "1 protected plan-record finding"

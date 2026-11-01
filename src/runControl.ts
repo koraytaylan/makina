@@ -14,7 +14,9 @@ export function interruptSession(
   log: (message: string) => void,
 ): Promise<void> {
   const request = api.interrupt?.bind(api)
-  if (!request) return Promise.resolve()
+  if (!request) {
+    return Promise.resolve()
+  }
   return boundedHostRequest(
     (signal) => request({ sessionID: sessionId, resume: false }, { signal }),
     timeoutMs,
@@ -44,9 +46,15 @@ export interface StopMonitor {
  * so a stopped run never records an empty cause.
  */
 export function parentAbortCause(reason: unknown): string {
-  if (reason instanceof Error && reason.message.trim() !== "") return reason.message
-  if (typeof reason === "string" && reason.trim() !== "") return reason
-  if (reason instanceof DOMException && reason.name) return reason.name
+  if (reason instanceof Error && reason.message.trim() !== "") {
+    return reason.message
+  }
+  if (typeof reason === "string" && reason.trim() !== "") {
+    return reason
+  }
+  if (reason instanceof DOMException && reason.name) {
+    return reason.name
+  }
   return PARENT_ABORT_FALLBACK
 }
 
@@ -77,7 +85,9 @@ export function startStopMonitor(options: {
     interruptSession(options.api, sessionId, interruptTimeoutMs, options.log)
 
   const stop = async (reason: string): Promise<void> => {
-    if (stopping || disposed) return
+    if (stopping || disposed) {
+      return
+    }
     stopping = true
     clearInterval(timer)
     // Snapshot before aborting: role cleanup untracks its session as soon as the signal aborts.
@@ -96,13 +106,17 @@ export function startStopMonitor(options: {
       stopRequestReason(options.root, options.slug)
         .then((reason) => {
           // The reason names the route that wrote the marker (dashboard, chat or kill switch).
-          if (reason) ignoreRejection(stop(reason))
+          if (reason) {
+            ignoreRejection(stop(reason))
+          }
         })
         .catch((error) => options.log(`stop monitor failed: ${errorMessage(error)}`)),
     )
   }, STOP_POLL_INTERVAL_MS)
   options.parentSignal?.addEventListener("abort", onParentAbort, { once: true })
-  if (options.parentSignal?.aborted) onParentAbort()
+  if (options.parentSignal?.aborted) {
+    onParentAbort()
+  }
 
   return {
     controller,

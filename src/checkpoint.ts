@@ -329,7 +329,9 @@ export async function ensureGitignore(root: string): Promise<boolean> {
     rules.some((rule) =>
       [...directoryRules, LOCAL_FACTORY_SETTINGS, `/${LOCAL_FACTORY_SETTINGS}`].includes(rule),
     )
-  if (coversState && coversSettings) return nestedChanged
+  if (coversState && coversSettings) {
+    return nestedChanged
+  }
   const missing = [
     ...(coversState ? [] : [`/${FACTORY_STATE_PATH}/`]),
     ...(coversSettings ? [] : [`/${LOCAL_FACTORY_SETTINGS}`]),
@@ -345,10 +347,14 @@ export async function ensureGitignore(root: string): Promise<boolean> {
 async function dropLegacySettingsException(root: string): Promise<boolean> {
   const nestedPath = join(root, MAKINA_DIR, ".gitignore")
   const nested = await unlessMissing(readFile(nestedPath, "utf8"))
-  if (nested === undefined) return false
+  if (nested === undefined) {
+    return false
+  }
   const lines = nested.split("\n")
   const filtered = lines.filter((line) => line.trim() !== "!/factory.toml")
-  if (filtered.length === lines.length) return false
+  if (filtered.length === lines.length) {
+    return false
+  }
   await writeFile(nestedPath, filtered.join("\n"))
   return true
 }
@@ -370,7 +376,9 @@ async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
     FACTORY_STATE_PROBE,
     LOCAL_FACTORY_SETTINGS,
   ])
-  if (probe.code !== 0 && probe.code !== CHECK_IGNORE_NONE_IGNORED) return new Set()
+  if (probe.code !== 0 && probe.code !== CHECK_IGNORE_NONE_IGNORED) {
+    return new Set()
+  }
   const matches = probe.stdout
     .split("\n")
     .map((line) => CHECK_IGNORE_LINE_PATTERN.exec(line)?.groups)
@@ -399,7 +407,9 @@ async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
 export async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
   const path = join(slugDir(root, slug), CHECKPOINT_FILE)
   const text = await unlessMissing(readFile(path, "utf8"))
-  if (text === undefined) return undefined
+  if (text === undefined) {
+    return undefined
+  }
   try {
     const value: unknown = JSON.parse(text)
     if (!validCheckpoint(value, slug)) {
@@ -414,7 +424,9 @@ export async function loadCheckpoint(root: string, slug: string): Promise<Checkp
 }
 
 function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
-  if (!isPlainRecord(value)) return false
+  if (!isPlainRecord(value)) {
+    return false
+  }
   const record = value
   const strings = ["planDir", "baseBranch", "planBranch", "integrationWorktree"]
   return (
@@ -447,8 +459,12 @@ function validBaselineGates(value: unknown): boolean {
 }
 
 function validIntegrationProgress(value: unknown): boolean {
-  if (value === undefined) return true
-  if (!isPlainRecord(value)) return false
+  if (value === undefined) {
+    return true
+  }
+  if (!isPlainRecord(value)) {
+    return false
+  }
   const record = value
   return (
     ["rounds", "stalled"].every((key) => isNonNegativeSafeInteger(record[key])) &&
@@ -464,7 +480,9 @@ function validIntegrationProgress(value: unknown): boolean {
 }
 
 function validFinding(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false
+  if (!isPlainRecord(value)) {
+    return false
+  }
   const record = value
   return (
     typeof record.title === "string" &&
@@ -476,7 +494,9 @@ function validFinding(value: unknown): boolean {
 }
 
 function validTaskCheckpoint(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false
+  if (!isPlainRecord(value)) {
+    return false
+  }
   const record = value
   const counters = ["transientRetries", "gateAttempts", "reviewAttempts", "mergeAttempts"]
   return (
@@ -505,12 +525,15 @@ function validDeveloperState(record: Record<string, unknown>): boolean {
       optionalCount(record.architectCorrections) &&
       optionalCount(record.gateCorrections)
     )
-  )
+  ) {
     return false
-  if (record.architectTakenOver !== undefined && typeof record.architectTakenOver !== "boolean")
+  }
+  if (record.architectTakenOver !== undefined && typeof record.architectTakenOver !== "boolean") {
     return false
-  if (record.implementation !== undefined && !validImplementation(record.implementation))
+  }
+  if (record.implementation !== undefined && !validImplementation(record.implementation)) {
     return false
+  }
   const failures = record.developerFailures
   return (
     failures === undefined || (Array.isArray(failures) && failures.every(validDeveloperFailure))
@@ -518,7 +541,9 @@ function validDeveloperState(record: Record<string, unknown>): boolean {
 }
 
 function validImplementation(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false
+  if (!isPlainRecord(value)) {
+    return false
+  }
   const record = value
   return (
     isImplementationRole(record.role) &&
@@ -528,7 +553,9 @@ function validImplementation(value: unknown): boolean {
 }
 
 function validDeveloperFailure(value: unknown): boolean {
-  if (!isPlainRecord(value)) return false
+  if (!isPlainRecord(value)) {
+    return false
+  }
   const record = value
   return (
     memberOf(DEVELOPER_FAILURE_STAGE_SET, record.stage) &&
@@ -655,7 +682,9 @@ export function parseLockOwner(text: string): LockOwner {
     return { parseError: error }
   }
   const pid = isPlainRecord(owner) ? owner.pid : undefined
-  if (!isPositiveSafeInteger(pid)) return { ownerless: true }
+  if (!isPositiveSafeInteger(pid)) {
+    return { ownerless: true }
+  }
   return { pid }
 }
 
@@ -718,18 +747,27 @@ export async function acquireSelfRepairLock(
 
 async function lockIsLive(path: string): Promise<boolean> {
   const info = await unlessMissing(stat(path))
-  if (!info) return false
+  if (!info) {
+    return false
+  }
   const text = await unlessMissing(readFile(path, "utf8"))
   // The owner may release the lock between the stat and the read.
-  if (text === undefined) return false
+  if (text === undefined) {
+    return false
+  }
   const owner = parseLockOwner(text)
-  if ("pid" in owner) return pidIsLive(owner.pid)
-  if (Date.now() - info.mtimeMs < LOCK_STALE_MS) return true
-  if ("parseError" in owner)
+  if ("pid" in owner) {
+    return pidIsLive(owner.pid)
+  }
+  if (Date.now() - info.mtimeMs < LOCK_STALE_MS) {
+    return true
+  }
+  if ("parseError" in owner) {
     throw new LockHeldError(
       `refused: cannot parse owner of ${path} (${errorMessage(owner.parseError)}); if no run is active, remove it`,
       { cause: owner.parseError },
     )
+  }
   throw new LockHeldError(
     `refused: cannot determine owner of ${path}; if no run is active, remove it`,
   )
@@ -745,8 +783,12 @@ export function pidIsLive(pid: number): boolean {
     return true
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code
-    if (code === "EPERM") return true
-    if (code === "ESRCH") return false
+    if (code === "EPERM") {
+      return true
+    }
+    if (code === "ESRCH") {
+      return false
+    }
     throw error
   }
 }

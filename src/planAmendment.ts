@@ -107,7 +107,9 @@ export async function protectedRecordBlock(options: {
   const protectedFindings = blocking.filter((candidate) =>
     findingTouchesPlanRecord(candidate, deps.plan.relPath, integrationWorktree),
   )
-  if (protectedFindings.length === 0) return undefined
+  if (protectedFindings.length === 0) {
+    return undefined
+  }
   const title = protectedFindingsTitle(protectedFindings)
   const limit = integrationAmendmentLimit(deps.config)
   if ((progress.amendmentAttempts ?? 0) >= limit) {
@@ -139,7 +141,9 @@ export async function protectedRecordBlock(options: {
       progress.amendmentAttempts = Math.max(0, (progress.amendmentAttempts ?? 0) - 1)
     },
   )
-  if (amended.rejected) return blockedPlanAmendment(deps, round, title, amended.rejected)
+  if (amended.rejected) {
+    return blockedPlanAmendment(deps, round, title, amended.rejected)
+  }
   if (amended.plan) {
     return {
       kind: "amend",
@@ -308,13 +312,19 @@ async function refundInterruptedEscalation(
   refund: () => void,
 ): Promise<void> {
   const { deps, checkpoint, integrationWorktree, before } = scope
-  if (error instanceof PlanAmendmentBoundaryError) return
+  if (error instanceof PlanAmendmentBoundaryError) {
+    return
+  }
   const interrupted =
     isSessionLostError(error) ||
     error instanceof IntegrationReviewStoppedError ||
     (await runStopRequested(deps))
-  if (!interrupted) return
-  if (!(await restoreCheckout(integrationWorktree, before, { allowDetached: false }))) return
+  if (!interrupted) {
+    return
+  }
+  if (!(await restoreCheckout(integrationWorktree, before, { allowDetached: false }))) {
+    return
+  }
   refund()
   await saveCheckpoint(deps.root, checkpoint)
   deps.log(
@@ -330,7 +340,9 @@ async function refundInterruptedEscalation(
  */
 export function protectedFindingsTitle(findings: Finding[]): string {
   const [only] = findings
-  if (only && findings.length === 1) return only.title
+  if (only && findings.length === 1) {
+    return only.title
+  }
   return `${findings.length} protected plan-record findings: ${findings.map((finding) => finding.title).join("; ")}`
 }
 
@@ -421,7 +433,9 @@ async function settlePlanAmendment(
   const { deps, checkpoint, integrationWorktree, before } = scope
   const { plan } = deps
   const moved = await movedCheckout(integrationWorktree, before)
-  if (moved) return discardBoundaryViolation(integrationWorktree, before, report, moved)
+  if (moved) {
+    return discardBoundaryViolation(integrationWorktree, before, report, moved)
+  }
   const boundary = await amendmentBoundary(integrationWorktree, plan.relPath)
   if ("violation" in boundary) {
     return discardBoundaryViolation(integrationWorktree, before, report, boundary.violation)

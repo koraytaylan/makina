@@ -56,15 +56,21 @@ export async function runExecutionChecks(
   signal?.throwIfAborted()
   const recordPrefix = await planRecordPrefix(root, plan)
   const issue = executionIssue(plan, recordPrefix)
-  if (issue) throw new Error(issue)
+  if (issue) {
+    throw new Error(issue)
+  }
   const baselineIssues = await executionBaselineIssues(root, plan, options)
-  if (baselineIssues.length > 0) throw new Error(baselineIssues.join("\n"))
+  if (baselineIssues.length > 0) {
+    throw new Error(baselineIssues.join("\n"))
+  }
   const proof: string[] = []
   await forEachSequentially(plan.executionChecks ?? [], async (check) => {
     signal?.throwIfAborted()
     const tasks = pendingTasks(plan).filter((task) => check.tasks.includes(task.id))
     const integration = check.tasks.includes(INTEGRATION_EXECUTION)
-    if (!(tasks.length || integration)) return
+    if (!(tasks.length || integration)) {
+      return
+    }
     const witnessRef = integration ? (options.integrationBaselineRef ?? baselineRef) : baselineRef
     const route: WitnessRoute = {
       check,
@@ -129,8 +135,9 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
   )
   // The approved setup runs once, with the first sweep that carries it. Each
   // constraint gate fails itself, by name, if it changed the checkout.
-  if (gates.length > 0)
+  if (gates.length > 0) {
     evidence.push(...(await prove(gates, directory, log, { signal, rejectCheckoutChanges: true })))
+  }
   await assertSourcesUnchanged(directory, sources)
   evidence.push(
     ...(await prove([{ ...check, setup: gates.length > 0 ? undefined : setup }], directory, log, {
@@ -163,15 +170,23 @@ export async function replayPlanBlockers(
   const { signal, onCleanupFailure } = options
   const checkpoint = await loadCheckpoint(root, plan.slug)
   const proof: string[] = []
-  if (!checkpoint || checkpoint.phase === "landed") return proof
+  if (!checkpoint || checkpoint.phase === "landed") {
+    return proof
+  }
   const recordPrefix = await planRecordPrefix(root, plan)
   await forEachSequentially(Object.entries(checkpoint.tasks), async ([id, progress]) => {
     signal?.throwIfAborted()
-    if (progress.stage !== "failed") return
+    if (progress.stage !== "failed") {
+      return
+    }
     const task = plan.tasks.find((candidate) => candidate.id === id)
-    if (!task || task.status === "done") return
+    if (!task || task.status === "done") {
+      return
+    }
     const check = plan.executionChecks?.find((candidate) => candidate.tasks.includes(id))
-    if (!check) throw new Error(`Missing execution route for original plan blocker '${id}'`)
+    if (!check) {
+      throw new Error(`Missing execution route for original plan blocker '${id}'`)
+    }
     const commandEvidence: string[] = []
     try {
       await guardedCheckout(
@@ -183,10 +198,11 @@ export async function replayPlanBlockers(
           // initial lockfile) but never rewrite, delete or stage its tracked bytes.
           commandEvidence.push(...(await prove(check.actions ?? [], directory, noop, { signal })))
           const rewritten = await changedTrackedPaths(directory)
-          if (rewritten.length > 0)
+          if (rewritten.length > 0) {
             throw new Error(
               `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
             )
+          }
           // Like the real task gate sweep, a replayed gate may write only ignored output.
           commandEvidence.push(
             ...(await prove(taskChecks(task, config), directory, noop, {
@@ -256,7 +272,9 @@ export async function prove(
     gateOptions,
   )
   const failure = results.find((result) => !result.passed)
-  if (failure) throw new Error(`${prefix}:\n${failure.output}`)
+  if (failure) {
+    throw new Error(`${prefix}:\n${failure.output}`)
+  }
   return results.map((result) => result.output)
 }
 
@@ -281,14 +299,19 @@ async function safeTarget(directory: string, target: string): Promise<void> {
   await foldSequentially(parts, directory, async (parent, part, index) => {
     const path = join(parent, part)
     const info = await lstatIfPresent(path)
-    if (!info) return path
-    if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile()))
+    if (!info) {
+      return path
+    }
+    if (info.isSymbolicLink() || !(info.isDirectory() || info.isFile())) {
       throw new Error(`Execution fixture target traverses a link or special file: ${target}`)
+    }
     const last = index === parts.length - 1
-    if (!(last || info.isDirectory()))
+    if (!(last || info.isDirectory())) {
       throw new Error(`Execution fixture target traverses a non-directory: ${target}`)
-    if (last && !info.isFile())
+    }
+    if (last && !info.isFile()) {
       throw new Error(`Execution fixture target is not a regular file: ${target}`)
+    }
     return path
   })
 }
@@ -308,7 +331,9 @@ function pinSources(directory: string, sources: string[]): Promise<SnapshotEntry
  * applies clean filters and eol normalization, which could hide a rewrite.
  */
 async function assertSourcesUnchanged(directory: string, pinned: SnapshotEntry[]): Promise<void> {
-  if (pinned.length === 0) return
+  if (pinned.length === 0) {
+    return
+  }
   const [tracked, current] = await Promise.all([
     changedTrackedPaths(
       directory,
@@ -323,10 +348,11 @@ async function assertSourcesUnchanged(directory: string, pinned: SnapshotEntry[]
     .filter((entry, index) => JSON.stringify(entry) !== JSON.stringify(current[index]))
     .map((entry) => entry.path)
   const changed = [...new Set([...tracked, ...rewritten])].sort()
-  if (changed.length > 0)
+  if (changed.length > 0) {
     throw new Error(
       `Execution fixtures or actions changed constraint sources before they were proven: ${changed.join(", ")}`,
     )
+  }
 }
 
 /**
@@ -346,7 +372,9 @@ async function changedTrackedPaths(directory: string, paths: string[] = []): Pro
     git(directory, [...names, "--cached", ...scope]),
   ])
   const failed = results.find((result) => result.code !== 0)
-  if (failed) throw new Error(`Tracked source comparison failed: ${failed.stderr.trim()}`)
+  if (failed) {
+    throw new Error(`Tracked source comparison failed: ${failed.stderr.trim()}`)
+  }
   return [
     ...new Set(
       results
@@ -390,14 +418,18 @@ export function guardedCheckout<T>(
     } catch (error) {
       // A failing command may still have mutated the source repository; report both.
       const changes = await sharedGitState(root).then(changesSince, () => [])
-      if (changes.length === 0) throw error
+      if (changes.length === 0) {
+        throw error
+      }
       throw new Error(
         `${errorMessage(error)}\n${label} also changed shared Git state: ${changes.join("; ")}`,
         { cause: error },
       )
     }
     const changes = changesSince(await sharedGitState(root))
-    if (changes.length) throw new Error(`${label} changed shared Git state: ${changes.join("; ")}`)
+    if (changes.length) {
+      throw new Error(`${label} changed shared Git state: ${changes.join("; ")}`)
+    }
     return result
   }
   return isolatedCheckout(root, ref, guarded, options)
@@ -409,8 +441,9 @@ function capitalized(scope: string): string {
 }
 
 async function assertWitnessRecord(directory: string, recordPrefix: string): Promise<void> {
-  if (await planRecordsDirty(directory, recordPrefix))
+  if (await planRecordsDirty(directory, recordPrefix)) {
     throw new Error("Execution witness changed the approved plan record")
+  }
 }
 
 /** `git symbolic-ref -q` exit status meaning HEAD is detached. */
@@ -463,11 +496,15 @@ export async function isolatedCheckout<T>(
         result = await work(checkout)
       } catch (error) {
         const violations = await checkoutViolations(checkout, base, label).catch(() => [])
-        if (violations.length === 0) throw error
+        if (violations.length === 0) {
+          throw error
+        }
         throw new Error(`${errorMessage(error)}\n${violations.join("\n")}`, { cause: error })
       }
       const violations = await checkoutViolations(checkout, base, label)
-      if (violations.length) throw new Error(violations.join("\n"))
+      if (violations.length) {
+        throw new Error(violations.join("\n"))
+      }
       return result
     },
   )
@@ -493,9 +530,10 @@ async function checkoutViolations(
     git(checkout, ["symbolic-ref", "-q", "HEAD"]),
   ])
   const issues = head === undefined ? [] : [head]
-  if (symbolic.code === 0)
+  if (symbolic.code === 0) {
     issues.push(`${label} checked out branch ${symbolic.stdout.trim()} in its disposable checkout`)
-  else if (symbolic.code !== DETACHED_HEAD)
+  } else if (symbolic.code !== DETACHED_HEAD) {
     issues.push(`${label} checkout HEAD cannot be inspected: ${symbolic.stderr.trim()}`)
+  }
   return issues
 }

@@ -70,16 +70,22 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
     let disposed = false
     let loading = false
     setProgress(undefined)
-    if (!sessionId) return
+    if (!sessionId) {
+      return
+    }
 
     const publish = (next: FactoryProgressSnapshot | undefined): void => {
-      if (!disposed) setProgress(next)
+      if (!disposed) {
+        setProgress(next)
+      }
     }
     // Run state lives under the checkout root even when the session opened a subdirectory;
     // resolve it once per session/directory, keeping the raw path outside a repository.
     let root: Promise<string> | undefined
     const refresh = async (): Promise<void> => {
-      if (loading || disposed) return
+      if (loading || disposed) {
+        return
+      }
       loading = true
       try {
         root ??= checkoutRoot(directory).catch(() => directory)

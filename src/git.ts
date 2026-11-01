@@ -81,7 +81,9 @@ const INHERITED_GIT_OVERRIDES = [
  */
 export function withoutGitOverrides(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment = { ...env }
-  for (const name of INHERITED_GIT_OVERRIDES) delete environment[name]
+  for (const name of INHERITED_GIT_OVERRIDES) {
+    delete environment[name]
+  }
   return environment
 }
 
@@ -150,8 +152,9 @@ export async function acquireAll<T>(
 ): Promise<T[]> {
   const settled = await Promise.allSettled(acquisitions)
   const failure = settled.find((result) => result.status === "rejected")
-  if (failure === undefined)
+  if (failure === undefined) {
     return settled.map((result) => (result as PromiseFulfilledResult<T>).value)
+  }
   await Promise.allSettled(
     settled.flatMap((result) => (result.status === "fulfilled" ? [release(result.value)] : [])),
   )
@@ -362,7 +365,9 @@ export async function gitOk(
   options: GitOptions = {},
 ): Promise<string> {
   const result = await git(cwd, args, options)
-  if (result.code !== 0) throw exitFailure(args, cwd, result)
+  if (result.code !== 0) {
+    throw exitFailure(args, cwd, result)
+  }
   return result.stdout
 }
 
@@ -396,7 +401,9 @@ export async function mergeTree(
   const [tree = "", ...fields] = result.stdout.split("\0")
   // Git also exits with the conflict status for an unresolvable revision, printing no tree.
   const merged = result.code === 0 || result.code === MERGE_TREE_CONFLICT_EXIT_CODE
-  if (!(merged && OBJECT_ID_PATTERN.test(tree))) throw exitFailure(args, cwd, result)
+  if (!(merged && OBJECT_ID_PATTERN.test(tree))) {
+    throw exitFailure(args, cwd, result)
+  }
   const end = fields.indexOf("")
   return { code: result.code, tree, conflicts: end === -1 ? fields : fields.slice(0, end) }
 }
@@ -437,7 +444,9 @@ export async function tryRepositoryRoot(cwd: string): Promise<string | undefined
  */
 export async function repositoryRoot(cwd: string): Promise<string> {
   const root = await tryRepositoryRoot(cwd)
-  if (root === undefined) throw new Error(`refused: ${cwd} is not a git repository`)
+  if (root === undefined) {
+    throw new Error(`refused: ${cwd} is not a git repository`)
+  }
   return root
 }
 
@@ -542,8 +551,12 @@ export async function isAncestor(
 ): Promise<boolean> {
   const args = ["merge-base", "--is-ancestor", ancestor, descendant]
   const result = await git(cwd, args)
-  if (result.code === 0) return true
-  if (result.code === NOT_ANCESTOR_EXIT_CODE) return false
+  if (result.code === 0) {
+    return true
+  }
+  if (result.code === NOT_ANCESTOR_EXIT_CODE) {
+    return false
+  }
   throw exitFailure(args, cwd, result)
 }
 
@@ -581,7 +594,9 @@ export async function showIfPresent(
   rev: string,
   path: string,
 ): Promise<string | undefined> {
-  if (!(await gitOk(cwd, ["ls-tree", rev, "--", path])).trim()) return undefined
+  if (!(await gitOk(cwd, ["ls-tree", rev, "--", path])).trim()) {
+    return undefined
+  }
   return gitOk(cwd, ["show", `${rev}:${path}`])
 }
 
@@ -692,7 +707,9 @@ export function porcelainPaths(output: string): string[] {
  * and look-alike or nested paths still count as changes.
  */
 function hostLocalState({ code, paths }: PorcelainEntry): boolean {
-  if (paths.every((path) => path === LOCAL_FACTORY_SETTINGS)) return true
+  if (paths.every((path) => path === LOCAL_FACTORY_SETTINGS)) {
+    return true
+  }
   return (
     code === UNTRACKED_CODE &&
     paths.length === 1 &&
@@ -720,8 +737,12 @@ export async function checkoutAt(
   dir: string,
   expected: { branch: string; head?: string },
 ): Promise<boolean> {
-  if ((await currentBranch(dir)) !== expected.branch) return false
-  if (expected.head !== undefined && (await revParse(dir, "HEAD")) !== expected.head) return false
+  if ((await currentBranch(dir)) !== expected.branch) {
+    return false
+  }
+  if (expected.head !== undefined && (await revParse(dir, "HEAD")) !== expected.head) {
+    return false
+  }
   return statusClean(dir)
 }
 
@@ -746,7 +767,9 @@ export async function branchHead(cwd: string, branch: string): Promise<string> {
   const ref = `refs/heads/${branch}`
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
   const oid = result.stdout.trim()
-  if (result.code === 0 && OBJECT_ID_PATTERN.test(oid)) return oid
+  if (result.code === 0 && OBJECT_ID_PATTERN.test(oid)) {
+    return oid
+  }
   const refusal = [`refused: no local branch ${ref} in ${cwd}`, result.stderr.trim()]
   throw new Error(refusal.filter(Boolean).join(": "))
 }
@@ -918,15 +941,16 @@ export function listWorktrees(cwd: string): Promise<string> {
 export function parseWorktreeRecord(record: string): WorktreeRecord | undefined {
   let parsed: WorktreeRecord | undefined
   for (const field of record.split(WORKTREE_FIELD_SEPARATOR)) {
-    if (field.startsWith(WORKTREE_PATH_PREFIX))
+    if (field.startsWith(WORKTREE_PATH_PREFIX)) {
       parsed = { path: field.slice(WORKTREE_PATH_PREFIX.length), prunable: false }
-    else if (parsed && field.startsWith(WORKTREE_BRANCH_PREFIX))
+    } else if (parsed && field.startsWith(WORKTREE_BRANCH_PREFIX)) {
       parsed.branch = field.slice(WORKTREE_BRANCH_PREFIX.length)
-    else if (
+    } else if (
       parsed &&
       (field === WORKTREE_PRUNABLE_FIELD || field.startsWith(`${WORKTREE_PRUNABLE_FIELD} `))
-    )
+    ) {
       parsed.prunable = true
+    }
   }
   return parsed
 }
@@ -1007,11 +1031,12 @@ async function disposeWorktree(
     ["delete checkout", () => rm(directory, { recursive: true, force: true })],
     ["prune worktrees", () => gitOk(root, ["worktree", "prune"])],
   ]
-  if (attached)
+  if (attached) {
     steps.unshift([
       "remove worktree",
       () => gitOk(root, ["worktree", "remove", "--force", directory]),
     ])
+  }
   await runCleanupSteps(steps, onCleanupFailure)
 }
 

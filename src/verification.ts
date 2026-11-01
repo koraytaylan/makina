@@ -216,10 +216,16 @@ export function unapprovedGateError(name: string): string {
 /** Resolve the bound catalog, or the one named gate in it. */
 export function roleVerification(sessionId: string, name?: string): VerificationPolicy {
   const policy = registry().sessions.get(sessionId)
-  if (!policy) throw new Error(UNBOUND_VERIFICATION_ERROR)
-  if (name === undefined) return policy
+  if (!policy) {
+    throw new Error(UNBOUND_VERIFICATION_ERROR)
+  }
+  if (name === undefined) {
+    return policy
+  }
   const gate = policy.gates.find((candidate) => candidate.name === name)
-  if (!gate) throw new Error(unapprovedGateError(name))
+  if (!gate) {
+    throw new Error(unapprovedGateError(name))
+  }
   return { ...policy, gates: [gate] }
 }
 
@@ -415,7 +421,9 @@ export async function verifiedGate(
   try {
     digest = precomputedDigest ?? (await proofDigest(gate, directory, signal))
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (signal?.aborted) {
+      throw error
+    }
     if (gate.inputs) {
       return unkeyableInputs(error)
     }
@@ -424,7 +432,9 @@ export async function verifiedGate(
   }
   signal?.throwIfAborted()
   const cached = await cachedProof(acceptableKeys(digest, checked))
-  if (cached) return reusedProof(cached)
+  if (cached) {
+    return reusedProof(cached)
+  }
   const state = registry()
   const key = proofKey(digest, checked)
   // Callers wait for existing work, but never cancel another caller's proof.
@@ -447,7 +457,9 @@ export async function verifiedGate(
     return await running
   } finally {
     // A waiter may already have replaced an abandoned entry with its own proof.
-    if (state.pending.get(key) === running) state.pending.delete(key)
+    if (state.pending.get(key) === running) {
+      state.pending.delete(key)
+    }
   }
 }
 
@@ -485,7 +497,9 @@ async function executeVerified(
       change = INPUTS_CHANGED_MESSAGE
     }
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (signal?.aborted) {
+      throw error
+    }
     change = `Declared verification inputs changed during execution: ${errorMessage(error)}; this proof cannot accept the checkout.`
   }
   if (change !== undefined) {
@@ -511,7 +525,9 @@ async function storeProof(key: string, result: GateResult): Promise<void> {
   cache.delete(key)
   while (cache.size >= MAX_CACHED_PROOFS) {
     const oldest = cache.keys().next().value
-    if (oldest === undefined) break
+    if (oldest === undefined) {
+      break
+    }
     cache.delete(oldest)
   }
   cache.set(key, result)
@@ -539,8 +555,12 @@ async function adoptedFailure(
     result = await waitForProof(pending, signal)
   } catch (error) {
     // Only this caller's own cancellation may end its proof.
-    if (signal?.aborted) throw error
-    if (state.pending.get(key) === pending) state.pending.delete(key)
+    if (signal?.aborted) {
+      throw error
+    }
+    if (state.pending.get(key) === pending) {
+      state.pending.delete(key)
+    }
     return undefined
   }
   signal?.throwIfAborted()
@@ -555,7 +575,9 @@ async function settledProof(pending: Promise<GateResult>, signal?: AbortSignal):
   try {
     await waitForProof(pending, signal)
   } catch (error) {
-    if (signal?.aborted) throw error
+    if (signal?.aborted) {
+      throw error
+    }
   }
 }
 
@@ -619,7 +641,9 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
   await forEachSequentially(ordered, async ([path, info]) => {
     signal?.throwIfAborted()
     hash.update(JSON.stringify([path, info.mode]))
-    if (info.isFile()) hash.update(await fileHash(resolve(directory, path), path, info, signal))
+    if (info.isFile()) {
+      hash.update(await fileHash(resolve(directory, path), path, info, signal))
+    }
   })
   signal?.throwIfAborted()
   return hash.digest("hex")
@@ -641,10 +665,14 @@ async function inputClosure(
   const closure = new Map<string, Stats>()
   const visit = async (path: string): Promise<void> => {
     signal?.throwIfAborted()
-    if (closure.has(path)) return
+    if (closure.has(path)) {
+      return
+    }
     const info = await checkedInput(path, { root, canonical })
     closure.set(path, info)
-    if (!info.isDirectory()) return
+    if (!info.isDirectory()) {
+      return
+    }
     const entries = (await readdir(resolve(root, path))).sort()
     await forEachSequentially(entries, (entry) => visit(join(path, entry)))
   }
@@ -673,8 +701,9 @@ async function checkedInput(
       `verification input '${path}' traverses a symlink; declare regular-file inputs instead`,
     )
   }
-  if (!(info.isFile() || info.isDirectory()))
+  if (!(info.isFile() || info.isDirectory())) {
     throw new Error(`verification input '${path}' is not a regular file or directory`)
+  }
   return info
 }
 
@@ -716,7 +745,9 @@ async function fileHash(
   try {
     return (await hashRegularFile(absolute, { expected: checked, signal })).digest
   } catch (error) {
-    if (!(error instanceof RegularFileMismatchError)) throw error
+    if (!(error instanceof RegularFileMismatchError)) {
+      throw error
+    }
     throw new Error(`verification input '${declared}' changed while its proof key was computed`, {
       cause: error,
     })

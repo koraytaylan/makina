@@ -45,8 +45,9 @@ export function protectedPlanRecordsDirty(directory: string): Promise<boolean> {
 
 /** Pin unaccepted integration edits, including index state, binary files, modes and untracked files. */
 export async function integrationEditsSnapshot(directory: string): Promise<string> {
-  if (await protectedPlanRecordsDirty(directory))
+  if (await protectedPlanRecordsDirty(directory)) {
     throw new Error("refused: interrupted integration edits change protected plan records")
+  }
   return integrationEditsFingerprint(directory)
 }
 
@@ -68,12 +69,16 @@ export async function integrationEditsFingerprint(directory: string): Promise<st
     ].map((args) => gitOk(directory, args)),
   )
   // Each stream is length-framed so HEAD, staged and unstaged state cannot collide.
-  for (const text of streams) frameRecord(hash, text)
+  for (const text of streams) {
+    frameRecord(hash, text)
+  }
   await frameUntrackedEntries(hash, directory, (path, entry) => {
-    if (entry.kind === "missing")
+    if (entry.kind === "missing") {
       throw new Error(`refused: interrupted integration file disappeared while pinning: ${path}`)
-    if (entry.kind === "directory" || entry.kind === "special")
+    }
+    if (entry.kind === "directory" || entry.kind === "special") {
       throw new Error(`refused: unsupported interrupted integration file: ${path}`)
+    }
   })
   return hash.digest("hex")
 }

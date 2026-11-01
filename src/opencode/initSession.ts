@@ -53,11 +53,15 @@ async function applyMove(
   const { sessionId, directory } = target
   await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
   const info = await api.get({ sessionID: sessionId }, { signal })
-  if (info.directory === directory) return
+  if (info.directory === directory) {
+    return
+  }
   // Admission can return before the inbox move reaches its execution boundary;
   // the matching durable event is authoritative even if metadata still lags.
   const error = await confirmation
-  if (error) throw error
+  if (error) {
+    throw error
+  }
 }
 
 async function observeMove(
@@ -71,8 +75,9 @@ async function observeMove(
       event.type === "session.moved" &&
       event.data.sessionID === sessionId &&
       event.data.location.directory === directory
-    )
+    ) {
       return
+    }
   }
   throw new Error("session move event stream ended before confirmation")
 }

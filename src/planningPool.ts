@@ -24,7 +24,9 @@ export class PlanningPool {
       }
       const abort = (): void => {
         const index = this.waiting.indexOf(grant)
-        if (index >= 0) this.waiting.splice(index, 1)
+        if (index >= 0) {
+          this.waiting.splice(index, 1)
+        }
         reject(signal.reason)
       }
       this.waiting.push(grant)
@@ -44,11 +46,16 @@ export class PlanningPool {
   private ownership(): () => void {
     let released = false
     return () => {
-      if (released) return
+      if (released) {
+        return
+      }
       released = true
       const next = this.waiting.shift()
-      if (next) next()
-      else this.active -= 1
+      if (next) {
+        next()
+      } else {
+        this.active -= 1
+      }
     }
   }
 }

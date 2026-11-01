@@ -50,14 +50,18 @@ function fixBatches(findings: Finding[]): Finding[][] {
     if (current.length + group.length <= MAX_FINDINGS_PER_FIX_PASS) {
       current = [...current, ...group]
     } else {
-      if (current.length > 0) batches.push(current)
+      if (current.length > 0) {
+        batches.push(current)
+      }
       // Full chunks of the group become batches; a partial tail may share a batch with later files.
       const chunks = boundedChunks(group)
       current = chunks.at(-1)?.length === MAX_FINDINGS_PER_FIX_PASS ? [] : (chunks.pop() ?? [])
       batches.push(...chunks)
     }
   }
-  if (current.length > 0) batches.push(current)
+  if (current.length > 0) {
+    batches.push(current)
+  }
   return batches
 }
 
@@ -121,7 +125,9 @@ export async function integrationFix(
 ): Promise<boolean> {
   const { integrationWorktree, findings, round } = options
   const { plan, config, log } = deps
-  if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
+  if (await runStopRequested(deps)) {
+    throw new IntegrationReviewStoppedError()
+  }
   const before = await revParse(integrationWorktree, "HEAD")
   const archModel = resolvedRoleModel(config, "architect")
   const fixStarted = Date.now()
@@ -144,7 +150,9 @@ export async function integrationFix(
       await commitAll(integrationWorktree, `chore: address integration round ${round} findings`)
     }
   }
-  if (failure) throw failure
+  if (failure) {
+    throw failure
+  }
   // Completion is published only after the fixes are committed.
   await publishFixProgress(deps, fixStarted, 1)
   return (await revParse(integrationWorktree, "HEAD")) !== before
@@ -173,7 +181,9 @@ async function assertFixOnPlanBranch(
       since: before,
     })
   } catch (error) {
-    if (failure === undefined) throw error
+    if (failure === undefined) {
+      throw error
+    }
     throw new AggregateError(
       [error, failure],
       `${errorMessage(error)}; the fixer session had also ended: ${errorMessage(failure)}`,

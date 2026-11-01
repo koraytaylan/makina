@@ -290,7 +290,9 @@ export async function promptVerdictWithFormatRetry<T>(
 ): Promise<T | null> {
   const { packet, retryPacket, options, parse, announce } = turn
   const first = parse(await promptAndExtract(api, sessionId, packet, options))
-  if (first !== null) return announce(first)
+  if (first !== null) {
+    return announce(first)
+  }
   const retried = parse(await promptAndExtract(api, sessionId, retryPacket, options))
   return retried === null ? null : announce(retried)
 }
@@ -460,8 +462,12 @@ export async function finishAfterTurn(
   outcome: Settled<unknown>,
 ): Promise<void> {
   const cleanup = await settled(finishTrackedSession(deps, parentId, sessionId))
-  if (!("error" in cleanup)) return
-  if (!("error" in outcome)) throw cleanup.error
+  if (!("error" in cleanup)) {
+    return
+  }
+  if (!("error" in outcome)) {
+    throw cleanup.error
+  }
   throw new AggregateError(
     [outcome.error, cleanup.error],
     `${errorMessage(outcome.error)}\nRole cleanup also failed: ${errorMessage(cleanup.error)}`,
@@ -508,7 +514,9 @@ export function runArchitectScope<T, R>(
   const { invokingSessionID } = deps
   return repeatSequentially(async (attempt) => {
     scope.signal?.throwIfAborted()
-    if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
+    if (await runStopRequested(deps)) {
+      throw new IntegrationReviewStoppedError()
+    }
     const sessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
       title: scope.title,
@@ -520,10 +528,13 @@ export function runArchitectScope<T, R>(
     })
     const outcome = await settled(scope.turn(sessionId))
     await finishAfterTurn(deps, invokingSessionID, sessionId, outcome)
-    if (!("error" in outcome)) return scope.onSuccess(outcome.value)
+    if (!("error" in outcome)) {
+      return scope.onSuccess(outcome.value)
+    }
     const { error } = outcome
-    if (!scope.restartable(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS)
+    if (!scope.restartable(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) {
       throw scope.onTerminal ? await scope.onTerminal(error) : error
+    }
     deps.log(scope.restartLog(error, attempt))
     await scope.beforeRestart?.()
     return REPEAT
@@ -665,7 +676,9 @@ function compactNote(note: string): string {
 
 /** A run stops once its signal aborts or the plan's kill-switch marker is persisted. */
 export function runStopRequested(deps: FactoryDeps): Promise<boolean> {
-  if (deps.signal?.aborted) return Promise.resolve(true)
+  if (deps.signal?.aborted) {
+    return Promise.resolve(true)
+  }
   return stopRequested(deps.root, deps.plan.slug)
 }
 
@@ -749,7 +762,9 @@ export async function repairFactoryPlanRecord(
 ): Promise<boolean> {
   try {
     const repair = await repairRunPlanRecord(worktree, deps.plan, checkpoint)
-    if (repair.changes.length === 0) return false
+    if (repair.changes.length === 0) {
+      return false
+    }
     deps.log(
       `repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${shortOid(repair.commit)}` : ""}; continuing with fresh verification.`,
     )
@@ -836,9 +851,13 @@ function isStopFallout(
   signal: AbortSignal | undefined,
   memo: Map<unknown, boolean> = new Map(),
 ): boolean {
-  if (error === undefined || error === null) return false
+  if (error === undefined || error === null) {
+    return false
+  }
   const known = memo.get(error)
-  if (known !== undefined) return known
+  if (known !== undefined) {
+    return known
+  }
   memo.set(error, false)
   const fallout =
     (signal?.aborted === true && error === signal.reason) ||

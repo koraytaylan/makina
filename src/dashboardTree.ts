@@ -132,14 +132,18 @@ function taskTree(
 ): TreeItem[] {
   const owner = planIdentity(plan)
   const root: TreeItem = { kind: "tasks", planIndex }
-  if (!branches.includes(treeBranchKey(owner, root)!)) return [root]
+  if (!branches.includes(treeBranchKey(owner, root)!)) {
+    return [root]
+  }
   const files = new Map(plan.files.map((file, index) => [file.path, index]))
   const tasks = new Map(plan.tasks.map((task, index) => [task, index]))
   return [
     root,
     ...(view?.groups.flatMap((group, groupIndex): TreeItem[] => {
       const header: TreeItem = { kind: "workstream", planIndex, groupIndex, groupKey: group.key }
-      if (!branches.includes(treeBranchKey(owner, header)!)) return [header]
+      if (!branches.includes(treeBranchKey(owner, header)!)) {
+        return [header]
+      }
       return [
         header,
         ...group.rows.flatMap(({ task }): TreeItem[] => {
@@ -157,9 +161,15 @@ function taskTree(
 /** Return a visible parent, excluding unrelated plans and same-named workstreams. */
 export function treeParentIndex(items: TreeItem[], item: TreeItem): number {
   return items.findIndex((row) => {
-    if (row.planIndex !== item.planIndex) return false
-    if (item.kind === "task") return row.kind === "workstream" && row.groupKey === item.groupKey
-    if (item.kind === "workstream") return row.kind === "tasks"
+    if (row.planIndex !== item.planIndex) {
+      return false
+    }
+    if (item.kind === "task") {
+      return row.kind === "workstream" && row.groupKey === item.groupKey
+    }
+    if (item.kind === "workstream") {
+      return row.kind === "tasks"
+    }
     return row.kind === "plan"
   })
 }
@@ -181,12 +191,13 @@ export function planChildTreeOption(options: {
   limit: number
 }): { name: string; description: string } | undefined {
   const { item, plan, view, branches, limit } = options
-  if (item.kind === "timeline")
+  if (item.kind === "timeline") {
     return {
       name: truncateLabel(`${SECTION_INDENT}Timeline`, limit),
       description: taskCountWithGated(plan.tasks),
     }
-  if (item.kind === "file")
+  }
+  if (item.kind === "file") {
     return {
       name: truncateLabel(
         `${SECTION_INDENT}${plan.files[item.fileIndex]?.path ?? "unknown file"}`,
@@ -194,9 +205,11 @@ export function planChildTreeOption(options: {
       ),
       description: "Plan document",
     }
+  }
   const marker = treeMarker(branches.includes(treeBranchKey(planIdentity(plan), item) ?? ""))
-  if (item.kind === "tasks")
+  if (item.kind === "tasks") {
     return { name: `${SECTION_INDENT}${marker} Tasks`, description: taskCountWithGated(plan.tasks) }
+  }
   if (item.kind === "workstream") {
     const group = view?.groups[item.groupIndex]
     return {
@@ -207,7 +220,9 @@ export function planChildTreeOption(options: {
       description: taskCountWithGated(group?.rows.map((row) => row.task) ?? []),
     }
   }
-  if (item.kind !== "task") return undefined
+  if (item.kind !== "task") {
+    return undefined
+  }
   const task = plan.tasks[item.taskIndex]!
   return {
     name: truncateLabel(`${TASK_INDENT}${taskTitleLabel(task)}`, limit),

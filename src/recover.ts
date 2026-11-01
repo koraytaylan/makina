@@ -156,7 +156,7 @@ export async function verifiedExecutionBaseline(
 ): Promise<{ plan: Plan; ref: string; approvalRef: string; unchanged: () => Promise<void> }> {
   const admission = await verifyFactoryRunAdmission(root, plan, config)
   const { base } = admission
-  if (!admission.integration)
+  if (!admission.integration) {
     return {
       plan,
       ref: base,
@@ -166,10 +166,12 @@ export async function verifiedExecutionBaseline(
         if (
           JSON.stringify(await loadCheckpoint(root, plan.slug)) !==
           JSON.stringify(admission.checkpoint)
-        )
+        ) {
           throw new Error("Execution baseline changed during readiness proof")
+        }
       },
     }
+  }
   const { checkpoint, integration: checkout } = admission
   const overlay = await integrationOverlay(root, plan, admission)
   const integration = await admittedIntegrationHead(root, checkout, checkpoint.base)
@@ -200,11 +202,13 @@ export async function verifiedExecutionBaseline(
       if (
         (await admittedIntegrationHead(root, checkout, checkpoint.base)) !== integration ||
         JSON.stringify(await loadCheckpoint(root, plan.slug)) !== JSON.stringify(checkpoint)
-      )
+      ) {
         throw new Error("Saved execution baseline changed during readiness proof")
+      }
       const current = await verifyFactoryRunAdmission(root, plan, config)
-      if (!current.integration || (await integrationOverlay(root, plan, current)) !== overlay)
+      if (!current.integration || (await integrationOverlay(root, plan, current)) !== overlay) {
         throw new Error("Interrupted integration edits changed during readiness proof")
+      }
     },
   }
 }
@@ -222,7 +226,9 @@ async function integrationOverlay(
   admission: UnlandedAdmission,
 ): Promise<string | undefined> {
   const checkout = admission.integration
-  if (admission.overlay) return admission.overlay.value
+  if (admission.overlay) {
+    return admission.overlay.value
+  }
   if (!(await pathPresent(checkout.path))) {
     await assertWorktreeUnregistered(root, checkout)
     return undefined
@@ -245,7 +251,9 @@ async function admittedIntegrationHead(
   checkout: CheckoutPath,
   pinnedBase: string,
 ): Promise<string> {
-  if (await pathPresent(checkout.path)) return revParse(checkout.path, "HEAD")
+  if (await pathPresent(checkout.path)) {
+    return revParse(checkout.path, "HEAD")
+  }
   await assertWorktreeUnregistered(root, checkout)
   return (await branchExists(root, checkout.branch))
     ? branchHead(root, checkout.branch)
@@ -265,7 +273,9 @@ function loadIntegratedPlan(
   planDir: string,
   committed: { integration: string; fromCommit: boolean; log: (message: string) => void },
 ): Promise<Plan> {
-  if (!committed.fromCommit) return loadPlan(join(checkout, planDir))
+  if (!committed.fromCommit) {
+    return loadPlan(join(checkout, planDir))
+  }
   return isolatedCheckout(
     root,
     committed.integration,
@@ -281,10 +291,13 @@ function executionProgressPlan(plan: Plan, checkpoint: Checkpoint, integrated?: 
   const records = new Map(integrated?.tasks.map((task) => [task.id, task]))
   const tasks = plan.tasks.map((task) => {
     const progress = checkpoint.tasks[task.id]
-    if (progress?.stage !== "done") return task
+    if (progress?.stage !== "done") {
+      return task
+    }
     const record = records.get(task.id)
-    if (integrated && (record?.status !== "done" || record.mergedAs !== progress.landingOid))
+    if (integrated && (record?.status !== "done" || record.mergedAs !== progress.landingOid)) {
       throw new Error(`Saved completion for ${task.id} disagrees with integration records`)
+    }
     return { ...task, status: "done" as const, mergedAs: progress.landingOid! }
   })
   return { ...plan, tasks }
@@ -316,8 +329,9 @@ async function assertBaselineCheckout(
   head: string,
   when: string,
 ): Promise<void> {
-  if (!(await checkoutAt(root, { branch, head })))
+  if (!(await checkoutAt(root, { branch, head }))) {
     throw new Error(`Execution baseline checkout changed ${when}`)
+  }
 }
 
 /**
@@ -337,7 +351,9 @@ export async function verifyFactoryRunAdmission(
   await assertNoGitOperation(root)
   const checkpoint = await loadCheckpoint(root, plan.slug)
   const base = await revParse(root, "HEAD")
-  if (!checkpoint || checkpoint.phase === "landed") return { checkpoint, base }
+  if (!checkpoint || checkpoint.phase === "landed") {
+    return { checkpoint, base }
+  }
   if (checkpoint.base !== base || checkpoint.baseBranch !== config.baseBranch) {
     throw new Error(
       `Implementation cannot resume safely for ${plan.slug}; repair its saved run first`,
@@ -348,14 +364,18 @@ export async function verifyFactoryRunAdmission(
   await forEachSequentially(
     [integration, ...pending.map((entry) => entry.checkout)],
     async (checkout) => {
-      if (!(await pathPresent(checkout.path))) return
+      if (!(await pathPresent(checkout.path))) {
+        return
+      }
       const value = await assertOwnedCheckout(
         root,
         checkout,
         resumableIntegrationEdits(plan, checkpoint, checkout),
       )
       // Pending checkouts only prove ownership and cleanliness; only the integration overlay is kept.
-      if (checkout === integration) overlay = { value }
+      if (checkout === integration) {
+        overlay = { value }
+      }
     },
   )
   return { checkpoint, base, integration, overlay }
@@ -387,7 +407,9 @@ export async function preserveIntegrationEdits(
   log?: (message: string) => void,
 ): Promise<string | undefined> {
   const admission = await verifyFactoryRunAdmission(root, plan, config)
-  if (!admission.integration) return
+  if (!admission.integration) {
+    return
+  }
   const { checkpoint } = admission
   await assertBaselineCheckout(
     root,
@@ -397,33 +419,44 @@ export async function preserveIntegrationEdits(
   )
   const checkout = admission.integration
   const overlay = await integrationOverlay(root, plan, admission)
-  if (!overlay) return
+  if (!overlay) {
+    return
+  }
   await verifyProgress(root, plan, checkpoint, {
     base: checkpoint.base,
     integration: await revParse(checkout.path, "HEAD"),
   })
-  if ((await integrationEditsFingerprint(checkout.path)) !== overlay)
+  if ((await integrationEditsFingerprint(checkout.path)) !== overlay) {
     throw new Error("Interrupted integration edits changed before preserving")
-  if (await discardProtectedPlanEdits(checkout.path))
+  }
+  if (await discardProtectedPlanEdits(checkout.path)) {
     log?.(
       `Discarded unauthorized plan-record edits in ${checkout.path}; the committed approved record is unchanged`,
     )
-  if (await statusClean(checkout.path)) return
+  }
+  if (await statusClean(checkout.path)) {
+    return
+  }
   const snapshot = await integrationEditsSnapshot(checkout.path)
   await preserveIntegrationIndex(checkout, snapshot)
   // A staged-only overlay is already complete in the staging commit.
-  if (await statusClean(checkout.path)) return revParse(checkout.path, "HEAD")
+  if (await statusClean(checkout.path)) {
+    return revParse(checkout.path, "HEAD")
+  }
   await commitAll(checkout.path, "chore: preserve unaccepted interrupted integration edits")
-  if (!(await statusClean(checkout.path)))
+  if (!(await statusClean(checkout.path))) {
     throw new Error(
       "Integration checkout changed while preserving interrupted edits; fresh verification is required",
     )
+  }
   return revParse(checkout.path, "HEAD")
 }
 
 /** Roles never write approved plan records; discard such overlay edits before preserving the remainder. */
 async function discardProtectedPlanEdits(checkout: string): Promise<boolean> {
-  if (!(await protectedPlanRecordsDirty(checkout))) return false
+  if (!(await protectedPlanRecordsDirty(checkout))) {
+    return false
+  }
   await restorePlanRecord(checkout, PLAN_RECORDS_ROOT)
   return true
 }
@@ -432,29 +465,40 @@ async function discardProtectedPlanEdits(checkout: string): Promise<boolean> {
 async function preserveIntegrationIndex(checkout: CheckoutPath, snapshot: string): Promise<void> {
   const head = await revParse(checkout.path, "HEAD")
   const tree = (await gitOk(checkout.path, ["write-tree"])).trim()
-  if (tree === (await revParse(checkout.path, "HEAD^{tree}"))) return
+  if (tree === (await revParse(checkout.path, "HEAD^{tree}"))) {
+    return
+  }
   const staged = await commitTree(
     checkout.path,
     tree,
     [head],
     "chore: preserve unaccepted integration staging",
   )
-  if ((await integrationEditsSnapshot(checkout.path)) !== snapshot)
+  if ((await integrationEditsSnapshot(checkout.path)) !== snapshot) {
     throw new Error("Interrupted integration index changed before preserving")
+  }
   await gitOk(checkout.path, ["update-ref", `refs/heads/${checkout.branch}`, staged, head])
 }
 
 /** Read-only acceptance proof: a saved interrupted run must be ready to resume, not merely documented. */
 export async function verifyFactoryRunRecovery(root: string, slug: string): Promise<void> {
-  if (!planDirectoryPattern.test(slug)) throw new Error("refused: invalid repair target plan slug")
+  if (!planDirectoryPattern.test(slug)) {
+    throw new Error("refused: invalid repair target plan slug")
+  }
   const checkpoint = await loadCheckpoint(root, slug)
-  if (!checkpoint || checkpoint.phase === "landed") return
+  if (!checkpoint || checkpoint.phase === "landed") {
+    return
+  }
   const release = await acquireLock(root, slug)
   try {
     const locked = await loadCheckpoint(root, slug)
-    if (!locked) throw new Error(`Implementation state disappeared during repair for ${slug}`)
+    if (!locked) {
+      throw new Error(`Implementation state disappeared during repair for ${slug}`)
+    }
     // The run may have landed while this proof waited for the lock; same rule as above.
-    if (locked.phase === "landed") return
+    if (locked.phase === "landed") {
+      return
+    }
     await verifyContinuation(root, locked)
   } finally {
     await release()
@@ -463,30 +507,34 @@ export async function verifyFactoryRunRecovery(root: string, slug: string): Prom
 
 async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise<void> {
   const { slug } = checkpoint
-  if (!recoverablePhase(checkpoint))
+  if (!recoverablePhase(checkpoint)) {
     throw new Error(`Implementation is still active for ${slug}; stop it safely before repair`)
+  }
   const config = await loadFactoryConfig(root)
   const base = await revParse(root, "HEAD")
   if (
     checkpoint.base !== base ||
     checkpoint.baseBranch !== config.baseBranch ||
     (await currentBranch(root)) !== config.baseBranch
-  )
+  ) {
     throw new Error(`Implementation cannot resume safely for ${slug}; repair its saved run first`)
-  if (!(await statusClean(root)))
+  }
+  if (!(await statusClean(root))) {
     throw new Error(
       "Implementation cannot continue with uncommitted user changes; preserve and commit them first",
     )
+  }
   const plan = await loadPlan(planDirPath(root, slug))
   await assertNoGitOperation(root)
   const { checkouts, overlay } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
     mode: "verify",
   })
-  if (!(await checkoutsCurrent(root, checkouts, base)))
+  if (!(await checkoutsCurrent(root, checkouts, base))) {
     throw new Error(
       `Implementation cannot resume safely for ${slug}; its preserved work needs repair`,
     )
+  }
   const integration = checkouts[0]!
   // Judge the admitted integration OID, never the movable plan branch name.
   const issues = await planRecordIntegrityIssues(
@@ -495,12 +543,14 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
     approvedPlanRef(checkpoint),
     integration.head,
   )
-  if (issues.length)
+  if (issues.length) {
     throw new Error(`Implementation records still need repair: ${issues.join("; ")}`)
+  }
   // Pin the integration head and resumable interrupted edits across the whole read-only proof.
   const pinned = await ownedIntegration(root, plan, checkpoint, "verify")
-  if (pinned.head !== integration.head || pinned.overlay !== overlay)
+  if (pinned.head !== integration.head || pinned.overlay !== overlay) {
     throw new Error("Interrupted integration edits changed during repair verification")
+  }
 }
 
 /** Recover stale run baselines without starting workers or discarding preserved implementation. */
@@ -526,7 +576,9 @@ export async function recoverFactoryRun(directory: string, requested: string): P
  */
 async function recoverLocked(root: string, plan: Plan): Promise<string> {
   const checkpoint = await loadCheckpoint(root, plan.slug)
-  if (!checkpoint) return `No saved run to recover for ${plan.slug}.`
+  if (!checkpoint) {
+    return `No saved run to recover for ${plan.slug}.`
+  }
   if (!recoverablePhase(checkpoint)) {
     throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
   }
@@ -537,14 +589,16 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   ) {
     throw new Error("refused: recovery must run on the saved, configured base branch")
   }
-  if (await planRecordsDirty(root, planRecordDir(plan.slug), PLAN_ROLLUP_RECORD))
+  if (await planRecordsDirty(root, planRecordDir(plan.slug), PLAN_ROLLUP_RECORD)) {
     throw new Error("refused: recovery requires clean published plan records")
+  }
   await assertNoGitOperation(root)
   const base = await revParse(root, "HEAD")
-  if (!(await isAncestor(root, checkpoint.base, base)))
+  if (!(await isAncestor(root, checkpoint.base, base))) {
     throw new Error(
       `refused: saved base ${checkpoint.base} is no longer an ancestor of HEAD ${base}`,
     )
+  }
   const { checkouts, adopted, actions } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
     mode: "recover",
@@ -554,8 +608,9 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
     checkpoint.base === base &&
     adopted.size === 0 &&
     (await checkoutsCurrent(root, checkouts, base))
-  )
+  ) {
     return `Saved baseline for ${plan.slug} is already current${mutations}.`
+  }
   const backup = join(slugDir(root, plan.slug), `recovery-${crypto.randomUUID()}.json`)
   await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, {
     flag: "wx",
@@ -564,15 +619,17 @@ async function recoverLocked(root: string, plan: Plan): Promise<string> {
   // Merged trees are preflighted; advance each checkout with its head and the base as parents.
   await forEachSequentially(checkouts, (checkout) => advanceCheckout(checkout, base))
   // A verified crash-window landing is adopted as the completion the checkpoint missed.
-  for (const [id, landingOid] of adopted)
+  for (const [id, landingOid] of adopted) {
     checkpoint.tasks[id] = { ...checkpoint.tasks[id]!, stage: "done", landingOid }
+  }
   if (checkpoint.base !== base) {
     // A repaired baseline is a new approved contract: the previous integration
     // campaign's rounds and findings cannot judge it, so start a complete review.
     checkpoint.integration = undefined
     // Keep the cause named: the run is still failed until resumed, now on a recovered base.
-    if (checkpoint.failureReason)
+    if (checkpoint.failureReason) {
       checkpoint.failureReason = `baseline recovered at ${base} (backup ${backup}); previous failure: ${checkpoint.failureReason}`
+    }
   }
   checkpoint.base = base
   await saveCheckpoint(root, checkpoint)
@@ -590,24 +647,30 @@ async function verifyProgress(
   heads: { base: string; integration: string },
 ): Promise<void> {
   await forEachSequentially(Object.entries(checkpoint.tasks), async ([id, progress]) => {
-    if (progress.stage !== "done") return
+    if (progress.stage !== "done") {
+      return
+    }
     if (!progress.landingOid) {
       throw new Error(`refused: saved completion for ${id} has no landing OID`)
     }
     // Task acceptance lands on the integration branch, not the published base.
     // Publishing these statuses early would falsely release downstream plans.
-    if (!(await isAncestor(root, progress.landingOid, heads.integration)))
+    if (!(await isAncestor(root, progress.landingOid, heads.integration))) {
       throw new Error(
         `refused: landing ${progress.landingOid} of task ${id} is not on the integration branch`,
       )
+    }
   })
   const completed = plan.tasks.filter((task) => task.status === "done")
   await forEachSequentially(completed, async (task) => {
-    if (!task.mergedAs) throw new Error(`refused: completed task ${task.id} has no landing OID`)
-    if (!(await isAncestor(root, task.mergedAs, heads.base)))
+    if (!task.mergedAs) {
+      throw new Error(`refused: completed task ${task.id} has no landing OID`)
+    }
+    if (!(await isAncestor(root, task.mergedAs, heads.base))) {
       throw new Error(
         `refused: landing ${task.mergedAs} of completed task ${task.id} is not on the base`,
       )
+    }
   })
 }
 
@@ -661,7 +724,9 @@ async function recoveryCheckouts(
       return
     }
     const head = await pendingCheckoutHead(root, checkout, mode, actions)
-    if (head !== undefined) heads.push({ ...checkout, head })
+    if (head !== undefined) {
+      heads.push({ ...checkout, head })
+    }
   })
   const context = await recoveryContext(root, plan, checkpoint, { base, adopted })
   const checkouts = await mapSequentially(
@@ -697,8 +762,9 @@ async function ownedIntegration(
   const integration = integrationCheckout(root, plan.slug)
   const actions: string[] = []
   if (!(await pathPresent(integration.path))) {
-    if (mode === "verify")
+    if (mode === "verify") {
       return { head: await admittedIntegrationHead(root, integration, checkpoint.base), actions }
+    }
     await assertWorktreeUnregistered(root, integration)
     // The run lock is held, so no factory run registers this plan's worktrees concurrently.
     const reattach = await branchExists(root, integration.branch)
@@ -717,10 +783,11 @@ async function ownedIntegration(
     integration,
     resumableIntegrationEdits(plan, checkpoint, integration),
   )
-  if (overlay !== undefined && mode === "recover")
+  if (overlay !== undefined && mode === "recover") {
     throw new Error(
       `refused: ${integration.path} holds resumable interrupted integration edits; resume implementation to preserve them before recovery`,
     )
+  }
   return { head: await revParse(integration.path, "HEAD"), overlay, actions }
 }
 
@@ -738,8 +805,12 @@ async function pendingCheckoutHead(
 ): Promise<string | undefined> {
   if (!(await pathPresent(checkout.path))) {
     await assertWorktreeUnregistered(root, checkout)
-    if (!(await branchExists(root, checkout.branch))) return
-    if (mode === "verify") return branchHead(root, checkout.branch)
+    if (!(await branchExists(root, checkout.branch))) {
+      return
+    }
+    if (mode === "verify") {
+      return branchHead(root, checkout.branch)
+    }
     // The run lock is held, so no factory worker registers worktrees for this plan concurrently.
     await serializedWorktree(() => gitOk(root, ["worktree", "add", checkout.path, checkout.branch]))
     actions.push(`reattached ${checkout.path} to ${checkout.branch}`)
@@ -751,14 +822,16 @@ async function pendingCheckoutHead(
 /** A missing task checkout must not still be registered, nor its branch checked out elsewhere. */
 async function assertWorktreeUnregistered(root: string, checkout: CheckoutPath): Promise<void> {
   const records = parseWorktreeListing(await listWorktrees(root))
-  if (records.some((record) => record.path === checkout.path))
+  if (records.some((record) => record.path === checkout.path)) {
     throw new Error(
       `refused: checkout is missing but still registered with Git; prune the stale worktree before repair: ${checkout.path}`,
     )
-  if (records.some((record) => record.branch === `refs/heads/${checkout.branch}`))
+  }
+  if (records.some((record) => record.branch === `refs/heads/${checkout.branch}`)) {
     throw new Error(
       `refused: owned branch ${checkout.branch} is checked out outside its factory checkout`,
     )
+  }
 }
 
 /**
@@ -769,7 +842,9 @@ function recoveryCheckoutPaths(root: string, plan: Plan, checkpoint: Checkpoint)
   const published = new Map(plan.tasks.map((task) => [task.id, task]))
   const saved = Object.entries(checkpoint.tasks).map(([id, progress]) => {
     const task = published.get(id)
-    if (!task) throw new Error(`refused: saved task ${id} is absent from the published plan`)
+    if (!task) {
+      throw new Error(`refused: saved task ${id} is absent from the published plan`)
+    }
     return { task, progress }
   })
   const integration = integrationCheckout(root, plan.slug)
@@ -834,7 +909,9 @@ async function recoveryContext(
     ])
     const landingOid = adopted.get(task.id) ?? checkpoint.tasks[task.id]?.landingOid
     // A done task without its landing commit cannot be recorded as landed; never write a guessed OID.
-    if (!landingOid) throw new Error(`cannot recover task ${task.id}: missing landing OID`)
+    if (!landingOid) {
+      throw new Error(`cannot recover task ${task.id}: missing landing OID`)
+    }
     const document = withFrontmatter(text, landedTaskUpdates(landingOid))
     completed.set(taskPacketName(task.file), await writeBlob(root, document))
   })
@@ -858,7 +935,9 @@ async function mergedRecoveryTree(
   label: string,
 ): Promise<string> {
   const { code, tree, conflicts } = await mergeTree(root, parent, base)
-  if (code === 0) return tree
+  if (code === 0) {
+    return tree
+  }
   throw new Error(
     `refused: saved base ${base} conflicts with preserved work in ${label}: ${conflicts.join(", ") || "(unnamed paths)"}; resolve the conflict between that work and the base before repairing`,
   )
@@ -891,7 +970,9 @@ async function recoveryTree(
     recordPath,
     new Map([[PLAN_STATUS_DOCUMENT, { type: "blob", oid: notes }]]),
   )
-  if (context.completed.size === 0) return tree
+  if (context.completed.size === 0) {
+    return tree
+  }
   const done = new Map(
     [...context.completed].map(([name, oid]): [string, TreeEdit] => [name, { type: "blob", oid }]),
   )
@@ -943,11 +1024,14 @@ async function editTree(
   edits: Map<string, TreeEdit>,
 ): Promise<string> {
   const entries = tree ? await treeEntries(root, tree) : []
-  if (path.length === 0) return writeTree(root, applyTreeEdits(entries, edits))
+  if (path.length === 0) {
+    return writeTree(root, applyTreeEdits(entries, edits))
+  }
   const [name, ...rest] = path as [string, ...string[]]
   const existing = entries.find((entry) => entry.path === name)
-  if (existing && existing.mode !== TREE_MODE)
+  if (existing && existing.mode !== TREE_MODE) {
     throw new Error(`refused: plan record path is not a tree: ${name}`)
+  }
   const oid = await editTree(root, existing?.oid, rest, edits)
   return writeTree(root, applyTreeEdits(entries, new Map([[name, { type: "tree", oid }]])))
 }
@@ -961,10 +1045,12 @@ function applyTreeEdits(entries: TreeEntry[], edits: Map<string, TreeEdit>): Tre
       continue
     }
     const entry = result[index]!
-    if (edit.type === "tree" && entry.mode !== TREE_MODE)
+    if (edit.type === "tree" && entry.mode !== TREE_MODE) {
       throw new Error(`refused: plan record path is not a tree: ${name}`)
-    if (edit.type === "blob" && entry.mode !== BLOB_MODE && entry.mode !== EXECUTABLE_BLOB_MODE)
+    }
+    if (edit.type === "blob" && entry.mode !== BLOB_MODE && entry.mode !== EXECUTABLE_BLOB_MODE) {
       throw new Error(`refused: plan record path has an unsafe mode: ${name}`)
+    }
     result[index] = { ...entry, oid: edit.oid }
   }
   return result
@@ -981,8 +1067,9 @@ async function assertOwnedCheckout(
   checkout: CheckoutPath,
   allowIntegrationEdits = false,
 ): Promise<string | undefined> {
-  if (!(await pathPresent(checkout.path)))
+  if (!(await pathPresent(checkout.path))) {
     throw new Error(`refused: checkout is missing: ${checkout.path}`)
+  }
   if (
     (await repositoryRoot(checkout.path)) !== checkout.path ||
     (await currentBranch(checkout.path)) !== checkout.branch ||
@@ -991,8 +1078,12 @@ async function assertOwnedCheckout(
     throw new Error(`refused: checkout is outside factory ownership: ${checkout.path}`)
   }
   await assertNoGitOperation(checkout.path)
-  if (await statusClean(checkout.path)) return
-  if (allowIntegrationEdits) return integrationEditsFingerprint(checkout.path)
+  if (await statusClean(checkout.path)) {
+    return
+  }
+  if (allowIntegrationEdits) {
+    return integrationEditsFingerprint(checkout.path)
+  }
   throw new Error(
     `refused: checkout is dirty and has no resumable integration edits: ${checkout.path}`,
   )
@@ -1009,11 +1100,14 @@ async function assertNoGitOperation(path: string): Promise<void> {
   )
     .trimEnd()
     .split("\n")
-  if (paths.length !== GIT_OPERATION_MARKERS.length)
+  if (paths.length !== GIT_OPERATION_MARKERS.length) {
     throw new Error(`refused: cannot resolve Git operation markers in ${path}`)
+  }
   const present = await Promise.all(paths.map(pathPresent))
   const marker = GIT_OPERATION_MARKERS.find((_, index) => present[index])
-  if (marker) throw new Error(`refused: unresolved Git operation in ${path}: ${marker}`)
+  if (marker) {
+    throw new Error(`refused: unresolved Git operation in ${path}: ${marker}`)
+  }
 }
 
 /**
@@ -1028,7 +1122,9 @@ async function advanceCheckout(checkout: RecoveryCheckout, base: string): Promis
   ) {
     throw new Error(`refused: checkout changed during recovery: ${checkout.path}`)
   }
-  if (await checkoutCurrent(checkout.path, checkout, base)) return
+  if (await checkoutCurrent(checkout.path, checkout, base)) {
+    return
+  }
   // The checkout head stays first parent so the fast-forward keeps its first-parent history.
   const commit = await commitTree(
     checkout.path,

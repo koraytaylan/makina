@@ -136,15 +136,25 @@ export async function executeTaskAction(
   signal: AbortSignal,
 ): Promise<TaskProgress> {
   const entry = activeTasks().get(sessionId)
-  if (!entry) throw new Error("refused: this session is not an active task orchestrator")
-  if (entry.poisoned) throw new Error(`refused: ${entry.poisoned}`)
+  if (!entry) {
+    throw new Error("refused: this session is not an active task orchestrator")
+  }
+  if (entry.poisoned) {
+    throw new Error(`refused: ${entry.poisoned}`)
+  }
   const request = taskRequest(input)
-  if (entry.busy) throw new Error("refused: this task already has an action in flight")
-  if (entry.progress.done) return entry.progress
+  if (entry.busy) {
+    throw new Error("refused: this task already has an action in flight")
+  }
+  if (entry.progress.done) {
+    return entry.progress
+  }
   const signals = [signal, entry.controller.signal, entry.task.turns.signal].filter(
     (candidate): candidate is AbortSignal => candidate !== undefined,
   )
-  for (const candidate of signals) candidate.throwIfAborted()
+  for (const candidate of signals) {
+    candidate.throwIfAborted()
+  }
   entry.busy = true
   disarmIdleWatch(entry)
   const pending = performTaskAction(entry, request, AbortSignal.any(signals))
@@ -263,7 +273,9 @@ export class TaskOrchestratorFailure extends Error {
     super(message, { cause: driverError })
     this.name = "TaskOrchestratorFailure"
     this.coordinatorFinished = cleanup === undefined
-    if (cleanup !== undefined) this.cleanupError = cleanup.error
+    if (cleanup !== undefined) {
+      this.cleanupError = cleanup.error
+    }
   }
 }
 
@@ -290,7 +302,9 @@ export async function driveTaskOrchestrator(
   driver: TaskDriver,
 ): Promise<TaskDriveResult> {
   const entries = activeTasks()
-  if (entries.has(task.id)) throw new Error("refused: task orchestrator is already bound")
+  if (entries.has(task.id)) {
+    throw new Error("refused: task orchestrator is already bound")
+  }
   const entry: ActiveTask = {
     task,
     driver,
@@ -311,8 +325,9 @@ export async function driveTaskOrchestrator(
   let result: TaskDriveResult
   if ("error" in driven) {
     const late = settledTerminalResult(entry, driven.error)
-    if (late === undefined)
+    if (late === undefined) {
       throw new TaskOrchestratorFailure(driven.error, "error" in cleanup ? cleanup : undefined)
+    }
     result = late
   } else {
     result = driven.value
@@ -328,7 +343,9 @@ export async function driveTaskOrchestrator(
  */
 function settledTerminalResult(entry: ActiveTask, error: unknown): TaskDriveResult | undefined {
   const { done, outcome } = entry.progress
-  if (!(done && outcome)) return undefined
+  if (!(done && outcome)) {
+    return undefined
+  }
   return { outcome, summary: `Orchestrator summary unavailable: ${errorMessage(error)}` }
 }
 
@@ -484,7 +501,9 @@ async function consultArchitect(
     await refuseUnconfirmedConsultation(entry, { id, before, cleanup: cleanup.error, turnError })
   }
   await assertReadOnlyConsultation(entry, before, turnError)
-  if ("error" in outcome) throw outcome.error
+  if ("error" in outcome) {
+    throw outcome.error
+  }
   return excerpt(outcome.value, MAX_ROLE_SUMMARY_CHARACTERS)
 }
 
@@ -511,7 +530,9 @@ async function refuseUnconfirmedConsultation(
     causes.push(mutation)
   }
   // An unrestorable mutation re-poisons the binding; keep both reasons, never neither.
-  if (entry.poisoned !== unconfirmed) entry.poisoned = `${unconfirmed}; also ${entry.poisoned}`
+  if (entry.poisoned !== unconfirmed) {
+    entry.poisoned = `${unconfirmed}; also ${entry.poisoned}`
+  }
   throw new Error(`refused: ${entry.poisoned}`, {
     cause: new AggregateError(
       causes.filter((cause) => cause !== undefined),
@@ -533,7 +554,9 @@ async function assertReadOnlyConsultation(
 ): Promise<void> {
   const { worktree } = entry.task
   const after = await checkoutState(worktree)
-  if (sameCheckout(before, after)) return
+  if (sameCheckout(before, after)) {
+    return
+  }
   const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${before.branch === after.branch ? "" : `, ${branchLabel(before.branch)} -> ${branchLabel(after.branch)}`})`
   if (await restoreCheckout(worktree, before, { allowDetached: true })) {
     throw new Error(
@@ -547,8 +570,12 @@ async function assertReadOnlyConsultation(
 
 /** Terminal stage label: a stopped task is resumable, never reported as failed. */
 function outcomeStage(outcome: { ok: boolean; stopped?: boolean }): "done" | "failed" | "stopped" {
-  if (outcome.ok) return "done"
-  if (outcome.stopped) return "stopped"
+  if (outcome.ok) {
+    return "done"
+  }
+  if (outcome.stopped) {
+    return "stopped"
+  }
   return "failed"
 }
 

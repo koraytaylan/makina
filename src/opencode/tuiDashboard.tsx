@@ -144,12 +144,18 @@ function dashboardTimelineNavigation(options: {
   }
   const right = () => {
     const item = selected()
-    if (!item) return
-    if (!item.row) return setCollapsed(item.groupKey, false)
+    if (!item) {
+      return
+    }
+    if (!item.row) {
+      return setCollapsed(item.groupKey, false)
+    }
     state.setTimelineFile(item.row.task.filePath)
   }
   const left = () => {
-    if (state.timelineFile()) return state.setTimelineFile(undefined)
+    if (state.timelineFile()) {
+      return state.setTimelineFile(undefined)
+    }
     const item = selected()
     if (item && view()?.grouped && (item.row || !collapsed(item.groupKey))) {
       const parentIndex = items().findIndex((entry) => entry.groupKey === item.groupKey)
@@ -168,10 +174,11 @@ function dashboardTimelineNavigation(options: {
     selected,
     move: (delta: number) => {
       const count = items().length
-      if (count)
+      if (count) {
         state.setTimelineSelected(
           (Math.min(state.timelineSelected(), count - 1) + delta + count) % count,
         )
+      }
     },
     isSelected: (groupKey: string, row?: PlanWaveRow) =>
       state.focusedPane() === "details" &&
@@ -701,7 +708,9 @@ function collapseDashboardSelection(options: {
     return
   }
   const plan = state.plans()[item.planIndex]
-  if (!plan) return
+  if (!plan) {
+    return
+  }
   const owner = planIdentity(plan)
   if (item.kind === "plan") {
     if (state.expanded().includes(owner)) {
@@ -717,7 +726,9 @@ function collapseDashboardSelection(options: {
     return
   }
   const parentIndex = treeParentIndex(treeItems, item)
-  if (parentIndex >= 0) state.setSelected(parentIndex)
+  if (parentIndex >= 0) {
+    state.setSelected(parentIndex)
+  }
   if (item.kind === "task") {
     const parent = treeItems[parentIndex]
     const parentKey = parent && treeBranchKey(owner, parent)
@@ -1007,7 +1018,9 @@ function useTimelineSelection(
     pending = options.focusedPane() === "details" && options.timeline.browsing()
   })
   const reveal = () => {
-    if (!pending) return
+    if (!pending) {
+      return
+    }
     pending = false
     // Newly mounted timeline rows need a completed layout before their y positions are usable.
     revealTimelineSelection(scroll())
@@ -1018,10 +1031,15 @@ function useTimelineSelection(
 
 function revealTimelineSelection(scroll?: ScrollBoxRenderable): void {
   const row = scroll?.findDescendantById(DASHBOARD_TIMELINE_SELECTED_ID)
-  if (!(scroll && row)) return
+  if (!(scroll && row)) {
+    return
+  }
   const offset = row.y - scroll.viewport.y
-  if (offset < 0) scroll.scrollBy(offset)
-  else if (offset >= scroll.viewport.height) scroll.scrollBy(offset - scroll.viewport.height + 1)
+  if (offset < 0) {
+    scroll.scrollBy(offset)
+  } else if (offset >= scroll.viewport.height) {
+    scroll.scrollBy(offset - scroll.viewport.height + 1)
+  }
 }
 
 function planCount(count: number): string {
@@ -1177,7 +1195,9 @@ function dashboardRunCommands(options: DashboardKeyOptions) {
       enabled: () => current() !== undefined,
       run: () => {
         const plan = current()
-        if (plan) ignoreRejection(startOrResume(plan))
+        if (plan) {
+          ignoreRejection(startOrResume(plan))
+        }
       },
     },
     {
@@ -1187,7 +1207,9 @@ function dashboardRunCommands(options: DashboardKeyOptions) {
       enabled: () => canRequestStop(current()),
       run: () => {
         const plan = current()
-        if (plan) ignoreRejection(stop(plan))
+        if (plan) {
+          ignoreRejection(stop(plan))
+        }
       },
     },
   ]
@@ -1195,18 +1217,24 @@ function dashboardRunCommands(options: DashboardKeyOptions) {
 
 function navigateDashboardRight(options: DashboardKeyOptions): void {
   if (options.focusedPane() === "details") {
-    if (options.timeline.browsing()) options.timeline.right()
+    if (options.timeline.browsing()) {
+      options.timeline.right()
+    }
     return
   }
-  if (options.activeItem()?.kind === "timeline") options.timeline.enter()
-  else if (options.activeItem()?.kind === "file" || options.activeItem()?.kind === "task")
+  if (options.activeItem()?.kind === "timeline") {
+    options.timeline.enter()
+  } else if (options.activeItem()?.kind === "file" || options.activeItem()?.kind === "task") {
     options.setFocusedPane("details")
-  else options.expandSelected()
+  } else {
+    options.expandSelected()
+  }
 }
 
 function moveDashboardSelection(options: DashboardKeyOptions, delta: number): void {
-  if (options.focusedPane() === "details") options.timeline.move(delta)
-  else {
+  if (options.focusedPane() === "details") {
+    options.timeline.move(delta)
+  } else {
     options.timeline.clearFile()
     options.setSelected(
       (index) => (index + delta + options.treeItems().length) % options.treeItems().length,
@@ -1223,8 +1251,11 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       title: "Switch dashboard pane",
       bind: "tab",
       run: () => {
-        if (focusedPane() === "plans" && activeItem()?.kind === "timeline") options.timeline.enter()
-        else setFocusedPane((value) => (value === "plans" ? "details" : "plans"))
+        if (focusedPane() === "plans" && activeItem()?.kind === "timeline") {
+          options.timeline.enter()
+        } else {
+          setFocusedPane((value) => (value === "plans" ? "details" : "plans"))
+        }
       },
     },
     {
@@ -1262,9 +1293,13 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       title: "Collapse, return, or close dashboard",
       bind: "left",
       run: () => {
-        if (focusedPane() === "plans") collapseSelected()
-        else if (activeItem()?.kind === "timeline") options.timeline.left()
-        else setFocusedPane("plans")
+        if (focusedPane() === "plans") {
+          collapseSelected()
+        } else if (activeItem()?.kind === "timeline") {
+          options.timeline.left()
+        } else {
+          setFocusedPane("plans")
+        }
       },
     },
     {

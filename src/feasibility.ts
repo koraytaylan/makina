@@ -81,13 +81,17 @@ export async function configuredModelIssue(
   config: FactoryConfig,
   { grammar, modelExists, signal }: ModelIssueOptions,
 ): Promise<string | undefined> {
-  if (!modelExists) return undefined
+  if (!modelExists) {
+    return undefined
+  }
   signal?.throwIfAborted()
   const invalidRole = (
     await Promise.all(
       MODEL_ROLES.map(async (role) => {
         const value = config.models[role]
-        if (!value) return
+        if (!value) {
+          return
+        }
         return (await modelExists(value, root, signal)) ? undefined : { role, value }
       }),
     )
@@ -120,7 +124,9 @@ export function feasibilityIssue(plan: Plan): string | undefined {
 function staleRowIssue(plan: Plan, rows: string[][]): string | undefined {
   const known = new Set(plan.tasks.map((task) => task.id))
   const stale = rows.find((row) => !known.has(row[0] ?? ""))
-  if (!stale) return undefined
+  if (!stale) {
+    return undefined
+  }
   return `ARCHITECTURE.md ## Feasibility row names unknown task '${stale[0] ?? ""}'; every row must name a task of this plan`
 }
 
@@ -140,7 +146,9 @@ function feasibilityRows(section: string): string[][] {
       TABLE_DELIMITER_ROW.test(line) &&
       TABLE_DELIMITER.test(lines[index - 1] ?? ""),
   )
-  if (delimiter < 0) return []
+  if (delimiter < 0) {
+    return []
+  }
   const body = lines.slice(delimiter + 1)
   const end = body.findIndex((line) => line === "" || !TABLE_DELIMITER.test(line))
   return (end < 0 ? body : body.slice(0, end)).map(tableCells)
@@ -216,14 +224,21 @@ async function preflightAt(request: PreflightRequest): Promise<string[]> {
     onCleanupFailure = logCheckoutCleanup(PREFLIGHT_SCOPE, log),
   } = request
   const checks = plan.preflightChecks
-  if (!checks) return [] // Legacy plans remain readable and executable with configured task proofs.
+  if (!checks) {
+    return [] // Legacy plans remain readable and executable with configured task proofs.
+  }
   const issue = feasibilityIssue(plan)
-  if (issue) throw new Error(issue)
+  if (issue) {
+    throw new Error(issue)
+  }
   const recordPrefix = await planRecordPrefix(directory, plan)
   if (clean === "checkout") {
-    if (!(await statusClean(directory)))
+    if (!(await statusClean(directory))) {
       throw new Error("feasibility checks require a clean checkout")
-  } else await assertRecordPinned(directory, recordPrefix, ref)
+    }
+  } else {
+    await assertRecordPinned(directory, recordPrefix, ref)
+  }
   const recordPath = recordPrefix.slice(0, -1)
   const results = await guardedCheckout(
     directory,
@@ -262,10 +277,11 @@ async function assertRecordPinned(directory: string, recordPrefix: string, ref: 
     "--",
     recordPrefix,
   ])
-  if (status !== "")
+  if (status !== "") {
     throw new Error(
       `feasibility checks require a clean plan record: ${recordPrefix} has uncommitted changes`,
     )
+  }
   const diff = await git(directory, [
     "--literal-pathspecs",
     "diff",
@@ -276,11 +292,14 @@ async function assertRecordPinned(directory: string, recordPrefix: string, ref: 
     "--",
     recordPrefix,
   ])
-  if (diff.code === DIFF_DIFFERS)
+  if (diff.code === DIFF_DIFFERS) {
     throw new Error(
       `feasibility checks require the plan record ${recordPrefix} to match the pinned commit ${ref}`,
     )
-  if (diff.code !== 0) throw new Error(`plan record comparison failed: ${diff.stderr.trim()}`)
+  }
+  if (diff.code !== 0) {
+    throw new Error(`plan record comparison failed: ${diff.stderr.trim()}`)
+  }
 }
 
 /**
@@ -359,7 +378,9 @@ export async function implementationPrecheck(
     )
   }
   const dependencyError = await planStatusError(root, plan.slug, plan.dependsOn)
-  if (dependencyError) return refused(dependencyError)
+  if (dependencyError) {
+    return refused(dependencyError)
+  }
   const bounds = await juniorBoundIssues(root, pendingTasks(plan))
   if (bounds.length > 0) {
     return {
@@ -421,13 +442,17 @@ export async function implementationAdmission(
   options: AdmissionOptions,
 ): Promise<AdmissionOutcome> {
   const precheck = await implementationPrecheck(root, plan, config)
-  if (precheck.kind !== "proceed") return precheck
+  if (precheck.kind !== "proceed") {
+    return precheck
+  }
   const modelIssue = await configuredModelIssue(root, config, {
     grammar: options.modelGrammar,
     modelExists: options.modelExists,
     signal: options.signal,
   })
-  if (modelIssue) return { kind: "refused", reason: modelIssue, repairable: false }
+  if (modelIssue) {
+    return { kind: "refused", reason: modelIssue, repairable: false }
+  }
   return await witnessAdmission(root, plan, config, { ...options, saved: precheck.saved })
 }
 
@@ -448,12 +473,18 @@ async function witnessAdmission(
   const baseline = await verifiedExecutionBaseline(root, plan, config, cleanupLog)
   if (options.requireFeasibilityForSavedRun && saved && saved.phase !== "landed") {
     const feasibilityError = feasibilityIssue(baseline.plan)
-    if (feasibilityError) return refused(`refused: ${feasibilityError}`)
+    if (feasibilityError) {
+      return refused(`refused: ${feasibilityError}`)
+    }
   }
   const issue = verificationIssue(baseline.plan, config)
-  if (issue) return refused(`refused: ${issue}`)
+  if (issue) {
+    return refused(`refused: ${issue}`)
+  }
   const executionError = executionIssue(baseline.plan, await planRecordPrefix(root, baseline.plan))
-  if (executionError) return refused(`refused: ${executionError}`)
+  if (executionError) {
+    return refused(`refused: ${executionError}`)
+  }
   const preflight = await preflightAt({
     plan: baseline.plan,
     directory: root,
@@ -463,7 +494,9 @@ async function witnessAdmission(
     signal: options.signal,
     onCleanupFailure: logCheckoutCleanup(PREFLIGHT_SCOPE, cleanupLog),
   })
-  for (const block of preflight) options.log(block)
+  for (const block of preflight) {
+    options.log(block)
+  }
   const execution = await runExecutionChecks(root, baseline.plan, options.log, {
     signal: options.signal,
     baselineRef: baseline.ref,
@@ -489,7 +522,9 @@ export async function verifyRepairFeasibility(
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
   const waiting = await unfinishedDependencyEvidence(root, plan.slug, plan.dependsOn)
-  if (waiting) return [waiting]
+  if (waiting) {
+    return [waiting]
+  }
   const config = await loadFactoryConfig(root)
   return await withCleanupEvidence(async (note) => {
     const outcome = await implementationAdmission(root, plan, config, {
@@ -500,7 +535,9 @@ export async function verifyRepairFeasibility(
       modelGrammar,
       requireFeasibilityForSavedRun: true,
     })
-    if (outcome.kind === "refused") throw new Error(outcome.reason)
+    if (outcome.kind === "refused") {
+      throw new Error(outcome.reason)
+    }
     const evidence = outcome.kind === "ready" ? [...outcome.evidence] : []
     evidence.push(
       ...(await replayPlanBlockers(root, plan, config, {
@@ -529,7 +566,9 @@ async function withCleanupEvidence(
   try {
     evidence = await run((message) => cleanup.push(message))
   } catch (error) {
-    if (cleanup.length === 0) throw error
+    if (cleanup.length === 0) {
+      throw error
+    }
     throw new Error(`${errorMessage(error)}\n${block()}`, { cause: error })
   }
   return cleanup.length === 0 ? evidence : [...evidence, block()]
@@ -551,7 +590,9 @@ export async function verifyPlanningExecution(
   // Without preflight_checks preflightAt would skip the record pin and the
   // witnesses would prove readiness without feasibility evidence.
   const issue = feasibilityIssue(plan)
-  if (issue) throw new Error(issue)
+  if (issue) {
+    throw new Error(issue)
+  }
   const oid = await revParse(root, "HEAD")
   return await withCleanupEvidence(async (note) => {
     const evidence = await preflightAt({

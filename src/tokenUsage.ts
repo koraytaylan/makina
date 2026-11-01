@@ -36,13 +36,19 @@ export function totalTokens(tokens: TokenTotals): number {
 
 /** Add `delta` into `target` in place. */
 export function addTokens(target: TokenTotals, delta: TokenTotals): void {
-  for (const key of TOKEN_KEYS) target[key] += delta[key]
+  for (const key of TOKEN_KEYS) {
+    target[key] += delta[key]
+  }
 }
 
 /** The sum of `parts`, skipping absent entries. */
 export function sumTokens(parts: Iterable<TokenTotals | undefined>): TokenTotals {
   const sum = emptyTokens()
-  for (const part of parts) if (part) addTokens(sum, part)
+  for (const part of parts) {
+    if (part) {
+      addTokens(sum, part)
+    }
+  }
   return sum
 }
 
@@ -70,8 +76,12 @@ export function newMessageTokens(
   const total = emptyTokens()
   // Rows come from host transcripts, so each one is checked as an unknown record before it is read.
   for (const message of messages as readonly unknown[]) {
-    if (!(isPlainRecord(message) && validTokenTotals(message.tokens))) continue
-    if (typeof message.id !== "string" || skip.has(message.id)) continue
+    if (!(isPlainRecord(message) && validTokenTotals(message.tokens))) {
+      continue
+    }
+    if (typeof message.id !== "string" || skip.has(message.id)) {
+      continue
+    }
     skip.add(message.id)
     addTokens(total, message.tokens)
   }
@@ -80,8 +90,12 @@ export function newMessageTokens(
 
 /** `842`, `12.3k` or `4.5M` tokens for a compact table cell. */
 export function formatTokenCount(count: number): string {
-  if (count < TOKENS_PER_THOUSAND) return `${count}`
-  if (count < TOKENS_PER_MILLION) return `${(count / TOKENS_PER_THOUSAND).toFixed(COMPACT_DIGITS)}k`
+  if (count < TOKENS_PER_THOUSAND) {
+    return `${count}`
+  }
+  if (count < TOKENS_PER_MILLION) {
+    return `${(count / TOKENS_PER_THOUSAND).toFixed(COMPACT_DIGITS)}k`
+  }
   return `${(count / TOKENS_PER_MILLION).toFixed(COMPACT_DIGITS)}M`
 }
 

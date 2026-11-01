@@ -119,7 +119,9 @@ async function runIntegrationGateSweep(
     return repairedGateRecord({ integrationWorktree, round, before, gateHead, gates, gateResults })
   }
   const mutation = await gateCheckoutMutation(integrationWorktree, before, gates, gateResults)
-  if (mutation && "blocked" in mutation) return { kind: "blocked", detail: mutation.blocked }
+  if (mutation && "blocked" in mutation) {
+    return { kind: "blocked", detail: mutation.blocked }
+  }
   const results = mutation ? withGateMutation(gateResults, mutation.result) : gateResults
   const failedGate = gateResults.every((result) => result.passed)
     ? "checkout cleanliness"
@@ -132,7 +134,9 @@ async function runIntegrationGateSweep(
     failures,
     announce: (kind) => announceGateStop(deps, { round, failedGate, started }, kind),
   })
-  if (outcome) return outcome
+  if (outcome) {
+    return outcome
+  }
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
@@ -192,7 +196,9 @@ async function gateCheckoutMutation(
   results: GateResult[],
 ): Promise<GateMutation | undefined> {
   const head = await revParse(worktree, "HEAD")
-  if (head === before.head && (await checkoutSnapshot(worktree)) === before.snapshot) return
+  if (head === before.head && (await checkoutSnapshot(worktree)) === before.snapshot) {
+    return
+  }
   const moved =
     head === before.head ? "" : `; HEAD moved ${shortOid(before.head)} -> ${shortOid(head)}`
   return restoredGateMutation({
@@ -266,8 +272,12 @@ async function repairedGateRecord(input: {
     gates,
     gateResults,
   )
-  if (!mutation) return { kind: "fix", changed: false, detail: repaired }
-  if ("blocked" in mutation) return { kind: "blocked", detail: mutation.blocked }
+  if (!mutation) {
+    return { kind: "fix", changed: false, detail: repaired }
+  }
+  if ("blocked" in mutation) {
+    return { kind: "blocked", detail: mutation.blocked }
+  }
   return {
     kind: "fix",
     changed: false,
@@ -295,7 +305,9 @@ async function gateByproductsAfterRepair(
     return gateCheckoutMutation(worktree, before, gates, results)
   }
   const branch = await currentBranch(worktree)
-  if (branch === before.branch && (await statusClean(worktree))) return
+  if (branch === before.branch && (await statusClean(worktree))) {
+    return
+  }
   return restoredGateMutation({
     worktree,
     gates,
@@ -335,7 +347,9 @@ async function restoreCleanCommit(
  */
 function withGateMutation(results: GateResult[], mutation: GateResult): GateResult[] {
   const failed = results.at(-1)
-  if (!failed || failed.passed) return [...results, mutation]
+  if (!failed || failed.passed) {
+    return [...results, mutation]
+  }
   return [
     ...results.slice(0, -1),
     { ...failed, output: `${failed.output}\n${DISCARDED_BYPRODUCTS}` },
@@ -355,20 +369,29 @@ export async function integrationReviewRound(
   }
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const sweep = await runIntegrationGateSweep(options)
-  if (!Array.isArray(sweep)) return sweep
+  if (!Array.isArray(sweep)) {
+    return sweep
+  }
   const gatesOutput = sweep.map((result) => result.output).join("\n")
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   // Gates and the review already ran, so this round counts toward the budget.
-  if (reviewed.kind === "stop")
+  if (reviewed.kind === "stop") {
     return { kind: "stop", started: true, concurrent: reviewed.concurrent }
-  if (reviewed.kind === "changed") return changedReviewCheckout(round)
-  if (reviewed.kind === "blocked") return reviewed
+  }
+  if (reviewed.kind === "changed") {
+    return changedReviewCheckout(round)
+  }
+  if (reviewed.kind === "blocked") {
+    return reviewed
+  }
   const verdict = reviewed.verdict
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
     return { kind: "accept" }
   }
-  if (verdict === null) return retryIntegrationReview(deps, round)
+  if (verdict === null) {
+    return retryIntegrationReview(deps, round)
+  }
   // A bare REJECT still blocks: a reviewer that supplies no actionable finding
   // cannot be treated as an accepted minor-only result.
   const findings = verdict.findings.length
@@ -380,7 +403,9 @@ export async function integrationReviewRound(
         },
       ]
   const blocking = blockingFindings(findings)
-  if (blocking.length === 0) return acceptMinorFindings(deps, round, findings)
+  if (blocking.length === 0) {
+    return acceptMinorFindings(deps, round, findings)
+  }
   const protectedRecord = await protectedRecordBlock({
     deps,
     checkpoint,
@@ -389,7 +414,9 @@ export async function integrationReviewRound(
     blocking,
     progress,
   })
-  if (protectedRecord) return protectedRecord
+  if (protectedRecord) {
+    return protectedRecord
+  }
   return await integrationFixPass(options, findings, blocking)
 }
 
@@ -562,7 +589,9 @@ async function checkedIntegrationVerdict(
 ): Promise<CheckedVerdict> {
   const { deps, checkpoint, progress } = options
   const pinned = await pinIntegrationReview(options)
-  if ("kind" in pinned) return pinned
+  if ("kind" in pinned) {
+    return pinned
+  }
   const { reviewedHead, snapshot, reviewBase, incremental, hasDelta } = pinned
   // Only an incremental closure starts from this seed without a delta, and it
   // always proceeds to the fresh bounded delta-closure review below.
@@ -575,17 +604,22 @@ async function checkedIntegrationVerdict(
       gatesOutput,
       previousFindings: progress.openFindings ?? [],
     })
-    if ("kind" in delta) return delta
+    if ("kind" in delta) {
+      return delta
+    }
     verdict = delta.verdict
   }
   const changed = await verifyReadOnlyReview(options, snapshot)
-  if (changed) return changed
+  if (changed) {
+    return changed
+  }
   if (verdict !== null) {
     progress.reviewedHead = reviewedHead
     // A skipped delta is an unchanged head: retain the open findings until
     // the final delta-closure review has actually verified them.
-    if (hasDelta)
+    if (hasDelta) {
       progress.openFindings = verdict.verdict === "REJECT" ? compactFindings(verdict.findings) : []
+    }
     await saveCheckpoint(deps.root, checkpoint)
   }
   if (incremental && deltaClearsForFinalReview(verdict)) {
@@ -608,8 +642,12 @@ async function checkedIntegrationVerdict(
  * blocks and goes to a fix pass instead.
  */
 function deltaClearsForFinalReview(verdict: Verdict | null): verdict is Verdict {
-  if (verdict === null) return false
-  if (verdict.verdict === "ACCEPT") return true
+  if (verdict === null) {
+    return false
+  }
+  if (verdict.verdict === "ACCEPT") {
+    return true
+  }
   return verdict.findings.length > 0 && blockingFindings(verdict.findings).length === 0
 }
 
@@ -666,9 +704,12 @@ async function runDeltaReview(
     return { verdict }
   } catch (error) {
     // A real failure that coincides with the stop is still named in the stop cause.
-    if (await runStopRequested(deps))
+    if (await runStopRequested(deps)) {
       return { kind: "stop", concurrent: concurrentFailure(error, deps.signal) }
-    if (!(error instanceof IntegrationReviewChangedError)) throw error
+    }
+    if (!(error instanceof IntegrationReviewChangedError)) {
+      throw error
+    }
     return { verdict: null }
   }
 }
@@ -688,7 +729,9 @@ async function verifyReadOnlyReview(
   if (await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)) {
     return { kind: "changed" }
   }
-  if (await checkoutUnchanged(integrationWorktree, snapshot)) return undefined
+  if (await checkoutUnchanged(integrationWorktree, snapshot)) {
+    return undefined
+  }
   await integrationFix(deps, {
     integrationWorktree,
     round,
@@ -736,9 +779,12 @@ async function completeIncrementalReview(input: {
     }
     return { kind: "verdict", verdict: final }
   } catch (error) {
-    if (await runStopRequested(deps))
+    if (await runStopRequested(deps)) {
       return { kind: "stop", concurrent: concurrentFailure(error, deps.signal) }
-    if (!(error instanceof IntegrationReviewChangedError)) throw error
+    }
+    if (!(error instanceof IntegrationReviewChangedError)) {
+      throw error
+    }
     // As on the delta path, a dirty disposable per-batch checkout over an unchanged pinned
     // checkout is an unusable review, retried as a review recovery rather than a fix pass.
     return (
@@ -764,7 +810,9 @@ async function judgeIntegrationScope(
   request: IntegrationReviewRequest,
 ): Promise<IntegrationDecision | null> {
   const { deps, integrationWorktree, round } = options
-  if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
+  if (await runStopRequested(deps)) {
+    throw new IntegrationReviewStoppedError()
+  }
   await assertIntegrationSnapshot(integrationWorktree, snapshot)
   const worktree = request.directory ?? integrationWorktree
   deps.log(
@@ -783,20 +831,24 @@ async function judgeIntegrationScope(
       // its sibling scopes' signal when partitioned); the run signal covers a bare call.
       signal: request.signal ?? deps.signal,
     })
-    if (!(await statusClean(worktree)))
+    if (!(await statusClean(worktree))) {
       throw new IntegrationReviewChangedError(
         "Integration reviewer changed its isolated review checkout",
       )
+    }
   } finally {
     await assertIntegrationSnapshot(integrationWorktree, snapshot)
   }
-  if (await runStopRequested(deps)) throw new IntegrationReviewStoppedError()
+  if (await runStopRequested(deps)) {
+    throw new IntegrationReviewStoppedError()
+  }
   return decision
 }
 
 async function assertIntegrationSnapshot(worktree: string, snapshot: string): Promise<void> {
-  if (!(await checkoutUnchanged(worktree, snapshot)))
+  if (!(await checkoutUnchanged(worktree, snapshot))) {
     throw new IntegrationReviewChangedError("Integration reviewer changed the pinned checkout")
+  }
 }
 
 /**
@@ -972,8 +1024,9 @@ function runFinalReviewDecision(input: {
         head: reviewedHead,
         worktree: integrationWorktree,
         progress: (progress) => {
-          if (progress.label !== DIRECT_REVIEW_LABEL)
+          if (progress.label !== DIRECT_REVIEW_LABEL) {
             reporter({ ...progress, label: FINAL_REVIEW_LABEL })
+          }
         },
       }),
       receiptId: id,

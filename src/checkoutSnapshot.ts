@@ -82,13 +82,19 @@ export async function snapshotEntry(root: string, path: string): Promise<Snapsho
   const file = join(root, path)
   // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
   const info = await lstatIfPresent(file)
-  if (!info) return { path, kind: "missing" }
+  if (!info) {
+    return { path, kind: "missing" }
+  }
   if (info.isSymbolicLink()) {
     const target = await readlink(file)
     return { path, kind: "symlink", mode: info.mode, digest: sha256Hex(target) }
   }
-  if (info.isDirectory()) return { path, kind: "directory", mode: info.mode }
-  if (!info.isFile()) return { path, kind: "special", mode: info.mode }
+  if (info.isDirectory()) {
+    return { path, kind: "directory", mode: info.mode }
+  }
+  if (!info.isFile()) {
+    return { path, kind: "special", mode: info.mode }
+  }
   return regularFileEntry(file, path)
 }
 
@@ -100,8 +106,9 @@ async function regularFileEntry(file: string, path: string): Promise<SnapshotEnt
     if (error instanceof RegularFileMismatchError) {
       return { path, kind: "special", mode: error.info.mode }
     }
-    if (isAbsentPathError(error) || (error as NodeJS.ErrnoException).code === "ELOOP")
+    if (isAbsentPathError(error) || (error as NodeJS.ErrnoException).code === "ELOOP") {
       return { path, kind: "missing" }
+    }
     throw error
   }
 }
@@ -189,15 +196,21 @@ export function frameRepository(hash: Hash, directory: string): Promise<void> {
 
 async function snapshotRepository(hash: Hash, directory: string, depth: number): Promise<void> {
   const head = await git(directory, ["rev-parse", "--verify", "--quiet", "HEAD"])
-  if (head.code !== 0 && depth === 0) throw new Error(`checkout has no HEAD commit: ${directory}`)
+  if (head.code !== 0 && depth === 0) {
+    throw new Error(`checkout has no HEAD commit: ${directory}`)
+  }
   const born = head.code === 0
   const streams = await Promise.all(
     (born ? SNAPSHOT_STREAMS : UNBORN_STREAMS).map((args) => gitOk(directory, args)),
   )
-  for (const output of [born ? head.stdout : "unborn", ...streams]) frameRecord(hash, output)
+  for (const output of [born ? head.stdout : "unborn", ...streams]) {
+    frameRecord(hash, output)
+  }
   // A nested repository's records follow its own entry's record.
   await frameUntrackedEntries(hash, directory, async (path, entry) => {
-    if (entry.kind === "directory") await snapshotNested(hash, join(directory, path), depth + 1)
+    if (entry.kind === "directory") {
+      await snapshotNested(hash, join(directory, path), depth + 1)
+    }
   })
 }
 
@@ -231,15 +244,17 @@ export async function frameUntrackedEntries(
 
 /** Git lists an untracked nested repository as `dir/`; fold in its full state, not just its name. */
 async function snapshotNested(hash: Hash, directory: string, depth: number): Promise<void> {
-  if (depth > MAX_NESTED_REPOSITORY_DEPTH)
+  if (depth > MAX_NESTED_REPOSITORY_DEPTH) {
     throw new Error(`untracked repositories nest deeper than ${MAX_NESTED_REPOSITORY_DEPTH} levels`)
+  }
   const top = await tryRepositoryRoot(directory)
   const [own, listed] = await Promise.all([
     top === undefined ? undefined : realpath(top),
     realpath(directory),
   ])
-  if (own !== listed)
+  if (own !== listed) {
     throw new Error(`untracked directory is not a nested repository: ${directory}`)
+  }
   await snapshotRepository(hash, directory, depth)
 }
 
@@ -322,7 +337,9 @@ export async function sharedGitState(directory: string): Promise<SharedGitState>
   const refs = new Map<string, string>()
   for (const line of refsOutput.split("\n")) {
     const split = line.indexOf(REF_FIELD_SEPARATOR)
-    if (split > 0) refs.set(line.slice(split + 1), line.slice(0, split))
+    if (split > 0) {
+      refs.set(line.slice(split + 1), line.slice(0, split))
+    }
   }
   return { refs, worktrees: await registeredWorktrees(worktrees), control }
 }
@@ -349,7 +366,9 @@ async function registeredWorktrees(listing: string): Promise<Map<string, Registe
         async ({ path, branch, prunable }): Promise<[string, RegisteredWorktree]> => {
           const resolved = await resolvedPath(path)
           const entry: RegisteredWorktree = { stale: prunable || resolved.missing }
-          if (branch !== undefined) entry.branch = branch
+          if (branch !== undefined) {
+            entry.branch = branch
+          }
           return [resolved.path, entry]
         },
       ),
@@ -409,7 +428,9 @@ async function controlDigest(commonDir: string): Promise<string> {
   const nested = await Promise.all(
     SHARED_CONTROL_PATHS.map(async (path) => {
       const entry = await snapshotEntry(commonDir, path)
-      if (entry.kind !== "directory") return { path, entry, children: [] }
+      if (entry.kind !== "directory") {
+        return { path, entry, children: [] }
+      }
       const children = (await readdir(join(commonDir, path), { recursive: true }))
         .map((child) => join(path, child))
         .filter((child) => !GENERATED_INFO_PATHS.has(child))
@@ -488,7 +509,9 @@ export function sharedGitStateChanges(
     ...difference(after, before, "worktree", () => true),
     ...difference(before, after, "removed worktree", (entry) => !entry.stale),
   )
-  if (before.control !== after.control) changes.push(SHARED_CONTROL_CHANGE)
+  if (before.control !== after.control) {
+    changes.push(SHARED_CONTROL_CHANGE)
+  }
   return changes
 }
 
@@ -532,7 +555,9 @@ export async function restoreCheckout(
   options: { allowDetached: boolean },
 ): Promise<boolean> {
   // A checkout that was dirty in `before` holds work this restore must never discard.
-  if (!(before.clean && (before.branch || options.allowDetached))) return false
+  if (!(before.clean && (before.branch || options.allowDetached))) {
+    return false
+  }
   try {
     await forceRestore(worktree, before.branch, before.head)
     return sameCheckout(before, await checkoutState(worktree))

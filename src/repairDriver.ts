@@ -130,7 +130,9 @@ export class RepairDriver implements TaskDriver {
 
   /** Only the bound orchestrator advances workers; success requires a fresh, unchanged review snapshot. */
   async advance(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
-    if (this.terminal) return this.terminal
+    if (this.terminal) {
+      return this.terminal
+    }
     signal.throwIfAborted()
     try {
       return this.stage === "review"
@@ -138,10 +140,12 @@ export class RepairDriver implements TaskDriver {
         : await this.repair(instructions, signal)
     } catch (error) {
       signal.throwIfAborted()
-      if (this.children.size)
+      if (this.children.size) {
         return this.fail(`Role cleanup could not be confirmed: ${errorMessage(error)}`)
-      if (error instanceof HostSnapshotError)
+      }
+      if (error instanceof HostSnapshotError) {
         return this.reject(`Host repair snapshot failed: ${error.message}`)
+      }
       return this.reject(`Role execution failed: ${errorMessage(error)}`)
     }
   }
@@ -149,7 +153,9 @@ export class RepairDriver implements TaskDriver {
   /** Redirect a deadlocked repair to a fresh architect pass, never bypassing independent review. */
   escalate(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
     signal.throwIfAborted()
-    if (this.terminal) return Promise.resolve(this.terminal)
+    if (this.terminal) {
+      return Promise.resolve(this.terminal)
+    }
     this.stage = "architect"
     this.history.push(
       `Orchestrator escalation: ${instructions || "Repair is deadlocked; diagnose and take over directly."}`,
@@ -158,17 +164,20 @@ export class RepairDriver implements TaskDriver {
   }
 
   private async repair(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
-    if (this.architectPasses >= this.options.config.integrationReviewIterations)
+    if (this.architectPasses >= this.options.config.integrationReviewIterations) {
       return this.fail("Architect repair/review budget exhausted")
+    }
     this.architectPasses += 1
     this.report = await this.worker("architect", instructions, signal)
     const report = parseDeveloperReport(this.report)
-    if (!report)
+    if (!report) {
       return this.fail(
         `${INVALID_REPAIR_REPORT} The single format correction did not produce a valid report.\n${this.report}`,
       )
-    if (report.status !== "COMPLETE")
+    }
+    if (report.status !== "COMPLETE") {
       return this.reject(`Repair attempt did not complete:\n${this.report}`)
+    }
     this.revision = await hostRepairSnapshot(this.checkout)
     this.stage = "review"
     return this.progress(
@@ -184,31 +193,38 @@ export class RepairDriver implements TaskDriver {
     const afterRepair = await this.changedRejection(
       "Repository changed after repair; re-establish and verify the repair before review",
     )
-    if (afterRepair) return afterRepair
+    if (afterRepair) {
+      return afterRepair
+    }
     this.reviewPasses += 1
     const reply = await this.worker("reviewer", instructions, signal)
     const afterReview = await this.changedRejection(
       "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",
     )
-    if (afterReview) return afterReview
+    if (afterReview) {
+      return afterReview
+    }
     const parsed = parseReview(reply)
     // A reviewer's format error leaves the repair untouched, so only the review is repeated.
     if (!parsed) {
       return this.reviewAgain(`Invalid independent review report.\n${reply}`)
     }
     const { review, verdict } = parsed
-    if (verdict.verdict !== "ACCEPT")
+    if (verdict.verdict !== "ACCEPT") {
       return this.reject(`Independent review did not accept:\n${reply}`)
-    if (!reviewProofs(review))
+    }
+    if (!reviewProofs(review)) {
       return this.reviewAgain(
         `Reviewer acceptance has no valid targeted-plan proof record: ${reviewProofIssue(review)}.\n${reply}`,
       )
+    }
     const claimed = [...new Set(review.targets as string[])]
     const omitted = required.filter((target) => !claimed.includes(target))
-    if (omitted.length)
+    if (omitted.length) {
       return this.reviewAgain(
         `Independent review omitted host-required targets ${omitted.join(", ")}; every plan the repair was admitted for must be independently reviewed and is verified by the host regardless of the reviewer's targets.\n${reply}`,
       )
+    }
     let executionEvidence: string[]
     try {
       // A planning batch is proven as approval proves it; a published repair verifies every
@@ -250,7 +266,9 @@ export class RepairDriver implements TaskDriver {
     const afterProof = await this.changedRejection(
       "Repository changed during the final continuation proof; obtain fresh review",
     )
-    if (afterProof) return afterProof
+    if (afterProof) {
+      return afterProof
+    }
     let marked = ""
     if (this.options.draft) {
       try {
@@ -282,7 +300,9 @@ export class RepairDriver implements TaskDriver {
   /** Host-owned continuation and feasibility proofs for each target, in order. */
   private async verifyTargets(targets: string[], signal: AbortSignal): Promise<string[]> {
     // A planning batch has no saved run; its proofs are approval's proofs for the whole batch.
-    if (this.options.draft) return verifyDraftRepair(this.options.draft, this.options.root, signal)
+    if (this.options.draft) {
+      return verifyDraftRepair(this.options.draft, this.options.root, signal)
+    }
     const evidence: string[] = []
     await forEachSequentially(targets, async (target) => {
       await verifyFactoryRunRecovery(this.options.root, target)
@@ -300,8 +320,9 @@ export class RepairDriver implements TaskDriver {
   private reject(evidence: string): TaskProgress {
     this.history.push(`${this.stage} failure:\n${evidence}`)
     this.stage = "architect"
-    if (this.architectPasses >= this.options.config.integrationReviewIterations)
+    if (this.architectPasses >= this.options.config.integrationReviewIterations) {
       return this.fail("Architect could not close the repair and independent review")
+    }
     return this.progress(
       `${this.history.join("\n\n")}\nUse the accumulated failure evidence to guide the next architect repair; do not blindly repeat the prior approach or delegate to a developer.`,
     )
@@ -354,7 +375,9 @@ export class RepairDriver implements TaskDriver {
     // A failed finish leaves the id in `children`, so advance() fails closed naming both causes.
     await finishAfterTurn(this.trackedDeps(), parentId, id, outcome)
     this.children.delete(id)
-    if ("error" in outcome) throw outcome.error
+    if ("error" in outcome) {
+      throw outcome.error
+    }
     return outcome.value
   }
 
@@ -365,7 +388,9 @@ export class RepairDriver implements TaskDriver {
     signal: AbortSignal,
   ): Promise<string> {
     const issue = reportFormatIssue(role, reply)
-    if (!issue) return reply
+    if (!issue) {
+      return reply
+    }
     const before = await hostRepairSnapshot(this.checkout)
     const corrected = await promptAndExtract(
       this.api,
@@ -374,10 +399,15 @@ export class RepairDriver implements TaskDriver {
       { ...this.options.turns, signal, attachments: undefined },
     )
     // A changed repository is the role's fault; only a failed snapshot is the host's.
-    if ((await hostRepairSnapshot(this.checkout)) !== before)
+    if ((await hostRepairSnapshot(this.checkout)) !== before) {
       throw new Error("Report format correction changed the repository")
-    if (role === "reviewer" && !sameReviewEvidence(reply, corrected)) return reply
-    if (role === "architect" && !sameArchitectEvidence(reply, corrected)) return reply
+    }
+    if (role === "reviewer" && !sameReviewEvidence(reply, corrected)) {
+      return reply
+    }
+    if (role === "architect" && !sameArchitectEvidence(reply, corrected)) {
+      return reply
+    }
     return corrected
   }
 
@@ -417,11 +447,14 @@ export class RepairDriver implements TaskDriver {
  * detected afterwards by the snapshot.
  */
 export function repairPermissions(role: RepairRole): PermissionRule[] {
-  if (role === "architect")
+  if (role === "architect") {
     return implementingArchitectRules().filter(
       (rule) => !(rule.action === MAKINA_PERMISSIONS.repair && rule.effect === "deny"),
     )
-  if (role === "reviewer") return readOnlyArchitectRules()
+  }
+  if (role === "reviewer") {
+    return readOnlyArchitectRules()
+  }
   return [
     { action: "*", resource: "*", effect: "deny" },
     // The host tool wrapper carries plugin tools; nested calls still enforce their permissions.
@@ -439,7 +472,7 @@ export function repairPermissions(role: RepairRole): PermissionRule[] {
 }
 
 function roleContract(role: Exclude<RepairRole, "orchestrator">): string {
-  if (role === "reviewer")
+  if (role === "reviewer") {
     return `# Independent read-only repair review architect
 For intentional negative tests, declare expectedExitCode explicitly and explain the expected refusal in that check's note (output holds only the command's actual output); never relabel a failed required proof as an expected result, and do not treat genuinely unfinished downstream implementation as a failed lifecycle repair when the run is safely resumable and its records remain pending.
 The expectedExitCode must be a JSON field on each negative check, NOT merely text in output: {"command":"git merge-base --is-ancestor <commit> HEAD","exitCode":1,"expectedExitCode":1,"output":"actual output (empty if silent)","note":"why the failure is expected"} proves an intentionally absent ancestor; ordinary successful checks have exitCode:0 and expectedExitCode:0 (or omit expectedExitCode only when it is zero).
@@ -449,6 +482,7 @@ Audit every pending packet's feasibility, including unstarted tasks: independent
 Audit every pending task's complete execution route and the integration route: role assignment and actual permissions, prerequisite/setup ownership, first dependency install and lockfile creation, fresh sibling worktree preparation, exact proof command and its runner/input closure, review and joint acceptance constraints. Require execution_checks covering all pending tasks and $integration with approved static fixtures, real setup_checks and architect-only shell actions where needed; do not accept a manual installation in a different temporary directory as proof the host provisions actual worktrees. Require bootstrap/native/setup tasks to be assigned role: architect directly when developer tools cannot implement them. Verify saved structural failures against the preserved implementation's actual gate, not only a prototype; the host independently repeats that proof. A green baseline compatibility script or an orchestrator reaching dispatch is not full execution readiness.
 Individually audit packet steps against declared execution operations: edit-only developers cannot perform exact filesystem copies of large/frozen artifacts, and host fixture seeding does not prove that authority. Require architect ownership and demonstrated actions for copy/shell operations. Prefer constraints: [{task, name, sources, checks}] with tracked real sources and baseline/narrow-sample proofs covering each pending task and $integration; inspect real gate/AST/API/policy constraints, required external names, boundary values, setup and runner authority, not unrelated generic tests or checker stubs. Feasibility does not require all future product gates or unfinished implementations to exist; the host executes the declared source-specific checks rather than automatically running packet/full-product acceptance. Legacy exact-gate witnesses opt into their one explicit command. Structural validation/loading and safe lifecycle recovery are separate from readiness, so older metadata can be repaired; verify saved integration landings and matching records before excluding accepted tasks, use the pinned integration baseline, and never publish those completions on the base. Saved failure replay still applies to all failed tasks; independence and pinned models remain mandatory.
 Return only JSON: {"verdict":"ACCEPT"|"REJECT","findings":[{"title":"specific failure","file":"path","fix":"required correction","note":"observed command and output"}],"targets":["targeted plan slug"],"checks":[{"command":"independent proof command actually run","exitCode":0,"output":"actual output (empty if silent)","note":"optional reviewer explanation"}]}; ACCEPT requires zero findings, nonempty targets and checks, and successful relevant proofs of the targeted repair and original refusal; never edit, commit, recover lifecycle state, or spawn agents.`
+  }
   return `# Architect repair worker
 Inspect all prior evidence, diagnose the root cause, and perform the repair yourself, not merely advise or return it to another developer.
 Architect output schema: {"status":"COMPLETE"|"FAILED","summary":"targeted plans, changes and actual proof results","attempted":["actual approach or command and result"],"reason":"empty only for COMPLETE","failed":["actual failed proof or blocker"]}. Both attempted and failed are arrays of strings, never objects; for COMPLETE use failed:[], and independent review verdicts belong to the reviewer, not inside attempted.
@@ -462,10 +496,16 @@ function reportFormatIssue(
   role: Exclude<RepairRole, "orchestrator">,
   reply: string,
 ): string | undefined {
-  if (role === "architect") return parseDeveloperReport(reply) ? undefined : INVALID_REPAIR_REPORT
+  if (role === "architect") {
+    return parseDeveloperReport(reply) ? undefined : INVALID_REPAIR_REPORT
+  }
   const parsed = parseReview(reply)
-  if (!parsed) return "Invalid review JSON: return one unambiguous verdict object."
-  if (parsed.verdict.verdict === "REJECT") return undefined
+  if (!parsed) {
+    return "Invalid review JSON: return one unambiguous verdict object."
+  }
+  if (parsed.verdict.verdict === "REJECT") {
+    return undefined
+  }
   return reviewProofIssue(parsed.review)
 }
 
@@ -479,7 +519,9 @@ function parseReview(
 }
 
 function reviewProofIssue(review: Record<string, unknown>): string | undefined {
-  if (reviewProofs(review)) return undefined
+  if (reviewProofs(review)) {
+    return undefined
+  }
   if (Array.isArray(review.checks)) {
     const index = review.checks.findIndex(
       // Only an observed integer exit code can disagree with its expectation; a missing
@@ -489,8 +531,9 @@ function reviewProofIssue(review: Record<string, unknown>): string | undefined {
         Number.isInteger(check.exitCode) &&
         check.exitCode !== (check.expectedExitCode ?? 0),
     )
-    if (index >= 0)
+    if (index >= 0) {
       return `checks[${index}] has exitCode different from expectedExitCode (default 0); declare intentional negative-test expectedExitCode as a JSON field, not inside output`
+    }
   }
   return "targets must be nonempty plan slugs and checks must contain command, integer exitCode, optional matching expectedExitCode, and output"
 }
@@ -499,7 +542,9 @@ function reviewProofIssue(review: Record<string, unknown>): string | undefined {
 function sameReviewEvidence(original: string, corrected: string): boolean {
   const before = structuredReply(original)
   const after = structuredReply(corrected)
-  if (!(before && after)) return false
+  if (!(before && after)) {
+    return false
+  }
   return isDeepStrictEqual(before, after) || sameAnnotatedProofs(before, after)
 }
 
@@ -518,8 +563,12 @@ const FORMAT_ONLY_ARCHITECT_DEFAULTS: Readonly<Record<string, unknown>> = { reas
 function sameArchitectEvidence(original: string, corrected: string): boolean {
   const before = structuredReply(original)
   const after = structuredReply(corrected)
-  if (!(before && after)) return false
-  if (before.status !== "COMPLETE" && before.status !== "FAILED") return false
+  if (!(before && after)) {
+    return false
+  }
+  if (before.status !== "COMPLETE" && before.status !== "FAILED") {
+    return false
+  }
   const preserved = Object.entries(before).every(([key, value]) =>
     key === "attempted"
       ? sameAttemptedEvidence(value, after[key])
@@ -538,11 +587,16 @@ function sameArchitectEvidence(original: string, corrected: string): boolean {
 }
 
 function sameAttemptedEvidence(before: unknown, after: unknown): boolean {
-  if (!(Array.isArray(before) && Array.isArray(after)) || before.length !== after.length)
+  if (!(Array.isArray(before) && Array.isArray(after)) || before.length !== after.length) {
     return false
+  }
   return before.every((entry: unknown, index) => {
-    if (isDeepStrictEqual(entry, after[index])) return true
-    if (!isPlainRecord(entry) || typeof after[index] !== "string") return false
+    if (isDeepStrictEqual(entry, after[index])) {
+      return true
+    }
+    if (!isPlainRecord(entry) || typeof after[index] !== "string") {
+      return false
+    }
     try {
       return isDeepStrictEqual(entry, JSON.parse(after[index]))
     } catch {
@@ -555,10 +609,16 @@ function sameAnnotatedProofs(
   before: Record<string, unknown>,
   after: Record<string, unknown>,
 ): boolean {
-  if (!(Array.isArray(before.checks) && Array.isArray(after.checks))) return false
+  if (!(Array.isArray(before.checks) && Array.isArray(after.checks))) {
+    return false
+  }
   const normalized = before.checks.map((proof: unknown) => {
-    if (!isPlainRecord(proof)) return proof
-    if (proof.expectedExitCode !== undefined || typeof proof.note !== "string") return proof
+    if (!isPlainRecord(proof)) {
+      return proof
+    }
+    if (proof.expectedExitCode !== undefined || typeof proof.note !== "string") {
+      return proof
+    }
     const expected = EXPECTED_EXIT_ANNOTATION.exec(proof.note)?.[1]
     return expected === undefined ? proof : { ...proof, expectedExitCode: Number(expected) }
   })
@@ -575,7 +635,9 @@ function reviewProofs(value: Record<string, unknown>): boolean {
     Array.isArray(value.checks) &&
     value.checks.length > 0 &&
     value.checks.every((proof: unknown) => {
-      if (!isPlainRecord(proof)) return false
+      if (!isPlainRecord(proof)) {
+        return false
+      }
       return (
         typeof proof.command === "string" &&
         proof.command.trim() !== "" &&
@@ -605,7 +667,9 @@ export function namedRepairPlans(instructions: string): string[] {
     const token = word.replace(TRAILING_REFERENCE_PUNCTUATION, "")
     const record = PLAN_RECORD_REFERENCE.exec(token)?.[1]
     const slug = (record ?? token.split("/")[0] ?? "").replace(TRAILING_REFERENCE_PUNCTUATION, "")
-    if (!planDirectoryPattern.test(slug)) return []
+    if (!planDirectoryPattern.test(slug)) {
+      return []
+    }
     return record === undefined && numericSlugWordPattern.test(slug) ? [] : [slug]
   })
   return [...new Set(slugs)]
@@ -720,7 +784,9 @@ async function interruptedPlans(root: string): Promise<string[]> {
         () => true,
         () => false,
       )
-      if (!published) return false
+      if (!published) {
+        return false
+      }
       // Malformed state is still a required target: its verification must fail closed.
       const checkpoint = await loadCheckpoint(root, slug).catch(() => null)
       return checkpoint !== undefined && checkpoint?.phase !== "landed"
@@ -752,7 +818,9 @@ export async function repairSnapshot(root: string): Promise<string> {
   // Host proofs prune stale registrations repository-wide, so only live ones are framed;
   // deleting a live checkout still changes this listing because it becomes prunable.
   const live = liveWorktreeListing(worktrees)
-  for (const stream of [refs, live, control]) frameRecord(hash, stream)
+  for (const stream of [refs, live, control]) {
+    frameRecord(hash, stream)
+  }
   // frameRepository frames HEAD itself and fails closed when the root has none.
   await frameRepository(hash, root)
   const owned = await ownedWorktrees(root, live)
@@ -760,8 +828,11 @@ export async function repairSnapshot(root: string): Promise<string> {
   // One running hash: owned checkouts and records are framed strictly in sorted order.
   await forEachSequentially(owned, async (path) => {
     frameRecord(hash, path)
-    if ((await snapshotEntry(path, "")).kind === "missing") frameRecord(hash, "missing")
-    else await frameRepository(hash, path)
+    if ((await snapshotEntry(path, "")).kind === "missing") {
+      frameRecord(hash, "missing")
+    } else {
+      await frameRepository(hash, path)
+    }
   })
   const records = await protectedRecordPaths(root)
   frameRecord(hash, String(records.length))

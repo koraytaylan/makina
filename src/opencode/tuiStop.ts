@@ -129,9 +129,13 @@ function relevantSessionIDs(
   const ids = new Set<string>()
   const unresolved: UnresolvedFamily[] = []
   const addFamily = (sessionId: string | undefined, label: string): void => {
-    if (!sessionId) return
+    if (!sessionId) {
+      return
+    }
     try {
-      for (const id of context.data.session.family(sessionId)) ids.add(id)
+      for (const id of context.data.session.family(sessionId)) {
+        ids.add(id)
+      }
     } catch (error) {
       ids.add(sessionId)
       unresolved.push({ label, cause: errorMessage(error) })
@@ -139,7 +143,9 @@ function relevantSessionIDs(
   }
   const route = context.ui.router.current()
   addFamily(route.type === "session" ? route.sessionID : undefined, "current session")
-  for (const plan of plans) addFamily(plan.invokingSessionID, plan.slug)
+  for (const plan of plans) {
+    addFamily(plan.invokingSessionID, plan.slug)
+  }
   return { ids, unresolved }
 }
 

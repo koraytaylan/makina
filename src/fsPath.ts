@@ -58,7 +58,9 @@ export function isMissingFileError(error: unknown): boolean {
  */
 export function unlessMissing<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
   return work.catch((error: unknown) => {
-    if (!isMissingFileError(error)) throw error
+    if (!isMissingFileError(error)) {
+      throw error
+    }
     return fallback as F
   })
 }
@@ -71,7 +73,9 @@ export function unlessMissing<T, F = undefined>(work: Promise<T>, fallback?: F):
  */
 export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
   return work.catch((error: unknown) => {
-    if (!isAbsentPathError(error)) throw error
+    if (!isAbsentPathError(error)) {
+      throw error
+    }
     return fallback as F
   })
 }
@@ -299,14 +303,18 @@ export async function writeFileAtomic(
       await writeFlushed(temporary, text, mode)
     } else {
       await writeFile(temporary, text, mode === undefined ? {} : { mode })
-      if (mode !== undefined) await chmod(temporary, mode)
+      if (mode !== undefined) {
+        await chmod(temporary, mode)
+      }
     }
     await rename(temporary, path)
   } catch (error) {
     await rm(temporary, { force: true })
     throw error
   }
-  if (durable) await syncDirectory(dirname(path))
+  if (durable) {
+    await syncDirectory(dirname(path))
+  }
 }
 
 /** Create `path` exclusively, write `text`, apply an exact `mode` and flush data and metadata. */
@@ -314,7 +322,9 @@ async function writeFlushed(path: string, text: string, mode: number | undefined
   const handle = await open(path, "wx", mode)
   try {
     await handle.writeFile(text)
-    if (mode !== undefined) await handle.chmod(mode)
+    if (mode !== undefined) {
+      await handle.chmod(mode)
+    }
     await handle.sync()
   } finally {
     await handle.close()
@@ -332,8 +342,9 @@ async function syncDirectory(dir: string): Promise<void> {
     handle = await open(dir, "r")
     await handle.sync()
   } catch (error) {
-    if (!UNSUPPORTED_DIRECTORY_SYNC_CODES.has(String((error as NodeJS.ErrnoException).code)))
+    if (!UNSUPPORTED_DIRECTORY_SYNC_CODES.has(String((error as NodeJS.ErrnoException).code))) {
       throw error
+    }
   } finally {
     await handle?.close()
   }

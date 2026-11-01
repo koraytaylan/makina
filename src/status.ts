@@ -591,17 +591,25 @@ export async function unfinishedDependencyEvidence(
   slug: string,
   dependsOn: string[],
 ): Promise<string | undefined> {
-  if (dependsOn.length === 0) return undefined
+  if (dependsOn.length === 0) {
+    return undefined
+  }
   const states = await Promise.all(
     dependsOn.map(async (dep) => {
-      if ((await planDirectoryState(root, dep)) !== "directory") return null
+      if ((await planDirectoryState(root, dep)) !== "directory") {
+        return null
+      }
       return { dep, assessment: await assessPlanCompletion(root, dep) }
     }),
   )
   const known = states.flatMap((state) => (state === null ? [] : [state]))
-  if (known.length !== dependsOn.length) return undefined
+  if (known.length !== dependsOn.length) {
+    return undefined
+  }
   const unfinished = known.filter((state) => !state.assessment.completed)
-  if (unfinished.length === 0) return undefined
+  if (unfinished.length === 0) {
+    return undefined
+  }
   if (
     unfinished.some(
       ({ assessment }) => assessment.own === undefined || assessment.own !== assessment.rollup,

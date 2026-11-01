@@ -147,26 +147,31 @@ function boundPlanningInput(input: {
   file?: string
   instructions?: string
 }): BoundPlanningInput {
-  if (input.action === ("checkpoint" satisfies PlanningAction)) return { action: "checkpoint" }
+  if (input.action === ("checkpoint" satisfies PlanningAction)) {
+    return { action: "checkpoint" }
+  }
   if (input.action === ("retire" satisfies PlanningAction)) {
     // The same filename contract as packet authoring, so only a task packet can be removed.
-    if (typeof input.file !== "string" || !packetFilenamePattern.test(input.file))
+    if (typeof input.file !== "string" || !packetFilenamePattern.test(input.file)) {
       throw new CorrectablePlanningRequest("retire requires an existing WWSS-slug.md packet file")
+    }
     return { action: "retire", file: input.file }
   }
-  if (input.action !== ("packet" satisfies PlanningAction))
+  if (input.action !== ("packet" satisfies PlanningAction)) {
     throw new CorrectablePlanningRequest(
       "bound plan architects may only request packet, retire or checkpoint actions",
     )
+  }
   if (
     typeof input.file !== "string" ||
     !packetFilenamePattern.test(input.file) ||
     typeof input.instructions !== "string" ||
     !input.instructions.trim()
-  )
+  ) {
     throw new CorrectablePlanningRequest(
       "packet requires a WWSS-slug.md file and complete task instructions",
     )
+  }
   return { action: "packet", file: input.file, instructions: input.instructions }
 }
 
@@ -236,10 +241,18 @@ function hasNonEmptyArray(rest: Record<string, unknown>): boolean {
  * non-empty array or object, `true`, or any number.
  */
 function hasContent(value: unknown): boolean {
-  if (value === undefined || value === null || value === false) return false
-  if (typeof value === "string") return value.trim() !== ""
-  if (Array.isArray(value)) return value.length > 0
-  if (typeof value === "object") return Object.keys(value).length > 0
+  if (value === undefined || value === null || value === false) {
+    return false
+  }
+  if (typeof value === "string") {
+    return value.trim() !== ""
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0
+  }
+  if (typeof value === "object") {
+    return Object.keys(value).length > 0
+  }
   return true
 }
 
@@ -259,8 +272,12 @@ function parsedAcceptance(before: Record<string, unknown>): boolean {
 
 /** Whether one raw finding already passes {@link planningFindings} validation. */
 function validFinding(finding: unknown, plans: PlanBrief[]): boolean {
-  if (!isPlainRecord(finding)) return false
-  if (finding.severity === "low") return true
+  if (!isPlainRecord(finding)) {
+    return false
+  }
+  if (finding.severity === "low") {
+    return true
+  }
   return (
     isBlockingSeverity(finding.severity) &&
     plans.some((plan) => plan.slug === finding.plan) &&
@@ -275,12 +292,18 @@ function validFinding(finding: unknown, plans: PlanBrief[]): boolean {
  * blocking) and an assigned plan. A bare string finding becomes the message.
  */
 function faithfulRepair(raw: unknown, corrected: unknown, plans: PlanBrief[]): boolean {
-  if (!isPlainRecord(corrected)) return false
+  if (!isPlainRecord(corrected)) {
+    return false
+  }
   const after = corrected
   let before: Record<string, unknown>
-  if (typeof raw === "string") before = { message: raw }
-  else if (isPlainRecord(raw)) before = raw
-  else return false
+  if (typeof raw === "string") {
+    before = { message: raw }
+  } else if (isPlainRecord(raw)) {
+    before = raw
+  } else {
+    return false
+  }
   const keys = new Set([...Object.keys(before), ...Object.keys(after)])
   const preserved = [...keys].every(
     (key) => CORRECTABLE_FINDING_KEYS.has(key) || isDeepStrictEqual(before[key], after[key]),
@@ -300,19 +323,24 @@ function assertPreservedFindings(
   corrected: unknown,
   plans: PlanBrief[],
 ): void {
-  if (!Array.isArray(corrected) || corrected.length !== original.length)
+  if (!Array.isArray(corrected) || corrected.length !== original.length) {
     throw new Error(CHANGED_REVIEW)
+  }
   original.forEach((raw, index) => {
     const repaired = validFinding(raw, plans)
       ? isDeepStrictEqual(raw, corrected[index])
       : faithfulRepair(raw, corrected[index], plans)
-    if (!repaired) throw new Error(CHANGED_REVIEW)
+    if (!repaired) {
+      throw new Error(CHANGED_REVIEW)
+    }
   })
 }
 
 /** Count corrected findings that block acceptance. */
 function blockingCount(findings: unknown): number {
-  if (!Array.isArray(findings)) return 0
+  if (!Array.isArray(findings)) {
+    return 0
+  }
   return findings.filter((raw) => isPlainRecord(raw) && isBlockingSeverity(raw.severity)).length
 }
 
@@ -333,22 +361,31 @@ export function assertReviewEvidence(
     const candidates = jsonSpans(original).some(([start, end]) =>
       structuredReply(original.slice(start, end)),
     )
-    if (candidates) throw new Error("ambiguous planning review cannot select a convenient payload")
-    if (blockingCount(after?.findings) === 0 && !explicitAcceptance(original))
+    if (candidates) {
+      throw new Error("ambiguous planning review cannot select a convenient payload")
+    }
+    if (blockingCount(after?.findings) === 0 && !explicitAcceptance(original)) {
       throw new Error(DISCARDED_REJECTION)
+    }
     return
   }
-  if (!after) throw new Error(CHANGED_REVIEW)
+  if (!after) {
+    throw new Error(CHANGED_REVIEW)
+  }
   const fieldsPreserved = Object.entries(before).every(
     ([key, value]) => key === "findings" || isDeepStrictEqual(value, after[key]),
   )
-  if (!fieldsPreserved) throw new Error(CHANGED_REVIEW)
-  if (Array.isArray(before.findings))
+  if (!fieldsPreserved) {
+    throw new Error(CHANGED_REVIEW)
+  }
+  if (Array.isArray(before.findings)) {
     assertPreservedFindings(before.findings, after.findings, plans)
+  }
   // Preserved original findings already carry any blocking entries forward; only a
   // review without them must have explicitly accepted to end with none.
-  if (blockingCount(after.findings) === 0 && !parsedAcceptance(before))
+  if (blockingCount(after.findings) === 0 && !parsedAcceptance(before)) {
     throw new Error(DISCARDED_REJECTION)
+  }
 }
 
 /**
@@ -370,7 +407,9 @@ interface PlanPass {
  * receives the originating corrective findings losslessly beside the latest feedback.
  */
 function passFeedback(pass: Pick<PlanPass, "origin" | "feedback">): string {
-  if (!pass.origin || pass.origin === pass.feedback) return pass.feedback
+  if (!pass.origin || pass.origin === pass.feedback) {
+    return pass.feedback
+  }
   return `Corrective findings this plan must still resolve: ${pass.origin}\nThis pass: ${pass.feedback}`
 }
 
@@ -382,9 +421,13 @@ function passFeedback(pass: Pick<PlanPass, "origin" | "feedback">): string {
  * plus the latest review findings a later host check would otherwise have displaced.
  */
 function reviewFeedback(pass: PlanPass): string {
-  if (!(pass.origin || pass.reviewed)) return ""
+  if (!(pass.origin || pass.reviewed)) {
+    return ""
+  }
   const feedback = passFeedback(pass)
-  if (!pass.reviewed || pass.reviewed === pass.feedback) return feedback
+  if (!pass.reviewed || pass.reviewed === pass.feedback) {
+    return feedback
+  }
   return `${feedback}\nLatest independent review findings: ${pass.reviewed}`
 }
 
@@ -396,17 +439,22 @@ function reviewFeedback(pass: PlanPass): string {
  */
 export function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
   const parsed = structuredReply(text)
-  if (!(parsed && Array.isArray(parsed.findings)))
+  if (!(parsed && Array.isArray(parsed.findings))) {
     throw new Error("review must return a findings array")
+  }
   const { findings, ...rest } = parsed
   const blocking = (findings as unknown[]).flatMap((raw: unknown) => {
-    if (!validFinding(raw, plans))
+    if (!validFinding(raw, plans)) {
       throw new Error("invalid planning finding severity, plan or evidence")
-    if ((raw as Record<string, unknown>).severity === "low") return []
+    }
+    if ((raw as Record<string, unknown>).severity === "low") {
+      return []
+    }
     return [raw as PlanningFinding]
   })
-  if (blocking.length === 0 && rejectsOutsideFindings(rest))
+  if (blocking.length === 0 && rejectsOutsideFindings(rest)) {
     throw new Error("planning review rejected without a findings entry")
+  }
   return blocking
 }
 
@@ -452,8 +500,9 @@ export class Planning {
       owner.begin(sessionId, attachments)
       return
     }
-    if (this.runs.get(sessionId)?.operation)
+    if (this.runs.get(sessionId)?.operation) {
       throw new Error("planning is already active in this conversation")
+    }
     this.runs.delete(sessionId)
     this.requests.set(sessionId, planningAttachments(attachments))
     planningRegistry().owners.set(sessionId, this)
@@ -471,16 +520,22 @@ export class Planning {
       owner.abandon(sessionId)
       return
     }
-    if (this.runs.has(sessionId)) return
+    if (this.runs.has(sessionId)) {
+      return
+    }
     this.requests.delete(sessionId)
-    if (owner === this) planningRegistry().owners.delete(sessionId)
+    if (owner === this) {
+      planningRegistry().owners.delete(sessionId)
+    }
   }
 
   /** Execute only main-chat discovery/authoring or the bound architect's packet/retire/checkpoint operation. */
   async execute(sessionId: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
     this.lifetime.signal.throwIfAborted()
     const owner = planningRegistry().owners.get(sessionId)
-    if (owner && owner !== this) return await owner.execute(sessionId, raw, signal)
+    if (owner && owner !== this) {
+      return await owner.execute(sessionId, raw, signal)
+    }
     const input = raw as {
       action?: string
       objective?: string
@@ -490,14 +545,21 @@ export class Planning {
       instructions?: string
     }
     const binding = this.bindings.get(sessionId)
-    if (binding) return await this.boundAction(sessionId, binding, input, signal)
+    if (binding) {
+      return await this.boundAction(sessionId, binding, input, signal)
+    }
     try {
-      if (input.action === ("discover" satisfies PlanningAction))
+      if (input.action === ("discover" satisfies PlanningAction)) {
         return await this.discover(sessionId, input.objective ?? "", signal)
+      }
       if (input.action === ("author" satisfies PlanningAction)) {
         const run = this.runs.get(sessionId)
-        if (!run) throw new Error("run discovery from the main chat before authoring")
-        if (run.operation) throw new Error("planning operation already active in this conversation")
+        if (!run) {
+          throw new Error("run discovery from the main chat before authoring")
+        }
+        if (run.operation) {
+          throw new Error("planning operation already active in this conversation")
+        }
         // Await inside the try so author rejections publish the host failure milestone.
         return await this.operation(run, signal, () =>
           this.author(sessionId, run, input.slug ?? "", input.plans ?? []),
@@ -509,13 +571,14 @@ export class Planning {
         !signal.aborted &&
         (input.action === ("discover" satisfies PlanningAction) ||
           input.action === ("author" satisfies PlanningAction))
-      )
+      ) {
         await roleMilestone(
           this.api,
           sessionId,
           `Planning ${input.action} failed: ${errorMessage(error)}. This host-published cause is authoritative if the tool result was lost.`,
           { action: `planning-${input.action}-failed` },
         )
+      }
       throw error
     }
   }
@@ -525,18 +588,25 @@ export class Planning {
     objective: string,
     signal: AbortSignal,
   ): Promise<unknown> {
-    if (!objective.trim()) throw new Error("objective is required")
+    if (!objective.trim()) {
+      throw new Error("objective is required")
+    }
     const existing = this.runs.get(sessionId)
-    if (existing?.operation)
+    if (existing?.operation) {
       throw new Error("planning operation already active in this conversation")
-    if (existing?.discovery) return existing.discovery
-    if (existing)
+    }
+    if (existing?.discovery) {
+      return existing.discovery
+    }
+    if (existing) {
       throw new Error("discovery already completed or active; use its proposed decomposition")
+    }
     const root = await sessionCheckoutRoot(this.api, sessionId, signal)
     const repositoryKey = await gitCommonDir(root)
     const { activeRepositories } = planningRegistry()
-    if (activeRepositories.has(repositoryKey))
+    if (activeRepositories.has(repositoryKey)) {
       throw new Error("another planning workflow is active in this repository")
+    }
     activeRepositories.add(repositoryKey)
     try {
       const run = await this.prepareRun(sessionId, root, repositoryKey, signal)
@@ -642,8 +712,9 @@ export class Planning {
       this.runs.delete(sessionId)
       // A begin-admitted request keeps routing here, where its attachments live, so a
       // retried discovery forwards them; a tool-only discovery leaves no stale owner.
-      if (!this.requests.has(sessionId) && planningRegistry().owners.get(sessionId) === this)
+      if (!this.requests.has(sessionId) && planningRegistry().owners.get(sessionId) === this) {
         planningRegistry().owners.delete(sessionId)
+      }
       throw error
     }
   }
@@ -678,13 +749,15 @@ export class Planning {
   ): Promise<unknown> {
     const root = run.record.root
     const { activeRepositories } = planningRegistry()
-    if (activeRepositories.has(run.repositoryKey))
+    if (activeRepositories.has(run.repositoryKey)) {
       throw new Error("another planning workflow is active in this repository")
+    }
     // Unreachable today (branch-bearing runs are released below); asserts no overwrite.
-    if (run.record.branch)
+    if (run.record.branch) {
       throw new Error(
         `planning already attempted on ${run.record.branch}; retained work must not be overwritten`,
       )
+    }
     activeRepositories.add(run.repositoryKey)
     try {
       run.record = await createPlanningBranch(root, slug, run.config.baseBranch, plans)
@@ -699,10 +772,12 @@ export class Planning {
       )
       const reviewedHead = await this.integration(sessionId, run)
       await validatePlanningRecord(run.record)
-      if (!(await statusClean(run.record.directory)))
+      if (!(await statusClean(run.record.directory))) {
         throw new Error("planning checkout contains uncommitted changes")
-      if ((await revParse(run.record.directory, "HEAD")) !== reviewedHead)
+      }
+      if ((await revParse(run.record.directory, "HEAD")) !== reviewedHead) {
         throw new Error("planning branch changed after integration review")
+      }
       run.record.readyOid = reviewedHead
       await savePlanningRecord(run.record)
       const result = {
@@ -745,7 +820,9 @@ export class Planning {
       }),
     )
     const failed = settled.find((result) => result.status === "rejected")
-    if (failed?.status === "rejected") throw run.controller.signal.reason ?? failed.reason
+    if (failed?.status === "rejected") {
+      throw run.controller.signal.reason ?? failed.reason
+    }
   }
 
   private async authorPlan(
@@ -774,8 +851,9 @@ export class Planning {
     plan: PlanBrief,
     pass: PlanPass,
   ): Promise<void> {
-    if (pass.round >= run.config.planCriticIterations)
+    if (pass.round >= run.config.planCriticIterations) {
       throw new Error(`plan review budget exhausted for ${plan.slug}: ${pass.feedback}`)
+    }
     const files = planDocumentPaths(plan.slug)
     // The same prefix fixture validation enforces, so the allowance cannot drift from it.
     const recordPrefix = await planRecordPrefix(run.record.directory, {
@@ -796,18 +874,25 @@ export class Planning {
     )
     let feedback = ""
     let reviewed = pass.reviewed
-    if (!validated) feedback = `Structural validation failed: ${issues.join("; ")}`
-    else if (sameDependencies(validated.dependsOn, plan.dependsOn)) {
+    if (!validated) {
+      feedback = `Structural validation failed: ${issues.join("; ")}`
+    } else if (sameDependencies(validated.dependsOn, plan.dependsOn)) {
       const initialIssues = await initialPlanningIssues(validated, run.config, run.record.directory)
-      if (initialIssues.length > 0)
+      if (initialIssues.length > 0) {
         feedback = `Static readiness failed:\n${initialIssues.join("\n")}`
-      else {
+      } else {
         const outcome = await this.readinessFeedback(parent, run, { plan, validated, pass })
         feedback = outcome.feedback
-        if (outcome.reviewed) reviewed = feedback
+        if (outcome.reviewed) {
+          reviewed = feedback
+        }
       }
-      if (!feedback) return
-    } else feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
+      if (!feedback) {
+        return
+      }
+    } else {
+      feedback = `Restore agreed plan dependencies: ${JSON.stringify(plan.dependsOn)}`
+    }
     await this.planPass(parent, run, plan, {
       origin: pass.origin,
       feedback,
@@ -854,14 +939,16 @@ export class Planning {
       ? await unlessMissing(readdir(join(run.record.directory, directory)), [])
       : []
     const packets = files.filter((file) => file.endsWith(".md"))
-    if (packets.length === 0)
+    if (packets.length === 0) {
       throw new Error(
         `planning author produced no task packets for ${plan.slug}: ${replyExcerpt(reply)}`,
       )
+    }
     for (const file of packets) {
       const path = `${directory}/${file}`
-      if (!run.packetFiles.has(path))
+      if (!run.packetFiles.has(path)) {
         throw new Error(`task packet has no delegated author: ${path}`)
+      }
     }
   }
 
@@ -883,11 +970,15 @@ export class Planning {
     const findings = await this.review(parent, run, {
       feedback: previous.length > 0 ? JSON.stringify(previous) : "",
     })
-    if ((await revParse(run.record.directory, "HEAD")) !== head)
+    if ((await revParse(run.record.directory, "HEAD")) !== head) {
       throw new Error("planning branch changed during integration review")
-    if (findings.length === 0) return head
-    if (round + 1 >= run.config.integrationReviewIterations)
+    }
+    if (findings.length === 0) {
+      return head
+    }
+    if (round + 1 >= run.config.integrationReviewIterations) {
       throw new Error(`integration review budget exhausted: ${JSON.stringify(findings)}`)
+    }
     const affected = run.record.plans.filter((plan) =>
       findings.some((finding) => finding.plan === plan.slug),
     )
@@ -909,8 +1000,9 @@ export class Planning {
     const scope = plan ? planRecordDir(plan.slug) : PLAN_RECORDS_ROOT
     const before = await planningSnapshot(run.record.directory, scope)
     const assertUnchanged = async (): Promise<void> => {
-      if (before !== (await planningSnapshot(run.record.directory, scope)))
+      if (before !== (await planningSnapshot(run.record.directory, scope))) {
         throw new Error("planning reviewer mutated its read-only review scope")
+      }
     }
     const reply = await this.role(parent, run, {
       title: plan ? `Architect review: ${plan.slug}` : "Architect review: plan integration",
@@ -938,7 +1030,9 @@ export class Planning {
     // A well-formed reply returns unchanged: review() asserts the scope snapshot after the
     // role settles, before planningFindings consumes it, so only a correction needs a check.
     const issue = reviewFormatIssue(reply, review.plans)
-    if (!issue) return reply
+    if (!issue) {
+      return reply
+    }
     await review.assertUnchanged()
     const corrected = await promptAndExtract(
       api,
@@ -952,8 +1046,9 @@ export class Planning {
     )
     await review.assertUnchanged()
     const remaining = reviewFormatIssue(corrected, review.plans)
-    if (remaining)
+    if (remaining) {
       throw new Error(`planning review format correction failed in ${id}: ${remaining}`)
+    }
     assertReviewEvidence(reply, corrected, review.plans)
     return corrected
   }
@@ -1039,17 +1134,19 @@ export class Planning {
       const inspected = await Promise.all(
         paths.map((path) => inspectPlanningFile(run.record.directory, path)),
       )
-      if (inspected.every((path) => path === undefined))
+      if (inspected.every((path) => path === undefined)) {
         throw new CorrectablePlanningRequest(
           `checkpoint requires an existing plan document; write ${CHECKPOINT_PATHS} first`,
         )
+      }
       await this.commit(run, paths, `docs(plans): checkpoint ${plan.slug}`)
       return { committed: true }
     }
     const file = input.file
     // Checked and reserved with no intervening await, so admission stays race-free.
-    if (binding.packets.has(file))
+    if (binding.packets.has(file)) {
       throw new CorrectablePlanningRequest(`packet is already being authored: ${file}`)
+    }
     binding.packets.add(file)
     if (input.action === "retire") {
       try {
@@ -1071,20 +1168,25 @@ export class Planning {
       })
       // A packet author that reports a blocker instead of writing its file fails the run
       // closed (admitted work is not re-delegated unboundedly), naming the packet and its reply.
-      if (!(await inspectPlanningFile(run.record.directory, path)))
+      if (!(await inspectPlanningFile(run.record.directory, path))) {
         throw new Error(`packet author produced no ${path}: ${replyExcerpt(result)}`)
+      }
       await this.commit(run, [path], `docs(plans): author ${plan.slug}/${file}`)
       run.packetFiles.add(path)
       return { file, result, committed: true }
     } catch (error) {
       // Abort before reacquiring, so a failed packet never queues behind other roles'
       // slots (and their model spend) before its error can cancel the batch.
-      if (!(error instanceof CorrectablePlanningRequest)) run.controller.abort(error)
+      if (!(error instanceof CorrectablePlanningRequest)) {
+        run.controller.abort(error)
+      }
       throw error
     } finally {
       binding.packets.delete(file)
       binding.nested -= 1
-      if (binding.nested === 0) await this.reacquire(binding)
+      if (binding.nested === 0) {
+        await this.reacquire(binding)
+      }
     }
   }
 
@@ -1100,10 +1202,11 @@ export class Planning {
     const directory = run.record.directory
     // Rejects symlinked parents or a symlinked packet before anything is removed.
     await inspectPlanningFile(directory, path)
-    if (!(await gitOk(directory, ["ls-files", "--", path])).trim())
+    if (!(await gitOk(directory, ["ls-files", "--", path])).trim()) {
       throw new CorrectablePlanningRequest(
         `retire requires an existing committed task packet of this plan: ${path}`,
       )
+    }
     await rm(join(directory, path), { force: true })
     await this.commit(run, [path], `docs(plans): retire ${plan.slug}/${file}`)
     run.packetFiles.delete(path)
@@ -1119,8 +1222,11 @@ export class Planning {
    */
   private async reacquire(binding: PlanningBinding): Promise<void> {
     const slot = await binding.run.pool.acquire(binding.run.controller.signal)
-    if (binding.nested > 0 || binding.release || binding.finished) slot()
-    else binding.release = slot
+    if (binding.nested > 0 || binding.release || binding.finished) {
+      slot()
+    } else {
+      binding.release = slot
+    }
   }
 
   private async boundAction(
@@ -1130,7 +1236,9 @@ export class Planning {
     signal: AbortSignal,
   ): Promise<unknown> {
     const { plan } = binding
-    if (!plan) throw new Error("read-only planning roles cannot delegate or checkpoint")
+    if (!plan) {
+      throw new Error("read-only planning roles cannot delegate or checkpoint")
+    }
     const abort = (): void => binding.run.controller.abort(signal.reason)
     signal.addEventListener("abort", abort, { once: true })
     try {
@@ -1139,7 +1247,9 @@ export class Planning {
     } catch (error) {
       // Correctable request errors must not cancel an otherwise healthy role or its batch;
       // any admitted work failure (including commit's own fail-closed guard) still does.
-      if (!(error instanceof CorrectablePlanningRequest)) binding.run.controller.abort(error)
+      if (!(error instanceof CorrectablePlanningRequest)) {
+        binding.run.controller.abort(error)
+      }
       throw error
     } finally {
       signal.removeEventListener("abort", abort)
@@ -1153,8 +1263,9 @@ export class Planning {
         paths.map((path) => inspectPlanningFile(run.record.directory, path)),
       )
       const existing = inspected.filter((path) => path !== undefined)
-      if (existing.length === 0)
+      if (existing.length === 0) {
         throw new Error(`worker produced no owned planning files: ${paths.join(", ")}`)
+      }
       await gitOk(run.record.directory, ["add", "--", ...existing])
       const diff = await gitOk(run.record.directory, [
         "diff",
@@ -1163,7 +1274,7 @@ export class Planning {
         "--",
         ...existing,
       ])
-      if (diff.trim())
+      if (diff.trim()) {
         // Hooks are disabled: a repository hook could fail in this dependency-free checkout
         // or rewrite the inspected model-authored files before they are committed.
         await gitOk(run.record.directory, [
@@ -1175,6 +1286,7 @@ export class Planning {
           "--",
           ...existing,
         ])
+      }
     })
   }
 
@@ -1182,12 +1294,16 @@ export class Planning {
   async dispose(): Promise<void> {
     this.lifetime.abort(new Error("planning plugin unloaded"))
     const runs = [...this.runs.values()]
-    for (const run of runs) run.controller.abort(new Error("planning plugin unloaded"))
+    for (const run of runs) {
+      run.controller.abort(new Error("planning plugin unloaded"))
+    }
     await Promise.allSettled(runs.flatMap((run) => (run.operation ? [run.operation] : [])))
     this.runs.clear()
     this.requests.clear()
     for (const [sessionId, owner] of planningRegistry().owners) {
-      if (owner === this) planningRegistry().owners.delete(sessionId)
+      if (owner === this) {
+        planningRegistry().owners.delete(sessionId)
+      }
     }
   }
 }
@@ -1203,8 +1319,9 @@ async function assertDiscoveryUnchanged(directory: string, baseOid: string): Pro
   if (
     (await revParse(directory, "HEAD")) !== baseOid ||
     (await gitOk(directory, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])) !== ""
-  )
+  ) {
     throw new Error("discovery architect mutated its read-only checkout")
+  }
 }
 
 function planningPermissions(root: string, paths: string[], delegate: boolean): PermissionRule[] {
@@ -1257,12 +1374,20 @@ export async function planningSnapshot(root: string, scope: string): Promise<str
 async function inspectPlanningFile(root: string, path: string): Promise<string | undefined> {
   await safePlanningParents(root, path.split("/").slice(0, -1).join("/"))
   const info = await lstatIfPresent(join(root, path))
-  if (info?.isSymbolicLink()) throw new Error(`unsafe planning file: ${path}`)
-  if (info?.isFile()) return path
+  if (info?.isSymbolicLink()) {
+    throw new Error(`unsafe planning file: ${path}`)
+  }
+  if (info?.isFile()) {
+    return path
+  }
   // A directory without files falls through, so removed tracked contents still stage.
-  if (info?.isDirectory() && (await inspectPlanningTree(root, path))) return path
+  if (info?.isDirectory() && (await inspectPlanningTree(root, path))) {
+    return path
+  }
   const tracked = await gitOk(root, ["ls-files", "--", path])
-  if (tracked.trim()) return path
+  if (tracked.trim()) {
+    return path
+  }
   return undefined
 }
 

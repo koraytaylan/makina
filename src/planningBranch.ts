@@ -76,17 +76,22 @@ export function validatePlanningSlug(slug: string): void {
  * malformed request fails with a correctable message before any branch or model spend.
  */
 function planBrief(raw: unknown, index: number): PlanBrief {
-  if (!isPlainRecord(raw))
+  if (!isPlainRecord(raw)) {
     throw new Error(`plan brief ${index + 1} must be an object with slug, objective and dependsOn`)
+  }
   const { slug, objective, dependsOn } = raw
-  if (typeof slug !== "string" || !slugPattern.test(slug))
+  if (typeof slug !== "string" || !slugPattern.test(slug)) {
     throw new Error(`plan brief ${index + 1}: plan slugs must be lowercase hyphen-separated words`)
-  if (typeof objective !== "string" || !objective.trim())
+  }
+  if (typeof objective !== "string" || !objective.trim()) {
     throw new Error(`plan ${slug}: objective must be a nonempty scope`)
-  if (!Array.isArray(dependsOn) || dependsOn.some((name) => typeof name !== "string"))
+  }
+  if (!Array.isArray(dependsOn) || dependsOn.some((name) => typeof name !== "string")) {
     throw new Error(`plan ${slug}: dependsOn must be an array of plan names`)
-  if (new Set(dependsOn).size !== dependsOn.length)
+  }
+  if (new Set(dependsOn).size !== dependsOn.length) {
     throw new Error(`plan ${slug}: dependsOn must not repeat a dependency`)
+  }
   return { slug, objective, dependsOn: dependsOn as string[] }
 }
 
@@ -120,27 +125,43 @@ export function reservedPlanNames(records: readonly PlanningRecord[]): ReservedP
  * by a planning batch); dependencies on them resolve without a brief.
  */
 export function numberPlanBriefs(input: unknown, reserved: string[]): PlanBrief[] {
-  if (!Array.isArray(input)) throw new Error("plans must be an array of plan briefs")
-  if (input.length === 0) throw new Error("at least one plan is required")
+  if (!Array.isArray(input)) {
+    throw new Error("plans must be an array of plan briefs")
+  }
+  if (input.length === 0) {
+    throw new Error("at least one plan is required")
+  }
   const briefs = input.map(planBrief)
   const names = new Set<string>()
   for (const brief of briefs) {
-    if (names.has(brief.slug)) throw new Error(`plan ${brief.slug}: plan slugs must be unique`)
+    if (names.has(brief.slug)) {
+      throw new Error(`plan ${brief.slug}: plan slugs must be unique`)
+    }
     names.add(brief.slug)
   }
   const resolved = new Set(reserved)
   const visiting = new Set<string>()
   const visit = (name: string): void => {
-    if (resolved.has(name)) return
-    if (visiting.has(name)) throw new Error("cyclic plan dependencies")
+    if (resolved.has(name)) {
+      return
+    }
+    if (visiting.has(name)) {
+      throw new Error("cyclic plan dependencies")
+    }
     const brief = briefs.find((candidate) => candidate.slug === name)
-    if (!brief) throw new Error(`unknown plan dependency: ${name}`)
+    if (!brief) {
+      throw new Error(`unknown plan dependency: ${name}`)
+    }
     visiting.add(name)
-    for (const dependency of brief.dependsOn) visit(dependency)
+    for (const dependency of brief.dependsOn) {
+      visit(dependency)
+    }
     visiting.delete(name)
     resolved.add(name)
   }
-  for (const name of names) visit(name)
+  for (const name of names) {
+    visit(name)
+  }
   // Format every reserved number before returning, so a batch that would pass the
   // four-digit ceiling is refused before any branch, worktree or record exists.
   const first = Number(nextPlanNumber(reserved))
@@ -219,12 +240,18 @@ export async function claimPlanningBranch(
   // Attempt 0 is the bare slug; attempt N > 0 is the `-${N + 1}` suffix.
   return await repeatSequentially(async (attempt) => {
     const branch = `${PLANNING_BRANCH_PREFIX}${slug}${attempt === 0 ? "" : `-${attempt + 1}`}`
-    if (snapshot.has(branch)) return REPEAT
+    if (snapshot.has(branch)) {
+      return REPEAT
+    }
     const claim = await git(root, ["update-ref", `refs/heads/${branch}`, baseOid, absent])
-    if (claim.code === 0) return branch
+    if (claim.code === 0) {
+      return branch
+    }
     // Only a name another process now holds advances the suffix; a ref that still does
     // not exist means the claim failed for a real reason, which must not be masked.
-    if (await branchExists(root, branch)) return REPEAT
+    if (await branchExists(root, branch)) {
+      return REPEAT
+    }
     throw new Error(`cannot create planning branch ${branch}: ${claim.stderr.trim()}`)
   })
 }
@@ -262,7 +289,9 @@ async function discardUnrecordedBranch(
   attached: boolean,
 ): Promise<void> {
   await serializedWorktree(async () => {
-    if (attached) await gitOk(root, ["worktree", "remove", "--force", record.directory]).catch(noop)
+    if (attached) {
+      await gitOk(root, ["worktree", "remove", "--force", record.directory]).catch(noop)
+    }
     await gitOk(root, ["worktree", "prune"]).catch(noop)
   })
   await gitOk(root, ["update-ref", "-d", `refs/heads/${record.branch}`, record.baseOid]).catch(noop)
@@ -307,13 +336,18 @@ async function validateBaseTree(root: string, oid: string): Promise<void> {
     PLAN_RECORDS_ROOT.split("/"),
     "",
     async (parent, segment) => {
-      if (parent === undefined) return
+      if (parent === undefined) {
+        return
+      }
       const tree = parent ? `${oid}:${parent}` : oid
       const path = parent ? `${parent}/${segment}` : segment
       const entry = await gitOk(root, ["ls-tree", tree, "--", segment])
-      if (!entry) return
-      if (!entry.startsWith(TREE_ENTRY_PREFIX))
+      if (!entry) {
+        return
+      }
+      if (!entry.startsWith(TREE_ENTRY_PREFIX)) {
         throw new Error(`unsafe planning directory: ${path}`)
+      }
       return path
     },
   )
@@ -334,8 +368,9 @@ export async function safePlanningParents(root: string, path: string): Promise<v
   await Promise.all(
     parents.map(async (parent) => {
       const info = await lstatIfPresent(parent)
-      if (info && (!info.isDirectory() || info.isSymbolicLink()))
+      if (info && (!info.isDirectory() || info.isSymbolicLink())) {
         throw new Error(`unsafe planning directory: ${parent}`)
+      }
     }),
   )
 }
@@ -363,13 +398,19 @@ export function planningRecordAtLocation(
 
 /** The shape defect of one parsed plan brief in a record, if any. */
 function recordBriefIssue(raw: unknown, index: number): string | undefined {
-  if (!isPlainRecord(raw)) return `plan ${index + 1} is not an object`
+  if (!isPlainRecord(raw)) {
+    return `plan ${index + 1} is not an object`
+  }
   const { slug, objective, dependsOn } = raw
-  if (typeof slug !== "string" || !planDirectoryPattern.test(slug))
+  if (typeof slug !== "string" || !planDirectoryPattern.test(slug)) {
     return `plan ${index + 1} is not a numbered plan slug`
-  if (typeof objective !== "string") return `plan ${slug} has no objective`
-  if (!Array.isArray(dependsOn) || dependsOn.some((name) => typeof name !== "string"))
+  }
+  if (typeof objective !== "string") {
+    return `plan ${slug} has no objective`
+  }
+  if (!Array.isArray(dependsOn) || dependsOn.some((name) => typeof name !== "string")) {
     return `plan ${slug} dependencies are not plan names`
+  }
   return undefined
 }
 
@@ -377,11 +418,17 @@ function recordBriefIssue(raw: unknown, index: number): string | undefined {
 function recordShapeIssue(record: Record<string, unknown>): string | undefined {
   const required = ["branch", "root", "directory", "baseBranch", "baseOid"]
   const missing = required.find((field) => typeof record[field] !== "string")
-  if (missing) return `${missing} is not a string`
+  if (missing) {
+    return `${missing} is not a string`
+  }
   const optional = ["repository", "readyOid", "approvedOid"]
   const malformed = optional.find((field) => !isOptionalString(record[field]))
-  if (malformed) return `${malformed} is not a string`
-  if (!Array.isArray(record.plans)) return "plans is not an array"
+  if (malformed) {
+    return `${malformed} is not a string`
+  }
+  if (!Array.isArray(record.plans)) {
+    return "plans is not an array"
+  }
   return record.plans.map(recordBriefIssue).find((issue) => issue !== undefined)
 }
 
@@ -401,15 +448,21 @@ export async function readPlanningRecord(
   const text = await readFile(join(base, file), "utf8")
   try {
     const parsed: unknown = JSON.parse(text)
-    if (!isPlainRecord(parsed)) throw new Error("record is not an object")
+    if (!isPlainRecord(parsed)) {
+      throw new Error("record is not an object")
+    }
     const record = parsed
     const shape = recordShapeIssue(record)
-    if (shape) throw new Error(shape)
+    if (shape) {
+      throw new Error(shape)
+    }
     const expected = repository ?? String(record.repository ?? record.root)
-    if (repository === undefined && planningDirectory(expected) !== base)
+    if (repository === undefined && planningDirectory(expected) !== base) {
       throw new Error("record does not belong to this planning directory")
-    if (!planningRecordAtLocation(expected, base, file, record))
+    }
+    if (!planningRecordAtLocation(expected, base, file, record)) {
       throw new Error("record does not match its location, repository or branch")
+    }
     return record as unknown as PlanningRecord
   } catch (error) {
     throw new Error(`invalid planning record ${file}: ${errorMessage(error)}`, { cause: error })
@@ -436,14 +489,18 @@ export async function planningRecordBases(root: string): Promise<PlanningRecordB
   const realHome = await realpath(home).catch(() => resolve(home))
   const bases = new Map<string, string | undefined>([[planningDirectory(repository), repository]])
   const remember = (base: string, identity: string | undefined): void => {
-    if (!bases.has(base)) bases.set(base, identity)
+    if (!bases.has(base)) {
+      bases.set(base, identity)
+    }
   }
   remember(planningDirectory(root), root)
   for (const worktree of worktrees) {
     // A planning worktree sits at <home>/<key>/<name>; its key directory holds its record.
-    if (dirname(dirname(worktree)) === realHome)
+    if (dirname(dirname(worktree)) === realHome) {
       remember(join(home, basename(dirname(worktree))), undefined)
-    else remember(planningDirectory(worktree), worktree)
+    } else {
+      remember(planningDirectory(worktree), worktree)
+    }
   }
   return [...bases].map(([base, identity]) => ({ base, repository: identity }))
 }
@@ -474,7 +531,9 @@ export async function listPlanningRecords(root: string): Promise<PlanningRecord[
   )
   const seen = new Set<string>()
   return records.flat().filter((record): record is PlanningRecord => {
-    if (!record || seen.has(record.directory)) return false
+    if (!record || seen.has(record.directory)) {
+      return false
+    }
     seen.add(record.directory)
     return true
   })
@@ -493,8 +552,9 @@ export function selectPlanningRecord(records: PlanningRecord[], arg: string): Pl
   if (!arg) {
     const pending = records.filter((record) => !record.approvedOid)
     const candidates = pending.length === 0 ? records : pending
-    if (candidates.length !== 1)
+    if (candidates.length !== 1) {
       throw new Error(`select one planning branch: ${branchList(candidates) || "none available"}`)
+    }
     return candidates[0]
   }
   const matches = records.filter(
@@ -503,12 +563,14 @@ export function selectPlanningRecord(records: PlanningRecord[], arg: string): Pl
       record.branch === `${PLANNING_BRANCH_PREFIX}${arg}` ||
       record.plans.some((plan) => plan.slug === arg || matchesPlanNumber(plan.slug, arg)),
   )
-  if (matches.length === 0)
+  if (matches.length === 0) {
     throw new Error(
       `no planning batch matches '${arg}'; available: ${branchList(records) || "none"}`,
     )
-  if (matches.length > 1)
+  }
+  if (matches.length > 1) {
     throw new Error(`'${arg}' matches several planning batches: ${branchList(matches)}`)
+  }
   return matches[0]
 }
 
@@ -538,7 +600,9 @@ export async function validatePlanningRecord(
   await Promise.all(
     record.plans.map(async (brief) => {
       const { plan, issues } = await validatePlan(planDirPath(record.directory, brief.slug))
-      if (!plan) throw new Error(`invalid plan ${brief.slug}: ${issues.join("; ")}`)
+      if (!plan) {
+        throw new Error(`invalid plan ${brief.slug}: ${issues.join("; ")}`)
+      }
       // The second approval check runs on a staged squash merge before its commit;
       // approvalPreflight revalidates executable sources against that committed HEAD.
       const initialIssues = await initialPlanningIssues(
@@ -546,15 +610,21 @@ export async function validatePlanningRecord(
         config,
         stagedSquash ? undefined : record.directory,
       )
-      if (initialIssues.length > 0) throw new Error(initialIssues.join("\n"))
-      if (!sameDependencies(plan.dependsOn, brief.dependsOn))
+      if (initialIssues.length > 0) {
+        throw new Error(initialIssues.join("\n"))
+      }
+      if (!sameDependencies(plan.dependsOn, brief.dependsOn)) {
         throw new Error(`plan dependencies changed: ${brief.slug}`)
+      }
     }),
   )
-  if (stagedSquash) return
+  if (stagedSquash) {
+    return
+  }
   const paths = await diffNameOnly(record.directory, [record.baseOid, "HEAD"])
-  if (!confinedToBatchPlans(record, paths))
+  if (!confinedToBatchPlans(record, paths)) {
     throw new Error("planning branch changed files outside its assigned plans")
+  }
 }
 
 /**
@@ -569,27 +639,44 @@ export async function initialPlanningIssues(
   root?: string,
 ): Promise<string[]> {
   const issues: string[] = []
-  if (plan.status !== "todo" || plan.tasks.some((task) => task.status !== "todo" || task.mergedAs))
+  if (
+    plan.status !== "todo" ||
+    plan.tasks.some((task) => task.status !== "todo" || task.mergedAs)
+  ) {
     issues.push(`new plan ${plan.slug} must have todo tasks and no landing evidence`)
-  if ((await readPlanStatusMarker(plan.dir)) !== "todo")
+  }
+  if ((await readPlanStatusMarker(plan.dir)) !== "todo") {
     issues.push(`new plan ${plan.slug} STATUS.md must declare status: todo`)
-  if (!plan.checks?.length)
+  }
+  if (!plan.checks?.length) {
     issues.push(`new plan ${plan.slug} PLAN.md must declare integration checks in frontmatter`)
+  }
   const gated = gatedTaskIssue(plan)
-  if (gated) issues.push(gated)
+  if (gated) {
+    issues.push(gated)
+  }
   const missing = plan.tasks.find((task) => !task.checks?.length)
-  if (missing)
+  if (missing) {
     issues.push(
       `task '${missing.id}' must declare approved lightweight checks in frontmatter; shell access is unavailable to developers/reviewers`,
     )
+  }
   const feasibility = feasibilityIssue(plan)
-  if (feasibility) issues.push(feasibility)
+  if (feasibility) {
+    issues.push(feasibility)
+  }
   // With a checkout, judge fixture ownership where the record actually lives.
   const execution = executionIssue(plan, root ? await planRecordPrefix(root, plan) : undefined)
-  if (execution) issues.push(execution)
-  if (root) issues.push(...(await executionBaselineIssues(root, plan)))
+  if (execution) {
+    issues.push(execution)
+  }
+  if (root) {
+    issues.push(...(await executionBaselineIssues(root, plan)))
+  }
   const verification = config ? verificationIssue(plan, config) : undefined
-  if (verification) issues.push(verification)
+  if (verification) {
+    issues.push(verification)
+  }
   return [...new Set(issues)]
 }
 
@@ -615,12 +702,17 @@ export async function approvePlanningBranch(
   const { log = noop, signal } = options
   signal?.throwIfAborted()
   const record = selectPlanningRecord(await listPlanningRecords(root), arg)
-  if (!record.readyOid || record.readyOid !== (await revParse(root, `refs/heads/${record.branch}`)))
+  if (
+    !record.readyOid ||
+    record.readyOid !== (await revParse(root, `refs/heads/${record.branch}`))
+  ) {
     throw new Error("planning branch is not independently reviewed at its current commit")
+  }
   const readyOid = record.readyOid
   if (record.approvedOid) {
-    if (!(await isAncestor(root, record.approvedOid, `refs/heads/${record.baseBranch}`)))
+    if (!(await isAncestor(root, record.approvedOid, `refs/heads/${record.baseBranch}`))) {
       throw new Error("previous approval is no longer reachable from the configured base branch")
+    }
     return alreadyApproved(record, record.approvedOid)
   }
   // A landing whose record write was interrupted is recorded, never squashed a second time.
@@ -638,10 +730,11 @@ export async function approvePlanningBranch(
   const base = await revParse(root, "HEAD")
   // The squash diffs against merge-base(base, readyOid); on a base rewritten below the
   // reviewed baseline that would re-apply dropped non-plan commits, so refuse it here.
-  if (!(await isAncestor(root, record.baseOid, base)))
+  if (!(await isAncestor(root, record.baseOid, base))) {
     throw new Error(
       "configured base branch no longer contains the planning baseline; re-review the batch against the current base",
     )
+  }
   return await withApprovalCheckout(root, base, log, (directory) =>
     landApproval({ root, record, readyOid, base, directory, log, signal }),
   )
@@ -667,15 +760,18 @@ async function landApproval(landing: ApprovalLanding): Promise<string> {
   const oid = await commitApproval(landing)
   await approvalPreflight(record, directory, log, signal)
   signal?.throwIfAborted()
-  if ((await revParse(directory, "HEAD")) !== oid)
+  if ((await revParse(directory, "HEAD")) !== oid) {
     throw new Error("approval proofs moved the approval commit; nothing landed")
-  if (!(await checkoutAt(root, { branch: record.baseBranch, head: base })))
+  }
+  if (!(await checkoutAt(root, { branch: record.baseBranch, head: base }))) {
     throw new Error("base checkout changed during approval; nothing landed")
+  }
   await gitOk(root, ["merge", "--ff-only", oid])
-  if ((await revParse(root, `refs/heads/${record.baseBranch}`)) !== oid)
+  if ((await revParse(root, `refs/heads/${record.baseBranch}`)) !== oid) {
     throw new Error(
       `approval landing could not be verified on ${record.baseBranch}; expected ${oid}`,
     )
+  }
   record.approvedOid = oid
   await savePlanningRecord(record)
   return `Approved ${record.branch}: squash-merged ${record.plans.length} plan(s) into ${record.baseBranch} as ${oid}; planning branch retained; implementation not started.`
@@ -691,26 +787,30 @@ async function landApproval(landing: ApprovalLanding): Promise<string> {
 async function commitApproval(landing: ApprovalLanding): Promise<string> {
   const { root, record, readyOid, base, directory } = landing
   const merged = await git(directory, ["merge", "--squash", readyOid])
-  if (merged.code !== 0)
+  if (merged.code !== 0) {
     throw new Error(
       `approval conflicts with ${record.baseBranch}: ${merged.stderr || merged.stdout}`,
     )
+  }
   // The approval commit may carry only the reviewed plan files, whatever the merge base.
   const staged = await diffNameOnly(directory, ["--cached", base])
-  if (staged.length === 0)
+  if (staged.length === 0) {
     throw new Error(
       `approval squash stages no plan changes on ${record.baseBranch}; nothing landed`,
     )
-  if (!confinedToBatchPlans(record, staged))
+  }
+  if (!confinedToBatchPlans(record, staged)) {
     throw new Error(
       `approval squash would change files outside the batch's plans on ${record.baseBranch}; nothing landed`,
     )
+  }
   await validatePlanningRecord({ ...record, root, directory }, true)
   // Duplicate numeric identities across independently authored batches fail closed.
   const allPlans = await existingPlans(directory)
   const numbers = allPlans.map((name) => name.slice(0, PLAN_NUMBER_WIDTH))
-  if (new Set(numbers).size !== numbers.length)
+  if (new Set(numbers).size !== numbers.length) {
     throw new Error("plan numbers collide with the base branch; renumber and re-review the batch")
+  }
   requirePublishedDependencies(record, allPlans)
   // Hooks are disabled so nothing can rewrite the validated plans or the subject that
   // identifies an interrupted landing between this validation and the commit.
@@ -718,10 +818,11 @@ async function commitApproval(landing: ApprovalLanding): Promise<string> {
   const oid = await revParse(directory, "HEAD")
   // Defence in depth: land only a commit carrying exactly the reviewed plan trees, the
   // same evidence that later recognises it as this batch's approval.
-  if (!(await isRecordedLanding(directory, record, readyOid, { oid, parent: base })))
+  if (!(await isRecordedLanding(directory, record, readyOid, { oid, parent: base }))) {
     throw new Error(
       `approval commit does not carry exactly the reviewed plans on ${record.baseBranch}; nothing landed`,
     )
+  }
   return oid
 }
 
@@ -738,10 +839,11 @@ function requirePublishedDependencies(record: PlanningRecord, published: string[
   const available = new Set(published)
   for (const plan of record.plans) {
     const missing = plan.dependsOn.find((dependency) => !available.has(dependency))
-    if (missing)
+    if (missing) {
       throw new Error(
         `plan ${plan.slug} depends on ${missing}, which is not on ${record.baseBranch}; approve the planning branch that owns it first`,
       )
+    }
   }
 }
 
@@ -788,7 +890,9 @@ async function isRecordedLanding(
   { oid, parent }: { oid: string; parent: string },
 ): Promise<boolean> {
   const paths = await diffNameOnly(root, [parent, oid])
-  if (paths.length === 0 || !confinedToBatchPlans(record, paths)) return false
+  if (paths.length === 0 || !confinedToBatchPlans(record, paths)) {
+    return false
+  }
   const trees = await Promise.all(
     record.plans.map(async (plan) => {
       const path = planRecordDir(plan.slug)
@@ -836,8 +940,9 @@ export async function proveApprovalReadiness(
   const { requireExecutionChecks, signal } = options
   await verifyPlanRecordReadiness(directory, plan)
   await runPlanPreflight(plan, directory, log, signal)
-  if (requireExecutionChecks || plan.executionChecks)
+  if (requireExecutionChecks || plan.executionChecks) {
     await runExecutionChecks(directory, plan, log, { signal })
+  }
 }
 
 /**
@@ -851,11 +956,15 @@ export async function proveApprovalReadiness(
 async function canonicalPlanningCheckout(directory: string, branch: string): Promise<boolean> {
   const home = planningHome()
   const inside = relativeInside(home, directory)
-  if (inside === undefined) return false
+  if (inside === undefined) {
+    return false
+  }
   // The home resolves first, so its own failure is never reported as a missing checkout.
   const realHome = await realpath(home)
   const actual = await realpath(directory).catch((error: unknown) => {
-    if (!isAbsentPathError(error)) throw error
+    if (!isAbsentPathError(error)) {
+      throw error
+    }
     // A deleted worktree usually stays registered, so `git worktree add` alone is refused.
     throw new Error(
       `planning checkout ${directory} for ${branch} is missing; restore it (git worktree prune, then git worktree add ${directory} ${branch}) before approval`,
@@ -870,20 +979,24 @@ async function canonicalPlanningCheckout(directory: string, branch: string): Pro
  */
 async function assertApprovalPreconditions(root: string, record: PlanningRecord): Promise<void> {
   const config = await loadFactoryConfig(root)
-  if (config.baseBranch !== record.baseBranch)
+  if (config.baseBranch !== record.baseBranch) {
     throw new Error(
       "configured base branch changed since planning; re-review the batch against the intended base before approval",
     )
-  if (!(await canonicalPlanningCheckout(record.directory, record.branch)))
+  }
+  if (!(await canonicalPlanningCheckout(record.directory, record.branch))) {
     throw new Error(
       `planning checkout ${record.directory} is not a canonical path inside the planning home ${planningHome()}; a symlinked worktree or key directory is refused`,
     )
-  if (!(await checkoutAt(record.directory, { branch: record.branch })))
+  }
+  if (!(await checkoutAt(record.directory, { branch: record.branch }))) {
     throw new Error("planning checkout changed or is dirty")
-  if (!(await checkoutAt(root, { branch: record.baseBranch })))
+  }
+  if (!(await checkoutAt(root, { branch: record.baseBranch }))) {
     throw new Error(
       `approval requires a clean checkout of configured base branch ${record.baseBranch}`,
     )
+  }
 }
 
 async function approvalPreflight(

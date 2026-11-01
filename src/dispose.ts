@@ -12,7 +12,9 @@ export function aggregateFailures(
   failures: readonly unknown[],
   prefix: string,
 ): AggregateError | undefined {
-  if (failures.length === 0) return
+  if (failures.length === 0) {
+    return
+  }
   return new AggregateError(failures, `${prefix}: ${failures.map(errorMessage).join("; ")}`)
 }
 
@@ -32,7 +34,9 @@ export async function settleAll(
     failures,
     typeof prefix === "function" ? prefix(failures.length) : prefix,
   )
-  if (failure) throw failure
+  if (failure) {
+    throw failure
+  }
 }
 
 /**
@@ -56,7 +60,9 @@ export async function disposeInOrder(
     }
   })
   const failure = aggregateFailures(failures, `${label} cleanup failed`)
-  if (failure) throw failure
+  if (failure) {
+    throw failure
+  }
 }
 
 /**

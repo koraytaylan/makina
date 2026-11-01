@@ -179,7 +179,9 @@ export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promi
     const result = await driveFreshOrchestrators(context, orchestration)
     if (result.cleanupError !== undefined) {
       // A verified failure keeps its recorded cause; only a landed task fails closed below.
-      if (result.outcome.ok || context.tstate.stage !== "failed") throw result.cleanupError
+      if (result.outcome.ok || context.tstate.stage !== "failed") {
+        throw result.cleanupError
+      }
       const unconfirmed = `coordinator finish unconfirmed: ${errorMessage(result.cleanupError)}`
       deps.log(`task ${context.task.id}: ${unconfirmed}`)
       outcome = { task: context.task, ...result.outcome }
@@ -212,8 +214,9 @@ export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promi
       await removeDeveloper(context)
     } finally {
       if (context.deps.taskOrchestrator) {
-        if (orchestration.driven !== true)
+        if (orchestration.driven !== true) {
           await finishTrackedSession(deps, deps.invokingSessionID, context.deps.taskOrchestrator.id)
+        }
         await finishTaskOrchestrator(context.deps.taskOrchestrator, outcome, summary)
       }
     }
@@ -241,13 +244,17 @@ function driveFreshOrchestrators(
     orchestration.driven = false
     await startTaskOrchestrator(context)
     const orchestrator = context.deps.taskOrchestrator
-    if (!orchestrator) throw new Error("task orchestrator was not created")
+    if (!orchestrator) {
+      throw new Error("task orchestrator was not created")
+    }
     orchestration.driven = true
     try {
       // An unconfirmed coordinator finish is returned with the verified outcome; runTask
       // keeps a recorded failure's cause and still fails a landed task closed.
       const result = await driveTaskOrchestrator(orchestrator, createTaskDriver(context))
-      if (result.cleanupError === undefined) deps.untrackSession?.(orchestrator.id)
+      if (result.cleanupError === undefined) {
+        deps.untrackSession?.(orchestrator.id)
+      }
       return result
     } catch (caught) {
       const error = confirmedDriveError(deps, orchestrator.id, caught)
@@ -260,8 +267,9 @@ function driveFreshOrchestrators(
         tstate.stage === "failed" ||
         recoveries > MAX_ROLE_SESSION_RECOVERIES ||
         (await runStopRequested(deps))
-      )
+      ) {
         throw error
+      }
       tstate.transientRetries = recoveries
       await saveCheckpoint(deps.root, checkpoint)
       deps.log(
@@ -281,7 +289,9 @@ function driveFreshOrchestrators(
  * failed stays combined, tracked for the stop monitor and never recoverable.
  */
 function confirmedDriveError(deps: FactoryDeps, orchestratorId: string, caught: unknown): unknown {
-  if (!(caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished)) return caught
+  if (!(caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished)) {
+    return caught
+  }
   deps.untrackSession?.(orchestratorId)
   return caught.cause
 }
@@ -467,7 +477,9 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   if (task.status === "todo") {
     await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
     // A stopped task resumes on a branch that already carries its claim.
-    if (!(await statusClean(worktree))) await commitAll(worktree, `chore: claim task ${task.id}`)
+    if (!(await statusClean(worktree))) {
+      await commitAll(worktree, `chore: claim task ${task.id}`)
+    }
     return
   }
   if (task.status !== "failed") {
@@ -487,7 +499,9 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.implementation = undefined
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
   // A failed run whose failure record was never committed already carries the claim.
-  if (!(await statusClean(worktree))) await commitAll(worktree, `chore: retry task ${task.id}`)
+  if (!(await statusClean(worktree))) {
+    await commitAll(worktree, `chore: retry task ${task.id}`)
+  }
   log(`task ${task.id}: retrying with a fresh budget`)
 }
 
@@ -535,12 +549,16 @@ export function classifyWorkerReply(
   missingReportEvidence: string,
 ): WorkerReroute | undefined {
   const report = parseDeveloperReport(reply)
-  if (!report) return { route: "retry", evidence: missingReportEvidence }
+  if (!report) {
+    return { route: "retry", evidence: missingReportEvidence }
+  }
   const detail = `${report.reason}\n${report.failed.join("\n")}`
   if (report.blocker === "plan") {
     return { route: "escalate", evidence: `Plan contract blocker: ${detail}`, planBlocker: true }
   }
-  if (report.status === "FAILED") return { route: "retry", evidence: detail }
+  if (report.status === "FAILED") {
+    return { route: "retry", evidence: detail }
+  }
   return undefined
 }
 
@@ -730,11 +748,17 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
       try {
         signal.throwIfAborted()
         const progress = await advanceTaskWithSessionRecovery(state, instructions)
-        if (!progress.done) signal.throwIfAborted()
+        if (!progress.done) {
+          signal.throwIfAborted()
+        }
         return progress
       } catch (error) {
-        if (error instanceof TaskTerminalError) return error.progress
-        if (context.tstate.stage === "done") throw error
+        if (error instanceof TaskTerminalError) {
+          return error.progress
+        }
+        if (context.tstate.stage === "done") {
+          throw error
+        }
         if (signal.aborted || (await runStopRequested(context.deps))) {
           // An interrupted tool call, lost coordinator or run stop is not a task failure: keep the
           // persisted stage and every retry budget, and retire only the interrupted worker.
@@ -760,14 +784,20 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
  */
 async function rethrowIfStopping(deps: FactoryDeps, error: unknown): Promise<void> {
   deps.taskSignal?.throwIfAborted()
-  if (await runStopRequested(deps)) throw error
+  if (await runStopRequested(deps)) {
+    throw error
+  }
 }
 
 /** Resume at the persisted stage so a replacement orchestrator cannot replay landed or reviewed work. */
 function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
   const persisted = context.tstate.stage
-  if (persisted === "review" || persisted === "land") return "review"
-  if (persisted === "gate" || context.task.status === "in_review") return "gate"
+  if (persisted === "review" || persisted === "land") {
+    return "review"
+  }
+  if (persisted === "gate" || context.task.status === "in_review") {
+    return "gate"
+  }
   return implementationRole(context) === "architect" ? "architect" : "develop"
 }
 
@@ -788,9 +818,13 @@ function advanceTaskWithSessionRecovery(
       const { context } = state
       const { deps, tstate, checkpoint } = context
       await rethrowIfStopping(deps, error)
-      if (!isRecoverableRoleSession(error)) throw error
+      if (!isRecoverableRoleSession(error)) {
+        throw error
+      }
       const recoveries = tstate.transientRetries + 1
-      if (recoveries > MAX_ROLE_SESSION_RECOVERIES) throw error
+      if (recoveries > MAX_ROLE_SESSION_RECOVERIES) {
+        throw error
+      }
       const condition = roleSessionLossLabel(error)
       tstate.transientRetries = recoveries
       await saveCheckpoint(deps.root, checkpoint)
@@ -838,7 +872,9 @@ class TaskTerminalError extends Error {
 
 /** Surface terminal progress from nested landing work as a {@link TaskTerminalError}. */
 function throwIfTerminal(progress: TaskProgress): void {
-  if (progress.done) throw new TaskTerminalError(progress)
+  if (progress.done) {
+    throw new TaskTerminalError(progress)
+  }
 }
 
 function terminalTaskProgress(outcome: TaskOutcome): TaskProgress {
@@ -868,8 +904,9 @@ async function advanceTaskStage(
     case "review":
       return advanceTaskReview(state, instructions)
     case "land": {
-      if (!state.accepted)
+      if (!state.accepted) {
         throw new Error("refused: landing requires independent review acceptance")
+      }
       await assertOwnedTaskBranch(state.context, "land the task")
       if (
         (await revParse(state.context.worktree, "HEAD")) !== state.acceptedHead ||
@@ -886,7 +923,9 @@ async function advanceTaskStage(
 
 function failureHistoryPacket(tstate: TaskCheckpoint): string {
   const failures = tstate.developerFailures ?? []
-  if (failures.length === 0) return ""
+  if (failures.length === 0) {
+    return ""
+  }
   return `# Failed implementation history
 The prior attempt did not pass; use every report and check below to avoid repeating failed approaches.
 ${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\nOrchestrator instructions:\n${failure.instructions}\nWorker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}`).join("\n\n")}`
@@ -924,7 +963,9 @@ async function implementationTurn(
     reply = await developTask(context, prompt, instructions)
   } catch (error) {
     await rethrowIfStopping(context.deps, error)
-    if (isRecoverableRoleSession(error)) throw error
+    if (isRecoverableRoleSession(error)) {
+      throw error
+    }
     return {
       progress: await rerouteTask(
         state,
@@ -1027,7 +1068,9 @@ async function escalateTaskBlocker(
   const { tstate } = context
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
-    if (planBlocker) return amendTaskPlan(state, evidence)
+    if (planBlocker) {
+      return amendTaskPlan(state, evidence)
+    }
     return retryArchitect(state, stage, evidence)
   }
   tstate.architectTakenOver = true
@@ -1129,7 +1172,9 @@ async function collectFailureDiagnosis(
   evidence: string,
 ): Promise<boolean> {
   const { developerSessionId, deps, tstate } = context
-  if (!(developerSessionId && tstate.implementation)) return false
+  if (!(developerSessionId && tstate.implementation)) {
+    return false
+  }
   let planBlocker = false
   let diagnosis: string
   try {
@@ -1316,7 +1361,9 @@ async function advanceTaskReview(
     review = await requestTaskReview(state.context, instructions)
   } catch (error) {
     await rethrowIfStopping(state.context.deps, error)
-    if (!(error instanceof ReviewDeliveryError)) throw error
+    if (!(error instanceof ReviewDeliveryError)) {
+      throw error
+    }
     return escalateTaskBlocker(
       state,
       "review",
@@ -1324,12 +1371,13 @@ async function advanceTaskReview(
     )
   }
   const { verdict, reviewedHead } = review
-  if (!verdict)
+  if (!verdict) {
     return escalateTaskBlocker(
       state,
       "review",
       "Independent review returned no valid verdict after format correction",
     )
+  }
   if (verdict.verdict === "ACCEPT") {
     state.accepted = true
     // The review's read-only guard already proved HEAD is this snapshot with a clean tree.
@@ -1506,12 +1554,18 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     // A read-only violation overrides every turn and cleanup outcome.
     await assertReadOnlyReview(worktree, pinned)
   }
-  if (!("error" in turn)) return { verdict: turn.value, reviewedHead }
+  if (!("error" in turn)) {
+    return { verdict: turn.value, reviewedHead }
+  }
   const deliveryError = turn.error
   // Cleanup and snapshot errors must remain terminal, never be mistaken for a recoverable model reply.
-  if (!(deliveryError instanceof TransientError)) throw deliveryError
+  if (!(deliveryError instanceof TransientError)) {
+    throw deliveryError
+  }
   // A vanished reviewer session is recoverable in a fresh independent session.
-  if (isRecoverableRoleSession(deliveryError)) throw deliveryError
+  if (isRecoverableRoleSession(deliveryError)) {
+    throw deliveryError
+  }
   throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
 }
 
@@ -1550,7 +1604,9 @@ async function pinnedReviewCheckout(
       `refused: task ${task.id} checkout ${worktree} is on ${branchLabel(pinned.branch)}, not its owned branch ${taskBranch}; refusing to review work outside the task branch`,
     )
   }
-  if (pinned.head !== reviewedHead || !pinned.clean) throw new Error(READ_ONLY_REVIEW_CHANGED)
+  if (pinned.head !== reviewedHead || !pinned.clean) {
+    throw new Error(READ_ONLY_REVIEW_CHANGED)
+  }
   return pinned
 }
 
@@ -1673,14 +1729,18 @@ function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | 
   const tstate = checkpoint.tasks[task.id]
   return repeatSequentially(async () => {
     const attempt = tstate.mergeAttempts + 1
-    if (attempt > MAX_MERGE_ATTEMPTS) return
+    if (attempt > MAX_MERGE_ATTEMPTS) {
+      return
+    }
     tstate.stage = "land"
     tstate.mergeAttempts = attempt
     // Persist each attempt before performing its merge.
     await saveCheckpoint(root, checkpoint)
     await taskStage(deps, "land")
     const outcome = await attemptTaskLanding(deps, options)
-    if (outcome.kind === "retry") return REPEAT
+    if (outcome.kind === "retry") {
+      return REPEAT
+    }
     // Announce outside the landing chain so chat delivery never delays other landings.
     await roleMilestone(
       deps.api,
@@ -1837,7 +1897,9 @@ async function resolveTaskConflict(
   const worktree = checkpoint.tasks[task.id].worktree
   const context = await replayTaskContext(deps, options)
   try {
-    if (!(await runConflictImplementation(context, conflicts))) return
+    if (!(await runConflictImplementation(context, conflicts))) {
+      return
+    }
   } finally {
     await removeDeveloper(context)
   }
@@ -1886,9 +1948,13 @@ async function runConflictImplementation(
     reply,
     "Conflict worker did not return a valid implementation report.",
   )
-  if (reroute) return rerouteConflict(context, reroute)
+  if (reroute) {
+    return rerouteConflict(context, reroute)
+  }
   const unresolved = await conflictMarkerPaths(worktree, conflicts)
-  if (unresolved.length === 0) return true
+  if (unresolved.length === 0) {
+    return true
+  }
   const evidence = `Unresolved conflict markers remain in: ${unresolved.join(", ")}`
   await collectFailureDiagnosis(context, evidence)
   return rerouteConflict(context, { route: "retry", evidence })
@@ -1910,9 +1976,13 @@ async function conflictMarkerPaths(worktree: string, paths: string[]): Promise<s
  */
 async function hasConflictMarkers(path: string): Promise<boolean> {
   const info = await lstatIfPresent(path)
-  if (!info?.isFile()) return false
+  if (!info?.isFile()) {
+    return false
+  }
   const content = await readFile(path)
-  if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) return false
+  if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+    return false
+  }
   return CONFLICT_MARKER_PATTERN.test(content.toString("utf8"))
 }
 
@@ -1969,8 +2039,9 @@ async function verifyConflictReplay(context: TaskRunContext): Promise<string> {
   } finally {
     await removeDeveloper(context)
   }
-  if (!(state.accepted && state.acceptedHead))
+  if (!(state.accepted && state.acceptedHead)) {
     throw new Error("refused: conflict replay reached landing without an accepted review snapshot")
+  }
   return state.acceptedHead
 }
 
@@ -1980,7 +2051,9 @@ async function verifyConflictReplay(context: TaskRunContext): Promise<string> {
  * than the outer landing whose accepted snapshot the resolution superseded.
  */
 async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
-  if (state.stage === "land") return
+  if (state.stage === "land") {
+    return
+  }
   const progress = await advanceTaskWithSessionRecovery(
     state,
     "Verify and repair the merged task without repeating failed approaches.",

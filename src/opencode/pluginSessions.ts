@@ -158,10 +158,11 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
     editor.update("shell", (tool) => {
       const execute = tool.execute
       tool.execute = (input, execution) => {
-        if (verificationShellRestricted(execution.sessionID))
+        if (verificationShellRestricted(execution.sessionID)) {
           throw new Error(
             "factory workers cannot run raw shell; use makina_verify for an approved lightweight check",
           )
+        }
         const role = registry.sessions.get(execution.sessionID)
         if (!role) {
           return registry.execution.run(undefined, () => execute(input, execution))
@@ -244,7 +245,9 @@ function foregroundShell(input: unknown): unknown {
  */
 function purgeOwnedEnvironments(registry: EnvironmentRegistry, owner: symbol): Promise<void> {
   for (const [sessionId, environment] of registry.sessions) {
-    if (environment.owner !== owner) continue
+    if (environment.owner !== owner) {
+      continue
+    }
     registry.sessions.delete(sessionId)
     registry.prompts.delete(sessionId)
   }
@@ -402,7 +405,7 @@ function sessionAdapter(
   ])
   return new Proxy(context.session, {
     get(target, key) {
-      if (key === "ownsCompactedTurn")
+      if (key === "ownsCompactedTurn") {
         return (input: { sessionID: string; promptID: string }) => {
           const admission = registry.prompts.get(input.sessionID)
           return (
@@ -411,22 +414,27 @@ function sessionAdapter(
             admission.observed.has(input.promptID)
           )
         }
+      }
       if (key === "foreignAdmission") {
         return foreignAdmission(registry)
       }
       if (key === "holdExecution") {
         return (input: { sessionID: string }) => holdExecution(registry, owner, input.sessionID)
       }
-      if (key === "prompt")
+      if (key === "prompt") {
         return (input: PromptInput, options?: { signal?: AbortSignal }) => {
           if (
             registry.sessions.has(input.sessionID) &&
             registry.prompts.get(input.sessionID)?.requestID !== input.id
-          )
+          ) {
             registry.prompts.set(input.sessionID, { requestID: input.id, observed: new Set() })
+          }
           return target.prompt(input as Parameters<typeof target.prompt>[0], options)
         }
-      if (members.has(key)) return members.get(key)
+      }
+      if (members.has(key)) {
+        return members.get(key)
+      }
       const value: unknown = Reflect.get(target, key, target)
       return typeof value === "function" ? value.bind(target) : value
     },

@@ -55,10 +55,14 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
   const { pool, checkpoint, serialized, contract } = context
   // A worker must recheck the stop flag before claiming each task.
   await repeatSequentially(async () => {
-    if (await runStopRequested(deps)) return
+    if (await runStopRequested(deps)) {
+      return
+    }
     const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
     if (!task) {
-      if (pool.active === 0) return
+      if (pool.active === 0) {
+        return
+      }
       await waitForTaskCompletion(pool)
       return REPEAT
     }
@@ -82,7 +86,9 @@ async function executePoolTask(
     await executeQueuedTask(deps, context)
   } finally {
     context.pool.active -= 1
-    for (const wake of context.pool.wakeups.splice(0)) wake()
+    for (const wake of context.pool.wakeups.splice(0)) {
+      wake()
+    }
   }
 }
 
@@ -96,8 +102,12 @@ function taskIsReady(task: Task, statuses: Map<string, TaskStatus>): boolean {
 }
 
 function taskOutcomeLabel(outcome: TaskOutcome): string {
-  if (outcome.ok) return "landed"
-  if (outcome.stopped) return outcome.detail
+  if (outcome.ok) {
+    return "landed"
+  }
+  if (outcome.stopped) {
+    return outcome.detail
+  }
   return `failed: ${outcome.detail}`
 }
 

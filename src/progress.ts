@@ -68,7 +68,9 @@ export async function readFactoryActivity(
 }
 
 function validActivity(record: unknown): record is FactoryActivity {
-  if (!isPlainRecord(record)) return false
+  if (!isPlainRecord(record)) {
+    return false
+  }
   return (
     STAGES.has(String(record.stage)) &&
     typeof record.label === "string" &&
@@ -90,16 +92,26 @@ export function estimateRemainingMs(
   activity: FactoryActivity,
   now = Date.now(),
 ): number | undefined {
-  if (activity.completed >= activity.total && activity.total > 0) return 0
-  if (activity.total <= 0 || activity.completed <= 0) return undefined
+  if (activity.completed >= activity.total && activity.total > 0) {
+    return 0
+  }
+  if (activity.total <= 0 || activity.completed <= 0) {
+    return undefined
+  }
   const observed = activity.lastProgressAt - activity.startedAt
-  if (!Number.isFinite(observed) || observed < 0) return undefined
+  if (!Number.isFinite(observed) || observed < 0) {
+    return undefined
+  }
   const perUnit = observed / activity.completed
   const idle = now - activity.lastProgressAt
-  if (idle > Math.max(perUnit * STALL_FACTOR, MIN_STALL_MS)) return undefined
+  if (idle > Math.max(perUnit * STALL_FACTOR, MIN_STALL_MS)) {
+    return undefined
+  }
   const remaining = perUnit * (activity.total - activity.completed) - idle
   // Pending work never has zero time left: an overdue estimate is unknown, not done.
-  if (!Number.isFinite(remaining) || remaining <= 0) return undefined
+  if (!Number.isFinite(remaining) || remaining <= 0) {
+    return undefined
+  }
   return remaining <= MAX_REASONABLE_ETA_MS ? remaining : undefined
 }
 
@@ -109,9 +121,13 @@ export function estimateRemainingMs(
  */
 export function formatDuration(durationMs: number): string {
   const seconds = Math.max(0, Math.round(durationMs / MILLISECONDS_PER_SECOND))
-  if (seconds < SECONDS_PER_MINUTE) return `${seconds}s`
+  if (seconds < SECONDS_PER_MINUTE) {
+    return `${seconds}s`
+  }
   const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
-  if (minutes < MINUTES_PER_HOUR) return `${minutes}m ${seconds % SECONDS_PER_MINUTE}s`
+  if (minutes < MINUTES_PER_HOUR) {
+    return `${minutes}m ${seconds % SECONDS_PER_MINUTE}s`
+  }
   const hours = Math.floor(minutes / MINUTES_PER_HOUR)
   return `${hours}h ${minutes % MINUTES_PER_HOUR}m`
 }
@@ -122,8 +138,12 @@ export function formatDuration(durationMs: number): string {
  * total has no completed unit yet to extrapolate from.
  */
 export function formatRemaining(activity: FactoryActivity, now = Date.now()): string {
-  if (activity.total <= 0) return "remaining ∞"
-  if (activity.completed <= 0) return "estimating remaining"
+  if (activity.total <= 0) {
+    return "remaining ∞"
+  }
+  if (activity.completed <= 0) {
+    return "estimating remaining"
+  }
   const remaining = estimateRemainingMs(activity, now)
   return remaining === undefined ? "remaining ∞" : `~${formatDuration(remaining)} remaining`
 }

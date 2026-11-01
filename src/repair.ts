@@ -45,7 +45,9 @@ export async function inspectRunPlanRecord(
   const head = await revParse(worktree, "HEAD")
   const approved = approvedPlanRef(checkpoint)
   const files = await planRecordEntries(worktree, approved, plan.relPath)
-  if (files.size === 0) throw new Error(`approved plan record is unavailable: ${plan.relPath}`)
+  if (files.size === 0) {
+    throw new Error(`approved plan record is unavailable: ${plan.relPath}`)
+  }
   const currentFiles = await planRecordEntries(worktree, head, plan.relPath)
   const documents: RepairDocument[] = []
   const done = new Set(
@@ -54,11 +56,15 @@ export async function inspectRunPlanRecord(
       .map(([id]) => id),
   )
   await forEachSequentially(files, async ([path, entry]) => {
-    if (!progressDocument(path, plan.relPath)) return
+    if (!progressDocument(path, plan.relPath)) {
+      return
+    }
     const current = currentFiles.get(path)
     const id = taskPacketDocument(path, plan.relPath) ? packetFilenameId(basename(path)) : undefined
     const recover = id !== undefined && done.has(id)
-    if (entry.oid === current?.oid && !recover) return
+    if (entry.oid === current?.oid && !recover) {
+      return
+    }
     const approvedText = await gitOk(worktree, ["show", `${approved}:${path}`])
     const text = await recoveredTaskProgress({
       worktree,
@@ -79,7 +85,9 @@ export async function inspectRunPlanRecord(
   })
   const changes = await planRecordIntegrityIssues(worktree, plan.relPath, approved, head)
   changes.push(...documents.filter((doc) => doc.changed).map((doc) => doc.path))
-  if (await planRecordsDirty(worktree, plan.relPath)) changes.push("uncommitted plan-record edits")
+  if (await planRecordsDirty(worktree, plan.relPath)) {
+    changes.push("uncommitted plan-record edits")
+  }
   return { changes: [...new Set(changes)], documents }
 }
 
@@ -95,8 +103,9 @@ function approvedTaskId(path: string, approved: string): string {
   } catch (error) {
     throw new Error(`cannot repair task record ${path}: ${errorMessage(error)}`, { cause: error })
   }
-  if (typeof id !== "string" || id === "")
+  if (typeof id !== "string" || id === "") {
     throw new Error(`cannot repair task record ${path}: approved packet has no task id`)
+  }
   return id
 }
 
@@ -137,21 +146,31 @@ async function verifiedCommittedLanding(options: {
 }): Promise<string | undefined> {
   const { worktree, id, approved, text, head, branch, judge } = options
   const claim = taskClaim(text)
-  if (claim.status !== "done") return undefined
+  if (claim.status !== "done") {
+    return undefined
+  }
   const original = taskClaim(approved)
-  if (original.status === "done" && Object.is(original.mergedAs, claim.mergedAs)) return undefined
-  if (claim.mergedAs !== undefined && claim.mergedAs !== null && typeof claim.mergedAs !== "string")
+  if (original.status === "done" && Object.is(original.mergedAs, claim.mergedAs)) {
+    return undefined
+  }
+  if (
+    claim.mergedAs !== undefined &&
+    claim.mergedAs !== null &&
+    typeof claim.mergedAs !== "string"
+  ) {
     throw new Error(
       `cannot ${judge} task ${id}: committed done record merged_as must be a quoted string (landing commit OID)`,
     )
+  }
   const oid = claim.mergedAs ?? ""
   // A missing or non-commit branch leaves no tip, so the claim fails the refusal below.
   const tip = branch ? await branchHead(worktree, branch).catch(() => undefined) : undefined
   // The branch head is a full commit OID, so equality also refuses abbreviated or symbolic names.
-  if (oid === "" || tip !== oid || !(await isAncestor(worktree, oid, head)))
+  if (oid === "" || tip !== oid || !(await isAncestor(worktree, oid, head))) {
     throw new Error(
       `cannot ${judge} task ${id}: committed done record has unverified landing OID ${oid === "" ? "(empty)" : oid}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
     )
+  }
   return oid
 }
 
@@ -178,7 +197,9 @@ export async function committedTaskLanding(
   const { worktree, checkpoint, planDir, head, judge } = options
   const path = `${planDir}/${taskPacketRelPath(task.file)}`
   const current = await showIfPresent(worktree, head, path)
-  if (current === undefined) return undefined
+  if (current === undefined) {
+    return undefined
+  }
   const approved = await gitOk(worktree, ["show", `${approvedPlanRef(checkpoint)}:${path}`])
   return verifiedCommittedLanding({
     worktree,
@@ -201,7 +222,9 @@ async function recoveredTaskProgress(options: {
   head: string
 }): Promise<string> {
   const { worktree, path, planRelPath, approved, text, checkpoint, head } = options
-  if (!taskPacketDocument(path, planRelPath)) return text
+  if (!taskPacketDocument(path, planRelPath)) {
+    return text
+  }
   const id = approvedTaskId(path, approved)
   const progress = checkpoint.tasks[id]
   if (progress?.stage !== "done") {
@@ -220,10 +243,11 @@ async function recoveredTaskProgress(options: {
     throw new Error(`cannot repair task ${id}: missing landing OID`)
   }
   const recovered = withFrontmatter(text, landedTaskUpdates(progress.landingOid))
-  if (!(await isAncestor(worktree, progress.landingOid, head)))
+  if (!(await isAncestor(worktree, progress.landingOid, head))) {
     throw new Error(
       `cannot repair task ${id}: landing ${progress.landingOid} is not reachable from ${head}`,
     )
+  }
   return recovered
 }
 
@@ -232,7 +256,9 @@ async function commitRunPlanRepair(
   plan: Pick<Plan, "relPath" | "slug">,
 ): Promise<string | undefined> {
   await gitOk(worktree, ["add", "-A", "--", plan.relPath])
-  if (!(await hasStagedChanges(worktree, plan.relPath))) return undefined
+  if (!(await hasStagedChanges(worktree, plan.relPath))) {
+    return undefined
+  }
   await gitOk(worktree, [
     "commit",
     "--only",
@@ -257,14 +283,17 @@ export async function repairRunPlanRecord(
   checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">,
 ): Promise<RunPlanRepair> {
   const { changes, documents } = await inspectRunPlanRecord(worktree, plan, checkpoint)
-  if (changes.length === 0) return { changes }
+  if (changes.length === 0) {
+    return { changes }
+  }
 
   const approved = approvedPlanRef(checkpoint)
   await restorePlanRecord(worktree, plan.relPath, approved)
   await Promise.all(documents.map((doc) => writeFile(join(worktree, doc.path), doc.text)))
   const commit = await commitRunPlanRepair(worktree, plan)
   const remaining = await planRecordIntegrityIssues(worktree, plan.relPath, approved, "HEAD")
-  if (remaining.length > 0)
+  if (remaining.length > 0) {
     throw new Error(`plan-record repair did not close: ${remaining.join("; ")}`)
+  }
   return { changes, commit }
 }

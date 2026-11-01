@@ -66,7 +66,9 @@ export async function executionBaselineIssues(
   const recordPrefix = options.allowPlanWorkingTree ? await planRecordPrefix(root, plan) : undefined
   const unique = new Map<string, BaselineSubject>()
   for (const subject of subjects) {
-    if (!invalid.has(subject.ref)) unique.set(inspectionKey(subject.ref, subject.path), subject)
+    if (!invalid.has(subject.ref)) {
+      unique.set(inspectionKey(subject.ref, subject.path), subject)
+    }
   }
   const inspected = [...unique.values()]
   const outcomes = await mapBounded(
@@ -95,7 +97,9 @@ function checkSubjects(
   integrationRef: string,
 ): BaselineSubject[] {
   const integration = check.tasks.includes(INTEGRATION_EXECUTION)
-  if (!(integration || check.tasks.some((id) => pending.has(id)))) return []
+  if (!(integration || check.tasks.some((id) => pending.has(id)))) {
+    return []
+  }
   const ref = integration ? integrationRef : baselineRef
   const sources = applicableConstraints(check, pending).flatMap((constraint) =>
     constraint.sources.map((path) => ({
@@ -118,17 +122,23 @@ async function baselinePathIssue(
   recordPrefix: string | undefined,
 ): Promise<string | undefined> {
   const tree = await git(root, ["ls-tree", ref, "--", path])
-  if (tree.code !== 0) return `cannot be inspected at baseline '${ref}'`
+  if (tree.code !== 0) {
+    return `cannot be inspected at baseline '${ref}'`
+  }
   const mode = tree.stdout.trim().split(OUTPUT_SEPARATOR)[0]
   if (!mode) {
     // Authoring validation may see plan-owned files before their checkpoint commit;
     // execution readiness in a fresh checkout never relies on an uncommitted tree.
     if (recordPrefix !== undefined && path.startsWith(recordPrefix)) {
       // ENOTDIR (a cited path under a record file) proves absence like ENOENT; other errors fail closed.
-      if ((await lstatIfPresent(join(root, path)))?.isFile() === true) return undefined
+      if ((await lstatIfPresent(join(root, path)))?.isFile() === true) {
+        return undefined
+      }
     }
     return `is absent at baseline '${ref}'; cite only files already tracked there and list future files under the task's touches`
   }
-  if (!REGULAR_FILE_MODES.has(mode)) return `is not a tracked regular file at baseline '${ref}'`
+  if (!REGULAR_FILE_MODES.has(mode)) {
+    return `is not a tracked regular file at baseline '${ref}'`
+  }
   return undefined
 }

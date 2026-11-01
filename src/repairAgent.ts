@@ -90,8 +90,9 @@ export class RepairAgents {
   async start(root: string, input: CommandRequest): Promise<void> {
     this.shutdown.signal.throwIfAborted()
     const previous = this.runs.get(input.sessionID)
-    if (previous?.busy)
+    if (previous?.busy) {
       throw new Error("refused: a repair subagent is already pending in this conversation")
+    }
     const run: RepairRun = {
       root,
       prompt: input.prompt,
@@ -102,7 +103,9 @@ export class RepairAgents {
     // Claim the slot before any await so a racing feedback call cannot claim the superseded run.
     this.runs.set(input.sessionID, run)
     try {
-      if (previous) await this.cancelRun(input.sessionID, previous)
+      if (previous) {
+        await this.cancelRun(input.sessionID, previous)
+      }
       run.cancellation.signal.throwIfAborted()
       await this.spawn(input.sessionID, run)
       run.cancellation.signal.throwIfAborted()
@@ -209,9 +212,12 @@ export class RepairAgents {
   async feedback(parentId: string, signal: AbortSignal): Promise<string> {
     const run = this.runs.get(parentId)
     const child = run?.child
-    if (!(child && admitted(run)))
+    if (!(child && admitted(run))) {
       throw new Error("refused: this conversation has no admitted repair subagent")
-    if (run.busy) throw new Error("refused: repair feedback is already being awaited")
+    }
+    if (run.busy) {
+      throw new Error("refused: repair feedback is already being awaited")
+    }
     run.busy = true
     const { driver, task } = this.orchestration(parentId, run, child, signal)
     let result: Awaited<ReturnType<typeof driveTaskOrchestrator>>
@@ -228,7 +234,9 @@ export class RepairAgents {
       // coordinator finish was confirmed is reported as itself, and the coordinator is released so
       // cancelRun never finishes it twice; only an unconfirmed finish keeps it set for a retry.
       const finished = caught instanceof TaskOrchestratorFailure && caught.coordinatorFinished
-      if (finished) run.child = undefined
+      if (finished) {
+        run.child = undefined
+      }
       let primary = caught
       if (finished) {
         primary = caught.cause
@@ -238,7 +246,9 @@ export class RepairAgents {
     // An unconfirmed finish after the host's terminal outcome keeps the orchestrator's real
     // summary and the coordinator set so cancelRun retries the finish; a confirmed finish
     // releases the coordinator so cancelRun never finishes it again.
-    if (result.cleanupError === undefined) run.child = undefined
+    if (result.cleanupError === undefined) {
+      run.child = undefined
+    }
     const late =
       result.cleanupError === undefined
         ? ""
@@ -250,12 +260,13 @@ export class RepairAgents {
       detail: result.outcome.detail,
       summary: result.summary,
     })
-    if (!result.outcome.ok)
+    if (!result.outcome.ok) {
       throw await this.cleanupFailure(
         parentId,
         run,
         new Error(`${result.outcome.detail}${late}${recorded}`),
       )
+    }
     const verified = `${result.outcome.detail}\n${result.summary}${late}${recorded}`
     // Cleanup failure cannot retract a host-verified repair, but it is reported, never swallowed.
     try {
@@ -355,7 +366,9 @@ export class RepairAgents {
         "repair subagent cleanup failed",
       )
     } finally {
-      if (this.runs.get(parentId) === run) this.runs.delete(parentId)
+      if (this.runs.get(parentId) === run) {
+        this.runs.delete(parentId)
+      }
     }
   }
 

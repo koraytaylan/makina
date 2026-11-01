@@ -25,7 +25,9 @@ function rotateIfLarge(path: string): void {
   } catch {
     return // No file yet: nothing to rotate.
   }
-  if (size > DIAGNOSTICS_ROTATE_BYTES) renameSync(path, `${path}.1`)
+  if (size > DIAGNOSTICS_ROTATE_BYTES) {
+    renameSync(path, `${path}.1`)
+  }
 }
 
 /**
