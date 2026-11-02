@@ -73,14 +73,15 @@ function newMessageTokens(messages: readonly TranscriptMessage[], skip: Set<stri
   const total = emptyTokens()
   // Rows come from host transcripts, so each one is checked as an unknown record before it is read.
   for (const message of messages as readonly unknown[]) {
-    if (!(isPlainRecord(message) && validTokenTotals(message.tokens))) {
-      continue
+    if (
+      isPlainRecord(message) &&
+      validTokenTotals(message.tokens) &&
+      typeof message.id === "string" &&
+      !skip.has(message.id)
+    ) {
+      skip.add(message.id)
+      addTokens(total, message.tokens)
     }
-    if (typeof message.id !== "string" || skip.has(message.id)) {
-      continue
-    }
-    skip.add(message.id)
-    addTokens(total, message.tokens)
   }
   return total
 }

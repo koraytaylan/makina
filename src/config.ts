@@ -388,15 +388,14 @@ function applyModels(models: unknown, config: FactoryConfig): void {
   }
   for (const role of MODEL_ROLES) {
     const model = models[role]
-    if (model === undefined) {
-      continue
+    if (model !== undefined) {
+      if (typeof model !== "string" || !configuredModelPattern.test(model)) {
+        throw new Error(
+          `factory.toml: models.${role} must be a model reference of 1 to ${MAX_CONFIGURED_MODEL_LENGTH} printable characters`,
+        )
+      }
+      config.models[role] = model
     }
-    if (typeof model !== "string" || !configuredModelPattern.test(model)) {
-      throw new Error(
-        `factory.toml: models.${role} must be a model reference of 1 to ${MAX_CONFIGURED_MODEL_LENGTH} printable characters`,
-      )
-    }
-    config.models[role] = model
   }
 }
 

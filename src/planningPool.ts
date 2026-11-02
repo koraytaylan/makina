@@ -7,8 +7,11 @@
 export class PlanningPool {
   private active = 0
   private readonly waiting: Array<() => void> = []
+  private readonly limit: number
 
-  constructor(private readonly limit: number) {}
+  constructor(limit: number) {
+    this.limit = limit
+  }
 
   /** Acquire a cancellable execution slot; the returned release is idempotent. */
   async acquire(signal: AbortSignal): Promise<() => void> {

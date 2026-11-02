@@ -639,16 +639,20 @@ async function runActiveFactory(
   await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
   const activePlan = await loadPlan(join(integrationWorktree, plan.relPath))
   activePlan.relPath = plan.relPath
-  deps = { ...deps, plan: activePlan, recordTokens: tokenRecorder(checkpoint, "integrationTokens") }
-  await adoptCommittedLandings(deps, checkpoint, integrationWorktree)
+  const activeDeps = {
+    ...deps,
+    plan: activePlan,
+    recordTokens: tokenRecorder(checkpoint, "integrationTokens"),
+  }
+  await adoptCommittedLandings(activeDeps, checkpoint, integrationWorktree)
   const pool = createTaskPool(activePlan, checkpoint)
   // Serialize only host-owned plan-branch mutations; role children have independent turns.
   const serialized: LandingSerializer = createSerializer()
   const contract = { plan: activePlan }
-  await runTaskWorkers(deps, { pool, checkpoint, serialized, contract })
+  await runTaskWorkers(activeDeps, { pool, checkpoint, serialized, contract })
   // A task's plan amendment moved the approved contract the integration judges.
   return finalizeFactoryRun(
-    { ...deps, plan: contract.plan },
+    { ...activeDeps, plan: contract.plan },
     {
       ...pool,
       checkpoint,

@@ -1059,16 +1059,16 @@ function applyTreeEdits(entries: TreeEntry[], edits: Map<string, TreeEdit>): Tre
     const index = result.findIndex((candidate) => candidate.path === name)
     if (index < 0) {
       result.push({ mode: edit.type === "tree" ? TREE_MODE : BLOB_MODE, ...edit, path: name })
-      continue
+    } else {
+      const entry = result[index]!
+      if (edit.type === "tree" && entry.mode !== TREE_MODE) {
+        throw new Error(`refused: plan record path is not a tree: ${name}`)
+      }
+      if (edit.type === "blob" && entry.mode !== BLOB_MODE && entry.mode !== EXECUTABLE_BLOB_MODE) {
+        throw new Error(`refused: plan record path has an unsafe mode: ${name}`)
+      }
+      result[index] = { ...entry, oid: edit.oid }
     }
-    const entry = result[index]!
-    if (edit.type === "tree" && entry.mode !== TREE_MODE) {
-      throw new Error(`refused: plan record path is not a tree: ${name}`)
-    }
-    if (edit.type === "blob" && entry.mode !== BLOB_MODE && entry.mode !== EXECUTABLE_BLOB_MODE) {
-      throw new Error(`refused: plan record path has an unsafe mode: ${name}`)
-    }
-    result[index] = { ...entry, oid: edit.oid }
   }
   return result
 }

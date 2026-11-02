@@ -31,10 +31,10 @@ function expandInitializationPath(path: string): string {
 /** Initialize the current checkout or an explicit path, returning its canonical directory for session movement. */
 async function initializeMakina(
   directory: string,
-  folder = "",
+  folder: string | undefined,
   toolCalling: ToolCalling,
 ): Promise<{ directory: string; report: string }> {
-  const { root, isRoot } = await initializationDirectory(directory, folder)
+  const { root, isRoot } = await initializationDirectory(directory, folder ?? "")
   // Explicit paths initialize that folder, not an enclosing repository.
   if (!isRoot) {
     await gitOk(root, ["init", "-q", "-b", "main"])

@@ -154,7 +154,11 @@ class PlanningApi {
   emptiedExecutionTracked?: string
   emptiedExecutionClean?: boolean
 
-  constructor(private readonly root: string) {}
+  private readonly root: string
+
+  constructor(root: string) {
+    this.root = root
+  }
 
   create(input: Record<string, unknown> = {}): Promise<{ id: string }> {
     const id = crypto.randomUUID()
@@ -1188,14 +1192,16 @@ test("discovery rejection, cached duplicate and model unavailability create no b
 
 /** A host that reports one invoking conversation's location in a caller-chosen shape. */
 class LocationShapeApi extends PlanningApi {
-  constructor(
-    root: string,
-    private readonly invokingSession: string,
-    private readonly location: unknown,
-    /** An older host's legacy `directory` field, reported beside the location. */
-    private readonly legacyDirectory?: unknown,
-  ) {
+  private readonly invokingSession: string
+  private readonly location: unknown
+  /** An older host's legacy `directory` field, reported beside the location. */
+  private readonly legacyDirectory?: unknown
+
+  constructor(root: string, invokingSession: string, location: unknown, legacyDirectory?: unknown) {
     super(root)
+    this.invokingSession = invokingSession
+    this.location = location
+    this.legacyDirectory = legacyDirectory
   }
   override get(input: { sessionID: string }): Promise<Record<string, unknown>> {
     if (input.sessionID !== this.invokingSession) {

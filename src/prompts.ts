@@ -202,19 +202,18 @@ async function collectInstructionFiles(root: string, paths: string[]): Promise<I
   const dirs = new Set<string>([root])
   for (const path of paths) {
     const start = literalClaimPrefix(path)
-    if (start === REPOSITORY_ROOT) {
-      continue
-    }
-    // Start at the claim itself: a directory claim governs by its own
-    // instructions, and a file claim's `<file>/AGENTS.md` probe is simply absent.
-    let dir = join(root, start)
-    while (dir !== root) {
-      dirs.add(dir)
-      const parent = dirname(dir)
-      if (parent === dir) {
-        break
+    if (start !== REPOSITORY_ROOT) {
+      // Start at the claim itself: a directory claim governs by its own
+      // instructions, and a file claim's `<file>/AGENTS.md` probe is simply absent.
+      let dir = join(root, start)
+      while (dir !== root) {
+        dirs.add(dir)
+        const parent = dirname(dir)
+        if (parent === dir) {
+          break
+        }
+        dir = parent
       }
-      dir = parent
     }
   }
   const candidates = [...dirs].flatMap((dir) => [

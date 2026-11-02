@@ -17,11 +17,10 @@ export function dependencyAncestors(
   const ancestors = new Set<string>()
   const pending = [...task.dependsOn]
   for (let id = pending.pop(); id !== undefined; id = pending.pop()) {
-    if (ancestors.has(id)) {
-      continue
+    if (!ancestors.has(id)) {
+      ancestors.add(id)
+      pending.push(...(byId.get(id)?.dependsOn ?? []))
     }
-    ancestors.add(id)
-    pending.push(...(byId.get(id)?.dependsOn ?? []))
   }
   return ancestors
 }

@@ -129,11 +129,13 @@ async function baselinePathIssue(
   if (!mode) {
     // Authoring validation may see plan-owned files before their checkpoint commit;
     // execution readiness in a fresh checkout never relies on an uncommitted tree.
-    if (recordPrefix !== undefined && path.startsWith(recordPrefix)) {
-      // ENOTDIR (a cited path under a record file) proves absence like ENOENT; other errors fail closed.
-      if ((await lstatIfPresent(join(root, path)))?.isFile() === true) {
-        return undefined
-      }
+    // ENOTDIR (a cited path under a record file) proves absence like ENOENT; other errors fail closed.
+    if (
+      recordPrefix !== undefined &&
+      path.startsWith(recordPrefix) &&
+      (await lstatIfPresent(join(root, path)))?.isFile() === true
+    ) {
+      return undefined
     }
     return `is absent at baseline '${ref}'; cite only files already tracked there and list future files under the task's touches`
   }

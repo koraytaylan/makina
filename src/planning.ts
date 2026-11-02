@@ -477,13 +477,20 @@ class Planning {
   /** Records every planning session this host spawns, so unload interrupts any that is still live. */
   private readonly tracking: Omit<TrackedSessionDeps, "api">
 
+  private readonly api: SessionApi
+  private readonly modelExists: ReadinessModelLookup
+  /** Receives host diagnostics, such as a discovery checkout cleanup step that failed. */
+  private readonly log: (message: string) => void
+
   constructor(
-    private readonly api: SessionApi,
-    private readonly modelExists: ReadinessModelLookup,
-    /** Receives host diagnostics, such as a discovery checkout cleanup step that failed. */
-    private readonly log: (message: string) => void,
+    api: SessionApi,
+    modelExists: ReadinessModelLookup,
+    log: (message: string) => void,
     options: PlanningOptions,
   ) {
+    this.api = api
+    this.modelExists = modelExists
+    this.log = log
     this.toolCalling = options.toolCalling
     this.tracking = options.tracking ?? {}
   }

@@ -71,15 +71,15 @@ function closingBrace(text: string, open: number, closes: Map<number, number>): 
     if (close === undefined) {
       stack.push(frame)
       frame = { start: frame.index, index: frame.index + 1, inString: false, escaped: false }
-      continue
+    } else {
+      closes.set(frame.start, close)
+      const parent = stack.pop()
+      if (!parent) {
+        return close
+      }
+      // The parent rescans the nested brace and now finds its memoized result.
+      frame = parent
     }
-    closes.set(frame.start, close)
-    const parent = stack.pop()
-    if (!parent) {
-      return close
-    }
-    // The parent rescans the nested brace and now finds its memoized result.
-    frame = parent
   }
 }
 
@@ -142,14 +142,13 @@ export function someNestedRecord(
   const pending: unknown[] = [raw]
   while (pending.length > 0) {
     const node = pending.pop()
-    if (typeof node !== "object" || node === null) {
-      continue
-    }
-    if (!Array.isArray(node) && predicate(node as Record<string, unknown>)) {
-      return true
-    }
-    for (const child of Object.values(node)) {
-      pending.push(child)
+    if (!(typeof node !== "object" || node === null)) {
+      if (!Array.isArray(node) && predicate(node as Record<string, unknown>)) {
+        return true
+      }
+      for (const child of Object.values(node)) {
+        pending.push(child)
+      }
     }
   }
   return false

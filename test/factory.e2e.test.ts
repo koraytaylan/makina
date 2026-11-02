@@ -377,7 +377,10 @@ class FakeApi {
 
   private readonly sessions = new Map<string, FakeSession>()
 
-  constructor(private readonly script: Script) {
+  private readonly script: Script
+
+  constructor(script: Script) {
+    this.script = script
     this.session("fake-parent", "invoking session", "")
   }
 
@@ -2868,18 +2871,16 @@ test(
         // Integration reviewers verify like architects but may never edit, delegate or start
         // lifecycle runs.
         expect(role.permissions).toEqual(READ_ONLY_ARCHITECT_RULES)
-        continue
-      }
-      if (title.startsWith("Architect:")) {
+      } else if (title.startsWith("Architect:")) {
         expect(role.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
-        continue
+      } else {
+        expect(role.permissions).toContainEqual({
+          action: "shell",
+          resource: "*",
+          effect: "deny",
+        })
+        expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
       }
-      expect(role.permissions).toContainEqual({
-        action: "shell",
-        resource: "*",
-        effect: "deny",
-      })
-      expect(role.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
     }
     expect(h.api.prompts).toContainEqual(expect.stringContaining("# Host task gate evidence"))
   },

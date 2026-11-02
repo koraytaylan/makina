@@ -309,15 +309,14 @@ function locateRollupRow(lines: string[], slug: string): BoardRowLocation {
   const numbered: { index: number; cells: string[]; plan?: string }[] = []
   for (const [index, line] of lines.entries()) {
     const cells = rollupCells(line)
-    if (cells === undefined) {
-      continue
-    }
-    const plan = rollupRowPlan(cells)
-    if (plan === slug) {
-      named.push({ index, cells })
-    }
-    if (cells[ROLLUP_NUMBER_CELL] === number) {
-      numbered.push({ index, cells, plan })
+    if (cells !== undefined) {
+      const plan = rollupRowPlan(cells)
+      if (plan === slug) {
+        named.push({ index, cells })
+      }
+      if (cells[ROLLUP_NUMBER_CELL] === number) {
+        numbered.push({ index, cells, plan })
+      }
     }
   }
   if (named.length > 1) {

@@ -245,8 +245,8 @@ function visitChain(root: Node, state: Traversal): void {
 function propagateBlocked(nodes: Node[]): void {
   const blocked = nodes.filter((node) => node.reasons.size > 0)
   const queued = new Set(blocked)
-  for (let index = 0; index < blocked.length; index += 1) {
-    for (const dependent of blocked[index]?.dependents ?? []) {
+  for (const node of blocked) {
+    for (const dependent of node.dependents) {
       dependent.reasons.add("upstream-unresolved")
       if (!queued.has(dependent)) {
         queued.add(dependent)
@@ -259,15 +259,14 @@ function propagateBlocked(nodes: Node[]): void {
 function assignWaves(finished: Node[]): number {
   let waveCount = 0
   for (const node of finished) {
-    if (node.reasons.size > 0) {
-      continue
+    if (!(node.reasons.size > 0)) {
+      let wave = 0
+      for (const dependency of node.dependencies) {
+        wave = Math.max(wave, (dependency.wave ?? 0) + 1)
+      }
+      node.wave = wave
+      waveCount = Math.max(waveCount, wave + 1)
     }
-    let wave = 0
-    for (const dependency of node.dependencies) {
-      wave = Math.max(wave, (dependency.wave ?? 0) + 1)
-    }
-    node.wave = wave
-    waveCount = Math.max(waveCount, wave + 1)
   }
   return waveCount
 }
@@ -453,18 +452,18 @@ function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): T
     const raw = row.task.workstream
     if (raw === undefined || raw.trim() === "") {
       fallback.rows.push(row)
-      continue
-    }
-    let group = named.get(raw)
-    if (!group) {
-      group = {
-        key: JSON.stringify({ workstream: raw }),
-        label: truncateLabel(raw, COMPACT_LABEL_LIMIT),
-        rows: [],
+    } else {
+      let group = named.get(raw)
+      if (!group) {
+        group = {
+          key: JSON.stringify({ workstream: raw }),
+          label: truncateLabel(raw, COMPACT_LABEL_LIMIT),
+          rows: [],
+        }
+        named.set(raw, group)
       }
-      named.set(raw, group)
+      group.rows.push(row)
     }
-    group.rows.push(row)
   }
   const groups = [...named.keys()].toSorted().flatMap((raw) => {
     const group = named.get(raw)

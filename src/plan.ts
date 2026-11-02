@@ -519,14 +519,13 @@ async function loadPlanTasks(
   const seen = new Set<string>()
   for (const result of results) {
     issues.push(...result.issues)
-    if (!result.task) {
-      continue
+    if (result.task) {
+      if (seen.has(result.task.id)) {
+        issues.push(`duplicate task id '${result.task.id}'`)
+      }
+      seen.add(result.task.id)
+      tasks.push(result.task)
     }
-    if (seen.has(result.task.id)) {
-      issues.push(`duplicate task id '${result.task.id}'`)
-    }
-    seen.add(result.task.id)
-    tasks.push(result.task)
   }
   return { tasks, issues }
 }
@@ -643,9 +642,7 @@ function invariantIds(architecture: string): Set<string> {
     const heading = h2Name(line)
     if (heading !== undefined) {
       inside = namesSection(heading, "Invariants")
-      continue
-    }
-    if (inside) {
+    } else if (inside) {
       for (const match of line.matchAll(INVARIANT_ROW_PATTERN)) {
         ids.add(match[1])
       }
@@ -796,14 +793,13 @@ function sharedClaim(
 ): { left: string; right: string } | undefined {
   for (const left of task.touches) {
     for (const right of other.touches) {
-      if (isLockfile(left) || isLockfile(right)) {
-        continue
-      }
-      const conflict = authoring
-        ? touchesOverlap(canonicalTouch(left), canonicalTouch(right))
-        : left === right
-      if (conflict) {
-        return { left, right }
+      if (!(isLockfile(left) || isLockfile(right))) {
+        const conflict = authoring
+          ? touchesOverlap(canonicalTouch(left), canonicalTouch(right))
+          : left === right
+        if (conflict) {
+          return { left, right }
+        }
       }
     }
   }
@@ -817,24 +813,24 @@ function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
   for (const [index, task] of tasks.entries()) {
     for (const other of tasks.slice(index + 1)) {
       if (
-        task.kind === "chore" ||
-        other.kind === "chore" ||
-        ancestors.get(task.id)?.has(other.id) ||
-        ancestors.get(other.id)?.has(task.id)
+        !(
+          task.kind === "chore" ||
+          other.kind === "chore" ||
+          ancestors.get(task.id)?.has(other.id) ||
+          ancestors.get(other.id)?.has(task.id)
+        )
       ) {
-        continue
+        const shared = sharedClaim(task, other, authoring)
+        if (shared) {
+          const claim =
+            canonicalTouch(shared.left) === canonicalTouch(shared.right)
+              ? `both claim '${shared.left}'`
+              : `claim overlapping paths '${shared.left}' and '${shared.right}'`
+          issues.push(
+            `tasks '${task.id}' and '${other.id}' ${claim} — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split`,
+          )
+        }
       }
-      const shared = sharedClaim(task, other, authoring)
-      if (!shared) {
-        continue
-      }
-      const claim =
-        canonicalTouch(shared.left) === canonicalTouch(shared.right)
-          ? `both claim '${shared.left}'`
-          : `claim overlapping paths '${shared.left}' and '${shared.right}'`
-      issues.push(
-        `tasks '${task.id}' and '${other.id}' ${claim} — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split`,
-      )
     }
   }
   return issues

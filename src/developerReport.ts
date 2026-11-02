@@ -56,23 +56,22 @@ function removalBounds(text: string, spans: JsonSpan[]): JsonSpan[] {
     const inside = spans.filter(
       ([start, end]) => start >= fence.contentStart && end <= fence.contentEnd,
     )
-    if (inside.length === 0) {
-      continue
-    }
-    for (const span of inside) {
-      claimed.add(span)
-    }
-    let cursor = fence.contentStart
-    let emptied = true
-    for (const [start, end] of inside) {
-      emptied &&= WHITESPACE_ONLY.test(text.slice(cursor, start))
-      cursor = end
-    }
-    emptied &&= WHITESPACE_ONLY.test(text.slice(cursor, fence.contentEnd))
-    if (emptied) {
-      removals.push([fence.start, fence.end])
-    } else {
-      removals.push(...inside)
+    if (inside.length !== 0) {
+      for (const span of inside) {
+        claimed.add(span)
+      }
+      let cursor = fence.contentStart
+      let emptied = true
+      for (const [start, end] of inside) {
+        emptied &&= WHITESPACE_ONLY.test(text.slice(cursor, start))
+        cursor = end
+      }
+      emptied &&= WHITESPACE_ONLY.test(text.slice(cursor, fence.contentEnd))
+      if (emptied) {
+        removals.push([fence.start, fence.end])
+      } else {
+        removals.push(...inside)
+      }
     }
   }
   removals.push(...spans.filter((span) => !claimed.has(span)))

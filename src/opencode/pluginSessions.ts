@@ -245,11 +245,10 @@ function foregroundShell(input: unknown): unknown {
  */
 function purgeOwnedEnvironments(registry: EnvironmentRegistry, owner: symbol): Promise<void> {
   for (const [sessionId, environment] of registry.sessions) {
-    if (environment.owner !== owner) {
-      continue
+    if (environment.owner === owner) {
+      registry.sessions.delete(sessionId)
+      registry.prompts.delete(sessionId)
     }
-    registry.sessions.delete(sessionId)
-    registry.prompts.delete(sessionId)
   }
   for (const hold of registry.holds.values()) {
     if (hold.owner === owner) {

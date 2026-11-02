@@ -2475,8 +2475,11 @@ class LockSnapshotSessions extends CommandSessions {
   /** Lock files seen when the started notice was delivered; undefined until then. */
   locksAtStart?: string[]
 
-  constructor(private readonly controlDir: string) {
+  private readonly controlDir: string
+
+  constructor(controlDir: string) {
     super()
+    this.controlDir = controlDir
   }
 
   override synthetic(input: Record<string, unknown>): Promise<unknown> {
