@@ -755,7 +755,7 @@ remain unchanged; only explicit `/makina-approve` lands the reviewed batch,
 always by squash regardless of the implementation factory's `land_strategy`.
 
 The plan directory follows the Makina authoring contract
-(`PLAN.md` with frontmatter `objective`, `depends_on`, `status`, the plan-level
+(`PLAN.md` with frontmatter `objective`, `depends_on`, `status`, `toolchains`, the plan-level
 scope below it, `ARCHITECTURE.md` with `## Invariants` / `## State` /
 `## Untrusted inputs`, `STATUS.md`, and `tasks/WWSS-*.md` with frontmatter
 `id`, `title`, `workstream` (a quoted four-digit string such as `"0100"`), `kind`,
@@ -973,6 +973,7 @@ checks:
 
 ```yaml
 # PLAN.md frontmatter (automatically integration-scoped)
+toolchains: [bun, bunx, git]
 checks:
   - name: lint
     command: bun run check
@@ -988,6 +989,20 @@ invalid scopes and no-op packet checks fail closed, and worker-supplied command
 text never grants authority; task-local names may repeat across packets.
 The host supplies their actual checkout-bound output to task review and reruns
 packet proofs with the group checks on the combined integration tree.
+
+`toolchains` lists every program the plan's checks, setup, witnesses and
+architect diagnostics run from a shell. Planning authors discover it from the
+repository's build files and checks, and the host checks it during authoring
+and approval: each name must resolve on the login `PATH`, and a check whose
+program is installed under your home directory but not listed is refused with
+the program's name. Roles' sandboxed shells keep only these toolchains (see
+[Role confinement](#role-confinement)). A run that finds a program missing
+recovers through a plan amendment that adds it, which the host checks the same
+way; a task amendment that only adds toolchains does not use up the task's one
+contract amendment (up to three such refunds per task). A plan approved before
+`toolchains` existed keeps every home toolchain. Planning authors cannot read
+your local `.makina/factory.toml`, so the plan owner's prompt lists its
+configured gates.
 Planning authors and reviewers must establish a permitted focused proof route,
 expected named tests/output, authorized setup ownership, and feasible architect
 takeover without changing approved scope; shell access, dependency installs or
@@ -1089,9 +1104,9 @@ missing `core.worktree`, and nothing is guessed. Without bubblewrap, a write a r
 makes to that main working tree is detected after its command runs, not prevented:
 the file stays written, the command fails with the refusal, and the role must restore it.
 
-Every implementation and repair role (developers, reviewers, architects, the
-task orchestrator and the repair coordinator, architect and reviewer) is
-confined further, to its own checkout and nothing else, so a run spends no
+Every factory role (planning roles, developers, reviewers, architects, the task
+orchestrator and the repair coordinator, architect and reviewer) is confined
+further, to its own checkout and nothing else, so a run spends no
 tokens wandering into Makina's code, OpenCode's database or logs, other
 projects or your home directory:
 
@@ -1109,19 +1124,29 @@ projects or your home directory:
   -c <command>`: system directories stay visible, but your home, `/home`,
   `/root`, `/tmp`, `/var/tmp`, `/mnt`, `/media`, `/srv`, `/run/user` and the
   repository's main working tree are empty, and only the checkout, its Git
-  directories, its `TMPDIR` build directory, your Git configuration and the
-  toolchains installed under your home are bound back. A toolchain is the tool
-  root of each home `PATH` entry (`~/.cargo` for `~/.cargo/bin`, but only
-  `~/.local/bin` itself for `~/.local/bin`) and `CARGO_HOME`, `RUSTUP_HOME`,
-  `GOPATH`, `BUN_INSTALL` and `NVM_DIR`; a tree that is, holds or lies inside
+  directories, its `TMPDIR` build directory, your Git configuration, the trees
+  its spawn names readable (a plan amendment architect reads the blocked task's
+  worktree) and the plan's declared toolchains are bound back. A declared
+  program keeps the tool root of its directory and of its link's target
+  (`~/.cargo` for `~/.cargo/bin/cargo`, but only `~/.local/bin` itself for
+  `~/.local/bin`) and its known data homes (`RUSTUP_HOME` for the rustup
+  proxies, `GOPATH`, `BUN_INSTALL`, `NVM_DIR`). A run without declared
+  toolchains (an older plan, a repair) keeps every home `PATH` entry's tool
+  root and `CARGO_HOME`, `RUSTUP_HOME`, `GOPATH`, `BUN_INSTALL` and `NVM_DIR`.
+  A tree that is, holds or lies inside
   OpenCode's, Makina's or Claude Code's own directories, the plugin's code or
   the repository is never bound. The shell has its own process namespace, so
-  no other process's files are reachable through `/proc`. Without a bubblewrap
-  that can create a process namespace, such a role runs no raw shell at all.
+  no other process's files are reachable through `/proc`. When Git in the
+  checkout signs commits or tags, the shell also keeps what signing needs: the
+  GnuPG home and the agent's `/run/user/<uid>/gnupg` socket directory for
+  OpenPGP, or the `SSH_AUTH_SOCK` socket and the signing key file for SSH.
+  Without a bubblewrap that can create a process namespace, the shell keeps the
+  plain write confinement above instead, so an architect never loses its shell;
+  its file tools stay confined either way.
 
 Confinement is a guardrail against a model working in the wrong place, not a
-security boundary: planning roles are not confined, and every role keeps the
-network.
+security boundary: every role keeps the network, and planning roles keep web
+fetch and search.
 
 ## Model
 

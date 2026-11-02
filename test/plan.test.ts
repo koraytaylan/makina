@@ -59,7 +59,7 @@ const TASK = (name: string, id: string, overrides: Record<string, string> = {}) 
 })
 
 /** A minimal authored PLAN.md: authoring validation requires a stated objective. */
-const DEFAULT_PLAN = "---\nobjective: test the plan\n---\n# scope\n"
+const DEFAULT_PLAN = "---\ntoolchains: [bun, git]\nobjective: test the plan\n---\n# scope\n"
 
 /** Write a plan of `tasks`, whose `body` is each packet's `Done when:` proof sentence. */
 async function makePlan(
@@ -183,7 +183,7 @@ test("loads approval-bound task and integration proofs with location-assigned sc
   const planDir = await makePlan(
     [TASK("0101-a.md", "a", { checks: '[{name: unit, command: "cargo test -p a"}]' })],
     {
-      plan: '---\nobjective: Prove a\nchecks: [{name: group, command: "cargo test"}]\n---\n# Scope\n',
+      plan: '---\ntoolchains: [bun, git]\nobjective: Prove a\nchecks: [{name: group, command: "cargo test"}]\n---\n# Scope\n',
     },
   )
   const plan = await loadPlan(planDir)
@@ -674,7 +674,7 @@ describe("unknown frontmatter keys", () => {
 
   test("a misspelled PLAN.md key is an authoring issue", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a")], {
-      plan: '---\nobjective: Prove a\npreflight_check: [{name: p, command: "cargo test"}]\n---\n',
+      plan: '---\ntoolchains: [bun, git]\nobjective: Prove a\npreflight_check: [{name: p, command: "cargo test"}]\n---\n',
     })
     const { issues } = await validatePlan(planDir)
     expect(issues).toHaveLength(1)
@@ -683,7 +683,7 @@ describe("unknown frontmatter keys", () => {
 
   test("structural loading still accepts an approved plan with an extra key", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a", { owner: "team" })], {
-      plan: "---\nobjective: Prove a\nnotes: legacy\n---\n",
+      plan: "---\ntoolchains: [bun, git]\nobjective: Prove a\nnotes: legacy\n---\n",
     })
     expect((await loadPlan(planDir)).tasks[0].id).toBe("a")
     expect((await validatePlan(planDir, { authoring: false })).issues).toEqual([])
@@ -693,7 +693,7 @@ describe("unknown frontmatter keys", () => {
 describe("unknown keys inside proof entries", () => {
   test("a misspelled key inside a PLAN.md proof entry is an authoring issue", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a")], {
-      plan: '---\nobjective: Prove a\nchecks: [{name: c, command: "cargo test", scope: integration}]\npreflight_checks: [{name: p, command: "cargo check"}, {name: q, command: "cargo test", timout_ms: 600000}]\nsetup_checks: [{name: s, command: "cargo fetch", input: [Cargo.lock]}]\n---\n',
+      plan: '---\ntoolchains: [bun, git]\nobjective: Prove a\nchecks: [{name: c, command: "cargo test", scope: integration}]\npreflight_checks: [{name: p, command: "cargo check"}, {name: q, command: "cargo test", timout_ms: 600000}]\nsetup_checks: [{name: s, command: "cargo fetch", input: [Cargo.lock]}]\n---\n',
     })
     const { plan, issues } = await validatePlan(planDir)
     expect(plan).toBeUndefined()
@@ -720,7 +720,7 @@ describe("unknown keys inside proof entries", () => {
     const planDir = await makePlan(
       [TASK("0101-a.md", "a", { checks: '[{name: t, command: "cargo test -p a", note: x}]' })],
       {
-        plan: '---\nobjective: Prove a\nchecks: [{name: c, command: "cargo test", owner: x}]\n---\n',
+        plan: '---\ntoolchains: [bun, git]\nobjective: Prove a\nchecks: [{name: c, command: "cargo test", owner: x}]\n---\n',
       },
     )
     expect((await loadPlan(planDir)).tasks[0].checks?.[0].name).toBe("t")

@@ -32,17 +32,21 @@ const REVIEW_DENIED = [
 /** Nested lifecycle runs a repair architect is denied; makina_repair stays for locked recovery. */
 const ARCHITECT_DENIED = ["makina_implement", "makina_repair_feedback", "makina_plan"]
 
-/** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout. */
-const TOOL_OUTPUT_GLOB = /\/opencode\/tool-output\/\*$/u
+/** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout, and all below it. */
+const TOOL_OUTPUT_GLOBS = [
+  /\/opencode\/tool-output$/u,
+  /\/opencode\/tool-output\/\*$/u,
+  /\/opencode\/tool-output\/\*\*$/u,
+]
 
 /** The checkout-only rules every repair role ends with, as OpenCode receives them. */
 const CHECKOUT_ONLY_RULES = [
   { action: "external_directory", resource: "*", effect: "deny" },
-  {
+  ...TOOL_OUTPUT_GLOBS.map((glob) => ({
     action: "external_directory",
-    resource: expect.stringMatching(TOOL_OUTPUT_GLOB),
+    resource: expect.stringMatching(glob),
     effect: "allow",
-  },
+  })),
 ]
 
 /** The exact rules a repair architect must be created with: allow-all, then each lifecycle denial. */

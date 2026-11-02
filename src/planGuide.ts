@@ -39,7 +39,10 @@ task packets, and durable progress records; it is not a monolithic checklist.
 
 Each numbered plan directory contains:
 
-- PLAN.md: YAML frontmatter objective, depends_on (sibling plan names), status, and
+- PLAN.md: YAML frontmatter objective, depends_on (sibling plan names), status,
+  toolchains (every program the plan's checks and roles run from a shell, such
+  as cargo or node: roles' sandboxed shells keep only these and system tools,
+  and the host checks each resolves on the login PATH), and
   nonempty checks (named full/group commands executed by the host at integration);
   the body defines scope, non-goals, constraints, and acceptance requirements.
 - ARCHITECTURE.md: explicit ## Invariants, ## State, and ## Untrusted inputs

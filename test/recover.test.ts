@@ -639,7 +639,7 @@ test("a repository change during the final continuation proof is rejected after 
 async function repairFeasibilityManifest(root: string): Promise<void> {
   await writeFile(
     join(root, REL, "PLAN.md"),
-    `---\nobjective: Restore exports\nchecks: [{name: integration, command: "git diff --check"}]\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: ${JSON.stringify(
+    `---\ntoolchains: [bun, git]\nobjective: Restore exports\nchecks: [{name: integration, command: "git diff --check"}]\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: ${JSON.stringify(
       [
         ...["a", "b"].map((id) => ({
           name: `${id}-route`,

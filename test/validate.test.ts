@@ -191,7 +191,7 @@ test.each(["../outside", "0001-x", "0002-a, 0002-a"])(
     ])
     await writeFile(
       join(planDir, "PLAN.md"),
-      `---\nobjective: x\ndepends_on: [${dependencies}]\n---\n`,
+      `---\ntoolchains: [bun, git]\nobjective: x\ndepends_on: [${dependencies}]\n---\n`,
     )
     expect((await validatePlan(planDir)).plan).toBeUndefined()
   },
@@ -427,10 +427,42 @@ describe("authored PLAN.md must state its objective", () => {
     const planDir = await planFixture([
       { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
     ])
-    await writeFile(join(planDir, "PLAN.md"), `---\n${frontmatter}\n---\n# Plan\n`)
+    await writeFile(
+      join(planDir, "PLAN.md"),
+      `---\ntoolchains: [git]\n${frontmatter}\n---\n# Plan\n`,
+    )
     const { plan, issues } = await validatePlan(planDir)
     expect(plan).toBeUndefined()
     expect(issues).toEqual(["PLAN.md: objective must be a non-empty string"])
     expect((await loadPlan(planDir)).tasks).toHaveLength(1)
+  })
+})
+
+describe("authored PLAN.md must declare its toolchains", () => {
+  test("a PLAN.md without toolchains is refused when authoring but loads structurally", async () => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
+    ])
+    await writeFile(join(planDir, "PLAN.md"), "---\nobjective: Prove a\n---\n# Plan\n")
+    const { plan, issues } = await validatePlan(planDir)
+    expect(plan).toBeUndefined()
+    expect(issues).toHaveLength(1)
+    expect(issues[0]).toStartWith("PLAN.md: toolchains must list every program")
+    expect((await loadPlan(planDir)).toolchains).toBeUndefined()
+  })
+
+  test("a declared list loads onto the plan, and a malformed one is refused even structurally", async () => {
+    const planDir = await planFixture([
+      { name: "0101-a.md", frontmatter: packetFrontmatter(), body: BODY },
+    ])
+    await writeFile(
+      join(planDir, "PLAN.md"),
+      "---\ntoolchains: [cargo, git]\nobjective: Prove a\n---\n",
+    )
+    expect((await validatePlan(planDir)).plan?.toolchains).toEqual(["cargo", "git"])
+    await writeFile(join(planDir, "PLAN.md"), "---\ntoolchains: cargo\nobjective: Prove a\n---\n")
+    expect((await validatePlan(planDir)).issues).toContain(
+      "PLAN.md: toolchains must be a list of program names (cargo, git, node, ...)",
+    )
   })
 })

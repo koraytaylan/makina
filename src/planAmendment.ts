@@ -35,7 +35,7 @@ import {
 } from "./git.ts"
 import { assertIntegrationPacket } from "./integrationReview.ts"
 import { parseJsonText } from "./jsonSpans.ts"
-import { loadPlan } from "./plan.ts"
+import { loadPlan, readFrontmatter } from "./plan.ts"
 import { inPathTree, planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import {
@@ -43,8 +43,10 @@ import {
   planAmendmentPacket,
   taskPlanAmendmentPacket,
 } from "./prompts.ts"
+import { executionPathVariables } from "./runShell.ts"
 import { mapBounded } from "./sequential.ts"
 import { isSessionLostError, promptAndExtract, roleMilestone } from "./sessions.ts"
+import { toolchainIssues } from "./toolchains.ts"
 import type {
   Checkpoint,
   FactoryConfig,
@@ -63,6 +65,9 @@ import { findingPath } from "./verdict.ts"
  * amendment or a later fix can itself leave the record contradicting the code.
  */
 const MAX_PLAN_AMENDMENT_ATTEMPTS = 1
+
+/** Toolchain-only amendments a task may have refunded before one counts as its escalation. */
+const MAX_TOOLCHAIN_AMENDMENTS = 3
 
 /** Trailing separators on a checkout path, so a finding inside it is relativized exactly once. */
 const TRAILING_SEPARATOR_PATTERN = /\/+$/u
@@ -213,6 +218,8 @@ async function amendPlanForTask(options: {
         packet,
         commitMessage: `docs(plan): record architect-authorized amendment for task ${taskId}`,
         subject: "blocker",
+        // The packet sends the architect to the blocked task's preserved implementation.
+        readable: [taskWorktree],
       },
       () => {
         tstate.amendmentAttempts = Math.max(0, (tstate.amendmentAttempts ?? 0) - 1)
@@ -224,9 +231,57 @@ async function amendPlanForTask(options: {
   }
   if (amended.plan) {
     deps.log(`task ${taskId}: architect recorded an authorized plan-record amendment`)
+    await refundToolchainAmendment(deps, checkpoint, { taskId, tstate, amended: amended.plan })
     return { plan: amended.plan }
   }
   return { blocked: noAmendmentReason(amended.report) }
+}
+
+/**
+ * A plan's approved contract without its toolchains: what it requires, not where it was loaded from
+ * or how far the run has progressed (plan and task status, landings).
+ */
+function contractWithoutToolchains(plan: Plan): object {
+  const { toolchains: _toolchains, dir: _dir, status: _status, scope, tasks, ...contract } = plan
+  // The scope text carries the PLAN.md frontmatter, whose other keys are already parsed fields.
+  const { toolchains: _declared, status: _planStatus, ...meta } = readFrontmatter(scope)?.meta ?? {}
+  return {
+    ...contract,
+    scope: readFrontmatter(scope)?.body ?? scope,
+    meta,
+    tasks: tasks.map(({ status: _taskStatus, mergedAs: _mergedAs, ...task }) => task),
+  }
+}
+
+/** Whether `amended` differs from `previous` in its toolchains alone. */
+function onlyToolchainsChanged(previous: Plan, amended: Plan): boolean {
+  return (
+    !isDeepStrictEqual(previous.toolchains, amended.toolchains) &&
+    isDeepStrictEqual(contractWithoutToolchains(previous), contractWithoutToolchains(amended))
+  )
+}
+
+/**
+ * Refund the task's escalation when its amendment only added toolchains: a missing program is the
+ * environment, not the approved contract, so it must not leave a later real contract blocker
+ * without its one amendment. At most {@link MAX_TOOLCHAIN_AMENDMENTS} are refunded per task.
+ */
+async function refundToolchainAmendment(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  input: { taskId: string; tstate: TaskCheckpoint; amended: Plan },
+): Promise<void> {
+  const { taskId, tstate, amended } = input
+  const refunded = tstate.toolchainAmendments ?? 0
+  if (refunded >= MAX_TOOLCHAIN_AMENDMENTS || !onlyToolchainsChanged(deps.plan, amended)) {
+    return
+  }
+  tstate.toolchainAmendments = refunded + 1
+  tstate.amendmentAttempts = Math.max(0, (tstate.amendmentAttempts ?? 0) - 1)
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(
+    `task ${taskId}: the amendment only added toolchains, so the task keeps its contract amendment`,
+  )
 }
 
 /** One escalation's packet, session title, host commit message and replacement-log subject. */
@@ -235,6 +290,8 @@ interface AmendmentRequest {
   packet: string
   commitMessage: string
   subject: string
+  /** Trees outside the integration checkout the architect reads, never writes. */
+  readable?: readonly string[]
 }
 
 /** The integration checkout one escalation amends and its clean pre-escalation state. */
@@ -392,6 +449,7 @@ function amendApprovedPlan(
     signal: deps.signal,
     title: request.title,
     directory: integrationWorktree,
+    readable: request.readable,
     permissions: implementingArchitectRules(),
     model: resolvedRoleModel(deps.config, "architect"),
     turn: async (sessionId) => {
@@ -483,7 +541,7 @@ async function judgeStagedAmendment(
     await discardStagedAmendment(integrationWorktree, plan.relPath, paths)
     return { rejected }
   }
-  const amended = await loadAmendedPlan(integrationWorktree, plan)
+  const amended = await loadAmendedPlan(integrationWorktree, plan, deps.config)
   if ("rejected" in amended) {
     await discardStagedAmendment(integrationWorktree, plan.relPath, paths)
   }
@@ -533,6 +591,7 @@ async function correctableRejection(scope: AmendmentScope): Promise<string | und
 async function loadAmendedPlan(
   worktree: string,
   previous: Plan,
+  config: FactoryConfig,
 ): Promise<{ plan: Plan } | { rejected: string }> {
   let amended: Plan
   try {
@@ -547,6 +606,18 @@ async function loadAmendedPlan(
   if (changes.length > 0) {
     return {
       rejected: `the amendment changed the plan's task set (${changes.join("; ")}), which only a stopped-run repair may change, so it was discarded uncommitted`,
+    }
+  }
+  // An amendment may add a toolchain a blocked role needs, so what it adds must serve the run; a
+  // problem the approved plan already had is not the amendment's, and never blocks it.
+  const variables = await executionPathVariables()
+  const approved = new Set(await toolchainIssues(previous, config, variables))
+  const toolchains = (await toolchainIssues(amended, config, variables)).filter(
+    (issue) => !approved.has(issue),
+  )
+  if (toolchains.length > 0) {
+    return {
+      rejected: `the amended plan's toolchains cannot serve the run (${toolchains.join("; ")}), so the amendment was discarded uncommitted`,
     }
   }
   return { plan: amended }

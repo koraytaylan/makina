@@ -141,7 +141,7 @@ function executionChecks() {
 async function manifest(root: string, checks: unknown = executionChecks()): Promise<Plan> {
   await writeFile(
     join(root, REL, "PLAN.md"),
-    `---\nobjective: Prove dependency lifecycle\nstatus: todo\npreflight_checks: [{name: baseline, command: 'git diff --check'}]\nsetup_checks: ${JSON.stringify([FROZEN])}\nexecution_checks: ${JSON.stringify(checks)}\nchecks: [{name: integration, command: 'bun test ./.makina/lifecycle/probe.test.ts'}]\n---\n# Plan\n`,
+    `---\ntoolchains: [bun, git]\nobjective: Prove dependency lifecycle\nstatus: todo\npreflight_checks: [{name: baseline, command: 'git diff --check'}]\nsetup_checks: ${JSON.stringify([FROZEN])}\nexecution_checks: ${JSON.stringify(checks)}\nchecks: [{name: integration, command: 'bun test ./.makina/lifecycle/probe.test.ts'}]\n---\n# Plan\n`,
   )
   await commitAll(root, "test: execution contract")
   const plan = await loadPlan(join(root, REL))

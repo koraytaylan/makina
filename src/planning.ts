@@ -51,6 +51,7 @@ import {
   TASK_PACKETS_DIRECTORY,
 } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
+import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import { createKeyedSerializer, foldSequentially, forEachSequentially } from "./sequential.ts"
 import {
   type PromptAttachments,
@@ -864,7 +865,10 @@ class Planning {
     })
     const reply = await this.role(parent, run, {
       title: `Architect: ${plan.slug}`,
-      prompt: planAuthorPrompt(run.record, plan, passFeedback(pass), this.toolCalling),
+      prompt: planAuthorPrompt(run.record, plan, passFeedback(pass), {
+        toolCalling: this.toolCalling,
+        gates: run.config.gates,
+      }),
       plan,
       files: [...files, `${recordPrefix}${EXECUTION_FIXTURE_DIRECTORY}**`],
       forwardAttachments: true,
@@ -1336,7 +1340,6 @@ function planningPermissions(root: string, paths: string[], delegate: boolean): 
       "glob",
       "webfetch",
       "websearch",
-      "external_directory",
       MAKINA_PERMISSIONS.validatePlan,
       // The host tool wrapper carries plugin tools; nested calls still enforce their permissions.
       "execute",
@@ -1349,6 +1352,8 @@ function planningPermissions(root: string, paths: string[], delegate: boolean): 
     ...(delegate
       ? [{ action: MAKINA_PERMISSIONS.plan, resource: "*", effect: "allow" } as const]
       : []),
+    // Planning roles, like every factory role, reach nothing outside their own checkout.
+    CHECKOUT_ONLY_RULE,
   ]
 }
 
@@ -1410,12 +1415,12 @@ async function inspectPlanningTree(root: string, path: string): Promise<boolean>
   )
 }
 
-export {
-  PLANNING_ACTIONS,
-  replyExcerpt,
-  assertReviewEvidence,
-  planningFindings,
-  Planning,
-  planningSnapshot,
-}
 export type { PlanningAction, PlanningOptions }
+export {
+  assertReviewEvidence,
+  PLANNING_ACTIONS,
+  Planning,
+  planningFindings,
+  planningSnapshot,
+  replyExcerpt,
+}

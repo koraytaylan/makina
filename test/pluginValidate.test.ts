@@ -108,6 +108,7 @@ test("validate_plan reports every missing baseline execution source", async () =
   await writeFile(
     join(planDir, "PLAN.md"),
     `---
+toolchains: [git]
 objective: "Do a thing"
 depends_on: []
 status: todo
@@ -167,6 +168,7 @@ async function writePlan(checkout: string, slug: string): Promise<void> {
   await writeFile(
     join(planDir, "PLAN.md"),
     `---
+toolchains: [git]
 objective: "Do a thing"
 depends_on: []
 status: todo

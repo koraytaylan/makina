@@ -1,7 +1,7 @@
 import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
-import type { ToolCalling } from "./types.ts"
+import type { Gate, ToolCalling } from "./types.ts"
 
 /** Model-facing name of the planning tool, from the permission registry. */
 const PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.plan)
@@ -67,6 +67,7 @@ function planContract(toolCalling: ToolCalling): string {
   return `Use the Makina authoring layout: PLAN.md YAML frontmatter objective, depends_on (numbered sibling names), status: todo, followed by explicit scope/non-goals; ARCHITECTURE.md with H2 Invariants (table id | invariant | guards | enforced at), State (ownership, lifecycle and concurrency), and Untrusted inputs (bounds), each a table or 'None — <reason>'; STATUS.md status: todo and 0/N progress; tasks/WWSS-slug.md with YAML id, title, workstream (a quoted four-digit string such as "0100"), kind: task, depends_on (task IDs), gated: false (never true), touches (precise future implementation paths), status: todo, merged_as: ""; ordered **Steps:** of at most six steps and exactly one falsifiable '- **Done when:**' citing the INV IDs it proves.
 Every task MUST be implementation the factory can dispatch unattended: never set gated: true, never assign work to an external owner, human, team or separate verifier/validator, and never author a verification-, validation-, approval- or sign-off-only step. Each task implements its outcome and proves it through host-run checks; a plan that leaves any work, decision or acceptance outside the developer/architect implementation roles cannot be approved.
 Each task achieves ONE junior-friendly outcome with implementation and its tests together, explicit decisions, one file owner per plan, real prerequisites only, maximal safe parallelism, no whole-tree ownership globs, and no task/fanout cap; execution concurrency is NOT a task-count limit. Every invariant must be proved by a task. Use repository-relative paths in plan documents, abbreviate necessary home paths as ~, and never record transient worktree or TMPDIR paths as durable proof. Do not require product implementation/proofs to exist during planning: author executable acceptance instructions for future workers; host structural validation must actually pass now.
+PLAN.md frontmatter MUST declare toolchains: [program names]: every program the plan's checks, setup, witnesses and architect diagnostics run from a shell (for example cargo, rustc, git, node). Discover them now from the repository's build and toolchain files (Cargo.toml, rust-toolchain, package.json, go.mod, ...) and the configured checks; every factory role's shell is sandboxed to its checkout and keeps only these toolchains plus system tools, so an undeclared tool is missing at run time. The host resolves each name on the login PATH and refuses a check whose program is installed under the home directory but undeclared, naming it.
 Execution feasibility is mandatory: developer/reviewer roles have NO raw shell access, including Git reads, dependency installation, memory checks, or interpreter workarounds; they read/search/edit and request named host checks with ${verify}. Each task frontmatter MUST include nonempty checks: [{name: focused-proof, command: "exact focused command"}] covering its executable Done when, expected named tests and success output; these approval-bound commands are task-scoped automatically. PLAN.md frontmatter MUST include nonempty checks for repository-mandated group/full commands, automatically integration-scoped; do not repeat group checks in task checks or require developers to run them. Optional timeout_ms and complete repo-relative inputs globs use the factory gate contract; omit inputs unless the entire closure is known. Approval authorizes these exact commands; never use no-op gates or rely on an absent local catalog. Specify any setup prerequisite and its authorized host/architect owner before workers start; a task must be implementable and provable without forbidden access, not merely name an unavailable proof. Architect takeover must also be feasible without changing approved scope or weakening acceptance; architect diagnostic summaries do not replace host proof. Missing authority, setup, coverage, or a viable takeover path is a blocking planning defect.
 Add ARCHITECTURE.md ## Feasibility: a table task | constraints and sources | compatibility witness | preflight check, with exactly one row per runnable task. Cross-check ALL requirements jointly, including preserved layout minima, padding, resource budgets, units and scope; distinguish an outer container/frame bound from the nested content bound left after preserved minima, padding and borders, and derive feasible boundary values from actual source. A future worker's instruction to report a contradiction does not resolve it. PLAN.md MUST declare nonempty preflight_checks (same named gate schema) that run on existing baseline code NOW, without future implementation; choose a minimal mathematical/source/API or baseline-render witness for each task's compatibility. Preflights run in a fresh isolated checkout with no installed dependencies; a preflight that needs packages must provision them in its own command because setup_checks prepare execution witnesses, not preflights, or use a dependency-free source/API witness. Independent review must verify the witnesses against source and actual command output, not merely check table presence; host approval, implementation preflight and saved-run repair acceptance execute the approved checks and fail closed on any failure. Resolve contradictions before publication, never pass them to implementation or promise that arbitrary future execution cannot fail.
 Baseline compatibility alone is NOT readiness: audit every task's complete prerequisite -> implementation owner -> environment preparation -> focused proof -> review -> integration route, including fresh sibling worktrees, first install/lockfile generation, dependency updates and the absence of ignored build output. Declare task role: architect for bootstrap, lossless copies of frozen/binary/large artifacts or any task needing raw shell/install/native setup authority from the beginning; role: developer (the default) is only for shell-free implementation with named host proofs. Assigned architects implement directly on models.architect with bounded corrections and independent reviewers, not after wasted developer failures.
@@ -76,19 +77,34 @@ Prefer execution witness constraints: [{task, name, sources:[repository-relative
 PLAN.md MUST also declare execution_checks: [{name, tasks:[task ids], role: developer|architect, command, fixtures:[{source: repository-relative approved plan file, target: task/prerequisite-owned future file or .makina/lifecycle/probe}], actions:[named task-scoped commands for architect-owned witnesses ONLY]}]. Each pending task appears exactly once, grouped only with the same role and identical setup_checks; a separate architect witness tasks:["$integration"] proves integration using PLAN.md setup_checks and MUST NOT use actions. With source-specific constraints covering $integration, its command may be a narrow probe whose named constraint checks exercise the real joint baseline sources; without constraints (legacy), its command must exactly equal one of the commands declared in PLAN.md checks. A generic environment check is never an approved integration witness. Prefer block-style YAML for long checks, preflight_checks and execution_checks lists; one-line flow arrays can exceed the authoring read limit and hide entries. All witnesses run uncached in fresh host-owned checkouts: the host seeds static fixtures, runs declared architect actions where permitted, then the ACTUAL task/integration preparation and the probe command. Fixture/probe sources belong under this plan's execution/ directory, owned by its architect; fixtures represent baseline prerequisites or a narrow feasibility prototype, never accepted product work. Probes must prove dependency resolution, required tools, proof-runner availability and joint acceptance constraints in that actual checkout; manually installing elsewhere or substituting an unrelated green program is not evidence. The host runs these proofs before independent plan review and approval, and supplies the reviewer with actual output; reviewers audit their substance and all task routes without needing forbidden shell access.`
 }
 
+/**
+ * The repository's configured gates, which live in its local, untracked factory settings outside the
+ * planning checkout: the plan's checks must not reuse their names, and their programs count toward
+ * PLAN.md toolchains.
+ */
+function configuredGates(gates: readonly Gate[]): string {
+  if (gates.length === 0) {
+    return "Configured repository gates: none."
+  }
+  const listed = gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")
+  return `Configured repository gates (from local settings you cannot read; never reuse their names, and declare their programs in toolchains):\n${listed}`
+}
+
 /** Plan owner authors architecture and delegates packets, never duplicating their detailed review. */
 function planAuthorPrompt(
   record: PlanningRecord,
   brief: PlanBrief,
   feedback: string,
-  toolCalling: ToolCalling,
+  options: { toolCalling: ToolCalling; gates: readonly Gate[] },
 ): string {
+  const { toolCalling } = options
   const plan = toolCallName(toolCalling, PLAN_TOOL)
   const validatePlan = toolCallName(toolCalling, VALIDATE_PLAN_TOOL)
   return `You are the architect OWNER of docs/plans/${brief.slug}/ on ${record.branch}; work in ${record.directory} and read repository guidance. Your agreed objective is:
 ${brief.objective}
 Exact plan dependencies: ${JSON.stringify(brief.dependsOn)}.
 Other plan scopes (interface context only): ${JSON.stringify(record.plans)}.
+${configuredGates(options.gates)}
 ${planContract(toolCalling)}
 Author PLAN.md, ARCHITECTURE.md, STATUS.md and choose task IDs, ownership, dependencies and interfaces; do NOT fill in task packet details yourself. For EACH task call ${plan}(action="packet", file="WWSS-slug.md", instructions=<complete task brief, architecture invariants, exact prerequisites, ownership, chosen APIs, expected proof>) to delegate its packet to a separate reviewer-role author; these workers fill in the details, not merely review your prose. Multiple packet calls may run concurrently through the host budget; wait for all before finishing. On correction passes delegate ONLY affected task packets; retain independently accepted unaffected details. When feedback drops, merges or renames a task, call ${plan}(action="retire", file="WWSS-slug.md") for each obsolete committed packet (the host deletes and commits it; never delete packets yourself), then delegate any replacement packet under its new name.
 You also own this plan's execution/ directory for lifecycle probes and static fixtures; author those files, not product implementation. Call ${plan}(action="checkpoint") after meaningful plan-document/probe edits to commit your three documents and execution/ files; packet commits are automatic on your workers' behalf. You are already bound to this plan: NEVER call discover or author, including placeholder/probe calls; only packet, retire and checkpoint are authorized. If the host rejects invalid action/packet/retire arguments before dispatch, correct the request in this same session; never retry an admitted worker failure or report a rejected request as a committed packet. Never run Git yourself, edit implementation files, edit another plan, or use native subagents; the host serializes narrowly scoped commits and enforces concurrency. Validate your complete plan with ${validatePlan} and fix its structural issues and any readiness baseline-source gaps via the appropriate owner before reporting COMPLETE.
@@ -140,11 +156,11 @@ Return exactly one JSON object, bare or in one JSON code fence: {"findings":[{"s
 }
 
 export {
-  planningAttachments,
-  planToolCallingNote,
-  planningCoordinator,
   discoveryPrompt,
-  planAuthorPrompt,
   packetPrompt,
+  planAuthorPrompt,
+  planningAttachments,
+  planningCoordinator,
   planningReviewPrompt,
+  planToolCallingNote,
 }

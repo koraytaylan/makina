@@ -25,6 +25,7 @@ import {
 } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { dependencyAncestors } from "./taskGraph.ts"
+import { parseToolchains } from "./toolchains.ts"
 import { canonicalTouch, isExactFileTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
   isImplementationRole,
@@ -76,6 +77,7 @@ const PLAN_KEYS = new Set([
   "preflight_checks",
   "setup_checks",
   "execution_checks",
+  "toolchains",
 ])
 /** Every key a proof entry (`checks`, `setup_checks`, `preflight_checks`) defines. */
 const GATE_KEY_SET = new Set<string>(GATE_KEYS)
@@ -178,6 +180,7 @@ interface PlanDocument {
   issues: string[]
   /** Spread into the Plan whole, so a new proof field needs no second copy step. */
   proofs: PlanProofs
+  toolchains?: string[]
 }
 
 function emptyPlanDocument(issues: string[] = []): PlanDocument {
@@ -211,6 +214,8 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   if (Array.isArray(dependsOn) && new Set(dependsOn).size !== dependsOn.length) {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on contains duplicate plan slugs`)
   }
+  const { toolchains, issues: toolchainRefusals } = parseToolchains(meta.toolchains)
+  issues.push(...toolchainRefusals)
   if (authoring) {
     issues.push(...planAuthoringIssues(meta))
   }
@@ -219,6 +224,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     dependsOn: Array.isArray(dependsOn) ? (dependsOn as string[]) : [],
     issues,
     proofs,
+    toolchains,
   }
 }
 
@@ -233,6 +239,11 @@ function planAuthoringIssues(meta: Record<string, unknown>): string[] {
   ].map((issue) => `${PLAN_SCOPE_DOCUMENT}: ${issue}`)
   if (typeof meta.objective !== "string" || meta.objective.trim() === "") {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: objective must be a non-empty string`)
+  }
+  if (meta.toolchains === undefined) {
+    issues.push(
+      `${PLAN_SCOPE_DOCUMENT}: toolchains must list every program the plan's checks and roles run from a shell (cargo, git, node, ...), discovered while authoring; roles' sandboxed shells keep only these`,
+    )
   }
   return issues
 }
@@ -414,9 +425,18 @@ async function validatePlan(
       architecture: architectureText ?? "",
       tasks,
       ...planDoc.proofs,
+      ...planToolchains(planDoc),
     },
     issues: [],
   }
+}
+
+/** The toolchains field a parsed plan carries: present only when PLAN.md declares it. */
+function planToolchains(document: PlanDocument): Pick<Plan, "toolchains"> {
+  if (document.toolchains === undefined) {
+    return {}
+  }
+  return { toolchains: document.toolchains }
 }
 
 function planDirectoryIssue(planDir: string, error: NodeJS.ErrnoException): string {

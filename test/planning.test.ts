@@ -33,8 +33,10 @@ import {
 } from "../src/planningBranch.ts"
 import { PlanningPool } from "../src/planningPool.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
+import { confinesToCheckout } from "../src/roleCheckoutOnly.ts"
 import type { KeyedSerializer } from "../src/sequential.ts"
 import type { PromptInput, SessionApi } from "../src/sessions.ts"
+import type { PermissionRule } from "../src/types.ts"
 import { captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
@@ -327,7 +329,7 @@ class PlanningApi {
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
-      `---\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${this.controls.has("missingGroupChecks") ? "" : `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`}---\n# Math\n\nImplement addition only.\n`,
+      `---\ntoolchains: [bun, git]\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${this.controls.has("missingGroupChecks") ? "" : `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`}---\n# Math\n\nImplement addition only.\n`,
     )
     await writeMathExecution(path)
     await writeFile(join(path, "ARCHITECTURE.md"), MATH_ARCHITECTURE)
@@ -1279,6 +1281,10 @@ test(
     for (const packet of packets) {
       expect(api.sessions.get(packet.parentID)?.title).toStartWith("Architect: 000")
       expect(packet.permissions).toContainEqual({ action: "*", resource: "*", effect: "deny" })
+    }
+    // Every planning role, owner, packet author and reviewer alike, reaches only its checkout.
+    for (const session of api.sessions.values()) {
+      expect(confinesToCheckout(session.permissions as PermissionRule[])).toBe(true)
     }
   },
   TEST_TIMEOUT_MS,

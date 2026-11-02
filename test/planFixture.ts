@@ -108,7 +108,8 @@ export async function writePlanDirectory(
   layout: { plan?: string; architecture?: string; docs?: readonly string[] } = {},
 ): Promise<void> {
   await mkdir(join(planDir, "tasks"), { recursive: true })
-  const plan = layout.plan ?? "---\nobjective: validate the plan\n---\n# doc\n"
+  const plan =
+    layout.plan ?? "---\ntoolchains: [bun, git]\nobjective: validate the plan\n---\n# doc\n"
   await Promise.all([
     ...(layout.docs ?? ["PLAN.md", "STATUS.md"]).map((doc) =>
       writeFile(join(planDir, doc), doc === "PLAN.md" ? plan : "# doc\n"),
@@ -155,7 +156,7 @@ export async function reviewedBatch(record: PlanningRecord): Promise<PlanningRec
   await mkdir(join(path, "execution"), { recursive: true })
   await writeFile(
     join(path, "PLAN.md"),
-    `---\nobjective: Add integer math\ndepends_on: []\nstatus: todo\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "${relative}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n\nImplement addition only.\n`,
+    `---\ntoolchains: [bun, git]\nobjective: Add integer math\ndepends_on: []\nstatus: todo\npreflight_checks: [{name: baseline, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "${relative}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n\nImplement addition only.\n`,
   )
   await writeFile(
     join(path, "execution/math.ts"),

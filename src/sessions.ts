@@ -21,7 +21,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
-import { confinesToCheckout } from "./roleCheckoutOnly.ts"
+import { checkoutOnlyVariables, confinesToCheckout, readableTreeRules } from "./roleCheckoutOnly.ts"
 import { executionPathVariables } from "./runShell.ts"
 import type { ModelGrammar, SessionInfo, SessionSpec, TranscriptMessage } from "./sessionShapes.ts"
 import { newMessageTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
@@ -715,6 +715,13 @@ interface SpawnOptions {
   verification?: Gate[]
   /** Host-authorized architect exemption: raw shell and all configured gates remain available. */
   unrestrictedVerification?: boolean
+  /**
+   * Programs a checkout-only role's shell keeps (the plan's declared toolchains); absent keeps every
+   * toolchain installed under the home directory.
+   */
+  toolchains?: readonly string[]
+  /** Trees outside the checkout a checkout-only role reads but never writes. */
+  readable?: readonly string[]
 }
 
 /** Spawn a role subagent session on the configured model. */
@@ -864,7 +871,8 @@ function createChildSession(
     title: `${options.title} · ${options.model}`,
     parentId,
     directory: options.directory,
-    rules: options.permissions,
+    // A host enforcing the checkout-only rule natively must also let the role read its readable trees.
+    rules: [...options.permissions, ...readableTreeRules(options.readable ?? [])],
     model: options.model,
   }
   return boundedHostRequest((signal) => api.create(spec, { signal }), HOST_REQUEST_TIMEOUT_MS)
@@ -874,7 +882,7 @@ async function isolateRoleEnvironment(
   api: SessionApi,
   isolate: RoleSetupCapabilities["isolate"],
   sessionId: string,
-  options: Pick<SpawnOptions, "directory" | "permissions">,
+  options: Pick<SpawnOptions, "directory" | "permissions" | "toolchains" | "readable">,
 ): Promise<void> {
   const { directory } = options
   const environment = await executionEnvironment(directory)
@@ -882,7 +890,11 @@ async function isolateRoleEnvironment(
   roleEnvironments.set(api, environments)
   environments.set(sessionId, environment.dispose)
   // Role shells search the same login-shell PATH as host gates, so a proof a role reruns finds the same tools.
-  const variables = { ...environment.variables, ...(await executionPathVariables()) }
+  const variables = {
+    ...environment.variables,
+    ...(await executionPathVariables()),
+    ...checkoutOnlyVariables(options),
+  }
   await boundedHostRequest(
     (signal) =>
       isolate(

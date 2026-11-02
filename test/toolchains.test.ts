@@ -1,0 +1,156 @@
+import { afterEach, expect, test } from "bun:test"
+import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
+import { basename, join } from "node:path"
+import { gitOk } from "../src/git.ts"
+import { checkoutOnlyShellScope, checkoutOnlyVariables } from "../src/roleCheckoutOnly.ts"
+import { roleConfinement } from "../src/roleConfinement.ts"
+import {
+  commandPrograms,
+  parseToolchains,
+  ROLE_TOOLCHAINS_VARIABLE,
+  roleToolchains,
+  toolchainIssues,
+} from "../src/toolchains.ts"
+import type { Plan } from "../src/types.ts"
+import { CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("makina-toolchains-")
+afterEach(removeRoleHookFixtures)
+
+/** Owner read, write and execute: an installed program. */
+const EXECUTABLE_MODE = 0o755
+
+/** A fake home with `programs` installed as executables under the home-relative `dir`. */
+async function installed(home: string, dir: string, programs: string[]): Promise<string> {
+  const bin = join(home, dir)
+  await mkdir(bin, { recursive: true })
+  await Promise.all(
+    programs.map(async (name) => {
+      const path = join(bin, name)
+      await writeFile(path, "#!/bin/sh\n")
+      await chmod(path, EXECUTABLE_MODE)
+    }),
+  )
+  return bin
+}
+
+/** The role variables of a login shell whose home is `home` and whose `PATH` is `path`. */
+function homeVariables(home: string, path: string): Record<string, string> {
+  return Object.fromEntries([
+    ["HOME", home],
+    ["PATH", path],
+  ])
+}
+
+/** A plan with `toolchains` and one integration check running `command`. */
+function planWith(toolchains: string[] | undefined, command: string): Plan {
+  return {
+    dir: "/repo/docs/plans/0001-x",
+    relPath: "docs/plans/0001-x",
+    slug: "0001-x",
+    dependsOn: [],
+    status: "todo",
+    scope: "",
+    architecture: "",
+    tasks: [],
+    checks: [{ name: "suite", command }],
+    toolchains,
+  }
+}
+
+test("a command's programs are the first plain word of each simple command", () => {
+  expect(commandPrograms("cargo xtask check")).toEqual(["cargo"])
+  expect(commandPrograms("cd sub && RUST_LOG=1 cargo test -p a | tee out")).toEqual([
+    "cargo",
+    "tee",
+  ])
+  expect(commandPrograms("env -i timeout 60 bun test; ./scripts/x.sh")).toEqual(["bun"])
+  expect(commandPrograms("true")).toEqual([])
+})
+
+test("toolchains parse as unique program names, and anything else is refused", () => {
+  expect(parseToolchains(undefined)).toEqual({ issues: [] })
+  expect(parseToolchains(["cargo", "git"])).toEqual({ toolchains: ["cargo", "git"], issues: [] })
+  expect(parseToolchains("cargo").issues).toHaveLength(1)
+  expect(parseToolchains(["/usr/bin/cargo"]).issues).toHaveLength(1)
+  expect(parseToolchains(["cargo", "cargo"]).issues).toEqual([
+    "PLAN.md: toolchains contains duplicate names",
+  ])
+})
+
+test("authoring refuses an unresolvable toolchain and a home-installed check program left undeclared", async () => {
+  const home = await realpath(await scratch())
+  const bin = await installed(home, ".cargo/bin", ["cargo"])
+  const variables = homeVariables(home, `${bin}:/usr/bin:/bin`)
+  expect(
+    await toolchainIssues(planWith(["cargo"], "cargo test && ls"), undefined, variables),
+  ).toEqual([])
+  expect(
+    await toolchainIssues(planWith(["cargo", "nosuchtool"], "cargo test"), undefined, variables),
+  ).toEqual([
+    "PLAN.md toolchains names 'nosuchtool', which resolves to no program on the login PATH",
+  ])
+  expect(await toolchainIssues(planWith([], "cargo test"), { gates: [] }, variables)).toEqual([
+    "check 'suite' runs 'cargo', which is installed under the home directory; add it to PLAN.md toolchains so roles' sandboxed shells can run it",
+  ])
+  // A configured gate's program counts as well; a system program needs no declaration.
+  const gates = [{ name: "lint", command: "cargo clippy" }]
+  expect(await toolchainIssues(planWith([], "ls"), { gates }, variables)).toHaveLength(1)
+  // A plan approved before toolchains existed is not judged.
+  expect(await toolchainIssues(planWith(undefined, "cargo test"), undefined, variables)).toEqual([])
+})
+
+test("a declared toolchain keeps only its own trees, its link target's and its data homes", async () => {
+  const home = await realpath(await scratch())
+  const cargoBin = await installed(home, ".cargo/bin", ["rustup"])
+  await symlink(join(cargoBin, "rustup"), join(cargoBin, "cargo"))
+  await mkdir(join(home, ".rustup"))
+  const bunBin = await installed(home, ".bun/bin", ["bun"])
+  const localBin = await installed(home, ".local/bin", ["tool"])
+  const base = homeVariables(home, [cargoBin, bunBin, localBin, "/usr/bin"].join(":"))
+  const declared: Record<string, string> = {
+    ...base,
+    ...checkoutOnlyVariables({ toolchains: ["cargo", "tool"] }),
+  }
+  expect(roleToolchains(declared)).toEqual(["cargo", "tool"])
+  const scope = await checkoutOnlyShellScope(CONFINEMENT, declared)
+  // The rustup proxy keeps RUSTUP_HOME; bun was not declared; ~/.local stays a container.
+  expect(scope.writable).toEqual([join(home, ".cargo"), localBin, join(home, ".rustup")])
+  // Without a declaration every home toolchain on the PATH is kept.
+  const legacy = await checkoutOnlyShellScope(CONFINEMENT, base)
+  expect(legacy.writable).toContain(join(home, ".bun"))
+  expect(declared[ROLE_TOOLCHAINS_VARIABLE]).toBe("cargo:tool")
+})
+
+test("a spawn's readable trees are bound read-only, after the hidden roots", async () => {
+  const tree = await realpath(await scratch())
+  const variables = { ...homeVariables(tree, ""), ...checkoutOnlyVariables({ readable: [tree] }) }
+  const scope = await checkoutOnlyShellScope(CONFINEMENT, variables)
+  expect(scope.readable).toContain(tree)
+  expect(scope.writable).not.toContain(tree)
+  expect(checkoutOnlyVariables({ readable: [] })).toEqual({})
+})
+
+test("a signing checkout keeps exactly what signing needs, and a non-signing one keeps none of it", async () => {
+  const root = await realpath(await scratch())
+  await initTestRepository(root)
+  const confinement = await roleConfinement(root)
+  const gnupg = join(root, "..", `${basename(root)}-gnupg`)
+  await mkdir(gnupg, { recursive: true })
+  const variables = { ...homeVariables(root, ""), ...Object.fromEntries([["GNUPGHOME", gnupg]]) }
+  expect((await checkoutOnlyShellScope(confinement, variables)).writable).not.toContain(gnupg)
+  await gitOk(root, ["config", "commit.gpgsign", "true"])
+  expect((await checkoutOnlyShellScope(confinement, variables)).writable).toContain(gnupg)
+  // SSH signing keeps the agent socket and the key file read-only instead.
+  const socket = join(gnupg, "agent.sock")
+  await writeFile(socket, "")
+  await gitOk(root, ["config", "gpg.format", "ssh"])
+  await gitOk(root, ["config", "user.signingkey", socket])
+  const ssh = await checkoutOnlyShellScope(confinement, {
+    ...variables,
+    ...Object.fromEntries([["SSH_AUTH_SOCK", socket]]),
+  })
+  expect(ssh.readable).toContain(socket)
+  expect(ssh.writable).not.toContain(gnupg)
+})

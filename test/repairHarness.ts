@@ -9,7 +9,13 @@ import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
-import { finishRoleSession, type PromptInput, spawnSession } from "../src/sessions.ts"
+import {
+  finishRoleSession,
+  type PromptInput,
+  type SessionApi,
+  type SpawnOptions,
+  spawnSession,
+} from "../src/sessions.ts"
 import type { Gate, PermissionRule } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
@@ -284,7 +290,7 @@ async function seedRepairPlan(root: string): Promise<void> {
   await mkdir(join(path, "tasks"), { recursive: true })
   await writeFile(
     join(path, "PLAN.md"),
-    '---\nobjective: Repair target\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [proof], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Scope\n',
+    '---\ntoolchains: [bun, git]\nobjective: Repair target\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [proof], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Scope\n',
   )
   await writeFile(join(path, "STATUS.md"), "---\nstatus: todo\n---\n")
   await writeFile(
@@ -307,6 +313,38 @@ async function roleCheckout(cleanups: Array<() => Promise<void>>): Promise<strin
   await initTestRepository(root)
   await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
   return root
+}
+
+/** Spawns an unrestricted architect in a directory with given permissions and a spawn scope. */
+function scopedSpawner(api: SessionApi, children: string[]) {
+  return (
+    directory: string,
+    permissions: PermissionRule[],
+    scope: Pick<SpawnOptions, "toolchains" | "readable">,
+  ): Promise<string> =>
+    spawnFixtureRole(api, children, {
+      directory,
+      permissions,
+      verification: [],
+      unrestrictedVerification: true,
+      ...scope,
+    })
+}
+
+/** Spawn one fixture role under the `parent` session, recording it in `children` for cleanup. */
+async function spawnFixtureRole(
+  api: SessionApi,
+  children: string[],
+  options: Omit<SpawnOptions, "parentID" | "title" | "model">,
+): Promise<string> {
+  const id = await spawnSession(api, {
+    ...Object.fromEntries([["parentID", "parent"]]),
+    title: "Role environment regression",
+    model: "test/main",
+    ...options,
+  } as SpawnOptions)
+  children.push(id)
+  return id
 }
 
 /**
@@ -357,26 +395,22 @@ async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
       permissions: PermissionRule[] = [],
     ) => {
       await mkdir(directory, { recursive: true })
-      const id = await spawnSession(isolated.api, {
-        parentID: "parent",
+      return spawnFixtureRole(isolated.api, children, {
         directory,
-        title: "Role environment regression",
-        model: "test/main",
         permissions,
         verification,
         unrestrictedVerification,
       })
-      children.push(id)
-      return id
     },
+    spawnScoped: scopedSpawner(isolated.api, children),
   }
 }
 
 export {
   ACCEPT_REPAIR,
-  repairSessionHarness,
-  repairHarness,
-  seedRepairRepository,
-  roleCheckout,
   pluginSessionsFixture,
+  repairHarness,
+  repairSessionHarness,
+  roleCheckout,
+  seedRepairRepository,
 }

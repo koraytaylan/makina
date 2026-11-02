@@ -5,10 +5,11 @@
  */
 
 import { relative, resolve } from "node:path"
+import { env as hostEnvironment } from "node:process"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
-import { confinesToCheckout, outsideCheckoutRefusal } from "../roleCheckoutOnly.ts"
+import { confinesToCheckout, inReadableTree, outsideCheckoutRefusal } from "../roleCheckoutOnly.ts"
 import { confinementRefusal, sharedGitRefusal } from "../roleConfinement.ts"
 import { type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
 
@@ -182,8 +183,9 @@ async function judgePath(
   if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
     return refuse(`${path} contains role state and is not searchable from this role`)
   }
-  // A checkout-only role reaches nothing outside its own checkout, whatever the action.
-  if (file.confinement !== null && confinesToCheckout(file.rules) && !ownCheckout) {
+  // A checkout-only role reaches nothing outside its own checkout but reads its readable trees.
+  const readable = action !== "edit" && (await inReadableTree(target, hostEnvironment))
+  if (file.confinement !== null && confinesToCheckout(file.rules) && !ownCheckout && !readable) {
     return refuse(outsideCheckoutRefusal(path, file.confinement))
   }
   // An edit of a role with no confinement has no checkout to write under, so it is refused, as Bash is.

@@ -105,7 +105,7 @@ function taskPlanAmendmentPacket(input: {
   return `You are the host-authorized plan amendment architect for task ${taskId}.
 Its implementation could not pass because the approved plan contract blocks it; the failure history below carries the implementers' evidence and the review findings. The task's preserved implementation is in ${taskWorktree}: read it there, never edit it.
 
-Judge the blocker against the approved plan records under ${planRelPath} and their sources. When an approved requirement is genuinely contradictory, infeasible or erroneous, amend it now so the task can be completed under a correct contract. When the blocker is an implementation defect instead, make NO change and report why the approved contract already permits a solution.
+Judge the blocker against the approved plan records under ${planRelPath} and their sources. When an approved requirement is genuinely contradictory, infeasible or erroneous, amend it now so the task can be completed under a correct contract. When the blocker is an implementation defect instead, make NO change and report why the approved contract already permits a solution. When the blocker is a program the roles' sandboxed shells lack, add its name to PLAN.md toolchains (the host checks it resolves on the login PATH) and record that amendment like any other.
 ${amendmentRules(authorizationPath)}
 
 ${evidence}`
@@ -478,7 +478,8 @@ ${sharedExecutionRules()}`
 /** Architect tools are unrestricted; accepted progress still requires independent host evidence. */
 function architectExecutionRules(): string {
   return `${toolEconomyRule()}
-- Architect exemption: no plugin-imposed tool-permission restrictions apply; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
+- Your shell keeps the plan's declared toolchains (PLAN.md toolchains) and system tools only. When a program your work needs is missing (command not found), run the proof through ${MAKINA_PERMISSIONS.verify}, whose gates run in the host, or report a plan blocker naming the program so an amendment adds it to PLAN.md toolchains; never hunt for it elsewhere.
+- Architect exemption: no plugin-imposed tool-permission restrictions apply within your checkout; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 ${checkoutScopeRule()}
 - Run a configured gate through ${MAKINA_PERMISSIONS.verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).

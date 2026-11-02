@@ -1,9 +1,17 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
-import { CHECKOUT_ONLY_RULE } from "../src/roleCheckoutOnly.ts"
+import { CHECKOUT_ONLY_RULE, checkoutOnlyVariables } from "../src/roleCheckoutOnly.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
-import { ask, FILE_PATH, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
+import {
+  ask,
+  FILE_PATH,
+  fixture,
+  NEW_STRING,
+  OLD_STRING,
+  removeRoleHookFixtures,
+} from "./claudeRoleHarness.ts"
+import { withEnv } from "./env.ts"
 
 afterEach(removeRoleHookFixtures)
 
@@ -38,4 +46,19 @@ test("a checkout-only role's Bash hides the home and private roots, then binds b
   expect(command).toContain(`'--tmpfs' '/home'`)
   expect(command).toContain(`'--bind' '${f.confinement.checkout}' '${f.confinement.checkout}'`)
   expect(command).not.toContain(`'--ro-bind' '${f.confinement.repository}'`)
+})
+
+test("a checkout-only role reads a tree its role variables name readable, and edits none of it", async () => {
+  const f = await fixture(CHECKOUT_ONLY_REVIEWER)
+  const blocked = join(f.root, "README.md")
+  await withEnv(checkoutOnlyVariables({ readable: [f.root] }), async () => {
+    expect((await ask(f, "Read", { [FILE_PATH]: blocked })).decision).toBe("allow")
+    const edit = await ask(f, "Edit", {
+      [FILE_PATH]: blocked,
+      [OLD_STRING]: "a",
+      [NEW_STRING]: "b",
+    })
+    expect(edit.decision).toBe("deny")
+  })
+  expect((await ask(f, "Read", { [FILE_PATH]: blocked })).decision).toBe("deny")
 })

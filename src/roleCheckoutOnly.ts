@@ -7,6 +7,7 @@
  */
 import { homedir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
+import { existingCanonicalPaths } from "./existingPaths.ts"
 import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
@@ -17,7 +18,9 @@ import {
   type SandboxProbe,
   shellQuote,
 } from "./roleConfinement.ts"
+import { signingTrees } from "./roleSigning.ts"
 import { runShell } from "./runShell.ts"
+import { roleToolchains, toolchainPaths, toolchainsVariable } from "./toolchains.ts"
 import type { PermissionRule } from "./types.ts"
 
 /** A trailing `bin` directory of a `PATH` entry, which a toolchain root drops. */
@@ -84,17 +87,6 @@ const PRIVATE_ROOTS: readonly string[] = [
 /** Characters that start the dynamic part of a glob pattern. */
 const GLOB_SPECIAL = /[*?[{]/u
 
-/** The canonical paths among `paths` that exist. */
-async function existingPaths(paths: readonly string[]): Promise<string[]> {
-  const found = await Promise.all(
-    paths.map(async (raw) => {
-      const path = await canonicalPath(raw)
-      return { path, stats: await lstatIfPresent(path) }
-    }),
-  )
-  return [...new Set(found.filter(({ stats }) => stats !== undefined).map(({ path }) => path))]
-}
-
 /**
  * The toolchain trees under the home directory a checkout-only shell keeps: each home `PATH` entry's
  * tool root (the entry without its `bin`, or the entry itself inside a shared container such as
@@ -107,26 +99,36 @@ async function homeToolchains(
 ): Promise<string[]> {
   const home = await canonicalPath(variables.HOME || homedir())
   const containers = HOME_CONTAINERS.map((parts) => join(home, ...parts))
-  const candidates = (variables.PATH ?? "")
-    .split(delimiter)
-    .filter((entry) => entry.startsWith("/"))
-    .map((entry) => {
-      const root = entry.replace(TRAILING_BIN, "")
-      if (containers.includes(root)) {
-        return entry
-      }
-      return root
-    })
-  for (const [variable, fallback] of TOOLCHAIN_HOMES) {
-    candidates.push(variables[variable] || join(home, fallback))
+  // A program directory's tool root drops its `bin`, unless that root is a shared container.
+  const toolRoot = (dir: string): string => {
+    const root = dir.replace(TRAILING_BIN, "")
+    if (containers.includes(root)) {
+      return dir
+    }
+    return root
   }
-  const off = await existingPaths([
+  const declared = roleToolchains(variables)
+  const candidates: string[] = []
+  if (declared === undefined) {
+    // A run without declared toolchains (an older plan, a repair) keeps every home toolchain.
+    candidates.push(
+      ...(variables.PATH ?? "")
+        .split(delimiter)
+        .filter((entry) => entry.startsWith("/"))
+        .map(toolRoot),
+      ...TOOLCHAIN_HOMES.map(([variable, fallback]) => variables[variable] || join(home, fallback)),
+    )
+  } else {
+    const { dirs, homes } = await toolchainPaths(declared, variables, home)
+    candidates.push(...dirs.map(toolRoot), ...homes)
+  }
+  const off = await existingCanonicalPaths([
     ...HOST_TREES.map((parts) => join(home, ...parts)),
     PLUGIN_CODE_ROOT,
     confinement.repository,
     confinement.commonDirectory,
   ])
-  const kept = await existingPaths(candidates)
+  const kept = await existingCanonicalPaths(candidates)
   return kept.filter(
     (path) =>
       inPathTree(path, home) &&
@@ -249,7 +251,7 @@ export const CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY = "role-checkout-only-sandbox"
 /**
  * Whether this host can run a checkout-only role's shell (see checkoutOnlyCommand), probed once per
  * process: it needs a process namespace and a tmpfs on top of the plain sandbox. Without one a
- * checkout-only role runs no raw shell, since nothing would keep its reads inside its checkout.
+ * checkout-only role's shell keeps only the plain write confinement, never losing its shell.
  */
 export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean> {
   const state = reloadSafeRegistry<SandboxProbe>(CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, () => ({}))
@@ -261,10 +263,6 @@ export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean>
   ).then((result) => result.code === 0)
   return state.probe
 }
-
-/** Why a checkout-only role runs no raw shell on a host that cannot sandbox it. */
-export const CHECKOUT_ONLY_SHELL_REFUSAL =
-  "refused: this host cannot sandbox a checkout-only role's shell (bubblewrap with a process namespace), so this role runs checks through makina_verify instead"
 
 /**
  * What a checkout-only shell hides, keeps writable and keeps readable: `hidden` roots behind a tmpfs,
@@ -289,7 +287,60 @@ export async function checkoutOnlyShellScope(
   const [hidden, toolchains, readable] = await Promise.all([
     checkoutOnlyHiddenRoots(confinement),
     homeToolchains(confinement, variables),
-    existingPaths(GIT_CONFIGURATION.map((parts) => join(home, ...parts))),
+    existingCanonicalPaths(GIT_CONFIGURATION.map((parts) => join(home, ...parts))),
   ])
-  return { hidden, writable: [...roleBuildDirectories(variables), ...toolchains], readable }
+  const [trees, signing] = await Promise.all([
+    existingCanonicalPaths(roleReadable(variables)),
+    signingTrees(confinement, variables, home),
+  ])
+  return {
+    hidden,
+    writable: [...roleBuildDirectories(variables), ...toolchains, ...signing.writable],
+    readable: [...readable, ...trees, ...signing.readable],
+  }
+}
+
+/** The role variable carrying the trees outside its checkout a role reads, `PATH`-delimited. */
+export const ROLE_READABLE_VARIABLE = "MAKINA_ROLE_READABLE"
+
+/** The trees outside its checkout a role's variables let it read. */
+export function roleReadable(variables: Readonly<Record<string, string | undefined>>): string[] {
+  return (variables[ROLE_READABLE_VARIABLE] ?? "").split(delimiter).filter(Boolean)
+}
+
+/** Whether `target` (canonical) lies in a tree a role's `variables` name readable (roleReadable). */
+export async function inReadableTree(
+  target: string,
+  variables: Readonly<Record<string, string | undefined>>,
+): Promise<boolean> {
+  const trees = await Promise.all(roleReadable(variables).map((tree) => canonicalPath(tree)))
+  return trees.some((tree) => inPathTree(target, tree))
+}
+
+/**
+ * The rules that let a checkout-only role reach `trees` outside its checkout, each tree and
+ * everything under it, after the blanket `external_directory` deny; the adapters still refuse a
+ * write there, so a readable tree is only read.
+ */
+export function readableTreeRules(trees: readonly string[]): PermissionRule[] {
+  return trees.flatMap((tree) =>
+    [tree, join(tree, "*"), join(tree, "**")].map(
+      (resource): PermissionRule => ({ ...CHECKOUT_ONLY_RULE, resource, effect: "allow" }),
+    ),
+  )
+}
+
+/** The role variables that carry a spawn's toolchains and readable trees to both hosts' sandboxes. */
+export function checkoutOnlyVariables(scope: {
+  toolchains?: readonly string[]
+  readable?: readonly string[]
+}): Record<string, string> {
+  const variables: Record<string, string> = {}
+  if (scope.toolchains !== undefined) {
+    Object.assign(variables, toolchainsVariable(scope.toolchains))
+  }
+  if (scope.readable !== undefined && scope.readable.length > 0) {
+    variables[ROLE_READABLE_VARIABLE] = scope.readable.join(delimiter)
+  }
+  return variables
 }

@@ -9,7 +9,6 @@ import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-  CHECKOUT_ONLY_SHELL_REFUSAL,
   checkoutOnlyCommand,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
@@ -44,7 +43,12 @@ const COMMAND = "echo hi"
 async function linkedCheckout(root: string): Promise<string> {
   await writeFile(join(root, ".gitignore"), ".makina/\n")
   await commitAll(root, "test: ignore factory state")
-  const checkout = join(root, ".makina", "factory", "plan", "wt", "task")
+  return linkedCheckoutNamed(root, "task")
+}
+
+/** Another linked checkout `name` beside the first, as a run's sibling task checkouts are. */
+async function linkedCheckoutNamed(root: string, name: string): Promise<string> {
+  const checkout = join(root, ".makina", "factory", "plan", "wt", name)
   await gitOk(root, ["worktree", "add", "-q", "--detach", checkout])
   return checkout
 }
@@ -107,17 +111,37 @@ test("a checkout-only role's file tools reach its checkout and nothing else, lin
   expect((await h.hooks.read(architect, outside)).content).toBe("outside\n")
 })
 
-test("a checkout-only role runs no raw shell on a host that cannot sandbox it to its checkout", async () => {
+test("a checkout-only role reads, but never writes, a tree its spawn names readable", async () => {
+  const h = await fixture()
+  const checkout = await linkedCheckout(h.root)
+  const sibling = await linkedCheckoutNamed(h.root, "blocked")
+  await writeFile(join(sibling, "work"), "preserved\n")
+  const architect = await h.spawnScoped(checkout, CHECKOUT_ONLY, { readable: [sibling] })
+  expect((await h.hooks.read(architect, join(sibling, "work"))).content).toBe("preserved\n")
+  await expect(h.hooks.write(architect, join(sibling, "work"), "x")).rejects.toThrow(
+    "is outside your checkout",
+  )
+  // Without the grant the same sibling is out of reach.
+  const other = await h.spawn(checkout, [], true, CHECKOUT_ONLY)
+  await expect(h.hooks.read(other, join(sibling, "work"))).rejects.toThrow(
+    "is outside your checkout",
+  )
+})
+
+test("without a sandbox that hides the host, a checkout-only role keeps its shell under the write confinement", async () => {
   const h = await fixture()
   const checkout = await linkedCheckout(h.root)
   const probe = reloadSafeRegistry<SandboxProbe>(CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, () => ({}))
   const saved = probe.probe
   probe.probe = Promise.resolve(false)
   try {
-    const reviewer = await h.spawn(checkout, [], true, CHECKOUT_ONLY)
-    await expect(h.hooks.shell(reviewer, "true", checkout)).rejects.toThrow(
-      CHECKOUT_ONLY_SHELL_REFUSAL,
-    )
+    const architect = await h.spawn(checkout, [], true, CHECKOUT_ONLY)
+    // An architect is never left without a shell: its commands still run in its checkout.
+    expect((await h.hooks.shell(architect, "printf ok", checkout)).content).toBe("ok")
+    // A write outside the checkout is still refused, by the sandbox or by detection.
+    await expect(
+      h.hooks.shell(architect, `printf stray > ${join(h.root, "stray")}`, checkout),
+    ).rejects.toThrow()
   } finally {
     probe.probe = saved
   }

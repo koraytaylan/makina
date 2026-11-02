@@ -13,7 +13,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { execFileSync } from "node:child_process"
 import { writeFileSync } from "node:fs"
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import {
   acquireLock,
   integrationWorktreePath,
@@ -228,17 +228,21 @@ const READ_ONLY_ARCHITECT_RULES = [
   ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
 ]
 
-/** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout. */
-const TOOL_OUTPUT_GLOB = /\/opencode\/tool-output\/\*$/u
+/** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout, and all below it. */
+const TOOL_OUTPUT_GLOBS = [
+  /\/opencode\/tool-output$/u,
+  /\/opencode\/tool-output\/\*$/u,
+  /\/opencode\/tool-output\/\*\*$/u,
+]
 
 /** The checkout-only rules a confined role ends with, as OpenCode receives them. */
 const HOST_CHECKOUT_ONLY_RULES = [
   CHECKOUT_ONLY_RULE,
-  {
+  ...TOOL_OUTPUT_GLOBS.map((glob) => ({
     action: "external_directory",
-    resource: expect.stringMatching(TOOL_OUTPUT_GLOB),
+    resource: expect.stringMatching(glob),
     effect: "allow",
-  },
+  })),
 ]
 
 /** Integration reviewers: read-only architects that reach nothing outside their checkout but saved tool outputs. */
@@ -2187,34 +2191,36 @@ async function approvedCheckFixture(): Promise<string> {
   await writeFile(join(root, ".makina/factory.toml"), 'base_branch = "main"\n')
   await writeFile(
     join(planDir, "PLAN.md"),
-    `---\nobjective: Add math\nstatus: todo\nexecution_checks: ${JSON.stringify([
-      {
-        name: "mathmod-route",
-        tasks: ["add-math-functions"],
-        role: "developer",
-        operations: ["edit"],
-        command: "bun run checks/verify-mathmod.ts",
-        fixtures: [
-          { source: `${PLAN_RECORD_PATH}/execution/mathmod.ts`, target: "src/mathmod.ts" },
-        ],
-      },
-      {
-        name: "mathops-route",
-        tasks: ["add-negate-function"],
-        role: "developer",
-        operations: ["edit"],
-        command: "bun run checks/verify-mathops.ts",
-        fixtures: [
-          { source: `${PLAN_RECORD_PATH}/execution/mathops.ts`, target: "src/mathops.ts" },
-        ],
-      },
-      {
-        name: "integration-execution",
-        tasks: ["$integration"],
-        role: "architect",
-        command: "git diff --check",
-      },
-    ])}\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n`,
+    `---\ntoolchains: [bun, git]\nobjective: Add math\nstatus: todo\nexecution_checks: ${JSON.stringify(
+      [
+        {
+          name: "mathmod-route",
+          tasks: ["add-math-functions"],
+          role: "developer",
+          operations: ["edit"],
+          command: "bun run checks/verify-mathmod.ts",
+          fixtures: [
+            { source: `${PLAN_RECORD_PATH}/execution/mathmod.ts`, target: "src/mathmod.ts" },
+          ],
+        },
+        {
+          name: "mathops-route",
+          tasks: ["add-negate-function"],
+          role: "developer",
+          operations: ["edit"],
+          command: "bun run checks/verify-mathops.ts",
+          fixtures: [
+            { source: `${PLAN_RECORD_PATH}/execution/mathops.ts`, target: "src/mathops.ts" },
+          ],
+        },
+        {
+          name: "integration-execution",
+          tasks: ["$integration"],
+          role: "architect",
+          command: "git diff --check",
+        },
+      ],
+    )}\nchecks: [{name: group, command: "git diff --check"}]\n---\n# Math\n`,
   )
   await mkdir(join(planDir, "execution"))
   await writeFile(join(planDir, "execution/mathmod.ts"), MATHMOD_TS)
@@ -2347,6 +2353,21 @@ test("an explicit plan-contract blocker transfers to one architect, then one dec
   )
 })
 
+/** The plan amendment architects a run created. */
+function amendersOf(created: readonly Record<string, unknown>[]): Record<string, unknown>[] {
+  return created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment"))
+}
+
+/** The rule letting a plan amendment architect read the blocked add-math-functions task's worktree. */
+function blockedTaskGrant(root: string) {
+  const runs = join(root, ".makina", "factory", "0001-add-math-module")
+  return {
+    action: "external_directory",
+    resource: join(runs, "wt", "add-math-functions", "**"),
+    effect: "allow",
+  }
+}
+
 test("an architect's plan blocker is unblocked by one recorded plan amendment and the task lands under it", async () => {
   const amendedCriterion = "the architect-amended mathmod criterion holds"
   let amendments = 0
@@ -2386,9 +2407,10 @@ test("an architect's plan blocker is unblocked by one recorded plan amendment an
   const report = await h.run()
   expect(report).toStartWith("completed:")
   expect(amendments).toBe(1)
-  expect(
-    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: plan amendment")),
-  ).toHaveLength(1)
+  // Confined to the integration checkout, the one architect may still read the blocked task's worktree.
+  expect(amendersOf(h.api.created).map((entry) => entry.permissions)).toEqual([
+    expect.arrayContaining([blockedTaskGrant(h.root)]),
+  ])
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.planApproved).toBeString()
   const landed = join(h.root, PLAN_RECORD_PATH)
@@ -2468,6 +2490,47 @@ test("an architect's plan-record edit escalates to the one recorded plan amendme
   )
   expect(landed).toContain("The recorded amendment.")
   expect(landed).not.toContain("A forged unrecorded criterion.")
+})
+
+test("an amendment that only adds a toolchain leaves the task its contract amendment", async () => {
+  const amendedCriterion = "the architect-amended mathmod criterion holds"
+  let amendments = 0
+  const blocker = () =>
+    planBlockerReport("The approved contract blocks the task", ["Measured"], ["bound 5 < 7"])
+  const h = await harness("task-toolchain-amendment", "git diff --check", {
+    develop: blockTask0101(blocker),
+    takeover: ({ prompt, ordinal }) => {
+      if (ordinal <= 2) {
+        return blocker()
+      }
+      return devWork(prompt)
+    },
+    amendment: async ({ prompt }) => {
+      amendments += 1
+      const criterion = criterionFileOf(prompt)
+      if (amendments === 1) {
+        return declareToolchains(criterion, prompt, ["git"])
+      }
+      await writeFile(
+        criterion,
+        (await readFile(criterion, "utf8")).replace(
+          "- **Done when:**",
+          `- **Done when:** ${amendedCriterion}, and`,
+        ),
+      )
+      await recordAmendmentAuthorization(prompt)
+      return "Amended the contradictory criterion and recorded why."
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  expect(amendments).toBe(2)
+  expect(h.logs).toContainEqual(
+    expect.stringContaining(
+      "the amendment only added toolchains, so the task keeps its contract amendment",
+    ),
+  )
 })
 
 test("a second plan blocker after a task's amendment fails the task instead of amending again", async () => {
@@ -4841,6 +4904,63 @@ async function gateTheTask(criterion: string, prompt: string): Promise<string> {
   return "Gated the task instead of amending its criterion."
 }
 
+/** Declare `names` as the plan's toolchains in the PLAN.md beside the task packet `criterion`. */
+async function declareToolchains(
+  criterion: string,
+  prompt: string,
+  names: string[],
+): Promise<string> {
+  const planPath = join(dirname(dirname(criterion)), "PLAN.md")
+  const text = await readFile(planPath, "utf8")
+  await writeFile(planPath, text.replace("---\n", `---\ntoolchains: [${names.join(", ")}]\n`))
+  await recordAmendmentAuthorization(prompt)
+  return `Declared the toolchains ${names.join(", ")}.`
+}
+
+test("an amendment declaring a toolchain that resolves to no program is refused uncommitted after one correction", async () => {
+  const seen: { correction?: string } = {}
+  const h = await harness("amendment-toolchain", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: PROTECTED_RECORD_REJECTION,
+    amendment: ({ prompt }) => {
+      if (prompt.startsWith(AMENDMENT_CORRECTION_PREFIX)) {
+        seen.correction = prompt
+        return "Kept the toolchain declaration."
+      }
+      return declareToolchains(criterionFileOf(prompt), prompt, ["no-such-makina-tool"])
+    },
+  })
+  await seedOwnerAuthorization(h.root)
+  const report = await h.run()
+  expect(seen.correction).toContain(
+    "PLAN.md toolchains names 'no-such-makina-tool', which resolves to no program on the login PATH",
+  )
+  expect(report).toStartWith("failed: integration review did not close")
+  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
+    "record architect-authorized amendment",
+  )
+})
+
+test("an amendment may add a toolchain that resolves, and the amended plan carries it", async () => {
+  const h = await harness("amendment-toolchain-added", "true", {
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: PROTECTED_RECORD_REJECTION,
+    amendment: ({ prompt }) => declareToolchains(criterionFileOf(prompt), prompt, ["git"]),
+  })
+  await seedOwnerAuthorization(h.root)
+  await h.run()
+  const amended = await gitOk(h.root, [
+    "log",
+    "--all",
+    "-p",
+    "--format=%s",
+    "--grep=record architect-authorized amendment",
+  ])
+  expect(amended).toContain("+toolchains: [git]")
+})
+
 test("an amendment that changes the plan's runnable task set is refused uncommitted after one correction", async () => {
   const seen: { correction?: string } = {}
   const h = await harness("amendment-task-set", "true", {
@@ -6676,7 +6796,7 @@ async function writeDependencyFixture(
     join(root, "docs", "plans", "STATUS.md"),
     `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`,
   )
-  const frontmatter = `---\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
+  const frontmatter = `---\ntoolchains: [bun, git]\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
   await writeFile(join(planDir, "PLAN.md"), `${frontmatter}# Add a math module\n`)
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")

@@ -435,12 +435,16 @@ async function writeTaskStatus(
 /** The session API and stop-monitor registration that tracked role sessions need. */
 type TrackedSessionDeps = Pick<FactoryDeps, "api" | "trackSession" | "untrackSession">
 
-/** Spawn a role session and register it for immediate host interruption on stop. */
+/**
+ * Spawn a role session and register it for immediate host interruption on stop. A run's role keeps
+ * its current plan's declared toolchains in its shell unless the spawn names its own.
+ */
 async function spawnTrackedSession(
-  deps: TrackedSessionDeps,
+  deps: TrackedSessionDeps & { plan?: Pick<Plan, "toolchains"> },
   options: SpawnOptions,
 ): Promise<string> {
-  const id = await spawnSession(deps.api, options)
+  const toolchains = options.toolchains ?? deps.plan?.toolchains
+  const id = await spawnSession(deps.api, { ...options, toolchains })
   deps.trackSession?.(id)
   return id
 }
@@ -500,6 +504,8 @@ interface ArchitectScope<T, R> {
   signal: AbortSignal | undefined
   title: string
   directory: string
+  /** Trees outside `directory` the architect reads, never writes (see SpawnOptions). */
+  readable?: readonly string[]
   permissions: SpawnOptions["permissions"]
   model: string
   turn: (sessionId: string) => Promise<T>
@@ -531,6 +537,7 @@ function runArchitectScope<T, R>(deps: FactoryDeps, scope: ArchitectScope<T, R>)
       parentID: invokingSessionID,
       title: scope.title,
       directory: scope.directory,
+      readable: scope.readable,
       permissions: scope.permissions,
       model: scope.model,
       verification: integrationChecks(deps.plan, deps.config),

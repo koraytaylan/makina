@@ -467,16 +467,24 @@ reviewers must check these manually:
   sandbox with the repository read-only except that checkout and its own Git
   directory; where no sandbox is available, a shell command that changed the
   repository's main working tree fails instead.
-- Every implementation and repair role (developers, reviewers, architects, the
+- Every factory role (planning roles, developers, reviewers, architects, the
   task orchestrator and the repair coordinator, architect and reviewer) reaches
-  only its own checkout: its rules end with a blanket `external_directory`
+  only its own checkout and the trees its spawn names readable: its rules end with a blanket `external_directory`
   deny, both hosts refuse every file-tool path outside the checkout, and its
   shell runs in a bubblewrap sandbox that hides the home directory, every
   per-user and scratch root, the repository's main working tree and other
   processes, binding back only the checkout, its Git directories, its build
-  directory, the Git configuration and the toolchains installed under the home,
-  never a tree of OpenCode, Makina or Claude Code itself; where that sandbox is
-  unavailable such a role runs no raw shell.
+  directory, the Git configuration, the plan's declared toolchains and, when Git
+  there signs, what signing needs, never a tree of OpenCode, Makina or Claude
+  Code itself; where that sandbox is unavailable its shell keeps the plain write
+  confinement, never losing the shell.
+- A new plan declares `toolchains` in `PLAN.md`; authoring and approval refuse
+  a name that resolves to no program on the login `PATH` and a check whose
+  program is installed under the home but undeclared, and an amendment that
+  adds a toolchain is held to the same check for what it adds, so a missing
+  tool is recovered by amendment rather than deadlocking the run; a task
+  amendment that only adds toolchains is refunded, up to three times, so it
+  never spends the task's one contract amendment.
 - A factory role's model request may clear only its oldest tool outputs and the
   text of its oldest plain-text reasoning, never the most recent ones, a prompt,
   a reply's text or tool calls, signed or encrypted reasoning, or the stored

@@ -28,7 +28,8 @@ const PROMPT_RECORD: PlanningRecord = {
 
 test("the direct host's planning prompts name the bare MCP tools the engine advertises, never a makina_ name", () => {
   const coordinator = planningCoordinator("ship it", "direct")
-  const author = planAuthorPrompt(PROMPT_RECORD, PROMPT_BRIEF, "", "direct")
+  const gates = [{ name: "lint", command: "cargo clippy" }]
+  const author = planAuthorPrompt(PROMPT_RECORD, PROMPT_BRIEF, "", { toolCalling: "direct", gates })
   const packet = packetPrompt("one", "WWSS-x.md", "brief", "direct")
   const review = planningReviewPrompt(PROMPT_RECORD, "direct", { plan: PROMPT_BRIEF })
   for (const prompt of [coordinator, author, packet, review]) {
@@ -37,6 +38,8 @@ test("the direct host's planning prompts name the bare MCP tools the engine adve
   expect(coordinator).toContain("plan(action")
   expect(author).toContain("plan(action")
   expect(author).toContain("validate_plan")
+  // The plan owner sees the local gates it cannot read, so it can declare their programs.
+  expect(author).toContain("- lint: cargo clippy")
   expect(packet).toContain("verify")
   expect(review).toContain("verify")
 })

@@ -56,7 +56,10 @@ async function makeRepo(planRel = PLAN_REL): Promise<string> {
   const root = await scratch()
   const planDir = join(root, planRel)
   await mkdir(join(planDir, "tasks"), { recursive: true })
-  await writeFile(join(planDir, "PLAN.md"), "---\nobjective: test\nstatus: todo\n---\n# Scope\n")
+  await writeFile(
+    join(planDir, "PLAN.md"),
+    "---\ntoolchains: [bun, git]\nobjective: test\nstatus: todo\n---\n# Scope\n",
+  )
   await writeFile(join(planDir, "ARCHITECTURE.md"), "# Architecture\n")
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Status\n")
   await writeFile(join(planDir, "tasks", "0101-a.md"), TASK("a"))

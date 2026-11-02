@@ -141,7 +141,7 @@ async function repository(
   await writeFile(join(root, ".makina/factory.toml"), `base_branch = "main"\n${settings}`)
   await writeFile(
     join(plan, "PLAN.md"),
-    `---\nobjective: Create the result module\ndepends_on: []\nstatus: todo\n${readiness.preflight}checks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [result], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Result\n`,
+    `---\ntoolchains: [bun, git]\nobjective: Create the result module\ndepends_on: []\nstatus: todo\n${readiness.preflight}checks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [result], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Result\n`,
   )
   await writeFile(join(plan, "ARCHITECTURE.md"), readiness.architecture)
   await writeFile(join(plan, "STATUS.md"), "---\nstatus: todo\n---\nNot started\n")

@@ -11,6 +11,7 @@ import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   checkoutOnlyCommand,
+  checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
 } from "../roleCheckoutOnly.ts"
@@ -177,7 +178,11 @@ async function roleShellCommand(
   file: RoleRulesFile,
   confinement: Confinement,
 ): Promise<string> {
-  if (confinesToCheckout(file.rules)) {
+  // Without a sandbox that hides the host, the plain write confinement still runs the command.
+  if (
+    confinesToCheckout(file.rules) &&
+    (await checkoutOnlySandboxAvailable(confinement.checkout))
+  ) {
     const scope = await checkoutOnlyShellScope(confinement, hostEnvironment)
     return checkoutOnlyCommand(command, ROLE_SHELL, confinement, scope)
   }

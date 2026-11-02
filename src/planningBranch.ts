@@ -41,6 +41,8 @@ import { isOptionalString, isPlainRecord } from "./record.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 import { readPlanStatusMarker } from "./status.ts"
+import { executionPathVariables } from "./runShell.ts"
+import { toolchainIssues } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
 const MAX_SLUG_WORDS = 3
@@ -674,6 +676,8 @@ async function initialPlanningIssues(
   if (verification) {
     issues.push(verification)
   }
+  // The login PATH roles and gates use, so a declared toolchain resolves where the run will need it.
+  issues.push(...(await toolchainIssues(plan, config, await executionPathVariables())))
   return [...new Set(issues)]
 }
 

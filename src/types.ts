@@ -97,6 +97,11 @@ export interface Plan {
   setupChecks?: Gate[]
   /** Fresh-checkout execution witnesses covering every pending task's role and setup route. */
   executionChecks?: ExecutionCheck[]
+  /**
+   * Programs the run's roles may run from their sandboxed shell (`cargo`, `git`, ...), discovered
+   * while authoring; absent on a plan approved before toolchains were declared.
+   */
+  toolchains?: string[]
 }
 
 /** Approval-bound witness, never product acceptance: fixtures model prerequisites in a fresh checkout. */
@@ -240,6 +245,11 @@ export interface TaskCheckpoint {
   architectCorrections?: number
   /** Plan-amendment escalations this task spent; reset only by an explicit retry of the failed task. */
   amendmentAttempts?: number
+  /**
+   * Amendments that only added toolchains, refunded from {@link amendmentAttempts} because a missing
+   * program is the environment, not the contract; bounded so they cannot repeat without end.
+   */
+  toolchainAmendments?: number
   /**
    * Task-cumulative, resume-surviving budget of fresh-session restarts used for
    * lost or silent role sessions and coordinators, reset only by an explicit
