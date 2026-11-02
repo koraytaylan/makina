@@ -9,8 +9,16 @@ import { join } from "node:path"
 import process from "node:process"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
-import { makinaStateHome, repoKey, repositoryIdentity } from "../src/stateHome.ts"
-import { captureEnv } from "./env.ts"
+import { HOST_TREES } from "../src/roleHomeTrees.ts"
+import {
+  MAKINA_STATE_DIRECTORY,
+  makinaStateHome,
+  repoKey,
+  repositoryIdentity,
+  XDG_DATA_DEFAULT,
+  XDG_STATE_DEFAULT,
+} from "../src/stateHome.ts"
+import { assignEnv, captureEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 /** The fallback key of a root path whose basename is empty. */
@@ -41,6 +49,20 @@ describe("state home", () => {
       expect(makinaStateHome()).toBe(join(homedir(), ".local", "state", "makina"))
       delete process.env.XDG_STATE_HOME
       expect(makinaStateHome()).toBe(join(homedir(), ".local", "state", "makina"))
+    } finally {
+      restoreEnv()
+    }
+  })
+
+  test("role host trees bind the default state home that makinaStateHome resolves", () => {
+    // The default home-relative state tree is the one role shells must hide; it is the
+    // directory makinaStateHome resolves to when XDG_STATE_HOME is unset.
+    const restoreEnv = captureEnv(["XDG_STATE_HOME"])
+    try {
+      assignEnv("XDG_STATE_HOME", undefined)
+      expect(makinaStateHome()).toBe(join(homedir(), ...XDG_STATE_DEFAULT, MAKINA_STATE_DIRECTORY))
+      expect(HOST_TREES).toContainEqual([...XDG_STATE_DEFAULT, MAKINA_STATE_DIRECTORY])
+      expect(HOST_TREES).toContainEqual([...XDG_DATA_DEFAULT, MAKINA_STATE_DIRECTORY])
     } finally {
       restoreEnv()
     }

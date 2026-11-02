@@ -14,6 +14,9 @@ const REPOSITORY_HASH_LENGTH = 8
 /** The home-relative `.local` tree that holds the XDG state and data defaults. */
 const LOCAL_TREE: readonly string[] = [".local"]
 
+/** Directory name of Makina's own tree under each XDG base directory (state and data). */
+const MAKINA_STATE_DIRECTORY = "makina"
+
 /** The home-relative default of `XDG_STATE_HOME`, used when that variable is unset or empty. */
 const XDG_STATE_DEFAULT: readonly string[] = [...LOCAL_TREE, "state"]
 
@@ -27,7 +30,7 @@ function xdgHome(variable: string, fallback: readonly string[]): string {
 
 /** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */
 function makinaStateHome(): string {
-  return join(xdgHome("XDG_STATE_HOME", XDG_STATE_DEFAULT), "makina")
+  return join(xdgHome("XDG_STATE_HOME", XDG_STATE_DEFAULT), MAKINA_STATE_DIRECTORY)
 }
 
 /** The user's XDG data home (`XDG_DATA_HOME`), where hosts keep their own per-user data. */
@@ -75,6 +78,7 @@ async function repositoryIdentity(root: string): Promise<string> {
 
 export {
   LOCAL_TREE,
+  MAKINA_STATE_DIRECTORY,
   makinaStateHome,
   repoKey,
   repositoryIdentity,

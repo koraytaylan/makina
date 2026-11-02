@@ -3,7 +3,12 @@
  * data at once, Claude Code's own directory, and the trees of the hosts themselves. Also the Claude Code
  * launcher's name, which core confinement and the Claude adapter both spell.
  */
-import { LOCAL_TREE, XDG_DATA_DEFAULT, XDG_STATE_DEFAULT } from "./stateHome.ts"
+import {
+  LOCAL_TREE,
+  MAKINA_STATE_DIRECTORY,
+  XDG_DATA_DEFAULT,
+  XDG_STATE_DEFAULT,
+} from "./stateHome.ts"
 
 /** Home-relative trees that hold many tools' data at once; a toolchain inside one is bound alone. */
 export const HOME_CONTAINERS: readonly (readonly string[])[] = [
@@ -30,9 +35,9 @@ export const HOST_TREES: readonly (readonly string[])[] = [
   [CLAUDE_HOME_DIRECTORY],
   [".claude.json"],
   [...XDG_DATA_DEFAULT, "opencode"],
-  [...XDG_DATA_DEFAULT, "makina"],
+  [...XDG_DATA_DEFAULT, MAKINA_STATE_DIRECTORY],
   [...XDG_STATE_DEFAULT, "opencode"],
-  [...XDG_STATE_DEFAULT, "makina"],
+  [...XDG_STATE_DEFAULT, MAKINA_STATE_DIRECTORY],
   [".config", "opencode"],
   [".cache", "opencode"],
   [".makina"],
