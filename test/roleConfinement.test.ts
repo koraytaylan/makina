@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { BASH_PROGRAM } from "../src/execution.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
@@ -209,8 +210,8 @@ test("the named Bash rule binds a main working tree's shared .git through its wr
     commonDirectory: "/repo/.git",
   }
   expect(bashWritesSharedGit(mainTree)).toBe(true)
-  expect(confinedCommand(COMMAND, "/bin/bash", mainTree)).toBe(
-    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  expect(confinedCommand(COMMAND, BASH_PROGRAM, mainTree)).toBe(
+    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
   expect(bashWritesSharedGit(CONFINEMENT)).toBe(false)
 })
@@ -253,8 +254,8 @@ test("without a sandbox, a separate-Git-directory role's write to its main worki
 
 test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
   const masks = [{ path: "/repo", kind: "directory" as const }]
-  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(
-    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, masks)).toBe(
+    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })
 
@@ -262,8 +263,8 @@ const COMMAND = "echo hi"
 const BIND_PREFIX = `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
 
 test("without masks the confined command keeps the OpenCode form exactly", () => {
-  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT)).toBe(
-    `${BIND_PREFIX} --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT)).toBe(
+    `${BIND_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })
 
@@ -272,7 +273,7 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
     { path: "/state/role", kind: "directory" as const },
     { path: "/state/role/bridge-token", kind: "file" as const },
   ]
-  expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(
-    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, masks)).toBe(
+    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })

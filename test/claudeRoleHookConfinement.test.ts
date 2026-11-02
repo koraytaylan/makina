@@ -4,6 +4,7 @@ import { readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
+import { BASH_PROGRAM } from "../src/execution.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
@@ -33,7 +34,7 @@ test("a Bash call masks role state named through a symbolic link, and the confin
   const f = { ...base, digest: rulesFileDigest(linked) }
   const verdict = await ask(f, "Bash", { command: `cat ${f.rulesPath}; echo ran` })
   expect(verdict.decision).toBe("allow")
-  const child = Bun.spawn(["/bin/bash", "-c", String(verdict.input?.command)], {
+  const child = Bun.spawn([BASH_PROGRAM, "-c", String(verdict.input?.command)], {
     cwd: f.checkout,
     stdout: "pipe",
     stderr: "pipe",
@@ -62,7 +63,7 @@ test("a checkout-only role's Bash masks protected state outside the hidden roots
   const verdict = await ask(f, "Bash", { command: `cat ${HOST_FILE}; echo ran` })
   expect(verdict.decision).toBe("allow")
   expect(String(verdict.input?.command)).toContain(`'--ro-bind' '/dev/null' '${HOST_FILE}'`)
-  const child = Bun.spawn(["/bin/bash", "-c", String(verdict.input?.command)], {
+  const child = Bun.spawn([BASH_PROGRAM, "-c", String(verdict.input?.command)], {
     cwd: f.checkout,
     stdout: "pipe",
     stderr: "pipe",
@@ -106,7 +107,7 @@ async function withoutBubblewrap<T>(body: () => Promise<T>): Promise<T> {
 
 /** Runs a rewritten Bash command as Claude Code's shell does: `bash -c` in the role's checkout. */
 async function runCommand(command: string, cwd: string) {
-  const child = Bun.spawn(["/bin/bash", "-c", command], { cwd, stdout: "pipe", stderr: "pipe" })
+  const child = Bun.spawn([BASH_PROGRAM, "-c", command], { cwd, stdout: "pipe", stderr: "pipe" })
   const [stdout, stderr] = await Promise.all([
     new Response(child.stdout).text(),
     new Response(child.stderr).text(),

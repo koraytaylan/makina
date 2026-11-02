@@ -6,6 +6,7 @@ import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "../src/claude/r
 import { RUN_IN_BACKGROUND } from "../src/claude/roleHook.ts"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
+import { BASH_PROGRAM } from "../src/execution.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { unlessMissing } from "../src/fsPath.ts"
 import { MAKINA_MCP_SERVER } from "../src/permissions.ts"
@@ -198,7 +199,7 @@ async function runSettingsCommand(
   const { hooks } = settings as {
     hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>>
   }
-  const child = Bun.spawn(["/bin/bash", "-c", hooks.PreToolUse[0].hooks[0].command], {
+  const child = Bun.spawn([BASH_PROGRAM, "-c", hooks.PreToolUse[0].hooks[0].command], {
     cwd: f.checkout,
     stdin: new Blob([input]),
     stdout: "pipe",
