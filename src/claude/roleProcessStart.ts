@@ -5,7 +5,7 @@
 import { mkdir, readdir } from "node:fs/promises"
 import { homedir } from "node:os"
 import { isAbsolute, join } from "node:path"
-import { env as hostEnvironment } from "node:process"
+import { env as processEnvironment } from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import {
   lstatIfPresent,
@@ -199,7 +199,7 @@ function spawnChild(
   resuming: boolean,
 ): ChildProcess {
   const paths = stateFiles(spec.stateDir)
-  const environment = roleEnvironment(hostEnvironment, spec.env, {
+  const environment = roleEnvironment(processEnvironment, spec.env, {
     [ROLE_RULES_VARIABLE]: paths.rules,
     [ROLE_RULES_DIGEST_VARIABLE]: rulesFileDigest(flags.rulesFile),
     [AUTO_MEMORY_VARIABLE]: AUTO_MEMORY_OFF,

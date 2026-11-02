@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import { join, resolve as resolvePath } from "node:path"
-import { env as hostEnvironment } from "node:process"
+import { env as processEnvironment } from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
@@ -426,7 +426,7 @@ async function checkoutOnlyScope(
   const [sandboxed, scope] = await Promise.all([
     checkoutOnlySandboxAvailable(confinement.checkout),
     // The shell inherits the host's environment under the role's variables, agent sockets included.
-    checkoutOnlyShellScope(confinement, { ...hostEnvironment, ...variables }),
+    checkoutOnlyShellScope(confinement, { ...processEnvironment, ...variables }),
   ])
   return { sandboxed, ...scope }
 }

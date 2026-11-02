@@ -4,7 +4,7 @@
  * Any failure answers a deny: a hook that crashed would let the call through.
  */
 
-import process, { env as hostEnvironment } from "node:process"
+import process, { env as processEnvironment } from "node:process"
 import { fileURLToPath } from "node:url"
 import { checkoutState } from "../checkoutSnapshot.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
@@ -191,7 +191,7 @@ async function roleShellCommand(
     confinesToCheckout(file.rules) &&
     (await checkoutOnlySandboxAvailable(confinement.checkout))
   ) {
-    const scope = await checkoutOnlyShellScope(confinement, hostEnvironment)
+    const scope = await checkoutOnlyShellScope(confinement, processEnvironment)
     return checkoutOnlyCommand(command, BASH_PROGRAM, confinement, { ...scope, masks })
   }
   if (await sandboxAvailable(confinement.checkout)) {

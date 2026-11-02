@@ -631,14 +631,14 @@ function proofDigest(gate: Gate, directory: string, signal?: AbortSignal): Promi
 /** Digest the gate, its directory, the host environment and the checkout's complete content. */
 async function checkoutDigest(gate: Gate, directory: string): Promise<string> {
   const hash = createHash("sha256").update(
-    JSON.stringify({ directory, gate, environment: hostEnvironment() }),
+    JSON.stringify({ directory, gate, environment: sortedProcessEnvironment() }),
   )
   await frameRepository(hash, directory)
   return hash.digest("hex")
 }
 
 /** The host environment in code-unit order, independent of the host locale. */
-function hostEnvironment(): [string, string | undefined][] {
+function sortedProcessEnvironment(): [string, string | undefined][] {
   return Object.entries(process.env).sort(([left], [right]) => compareCodeUnits(left, right))
 }
 
@@ -650,7 +650,7 @@ async function inputDigest(gate: Gate, directory: string, signal?: AbortSignal):
   const matches = await inputPaths(gate.inputs ?? [], directory, signal)
   const closure = await inputClosure([...matches], directory, signal)
   const hash = createHash("sha256").update(
-    JSON.stringify({ directory, gate, environment: hostEnvironment() }),
+    JSON.stringify({ directory, gate, environment: sortedProcessEnvironment() }),
   )
   const ordered = [...closure].sort(([left], [right]) => compareCodeUnits(left, right))
   await forEachSequentially(ordered, async ([path, info]) => {

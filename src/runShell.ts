@@ -121,13 +121,13 @@ function spawnRoleProcess(
 
 /** The `PATH` overlay for gates and role shells; see {@link loginPathVariables}. */
 function executionPathVariables(): Promise<Record<string, string>> {
-  return loginPathVariables(hostEnvironment(), (command, timeoutMs) =>
+  return loginPathVariables(gitOverrideFreeEnvironment(), (command, timeoutMs) =>
     executeShell(homedir(), command, { variables: {}, timeoutMs }).then(({ output }) => output),
   )
 }
 
 /** This process's environment without inherited Git repository, index and pathspec overrides. */
-const hostEnvironment = (): NodeJS.ProcessEnv => withoutGitOverrides(process.env)
+const gitOverrideFreeEnvironment = (): NodeJS.ProcessEnv => withoutGitOverrides(process.env)
 
 /** Raw Bash exit status as Node reports it; both are null until Bash has exited. */
 interface ExitStatus {
@@ -223,7 +223,7 @@ function spawnGate(
     cwd: workdir,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...hostEnvironment(), ...variables },
+    env: { ...gitOverrideFreeEnvironment(), ...variables },
   })
 }
 

@@ -5,7 +5,7 @@
  */
 
 import { relative, resolve } from "node:path"
-import { env as hostEnvironment } from "node:process"
+import { env as processEnvironment } from "node:process"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
@@ -186,7 +186,7 @@ async function judgePath(
     return refuse(`${path} contains role state and is not searchable from this role`)
   }
   // A checkout-only role reaches nothing outside its own checkout but reads its readable trees.
-  const readable = action !== "edit" && (await inReadableTree(target, hostEnvironment))
+  const readable = action !== "edit" && (await inReadableTree(target, processEnvironment))
   if (file.confinement !== null && confinesToCheckout(file.rules) && !ownCheckout && !readable) {
     return refuse(outsideCheckoutRefusal(path, file.confinement))
   }
