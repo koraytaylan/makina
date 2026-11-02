@@ -6,6 +6,7 @@
  */
 
 import { excerpt } from "../excerpt.ts"
+import { parseJsonText } from "../jsonSpans.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
@@ -65,7 +66,7 @@ type RoleStreamLine =
  * malformed; a record type the engine does not use is returned as ignored.
  */
 function parseRoleStreamLine(line: string): RoleStreamLine {
-  const record: unknown = JSON.parse(line)
+  const record = parseJsonText(line)
   if (!isPlainRecord(record) || typeof record.type !== "string") {
     throw new Error("role stream record is not a typed JSON object")
   }

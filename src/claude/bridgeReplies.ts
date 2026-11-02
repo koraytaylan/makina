@@ -3,6 +3,7 @@
  * shape and throws on anything it does not recognize, so the loop never acts on a malformed reply.
  */
 
+import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_POLL_TOOL,
@@ -96,7 +97,11 @@ function parseToolPayload(result: unknown): unknown {
   if (!isPlainRecord(first) || first.type !== "text" || typeof first.text !== "string") {
     throw new TypeError("malformed MCP tool result")
   }
-  return JSON.parse(first.text)
+  const payload = parseJsonText(first.text)
+  if (payload === undefined) {
+    throw new TypeError("malformed MCP tool result: its text is not JSON")
+  }
+  return payload
 }
 
 export { parseHostPollResult, parseHostReplyResult, parseToolPayload }

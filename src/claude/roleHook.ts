@@ -122,7 +122,11 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
       asRefusal("role rules file does not match the digest the engine sealed it with"),
     )
   }
-  return parseRoleRulesFile(JSON.parse(bytes.toString("utf8")))
+  const value = parseJsonText(bytes.toString("utf8"))
+  if (value === undefined) {
+    throw new Error(asRefusal(`${path} is not valid JSON`))
+  }
+  return parseRoleRulesFile(value)
 }
 
 /**

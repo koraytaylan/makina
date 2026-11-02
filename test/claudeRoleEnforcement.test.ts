@@ -153,6 +153,22 @@ test("a rules file rewritten after the engine sealed it is refused, and its cont
   expect(await readFile(f.rulesPath, "utf8")).toBe(widened)
 })
 
+test("a sealed rules file that is not JSON is refused by name, even when its digest matches", async () => {
+  const f = await fixture(DEVELOPER_RULES)
+  const malformed = "{not json"
+  await writeFile(f.rulesPath, malformed)
+  const verdict = verdictOf(
+    await hookResponse(stdin("Read", READ_SOURCE, f.checkout), {
+      path: f.rulesPath,
+      digest: sha256Hex(malformed),
+    }),
+  )
+  expect(verdict).toMatchObject({
+    decision: "deny",
+    reason: `refused: role enforcement failed: ${f.rulesPath} is not valid JSON`,
+  })
+})
+
 test("a hook whose environment carries no rules digest is refused, even for an intact rules file", async () => {
   const f = await fixture(DEVELOPER_RULES)
   const verdict = verdictOf(

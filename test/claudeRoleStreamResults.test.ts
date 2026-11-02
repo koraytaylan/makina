@@ -131,7 +131,9 @@ test("records the engine keeps nothing from are recognised and ignored", () => {
 })
 
 test("a line that is not a JSON object with a type is refused", () => {
-  expect(() => parseRoleStreamLine("not json")).toThrow()
+  expect(() => parseRoleStreamLine("not json")).toThrow(
+    "role stream record is not a typed JSON object",
+  )
   expect(() => parseRoleStreamLine("[1,2]")).toThrow(
     "role stream record is not a typed JSON object",
   )
