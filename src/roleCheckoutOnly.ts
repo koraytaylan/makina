@@ -9,6 +9,7 @@
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
 import process from "node:process"
+import { asRefusal } from "./errorMessage.ts"
 import { existingCanonicalEntries, existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
 import { canonicalPath, resolvableCanonicalPaths } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
@@ -253,7 +254,9 @@ export async function checkoutOnlyRefusal(
 
 /** The refusal a checkout-only role receives for a path outside its checkout. */
 export function outsideCheckoutRefusal(path: string, confinement: Confinement): string {
-  return `refused: ${path} is outside your checkout ${confinement.checkout}; this role reads, searches and writes only its own checkout, so work from your packet and the files in it`
+  return asRefusal(
+    `${path} is outside your checkout ${confinement.checkout}; this role reads, searches and writes only its own checkout, so work from your packet and the files in it`,
+  )
 }
 
 /**

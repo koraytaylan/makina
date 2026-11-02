@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { isRefusal, refusalReason } from "../src/errorMessage.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import {
   CHECKOUT_ONLY_RULE,
@@ -47,6 +48,22 @@ test("a checkout-only refusal admits a readable tree named through a symbolic li
   expect(await checkoutOnlyRefusal(join(root, "other"), root, confinement, [link])).toContain(
     "is outside your checkout",
   )
+})
+
+test("a checkout-only refusal is a host refusal whose reason names the path it refused", async () => {
+  const root = await realpath(await scratch())
+  const outside = join(root, "other", "file.txt")
+  const confinement: Confinement = {
+    checkout: join(root, "checkout"),
+    repository: root,
+    gitDirectory: join(root, "checkout"),
+    commonDirectory: join(root, "git"),
+  }
+  const message = await checkoutOnlyRefusal(outside, root, confinement)
+  expect(message).toBeDefined()
+  expect(isRefusal(String(message))).toBe(true)
+  expect(refusalReason(String(message))).toStartWith(`${outside} is outside your checkout`)
+  expect(String(message).split("refused:")).toHaveLength(2)
 })
 
 /** Permission bits of a directory no one may enter, so a path under it cannot be resolved. */
