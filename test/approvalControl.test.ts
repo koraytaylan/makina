@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { mkdir, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import {
   APPROVAL_STOP_REASON,
   approvalControlDir,
@@ -12,7 +11,7 @@ import {
   writeApprovalLock,
 } from "../src/approvalControl.ts"
 import { gitOk } from "../src/git.ts"
-import { captureEnv } from "./env.ts"
+import { assignEnv, captureEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -34,7 +33,7 @@ const root = "/checkout/approval-control"
 
 beforeEach(async () => {
   stateHome = await scratch()
-  process.env.XDG_STATE_HOME = stateHome
+  assignEnv("XDG_STATE_HOME", stateHome)
 })
 
 afterEach(() => {

@@ -7,7 +7,7 @@ import { fixtureScratchRoot } from "../src/execution.ts"
 const TMP_VARIABLE = "TMPDIR"
 
 /** Set `name` to `value`, or delete it when `value` is undefined. */
-function assignEnv(name: string, value: string | undefined): void {
+export function assignEnv(name: string, value: string | undefined): void {
   if (value === undefined) {
     delete process.env[name]
   } else {

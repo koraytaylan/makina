@@ -15,7 +15,6 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import process from "node:process"
 import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts } from "../src/drafts.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
@@ -30,7 +29,7 @@ import {
   savePlanningRecord,
 } from "../src/planningBranch.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { captureEnv } from "./env.ts"
+import { assignEnv, captureEnv } from "./env.ts"
 import { initTestRepository, removeFixtures, scratchDirectories, sh } from "./execution.ts"
 import { retainingSessionApi } from "./sessionApi.ts"
 
@@ -51,7 +50,7 @@ let stateHome = ""
 // Resolved so worktree path checks hold behind a symlinked cache root.
 beforeEach(async () => {
   stateHome = await realpath(await scratch())
-  process.env.XDG_STATE_HOME = stateHome
+  assignEnv("XDG_STATE_HOME", stateHome)
 })
 
 afterEach(async () => {
@@ -75,7 +74,7 @@ async function refusal(approval: Promise<string>): Promise<string> {
 function stagingFor(): void {
   const base = join(fixtureScratchRoot(), `makina-drafts-${crypto.randomUUID()}`)
   stagingBases.push(base)
-  process.env.MAKINA_DRAFTS_DIR = base
+  assignEnv("MAKINA_DRAFTS_DIR", base)
 }
 
 const ARCHITECTURE = `# Architecture
@@ -203,7 +202,7 @@ describe("plan name rewriting", () => {
 
 test("draft staging inside a repository is refused without writing", async () => {
   const root = await buildRepo("unsafe-staging")
-  process.env.MAKINA_DRAFTS_DIR = join(root, "drafts")
+  assignEnv("MAKINA_DRAFTS_DIR", join(root, "drafts"))
   // Empty untracked directories never appear in `git status --porcelain`.
   await mkdir(draftsDir(root), { recursive: true })
   await expect(assertDraftsOutsideRepository(root)).rejects.toThrow("outside every repository")
