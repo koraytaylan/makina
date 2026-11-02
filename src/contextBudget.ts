@@ -6,6 +6,7 @@
  * length; a cleared output can simply be requested again, and the role's reply
  * text and tool calls stay verbatim.
  */
+import { isPlainRecord } from "./record.ts"
 import { sha256Hex } from "./sha256.ts"
 
 /** One clearable part of a request, located by message and part index. */
@@ -35,12 +36,8 @@ const CLEARED_PAYLOADS: Record<ClearablePart["kind"], object> = {
 /** The only provider metadata a plain-text reasoning part may carry: the field it is replayed in. */
 const PLAIN_REASONING_METADATA_KEYS = new Set(["reasoningField"])
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
 function isToolResult(part: unknown): part is { id: string; result: unknown } {
-  return isRecord(part) && part.type === "tool-result" && typeof part.id === "string"
+  return isPlainRecord(part) && part.type === "tool-result" && typeof part.id === "string"
 }
 
 /**
@@ -49,7 +46,7 @@ function isToolResult(part: unknown): part is { id: string; result: unknown } {
  * or structured reasoning (whose details replay the text) is never touched.
  */
 function isPlainReasoning(part: unknown): part is { text: string } {
-  if (!(isRecord(part) && part.type === "reasoning" && typeof part.text === "string")) {
+  if (!(isPlainRecord(part) && part.type === "reasoning" && typeof part.text === "string")) {
     return false
   }
   if (part.encrypted !== undefined) {
@@ -60,10 +57,10 @@ function isPlainReasoning(part: unknown): part is { text: string } {
     return true
   }
   return (
-    isRecord(metadata) &&
+    isPlainRecord(metadata) &&
     Object.values(metadata).every(
       (entry) =>
-        isRecord(entry) &&
+        isPlainRecord(entry) &&
         Object.keys(entry).every((key) => PLAIN_REASONING_METADATA_KEYS.has(key)),
     )
   )
