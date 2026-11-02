@@ -815,7 +815,6 @@ async function registerIntegrationWorktree(
 export type { FactoryDeps } from "./factoryContext.ts"
 export type { AdmissionRefusal, FactoryStart }
 export {
-  ABANDONED_RUN_CAUSE,
   ACTIVITY_WARNINGS_PREFIX,
   INTERRUPTED_BEFORE_START,
   LOCK_RELEASE_FAILED_PREFIX,

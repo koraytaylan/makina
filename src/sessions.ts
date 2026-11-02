@@ -1564,7 +1564,6 @@ export {
   notifier,
   promptAndExtract,
   REPORT_FRAME,
-  ROLE_TURN_LIMIT_MS,
   resolveRoleModels,
   roleMilestone,
   SessionInterruptedError,
@@ -1582,5 +1581,4 @@ export {
   takeActivityWarnings,
   taskRoleApi,
   taskSessionTitle,
-  verifySessionDirectory,
 }
