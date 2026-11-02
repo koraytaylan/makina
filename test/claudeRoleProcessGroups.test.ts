@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs"
 import { mkdir, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { processIdentity } from "../src/claude/roleProcessIdentity.ts"
+import { PROC_ROOT, processIdentity } from "../src/claude/roleProcessIdentity.ts"
 import {
   killOwnedRoleGroups,
   readPidRecord,
@@ -77,7 +77,7 @@ const ZOMBIE_HOLD_SECONDS = 1
 /** Whether `pid`'s /proc stat record reports the zombie state. */
 function isZombie(pid: number): boolean {
   try {
-    const stat = readFileSync(join("/proc", String(pid), "stat"), "utf8")
+    const stat = readFileSync(join(PROC_ROOT, String(pid), "stat"), "utf8")
     return stat.slice(stat.lastIndexOf(")") + 2).startsWith("Z")
   } catch {
     return false
