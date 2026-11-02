@@ -231,16 +231,7 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
         return runLockedFactory(runDeps, saved)
       })(),
     )
-    const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
-    monitor.dispose()
-    const releaseNote = await releaseSettledRun(deps, release)
-    let choice2: string
-    if (warnings.length > 0) {
-      choice2 = `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}`
-    } else {
-      choice2 = ""
-    }
-    const suffix = `${choice2}${releaseNote}`
+    const suffix = await outcomeNotes(deps, monitor, release)
     if (!("error" in run)) {
       return `${run.value}${suffix}`
     }
@@ -250,6 +241,25 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     throw new Error(`${errorMessage(run.error)}${suffix}`, { cause: run.error })
   })()
   return { kind: "started", outcome }
+}
+
+/**
+ * The activity warnings and lock release note that follow a run's outcome. The monitor is disposed and
+ * the lock released before they are read, so both settle first.
+ */
+async function outcomeNotes(
+  deps: FactoryDeps,
+  monitor: ReturnType<typeof startStopMonitor>,
+  release: Awaited<ReturnType<typeof acquireLock>>,
+): Promise<string> {
+  const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
+  monitor.dispose()
+  const releaseNote = await releaseSettledRun(deps, release)
+  let warningText = ""
+  if (warnings.length > 0) {
+    warningText = `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}`
+  }
+  return `${warningText}${releaseNote}`
 }
 
 /** Checkpoint phases a run holds only while its owner is live. */
