@@ -23,6 +23,13 @@ function tailDetailOf(tail: string): string {
   return `: ${tail}`
 }
 
+/** The refusal for a group that could not be signalled after its exit, whose pid record must stay. */
+export function groupUngroupableError(groupFailure: string): GroupUngroupableError {
+  return new GroupUngroupableError(
+    asRefusal(`role process group could not be signalled after its exit: ${groupFailure}`),
+  )
+}
+
 /** Resolves the exit, or rejects it with the group's signal failure so the close and the state removal see it. */
 export function settleExit(session: Session, exit: ExitEvent): void {
   const groupFailure = session.undeliveredGroup
@@ -30,11 +37,7 @@ export function settleExit(session: Session, exit: ExitEvent): void {
     session.resolveExited(exit)
     return
   }
-  session.rejectExited(
-    new GroupUngroupableError(
-      asRefusal(`role process group could not be signalled after its exit: ${groupFailure}`),
-    ),
-  )
+  session.rejectExited(groupUngroupableError(groupFailure))
 }
 
 export function exitMessage(session: Session, exit: ExitEvent): string {

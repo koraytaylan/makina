@@ -1,5 +1,6 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import { realpath } from "node:fs/promises"
+import process from "node:process"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_PERMISSION_MODE, TERMINATE_GRACE_MS } from "../src/claude/roleSession.ts"
@@ -61,3 +62,58 @@ test(
   },
   START_REFUSAL_WAIT_MS,
 )
+
+test("a start whose exit lands while its pid record is written keeps the record when the group could not be signalled", async () => {
+  const root = await realpath(await scratch())
+  const executable = await writeClaudeLauncher(root)
+  const spec = stubSpec(root, SESSION_ID)
+  const groups: number[] = []
+  let exitSignalled = (): void => undefined
+  const exitSeen = new Promise<void>((resolve) => {
+    exitSignalled = resolve
+  })
+  // The exit's SIGKILL to the group is refused, so the start must keep the record for a later reap.
+  const role = createRoleProcessFactory(
+    () => stubFlags(),
+    (groupPid, signal) => {
+      groups.push(groupPid)
+      if (signal === "SIGKILL") {
+        exitSignalled()
+        return "EPERM: injected"
+      }
+      return signalProcessGroup(groupPid, signal)
+    },
+  )(executable)
+  // The child's identity is read before its record is written; it exits right after that read.
+  const roleProcessIdentity = await import("../src/claude/roleProcessIdentity.ts")
+  const identityOf = roleProcessIdentity.processIdentity
+  let killed = false
+  const spy = spyOn(roleProcessIdentity, "processIdentity").mockImplementation(async (pid) => {
+    const identity = await identityOf(pid)
+    if (pid !== process.pid && !killed) {
+      killed = true
+      process.kill(pid, "SIGKILL")
+      await within(exitSeen, "exit recorded")
+    }
+    return identity
+  })
+  try {
+    const message = await within(
+      role.start(spec, NO_SIGNAL).then(
+        () => "started",
+        (error: unknown) => errorMessage(error),
+      ),
+      "refused start",
+      START_REFUSAL_WAIT_MS,
+    )
+    expect(message).toBe(
+      "refused: role process group could not be signalled after its exit: EPERM: injected",
+    )
+    expect(await treeSnapshot(spec.stateDir)).toContain(PID_RECORD_FILE)
+  } finally {
+    spy.mockRestore()
+    for (const pid of groups) {
+      signalProcessGroup(pid, "SIGKILL")
+    }
+  }
+})

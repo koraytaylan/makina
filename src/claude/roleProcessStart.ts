@@ -27,7 +27,7 @@ import {
 } from "./roleContract.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
 import { roleArguments } from "./roleProcessArguments.ts"
-import { exitedBefore } from "./roleProcessExit.ts"
+import { exitedBefore, groupUngroupableError } from "./roleProcessExit.ts"
 import { processIdentity } from "./roleProcessIdentity.ts"
 import { initializeProblem } from "./roleProcessInit.ts"
 import {
@@ -101,9 +101,13 @@ async function launchValidated(session: Session, signal: AbortSignal): Promise<v
     throw new Error(asRefusal("role process exited before its identity was recorded"))
   }
   await writePidRecord(spec.stateDir, { pid, startTime, sessionId: spec.sessionId })
-  // An exit recorded while the record was written ran before the record existed, so it is removed here and
-  // the process is never tracked: a tracked process whose exit already ran would stay live forever.
+  // An exit recorded while the record was written ran before the record existed, so the process is never
+  // tracked: a tracked process whose exit already ran would stay live forever. When its group could not be
+  // signalled the record stays, since it is the only way to reap the surviving group.
   if (session.exitRecord !== undefined) {
+    if (session.undeliveredGroup !== undefined) {
+      throw groupUngroupableError(session.undeliveredGroup)
+    }
     await removePidRecord(spec.stateDir)
     throw new Error(asRefusal(exitedBefore(session, session.exitRecord, "its start completed")))
   }
