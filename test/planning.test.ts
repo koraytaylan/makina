@@ -323,6 +323,13 @@ class PlanningApi {
     }
     return MATH_TASK_PACKET
   }
+  /** The fake author's PLAN.md for `slug`, with `dependency` as its depends_on and the controls' checks. */
+  private async writePlanRecord(path: string, slug: string, dependency: string[]): Promise<void> {
+    await writeFile(
+      join(path, "PLAN.md"),
+      `---\ntoolchains: [bun, git]\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${(!this.controls.has("missingGroupChecks") && `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`) || ""}---\n# Math\n\nImplement addition only.\n`,
+    )
+  }
   private async authorPlan(session: FakeSession, text: string): Promise<string> {
     const slug = planOwnerPattern.exec(text)?.[1]
     if (!slug) {
@@ -338,10 +345,7 @@ class PlanningApi {
       dependency = []
     }
     const path = join(session.directory, "docs", "plans", slug)
-    await writeFile(
-      join(path, "PLAN.md"),
-      `---\ntoolchains: [bun, git]\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${(!this.controls.has("missingGroupChecks") && `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`) || ""}---\n# Math\n\nImplement addition only.\n`,
-    )
+    await this.writePlanRecord(path, slug, dependency)
     await writeMathExecution(path)
     await writeFile(join(path, "ARCHITECTURE.md"), MATH_ARCHITECTURE)
     await writeFile(
