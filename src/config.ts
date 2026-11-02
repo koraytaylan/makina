@@ -323,30 +323,12 @@ function parseGate(
       `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
     )
   }
-  let choice2: Partial<{ timeoutMs: number }>
-  if (timeoutMs === undefined) {
-    choice2 = {}
-  } else {
-    choice2 = { timeoutMs }
-  }
-  let choice3: Partial<{ scope: "task" | "integration" }>
-  if (scope === undefined) {
-    choice3 = {}
-  } else {
-    choice3 = { scope }
-  }
-  let choice4: Partial<{ inputs: string[] }>
-  if (inputs === undefined) {
-    choice4 = {}
-  } else {
-    choice4 = { inputs: inputs as string[] }
-  }
   return {
     name,
     command,
-    ...choice2,
-    ...choice3,
-    ...choice4,
+    ...(timeoutMs !== undefined && { timeoutMs }),
+    ...(scope !== undefined && { scope }),
+    ...(inputs !== undefined && { inputs: inputs as string[] }),
   }
 }
 
