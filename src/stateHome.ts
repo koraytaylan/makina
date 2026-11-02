@@ -11,6 +11,15 @@ import { gitCommonDir } from "./git.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
 
+/** The home-relative `.local` tree that holds the XDG state and data defaults. */
+const LOCAL_TREE: readonly string[] = [".local"]
+
+/** The home-relative default of `XDG_STATE_HOME`, used when that variable is unset or empty. */
+const XDG_STATE_DEFAULT: readonly string[] = [...LOCAL_TREE, "state"]
+
+/** The home-relative default of `XDG_DATA_HOME`, used when that variable is unset or empty. */
+const XDG_DATA_DEFAULT: readonly string[] = [...LOCAL_TREE, "share"]
+
 /** The XDG base directory `variable` names, or `fallback` under the home directory when unset or empty. */
 function xdgHome(variable: string, fallback: readonly string[]): string {
   return process.env[variable] || join(homedir(), ...fallback)
@@ -18,12 +27,12 @@ function xdgHome(variable: string, fallback: readonly string[]): string {
 
 /** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */
 function makinaStateHome(): string {
-  return join(xdgHome("XDG_STATE_HOME", [".local", "state"]), "makina")
+  return join(xdgHome("XDG_STATE_HOME", XDG_STATE_DEFAULT), "makina")
 }
 
 /** The user's XDG data home (`XDG_DATA_HOME`), where hosts keep their own per-user data. */
 function xdgDataHome(): string {
-  return xdgHome("XDG_DATA_HOME", [".local", "share"])
+  return xdgHome("XDG_DATA_HOME", XDG_DATA_DEFAULT)
 }
 
 /** Per-repository staging key: a readable name plus a hash of the root path. */
@@ -64,4 +73,12 @@ async function repositoryIdentity(root: string): Promise<string> {
   return main
 }
 
-export { makinaStateHome, repoKey, repositoryIdentity, xdgDataHome }
+export {
+  LOCAL_TREE,
+  makinaStateHome,
+  repoKey,
+  repositoryIdentity,
+  XDG_DATA_DEFAULT,
+  XDG_STATE_DEFAULT,
+  xdgDataHome,
+}

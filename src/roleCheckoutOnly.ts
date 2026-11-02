@@ -21,6 +21,7 @@ import {
   USER_RUNTIME_ROOT,
 } from "./roleConfinement.ts"
 import { signingTrees } from "./roleSigning.ts"
+import { LOCAL_TREE, XDG_DATA_DEFAULT, XDG_STATE_DEFAULT } from "./stateHome.ts"
 import {
   roleToolchains,
   TOOLCHAIN_HOMES,
@@ -35,9 +36,9 @@ const TRAILING_BIN = /\/bin\/?$/u
 /** Home-relative trees that hold many tools' data at once; a toolchain inside one is bound alone. */
 const HOME_CONTAINERS: readonly string[][] = [
   [],
-  [".local"],
-  [".local", "share"],
-  [".local", "state"],
+  LOCAL_TREE,
+  XDG_DATA_DEFAULT,
+  XDG_STATE_DEFAULT,
   [".config"],
   [".cache"],
 ]
@@ -53,10 +54,10 @@ const HOST_TREES: readonly string[][] = [
   [".opencode"],
   [CLAUDE_HOME_DIRECTORY],
   [".claude.json"],
-  [".local", "share", "opencode"],
-  [".local", "share", "makina"],
-  [".local", "state", "opencode"],
-  [".local", "state", "makina"],
+  [...XDG_DATA_DEFAULT, "opencode"],
+  [...XDG_DATA_DEFAULT, "makina"],
+  [...XDG_STATE_DEFAULT, "opencode"],
+  [...XDG_STATE_DEFAULT, "makina"],
   [".config", "opencode"],
   [".cache", "opencode"],
   [".makina"],
