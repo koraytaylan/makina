@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test"
-import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import {
@@ -29,6 +28,7 @@ import {
 } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "../src/permissions.ts"
+import { PLUGIN_CODE_ROOT } from "../src/roleCheckoutOnly.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { CHECKOUT, CONFINEMENT, DEVELOPER_RULES, TOKEN } from "./claudeRoleHarness.ts"
@@ -258,7 +258,7 @@ test("the PreToolUse hook is one command that enters the plugin code root and ru
   expect(hook.timeout).toBe(HOOK_TIMEOUT_SECONDS)
   expect(hook.onFailure).toBe(HOOK_FAILURE_BLOCKS)
   expect(hook.command).toBe(
-    `cd '${resolve(import.meta.dir, "..")}' && '${process.execPath}' '${fileURLToPath(new URL("../src/claude/roleHook.ts", import.meta.url))}'`,
+    `cd '${PLUGIN_CODE_ROOT}' && '${process.execPath}' '${fileURLToPath(new URL("../src/claude/roleHook.ts", import.meta.url))}'`,
   )
 })
 
@@ -283,7 +283,7 @@ test("the rules file carries the rules, the confinement and the protected paths,
   expect(rulesFile).toEqual({
     rules: DEVELOPER_RULES,
     confinement: CONFINEMENT,
-    protectedPaths: [STATE_DIR, resolve(import.meta.dir, "..")],
+    protectedPaths: [STATE_DIR, PLUGIN_CODE_ROOT],
   })
   expect(JSON.stringify(rulesFile)).not.toContain(TOKEN)
   expect(roleFlags(developerSpec({ confinement: undefined })).rulesFile).toMatchObject({

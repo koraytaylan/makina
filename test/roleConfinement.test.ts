@@ -14,7 +14,12 @@ import {
   sandboxAvailable,
   sandboxProbeCommand,
 } from "../src/roleConfinement.ts"
-import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
+import {
+  CHECKOUT,
+  CONFINEMENT,
+  factoryTaskCheckout,
+  removeRoleHookFixtures,
+} from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
 
@@ -27,18 +32,9 @@ afterEach(async () => {
 
 const fixture = () => pluginSessionsFixture(cleanups)
 
-/** A role checkout linked under the repository's factory state, as task and integration checkouts are. */
-async function linkedCheckout(root: string): Promise<string> {
-  await writeFile(join(root, ".gitignore"), ".makina/\n")
-  await commitAll(root, "test: ignore factory state")
-  const checkout = join(root, ".makina", "factory", "plan", "wt", "task")
-  await gitOk(root, ["worktree", "add", "-q", "--detach", checkout])
-  return checkout
-}
-
 test("a role's file-tool writes reach only its own checkout, never the rest of the repository", async () => {
   const h = await fixture()
-  const checkout = await linkedCheckout(h.root)
+  const checkout = await factoryTaskCheckout(h.root)
   const architect = await h.spawn(checkout, [], true)
   // Refused directly, through a link out of the checkout, and through `..` steps.
   await symlink(h.root, join(checkout, "escape"))
@@ -84,7 +80,7 @@ async function separateGitDirectoryCheckout(base: string) {
 describe.skipIf(!(await sandboxAvailable(process.cwd())))("with a bubblewrap sandbox", () => {
   test("a role's shell writes its own checkout and reads Git, but the repository is read-only", async () => {
     const h = await fixture()
-    const checkout = await linkedCheckout(h.root)
+    const checkout = await factoryTaskCheckout(h.root)
     const architect = await h.spawn(checkout, [], true)
     await h.hooks.shell(architect, "printf ok > inside", checkout)
     expect(await readFile(join(checkout, "inside"), "utf8")).toBe("ok")
@@ -220,7 +216,7 @@ test("the named Bash rule binds a main working tree's shared .git through its wr
 
 test("without a sandbox, a role shell command that changed the main working tree fails", async () => {
   const h = await fixture()
-  const checkout = await linkedCheckout(h.root)
+  const checkout = await factoryTaskCheckout(h.root)
   const probe = reloadSafeRegistry<SandboxProbe>(SANDBOX_REGISTRY_KEY, () => ({}))
   const saved = probe.probe
   probe.probe = Promise.resolve(false)

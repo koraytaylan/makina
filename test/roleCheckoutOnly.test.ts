@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
 import { developerRules, implementingArchitectRules, reviewerRules } from "../src/factoryContext.ts"
-import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
@@ -15,6 +14,7 @@ import {
   checkoutOnlyShellScope,
   confinesToCheckout,
   globStaticDirectory,
+  PLUGIN_CODE_ROOT,
 } from "../src/roleCheckoutOnly.ts"
 import {
   BWRAP_PREFIX,
@@ -24,7 +24,13 @@ import {
 } from "../src/roleConfinement.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
-import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
+import {
+  CHECKOUT,
+  CONFINEMENT,
+  factoryTaskCheckout,
+  factoryTaskCheckoutNamed,
+  removeRoleHookFixtures,
+} from "./claudeRoleHarness.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
 
@@ -37,27 +43,10 @@ afterEach(async () => {
 
 const fixture = () => pluginSessionsFixture(cleanups)
 
-/** This plugin's own code, which a confined role never sees. */
-const PLUGIN_CODE = resolve(import.meta.dir, "..")
-
 /** More than the sandboxed shell's own processes, fewer than any host. */
 const FEW_PROCESSES = 5
 
 const COMMAND = "echo hi"
-
-/** A role checkout linked under the repository's factory state, as task and integration checkouts are. */
-async function linkedCheckout(root: string): Promise<string> {
-  await writeFile(join(root, ".gitignore"), ".makina/\n")
-  await commitAll(root, "test: ignore factory state")
-  return linkedCheckoutNamed(root, "task")
-}
-
-/** Another linked checkout `name` beside the first, as a run's sibling task checkouts are. */
-async function linkedCheckoutNamed(root: string, name: string): Promise<string> {
-  const checkout = join(root, ".makina", "factory", "plan", "wt", name)
-  await gitOk(root, ["worktree", "add", "-q", "--detach", checkout])
-  return checkout
-}
 
 const PLAN = { slug: "0001-scope", relPath: "docs/plans/0001-scope", tasks: [] } as unknown as Plan
 
@@ -96,7 +85,7 @@ test("a glob's static directory is its text before the first special character",
 
 test("a checkout-only role's file tools reach its checkout and nothing else, links followed", async () => {
   const h = await fixture()
-  const checkout = await linkedCheckout(h.root)
+  const checkout = await factoryTaskCheckout(h.root)
   await writeFile(join(h.root, "main-only"), "main\n")
   await writeFile(join(checkout, "own"), "own\n")
   const outside = join(await scratch(), "outside")
@@ -123,8 +112,8 @@ test("a checkout-only role's file tools reach its checkout and nothing else, lin
 
 test("a checkout-only role reads, but never writes, a tree its spawn names readable", async () => {
   const h = await fixture()
-  const checkout = await linkedCheckout(h.root)
-  const sibling = await linkedCheckoutNamed(h.root, "blocked")
+  const checkout = await factoryTaskCheckout(h.root)
+  const sibling = await factoryTaskCheckoutNamed(h.root, "blocked")
   await writeFile(join(sibling, "work"), "preserved\n")
   const architect = await h.spawnScoped(checkout, CHECKOUT_ONLY, { readable: [sibling] })
   expect((await h.hooks.read(architect, join(sibling, "work"))).content).toBe("preserved\n")
@@ -140,7 +129,7 @@ test("a checkout-only role reads, but never writes, a tree its spawn names reada
 
 test("without a sandbox that hides the host, a checkout-only role keeps its shell under the write confinement", async () => {
   const h = await fixture()
-  const checkout = await linkedCheckout(h.root)
+  const checkout = await factoryTaskCheckout(h.root)
   const probe = reloadSafeRegistry<SandboxProbe>(CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, () => ({}))
   const saved = probe.probe
   probe.probe = Promise.resolve(false)
@@ -162,7 +151,7 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
   () => {
     test("a checkout-only role's shell sees its checkout, Git and scratch, but no home, main tree or other process", async () => {
       const h = await fixture()
-      const checkout = await linkedCheckout(h.root)
+      const checkout = await factoryTaskCheckout(h.root)
       await writeFile(join(h.root, "main-only"), "main\n")
       const reviewer = await h.spawn(checkout, [], true, CHECKOUT_ONLY)
       const log = await h.hooks.shell(
@@ -179,7 +168,7 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       // The home keeps only bound-back toolchains, Git configuration and the role's own trees: no
       // host's code, database or state, and no other project.
       const hostTrees = [
-        PLUGIN_CODE,
+        PLUGIN_CODE_ROOT,
         join(homedir(), ".local", "share", "opencode"),
         join(homedir(), ".local", "state", "makina"),
         join(homedir(), ".config", "opencode"),

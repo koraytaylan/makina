@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { taskWorktreePath } from "../src/checkpoint.ts"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
@@ -228,4 +229,18 @@ export async function ask(
   return verdictOf(
     await hookResponse(stdin(toolName, toolInput, cwd), { path: f.rulesPath, digest: f.digest }),
   )
+}
+
+/** A role checkout linked under the repository's factory state, as task and integration checkouts are. */
+export async function factoryTaskCheckout(root: string): Promise<string> {
+  await writeFile(join(root, ".gitignore"), ".makina/\n")
+  await commitAll(root, "test: ignore factory state")
+  return factoryTaskCheckoutNamed(root, "task")
+}
+
+/** Another linked checkout `name` beside the first, as a run's sibling task checkouts are. */
+export async function factoryTaskCheckoutNamed(root: string, name: string): Promise<string> {
+  const checkout = taskWorktreePath(root, "plan", name)
+  await gitOk(root, ["worktree", "add", "-q", "--detach", checkout])
+  return checkout
 }
