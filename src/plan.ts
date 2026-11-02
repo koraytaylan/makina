@@ -203,6 +203,21 @@ function emptyPlanDocument(issues: string[] = []): PlanDocument {
   return { status: "todo", dependsOn: [], issues, proofs: {} }
 }
 
+/** The refusals of a plan's `depends_on`: a list of plan slugs, each named once. Both checks report independently. */
+function dependsOnIssues(dependsOn: unknown): string[] {
+  const issues: string[] = []
+  if (
+    !Array.isArray(dependsOn) ||
+    dependsOn.some((dep) => typeof dep !== "string" || !planDirectoryPattern.test(dep))
+  ) {
+    issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on must be a list of plan slugs`)
+  }
+  if (Array.isArray(dependsOn) && new Set(dependsOn).size !== dependsOn.length) {
+    issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on contains duplicate plan slugs`)
+  }
+  return issues
+}
+
 function parsePlanText(text: string, authoring: boolean): PlanDocument {
   let document: Frontmatter | undefined
   try {
@@ -232,15 +247,7 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: status must be one of ${PLAN_STATUSES.join(", ")}`)
   }
   const dependsOn = meta.depends_on ?? []
-  if (
-    !Array.isArray(dependsOn) ||
-    dependsOn.some((dep) => typeof dep !== "string" || !planDirectoryPattern.test(dep))
-  ) {
-    issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on must be a list of plan slugs`)
-  }
-  if (Array.isArray(dependsOn) && new Set(dependsOn).size !== dependsOn.length) {
-    issues.push(`${PLAN_SCOPE_DOCUMENT}: depends_on contains duplicate plan slugs`)
-  }
+  issues.push(...dependsOnIssues(dependsOn))
   const { toolchains, issues: toolchainRefusals } = parseToolchains(meta.toolchains)
   issues.push(...toolchainRefusals)
   if (authoring) {
@@ -425,6 +432,35 @@ interface PlanValidationOptions {
   authoring?: boolean
 }
 
+/** A plan document's text when the directory lists it, read with its issues; undefined when it is absent. */
+function optionalPlanDocument(
+  planDir: string,
+  entries: readonly string[],
+  name: string,
+  issues: string[],
+): Promise<string | undefined> {
+  if (!entries.includes(name)) {
+    return Promise.resolve(undefined)
+  }
+  return readPlanFile(planDir, name, issues)
+}
+
+/** The refusal for a plan whose depends_on names the plan itself. */
+function selfDependencyIssues(dependsOn: readonly string[], planDir: string): string[] {
+  if (dependsOn.includes(basename(planDir))) {
+    return [`${PLAN_SCOPE_DOCUMENT}: a plan cannot depend on itself`]
+  }
+  return []
+}
+
+/** The parsed scope document, or an empty document when the plan has none. */
+function scopeDocument(scope: string | undefined, authoring: boolean): PlanDocument {
+  if (scope === undefined) {
+    return emptyPlanDocument()
+  }
+  return parsePlanText(scope, authoring)
+}
+
 /**
  * Validate a Makina-style plan directory against the authoring contract and
  * return every independent issue at once — layout, frontmatter, the DAG,
@@ -451,28 +487,15 @@ async function validatePlan(
       `plan has no ${TASK_PACKETS_DIRECTORY}/ directory — historical monolithic task-list plans are inert records, not executable inputs`,
     )
   }
-  let scope: string | undefined
-  if (entries.includes(PLAN_SCOPE_DOCUMENT)) {
-    scope = await readPlanFile(planDir, PLAN_SCOPE_DOCUMENT, issues)
-  } else {
-    scope = undefined
-  }
-  let planDoc: PlanDocument
-  if (scope === undefined) {
-    planDoc = emptyPlanDocument()
-  } else {
-    planDoc = parsePlanText(scope, authoring)
-  }
-  issues.push(...planDoc.issues)
-  if (planDoc.dependsOn.includes(basename(planDir))) {
-    issues.push(`${PLAN_SCOPE_DOCUMENT}: a plan cannot depend on itself`)
-  }
-  let architectureText: string | undefined
-  if (entries.includes(PLAN_ARCHITECTURE_DOCUMENT)) {
-    architectureText = await readPlanFile(planDir, PLAN_ARCHITECTURE_DOCUMENT, issues)
-  } else {
-    architectureText = undefined
-  }
+  const scope = await optionalPlanDocument(planDir, entries, PLAN_SCOPE_DOCUMENT, issues)
+  const planDoc = scopeDocument(scope, authoring)
+  issues.push(...planDoc.issues, ...selfDependencyIssues(planDoc.dependsOn, planDir))
+  const architectureText = await optionalPlanDocument(
+    planDir,
+    entries,
+    PLAN_ARCHITECTURE_DOCUMENT,
+    issues,
+  )
   // An absent or unreadable ARCHITECTURE.md already has its own issue; do not add missing-section noise.
   if (architectureText !== undefined) {
     issues.push(...architectureIssues(architectureText))
@@ -928,6 +951,21 @@ function sharedClaim(
   return undefined
 }
 
+/** The refusal for two tasks that claim overlapping mutation paths, or undefined when they share none. */
+function sharedClaimIssue(task: Task, other: Task, authoring: boolean): string | undefined {
+  const shared = sharedClaim(task, other, authoring)
+  if (shared === undefined) {
+    return undefined
+  }
+  let claim: string
+  if (canonicalTouch(shared.left) === canonicalTouch(shared.right)) {
+    claim = `both claim '${shared.left}'`
+  } else {
+    claim = `claim overlapping paths '${shared.left}' and '${shared.right}'`
+  }
+  return `tasks '${task.id}' and '${other.id}' ${claim} — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split`
+}
+
 function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
   const issues: string[] = []
   const byId = new Map(tasks.map((task) => [task.id, task]))
@@ -942,17 +980,9 @@ function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
           ancestors.get(other.id)?.has(task.id)
         )
       ) {
-        const shared = sharedClaim(task, other, authoring)
-        if (shared) {
-          let claim: string
-          if (canonicalTouch(shared.left) === canonicalTouch(shared.right)) {
-            claim = `both claim '${shared.left}'`
-          } else {
-            claim = `claim overlapping paths '${shared.left}' and '${shared.right}'`
-          }
-          issues.push(
-            `tasks '${task.id}' and '${other.id}' ${claim} — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split`,
-          )
+        const issue = sharedClaimIssue(task, other, authoring)
+        if (issue !== undefined) {
+          issues.push(issue)
         }
       }
     }
