@@ -6,7 +6,12 @@
  * Only the role's own tools are advertised and callable, through the registered invoker.
  */
 
-import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
+import {
+  AUTHORIZATION_HEADER,
+  BEARER_SCHEME,
+  LOOPBACK_HOST,
+  ROLE_SESSION_HEADER,
+} from "./bridgeProtocol.ts"
 import { MAX_MCP_LINE_BYTES, type McpToolDefinition } from "./contract.ts"
 import type { RoleBridge } from "./roleContract.ts"
 import {
@@ -103,7 +108,7 @@ async function serveRole(entry: RoleEntry, request: Request): Promise<Response> 
  * then the role's protocol. Nothing past the credential and session checks reads the role's state.
  */
 function handleRequest(registry: RoleRegistry, request: Request): Response | Promise<Response> {
-  const entry = authenticate(registry, request.headers.get("authorization"))
+  const entry = authenticate(registry, request.headers.get(AUTHORIZATION_HEADER))
   if (entry === undefined) {
     return refusalResponse(ROLE_HTTP_STATUS.unauthorized, UNAUTHORIZED_MESSAGE, {
       "www-authenticate": BEARER_SCHEME,

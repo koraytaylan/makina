@@ -11,7 +11,12 @@ import { canonicalPathSync } from "../fsPath.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { inPathTree } from "../planPaths.ts"
 import { PLUGIN_CODE_ROOT } from "../roleCheckoutOnly.ts"
-import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
+import {
+  AUTHORIZATION_HEADER,
+  BEARER_SCHEME,
+  LOOPBACK_HOST,
+  ROLE_SESSION_HEADER,
+} from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 import { MAX_RULES_FILE_BYTES, parseRoleRulesFile, permittedTools } from "./roleRules.ts"
 
@@ -26,7 +31,6 @@ const HOOK_EVENT = "PreToolUse"
 const HOOK_FAILURE_BLOCKS = "block"
 /** The setting that refuses cross-session messages to a role, so an idle role never starts a turn. */
 const CROSS_SESSION_INBOUND = "refuse"
-const AUTHORIZATION_HEADER = "Authorization"
 
 function isLoopbackUrl(value: string): boolean {
   try {
@@ -144,7 +148,6 @@ function roleFlags(spec: RoleSpec): RoleFlags {
 }
 
 export {
-  AUTHORIZATION_HEADER,
   CROSS_SESSION_INBOUND,
   canonicalRolePath,
   codeRootBunCommand,

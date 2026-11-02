@@ -271,6 +271,8 @@ export type {
 }
 /** The HTTP authorization scheme of the bridge credential; the engine writes it and parses it with this name. */
 export const BEARER_SCHEME = "Bearer"
+/** The request header that carries the bridge credential; the engine writes it and the bridge reads it with this name. */
+export const AUTHORIZATION_HEADER = "Authorization"
 
 export {
   BRIDGE_FACTS_TOOL,

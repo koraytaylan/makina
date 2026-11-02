@@ -2,7 +2,12 @@ import { expect, test } from "bun:test"
 import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
-import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "../src/claude/bridgeProtocol.ts"
+import {
+  AUTHORIZATION_HEADER,
+  BEARER_SCHEME,
+  LOOPBACK_HOST,
+  ROLE_SESSION_HEADER,
+} from "../src/claude/bridgeProtocol.ts"
 import { mcpToolName } from "../src/claude/mcpToolNames.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import {
@@ -16,7 +21,6 @@ import {
   TOOL_ACTIONS,
 } from "../src/claude/roleRules.ts"
 import {
-  AUTHORIZATION_HEADER,
   CROSS_SESSION_INBOUND,
   HOOK_EVENT,
   HOOK_FAILURE_BLOCKS,

@@ -10,11 +10,15 @@ import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
-import { BEARER_SCHEME, LOOPBACK_HOST } from "../../src/claude/bridgeProtocol.ts"
+import {
+  AUTHORIZATION_HEADER,
+  BEARER_SCHEME,
+  LOOPBACK_HOST,
+} from "../../src/claude/bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 import { ROLE_EXECUTABLE } from "../../src/claude/roleProcesses.ts"
 import { CLAUDE_PROJECTS_DIRECTORY } from "../../src/claude/roleProcessStart.ts"
-import { AUTHORIZATION_HEADER, CROSS_SESSION_INBOUND } from "../../src/claude/roleSettings.ts"
+import { CROSS_SESSION_INBOUND } from "../../src/claude/roleSettings.ts"
 import { CLAUDE_HOME_DIRECTORY } from "../../src/roleCheckoutOnly.ts"
 import { EXECUTABLE_MODE } from "../execution.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
