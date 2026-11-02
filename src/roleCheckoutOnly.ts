@@ -9,16 +9,9 @@ import { homedir } from "node:os"
 import { delimiter, dirname, join, resolve } from "node:path"
 import { existingCanonicalPaths } from "./existingPaths.ts"
 import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
-import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
-import {
-  type CheckoutOnlyShellScope,
-  type Confinement,
-  SANDBOX_PROBE_TIMEOUT_MS,
-  type SandboxProbe,
-} from "./roleConfinement.ts"
+import { type CheckoutOnlyShellScope, type Confinement, probeSandbox } from "./roleConfinement.ts"
 import { signingTrees } from "./roleSigning.ts"
-import { runShell } from "./runShell.ts"
 import { roleToolchains, toolchainPaths, toolchainsVariable } from "./toolchains.ts"
 import type { PermissionRule } from "./types.ts"
 
@@ -227,14 +220,11 @@ export const CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY = "role-checkout-only-sandbox"
  * checkout-only role's shell keeps only the plain write confinement, never losing its shell.
  */
 export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean> {
-  const state = reloadSafeRegistry<SandboxProbe>(CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, () => ({}))
-  state.probe ??= runShell(
+  return probeSandbox(
     checkout,
+    CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
     "bwrap --dev-bind / / --unshare-pid --proc /proc --tmpfs /tmp --die-with-parent -- /bin/true",
-    undefined,
-    SANDBOX_PROBE_TIMEOUT_MS,
-  ).then((result) => result.code === 0)
-  return state.probe
+  )
 }
 
 /**

@@ -216,16 +216,25 @@ export function checkoutOnlyCommand(
 }
 
 /**
+ * Whether bubblewrap runs `command` from `checkout`, memoized once per process under `key` in the
+ * process-wide registry. A failed probe, or one that exits non-zero, is a host without that sandbox.
+ */
+export function probeSandbox(checkout: string, key: string, command: string): Promise<boolean> {
+  const state = reloadSafeRegistry<SandboxProbe>(key, () => ({}))
+  state.probe ??= runShell(checkout, command, undefined, SANDBOX_PROBE_TIMEOUT_MS).then(
+    (result) => result.code === 0,
+  )
+  return state.probe
+}
+
+/**
  * Whether this host can sandbox role shells with bubblewrap, probed once per
  * process: some hosts lack it or forbid the user namespaces it needs.
  */
 export function sandboxAvailable(checkout: string): Promise<boolean> {
-  const state = reloadSafeRegistry<SandboxProbe>(SANDBOX_REGISTRY_KEY, () => ({}))
-  state.probe ??= runShell(
+  return probeSandbox(
     checkout,
+    SANDBOX_REGISTRY_KEY,
     "bwrap --dev-bind / / --ro-bind / / -- /bin/true",
-    undefined,
-    SANDBOX_PROBE_TIMEOUT_MS,
-  ).then((result) => result.code === 0)
-  return state.probe
+  )
 }
