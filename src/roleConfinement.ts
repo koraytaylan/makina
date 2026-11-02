@@ -268,8 +268,8 @@ export function checkoutOnlyCommand(
  * process-wide registry. A probe that runs to its own exit and exits non-zero (bubblewrap missing or
  * forbidden) is a host without that sandbox, so the role keeps the plain write confinement. A probe the
  * host or a signal ended (a timeout, an overflow, a kill) or that never started says nothing about the
- * host: it resolves false for this call without being memoized, so the role keeps its shell under the
- * plain write confinement and the next call probes again.
+ * host: it rejects with {@link UnknownSandboxProbeError}, the rejection is not memoized, and the next call
+ * probes again. A caller therefore never reads an unknown outcome as a host without the sandbox.
  */
 export function probeSandbox(checkout: string, key: string, command: string): Promise<boolean> {
   const state = reloadSafeRegistry<SandboxProbe>(key, () => ({}))
@@ -294,9 +294,6 @@ export function probeSandbox(checkout: string, key: string, command: string): Pr
   )
   return state.probe.catch((error: unknown) => {
     state.probe = undefined
-    if (error instanceof UnknownSandboxProbeError) {
-      return false
-    }
     throw error
   })
 }
@@ -311,7 +308,8 @@ export function sandboxProbeCommand(words: readonly string[]): string {
 
 /**
  * Whether this host can sandbox role shells with bubblewrap, probed once per
- * process: some hosts lack it or forbid the user namespaces it needs.
+ * process: some hosts lack it or forbid the user namespaces it needs. A probe whose outcome is unknown
+ * rejects instead (see {@link probeSandbox}).
  */
 export function sandboxAvailable(checkout: string): Promise<boolean> {
   return probeSandbox(checkout, SANDBOX_REGISTRY_KEY, sandboxProbeCommand(["--ro-bind", "/", "/"]))
