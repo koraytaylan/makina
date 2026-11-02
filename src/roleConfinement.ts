@@ -271,4 +271,4 @@ export function sandboxAvailable(checkout: string): Promise<boolean> {
   return probeSandbox(checkout, SANDBOX_REGISTRY_KEY, sandboxProbeCommand(["--ro-bind", "/", "/"]))
 }
 
-export { PROCESS_NAMESPACE_WORDS, USER_RUNTIME_ROOT }
+export { BWRAP_PREFIX, PROCESS_NAMESPACE_WORDS, USER_RUNTIME_ROOT }

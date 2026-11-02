@@ -16,7 +16,12 @@ import {
   confinesToCheckout,
   globStaticDirectory,
 } from "../src/roleCheckoutOnly.ts"
-import { checkoutOnlyCommand, roleConfinement, type SandboxProbe } from "../src/roleConfinement.ts"
+import {
+  BWRAP_PREFIX,
+  checkoutOnlyCommand,
+  roleConfinement,
+  type SandboxProbe,
+} from "../src/roleConfinement.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
@@ -200,7 +205,7 @@ test("a checkout-only command hides the private roots before binding back the ro
     writable: ["/home/u/.cache/build"],
   })
   expect(command).toBe(
-    `exec bwrap --dev-bind / / '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `exec ${BWRAP_PREFIX} '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })
 

@@ -11,6 +11,7 @@ import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { unlessMissing } from "../src/fsPath.ts"
 import { MAKINA_MCP_SERVER } from "../src/permissions.ts"
 import { CHECKOUT_ONLY_RULE } from "../src/roleCheckoutOnly.ts"
+import { BWRAP_PREFIX } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import {
@@ -157,7 +158,7 @@ test("a Bash role not confined to its checkout runs confined, role state masked,
   expect(verdict.decision).toBe("allow")
   expect(verdict.input).toMatchObject({ description: "check", [RUN_IN_BACKGROUND]: false })
   const command = String(verdict.input?.command)
-  expect(command.startsWith("exec bwrap --dev-bind / / ")).toBe(true)
+  expect(command.startsWith(`exec ${BWRAP_PREFIX} `)).toBe(true)
   expect(command).toContain(`'--tmpfs' '${f.stateRoot}'`)
   expect(command).toContain("-c 'make check'")
 })

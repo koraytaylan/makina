@@ -6,6 +6,7 @@ import { BASH_PROGRAM } from "../src/execution.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
+  BWRAP_PREFIX,
   bashWritesSharedGit,
   confinedCommand,
   SANDBOX_REGISTRY_KEY,
@@ -212,7 +213,7 @@ test("the named Bash rule binds a main working tree's shared .git through its wr
   }
   expect(bashWritesSharedGit(mainTree)).toBe(true)
   expect(confinedCommand(COMMAND, BASH_PROGRAM, mainTree)).toBe(
-    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `exec ${BWRAP_PREFIX} '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
   expect(bashWritesSharedGit(CONFINEMENT)).toBe(false)
 })
@@ -256,12 +257,12 @@ test("without a sandbox, a separate-Git-directory role's write to its main worki
 test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
   const masks = [{ path: "/repo", kind: "directory" as const }]
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, masks)).toBe(
-    `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+    `exec ${BWRAP_PREFIX} '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })
 
 const COMMAND = "echo hi"
-const BIND_PREFIX = `exec bwrap --dev-bind / / '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
+const BIND_PREFIX = `exec ${BWRAP_PREFIX} '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
 
 test("without masks the confined command keeps the OpenCode form exactly", () => {
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT)).toBe(
@@ -281,9 +282,7 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
 
 test("the sandbox probes are one builder's commands: the same bubblewrap prefix and /bin/true, with the named view", () => {
   expect(sandboxProbeCommand(["--ro-bind", "/", "/"])).toBe(
-    "bwrap --dev-bind / / --ro-bind / / -- /bin/true",
+    `${BWRAP_PREFIX} --ro-bind / / -- /bin/true`,
   )
-  expect(sandboxProbeCommand(["--tmpfs", "/tmp"])).toBe(
-    "bwrap --dev-bind / / --tmpfs /tmp -- /bin/true",
-  )
+  expect(sandboxProbeCommand(["--tmpfs", "/tmp"])).toBe(`${BWRAP_PREFIX} --tmpfs /tmp -- /bin/true`)
 })
