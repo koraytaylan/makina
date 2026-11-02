@@ -255,8 +255,14 @@ class PlanningApi {
     const payload = this.reviewPayloads.get(session.id) ?? EMPTY_PLANNING_REVIEW
     if (this.controls.has("missingFindingsField")) {
       const review = JSON.parse(payload)
+      let choice: "ACCEPT" | "REJECT"
+      if (review.findings.length > 0) {
+        choice = "REJECT"
+      } else {
+        choice = "ACCEPT"
+      }
       return JSON.stringify({
-        verdict: review.findings.length > 0 ? "REJECT" : "ACCEPT",
+        verdict: choice,
         recordedFindings: review.findings,
         findings: review.findings,
       })
@@ -325,19 +331,23 @@ class PlanningApi {
     await this.earlyRequests?.(session.id)
     // `driftDependencies` makes one math-ui pass drop its agreed prerequisite.
     const drift = slug.endsWith("math-ui") && this.controls.delete("driftDependencies")
-    const dependency = slug.endsWith("math-ui") && !drift ? ["0001-math-core"] : []
+    let dependency: string[]
+    if (slug.endsWith("math-ui") && !drift) {
+      dependency = ["0001-math-core"]
+    } else {
+      dependency = []
+    }
     const path = join(session.directory, "docs", "plans", slug)
     await writeFile(
       join(path, "PLAN.md"),
-      `---\ntoolchains: [bun, git]\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${this.controls.has("missingGroupChecks") ? "" : `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`}---\n# Math\n\nImplement addition only.\n`,
+      `---\ntoolchains: [bun, git]\nobjective: Add integer math\ndepends_on: ${JSON.stringify(dependency)}\nstatus: todo\npreflight_checks: [{name: baseline, command: "${this.baselineCommand()}"}]\nexecution_checks: [{name: execution, tasks: [addition], role: developer, operations: [edit], command: "bun run checks/math.ts", fixtures: [{source: "docs/plans/${slug}/execution/math.ts", target: "src/math.ts"}]}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "${this.integrationCommand(path)}"}]\n${(!this.controls.has("missingGroupChecks") && `checks: [{name: group, command: "${this.integrationCommand(path)}"}]\n`) || ""}---\n# Math\n\nImplement addition only.\n`,
     )
     await writeMathExecution(path)
     await writeFile(join(path, "ARCHITECTURE.md"), MATH_ARCHITECTURE)
     await writeFile(
       join(path, "STATUS.md"),
-      this.controls.has("precompletePlan")
-        ? "---\nstatus: completed\n---\n"
-        : "---\nstatus: todo\n---\n# Status\nNot started: 0/1\n",
+      (this.controls.has("precompletePlan") && "---\nstatus: completed\n---\n") ||
+        "---\nstatus: todo\n---\n# Status\nNot started: 0/1\n",
     )
     if (this.controls.has("missingTasksDirectory")) {
       await rm(join(path, "tasks"), { recursive: true, force: true })
@@ -470,7 +480,10 @@ class PlanningApi {
     if (this.controls.has("baseSensitivePreflight")) {
       return "test ! -f baseline-blocker"
     }
-    return this.controls.has("failedPreflight") ? "test 24 -ge 31" : "git diff --check"
+    if (this.controls.has("failedPreflight")) {
+      return "test 24 -ge 31"
+    }
+    return "git diff --check"
   }
   private async review(session: FakeSession): Promise<string> {
     if (this.controls.has("mutateReview")) {
@@ -485,22 +498,35 @@ class PlanningApi {
     const integration = session.title.includes("plan integration")
     const reject =
       this.controls.has("failReview") ||
-      this.controls.has(integration ? "rejectIntegrationOnce" : "rejectPlanOnce")
-    this.controls.delete(integration ? "rejectIntegrationOnce" : "rejectPlanOnce")
+      this.controls.has((integration && "rejectIntegrationOnce") || "rejectPlanOnce")
+    let choice2: "rejectIntegrationOnce" | "rejectPlanOnce"
+    if (integration) {
+      choice2 = "rejectIntegrationOnce"
+    } else {
+      choice2 = "rejectPlanOnce"
+    }
+    this.controls.delete(choice2)
+    let choice3: { severity: string; plan: string; message: string }[]
+    if (reject) {
+      choice3 = [
+        {
+          severity: "medium",
+          plan: "0001-math-core",
+          message: "Clarify the public addition interface.",
+        },
+      ]
+    } else {
+      choice3 = []
+    }
     const reply = JSON.stringify({
-      findings: reject
-        ? [
-            {
-              severity: "medium",
-              plan: "0001-math-core",
-              message: "Clarify the public addition interface.",
-            },
-          ]
-        : [],
+      findings: choice3,
     })
     this.reviewPayloads.set(session.id, reply)
     const format = REVIEW_FORMATS.find(([mode]) => this.controls.has(mode))
-    return format ? format[1](reply) : reply
+    if (format) {
+      return format[1](reply)
+    }
+    return reply
   }
 }
 
@@ -517,8 +543,14 @@ const REVIEW_FORMATS: [string, (reply: string) => string][] = [
     "missingFindingsField",
     (reply) => {
       const review = JSON.parse(reply)
+      let choice4: "ACCEPT" | "REJECT"
+      if (review.findings.length > 0) {
+        choice4 = "REJECT"
+      } else {
+        choice4 = "ACCEPT"
+      }
       return JSON.stringify({
-        verdict: review.findings.length > 0 ? "REJECT" : "ACCEPT",
+        verdict: choice4,
         recordedFindings: review.findings,
       })
     },
@@ -972,12 +1004,14 @@ test.each(["bare", "fenced", "prose"])(
       { severity: "critical", plan: briefs[1].slug, message: "Resolve the dependency contract." },
     ]
     const payload = JSON.stringify({ findings })
-    const wrapped =
-      wrapper === "bare"
-        ? payload
-        : wrapper === "fenced"
-          ? `\`\`\`json\n${payload}\n\`\`\``
-          : `Review complete.\n${payload}\nEnd of review.`
+    let wrapped: string
+    if (wrapper === "bare") {
+      wrapped = payload
+    } else if (wrapper === "fenced") {
+      wrapped = `\`\`\`json\n${payload}\n\`\`\``
+    } else {
+      wrapped = `Review complete.\n${payload}\nEnd of review.`
+    }
     expect(planningFindings(wrapped, briefs)).toEqual(findings)
   },
 )
@@ -1043,7 +1077,7 @@ test.each(["braceProseReview", "repairableReview", "missingFindingsField"])(
       const prompts = api.sessions
         .get(reviewer.id)
         ?.messages.filter((message) => (message as { type?: string }).type === "user")
-      expect(prompts).toHaveLength(mode === "braceProseReview" ? 1 : 2)
+      expect(prompts).toHaveLength(Number(mode !== "braceProseReview") + 1)
     }
   },
   TEST_TIMEOUT_MS,
@@ -1209,9 +1243,15 @@ class LocationShapeApi extends PlanningApi {
     if (input.sessionID !== this.invokingSession) {
       return super.get(input)
     }
+    let choice5: {} | { directory: {} | null }
+    if (this.legacyDirectory === undefined) {
+      choice5 = {}
+    } else {
+      choice5 = { directory: this.legacyDirectory }
+    }
     return Promise.resolve({
       location: this.location,
-      ...(this.legacyDirectory === undefined ? {} : { directory: this.legacyDirectory }),
+      ...choice5,
       model: { providerID: "test", id: "main", variant: "medium" },
     })
   }
@@ -1427,9 +1467,8 @@ test.each(["noDelegation", "missingTasksDirectory", "selfAuthoredPacket", "faile
     const { planner, api } = plannerFor(root)
     api.controls.add(mode)
     await expect(author(planner, [briefs[0]])).rejects.toThrow(
-      mode === "failedDelegation"
-        ? "packet author unavailable"
-        : "planning author produced no task packets for 0001-math-core: BLOCKED: packet delegation unavailable",
+      (mode === "failedDelegation" && "packet author unavailable") ||
+        "planning author produced no task packets for 0001-math-core: BLOCKED: packet delegation unavailable",
     )
     expect(
       [...api.sessions.values()].filter((session) => session.title.startsWith("Architect: 000")),

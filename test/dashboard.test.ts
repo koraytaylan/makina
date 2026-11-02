@@ -254,7 +254,14 @@ test("unlistable planning directories in several checkouts name every cause in o
     expect(unreadable).toHaveLength(1)
     const causes = unreadable[0]?.checkpointError?.split("; ") ?? []
     expect(causes).toHaveLength(bases.length)
-    expect(causes).toEqual(causes.toSorted((left, right) => (left < right ? -1 : 1)))
+    expect(causes).toEqual(
+      causes.toSorted((left, right) => {
+        if (left < right) {
+          return -1
+        }
+        return 1
+      }),
+    )
     for (const base of bases) {
       expect(causes.some((cause) => cause.includes("ENOTDIR") && cause.includes(base))).toBe(true)
     }
@@ -454,7 +461,7 @@ test.each(stageCases)("projects checkpoint stage %s over published task status",
       dependsOn: ["known", "unknown", "", "known", " spaced "],
       workstream: " stream ",
     })
-    expect(plan?.progress).toBe(`${stage === "done" ? 1 : 0}/1 tasks`)
+    expect(plan?.progress).toBe(`${Number(stage === "done")}/1 tasks`)
   }),
 )
 
@@ -742,9 +749,15 @@ async function withoutAccess(paths: string[], body: () => Promise<void>): Promis
     await body()
   } finally {
     await Promise.all(
-      paths.map((path) =>
-        chmod(path, path.endsWith(".md") ? FILE_MODE : DIRECTORY_MODE).catch(() => undefined),
-      ),
+      paths.map((path) => {
+        let choice: 420 | 493
+        if (path.endsWith(".md")) {
+          choice = FILE_MODE
+        } else {
+          choice = DIRECTORY_MODE
+        }
+        return chmod(path, choice).catch(() => undefined)
+      }),
     )
   }
 }

@@ -112,7 +112,12 @@ async function waitFrame(
   if (!setup) {
     throw new Error("Missing renderer")
   }
-  const needles = typeof needle === "string" ? [needle] : needle
+  let needles: string[]
+  if (typeof needle === "string") {
+    needles = [needle]
+  } else {
+    needles = needle
+  }
   await setup.renderOnce()
   const frame = setup.captureCharFrame()
   if (needles.every((value) => frame.includes(value)) && !(absent && frame.includes(absent))) {
@@ -206,7 +211,12 @@ function dashboardHarness(running = false) {
     keymap: { layer },
     data: {
       session: {
-        status: (id: string) => (running && id === "running-session" ? "running" : "idle"),
+        status: (id: string) => {
+          if (running && id === "running-session") {
+            return "running"
+          }
+          return "idle"
+        },
       },
     },
     ui: { format: { path: (path: string) => path } },
@@ -276,9 +286,18 @@ function packet(
   status = "todo",
   options: { dependencies?: string[]; workstream?: string; gated?: boolean } = {},
 ) {
-  const group =
-    options.workstream === undefined ? "" : `workstream: ${JSON.stringify(options.workstream)}\n`
-  const gated = options.gated ? "gated: true\n" : ""
+  let group: string
+  if (options.workstream === undefined) {
+    group = ""
+  } else {
+    group = `workstream: ${JSON.stringify(options.workstream)}\n`
+  }
+  let gated: "" | "gated: true\n"
+  if (options.gated) {
+    gated = "gated: true\n"
+  } else {
+    gated = ""
+  }
   return `---\nid: ${id}\ntitle: ${title}\nstatus: ${status}\ndepends_on: ${JSON.stringify(options.dependencies ?? [])}\n${group}${gated}---\nPacket body ${title}.\n`
 }
 
@@ -286,7 +305,7 @@ async function renderDashboard(
   width = WIDE_WIDTH,
   panelWidth = () => width,
   running = false,
-  ready: string = width <= NARROW_WIDTH ? SLUG : "Widget",
+  ready: string = (width <= NARROW_WIDTH && SLUG) || "Widget",
 ) {
   const harness = dashboardHarness(running)
   setup = await testRender(
@@ -312,7 +331,10 @@ function selectTimeline(harness: ReturnType<typeof dashboardHarness>) {
 
 function selectedTimelineText(): string | undefined {
   const row = setup?.renderer.root.findDescendantById(DASHBOARD_TIMELINE_SELECTED_ID)
-  return row instanceof TextRenderable ? row.plainText : undefined
+  if (row instanceof TextRenderable) {
+    return row.plainText
+  }
+  return undefined
 }
 
 test("Left closes only an already-collapsed sidebar plan", async () => {
@@ -506,9 +528,12 @@ test("unreadable plan documents are named in the detail and never shown as empty
     plans.map((plan) => ({
       ...plan,
       readError: `plan files unreadable: PLAN.md: ${cause}`,
-      files: plan.files.map((document) =>
-        document.path === "PLAN.md" ? { ...document, content: "", unreadable: cause } : document,
-      ),
+      files: plan.files.map((document) => {
+        if (document.path === "PLAN.md") {
+          return { ...document, content: "", unreadable: cause }
+        }
+        return document
+      }),
     })),
   )
   const harness = await renderDashboard()
@@ -1434,7 +1459,12 @@ test("an expired admission window reuses the recorded run session instead of cre
   harness.run("run")
   await settle()
   Object.assign(harness.context.data.session, {
-    get: (id: string) => (id === "run-session" ? { id } : undefined),
+    get: (id: string) => {
+      if (id === "run-session") {
+        return { id }
+      }
+      return undefined
+    },
   })
   try {
     setSystemTime(Date.now() + RUN_ADMISSION_GRACE_MS + 1)
@@ -1453,15 +1483,16 @@ test("an expired admission window reuses the recorded run session instead of cre
 test("a checkpoint naming the requested session releases the admission guard", async () => {
   await fixture([packet("a", "Ash")])
   const [written, setWritten] = createSignal(false)
-  await servePlans((plans) =>
-    written()
-      ? plans.map((plan) => ({
-          ...plan,
-          execution: "failed",
-          checkpoint: ownedCheckpoint("run-session"),
-        }))
-      : plans,
-  )
+  await servePlans((plans) => {
+    if (written()) {
+      return plans.map((plan) => ({
+        ...plan,
+        execution: "failed",
+        checkpoint: ownedCheckpoint("run-session"),
+      }))
+    }
+    return plans
+  })
   const harness = await renderDashboard()
   const services = recordingRunServices(harness)
   harness.run("run")
@@ -1638,7 +1669,12 @@ test("a resumed run reuses the checkpoint's session and queues behind its runnin
   await waitFrame("Execution: stopped")
   const services = recordingRunServices(harness)
   Object.assign(harness.context.data.session, {
-    get: (id: string) => (id === "running-session" ? { id } : undefined),
+    get: (id: string) => {
+      if (id === "running-session") {
+        return { id }
+      }
+      return undefined
+    },
   })
   harness.run("run")
   await settle()
@@ -1659,7 +1695,12 @@ test("a resumed plan's existing checkpoint does not release the admission guard"
   await waitFrame("Execution: stopped")
   const services = recordingRunServices(harness)
   Object.assign(harness.context.data.session, {
-    get: (id: string) => (id === "reused-session" ? { id } : undefined),
+    get: (id: string) => {
+      if (id === "reused-session") {
+        return { id }
+      }
+      return undefined
+    },
   })
   harness.run("run")
   await settle()

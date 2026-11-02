@@ -53,11 +53,21 @@ async function resolvePlanDir(root: string, arg: string): Promise<string> {
     return containedPlan(root, planMatch)
   }
   const decimal = decimalArgumentPattern.test(arg)
-  const numbered = decimal ? await numberedPlan(root, arg) : undefined
+  let numbered: string | undefined
+  if (decimal) {
+    numbered = await numberedPlan(root, arg)
+  } else {
+    numbered = undefined
+  }
   if (numbered) {
     return containedPlan(root, numbered)
   }
-  const numberedLookup = decimal ? `, ${PLAN_RECORDS_ROOT}/${canonicalPlanNumber(arg)}-*` : ""
+  let numberedLookup: string
+  if (decimal) {
+    numberedLookup = `, ${PLAN_RECORDS_ROOT}/${canonicalPlanNumber(arg)}-*`
+  } else {
+    numberedLookup = ""
+  }
   throw new Error(
     `plan directory not found: '${arg}' (looked for ${direct}, ${planRecordDir(arg)}${numberedLookup})`,
   )
@@ -86,7 +96,10 @@ async function tryDirectory(path: string): Promise<string | undefined> {
     }
     throw error
   }
-  return stats.isDirectory() ? path : undefined
+  if (stats.isDirectory()) {
+    return path
+  }
+  return undefined
 }
 
 /** Whether a docs/plans entry is a plan directory, following a symlink to one. */
@@ -121,7 +134,10 @@ async function numberedPlan(root: string, arg: string): Promise<string | undefin
       `plan number '${arg}' is ambiguous: ${matches.map((name) => planRecordDir(name)).join(", ")}`,
     )
   }
-  return matches[0] === undefined ? undefined : join(directory, matches[0])
+  if (matches[0] === undefined) {
+    return undefined
+  }
+  return join(directory, matches[0])
 }
 
 export { resolvePlanDir }

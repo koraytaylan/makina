@@ -145,7 +145,10 @@ async function migrateLocalSettings(root: string): Promise<boolean> {
  */
 function lastIntegrationAction(checkpoint: Checkpoint, detail = ""): string {
   const last = checkpoint.integration?.lastDetail
-  return last && !detail.includes(last) ? `; last action: ${last}` : ""
+  if (last && !detail.includes(last)) {
+    return `; last action: ${last}`
+  }
+  return ""
 }
 
 /** Settle a finished worker pool: report a stop or task failure, otherwise integrate and land. */
@@ -198,14 +201,17 @@ async function taskPoolResult(
     .map((task) => task.id)
   const reasons = failed.flatMap((id) => {
     const reason = checkpoint.tasks[id]?.failureReason
-    return reason ? [`${id}: ${reason}`] : []
+    if (reason) {
+      return [`${id}: ${reason}`]
+    }
+    return []
   })
   // The checkpoint, dashboard and chat report name the same one-line cause; only the
   // chat report adds the rerun advice.
   const cause = await persistFailure(
     deps,
     checkpoint,
-    `task(s) ${failed.join(", ")} did not complete${blocked.length > 0 ? `; task(s) ${blocked.join(", ")} were blocked by them` : ""}${reasons.length > 0 ? `; ${reasons.join("; ")}` : ""}`,
+    `task(s) ${failed.join(", ")} did not complete${(blocked.length > 0 && `; task(s) ${blocked.join(", ")} were blocked by them`) || ""}${(reasons.length > 0 && `; ${reasons.join("; ")}`) || ""}`,
   )
   return `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones`
 }
@@ -226,7 +232,12 @@ async function integrateAndLand(
     return stopBeforeReview
   }
   const integration = await runIntegrationRounds(runDeps, checkpoint, integrationWorktree)
-  const concurrent = integration.ok ? "" : integration.concurrent
+  let concurrent: string | undefined
+  if (integration.ok) {
+    concurrent = ""
+  } else {
+    concurrent = integration.concurrent
+  }
   const stopAfterReview = await stopAfterIntegration(runDeps, checkpoint, planBranch, concurrent)
   if (stopAfterReview) {
     return stopAfterReview
@@ -341,9 +352,10 @@ async function planRecordIssue(
     approvedPlanRef(checkpoint),
     "HEAD",
   )
-  return issues.length === 0
-    ? undefined
-    : `the plan record ${plan.relPath} changed during the run — ${issues.join("; ")} — refusing to land ${plan.slug}; the plan branch ${checkpoint.planBranch} is preserved`
+  if (issues.length === 0) {
+    return undefined
+  }
+  return `the plan record ${plan.relPath} changed during the run — ${issues.join("; ")} — refusing to land ${plan.slug}; the plan branch ${checkpoint.planBranch} is preserved`
 }
 
 /**
@@ -362,7 +374,7 @@ async function recordPlanCompletion(
   await restorePlanRecord(integrationWorktree, plan.relPath)
   await recordPlanRun(
     join(integrationWorktree, plan.relPath),
-    `completed ${runnable.length}/${runnable.length}${skipped.length > 0 ? `, ${skipped.length} gated skipped` : ""}; integration rounds ${integration.rounds}${followUps.length > 0 ? `; follow-ups (${followUps.length} minor integration finding(s)): ${followUps.join("; ")}` : ""}`,
+    `completed ${runnable.length}/${runnable.length}${(skipped.length > 0 && `, ${skipped.length} gated skipped`) || ""}; integration rounds ${integration.rounds}${(followUps.length > 0 && `; follow-ups (${followUps.length} minor integration finding(s)): ${followUps.join("; ")}`) || ""}`,
   )
   await writeStatusMarker(planStatusPath(join(integrationWorktree, plan.relPath)), "completed")
   await writeStatusMarker(join(integrationWorktree, plan.relPath, PLAN_SCOPE_DOCUMENT), "completed")
@@ -470,7 +482,13 @@ async function landCompletedPlan(
   } catch (error) {
     deps.log(`local settings migration failed: ${errorMessage(error)}`)
   }
-  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
+  let choice: string
+  if (skipped.length > 0) {
+    choice = `, ${skipped.length} gated task(s) skipped`
+  } else {
+    choice = ""
+  }
+  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
 }
 
 /**
@@ -505,10 +523,9 @@ async function cleanUpLandedPlan(
 
 /** One single-line `[severity] title (file)` entry per accepted minor finding, in review order. */
 function followUpEntries(findings: readonly Finding[]): string[] {
-  return findings.map(
-    (finding) =>
-      `[${finding.severity ?? NON_BLOCKING_SEVERITY}] ${singleLine(finding.title)}${finding.file ? ` (${singleLine(finding.file)})` : ""}`,
-  )
+  return findings.map((finding) => {
+    return `[${finding.severity ?? NON_BLOCKING_SEVERITY}] ${singleLine(finding.title)}${(finding.file && ` (${singleLine(finding.file)})`) || ""}`
+  })
 }
 
 /** Collapse reviewer-supplied text to one line so it cannot break a record or commit layout. */
@@ -536,7 +553,13 @@ function followUpSection(findings: readonly Finding[]): string {
 
 function formatLandedTask(task: Task, checkpoint: Checkpoint): string {
   const landingOid = checkpoint.tasks[task.id]?.landingOid
-  return `- ${task.id}: ${task.title}${landingOid ? ` (merged as ${landingOid})` : ""}`
+  let choice2: string
+  if (landingOid) {
+    choice2 = ` (merged as ${landingOid})`
+  } else {
+    choice2 = ""
+  }
+  return `- ${task.id}: ${task.title}${choice2}`
 }
 
 async function mergePlan(options: {
@@ -556,6 +579,12 @@ async function mergePlan(options: {
   // The verified commit is merged, never the branch name, so the landing is exactly what was checked.
   const { head } = integration
   if (strategy === "merge") {
+    let choice4: string[]
+    if (followUps) {
+      choice4 = ["-m", followUps.trimEnd()]
+    } else {
+      choice4 = []
+    }
     await undoFailedLanding(
       root,
       ["merge", "--abort"],
@@ -566,7 +595,7 @@ async function mergePlan(options: {
         head,
         "-m",
         `chore: merge plan ${plan.slug}`,
-        ...(followUps ? ["-m", followUps.trimEnd()] : []),
+        ...choice4,
       ]),
     )
     return
@@ -579,7 +608,7 @@ async function mergePlan(options: {
   await commitSquashedPlan(
     root,
     { planBranch, head },
-    `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, integration review closed after ${integration.rounds} round(s)${skipped.length > 0 ? `, ${skipped.length} gated task(s) skipped` : ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}\n${followUps ? `\n${followUps}` : ""}`,
+    `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, integration review closed after ${integration.rounds} round(s)${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}\n${(followUps && `\n${followUps}`) || ""}`,
   )
 }
 
@@ -612,8 +641,20 @@ async function commitSquashedPlan(
   const unexpected = staged.filter((path) => !planPaths.has(path))
   const missing = [...planPaths].filter((path) => !stagedPaths.has(path))
   if (unexpected.length > 0 || missing.length > 0) {
+    let choice5: string
+    if (unexpected.length > 0) {
+      choice5 = `; unexpected staged path(s): ${unexpected.join(", ")}`
+    } else {
+      choice5 = ""
+    }
+    let choice6: string
+    if (missing.length > 0) {
+      choice6 = `; missing plan path(s): ${missing.join(", ")}`
+    } else {
+      choice6 = ""
+    }
     throw new Error(
-      `refusing to land ${planBranch}: the squash index does not match the plan branch${unexpected.length > 0 ? `; unexpected staged path(s): ${unexpected.join(", ")}` : ""}${missing.length > 0 ? `; missing plan path(s): ${missing.join(", ")}` : ""} — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved`,
+      `refusing to land ${planBranch}: the squash index does not match the plan branch${choice5}${choice6} — the base checkout keeps the uncommitted squash for inspection and the plan branch is preserved`,
     )
   }
   await undoFailedLanding(

@@ -56,14 +56,21 @@ async function executionBaselineIssues(
   const refIssues = await mapBounded(
     refs,
     INSPECTION_CONCURRENCY,
-    async (ref) =>
-      (await resolveRevision(root, `${ref}^{tree}`)) === undefined
-        ? `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`
-        : undefined,
+    async (ref) => {
+      if ((await resolveRevision(root, `${ref}^{tree}`)) === undefined) {
+        return `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`
+      }
+      return undefined
+    },
     { parent: options.signal },
   )
   const invalid = new Set(refs.filter((_, index) => refIssues[index] !== undefined))
-  const recordPrefix = options.allowPlanWorkingTree ? await planRecordPrefix(root, plan) : undefined
+  let recordPrefix: string | undefined
+  if (options.allowPlanWorkingTree) {
+    recordPrefix = await planRecordPrefix(root, plan)
+  } else {
+    recordPrefix = undefined
+  }
   const unique = new Map<string, BaselineSubject>()
   for (const subject of subjects) {
     if (!invalid.has(subject.ref)) {
@@ -82,7 +89,10 @@ async function executionBaselineIssues(
   )
   const issues = subjects.flatMap((subject) => {
     const issue = outcome.get(inspectionKey(subject.ref, subject.path))
-    return issue ? [`${subject.label} ${issue}`] : []
+    if (issue) {
+      return [`${subject.label} ${issue}`]
+    }
+    return []
   })
   return [
     ...new Set([...refIssues.filter((issue): issue is string => issue !== undefined), ...issues]),
@@ -100,7 +110,12 @@ function checkSubjects(
   if (!(integration || check.tasks.some((id) => pending.has(id)))) {
     return []
   }
-  const ref = integration ? integrationRef : baselineRef
+  let ref: string
+  if (integration) {
+    ref = integrationRef
+  } else {
+    ref = baselineRef
+  }
   const sources = applicableConstraints(check, pending).flatMap((constraint) =>
     constraint.sources.map((path) => ({
       ref,

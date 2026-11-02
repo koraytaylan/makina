@@ -7,7 +7,10 @@ const TREE_MARKER_COLLAPSED = "▸"
 
 /** Disclosure marker shared by every expandable sidebar row and timeline group header. */
 function treeMarker(expanded: boolean): string {
-  return expanded ? TREE_MARKER_EXPANDED : TREE_MARKER_COLLAPSED
+  if (expanded) {
+    return TREE_MARKER_EXPANDED
+  }
+  return TREE_MARKER_COLLAPSED
 }
 
 /** Sidebar hierarchy; packet identity is its source file, never its potentially duplicated ID. */
@@ -75,7 +78,10 @@ function treeSelectionKey(
   const item = items[index]
   const plan = item && plans[item.planIndex]
   const key = item && treeItemKey(plans, item)
-  return plan && key ? { item: key, plan: planIdentity(plan) } : undefined
+  if (plan && key) {
+    return { item: key, plan: planIdentity(plan) }
+  }
+  return undefined
 }
 
 /**
@@ -96,7 +102,10 @@ function relocateTreeSelection(
     const plan = plans[item.planIndex]
     return item.kind === "plan" && plan !== undefined && planIdentity(plan) === key.plan
   })
-  return planRow >= 0 ? { index: planRow, exact: false } : undefined
+  if (planRow >= 0) {
+    return { index: planRow, exact: false }
+  }
+  return undefined
 }
 
 /**
@@ -110,18 +119,24 @@ function flattenTree(options: {
   views: TimelineView<DashboardTask>[]
 }): TreeItem[] {
   const { plans, expanded, branches, views } = options
-  return plans.flatMap((plan, planIndex): TreeItem[] => [
-    { kind: "plan", planIndex },
-    ...(expanded.includes(planIdentity(plan))
-      ? [
-          { kind: "timeline" as const, planIndex },
-          ...taskTree(plan, planIndex, views[planIndex], branches),
-          ...plan.files.flatMap((file, fileIndex): TreeItem[] =>
-            isTaskPacketPath(file.path) ? [] : [{ kind: "file", planIndex, fileIndex }],
-          ),
-        ]
-      : []),
-  ])
+  return plans.flatMap((plan, planIndex): TreeItem[] => {
+    let choice: TreeItem[]
+    if (expanded.includes(planIdentity(plan))) {
+      choice = [
+        { kind: "timeline" as const, planIndex },
+        ...taskTree(plan, planIndex, views[planIndex], branches),
+        ...plan.files.flatMap((file, fileIndex): TreeItem[] => {
+          if (isTaskPacketPath(file.path)) {
+            return []
+          }
+          return [{ kind: "file", planIndex, fileIndex }]
+        }),
+      ]
+    } else {
+      choice = []
+    }
+    return [{ kind: "plan", planIndex }, ...choice]
+  })
 }
 
 function taskTree(
@@ -149,9 +164,10 @@ function taskTree(
         ...group.rows.flatMap(({ task }): TreeItem[] => {
           const taskIndex = tasks.get(task)
           const fileIndex = files.get(task.filePath)
-          return taskIndex === undefined || fileIndex === undefined
-            ? []
-            : [{ kind: "task", planIndex, fileIndex, taskIndex, groupKey: group.key }]
+          if (taskIndex === undefined || fileIndex === undefined) {
+            return []
+          }
+          return [{ kind: "task", planIndex, fileIndex, taskIndex, groupKey: group.key }]
         }),
       ]
     }) ?? []),

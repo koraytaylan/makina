@@ -352,16 +352,20 @@ test("reports the tokens a turn's new messages spent exactly once across a re-re
   const baseContext = api.context.bind(api)
   api.context = async () => {
     const messages = [...(await baseContext())] as TranscriptMessage[]
-    return messages.map((message, index) =>
-      message.type === "assistant" && index === 1
-        ? { ...message, id: "msg-reply", tokens: TURN_USAGE }
-        : message,
-    )
+    return messages.map((message, index) => {
+      if (message.type === "assistant" && index === 1) {
+        return { ...message, id: "msg-reply", tokens: TURN_USAGE }
+      }
+      return message
+    })
   }
   let waits = 0
   api.wait = () => {
     waits += 1
-    return waits === 1 ? Promise.reject(new Error("wait transport failed")) : Promise.resolve()
+    if (waits === 1) {
+      return Promise.reject(new Error("wait transport failed"))
+    }
+    return Promise.resolve()
   }
   const reported: TokenTotals[] = []
   await promptAndExtract(api, "s1", "do a thing", {
@@ -376,21 +380,21 @@ test("reports the tokens a turn's new messages spent exactly once across a re-re
 
 test("reports the tokens of a turn that failed, since the provider still charged them", async () => {
   const api = new Fake()
-  api.context = () =>
-    Promise.resolve<readonly TranscriptMessage[]>(
-      api.prompts.length === 0
-        ? []
-        : [
-            { id: "u1", type: "user", text: "do a thing" },
-            {
-              id: "a1",
-              type: "assistant",
-              text: "",
-              error: { type: "x", message: "boom" },
-              tokens: TURN_USAGE,
-            },
-          ],
-    )
+  api.context = () => {
+    if (api.prompts.length === 0) {
+      return Promise.resolve<readonly TranscriptMessage[]>([])
+    }
+    return Promise.resolve<readonly TranscriptMessage[]>([
+      { id: "u1", type: "user", text: "do a thing" },
+      {
+        id: "a1",
+        type: "assistant",
+        text: "",
+        error: { type: "x", message: "boom" },
+        tokens: TURN_USAGE,
+      },
+    ])
+  }
   const reported: TokenTotals[] = []
   await expect(
     promptAndExtract(api, "s1", "do a thing", {
@@ -445,9 +449,10 @@ test("completion retries do not resubmit already-admitted editing work", async (
   let waits = 0
   api.wait = () => {
     waits += 1
-    return waits === 1
-      ? Promise.reject(new Error("wait transport failed"))
-      : Promise.resolve(undefined)
+    if (waits === 1) {
+      return Promise.reject(new Error("wait transport failed"))
+    }
+    return Promise.resolve(undefined)
   }
   expect(await promptAndExtract(api, "s1", "edit once", { retries: 1, backoffMs: 1 })).toBe(
     "reply to: edit once",
@@ -489,10 +494,15 @@ function compactedTurn(outcome: TurnOutcome = "succeeded") {
     prompts += 1
     return Promise.resolve({ id: request.id })
   }
-  api.context = () =>
-    Promise.resolve<readonly TranscriptMessage[]>(
-      admitted ? compacted : [{ type: "assistant", id: "old", text: "stale ACCEPT" }],
-    )
+  api.context = () => {
+    let choice: TranscriptMessage[]
+    if (admitted) {
+      choice = compacted
+    } else {
+      choice = [{ type: "assistant", id: "old", text: "stale ACCEPT" }]
+    }
+    return Promise.resolve<readonly TranscriptMessage[]>(choice)
+  }
   api.ownsCompactedTurn = (input) =>
     admitted && input.sessionID === "architect" && input.promptID === request.id
   api.interrupt = () => Promise.resolve()
@@ -514,7 +524,7 @@ test.each(["failed", "interrupted"])(
     const h = compactedTurn(outcome)
     await expect(
       promptAndExtract(h.api, "architect", h.request.text, { retries: 1, backoffMs: 1 }),
-    ).rejects.toThrow(outcome === "failed" ? "context rejected" : "interrupted")
+    ).rejects.toThrow((outcome === "failed" && "context rejected") || "interrupted")
     expect(h.prompts()).toBe(1)
   },
 )
@@ -578,7 +588,10 @@ test("post-compaction observation retries preserve the original admission", asyn
   let reads = 0
   h.api.context = (input, options) => {
     reads += 1
-    return reads === 2 ? Promise.reject(new Error("context transport")) : context(input, options)
+    if (reads === 2) {
+      return Promise.reject(new Error("context transport"))
+    }
+    return context(input, options)
   }
   expect(
     await promptAndExtract(h.api, "architect", h.request.text, { retries: 1, backoffMs: 1 }),
@@ -621,7 +634,11 @@ test.each(["missing", "old", "running", "summary-only", "tool-only", "stale-answ
           return context(input, options)
         }
         first = false
-        return Promise.resolve([h.compacted[0], ...(kind === "old" ? [h.answer] : [])])
+        const compacted = [h.compacted[0]]
+        if (kind === "old") {
+          compacted.push(h.answer)
+        }
+        return Promise.resolve(compacted)
       }
     }
     if (kind === "running") {
@@ -656,7 +673,10 @@ test("a transient baseline context read retries before any editing work is admit
   let reads = 0
   api.context = () => {
     reads += 1
-    return reads === 1 ? Promise.reject(new Error("context transport failed")) : context()
+    if (reads === 1) {
+      return Promise.reject(new Error("context transport failed"))
+    }
+    return context()
   }
   expect(await promptAndExtract(api, "s1", "work", { retries: 1, backoffMs: 1 })).toBe(
     "reply to: work",
@@ -693,31 +713,29 @@ test.each(["assistant", "idle"])(
       waits += 1
       return Promise.resolve()
     }
-    api.context = () =>
-      Promise.resolve<readonly TranscriptMessage[]>(
-        admitted
-          ? [
-              { type: "user", id: "submitted", text: "review" },
-              {
-                type: "assistant",
-                id: "partial",
-                text: "ACCEPT",
-                finish: kind === "assistant" ? "error" : "stop",
-                ...(kind === "assistant" ? { error: CONTEXT_ERROR } : {}),
-              },
-              ...(kind === "idle"
-                ? [
-                    {
-                      type: "idle" as const,
-                      id: "failed",
-                      outcome: "failed" as const,
-                      error: CONTEXT_ERROR,
-                    },
-                  ]
-                : []),
-            ]
-          : [],
-      )
+    api.context = () => {
+      if (admitted) {
+        return Promise.resolve<readonly TranscriptMessage[]>([
+          { type: "user", id: "submitted", text: "review" },
+          {
+            type: "assistant",
+            id: "partial",
+            text: "ACCEPT",
+            finish: (kind === "assistant" && "error") || "stop",
+            ...(kind === "assistant" && { error: CONTEXT_ERROR }),
+          },
+          ...[
+            {
+              type: "idle" as const,
+              id: "failed",
+              outcome: "failed" as const,
+              error: CONTEXT_ERROR,
+            },
+          ].filter(() => kind === "idle"),
+        ])
+      }
+      return Promise.resolve<readonly TranscriptMessage[]>([])
+    }
     const failure = await promptAndExtract(api, "reviewer", "review", {
       retries: 3,
       backoffMs: 1,
@@ -792,15 +810,21 @@ test("a native interrupted outcome stops the role without re-admitting its promp
     admitted = true
     return Promise.resolve({ id: "submitted" })
   }
-  api.context = () =>
-    Promise.resolve<readonly TranscriptMessage[]>(
-      admitted
-        ? [
-            { type: "user", id: "submitted", text: "review" },
-            { type: "idle" as const, id: "interrupted", outcome: "interrupted" as const },
-          ]
-        : [],
-    )
+  api.context = () => {
+    let choice2: (
+      | { type: "user"; id: string; text: string }
+      | { type: "idle"; id: string; outcome: "interrupted" }
+    )[]
+    if (admitted) {
+      choice2 = [
+        { type: "user", id: "submitted", text: "review" },
+        { type: "idle" as const, id: "interrupted", outcome: "interrupted" as const },
+      ]
+    } else {
+      choice2 = []
+    }
+    return Promise.resolve<readonly TranscriptMessage[]>(choice2)
+  }
   api.interrupt = (input) => {
     interrupted.push(input.sessionID)
     return Promise.resolve()
@@ -823,29 +847,32 @@ test("historical errors and later user-turn failures do not poison a successful 
     admitted = true
     return Promise.resolve({ id: "submitted" })
   }
-  api.context = () =>
-    Promise.resolve<readonly TranscriptMessage[]>(
-      admitted
-        ? [
-            ...before,
-            { type: "user", id: "submitted", text: "review" },
-            {
-              type: "assistant",
-              id: "recovered",
-              finish: "stop",
-              text: "current valid verdict",
-            },
-            { type: "idle" as const, id: "success", outcome: "succeeded" as const },
-            { type: "user", id: "interjection", text: "unrelated turn" },
-            {
-              type: "idle",
-              id: "unrelated-failure",
-              outcome: "failed" as const,
-              error: CONTEXT_ERROR,
-            },
-          ]
-        : before,
-    )
+  api.context = () => {
+    let choice3: TranscriptMessage[]
+    if (admitted) {
+      choice3 = [
+        ...before,
+        { type: "user", id: "submitted", text: "review" },
+        {
+          type: "assistant",
+          id: "recovered",
+          finish: "stop",
+          text: "current valid verdict",
+        },
+        { type: "idle" as const, id: "success", outcome: "succeeded" as const },
+        { type: "user", id: "interjection", text: "unrelated turn" },
+        {
+          type: "idle",
+          id: "unrelated-failure",
+          outcome: "failed" as const,
+          error: CONTEXT_ERROR,
+        },
+      ]
+    } else {
+      choice3 = before
+    }
+    return Promise.resolve<readonly TranscriptMessage[]>(choice3)
+  }
   expect(await promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })).toBe(
     "current valid verdict",
   )
@@ -860,21 +887,28 @@ function finishedTurnApi(finish: string | undefined): Fake {
     admitted = true
     return Promise.resolve({ id: "submitted" })
   }
-  api.context = () =>
-    Promise.resolve<readonly TranscriptMessage[]>(
-      admitted
-        ? [
-            { type: "user", id: "submitted", text: "review" },
-            {
-              type: "assistant",
-              id: "reply",
-              ...(finish === undefined ? {} : { finish }),
-              text: '{"verdict":"ACC',
-            },
-            { type: "idle" as const, id: "success", outcome: "succeeded" as const },
-          ]
-        : [],
-    )
+  api.context = () => {
+    let choice4: (
+      | { type: "user"; id: string; text: string }
+      | { text: string; finish?: string | undefined; type: "assistant"; id: string }
+      | { type: "idle"; id: string; outcome: "succeeded" }
+    )[]
+    if (admitted) {
+      choice4 = [
+        { type: "user", id: "submitted", text: "review" },
+        {
+          type: "assistant",
+          id: "reply",
+          ...(finish !== undefined && { finish }),
+          text: '{"verdict":"ACC',
+        },
+        { type: "idle" as const, id: "success", outcome: "succeeded" as const },
+      ]
+    } else {
+      choice4 = []
+    }
+    return Promise.resolve<readonly TranscriptMessage[]>(choice4)
+  }
   return api
 }
 
@@ -908,21 +942,21 @@ function failedTurnApi(error?: unknown): Fake {
     admitted = true
     return Promise.resolve({ id: "submitted" })
   }
-  api.context = () =>
-    Promise.resolve<readonly TranscriptMessage[]>(
-      admitted
-        ? [
-            { type: "user", id: "submitted", text: "review" },
-            {
-              type: "assistant",
-              id: "failed",
-              text: "",
-              finish: "error",
-              ...(error === undefined ? {} : { error }),
-            },
-          ]
-        : [],
-    )
+  api.context = () => {
+    if (admitted) {
+      return Promise.resolve<readonly TranscriptMessage[]>([
+        { type: "user", id: "submitted", text: "review" },
+        {
+          type: "assistant",
+          id: "failed",
+          text: "",
+          finish: "error",
+          ...(error !== undefined && { error }),
+        },
+      ])
+    }
+    return Promise.resolve<readonly TranscriptMessage[]>([])
+  }
   return api
 }
 
@@ -969,21 +1003,21 @@ test("a recovered assistant continuation supersedes an earlier failed provider a
     admitted = true
     return Promise.resolve({ id: "submitted" })
   }
-  api.context = () =>
-    Promise.resolve<readonly TranscriptMessage[]>(
-      admitted
-        ? [
-            { type: "user", id: "submitted", text: "review" },
-            { type: "assistant", id: "attempt", text: "", finish: "error", error: CONTEXT_ERROR },
-            {
-              type: "assistant",
-              id: "success",
-              finish: "stop",
-              text: "valid recovery",
-            },
-          ]
-        : [],
-    )
+  api.context = () => {
+    if (admitted) {
+      return Promise.resolve<readonly TranscriptMessage[]>([
+        { type: "user", id: "submitted", text: "review" },
+        { type: "assistant", id: "attempt", text: "", finish: "error", error: CONTEXT_ERROR },
+        {
+          type: "assistant",
+          id: "success",
+          finish: "stop",
+          text: "valid recovery",
+        },
+      ])
+    }
+    return Promise.resolve<readonly TranscriptMessage[]>([])
+  }
   expect(await promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })).toBe(
     "valid recovery",
   )
@@ -1333,7 +1367,10 @@ test("hours-long work and completion retries have no overall deadline", async ()
   sessionApi.wait = () => {
     waits += 1
     now += HOURS_LONG_PROOF_MS
-    return waits === 1 ? Promise.reject(new Error("temporary wait failure")) : Promise.resolve()
+    if (waits === 1) {
+      return Promise.reject(new Error("temporary wait failure"))
+    }
+    return Promise.resolve()
   }
   sessionApi.interrupt = ({ sessionID }) => {
     interrupted.push(sessionID)
@@ -1916,10 +1953,12 @@ test("an environment disposal failure cannot mask the setup error", async () => 
 test("setup session loss stays detectable when removal also fails", async () => {
   const failure = await spawnSession(
     setupApi({
-      get: (input: { sessionID: string }) =>
-        input.sessionID === "child"
-          ? Promise.reject(new Error("Session.NotFoundError: child deleted"))
-          : Promise.resolve({}),
+      get: (input: { sessionID: string }) => {
+        if (input.sessionID === "child") {
+          return Promise.reject(new Error("Session.NotFoundError: child deleted"))
+        }
+        return Promise.resolve({})
+      },
       remove: () => Promise.reject(new Error("remove timed out")),
     }),
     spawnOptions,
@@ -1931,10 +1970,12 @@ test("setup session loss stays detectable when removal also fails", async () => 
 test("a clean cleanup rethrows the setup session loss unchanged", async () => {
   const failure = await spawnSession(
     setupApi({
-      get: (input: { sessionID: string }) =>
-        input.sessionID === "child"
-          ? Promise.reject(new Error("Session.NotFoundError: child deleted"))
-          : Promise.resolve({}),
+      get: (input: { sessionID: string }) => {
+        if (input.sessionID === "child") {
+          return Promise.reject(new Error("Session.NotFoundError: child deleted"))
+        }
+        return Promise.resolve({})
+      },
       remove: () => Promise.reject(new Error("Session.NotFoundError: already gone")),
     }),
     spawnOptions,

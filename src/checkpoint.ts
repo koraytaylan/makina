@@ -280,19 +280,29 @@ function isStopRequestReason(reason: string): boolean {
 
 /** A missing marker is no stop; any other read failure is still a stop, just unattributed. */
 function unreadableMarkerReason(error: unknown): string | undefined {
-  return isMissingFileError(error) ? undefined : stopReasonFor(undefined)
+  if (isMissingFileError(error)) {
+    return undefined
+  }
+  return stopReasonFor(undefined)
 }
 
 function stopReasonFor(source: StopSource | undefined): string {
-  return `${STOP_REASON_PREFIX}${source ? STOP_SOURCE_DESCRIPTIONS[source] : UNATTRIBUTED_STOP_SOURCE}`
+  let choice: string
+  if (source) {
+    choice = STOP_SOURCE_DESCRIPTIONS[source]
+  } else {
+    choice = UNATTRIBUTED_STOP_SOURCE
+  }
+  return `${STOP_REASON_PREFIX}${choice}`
 }
 
 function markerSource(text: string): StopSource | undefined {
   try {
     const { source } = JSON.parse(text) as { source?: unknown }
-    return typeof source === "string" && STOP_SOURCE_SET.has(source)
-      ? (source as StopSource)
-      : undefined
+    if (typeof source === "string" && STOP_SOURCE_SET.has(source)) {
+      return source as StopSource
+    }
+    return undefined
   } catch {
     return undefined
   }
@@ -332,13 +342,26 @@ async function ensureGitignore(root: string): Promise<boolean> {
   if (coversState && coversSettings) {
     return nestedChanged
   }
-  const missing = [
-    ...(coversState ? [] : [`/${FACTORY_STATE_PATH}/`]),
-    ...(coversSettings ? [] : [`/${LOCAL_FACTORY_SETTINGS}`]),
-  ]
-  const next =
-    (text === "" ? "" : text.replace(trailingNewlinesPattern, "\n")) +
-    `\n# Makina factory state and local settings\n${missing.join("\n")}\n`
+  let choice2: string[]
+  if (coversState) {
+    choice2 = []
+  } else {
+    choice2 = [`/${FACTORY_STATE_PATH}/`]
+  }
+  let choice3: string[]
+  if (coversSettings) {
+    choice3 = []
+  } else {
+    choice3 = [`/${LOCAL_FACTORY_SETTINGS}`]
+  }
+  const missing = [...choice2, ...choice3]
+  let choice4: string
+  if (text === "") {
+    choice4 = ""
+  } else {
+    choice4 = text.replace(trailingNewlinesPattern, "\n")
+  }
+  const next = choice4 + `\n# Makina factory state and local settings\n${missing.join("\n")}\n`
   await writeFile(path, next)
   return true
 }
@@ -681,7 +704,12 @@ function parseLockOwner(text: string): LockOwner {
   } catch (error) {
     return { parseError: error }
   }
-  const pid = isPlainRecord(owner) ? owner.pid : undefined
+  let pid: unknown
+  if (isPlainRecord(owner)) {
+    pid = owner.pid
+  } else {
+    pid = undefined
+  }
   if (!isPositiveSafeInteger(pid)) {
     return { ownerless: true }
   }

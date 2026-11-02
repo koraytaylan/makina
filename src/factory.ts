@@ -95,11 +95,20 @@ function announceRoleModels(deps: FactoryDeps, roleDeps: FactoryDeps): void {
   const reviewer = resolvedRoleModel(roleDeps.config, "reviewer")
   const architect = resolvedRoleModel(roleDeps.config, "architect")
   const sharedReviewModel = developer === reviewer
+  let choice:
+    | ""
+    | " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans."
+  if (sharedReviewModel) {
+    choice =
+      " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans."
+  } else {
+    choice = ""
+  }
   ignoreRejection(
     roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Models: orchestrator ${orchestrator}; developer ${developer}; reviewer ${reviewer}; architect ${architect}.${sharedReviewModel ? " Developer and reviewer share one model; configure [models].reviewer for a stronger independent review on large plans." : ""}`,
+      `Models: orchestrator ${orchestrator}; developer ${developer}; reviewer ${reviewer}; architect ${architect}.${choice}`,
       { stage: "preflight" },
     ),
   )
@@ -146,7 +155,10 @@ async function refusalOf(
     if (outcome.kind === "refused") {
       return { kind: "refused", message: outcome.reason, repairable: outcome.repairable }
     }
-    return outcome.kind === "nothing" ? unrepairable(outcome.reason) : undefined
+    if (outcome.kind === "nothing") {
+      return unrepairable(outcome.reason)
+    }
+    return undefined
   } catch (error) {
     return {
       kind: "refused",
@@ -222,7 +234,13 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     const warnings = takeActivityWarnings(deps.api, deps.invokingSessionID)
     monitor.dispose()
     const releaseNote = await releaseSettledRun(deps, release)
-    const suffix = `${warnings.length > 0 ? `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}` : ""}${releaseNote}`
+    let choice2: string
+    if (warnings.length > 0) {
+      choice2 = `${ACTIVITY_WARNINGS_PREFIX}${warnings.join("; ")}`
+    } else {
+      choice2 = ""
+    }
+    const suffix = `${choice2}${releaseNote}`
     if (!("error" in run)) {
       return `${run.value}${suffix}`
     }
@@ -406,7 +424,10 @@ async function admitLockedRun(
  */
 async function runFactory(deps: FactoryDeps): Promise<string> {
   const start = await startFactory(deps)
-  return start.kind === "refused" ? start.message : start.outcome
+  if (start.kind === "refused") {
+    return start.message
+  }
+  return start.outcome
 }
 
 /** Pinned role dependencies, or the refusal of a configured model the catalog lacks. */
@@ -517,7 +538,13 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
       checkpoint,
       `${errorMessage(error)}${lastIntegrationAction(checkpoint, errorMessage(error))}`,
     )
-    throw cause === errorMessage(error) ? error : new Error(cause, { cause: error })
+    let choice3: unknown
+    if (cause === errorMessage(error)) {
+      choice3 = error
+    } else {
+      choice3 = new Error(cause, { cause: error })
+    }
+    throw choice3
   }
 }
 
@@ -545,9 +572,12 @@ function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint, caus
   const runnable = runnableTasks(deps.plan)
   const landed = landedCount(runnable, (task) => checkpoint.tasks[task.id]?.stage === "done")
   const progress = checkpoint.integration
-  const attempted = progress
-    ? `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
-    : ""
+  let attempted: string
+  if (progress) {
+    attempted = `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
+  } else {
+    attempted = ""
+  }
   return stoppedReport(deps.plan.slug, {
     situation: `: ${landed}/${runnable.length} task(s) landed${attempted}`,
     cause,
@@ -691,7 +721,10 @@ async function adoptCommittedLandings(
   }))
   const adopted = landings.flatMap(({ task, oid }) => {
     const entry = checkpoint.tasks[task.id]
-    return oid && entry ? [{ task, entry, oid }] : []
+    if (oid && entry) {
+      return [{ task, entry, oid }]
+    }
+    return []
   })
   if (adopted.length === 0) {
     return

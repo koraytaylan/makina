@@ -100,7 +100,37 @@ const FROZEN: Gate = {
 }
 
 function packet(id: string, architect: boolean): string {
-  return `---\nid: ${id}\ntitle: Prepare ${id}\nworkstream: '0100'\nkind: task\nrole: ${architect ? "architect" : "developer"}\ndepends_on: ${architect ? "[]" : "[bootstrap]"}\ngated: false\ntouches: ${architect ? "[package.json, bun.lock, tests/bootstrap.test.ts]" : "[tests/consumer.test.ts]"}\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'bun test ./tests/${id === "bootstrap" ? "bootstrap" : "consumer"}.test.ts'}]\n${architect ? "" : `setup_checks: ${JSON.stringify([FROZEN])}\n`}---\n# Prepare\n\n**Steps:**\n1. Implement and prove the owned outcome.\n\n- **Done when:** the owned dependency-linked Bun proof succeeds.\n`
+  let choice: "architect" | "developer"
+  if (architect) {
+    choice = "architect"
+  } else {
+    choice = "developer"
+  }
+  let choice2: "[]" | "[bootstrap]"
+  if (architect) {
+    choice2 = "[]"
+  } else {
+    choice2 = "[bootstrap]"
+  }
+  let choice3: "[package.json, bun.lock, tests/bootstrap.test.ts]" | "[tests/consumer.test.ts]"
+  if (architect) {
+    choice3 = "[package.json, bun.lock, tests/bootstrap.test.ts]"
+  } else {
+    choice3 = "[tests/consumer.test.ts]"
+  }
+  let choice4: "bootstrap" | "consumer"
+  if (id === "bootstrap") {
+    choice4 = "bootstrap"
+  } else {
+    choice4 = "consumer"
+  }
+  let choice5: string
+  if (architect) {
+    choice5 = ""
+  } else {
+    choice5 = `setup_checks: ${JSON.stringify([FROZEN])}\n`
+  }
+  return `---\nid: ${id}\ntitle: Prepare ${id}\nworkstream: '0100'\nkind: task\nrole: ${choice}\ndepends_on: ${choice2}\ngated: false\ntouches: ${choice3}\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'bun test ./tests/${choice4}.test.ts'}]\n${choice5}---\n# Prepare\n\n**Steps:**\n1. Implement and prove the owned outcome.\n\n- **Done when:** the owned dependency-linked Bun proof succeeds.\n`
 }
 
 function executionChecks() {
@@ -391,9 +421,12 @@ test("a generic shared environment probe cannot certify distinct approved packet
 test("a legacy witness cannot certify a task that declares no packet checks", async () => {
   const { plan } = await fixture()
   const [bootstrap, consumer, integration] = plan.executionChecks!
-  const tasks = plan.tasks.map((task) =>
-    task.id === "consumer" ? { ...task, checks: undefined } : task,
-  )
+  const tasks = plan.tasks.map((task) => {
+    if (task.id === "consumer") {
+      return { ...task, checks: undefined }
+    }
+    return task
+  })
   const probe = { ...consumer!, command: "echo ok" }
   const issue = executionIssue({
     ...plan,
@@ -506,21 +539,22 @@ test("planning and repair execute source-specific frozen-policy constraints behi
     join(root, REL, "policy.ts"),
     `const requiredNodeOptions = {bigint:true}; const frozenVocabulary = ['descriptor']; for (const key of Object.keys(requiredNodeOptions)) { if (!frozenVocabulary.includes(key)) throw new Error('Frozen naming policy rejects required Node property: '+key); }`,
   )
-  const checks = executionChecks().map((check) =>
-    check.tasks.includes("consumer")
-      ? {
-          ...check,
-          constraints: [
-            {
-              task: "consumer",
-              name: "external-property-compatibility",
-              sources: [`${REL}/policy.ts`],
-              checks: [{ name: "frozen-naming", command: `bun ${REL}/policy.ts` }],
-            },
-          ],
-        }
-      : check,
-  )
+  const checks = executionChecks().map((check) => {
+    if (check.tasks.includes("consumer")) {
+      return {
+        ...check,
+        constraints: [
+          {
+            task: "consumer",
+            name: "external-property-compatibility",
+            sources: [`${REL}/policy.ts`],
+            checks: [{ name: "frozen-naming", command: `bun ${REL}/policy.ts` }],
+          },
+        ],
+      }
+    }
+    return check
+  })
   const plan = await manifest(root, checks)
   await runPlanPreflight(plan, root, () => undefined)
   await expect(verifyPlanningExecution(root, plan)).rejects.toThrow(
@@ -666,28 +700,29 @@ async function acceptedBaseline() {
       ]),
     }),
   )
-  const checks = executionChecks().map((check) =>
-    check.tasks.includes("bootstrap")
-      ? { ...check, operations: undefined }
-      : check.tasks.includes("$integration")
-        ? integrationBaselineCheck(check)
-        : {
-            ...check,
-            command: `bun ${REL}/constraints.ts`,
-            fixtures: check.fixtures.filter(
-              (entry) =>
-                !(entry.target.includes("probe.test") || entry.target.includes("consumer.test")),
-            ),
-            constraints: [
-              {
-                task: check.tasks[0],
-                name: "dependency-and-prerequisite-contract",
-                sources: [`${REL}/constraints.ts`, "accepted-contract.txt"],
-                checks: [{ name: "contract", command: `bun ${REL}/constraints.ts` }],
-              },
-            ],
-          },
-  )
+  const checks = executionChecks().map((check) => {
+    if (check.tasks.includes("bootstrap")) {
+      return { ...check, operations: undefined }
+    }
+    if (check.tasks.includes("$integration")) {
+      return integrationBaselineCheck(check)
+    }
+    return {
+      ...check,
+      command: `bun ${REL}/constraints.ts`,
+      fixtures: check.fixtures.filter(
+        (entry) => !(entry.target.includes("probe.test") || entry.target.includes("consumer.test")),
+      ),
+      constraints: [
+        {
+          task: check.tasks[0],
+          name: "dependency-and-prerequisite-contract",
+          sources: [`${REL}/constraints.ts`, "accepted-contract.txt"],
+          checks: [{ name: "contract", command: `bun ${REL}/constraints.ts` }],
+        },
+      ],
+    }
+  })
   const plan = await manifest(root, checks)
   await writeFile(
     join(root, REL, "PLAN.md"),
@@ -831,9 +866,12 @@ test("constraint coverage and real committed sources cannot be omitted", async (
   expect(
     executionIssue({
       ...baseline.plan,
-      executionChecks: baseline.plan.executionChecks!.map((check) =>
-        check.tasks.includes("consumer") ? { ...check, constraints: [] } : check,
-      ),
+      executionChecks: baseline.plan.executionChecks!.map((check) => {
+        if (check.tasks.includes("consumer")) {
+          return { ...check, constraints: [] }
+        }
+        return check
+      }),
     }),
   ).toContain("source-specific constraints")
   const changed = baseline.plan.executionChecks!.map((check) => ({
@@ -972,20 +1010,22 @@ test("independent ACCEPT and green prototypes cannot bypass the host's original-
   const h = repairSessionHarness(root)
   h.api.environment = () => Promise.resolve()
   h.sessions.set("coordinator", { title: "coordinator" })
-  h.setWorker((role) =>
-    Promise.resolve(
-      role === "reviewer"
-        ? JSON.stringify({
-            verdict: "ACCEPT",
-            findings: [],
-            targets: [SLUG],
-            checks: [
-              { command: "git diff --check", exitCode: 0, output: "green compatibility witness" },
-            ],
-          })
-        : completeReport("Plan records and compatibility witnesses are green"),
-    ),
-  )
+  h.setWorker((role) => {
+    let choice6: string
+    if (role === "reviewer") {
+      choice6 = JSON.stringify({
+        verdict: "ACCEPT",
+        findings: [],
+        targets: [SLUG],
+        checks: [
+          { command: "git diff --check", exitCode: 0, output: "green compatibility witness" },
+        ],
+      })
+    } else {
+      choice6 = completeReport("Plan records and compatibility witnesses are green")
+    }
+    return Promise.resolve(choice6)
+  })
   const driver = new RepairDriver({
     api: h.api,
     root,
@@ -1139,9 +1179,12 @@ test("checkout snapshots fold in untracked nested repositories instead of throwi
 
 test("pending selection and applicable constraints share one definition", async () => {
   const { plan } = await fixture()
-  const done = plan.tasks.map((task) =>
-    task.id === "bootstrap" ? { ...task, status: "done" as const } : task,
-  )
+  const done = plan.tasks.map((task) => {
+    if (task.id === "bootstrap") {
+      return { ...task, status: "done" as const }
+    }
+    return task
+  })
   expect(pendingTasks({ tasks: done }).map((task) => task.id)).toEqual(["consumer"])
   const proof = { name: "proof", command: "git diff --check", scope: "task" as const }
   const constraint = (task: string) => ({ task, name: task, sources: ["x"], checks: [proof] })
@@ -1285,9 +1328,12 @@ test("replayed architect actions cannot overwrite the preserved implementation u
     command: `cp ${REL}/execution/probe.ts tests/bootstrap.test.ts`,
     scope: "task",
   }
-  const checks = executionChecks().map((check) =>
-    check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, overwrite] } : check,
-  )
+  const checks = executionChecks().map((check) => {
+    if (check.name === "bootstrap-route") {
+      return { ...check, actions: [INITIAL, overwrite] }
+    }
+    return check
+  })
   await manifest(root, checks)
   await savedBlocker(root)
   const failure = verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR })
@@ -1300,16 +1346,24 @@ test("fixtures and actions cannot replace the baseline bytes a constraint proves
   const { root } = await fixture()
   const source = `${REL}/execution/probe.ts`
   const constrained = (actions: Gate[]) =>
-    executionChecks().map((check) => ({
-      ...check,
-      ...(check.name === "bootstrap-route" ? { actions: [INITIAL, ...actions] } : {}),
-      constraints: check.tasks.map((task) => ({
-        task,
-        name: "dependency-api-and-runner",
-        sources: [source],
-        checks: [{ name: "baseline-sample", command: check.command }],
-      })),
-    }))
+    executionChecks().map((check) => {
+      let choice7: { actions: Gate[] } | {}
+      if (check.name === "bootstrap-route") {
+        choice7 = { actions: [INITIAL, ...actions] }
+      } else {
+        choice7 = {}
+      }
+      return {
+        ...check,
+        ...choice7,
+        constraints: check.tasks.map((task) => ({
+          task,
+          name: "dependency-api-and-runner",
+          sources: [source],
+          checks: [{ name: "baseline-sample", command: check.command }],
+        })),
+      }
+    })
   const rewrite: Gate = {
     name: "rewrite-source",
     command: `printf '//' >> ${source}`,
@@ -1319,18 +1373,19 @@ test("fixtures and actions cannot replace the baseline bytes a constraint proves
   await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
     `changed constraint sources before they were proven: ${source}`,
   )
-  const seeded = plan.executionChecks!.map((check) =>
-    check.name === "bootstrap-route"
-      ? {
-          ...check,
-          actions: [INITIAL],
-          constraints: check.constraints!.map((constraint) => ({
-            ...constraint,
-            sources: ["tests/bootstrap.test.ts"],
-          })),
-        }
-      : check,
-  )
+  const seeded = plan.executionChecks!.map((check) => {
+    if (check.name === "bootstrap-route") {
+      return {
+        ...check,
+        actions: [INITIAL],
+        constraints: check.constraints!.map((constraint) => ({
+          ...constraint,
+          sources: ["tests/bootstrap.test.ts"],
+        })),
+      }
+    }
+    return check
+  })
   expect(executionIssue({ ...plan, executionChecks: seeded })).toContain(
     "fixture target 'tests/bootstrap.test.ts' is a constraint source",
   )
@@ -1341,18 +1396,24 @@ test("constraint gates prove the verified bytes before the witness command may r
   const source = "src/api.ts"
   await mkdir(join(root, "src"))
   await writeFile(join(root, source), "export const api = 1\n")
-  const checks = executionChecks().map((check) => ({
-    ...check,
-    ...(check.name === "bootstrap-route"
-      ? { command: `${check.command} && printf '//' >> ${source}` }
-      : {}),
-    constraints: check.tasks.map((task) => ({
-      task,
-      name: "api-bytes",
-      sources: [source],
-      checks: [{ name: "baseline-bytes", command: `git diff --quiet HEAD -- ${source}` }],
-    })),
-  }))
+  const checks = executionChecks().map((check) => {
+    let choice8: { command: string } | {}
+    if (check.name === "bootstrap-route") {
+      choice8 = { command: `${check.command} && printf '//' >> ${source}` }
+    } else {
+      choice8 = {}
+    }
+    return {
+      ...check,
+      ...choice8,
+      constraints: check.tasks.map((task) => ({
+        task,
+        name: "api-bytes",
+        sources: [source],
+        checks: [{ name: "baseline-bytes", command: `git diff --quiet HEAD -- ${source}` }],
+      })),
+    }
+  })
   const plan = await manifest(root, checks)
   const evidence = await runExecutionChecks(root, plan, () => undefined)
   expect(evidence).toHaveLength(EXPECTED_EXECUTION_ROUTES)
@@ -1369,16 +1430,24 @@ test("an action cannot hide a constraint source rewrite behind eol normalization
     command: `printf 'export const api = 1\\r\\n' > ${source}`,
     scope: "task",
   }
-  const checks = executionChecks().map((check) => ({
-    ...check,
-    ...(check.name === "bootstrap-route" ? { actions: [INITIAL, rewrite] } : {}),
-    constraints: check.tasks.map((task) => ({
-      task,
-      name: "api-bytes",
-      sources: [source],
-      checks: [{ name: "baseline-sample", command: check.command }],
-    })),
-  }))
+  const checks = executionChecks().map((check) => {
+    let choice9: { actions: Gate[] } | {}
+    if (check.name === "bootstrap-route") {
+      choice9 = { actions: [INITIAL, rewrite] }
+    } else {
+      choice9 = {}
+    }
+    return {
+      ...check,
+      ...choice9,
+      constraints: check.tasks.map((task) => ({
+        task,
+        name: "api-bytes",
+        sources: [source],
+        checks: [{ name: "baseline-sample", command: check.command }],
+      })),
+    }
+  })
   const plan = await manifest(root, checks)
   await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
     `changed constraint sources before they were proven: ${source}`,
@@ -1390,7 +1459,10 @@ const BUILD_KEY_LENGTH = 64
 
 /** A live registered worktree holding `branch`, or detached when it is omitted. */
 function held(branch?: string): RegisteredWorktree {
-  return branch === undefined ? { stale: false } : { branch, stale: false }
+  if (branch === undefined) {
+    return { stale: false }
+  }
+  return { branch, stale: false }
 }
 
 test("shared Git state comparison ignores only host-owned and checked-out branches", () => {
@@ -1734,9 +1806,12 @@ test("a witness that checks out a branch itself cannot create or reset it unnoti
     ],
     async ([command, ref]) => {
       const branch: Gate = { name: "branch-switch", command: command!, scope: "task" }
-      const checks = executionChecks().map((check) =>
-        check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, branch] } : check,
-      )
+      const checks = executionChecks().map((check) => {
+        if (check.name === "bootstrap-route") {
+          return { ...check, actions: [INITIAL, branch] }
+        }
+        return check
+      })
       const plan = await manifest(root, checks)
       await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
         `Execution witness changed shared Git state: ref ${ref}`,
@@ -1870,9 +1945,12 @@ test("a failing witness that also changed shared Git state reports both causes",
     command: `node -e "const fs=require('node:fs'),path=require('node:path'),cp=require('node:child_process');const common=cp.execSync('git rev-parse --git-common-dir').toString().trim();fs.mkdirSync(path.join(common,'hooks'),{recursive:true});fs.writeFileSync(path.join(common,'hooks','x'),'');process.exit(1)"`,
     scope: "task",
   }
-  const checks = executionChecks().map((check) =>
-    check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, hook] } : check,
-  )
+  const checks = executionChecks().map((check) => {
+    if (check.name === "bootstrap-route") {
+      return { ...check, actions: [INITIAL, hook] }
+    }
+    return check
+  })
   const plan = await manifest(root, checks)
   const rejected = await runExecutionChecks(root, plan, () => undefined).then(
     () => new Error("the failing witness was accepted"),
@@ -1945,9 +2023,12 @@ const LOCK_SCRATCH: Gate = { name: "lock-scratch", command: LOCK_SCRATCH_COMMAND
 
 test("replay and repair witness cleanup failures reach their sinks without changing the proof", async () => {
   const { root } = await fixture()
-  const checks = executionChecks().map((check) =>
-    check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, LOCK_SCRATCH] } : check,
-  )
+  const checks = executionChecks().map((check) => {
+    if (check.name === "bootstrap-route") {
+      return { ...check, actions: [INITIAL, LOCK_SCRATCH] }
+    }
+    return check
+  })
   const plan = await manifest(root, checks)
   await savedBlocker(root)
   const saved = (await loadCheckpoint(root, SLUG))!
@@ -1988,16 +2069,24 @@ test("a constraint source whose parent an action replaced with a file is named a
     command: "rm -rf src && printf file > src",
     scope: "task",
   }
-  const checks = executionChecks().map((check) => ({
-    ...check,
-    ...(check.name === "bootstrap-route" ? { actions: [INITIAL, replace] } : {}),
-    constraints: check.tasks.map((task) => ({
-      task,
-      name: "api-bytes",
-      sources: [source],
-      checks: [{ name: "baseline-sample", command: check.command }],
-    })),
-  }))
+  const checks = executionChecks().map((check) => {
+    let choice10: { actions: Gate[] } | {}
+    if (check.name === "bootstrap-route") {
+      choice10 = { actions: [INITIAL, replace] }
+    } else {
+      choice10 = {}
+    }
+    return {
+      ...check,
+      ...choice10,
+      constraints: check.tasks.map((task) => ({
+        task,
+        name: "api-bytes",
+        sources: [source],
+        checks: [{ name: "baseline-sample", command: check.command }],
+      })),
+    }
+  })
   const plan = await manifest(root, checks)
   await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
     `changed constraint sources before they were proven: ${source}`,
@@ -2073,9 +2162,12 @@ for (const [edit, command, hideUntracked] of [
       await gitOk(root, ["config", UNTRACKED_LISTING, "no"])
     }
     const tamper: Gate = { name: "tamper-record", command, scope: "task" }
-    const checks = executionChecks().map((check) =>
-      check.name === "bootstrap-route" ? { ...check, actions: [INITIAL, tamper] } : check,
-    )
+    const checks = executionChecks().map((check) => {
+      if (check.name === "bootstrap-route") {
+        return { ...check, actions: [INITIAL, tamper] }
+      }
+      return check
+    })
     const plan = await manifest(root, checks)
     await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
       "Execution witness changed the approved plan record",
@@ -2097,7 +2189,12 @@ test("execution checks cannot name unknown or gated tasks or group different pre
   expect(
     executionIssue({
       ...plan,
-      tasks: plan.tasks.map((task) => (task.id === "consumer" ? { ...task, gated: true } : task)),
+      tasks: plan.tasks.map((task) => {
+        if (task.id === "consumer") {
+          return { ...task, gated: true }
+        }
+        return task
+      }),
     }),
   ).toBe(unknown)
   const architects = plan.tasks.map((task) => ({ ...task, role: "architect" as const }))
@@ -2278,16 +2375,24 @@ test("constraint sources with glob characters are compared literally, never as p
   await writeFile(join(root, "i"), "unrelated\n")
   await writeFile(join(root, "[id]"), `${ROUTE_SOURCE}\n`)
   const touch: Gate = { name: "touch-unrelated", command: "printf x >> i", scope: "task" }
-  const checks = executionChecks().map((check) => ({
-    ...check,
-    ...(check.name === "bootstrap-route" ? { actions: [INITIAL, touch] } : {}),
-    constraints: check.tasks.map((task) => ({
-      task,
-      name: "route-source",
-      sources: ["[id]"],
-      checks: [{ name: "route-bytes", command: `grep -qx '${ROUTE_SOURCE}' '[id]'` }],
-    })),
-  }))
+  const checks = executionChecks().map((check) => {
+    let choice11: { actions: Gate[] } | {}
+    if (check.name === "bootstrap-route") {
+      choice11 = { actions: [INITIAL, touch] }
+    } else {
+      choice11 = {}
+    }
+    return {
+      ...check,
+      ...choice11,
+      constraints: check.tasks.map((task) => ({
+        task,
+        name: "route-source",
+        sources: ["[id]"],
+        checks: [{ name: "route-bytes", command: `grep -qx '${ROUTE_SOURCE}' '[id]'` }],
+      })),
+    }
+  })
   const plan = await manifest(root, checks)
   expect(await runExecutionChecks(root, plan, () => undefined)).toHaveLength(
     EXPECTED_EXECUTION_ROUTES,

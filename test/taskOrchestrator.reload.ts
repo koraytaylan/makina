@@ -91,8 +91,12 @@ try {
   await main()
   process.stdout.write("reloaded instance shared the task binding\n")
 } catch (error) {
-  process.stderr.write(
-    `${error instanceof Error ? (error.stack ?? error.message) : String(error)}\n`,
-  )
+  let choice: string
+  if (error instanceof Error) {
+    choice = error.stack ?? error.message
+  } else {
+    choice = String(error)
+  }
+  process.stderr.write(`${choice}\n`)
   process.exit(1)
 }

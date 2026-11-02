@@ -296,7 +296,13 @@ async function writeFileAtomic(
     if (durable) {
       await writeFlushed(temporary, text, mode)
     } else {
-      await writeFile(temporary, text, mode === undefined ? {} : { mode })
+      let choice: {} | { mode: number }
+      if (mode === undefined) {
+        choice = {}
+      } else {
+        choice = { mode }
+      }
+      await writeFile(temporary, text, choice)
       if (mode !== undefined) {
         await chmod(temporary, mode)
       }

@@ -86,10 +86,16 @@ async function beginIntegrationGates(
     total: gates.length,
     startedAt: started,
   })
+  let choice: "" | "s"
+  if (gates.length === 1) {
+    choice = ""
+  } else {
+    choice = "s"
+  }
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration round ${round}: running ${gates.length} approved gate${gates.length === 1 ? "" : "s"} before independent review; host gates run sequentially and review subagents start only after they pass.`,
+    `Integration round ${round}: running ${gates.length} approved gate${choice} before independent review; host gates run sequentially and review subagents start only after they pass.`,
     { stage: "gate", round },
   )
 }
@@ -124,10 +130,19 @@ async function runIntegrationGateSweep(
   if (mutation && "blocked" in mutation) {
     return { kind: "blocked", detail: mutation.blocked }
   }
-  const results = mutation ? withGateMutation(gateResults, mutation.result) : gateResults
-  const failedGate = gateResults.every((result) => result.passed)
-    ? "checkout cleanliness"
-    : (gates[gateResults.length - 1]?.name ?? "unknown gate")
+  let choice2: GateResult[]
+  if (mutation) {
+    choice2 = withGateMutation(gateResults, mutation.result)
+  } else {
+    choice2 = gateResults
+  }
+  const results = choice2
+  let failedGate: string
+  if (gateResults.every((result) => result.passed)) {
+    failedGate = "checkout cleanliness"
+  } else {
+    failedGate = gates[gateResults.length - 1]?.name ?? "unknown gate"
+  }
   const outcome = await integrationGateRound({
     deps,
     integrationWorktree,
@@ -161,7 +176,7 @@ async function announceGateStop(
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration round ${round}: gates stopped at ${failedGate} after ${formatDuration(Date.now() - started)}; ${kind === "blocked" ? "reporting a terminal blocker" : "starting a fix pass"}.`,
+    `Integration round ${round}: gates stopped at ${failedGate} after ${formatDuration(Date.now() - started)}; ${(kind === "blocked" && "reporting a terminal blocker") || "starting a fix pass"}.`,
     { stage: "gate", round, gate: failedGate, passed: false },
   )
 }
@@ -201,8 +216,12 @@ async function gateCheckoutMutation(
   if (head === before.head && (await checkoutSnapshot(worktree)) === before.snapshot) {
     return
   }
-  const moved =
-    head === before.head ? "" : `; HEAD moved ${shortOid(before.head)} -> ${shortOid(head)}`
+  let moved: string
+  if (head === before.head) {
+    moved = ""
+  } else {
+    moved = `; HEAD moved ${shortOid(before.head)} -> ${shortOid(head)}`
+  }
   return restoredGateMutation({
     worktree,
     gates,
@@ -394,15 +413,18 @@ async function integrationReviewRound(options: IntegrationRoundOptions): Promise
   }
   // A bare REJECT still blocks: a reviewer that supplies no actionable finding
   // cannot be treated as an accepted minor-only result.
-  const findings =
-    verdict.findings.length > 0
-      ? verdict.findings
-      : [
-          {
-            title: "integration reviewer rejected the scope without actionable findings",
-            severity: "blocker" as const,
-          },
-        ]
+  let choice3: Finding[]
+  if (verdict.findings.length > 0) {
+    choice3 = verdict.findings
+  } else {
+    choice3 = [
+      {
+        title: "integration reviewer rejected the scope without actionable findings",
+        severity: "blocker" as const,
+      },
+    ]
+  }
+  const findings = choice3
   const blocking = blockingFindings(findings)
   if (blocking.length === 0) {
     return acceptMinorFindings(deps, round, findings)
@@ -445,12 +467,18 @@ async function integrationFixPass(
   progress.lastDetail = `${rejected}; fix pass running`
   await saveCheckpoint(deps.root, checkpoint)
   const changed = await integrationFix(deps, { integrationWorktree, findings: blocking, round })
+  let choice4: "committed changes" | "made no product change"
+  if (changed) {
+    choice4 = "committed changes"
+  } else {
+    choice4 = "made no product change"
+  }
   return {
     kind: "fix",
     changed,
     findings: blocking.length,
     complete,
-    detail: `${rejected}; fix pass ${changed ? "committed changes" : "made no product change"}`,
+    detail: `${rejected}; fix pass ${choice4}`,
   }
 }
 
@@ -542,10 +570,16 @@ async function integrationGateRound(options: {
     ],
     round,
   })
+  let choice5: "committed changes" | "made no product change"
+  if (changed) {
+    choice5 = "committed changes"
+  } else {
+    choice5 = "made no product change"
+  }
   return {
     kind: "fix",
     changed,
-    detail: `round ${round}: gates failed; fix pass ${changed ? "committed changes" : "made no product change"}`,
+    detail: `round ${round}: gates failed; fix pass ${choice5}`,
   }
 }
 
@@ -687,6 +721,12 @@ async function runDeltaReview(
 ): Promise<{ verdict: Verdict | null } | Extract<CheckedVerdict, { kind: "stop" }>> {
   const { deps, checkpoint, integrationWorktree, round } = options
   const { reviewBase, reviewedHead, snapshot, gatesOutput, previousFindings } = input
+  let choice6: string | undefined
+  if (reviewBase === checkpoint.base) {
+    choice6 = undefined
+  } else {
+    choice6 = `Incremental delta review: prior independent reviews covered ${shortOid(checkpoint.base)}..${shortOid(reviewBase)}; this round reviews only ${shortOid(reviewBase)}..${shortOid(reviewedHead)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`
+  }
   const review = await integrationReviewPacket({
     ...options,
     worktree: integrationWorktree,
@@ -694,10 +734,7 @@ async function runDeltaReview(
     base: reviewBase,
     head: reviewedHead,
     previousFindings,
-    scopeNote:
-      reviewBase === checkpoint.base
-        ? undefined
-        : `Incremental delta review: prior independent reviews covered ${shortOid(checkpoint.base)}..${shortOid(reviewBase)}; this round reviews only ${shortOid(reviewBase)}..${shortOid(reviewedHead)} after a fix pass. Verify every open finding below and inspect actual source for interactions with the previously reviewed code.`,
+    scopeNote: choice6,
   })
   const reviewStarted = Date.now()
   await publishProgress(deps, {
@@ -707,10 +744,16 @@ async function runDeltaReview(
     total: 1,
     startedAt: reviewStarted,
   })
+  let choice7: "complete" | "incremental delta"
+  if (reviewBase === checkpoint.base) {
+    choice7 = "complete"
+  } else {
+    choice7 = "incremental delta"
+  }
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration review round ${round}: starting an independent ${reviewBase === checkpoint.base ? "complete" : "incremental delta"} review of ${shortOid(reviewBase)}..${shortOid(reviewedHead)} (${Buffer.byteLength(review.packet)} packet bytes).`,
+    `Integration review round ${round}: starting an independent ${choice7} review of ${shortOid(reviewBase)}..${shortOid(reviewedHead)} (${Buffer.byteLength(review.packet)} packet bytes).`,
     { stage: "review", round },
   )
   try {
@@ -797,7 +840,11 @@ async function completeIncrementalReview(input: {
       ),
     })
     if (final) {
-      progress.openFindings = final.verdict === "REJECT" ? compactFindings(final.findings) : []
+      if (final.verdict === "REJECT") {
+        progress.openFindings = compactFindings(final.findings)
+      } else {
+        progress.openFindings = []
+      }
       await saveCheckpoint(deps.root, checkpoint)
     }
     return { kind: "verdict", verdict: final }
@@ -838,8 +885,14 @@ async function judgeIntegrationScope(
   }
   await assertIntegrationSnapshot(integrationWorktree, snapshot)
   const worktree = request.directory ?? integrationWorktree
+  let choice8: string
+  if (request.label) {
+    choice8 = `: ${request.label}`
+  } else {
+    choice8 = ""
+  }
   deps.log(
-    `Integration review round ${round}${request.label ? `: ${request.label}` : ""}; ${Buffer.byteLength(request.packet)} UTF-8 packet bytes`,
+    `Integration review round ${round}${choice8}; ${Buffer.byteLength(request.packet)} UTF-8 packet bytes`,
   )
   let decision: IntegrationDecision | null
   try {
@@ -1074,7 +1127,12 @@ function integrationVerdict(options: {
   signal?: AbortSignal
 }): Promise<IntegrationDecision | null> {
   const { deps, worktree, round, packet } = options
-  const scope = options.label ? ` — ${options.label}` : ""
+  let scope: string
+  if (options.label) {
+    scope = ` — ${options.label}`
+  } else {
+    scope = ""
+  }
   assertIntegrationPacket(packet)
   // Each replacement review session continues the same scope; a stop observed
   // before one exists never spawns it, even when the marker was persisted
@@ -1106,7 +1164,7 @@ function integrationVerdictAttempt(
 ): Promise<IntegrationDecision | null> {
   return promptVerdictWithFormatRetry(deps.api, sessionId, {
     packet: options.packet,
-    retryPacket: `${verdictRetryPacket()}${options.id ? `\n${integrationReceiptInstructions(options.id)}` : ""}`,
+    retryPacket: `${verdictRetryPacket()}${(options.id && `\n${integrationReceiptInstructions(options.id)}`) || ""}`,
     options: roleTurnOptions(deps, options.signal),
     parse: (text) => parseIntegrationDecision(text, options.id),
     announce: (decision) => announceIntegrationVerdict(deps, sessionId, options, decision),
@@ -1120,10 +1178,16 @@ async function announceIntegrationVerdict(
   options: { round: number; label?: string },
   decision: IntegrationDecision,
 ): Promise<IntegrationDecision> {
+  let choice9: string
+  if (options.label) {
+    choice9 = ` — ${options.label}`
+  } else {
+    choice9 = ""
+  }
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,
-    `Integration round ${options.round}${options.label ? ` — ${options.label}` : ""}: ${decision.verdict} (${decision.findings.length} findings).`,
+    `Integration round ${options.round}${choice9}: ${decision.verdict} (${decision.findings.length} findings).`,
     { childSessionID: sessionId, role: "architect", verdict: decision.verdict },
   )
   return decision

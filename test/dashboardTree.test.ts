@@ -84,7 +84,13 @@ test("task hierarchy preserves duplicate occurrences, fallback groups, and sourc
   for (const leaf of leaves) {
     const parent = items[treeParentIndex(items, leaf)]
     expect(parent?.kind).toBe("workstream")
-    expect(parent && "groupKey" in parent ? parent.groupKey : undefined).toBe(leaf.groupKey)
+    let choice: string | undefined
+    if (parent && "groupKey" in parent) {
+      choice = parent.groupKey
+    } else {
+      choice = undefined
+    }
+    expect(choice).toBe(leaf.groupKey)
   }
   const view = timelineView(owner.tasks, WIDTH)
   const option = planChildTreeOption({

@@ -175,12 +175,15 @@ interface ObservedRunState {
  */
 function taskPacketFile(path: string): string | undefined {
   const [directory, file, nested] = path.split("/")
-  return directory === TASK_PACKETS_DIRECTORY &&
+  if (
+    directory === TASK_PACKETS_DIRECTORY &&
     nested === undefined &&
     file !== undefined &&
     markdownFileCandidatePattern.test(file)
-    ? file
-    : undefined
+  ) {
+    return file
+  }
+  return undefined
 }
 
 /**
@@ -246,29 +249,92 @@ function displayTask(
   } catch {
     // Keep malformed/historical packets visible in the dashboard.
   }
-  const id =
-    typeof frontmatter.id === "string"
-      ? frontmatter.id
-      : file.replace(markdownFileCandidatePattern, "")
+  let id: string
+  if (typeof frontmatter.id === "string") {
+    id = frontmatter.id
+  } else {
+    id = file.replace(markdownFileCandidatePattern, "")
+  }
   const taskRecord = checkpoint?.tasks[id]
   const runStage = taskRecord?.stage
-  const elapsedMs = taskRecord && end !== undefined ? taskElapsedMs(taskRecord, end) : undefined
+  let elapsedMs: number | undefined
+  if (taskRecord && end !== undefined) {
+    elapsedMs = taskElapsedMs(taskRecord, end)
+  } else {
+    elapsedMs = undefined
+  }
   const publishedStatus = taskStatus(frontmatter.status)
+  let choice: string
+  if (typeof frontmatter.title === "string") {
+    choice = frontmatter.title
+  } else {
+    choice = file
+  }
+  let choice2: "todo" | "in_progress" | "in_review" | "done" | "failed" | "unknown"
+  if (publishedStatus === "done" || !runStage) {
+    choice2 = publishedStatus
+  } else {
+    choice2 = stageStatus[runStage]
+  }
+  let choice3:
+    | {
+        stage:
+          | "done"
+          | "failed"
+          | "registered"
+          | "develop"
+          | "architect"
+          | "gate"
+          | "review"
+          | "land"
+      }
+    | {}
+  if (runStage) {
+    choice3 = { stage: runStage }
+  } else {
+    choice3 = {}
+  }
+  let choice4: {} | { elapsedMs: number }
+  if (elapsedMs === undefined) {
+    choice4 = {}
+  } else {
+    choice4 = { elapsedMs }
+  }
+  let choice5: { tokens: TokenTotals } | {}
+  if (taskRecord?.tokens && totalTokens(taskRecord.tokens) > 0) {
+    choice5 = { tokens: taskRecord.tokens }
+  } else {
+    choice5 = {}
+  }
+  let choice6: string[]
+  if (Array.isArray(frontmatter.depends_on)) {
+    choice6 = frontmatter.depends_on.filter((entry) => typeof entry === "string")
+  } else {
+    choice6 = []
+  }
+  let choice7: { workstream: string } | {}
+  if (typeof frontmatter.workstream === "string") {
+    choice7 = { workstream: frontmatter.workstream }
+  } else {
+    choice7 = {}
+  }
+  let choice8: { gated: true } | {}
+  if (frontmatter.gated === true) {
+    choice8 = { gated: true }
+  } else {
+    choice8 = {}
+  }
   return {
     id,
     filePath: `${TASK_PACKETS_DIRECTORY}/${file}`,
-    title: typeof frontmatter.title === "string" ? frontmatter.title : file,
-    status: publishedStatus === "done" || !runStage ? publishedStatus : stageStatus[runStage],
-    ...(runStage ? { stage: runStage } : {}),
-    ...(elapsedMs === undefined ? {} : { elapsedMs }),
-    ...(taskRecord?.tokens && totalTokens(taskRecord.tokens) > 0
-      ? { tokens: taskRecord.tokens }
-      : {}),
-    dependsOn: Array.isArray(frontmatter.depends_on)
-      ? frontmatter.depends_on.filter((entry) => typeof entry === "string")
-      : [],
-    ...(typeof frontmatter.workstream === "string" ? { workstream: frontmatter.workstream } : {}),
-    ...(frontmatter.gated === true ? { gated: true } : {}),
+    title: choice,
+    status: choice2,
+    ...choice3,
+    ...choice4,
+    ...choice5,
+    dependsOn: choice6,
+    ...choice7,
+    ...choice8,
   }
 }
 
@@ -281,7 +347,10 @@ function packetTasks(
   return files
     .flatMap((document) => {
       const file = taskPacketFile(document.path)
-      return file === undefined ? [] : [{ file, content: document.content }]
+      if (file === undefined) {
+        return []
+      }
+      return [{ file, content: document.content }]
     })
     .toSorted((left, right) => compareCodeUnits(left.file, right.file))
     .map(({ file, content }) => displayTask(file, content, checkpoint, end))
@@ -302,7 +371,7 @@ interface PlanTaskRead {
  */
 async function readPlanTasks(planDir: string): Promise<PlanTaskRead> {
   const { files, readError } = await readPlanFiles(planDir, TASK_PACKETS_DIRECTORY)
-  return { tasks: packetTasks(files), ...(readError ? { readError } : {}) }
+  return { tasks: packetTasks(files), ...(readError && { readError }) }
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
@@ -329,8 +398,14 @@ function taskElapsedMs(state: TaskCheckpoint, end: number): number | undefined {
     return undefined
   }
   const settled = state.stage === "done" || state.stage === "failed"
-  const finish = state.finishedAt ?? (settled ? undefined : end)
-  return finish === undefined ? undefined : Math.max(0, finish - state.startedAt)
+  let finish = state.finishedAt
+  if (finish === undefined && !settled) {
+    finish = end
+  }
+  if (finish === undefined) {
+    return undefined
+  }
+  return Math.max(0, finish - state.startedAt)
 }
 
 /** Wall-clock time since the run first started, to `end` (see {@link taskElapsedMs}). */
@@ -346,7 +421,10 @@ function runTokens(
     ...Object.values(checkpoint.tasks).map((task) => task.tokens),
     checkpoint.integrationTokens,
   ])
-  return totalTokens(sum) > 0 ? sum : undefined
+  if (totalTokens(sum) > 0) {
+    return sum
+  }
+  return undefined
 }
 
 /**
@@ -360,11 +438,16 @@ function runMetrics(
   if (!checkpoint) {
     return { end: Date.now(), metrics: {} }
   }
-  const end = executionMayBeLive(execution) ? Date.now() : checkpoint.updatedAt
+  let end: number
+  if (executionMayBeLive(execution)) {
+    end = Date.now()
+  } else {
+    end = checkpoint.updatedAt
+  }
   const tokens = runTokens(checkpoint)
   return {
     end,
-    metrics: { elapsedMs: runElapsedMs(checkpoint, end), ...(tokens ? { tokens } : {}) },
+    metrics: { elapsedMs: runElapsedMs(checkpoint, end), ...(tokens && { tokens }) },
   }
 }
 
@@ -388,7 +471,13 @@ async function observeRunState(
     if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
       return { state: "stopping" }
     }
-    return { state: checkpoint?.phase === "integrating" ? "integrating" : "running" }
+    let choice9: "running" | "integrating"
+    if (checkpoint?.phase === "integrating") {
+      choice9 = "integrating"
+    } else {
+      choice9 = "running"
+    }
+    return { state: choice9 }
   }
   const phase = checkpoint?.phase
   if (phase === "failed" && (await selfRepairIsLive(root, slug).catch(() => true))) {
@@ -424,45 +513,66 @@ async function readPlan(
   staged: boolean,
   source?: { directory: string; branch: string },
 ): Promise<DashboardPlan> {
-  const dir = source
-    ? planDirPath(source.directory, slug)
-    : join(staged ? draftsDir(root) : plansDirPath(root), slug)
+  let dir: string
+  if (source) {
+    dir = planDirPath(source.directory, slug)
+  } else {
+    let choice12: string
+    if (staged) {
+      choice12 = draftsDir(root)
+    } else {
+      choice12 = plansDirPath(root)
+    }
+    dir = join(choice12, slug)
+  }
   let checkpointError: string | undefined
-  const [checkpoint, { files, readError }] = await Promise.all([
-    staged
-      ? undefined
-      : loadCheckpoint(root, slug).catch((error: unknown): undefined => {
-          checkpointError = errorMessage(error)
-        }),
-    readPlanFiles(dir),
-  ])
+  let choice10: Promise<Checkpoint | undefined> | undefined
+  if (staged) {
+    choice10 = undefined
+  } else {
+    choice10 = loadCheckpoint(root, slug).catch((error: unknown): undefined => {
+      checkpointError = errorMessage(error)
+    })
+  }
+  const [checkpoint, { files, readError }] = await Promise.all([choice10, readPlanFiles(dir)])
   // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
-  const observed = staged ? undefined : await observeRunState(root, slug, checkpoint)
+  let choice11: ObservedRunState | undefined
+  if (staged) {
+    choice11 = undefined
+  } else {
+    choice11 = await observeRunState(root, slug, checkpoint)
+  }
+  const observed = choice11
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const { end, metrics } = runMetrics(checkpoint, execution)
   const tasks = packetTasks(files, checkpoint, end)
+  let progress: string | undefined
+  if (checkpoint) {
+    progress = formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
+  } else {
+    progress = statusField(statusText, "Progress")
+  }
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
-    status: staged ? "Draft — staged" : planStatusLabel(planStatusRecordOf(statusFile)),
-    progress: checkpoint
-      ? formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
-      : statusField(statusText, "Progress"),
+    status: (staged && "Draft — staged") || planStatusLabel(planStatusRecordOf(statusFile)),
+    progress,
     outcome: statusField(statusText, "Outcome"),
     scope: files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? "",
     tasks,
     files,
     staged,
     // A planning-branch proposal awaits approval rather than sitting as a legacy staged draft.
-    ...(source ? { planningBranch: source.branch, status: "Pending approval" } : {}),
+    ...(source && { planningBranch: source.branch, status: "Pending approval" }),
     checkpoint,
     ...metrics,
-    ...(checkpointError ? { checkpointError } : {}),
-    ...(observed?.lockError ? { lockError: observed.lockError } : {}),
-    ...(readError ? { readError } : {}),
+    ...(checkpointError && { checkpointError }),
+    ...(observed?.lockError && { lockError: observed.lockError }),
+
+    ...(readError && { readError }),
     execution,
   }
 }
@@ -476,7 +586,10 @@ function planExecution(
     return "not started"
   }
   if (!checkpoint && state === "interrupted") {
-    return checkpointError ? "failed" : "not started"
+    if (checkpointError) {
+      return "failed"
+    }
+    return "not started"
   }
   return RUN_STATE_LABELS[state]
 }
@@ -508,7 +621,12 @@ function planStatusLabel(record: PlanStatusRecord): string {
   if (record.kind === "unreadable") {
     return `unreadable (${record.code})`
   }
-  const authored = record.kind === "unrecognized" ? (record.raw ?? record.invalid) : undefined
+  let authored: string | undefined
+  if (record.kind === "unrecognized") {
+    authored = record.raw ?? record.invalid
+  } else {
+    authored = undefined
+  }
   return authored ?? "—"
 }
 
@@ -525,15 +643,19 @@ async function readDocument(
   try {
     return { content: await readFile(path, "utf8") }
   } catch (error) {
-    return isMissingFileError(error) ? undefined : { content: "", unreadable: errorMessage(error) }
+    if (isMissingFileError(error)) {
+      return undefined
+    }
+    return { content: "", unreadable: errorMessage(error) }
   }
 }
 
 /** The plan-level summary of individual read failures, or undefined when everything was read. */
 function planReadError(failures: readonly string[]): string | undefined {
-  return failures.length === 0
-    ? undefined
-    : `plan files unreadable: ${failures.toSorted(compareCodeUnits).join("; ")}`
+  if (failures.length === 0) {
+    return undefined
+  }
+  return `plan files unreadable: ${failures.toSorted(compareCodeUnits).join("; ")}`
 }
 
 /**
@@ -561,7 +683,12 @@ async function readPlanFiles(
     }
     await Promise.all(
       entries.map(async (entry) => {
-        const path = prefix ? `${prefix}/${entry.name}` : entry.name
+        let path: string
+        if (prefix) {
+          path = `${prefix}/${entry.name}`
+        } else {
+          path = entry.name
+        }
         if (entry.isDirectory() && subdirectory === "") {
           await walk(join(absolute, entry.name), path)
         } else if (entry.isFile() && markdownFileCandidatePattern.test(entry.name)) {
@@ -585,7 +712,7 @@ async function readPlanFiles(
     }),
   )
   const readError = planReadError(failures)
-  return { files: files.flat(), ...(readError ? { readError } : {}) }
+  return { files: files.flat(), ...(readError && { readError }) }
 }
 
 /** One unreadable planning record, kept visible instead of blanking the dashboard. */
@@ -636,14 +763,15 @@ function mergeInvalidRecordPlans(plans: readonly DashboardPlan[]): DashboardPlan
     }
     bySlug.set(plan.slug, kept)
   }
-  return [...bySlug.values()].map(({ plan, causes }) =>
-    causes.size <= 1
-      ? plan
-      : {
-          ...plan,
-          checkpointError: [...causes].toSorted(compareCodeUnits).join(MERGED_CAUSE_SEPARATOR),
-        },
-  )
+  return [...bySlug.values()].map(({ plan, causes }) => {
+    if (causes.size <= 1) {
+      return plan
+    }
+    return {
+      ...plan,
+      checkpointError: [...causes].toSorted(compareCodeUnits).join(MERGED_CAUSE_SEPARATOR),
+    }
+  })
 }
 
 /**
@@ -664,8 +792,14 @@ async function displayPlanningRecordBases(
     }
     const repository = await repositoryIdentity(root).catch(() => root)
     const shared = { base: planningDirectory(repository), repository }
+    let choice13: { base: string; repository: string }[]
+    if (shared.base === own.base) {
+      choice13 = [own]
+    } else {
+      choice13 = [shared, own]
+    }
     return {
-      bases: shared.base === own.base ? [own] : [shared, own],
+      bases: choice13,
       invalid: [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)],
     }
   }
@@ -680,11 +814,15 @@ async function readPendingPlanningBase(
   try {
     entries = await readdir(base)
   } catch (error) {
+    let choice14: DashboardPlan[]
+    if (isMissingFileError(error)) {
+      choice14 = []
+    } else {
+      choice14 = [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)]
+    }
     return {
       batches: [],
-      invalid: isMissingFileError(error)
-        ? []
-        : [unreadableDirectoryPlan(UNREADABLE_PLANNING_DIRECTORY, error)],
+      invalid: choice14,
     }
   }
   const results = await Promise.all(
@@ -699,10 +837,18 @@ async function readPendingPlanningBase(
       ),
   )
   return {
-    batches: results.flatMap((result) => ("batch" in result && result.batch ? [result.batch] : [])),
-    invalid: results.flatMap((result) =>
-      "invalid" in result ? [invalidPlanningRecordPlan(result.invalid)] : [],
-    ),
+    batches: results.flatMap((result) => {
+      if ("batch" in result && result.batch) {
+        return [result.batch]
+      }
+      return []
+    }),
+    invalid: results.flatMap((result) => {
+      if ("invalid" in result) {
+        return [invalidPlanningRecordPlan(result.invalid)]
+      }
+      return []
+    }),
   }
 }
 
@@ -720,7 +866,10 @@ async function readPendingPlanningRecord(
   if (batch.approvedOid) {
     return undefined
   }
-  return (await branchExists(root, batch.branch)) ? batch : undefined
+  if (await branchExists(root, batch.branch)) {
+    return batch
+  }
+  return undefined
 }
 
 /**
@@ -730,7 +879,10 @@ async function readPendingPlanningRecord(
 function planningRecordCause(file: string, error: unknown): string {
   const message = errorMessage(error)
   const prefix = `invalid planning record ${file}: `
-  return message.startsWith(prefix) ? message.slice(prefix.length) : message
+  if (message.startsWith(prefix)) {
+    return message.slice(prefix.length)
+  }
+  return message
 }
 
 /**
@@ -796,9 +948,15 @@ async function listPlanDirectories(
       invalid: [],
     }
   } catch (error) {
+    let choice15: DashboardPlan[]
+    if (isMissingFileError(error)) {
+      choice15 = []
+    } else {
+      choice15 = [unreadableDirectoryPlan(unreadable, error)]
+    }
     return {
       slugs: [],
-      invalid: isMissingFileError(error) ? [] : [unreadableDirectoryPlan(unreadable, error)],
+      invalid: choice15,
     }
   }
 }

@@ -58,7 +58,10 @@ async function repositoryIdentity(root: string): Promise<string> {
   }
   const main = dirname(common)
   const [checkout, owner] = await Promise.all([realpath(root), realpath(main)])
-  return checkout === owner ? root : main
+  if (checkout === owner) {
+    return root
+  }
+  return main
 }
 
 export { makinaStateHome, repoKey, repositoryIdentity, xdgDataHome }

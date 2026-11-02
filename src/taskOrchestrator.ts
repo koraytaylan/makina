@@ -266,10 +266,12 @@ class TaskOrchestratorFailure extends Error {
   readonly cleanupError?: unknown
 
   constructor(driverError: unknown, cleanup: { error: unknown } | undefined) {
-    const message =
-      cleanup === undefined
-        ? errorMessage(driverError)
-        : `${errorMessage(driverError)}\nTask orchestrator cleanup also failed: ${errorMessage(cleanup.error)}`
+    let message: string
+    if (cleanup === undefined) {
+      message = errorMessage(driverError)
+    } else {
+      message = `${errorMessage(driverError)}\nTask orchestrator cleanup also failed: ${errorMessage(cleanup.error)}`
+    }
     super(message, { cause: driverError })
     this.name = "TaskOrchestratorFailure"
     this.coordinatorFinished = cleanup === undefined
@@ -326,13 +328,20 @@ async function driveTaskOrchestrator(
   if ("error" in driven) {
     const late = settledTerminalResult(entry, driven.error)
     if (late === undefined) {
-      throw new TaskOrchestratorFailure(driven.error, "error" in cleanup ? cleanup : undefined)
+      let cleanupFailure: { error: unknown } | undefined
+      if ("error" in cleanup) {
+        cleanupFailure = cleanup
+      }
+      throw new TaskOrchestratorFailure(driven.error, cleanupFailure)
     }
     result = late
   } else {
     result = driven.value
   }
-  return "error" in cleanup ? { ...result, cleanupError: cleanup.error } : result
+  if ("error" in cleanup) {
+    return { ...result, cleanupError: cleanup.error }
+  }
+  return result
 }
 
 /**
@@ -379,8 +388,14 @@ ${task.brief}`
     )
   }
   if (!(entry.progress.done && entry.progress.outcome)) {
+    let choice: string
+    if (entry.poisoned) {
+      choice = `: ${entry.poisoned}`
+    } else {
+      choice = ""
+    }
     throw new Error(
-      `task ${task.slug}: orchestrator ended before its task reached a verified terminal state${entry.poisoned ? `: ${entry.poisoned}` : ""}`,
+      `task ${task.slug}: orchestrator ended before its task reached a verified terminal state${choice}`,
     )
   }
   return { outcome: entry.progress.outcome, summary }
@@ -494,7 +509,12 @@ async function consultArchitect(
       { ...task.turns, signal },
     ),
   )
-  const turnError = "error" in outcome ? outcome.error : undefined
+  let turnError: unknown
+  if ("error" in outcome) {
+    turnError = outcome.error
+  } else {
+    turnError = undefined
+  }
   // Interrupt the architect before judging the checkout so it cannot keep mutating it.
   const cleanup = await settled(finishTrackedSession(tracked, task.id, id))
   if ("error" in cleanup) {
@@ -557,7 +577,7 @@ async function assertReadOnlyConsultation(
   if (sameCheckout(before, after)) {
     return
   }
-  const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${before.branch === after.branch ? "" : `, ${branchLabel(before.branch)} -> ${branchLabel(after.branch)}`})`
+  const detail = `the read-only architect consultation changed the task checkout ${worktree} (HEAD ${shortOid(before.head)} -> ${shortOid(after.head)}${(before.branch !== after.branch && `, ${branchLabel(before.branch)} -> ${branchLabel(after.branch)}`) || ""})`
   if (await restoreCheckout(worktree, before, { allowDetached: true })) {
     throw new Error(
       `refused: ${detail}; the host restored the pre-consultation checkout and its advice is not evidence`,
@@ -591,7 +611,7 @@ async function finishTaskOrchestrator(
   await roleMilestone(
     task.api,
     task.parentId,
-    `Task ${task.slug} ${stage}: ${outcome.detail}\n${excerpt(summary, MAX_ROLE_SUMMARY_CHARACTERS)}${warnings.length > 0 ? `\nTask activity warning(s): ${warnings.join("; ")}` : ""}`,
+    `Task ${task.slug} ${stage}: ${outcome.detail}\n${excerpt(summary, MAX_ROLE_SUMMARY_CHARACTERS)}${(warnings.length > 0 && `\nTask activity warning(s): ${warnings.join("; ")}`) || ""}`,
     { childSessionID: task.id, task: task.slug, role: "orchestrator", stage },
   )
 }

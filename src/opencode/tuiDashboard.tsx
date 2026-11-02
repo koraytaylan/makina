@@ -220,9 +220,12 @@ function setWorkstreamCollapsed(
   value: boolean,
 ): void {
   const identity = workstreamCollapseKey(owner, key)
-  state.setCollapsedWorkstreams((keys) =>
-    value ? [...new Set([...keys, identity])] : keys.filter((entry) => entry !== identity),
-  )
+  state.setCollapsedWorkstreams((keys) => {
+    if (value) {
+      return [...new Set([...keys, identity])]
+    }
+    return keys.filter((entry) => entry !== identity)
+  })
 }
 
 function timelineItems(
@@ -230,18 +233,30 @@ function timelineItems(
   collapsed: (key: string) => boolean,
 ): TimelineItem[] {
   return (
-    view?.groups.flatMap((group) => [
-      ...(view.grouped ? [{ groupKey: group.key }] : []),
-      ...(view.grouped && collapsed(group.key)
-        ? []
-        : group.rows.map((row) => ({ groupKey: group.key, row }))),
-    ]) ?? []
+    view?.groups.flatMap((group) => {
+      let choice: { groupKey: string }[]
+      if (view.grouped) {
+        choice = [{ groupKey: group.key }]
+      } else {
+        choice = []
+      }
+      let choice2: { groupKey: string; row: WaveRow<DashboardTask> }[]
+      if (view.grouped && collapsed(group.key)) {
+        choice2 = []
+      } else {
+        choice2 = group.rows.map((row) => ({ groupKey: group.key, row }))
+      }
+      return [...choice, ...choice2]
+    }) ?? []
   )
 }
 
 function timelineFileDetail(selection: DashboardSelection, path?: string) {
   const file = selection.current()?.files.find((entry) => entry.path === path)
-  return selection.activeItem()?.kind === "timeline" && file ? fileMarkdown(file) : undefined
+  if (selection.activeItem()?.kind === "timeline" && file) {
+    return fileMarkdown(file)
+  }
+  return undefined
 }
 
 /** Host-derived palette shared by dashboard layout and selection rendering. */
@@ -305,37 +320,46 @@ function executionLabel(plan: DashboardPlan): string {
     const active = Object.entries(plan.checkpoint?.tasks ?? {})
       .filter(([, state]) => state.stage !== "done" && state.stage !== "failed")
       .map(([id, state]) => `${id} (${state.stage})`)
-    const parts = [
-      plan.execution,
-      ...runMetricsPart(plan),
-      ...(phase && !phaseRepeatsExecution(plan.execution, phase) ? [phase] : []),
-      ...(active.length > 0 ? [active.join(", ")] : []),
-      ...(plan.checkpointError
-        ? [`checkpoint unreadable: ${truncateReason(plan.checkpointError)}`]
-        : []),
-      ...unreadableRecordPart(plan.readError),
-    ]
+    const parts = [plan.execution, ...runMetricsPart(plan)]
+    if (phase && !phaseRepeatsExecution(plan.execution, phase)) {
+      parts.push(phase)
+    }
+    if (active.length > 0) {
+      parts.push(active.join(", "))
+    }
+    if (plan.checkpointError) {
+      parts.push(`checkpoint unreadable: ${truncateReason(plan.checkpointError)}`)
+    }
+    parts.push(...unreadableRecordPart(plan.readError))
     return parts.join(" · ")
   }
   const primary = runReason(plan.lockError, plan.checkpoint, plan.checkpointError)
   const reason = primary ?? plan.readError
-  return [
-    plan.execution,
-    ...runMetricsPart(plan),
-    ...(reason ? [truncateReason(reason)] : []),
-    ...(primary === undefined ? [] : unreadableRecordPart(plan.readError)),
-  ].join(" · ")
+  const parts = [plan.execution, ...runMetricsPart(plan)]
+  if (reason) {
+    parts.push(truncateReason(reason))
+  }
+  if (primary !== undefined) {
+    parts.push(...unreadableRecordPart(plan.readError))
+  }
+  return parts.join(" · ")
 }
 
 /** The execution-label part giving the run's elapsed time and token total, if any are known. */
 function runMetricsPart(plan: DashboardPlan): string[] {
   const metrics = metricsLabel(plan)
-  return metrics === "" ? [] : [metrics]
+  if (metrics === "") {
+    return []
+  }
+  return [metrics]
 }
 
 /** The execution-label part flagging an unreadable plan record, if any. */
 function unreadableRecordPart(readError: string | undefined): string[] {
-  return readError ? [`unreadable: ${truncateReason(readError)}`] : []
+  if (readError) {
+    return [`unreadable: ${truncateReason(readError)}`]
+  }
+  return []
 }
 
 /**
@@ -362,13 +386,14 @@ function selectedModelRef(context: TuiContext): ModelRef | undefined {
   if (!(current?.providerID && current.modelID)) {
     return undefined
   }
-  return current.variant === undefined
-    ? { providerID: current.providerID, id: current.modelID }
-    : {
-        providerID: current.providerID,
-        id: current.modelID,
-        variant: current.variant,
-      }
+  if (current.variant === undefined) {
+    return { providerID: current.providerID, id: current.modelID }
+  }
+  return {
+    providerID: current.providerID,
+    id: current.modelID,
+    variant: current.variant,
+  }
 }
 
 /** Repository and owning session context for a full-screen dashboard panel. */
@@ -671,13 +696,17 @@ function dashboardSelection(options: {
   const activeItem = (): TreeItem | undefined => treeItems()[selected()]
   const current = (): DashboardPlan | undefined => {
     const item = activeItem()
-    return item ? plans()[item.planIndex] : undefined
+    if (item) {
+      return plans()[item.planIndex]
+    }
+    return undefined
   }
   const currentFile = () => {
     const item = activeItem()
-    return item?.kind === "file" || item?.kind === "task"
-      ? plans()[item.planIndex]?.files[item.fileIndex]
-      : undefined
+    if (item?.kind === "file" || item?.kind === "task") {
+      return plans()[item.planIndex]?.files[item.fileIndex]
+    }
+    return undefined
   }
   return { treeItems, activeItem, current, currentFile }
 }
@@ -687,14 +716,25 @@ function expandDashboardSelection(options: {
   state: DashboardSignals
 }): void {
   const { item, state } = options
-  const plan = item && item.kind !== "file" ? state.plans()[item.planIndex] : undefined
+  let choice3: DashboardPlan | undefined
+  if (item && item.kind !== "file") {
+    choice3 = state.plans()[item.planIndex]
+  } else {
+    choice3 = undefined
+  }
+  const plan = choice3
   if (!(item && plan)) {
     return
   }
   const owner = planIdentity(plan)
   const key = treeBranchKey(owner, item)
   if (key) {
-    state.setBranches((keys) => (keys.includes(key) ? keys : [...keys, key]))
+    state.setBranches((keys) => {
+      if (keys.includes(key)) {
+        return keys
+      }
+      return [...keys, key]
+    })
   } else if (item.kind === "plan" && !state.expanded().includes(owner)) {
     state.setExpanded((items) => [...items, owner])
   }
@@ -753,9 +793,10 @@ function dashboardDetail(options: {
 }): string {
   const { plan, file, loading, error } = options
   if (!plan) {
-    return loading
-      ? "Loading Makina plans…"
-      : error || "No plans found. Use /makina-plan to draft a proposal."
+    if (loading) {
+      return "Loading Makina plans…"
+    }
+    return error || "No plans found. Use /makina-plan to draft a proposal."
   }
   if (file) {
     return fileMarkdown(file)
@@ -769,24 +810,27 @@ function dashboardDetail(options: {
   return [
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
-    plan.planningBranch ? `**Planning branch:** ${plan.planningBranch}` : "",
-    plan.planningBranch ? `**Approve:** /makina-approve ${plan.planningBranch}` : "",
+    (plan.planningBranch && `**Planning branch:** ${plan.planningBranch}`) || "",
+    (plan.planningBranch && `**Approve:** /makina-approve ${plan.planningBranch}`) || "",
     `**Status:** ${plan.status}`,
     `**Execution:** ${executionLabel(plan)}`,
     `**Progress:** ${plan.progress}`,
-    plan.tokens ? `**Tokens:** ${formatTokenBreakdown(plan.tokens)}` : "",
-    plan.outcome === "—" ? "" : `**Outcome:** ${plan.outcome}`,
-    plan.readError ? `**Unreadable:** ${plan.readError}` : "",
+    (plan.tokens && `**Tokens:** ${formatTokenBreakdown(plan.tokens)}`) || "",
+    (plan.outcome !== "—" && `**Outcome:** ${plan.outcome}`) || "",
+    (plan.readError && `**Unreadable:** ${plan.readError}`) || "",
   ]
     .filter(Boolean)
     .join("\n")
 }
 
 function taskBranchDetail(item: TreeItem, view?: PlanTimeline): string {
-  const groups =
-    item.kind === "workstream"
-      ? [view?.groups[item.groupIndex]].filter((group) => group !== undefined)
-      : (view?.groups ?? [])
+  let choice6: PlanTimeline["groups"]
+  if (item.kind === "workstream") {
+    choice6 = [view?.groups[item.groupIndex]].filter((group) => group !== undefined)
+  } else {
+    choice6 = view?.groups ?? []
+  }
+  const groups = choice6
   return [
     "# Tasks",
     ...groups.flatMap((group) => [
@@ -858,7 +902,12 @@ function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
  */
 function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
   const { props, theme, plans } = options
-  const refreshError = () => (options.current() ? options.error() : "")
+  const refreshError = () => {
+    if (options.current()) {
+      return options.error()
+    }
+    return ""
+  }
   return (
     <box flexDirection="row" paddingX={1} height={1}>
       <text fg={theme.accent}>{"Makina"}</text>
@@ -964,7 +1013,10 @@ function planEntrySuffix(plan: DashboardPlan): string {
   if (!plan.staged) {
     return ""
   }
-  return plan.planningBranch ? PLAN_ENTRY_PENDING_SUFFIX : PLAN_ENTRY_DRAFT_SUFFIX
+  if (plan.planningBranch) {
+    return PLAN_ENTRY_PENDING_SUFFIX
+  }
+  return PLAN_ENTRY_DRAFT_SUFFIX
 }
 
 function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
@@ -1047,7 +1099,13 @@ function revealTimelineSelection(scroll?: ScrollBoxRenderable): void {
 }
 
 function planCount(count: number): string {
-  return `${count} ${count === 1 ? "plan" : "plans"}`
+  let choice7: "plans" | "plan"
+  if (count === 1) {
+    choice7 = "plan"
+  } else {
+    choice7 = "plans"
+  }
+  return `${count} ${choice7}`
 }
 
 function timelineGroupHeader(group: PlanTimeline["groups"][number], collapsed: boolean): string {
@@ -1060,9 +1118,10 @@ function timelineGroupHeader(group: PlanTimeline["groups"][number], collapsed: b
  * the renderer's prop spread clears them when the selection moves away.
  */
 function selectedRowProps(selected: boolean, theme: DashboardTheme) {
-  return selected
-    ? { id: DASHBOARD_TIMELINE_SELECTED_ID, bg: theme.selected }
-    : { id: undefined, bg: undefined }
+  if (selected) {
+    return { id: DASHBOARD_TIMELINE_SELECTED_ID, bg: theme.selected }
+  }
+  return { id: undefined, bg: undefined }
 }
 
 function DashboardTimeline(props: {
@@ -1258,7 +1317,12 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
         if (focusedPane() === "plans" && activeItem()?.kind === "timeline") {
           options.timeline.enter()
         } else {
-          setFocusedPane((value) => (value === "plans" ? "details" : "plans"))
+          setFocusedPane((value) => {
+            if (value === "plans") {
+              return "details"
+            }
+            return "plans"
+          })
         }
       },
     },
@@ -1351,13 +1415,14 @@ interface RunAdmission {
 
 function checkpointIdentity(plan: DashboardPlan): CheckpointIdentity | undefined {
   const { checkpoint } = plan
-  return checkpoint
-    ? {
-        sessionId: checkpoint.invokingSessionID,
-        startedAt: checkpoint.startedAt,
-        updatedAt: checkpoint.updatedAt,
-      }
-    : undefined
+  if (checkpoint) {
+    return {
+      sessionId: checkpoint.invokingSessionID,
+      startedAt: checkpoint.startedAt,
+      updatedAt: checkpoint.updatedAt,
+    }
+  }
+  return undefined
 }
 
 /** Run requests being admitted, keyed by checkout root and slug. */
@@ -1466,7 +1531,12 @@ async function requestDashboardRun(
     if (!sessionId) {
       return undefined
     }
-    const delivery = props.context.data.session.status(sessionId) === "running" ? "queue" : "steer"
+    let delivery: "queue" | "steer"
+    if (props.context.data.session.status(sessionId) === "running") {
+      delivery = "queue"
+    } else {
+      delivery = "steer"
+    }
     await props.context.client.session.command({
       sessionID: sessionId,
       name: "makina-implement",
@@ -1477,15 +1547,27 @@ async function requestDashboardRun(
     if (props.context.ui.tabs.enabled()) {
       props.context.ui.tabs.focus(sessionId)
     }
+    let choice8: "Queued" | "Sent"
+    if (delivery === "queue") {
+      choice8 = "Queued"
+    } else {
+      choice8 = "Sent"
+    }
     props.context.ui.toast.show({
       title: "Makina run requested",
-      message: `${delivery === "queue" ? "Queued" : "Sent"} /makina-implement ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
+      message: `${choice8} /makina-implement ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
       variant: "info",
     })
     await reload()
   } catch (cause) {
+    let choice9: "Makina run requested; follow-up UI failed" | "Could not start Makina run"
+    if (sent) {
+      choice9 = "Makina run requested; follow-up UI failed"
+    } else {
+      choice9 = "Could not start Makina run"
+    }
     props.context.ui.toast.show({
-      title: sent ? "Makina run requested; follow-up UI failed" : "Could not start Makina run",
+      title: choice9,
       message: errorMessage(cause),
       variant: "error",
       duration: READABLE_TOAST_DURATION_MS,
@@ -1578,8 +1660,12 @@ async function requestDashboardStop(options: DashboardRunRequest): Promise<void>
 function DashboardPanel(props: Omit<MakinaDashboardProps, "root">) {
   const sessionDirectory = () => props.context.data.session.get(props.sessionID)?.location.directory
   const [fallbackRoot] = createResource(
-    () =>
-      sessionDirectory() === undefined ? invokingLocation(props.context).directory : undefined,
+    () => {
+      if (sessionDirectory() === undefined) {
+        return invokingLocation(props.context).directory
+      }
+      return undefined
+    },
     (directory) => checkoutRoot(directory).catch(() => directory),
   )
   const root = () => sessionDirectory() ?? fallbackRoot()
@@ -1705,7 +1791,10 @@ async function findStoredDashboardSession(
     return
   }
   const session = await context.client.session.get({ sessionID: storedId }).catch(() => undefined)
-  return isDashboardSession(session, directory) ? session : undefined
+  if (isDashboardSession(session, directory)) {
+    return session
+  }
+  return undefined
 }
 
 /**

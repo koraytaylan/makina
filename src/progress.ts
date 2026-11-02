@@ -61,7 +61,10 @@ async function readFactoryActivity(
 ): Promise<FactoryActivity | undefined> {
   try {
     const value = JSON.parse(await readFile(factoryActivityPath(root, slug), "utf8")) as unknown
-    return validActivity(value) ? value : undefined
+    if (validActivity(value)) {
+      return value
+    }
+    return undefined
   } catch {
     return undefined
   }
@@ -109,7 +112,10 @@ function estimateRemainingMs(activity: FactoryActivity, now = Date.now()): numbe
   if (!Number.isFinite(remaining) || remaining <= 0) {
     return undefined
   }
-  return remaining <= MAX_REASONABLE_ETA_MS ? remaining : undefined
+  if (remaining <= MAX_REASONABLE_ETA_MS) {
+    return remaining
+  }
+  return undefined
 }
 
 /**
@@ -142,7 +148,10 @@ function formatRemaining(activity: FactoryActivity, now = Date.now()): string {
     return "estimating remaining"
   }
   const remaining = estimateRemainingMs(activity, now)
-  return remaining === undefined ? "remaining ∞" : `~${formatDuration(remaining)} remaining`
+  if (remaining === undefined) {
+    return "remaining ∞"
+  }
+  return `~${formatDuration(remaining)} remaining`
 }
 
 /** `position/total ` for a step or activity with a known total, otherwise nothing. */

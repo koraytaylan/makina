@@ -365,7 +365,12 @@ function minimumWaveColumn(waveCount: number): number {
 }
 
 function geometry(width: number, waveCount: number): Geometry {
-  const w = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1
+  let w: number
+  if (Number.isFinite(width)) {
+    w = Math.max(1, Math.floor(width))
+  } else {
+    w = 1
+  }
   const minColumn = minimumWaveColumn(waveCount)
   const chart = waveCount > 0 && w >= LABEL_COLUMN_MIN + LABEL_GUTTER + waveCount * minColumn
   if (!chart) {
@@ -394,10 +399,20 @@ function geometry(width: number, waveCount: number): Geometry {
  */
 function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRow<T> {
   const { task, wave } = node
-  const stage = task.stage === undefined ? "" : ` (${task.stage})`
+  let stage: string
+  if (task.stage === undefined) {
+    stage = ""
+  } else {
+    stage = ` (${task.stage})`
+  }
   const full = `${taskTitleLabel(task)}${stage}`
   const reasons = UNRESOLVED_REASONS.filter((reason) => node.reasons.has(reason))
-  const prefix = wave === undefined ? `! ${reasons.join(", ")}` : `W${wave + 1}`
+  let prefix: string
+  if (wave === undefined) {
+    prefix = `! ${reasons.join(", ")}`
+  } else {
+    prefix = `W${wave + 1}`
+  }
   const head = `${prefix}${LINE_SEPARATOR}`
   const tail = ` [${taskStateLabel(task)}]`
   const charted = layout.chart && wave !== undefined
@@ -410,8 +425,18 @@ function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRo
   } else {
     label = truncateLabel(full, layout.labelWidth)
   }
-  const barOffset = charted ? layout.labelWidth + LABEL_GUTTER + wave * layout.waveColumnWidth : 0
-  const glyphs = charted ? WAVE_STATUS_GLYPHS[task.status].repeat(layout.waveColumnWidth) : ""
+  let barOffset: number
+  if (charted) {
+    barOffset = layout.labelWidth + LABEL_GUTTER + wave * layout.waveColumnWidth
+  } else {
+    barOffset = 0
+  }
+  let glyphs: string
+  if (charted) {
+    glyphs = WAVE_STATUS_GLYPHS[task.status].repeat(layout.waveColumnWidth)
+  } else {
+    glyphs = ""
+  }
   return { task, wave, reasons, label, barOffset, glyphs, line: `${head}${label}${tail}` }
 }
 
@@ -431,9 +456,21 @@ function layoutTaskWaves<T extends WaveTask>(tasks: readonly T[], width: number)
     }
   }
   const columns = waves.map((_, index) => `W${index + 1}`.padEnd(layout.waveColumnWidth))
+  let choice: "chart" | "compact"
+  if (layout.chart) {
+    choice = "chart"
+  } else {
+    choice = "compact"
+  }
+  let choice2: string
+  if (layout.chart) {
+    choice2 = " ".repeat(layout.labelWidth + LABEL_GUTTER) + columns.join("")
+  } else {
+    choice2 = ""
+  }
   return {
-    mode: layout.chart ? "chart" : "compact",
-    header: layout.chart ? " ".repeat(layout.labelWidth + LABEL_GUTTER) + columns.join("") : "",
+    mode: choice,
+    header: choice2,
     waves,
     unresolved,
   }
@@ -467,14 +504,23 @@ function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): T
   }
   const groups = [...named.keys()].toSorted().flatMap((raw) => {
     const group = named.get(raw)
-    return group ? [group] : []
+    if (group) {
+      return [group]
+    }
+    return []
   })
   if (fallback.rows.length > 0) {
     groups.push(fallback)
   }
+  let choice3: "" | "Timeline — logical order, not elapsed time"
+  if (tasks.length > 0) {
+    choice3 = TIMELINE_SUBTITLE
+  } else {
+    choice3 = ""
+  }
   return {
     mode: view.mode,
-    subtitle: tasks.length > 0 ? TIMELINE_SUBTITLE : "",
+    subtitle: choice3,
     header: view.header,
     grouped: named.size > 0,
     groups,

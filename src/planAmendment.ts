@@ -161,7 +161,13 @@ async function protectedRecordBlock(options: {
 
 /** Why an escalation ended without an amendment, quoting the architect's bounded report. */
 function noAmendmentReason(report: string): string {
-  return `the architect made no authorized plan-record change${report.trim() ? `: ${excerpt(report, MAX_ROLE_SUMMARY_CHARACTERS)}` : ""}`
+  let choice: string
+  if (report.trim()) {
+    choice = `: ${excerpt(report, MAX_ROLE_SUMMARY_CHARACTERS)}`
+  } else {
+    choice = ""
+  }
+  return `the architect made no authorized plan-record change${choice}`
 }
 
 /** The outcome of a task's plan-amendment escalation: the amended contract, or why none applies. */
@@ -964,8 +970,12 @@ function findingTouchesPlanRecord(
   }
   const path = findingPath(finding)
   const checkout = integrationWorktree?.replace(TRAILING_SEPARATOR_PATTERN, "")
-  const relative =
-    checkout && path.startsWith(`${checkout}/`) ? path.slice(checkout.length + 1) : path
+  let relative: string
+  if (checkout && path.startsWith(`${checkout}/`)) {
+    relative = path.slice(checkout.length + 1)
+  } else {
+    relative = path
+  }
   return inPathTree(relative, planRelPath)
 }
 

@@ -309,9 +309,12 @@ function faithfulRepair(raw: unknown, corrected: unknown, plans: PlanBrief[]): b
   const preserved = [...keys].every(
     (key) => CORRECTABLE_FINDING_KEYS.has(key) || isDeepStrictEqual(before[key], after[key]),
   )
-  const keepsSeverity = isBlockingSeverity(before.severity)
-    ? after.severity === before.severity
-    : isBlockingSeverity(after.severity)
+  let keepsSeverity: boolean
+  if (isBlockingSeverity(before.severity)) {
+    keepsSeverity = after.severity === before.severity
+  } else {
+    keepsSeverity = isBlockingSeverity(after.severity)
+  }
   return preserved && keepsSeverity && plans.some((plan) => plan.slug === after.plan)
 }
 
@@ -328,9 +331,12 @@ function assertPreservedFindings(
     throw new Error(CHANGED_REVIEW)
   }
   original.forEach((raw, index) => {
-    const repaired = validFinding(raw, plans)
-      ? isDeepStrictEqual(raw, corrected[index])
-      : faithfulRepair(raw, corrected[index], plans)
+    let repaired: boolean
+    if (validFinding(raw, plans)) {
+      repaired = isDeepStrictEqual(raw, corrected[index])
+    } else {
+      repaired = faithfulRepair(raw, corrected[index], plans)
+    }
     if (!repaired) {
       throw new Error(CHANGED_REVIEW)
     }
@@ -932,7 +938,13 @@ class Planning {
       feedback: reviewFeedback(pass),
       evidence: proof.join("\n"),
     })
-    return { feedback: findings.length === 0 ? "" : JSON.stringify(findings), reviewed: true }
+    let choice: string
+    if (findings.length === 0) {
+      choice = ""
+    } else {
+      choice = JSON.stringify(findings)
+    }
+    return { feedback: choice, reviewed: true }
   }
 
   private async requireDelegatedPackets(
@@ -942,9 +954,12 @@ class Planning {
   ): Promise<void> {
     const directory = `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}`
     const delegated = [...run.packetFiles].some((path) => path.startsWith(`${directory}/`))
-    const files = delegated
-      ? await unlessMissing(readdir(join(run.record.directory, directory)), [])
-      : []
+    let files: string[]
+    if (delegated) {
+      files = await unlessMissing(readdir(join(run.record.directory, directory)), [])
+    } else {
+      files = []
+    }
     const packets = files.filter((file) => file.endsWith(".md"))
     if (packets.length === 0) {
       throw new Error(
@@ -974,8 +989,14 @@ class Planning {
     previous: PlanningFinding[] = [],
   ): Promise<string> {
     const head = await revParse(run.record.directory, "HEAD")
+    let choice2: string
+    if (previous.length > 0) {
+      choice2 = JSON.stringify(previous)
+    } else {
+      choice2 = ""
+    }
     const findings = await this.review(parent, run, {
-      feedback: previous.length > 0 ? JSON.stringify(previous) : "",
+      feedback: choice2,
     })
     if ((await revParse(run.record.directory, "HEAD")) !== head) {
       throw new Error("planning branch changed during integration review")
@@ -1003,16 +1024,33 @@ class Planning {
   ): Promise<PlanningFinding[]> {
     const { plan, feedback = "", evidence = "" } = context
     // Validation and correction share one scope so they cannot drift apart.
-    const plans = plan ? [plan] : run.record.plans
-    const scope = plan ? planRecordDir(plan.slug) : PLAN_RECORDS_ROOT
+    let choice3: PlanBrief[]
+    if (plan) {
+      choice3 = [plan]
+    } else {
+      choice3 = run.record.plans
+    }
+    const plans = choice3
+    let scope: string
+    if (plan) {
+      scope = planRecordDir(plan.slug)
+    } else {
+      scope = PLAN_RECORDS_ROOT
+    }
     const before = await planningSnapshot(run.record.directory, scope)
     const assertUnchanged = async (): Promise<void> => {
       if (before !== (await planningSnapshot(run.record.directory, scope))) {
         throw new Error("planning reviewer mutated its read-only review scope")
       }
     }
+    let choice4: string
+    if (plan) {
+      choice4 = `Architect review: ${plan.slug}`
+    } else {
+      choice4 = "Architect review: plan integration"
+    }
     const reply = await this.role(parent, run, {
-      title: plan ? `Architect review: ${plan.slug}` : "Architect review: plan integration",
+      title: choice4,
       prompt: planningReviewPrompt(run.record, this.toolCalling, { plan, feedback, evidence }),
       review: { plans, assertUnchanged },
     })
@@ -1075,28 +1113,43 @@ class Planning {
     const api = taskRoleApi(this.api, parent)
     let id: string | undefined
     try {
+      let choice5: "architect" | "reviewer"
+      if (reviewerModel) {
+        choice5 = "reviewer"
+      } else {
+        choice5 = "architect"
+      }
       id = await spawnTrackedSession(
         { api, ...this.tracking },
         {
           parentID: parent,
           title,
           directory,
-          model: run.models[reviewerModel ? "reviewer" : "architect"],
+          model: run.models[choice5],
           // Only plan owners carry `plan`; packet authors and reviewers never delegate.
           permissions: planningPermissions(directory, files, Boolean(plan)),
         },
       )
       this.bindings.set(id, binding)
       planningRegistry().owners.set(id, this)
+      let choice6:
+        | Partial<Readonly<Record<"files" | "skills" | "agents", readonly object[]>>>
+        | undefined
+      if (forwardAttachments) {
+        choice6 = run.attachments
+      } else {
+        choice6 = undefined
+      }
       const reply = await promptAndExtract(api, id, prompt, {
-        attachments: forwardAttachments ? run.attachments : undefined,
+        attachments: choice6,
         retries: run.config.agentRetries,
         backoffMs: run.config.agentRetryBackoffMs,
         signal: run.controller.signal,
       })
-      return options.review
-        ? await this.correctReview(api, id, run, { review: options.review, reply })
-        : reply
+      if (options.review) {
+        return await this.correctReview(api, id, run, { review: options.review, reply })
+      }
+      return reply
     } catch (error) {
       run.controller.abort(error)
       throw error
@@ -1304,7 +1357,14 @@ class Planning {
     for (const run of runs) {
       run.controller.abort(new Error("planning plugin unloaded"))
     }
-    await Promise.allSettled(runs.flatMap((run) => (run.operation ? [run.operation] : [])))
+    await Promise.allSettled(
+      runs.flatMap((run) => {
+        if (run.operation) {
+          return [run.operation]
+        }
+        return []
+      }),
+    )
     this.runs.clear()
     this.requests.clear()
     for (const [sessionId, owner] of planningRegistry().owners) {
@@ -1332,6 +1392,10 @@ async function assertDiscoveryUnchanged(directory: string, baseOid: string): Pro
 }
 
 function planningPermissions(root: string, paths: string[], delegate: boolean): PermissionRule[] {
+  const delegateRules: PermissionRule[] = []
+  if (delegate) {
+    delegateRules.push({ action: MAKINA_PERMISSIONS.plan, resource: "*", effect: "allow" })
+  }
   return [
     { action: "*", resource: "*", effect: "deny" },
     ...[
@@ -1349,9 +1413,7 @@ function planningPermissions(root: string, paths: string[], delegate: boolean): 
         (resource): PermissionRule => ({ action: "edit", resource, effect: "allow" }),
       ),
     ),
-    ...(delegate
-      ? [{ action: MAKINA_PERMISSIONS.plan, resource: "*", effect: "allow" } as const]
-      : []),
+    ...delegateRules,
     // Planning roles, like every factory role, reach nothing outside their own checkout.
     CHECKOUT_ONLY_RULE,
   ]

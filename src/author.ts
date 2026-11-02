@@ -169,27 +169,35 @@ async function approvePlan(deps: ApproveDeps): Promise<string> {
   const rel = planRecordDir(publishAs)
   const publication = { root, name, draftPath, publishAs, rel, dest: join(root, rel) }
   // Any declared proof is run: preflight feasibility or fresh-checkout execution witnesses.
-  const proof =
-    plan.preflightChecks || plan.executionChecks
-      ? await verifyDraftPublication(publication, log, signal)
-      : undefined
+  let proof: PublicationProof | undefined
+  if (plan.preflightChecks || plan.executionChecks) {
+    proof = await verifyDraftPublication(publication, log, signal)
+  } else {
+    proof = undefined
+  }
   signal?.throwIfAborted()
   const oid = await publishDraft(publication, proof)
   const leftover = await removeApprovedDraft(draftPath, log)
   log(`approved: ${name} published as ${rel} (${shortOid(oid)})`)
 
+  const renumbered: string[] = []
+  if (publishAs !== name) {
+    renumbered.push(
+      `(renumbered from draft ${name} — the number was taken by a published plan or a planning batch)`,
+    )
+  }
+  const leftoverLines: string[] = []
+  if (leftover) {
+    leftoverLines.push("", leftover)
+  }
   return [
     `approved: plan ${publishAs} published at ${rel} and committed as ${shortOid(oid)}`,
-    ...(publishAs === name
-      ? []
-      : [
-          `(renumbered from draft ${name} — the number was taken by a published plan or a planning batch)`,
-        ]),
+    ...renumbered,
     "",
     ...plan.tasks.map((task) => `- ${task.id}: ${task.title}`),
     "",
     "Approval only publishes and commits the plan; implementation was not started.",
-    ...(leftover ? ["", leftover] : []),
+    ...leftoverLines,
   ].join("\n")
 }
 
@@ -311,8 +319,12 @@ async function publishedCommitIssue(
   ])
   // A root commit is on the baseline exactly when the branch was unborn.
   const parentIds = parents.trim().split(" ").slice(1)
-  const onBaseline =
-    baseline === undefined ? parentIds.length === 0 : parentIds.join(" ") === baseline
+  let onBaseline: boolean
+  if (baseline === undefined) {
+    onBaseline = parentIds.length === 0
+  } else {
+    onBaseline = parentIds.join(" ") === baseline
+  }
   const exact =
     onBaseline &&
     published === tree &&
@@ -325,8 +337,14 @@ async function publishedCommitIssue(
   }
   const differs = `refused: the publication commit ${shortOid(oid)} does not carry exactly the validated plan at ${rel} (a commit hook changed it)`
   if (!onBaseline || baseline === undefined) {
+    let choice: string
+    if (baseline) {
+      choice = shortOid(baseline)
+    } else {
+      choice = "the unborn branch"
+    }
     return {
-      message: `${differs}, and it does not sit directly on ${baseline ? shortOid(baseline) : "the unborn branch"}; HEAD was left as is — inspect and revert that commit by hand`,
+      message: `${differs}, and it does not sit directly on ${choice}; HEAD was left as is — inspect and revert that commit by hand`,
       rolledBack: false,
     }
   }
@@ -365,7 +383,13 @@ async function takenPlanNames(root: string): Promise<TakenPlanName[]> {
 
 /** How a refusal or log line names the planning batch that holds a number. */
 function batchHolder(taken: TakenPlanName): string {
-  return `${taken.approved ? "approved" : "pending"} planning batch ${taken.branch}`
+  let choice2: "approved" | "pending"
+  if (taken.approved) {
+    choice2 = "approved"
+  } else {
+    choice2 = "pending"
+  }
+  return `${choice2} planning batch ${taken.branch}`
 }
 
 /** @throws {Error} When a published plan or any listed planning batch (pending or approved) already holds `publishAs`'s number. */
@@ -381,9 +405,12 @@ async function assertNumberFree(root: string, publishAs: string): Promise<void> 
   if (!rival) {
     return
   }
-  const holder = rival.branch
-    ? `${batchHolder(rival)} plan ${rival.name}`
-    : `concurrently published plan ${rival.name}`
+  let holder: string
+  if (rival.branch) {
+    holder = `${batchHolder(rival)} plan ${rival.name}`
+  } else {
+    holder = `concurrently published plan ${rival.name}`
+  }
   throw new Error(
     `refused: plan number ${publishAs.slice(0, PLAN_NUMBER_WIDTH)} was taken by ${holder} while proofs ran — nothing was committed; retry approval to renumber`,
   )
@@ -515,7 +542,12 @@ async function publicationName(
     return name
   }
   const publishAs = `${nextPlanNumber(taken.map((existing) => existing.name))}-${name.slice(PLAN_SLUG_OFFSET)}`
-  const by = holder.branch ? batchHolder(holder) : "a published plan"
+  let by: string
+  if (holder.branch) {
+    by = batchHolder(holder)
+  } else {
+    by = "a published plan"
+  }
   log(`draft ${name}'s number is taken by ${by} (${holder.name}) — publishing as ${publishAs}`)
   return publishAs
 }

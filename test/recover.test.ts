@@ -483,7 +483,7 @@ test.each(["missing OID", "unreachable OID"])(
     await saveCheckpoint(h.root, h.checkpoint)
     const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
     await expect(recoverFactoryRun(h.root, "4")).rejects.toThrow(
-      kind === "missing OID" ? "has no landing OID" : "is not on the integration branch",
+      (kind === "missing OID" && "has no landing OID") || "is not on the integration branch",
     )
     expect(await revParse(h.path, "HEAD")).toBe(h.oldHead)
     expect(await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")).toBe(before)

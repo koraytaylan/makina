@@ -258,7 +258,10 @@ function scriptedReplies(replies: string[], prompts: string[]): SessionApi {
 
 /** Parse a reply of the form `VERDICT <word>`; anything else is malformed. */
 function parseWord(text: string): string | null {
-  return text.startsWith("VERDICT ") ? text.slice("VERDICT ".length) : null
+  if (text.startsWith("VERDICT ")) {
+    return text.slice("VERDICT ".length)
+  }
+  return null
 }
 
 test.each([
@@ -285,8 +288,8 @@ test.each([
       },
     )
     expect(sent).toEqual([...prompts])
-    expect(result).toBe(verdict === null ? null : verdict.toUpperCase())
-    expect(announced).toEqual(verdict === null ? [] : [verdict])
+    expect(result).toBe(verdict?.toUpperCase() ?? null)
+    expect(announced).toEqual([verdict].filter((value) => value !== null))
   },
 )
 
@@ -354,8 +357,12 @@ test("settled captures a value, and a rejection as data even when the rejection 
 function finishDeps(confirm: boolean) {
   const untracked: string[] = []
   const api = {
-    interrupt: () =>
-      confirm ? Promise.resolve({}) : Promise.reject(new Error("host interrupt rejected")),
+    interrupt: () => {
+      if (confirm) {
+        return Promise.resolve({})
+      }
+      return Promise.reject(new Error("host interrupt rejected"))
+    },
   } as unknown as SessionApi
   return { untracked, deps: { api, untrackSession: (id: string) => untracked.push(id) } }
 }
@@ -438,7 +445,10 @@ function scriptedScope(root: string, events: string[], outcomes: unknown[]) {
     turn: (sessionId: string) => {
       events.push(`turn ${sessionId}`)
       const outcome = outcomes.shift()
-      return outcome instanceof Error ? Promise.reject(outcome) : Promise.resolve(String(outcome))
+      if (outcome instanceof Error) {
+        return Promise.reject(outcome)
+      }
+      return Promise.resolve(String(outcome))
     },
     onSuccess: (value: string) => {
       events.push(`judge ${value}`)
@@ -489,7 +499,15 @@ test("an architect scope bounds restarts and maps only the terminal failure", as
   const mapped = new Error("mapped terminal failure")
   const failure = await runArchitectScope(deps, {
     ...scriptedScope(root, events, outcomes),
-    onTerminal: (error) => Promise.resolve(error === silent ? mapped : error),
+    onTerminal: (error) => {
+      let choice: unknown
+      if (error === silent) {
+        choice = mapped
+      } else {
+        choice = error
+      }
+      return Promise.resolve(choice)
+    },
   }).then(
     () => undefined,
     (error: unknown) => error,

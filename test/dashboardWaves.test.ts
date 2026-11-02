@@ -16,7 +16,12 @@ import {
 } from "../src/dashboardWaves.ts"
 
 /** A chart row's absolute alignment spaces plus glyph run, empty for rows without a bar. */
-const bar = (row: WaveRow) => (row.glyphs ? " ".repeat(row.barOffset) + row.glyphs : "")
+const bar = (row: WaveRow) => {
+  if (row.glyphs) {
+    return " ".repeat(row.barOffset) + row.glyphs
+  }
+  return ""
+}
 
 const WIDE_WIDTH = 63
 const COMPACT_WIDTH = 1
@@ -345,9 +350,15 @@ describe("chart fit", () => {
 
 describe("multi-digit wave headers", () => {
   test("two-digit labels stay separated and start at their wave's bar column", () => {
-    const inputs = Array.from({ length: TWO_DIGIT_WAVE_COUNT }, (_, index) =>
-      task(`${index}`, index === 0 ? [] : [`${index - 1}`]),
-    )
+    const inputs = Array.from({ length: TWO_DIGIT_WAVE_COUNT }, (_, index) => {
+      let choice: string[]
+      if (index === 0) {
+        choice = []
+      } else {
+        choice = [`${index - 1}`]
+      }
+      return task(`${index}`, choice)
+    })
     expect(layoutTaskWaves(inputs, TWO_DIGIT_THRESHOLD - 1).mode).toBe("compact")
     const view = layoutTaskWaves(inputs, TWO_DIGIT_THRESHOLD)
     expect(view.mode).toBe("chart")
@@ -392,9 +403,15 @@ describe("degenerate widths", () => {
 
 describe("deep graph geometry", () => {
   test("falls back for twenty waves without truncating the graph", () => {
-    const inputs = Array.from({ length: DEEP_WAVE_COUNT }, (_, index) =>
-      task(`${index}`, index === 0 ? [] : [`${index - 1}`]),
-    )
+    const inputs = Array.from({ length: DEEP_WAVE_COUNT }, (_, index) => {
+      let choice2: string[]
+      if (index === 0) {
+        choice2 = []
+      } else {
+        choice2 = [`${index - 1}`]
+      }
+      return task(`${index}`, choice2)
+    })
     const view = layoutTaskWaves(inputs, WIDE_WIDTH)
     expect(view.mode).toBe("compact")
     expect(view.waves).toHaveLength(DEEP_WAVE_COUNT)
@@ -502,9 +519,10 @@ function rowDisplay(row: WaveRow) {
 
 /** Collision-free workstream identity of one row, matching the pinned fallback policy. */
 function workstreamIdentityKey(workstream: string | undefined): string {
-  return workstream === undefined || workstream.trim() === ""
-    ? JSON.stringify({ ungrouped: true })
-    : JSON.stringify({ workstream })
+  if (workstream === undefined || workstream.trim() === "") {
+    return JSON.stringify({ ungrouped: true })
+  }
+  return JSON.stringify({ workstream })
 }
 
 /** Whole-plan layout versus partitioned-view agreement observations at one width. */
@@ -781,7 +799,15 @@ describe("wide-character chart rows", () => {
   ]
 
   test("render every row at exactly the layout width with the full glyph run", () => {
-    const inputs = titles.map((title, index) => task(`t${index}`, index ? ["t0"] : [], title))
+    const inputs = titles.map((title, index) => {
+      let choice3: string[]
+      if (index) {
+        choice3 = ["t0"]
+      } else {
+        choice3 = []
+      }
+      return task(`t${index}`, choice3, title)
+    })
     const view = layoutTaskWaves(inputs, CHART_WIDTH)
     expect(view.mode).toBe("chart")
     for (const row of view.waves.flat()) {

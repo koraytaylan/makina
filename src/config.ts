@@ -32,7 +32,10 @@ const PERMISSION_MODULUS = 0o1_0000
  */
 async function readFactoryConfig(root: string): Promise<{ text: string; exists: boolean }> {
   const text = await unlessMissing(readFile(factoryConfigPath(root), "utf8"))
-  return text === undefined ? { text: "", exists: false } : { text, exists: true }
+  if (text === undefined) {
+    return { text: "", exists: false }
+  }
+  return { text, exists: true }
 }
 
 /** Only a missing config uses defaults; unreadable files must never be treated as empty. */
@@ -68,7 +71,13 @@ async function writeFactoryConfigText(root: string, text: string): Promise<void>
   const target = await unlessMissing(realpath(path), path)
   const mode = await unlessMissing(stat(target).then((info) => info.mode % PERMISSION_MODULUS))
   // An existing file keeps its exact permissions; a new one gets the default creation mode.
-  await writeFileAtomic(target, text.endsWith("\n") ? text : `${text}\n`, { mode })
+  let choice: string
+  if (text.endsWith("\n")) {
+    choice = text
+  } else {
+    choice = `${text}\n`
+  }
+  await writeFileAtomic(target, choice, { mode })
 }
 
 type CapSetting =
@@ -314,12 +323,30 @@ function parseGate(
       `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
     )
   }
+  let choice2: {} | { timeoutMs: number }
+  if (timeoutMs === undefined) {
+    choice2 = {}
+  } else {
+    choice2 = { timeoutMs }
+  }
+  let choice3: {} | { scope: "task" | "integration" }
+  if (scope === undefined) {
+    choice3 = {}
+  } else {
+    choice3 = { scope }
+  }
+  let choice4: {} | { inputs: string[] }
+  if (inputs === undefined) {
+    choice4 = {}
+  } else {
+    choice4 = { inputs: inputs as string[] }
+  }
   return {
     name,
     command,
-    ...(timeoutMs === undefined ? {} : { timeoutMs }),
-    ...(scope === undefined ? {} : { scope }),
-    ...(inputs === undefined ? {} : { inputs: inputs as string[] }),
+    ...choice2,
+    ...choice3,
+    ...choice4,
   }
 }
 

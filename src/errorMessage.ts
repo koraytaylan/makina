@@ -1,6 +1,10 @@
 /** Convert an arbitrary thrown value to a useful message without unsafe assumptions. */
-const errorMessage = (value: unknown): string =>
-  value instanceof Error ? value.message : String(value)
+const errorMessage = (value: unknown): string => {
+  if (value instanceof Error) {
+    return value.message
+  }
+  return String(value)
+}
 
 /**
  * A failure's errno code (`EACCES`, `EISDIR`, ...), else its message, for a diagnostic;

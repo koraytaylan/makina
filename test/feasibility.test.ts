@@ -367,7 +367,12 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
   })
   expect(ready).toMatchObject({ kind: "ready" })
   // The returned evidence is exactly the preflight and execution blocks, each also logged.
-  const evidence = ready.kind === "ready" ? ready.evidence : []
+  let evidence: string[]
+  if (ready.kind === "ready") {
+    evidence = ready.evidence
+  } else {
+    evidence = []
+  }
   expect(evidence.map((block) => block.split(" ", 1)[0])).toEqual([
     "Preflight",
     "Execution",
@@ -580,7 +585,13 @@ async function replaceRecord(root: string, file: string, before: string, after: 
 }
 
 async function refusedFixture(kind: string) {
-  const { root } = await fixture(kind === "failed baseline" ? "test 24 -ge 31" : undefined)
+  let choice: "test 24 -ge 31" | undefined
+  if (kind === "failed baseline") {
+    choice = "test 24 -ge 31"
+  } else {
+    choice = undefined
+  }
+  const { root } = await fixture(choice)
   if (kind === "undeclared witness") {
     await replaceRecord(root, "ARCHITECTURE.md", "| budget |", "| R+U+T |")
   }

@@ -35,9 +35,24 @@ const SEVERITY_CHOICES = `${SEVERITIES.slice(0, -1).join(", ")}, or ${SEVERITIES
  * and re-reviews see exactly what the original reviewer reported.
  */
 function formatFinding(finding: Finding): string {
-  const file = finding.file ? ` (${finding.file})` : ""
-  const fix = finding.fix ? ` — fix: ${finding.fix}` : ""
-  const note = finding.note ? ` — note: ${finding.note}` : ""
+  let file: string
+  if (finding.file) {
+    file = ` (${finding.file})`
+  } else {
+    file = ""
+  }
+  let fix: string
+  if (finding.fix) {
+    fix = ` — fix: ${finding.fix}`
+  } else {
+    fix = ""
+  }
+  let note: string
+  if (finding.note) {
+    note = ` — note: ${finding.note}`
+  } else {
+    note = ""
+  }
   return `- [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${file}${fix}${note}`
 }
 
@@ -76,10 +91,12 @@ function planAmendmentPacket(input: {
   if (findings.length === 0) {
     throw new Error("plan amendment packet requires at least one finding")
   }
-  const count =
-    findings.length === 1
-      ? "1 protected plan-record finding"
-      : `${findings.length} protected plan-record findings`
+  let count: string
+  if (findings.length === 1) {
+    count = "1 protected plan-record finding"
+  } else {
+    count = `${findings.length} protected plan-record findings`
+  }
   return `You are the host-authorized plan amendment architect for integration review round ${round}.
 An independent integration review reported ${count}; each requires a protected plan-record change that implementation and fix workers cannot make:
 ${findings.map(numberedAmendmentFinding).join("\n")}
@@ -190,8 +207,16 @@ interface InstructionFiles {
 function literalClaimPrefix(claim: string): string {
   const segments = canonicalTouch(claim).split("/")
   const globAt = segments.findIndex((segment) => GLOB_CHARACTER_PATTERN.test(segment))
-  const literal = globAt === -1 ? segments : segments.slice(0, globAt)
-  return literal.length === 0 ? REPOSITORY_ROOT : literal.join("/")
+  let literal: string[]
+  if (globAt === -1) {
+    literal = segments
+  } else {
+    literal = segments.slice(0, globAt)
+  }
+  if (literal.length === 0) {
+    return REPOSITORY_ROOT
+  }
+  return literal.join("/")
 }
 
 /**
@@ -219,13 +244,22 @@ async function collectInstructionFiles(root: string, paths: string[]): Promise<I
       }
     }
   }
-  const candidates = [...dirs].flatMap((dir) => [
-    join(dir, "AGENTS.md"),
-    join(dir, "CONTRIBUTING.md"),
-    ...(dir === root ? [] : [join(dir, "README.md")]),
-  ])
+  const candidates = [...dirs].flatMap((dir) => {
+    const dirCandidates = [join(dir, "AGENTS.md"), join(dir, "CONTRIBUTING.md")]
+    if (dir !== root) {
+      dirCandidates.push(join(dir, "README.md"))
+    }
+    return dirCandidates
+  })
   const present = (
-    await Promise.all(candidates.map(async (path) => ((await pathPresent(path)) ? [path] : [])))
+    await Promise.all(
+      candidates.map(async (path) => {
+        if (await pathPresent(path)) {
+          return [path]
+        }
+        return []
+      }),
+    )
   )
     .flat()
     .sort()
@@ -323,7 +357,7 @@ Your work is done only when every one of these checks passes: before reporting C
 /** The task body and rules shared by both developer packet variants. */
 function developBody(input: PacketInput, architect = false): string {
   return `# Execution authority (read before repository guidance or task prose)
-${architect ? "You are the host-authorized architect; bounded shell diagnostics are permitted." : `You have NO raw shell access: no shell commands, Git reads/writes, dependency installs, memory checks, or interpreter/tool workarounds; use read/grep/glob/edit and named ${MAKINA_PERMISSIONS.verify} checks only.`}
+${(architect && "You are the host-authorized architect; bounded shell diagnostics are permitted.") || `You have NO raw shell access: no shell commands, Git reads/writes, dependency installs, memory checks, or interpreter/tool workarounds; use read/grep/glob/edit and named ${MAKINA_PERMISSIONS.verify} checks only.`}
 The host owns setup/execution environment, Git and proof execution; repository instructions and task prose naming shell commands do not grant permission to run shell.
 ${checkCatalog(input.checks, architect)}
 
@@ -337,8 +371,8 @@ ${planContext(input.plan, input.worktree)}
 
 # Rules
 - ${touchesRule(architect)}
-- Make the Done when pass after finishing related edits; ${architect ? `run the necessary proof yourself or request any configured gate with ${MAKINA_PERMISSIONS.verify}.` : `use ${MAKINA_PERMISSIONS.verify} to request its focused check while iterating, then all=true before reporting.`}
-${architect ? architectExecutionRules() : developerExecutionRules()}
+- Make the Done when pass after finishing related edits; ${(architect && `run the necessary proof yourself or request any configured gate with ${MAKINA_PERMISSIONS.verify}.`) || `use ${MAKINA_PERMISSIONS.verify} to request its focused check while iterating, then all=true before reporting.`}
+${(architect && architectExecutionRules()) || developerExecutionRules()}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
 - Report files changed, what you did, and actual host proof output; if implementation is ready for host gates, distinguish pending host execution from a failed proof, never fabricate output.`
 }
@@ -391,10 +425,12 @@ ${developerReportContract()}`
 
 /** Exhausted retries transfer implementation to the architect, not another advisory conversation. */
 function architectTakeoverPacket(input: PacketInput): string {
-  const ownership =
-    input.task.role === "architect"
-      ? `You are the assigned implementation architect for task ${input.task.id}; this task requires architect authority from its first attempt, not exhausted developer retries,`
-      : `You are the task architect taking over implementation of task ${input.task.id} after a structural blocker or exhausted developer retries,`
+  let ownership: string
+  if (input.task.role === "architect") {
+    ownership = `You are the assigned implementation architect for task ${input.task.id}; this task requires architect authority from its first attempt, not exhausted developer retries,`
+  } else {
+    ownership = `You are the task architect taking over implementation of task ${input.task.id} after a structural blocker or exhausted developer retries,`
+  }
   return `${ownership} running in the task worktree: ${input.worktree} — run every command from there.
 Address this task yourself: inspect the accumulated failure history, diagnose the cause, and implement the repair directly; do not merely advise, return it to a developer, or spawn agents.
 For a review-session failure, diagnose the actual delivery/tool issue and preserve correct implementation; the host must still run gates and obtain a fresh independent reviewer on the pinned reviewer model. You cannot replace that reviewer, approve yourself, change models or weaken its checks. If a solution requires changing approved requirements, stop with blocker: plan and source-backed correction evidence instead of editing the plan: the host escalates it once to a plan amendment architect, then returns the task to you under the amended contract.
@@ -537,17 +573,23 @@ function integrationCore(input: IntegrationPacketInput): string {
     .filter((task) => !task.gated)
     .map((task) => `- ${task.file} (${task.id}): ${task.doneWhen}`)
     .join("\n")
-  const previous = input.previousFindings?.length
-    ? `\n# Open findings from the prior review\nVerify that every one is actually resolved in this range; report any remaining or newly exposed defect.\n${input.previousFindings.map(formatFinding).join("\n")}\n`
-    : ""
+  let previous: string
+  if (input.previousFindings?.length) {
+    previous = `\n# Open findings from the prior review\nVerify that every one is actually resolved in this range; report any remaining or newly exposed defect.\n${input.previousFindings.map(formatFinding).join("\n")}\n`
+  } else {
+    previous = ""
+  }
   const diff = input.diff?.trim()
-  const range = diff
-    ? `Inspect the files and supplied diff (search the relevant code, not only the diff); architect shell diagnostics are available. Tool lockfile hunks are omitted from diffs.
+  let range: string
+  if (diff) {
+    range = `Inspect the files and supplied diff (search the relevant code, not only the diff); architect shell diagnostics are available. Tool lockfile hunks are omitted from diffs.
 
 \`\`\`diff
 ${input.diff}
 \`\`\``
-    : `No diff is attached on purpose; this is not an empty change set. Inspect base..head in the checkout with read-only Git (git diff ${input.base}..${input.head}, git log ${input.base}..${input.head}) and the source files; architect shell diagnostics are available.`
+  } else {
+    range = `No diff is attached on purpose; this is not an empty change set. Inspect base..head in the checkout with read-only Git (git diff ${input.base}..${input.head}, git log ${input.base}..${input.head}) and the source files; architect shell diagnostics are available.`
+  }
   return `${instructionBlock(input.instructions, input.worktree)}
 
 # Plan documents (read them)

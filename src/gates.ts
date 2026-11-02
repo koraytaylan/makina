@@ -98,7 +98,10 @@ async function runGates(
       log(`gate '${gate.name}': reused host proof for identical inputs`)
     }
     results.push(result)
-    return result.passed ? undefined : result
+    if (result.passed) {
+      return undefined
+    }
+    return result
   })
   return results
 }
@@ -150,20 +153,25 @@ async function preparedGate(
   if (setupFailure) {
     return { ...setupFailure, preparation: true }
   }
+  let resultProof: typeof proof | (typeof proof & { precomputedDigest: string }) = proof
+  if (!(preparationRan || lookup.digest === undefined)) {
+    resultProof = { ...proof, precomputedDigest: lookup.digest }
+  }
   const result = await verifiedGate(
     gate,
     worktree,
-    () =>
-      rejectCheckoutChanges
-        ? checkedGate(gate, worktree, log, signal)
-        : runGate(gate, worktree, log, signal),
-    preparationRan || lookup.digest === undefined
-      ? proof
-      : { ...proof, precomputedDigest: lookup.digest },
+    () => {
+      if (rejectCheckoutChanges) {
+        return checkedGate(gate, worktree, log, signal)
+      }
+      return runGate(gate, worktree, log, signal)
+    },
+    resultProof,
   )
-  return preparationEvidence.length > 0
-    ? { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
-    : result
+  if (preparationEvidence.length > 0) {
+    return { ...result, output: `${preparationEvidence.join("\n")}\n${result.output}` }
+  }
+  return result
 }
 
 /** What a checked gate must leave untouched: its checkout and the shared Git control files. */
@@ -202,14 +210,21 @@ async function checkedGate(
   const before = await gateGuardState(worktree)
   const run = await runGate(gate, worktree, log, signal)
   const after = await gateGuardState(worktree)
-  const violations = [
-    ...(after.checkout === before.checkout ? [] : [await checkoutViolation(gate, worktree)]),
-    ...(after.control === before.control
-      ? []
-      : [
-          `gate '${gate.name}' changed the shared ${SHARED_CONTROL_CHANGE}; gates may write only ignored output.`,
-        ]),
-  ]
+  let choice: string[]
+  if (after.checkout === before.checkout) {
+    choice = []
+  } else {
+    choice = [await checkoutViolation(gate, worktree)]
+  }
+  let choice2: string[]
+  if (after.control === before.control) {
+    choice2 = []
+  } else {
+    choice2 = [
+      `gate '${gate.name}' changed the shared ${SHARED_CONTROL_CHANGE}; gates may write only ignored output.`,
+    ]
+  }
+  const violations = [...choice, ...choice2]
   if (violations.length === 0) {
     return run
   }
@@ -259,13 +274,22 @@ function preparationViolation(
   before: PreparationState,
   after: PreparationState,
 ): string | undefined {
+  let choice3: string[]
+  if (before.checkout === after.checkout) {
+    choice3 = []
+  } else {
+    choice3 = ["project files or checkout Git state"]
+  }
   const violations = [
-    ...(before.checkout === after.checkout ? [] : ["project files or checkout Git state"]),
+    ...choice3,
     ...sharedGitStateChanges(before.shared, after.shared, before.guarded, before.hostScratch).map(
       (change) => `shared Git ${change}`,
     ),
   ]
-  return violations.length > 0 ? violations.join("; ") : undefined
+  if (violations.length > 0) {
+    return violations.join("; ")
+  }
+  return undefined
 }
 
 /**
@@ -287,11 +311,28 @@ async function runGate(
   const header = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}`
   const tail = lastLines(result.output)
   const detail = byteBounded(tail)
-  const basis = tail ? `${header}\n${tail}` : header
+  let basis: string
+  if (tail) {
+    basis = `${header}\n${tail}`
+  } else {
+    basis = header
+  }
+  let choice4: string
+  if (detail) {
+    choice4 = `${header}\n${detail}`
+  } else {
+    choice4 = header
+  }
+  let choice5: {} | { fingerprint: string }
+  if (result.code === 0) {
+    choice5 = {}
+  } else {
+    choice5 = { fingerprint: failureFingerprint(basis) }
+  }
   const evidence = {
     passed: result.code === 0,
-    output: detail ? `${header}\n${detail}` : header,
-    ...(result.code === 0 ? {} : { fingerprint: failureFingerprint(basis) }),
+    output: choice4,
+    ...choice5,
     timedOut: result.timedOut,
   }
   log(`gate '${gate.name}': exit ${result.code} after ${Date.now() - started} ms`)
@@ -307,7 +348,10 @@ function lastLines(output: string): string {
     start = output.lastIndexOf("\n", start - 1)
     lines += 1
   }
-  return lines === MAX_GATE_OUTPUT_LINES && start >= 0 ? output.slice(start + 1) : output
+  if (lines === MAX_GATE_OUTPUT_LINES && start >= 0) {
+    return output.slice(start + 1)
+  }
+  return output
 }
 
 /**

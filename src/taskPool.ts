@@ -13,7 +13,15 @@ import type { Checkpoint, Plan, Task, TaskStatus } from "./types.ts"
 /** Retry failed tasks but refuse a checkpoint claiming completion absent from the committed packets. */
 function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
   const statuses = new Map(
-    plan.tasks.map((task) => [task.id, task.status === "failed" ? "todo" : task.status]),
+    plan.tasks.map((task) => {
+      let choice: "todo" | "in_progress" | "in_review" | "done"
+      if (task.status === "failed") {
+        choice = "todo"
+      } else {
+        choice = task.status
+      }
+      return [task.id, choice]
+    }),
   )
   for (const task of plan.tasks) {
     if (checkpoint.tasks[task.id]?.stage === "done" && task.status !== "done") {
@@ -120,10 +128,12 @@ async function executeQueuedTask(
   // A task claimed after another task's plan amendment runs under the amended contract.
   const { plan } = contract
   const current = plan.tasks.find((candidate) => candidate.id === task.id) ?? task
-  const status =
-    task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed"
-      ? ("failed" as const)
-      : task.status
+  let status: "done" | "failed" | "todo" | "in_progress" | "in_review"
+  if (task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed") {
+    status = "failed" as const
+  } else {
+    status = task.status
+  }
   const outcome = await runTask(
     { ...deps, plan },
     {

@@ -38,11 +38,13 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
     if (model !== null) {
       // One blank line separates the appended table from earlier content.
       const insertAt = insertionBeforeTrailingBlanks(split.lines, split.lines.length)
-      spliceTomlLines(split, insertAt, 0, [
-        ...(insertAt > 0 ? [""] : []),
-        "[models]",
-        roleDeclaration(role, model),
-      ])
+      let choice: string[]
+      if (insertAt > 0) {
+        choice = [""]
+      } else {
+        choice = []
+      }
+      spliceTomlLines(split, insertAt, 0, [...choice, "[models]", roleDeclaration(role, model)])
     }
   } else {
     editModelTable(split, header, role, model)
@@ -62,11 +64,17 @@ function editedRoleModel(text: string, role: ModelRole, model: string | null): s
 function withoutRoleModel(text: string, role: ModelRole): Record<string, unknown> {
   const { models, ...settings } = parse(text) as Record<string, unknown>
   if (!isPlainRecord(models)) {
-    return models === undefined ? settings : { ...settings, models }
+    if (models === undefined) {
+      return settings
+    }
+    return { ...settings, models }
   }
   const kept = Object.fromEntries(Object.entries(models).filter(([key]) => key !== role))
   // A table holding only the edited override is the one an append creates.
-  return Object.keys(kept).length === 0 ? settings : { ...settings, models: kept }
+  if (Object.keys(kept).length === 0) {
+    return settings
+  }
+  return { ...settings, models: kept }
 }
 
 /**
@@ -98,7 +106,12 @@ function editModelTable(
   const length = declarationLength(lines, key, boundary, `${role} model`)
   // A removed override takes its comment with it; a replaced one keeps it.
   const comment = trailingComment(lines.slice(key, key + length))
-  const replacement = model === null ? [] : [roleDeclaration(role, model, comment)]
+  let replacement: string[]
+  if (model === null) {
+    replacement = []
+  } else {
+    replacement = [roleDeclaration(role, model, comment)]
+  }
   spliceTomlLines(split, key, length, replacement)
 }
 

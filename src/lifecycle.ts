@@ -71,10 +71,21 @@ async function runExecutionChecks(
     if (!(tasks.length > 0 || integration)) {
       return
     }
-    const witnessRef = integration ? (options.integrationBaselineRef ?? baselineRef) : baselineRef
+    let witnessRef: string
+    if (integration) {
+      witnessRef = options.integrationBaselineRef ?? baselineRef
+    } else {
+      witnessRef = baselineRef
+    }
+    let choice: Gate[] | undefined
+    if (integration) {
+      choice = integrationPreparation(plan)
+    } else {
+      choice = tasks[0]!.setupChecks
+    }
     const route: WitnessRoute = {
       check,
-      setup: integration ? integrationPreparation(plan) : tasks[0]!.setupChecks,
+      setup: choice,
       constraints: applicableConstraints(check, new Set(tasks.map((task) => task.id))),
       recordPrefix,
       log,
@@ -88,7 +99,13 @@ async function runExecutionChecks(
       (directory) => proveWitnessRoute(directory, route),
       { onCleanupFailure, scope: WITNESS_SCOPE },
     )
-    const evidence = `Execution '${check.name}': ${check.role}; ${integration ? "integration" : `${tasks.length} pending task(s)`}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
+    let choice2: string
+    if (integration) {
+      choice2 = "integration"
+    } else {
+      choice2 = `${tasks.length} pending task(s)`
+    }
+    const evidence = `Execution '${check.name}': ${check.role}; ${choice2}; approved setup + execution witness passed in a fresh checkout\n${commandEvidence.join("\n")}`
     log(evidence)
     proof.push(evidence)
   })
@@ -139,8 +156,14 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
     evidence.push(...(await prove(gates, directory, log, { signal, rejectCheckoutChanges: true })))
   }
   await assertSourcesUnchanged(directory, sources)
+  let choice3: Gate[] | undefined
+  if (gates.length > 0) {
+    choice3 = undefined
+  } else {
+    choice3 = setup
+  }
   evidence.push(
-    ...(await prove([{ ...check, setup: gates.length > 0 ? undefined : setup }], directory, log, {
+    ...(await prove([{ ...check, setup: choice3 }], directory, log, {
       signal,
     })),
   )
@@ -524,12 +547,22 @@ async function checkoutViolations(
 ): Promise<string[]> {
   const [head, symbolic] = await Promise.all([
     revParse(checkout, "HEAD").then(
-      (oid) => (oid === base ? undefined : `${label} changed Git history`),
+      (oid) => {
+        if (oid === base) {
+          return undefined
+        }
+        return `${label} changed Git history`
+      },
       (error: unknown) => `${label} checkout history cannot be inspected: ${errorMessage(error)}`,
     ),
     git(checkout, ["symbolic-ref", "-q", "HEAD"]),
   ])
-  const issues = head === undefined ? [] : [head]
+  let issues: string[]
+  if (head === undefined) {
+    issues = []
+  } else {
+    issues = [head]
+  }
   if (symbolic.code === 0) {
     issues.push(`${label} checked out branch ${symbolic.stdout.trim()} in its disposable checkout`)
   } else if (symbolic.code !== DETACHED_HEAD) {

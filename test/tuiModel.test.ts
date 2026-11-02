@@ -60,7 +60,12 @@ async function fixtureLocation(options: FixtureOptions) {
     await mkdir(join(root, ".makina"))
     await writeFile(path, options.text)
   }
-  const directory = options.nested ? join(root, "src") : root
+  let directory: string
+  if (options.nested) {
+    directory = join(root, "src")
+  } else {
+    directory = root
+  }
   if (options.nested) {
     await mkdir(directory)
   }
@@ -89,7 +94,12 @@ async function fixture(options: FixtureOptions = {}) {
         default: () => location,
         model: {
           sync,
-          list: () => (options.catalog === null ? undefined : (options.catalog ?? CATALOG)),
+          list: () => {
+            if (options.catalog === null) {
+              return undefined
+            }
+            return options.catalog ?? CATALOG
+          },
         },
       },
     },

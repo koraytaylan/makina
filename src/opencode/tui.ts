@@ -145,14 +145,22 @@ async function promptConcurrency(
     return parsed
   }
   const remaining = attemptsLeft - 1
+  let choice:
+    | "Enter an integer >= 1, or leave empty to keep the current value."
+    | "No valid concurrency after 3 attempts — nothing will be written."
+  if (remaining > 0) {
+    choice = "Enter an integer >= 1, or leave empty to keep the current value."
+  } else {
+    choice = `No valid concurrency after ${MAX_CONCURRENCY_PROMPTS} attempts — nothing will be written.`
+  }
   await context.ui.dialog.alert({
     title: "Invalid concurrency",
-    message:
-      remaining > 0
-        ? "Enter an integer >= 1, or leave empty to keep the current value."
-        : `No valid concurrency after ${MAX_CONCURRENCY_PROMPTS} attempts — nothing will be written.`,
+    message: choice,
   })
-  return remaining > 0 ? promptConcurrency(context, current, remaining) : undefined
+  if (remaining > 0) {
+    return promptConcurrency(context, current, remaining)
+  }
+  return undefined
 }
 
 /** Marker for a confirmed edit that the current file already satisfies. */
@@ -206,7 +214,10 @@ function showWrittenToast(context: TuiContext, before: FactoryConfig, after: Fac
 }
 
 function editedSummary(current: string, next: string): string {
-  return next === current ? current : `${current} → ${next}`
+  if (next === current) {
+    return current
+  }
+  return `${current} → ${next}`
 }
 
 /** Install the TUI integrations and return cleanup for the registered render slots. */

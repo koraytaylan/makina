@@ -241,7 +241,13 @@ async function claimPlanningBranch(
   const absent = "0".repeat(baseOid.length)
   // Attempt 0 is the bare slug; attempt N > 0 is the `-${N + 1}` suffix.
   return await repeatSequentially(async (attempt) => {
-    const branch = `${PLANNING_BRANCH_PREFIX}${slug}${attempt === 0 ? "" : `-${attempt + 1}`}`
+    let choice: string
+    if (attempt === 0) {
+      choice = ""
+    } else {
+      choice = `-${attempt + 1}`
+    }
+    const branch = `${PLANNING_BRANCH_PREFIX}${slug}${choice}`
     if (snapshot.has(branch)) {
       return REPEAT
     }
@@ -341,8 +347,18 @@ async function validateBaseTree(root: string, oid: string): Promise<void> {
       if (parent === undefined) {
         return
       }
-      const tree = parent ? `${oid}:${parent}` : oid
-      const path = parent ? `${parent}/${segment}` : segment
+      let tree: string
+      if (parent) {
+        tree = `${oid}:${parent}`
+      } else {
+        tree = oid
+      }
+      let path: string
+      if (parent) {
+        path = `${parent}/${segment}`
+      } else {
+        path = segment
+      }
       const entry = await gitOk(root, ["ls-tree", tree, "--", segment])
       if (!entry) {
         return
@@ -526,7 +542,10 @@ async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
       Promise.all(
         (await planningRecordFiles(base)).map(async (file) => {
           const record = await readPlanningRecord(repository, base, file)
-          return (await branchExists(root, record.branch)) ? record : undefined
+          if (await branchExists(root, record.branch)) {
+            return record
+          }
+          return undefined
         }),
       ),
     ),
@@ -553,7 +572,13 @@ async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
 function selectPlanningRecord(records: PlanningRecord[], arg: string): PlanningRecord {
   if (!arg) {
     const pending = records.filter((record) => !record.approvedOid)
-    const candidates = pending.length === 0 ? records : pending
+    let choice2: PlanningRecord[]
+    if (pending.length === 0) {
+      choice2 = records
+    } else {
+      choice2 = pending
+    }
+    const candidates = choice2
     if (candidates.length !== 1) {
       throw new Error(`select one planning branch: ${branchList(candidates) || "none available"}`)
     }
@@ -604,11 +629,13 @@ async function validatePlanningRecord(record: PlanningRecord, stagedSquash = fal
       }
       // The second approval check runs on a staged squash merge before its commit;
       // approvalPreflight revalidates executable sources against that committed HEAD.
-      const initialIssues = await initialPlanningIssues(
-        plan,
-        config,
-        stagedSquash ? undefined : record.directory,
-      )
+      let choice3: string | undefined
+      if (stagedSquash) {
+        choice3 = undefined
+      } else {
+        choice3 = record.directory
+      }
+      const initialIssues = await initialPlanningIssues(plan, config, choice3)
       if (initialIssues.length > 0) {
         throw new Error(initialIssues.join("\n"))
       }
@@ -665,14 +692,25 @@ async function initialPlanningIssues(
     issues.push(feasibility)
   }
   // With a checkout, judge fixture ownership where the record actually lives.
-  const execution = executionIssue(plan, root ? await planRecordPrefix(root, plan) : undefined)
+  let choice4: string | undefined
+  if (root) {
+    choice4 = await planRecordPrefix(root, plan)
+  } else {
+    choice4 = undefined
+  }
+  const execution = executionIssue(plan, choice4)
   if (execution) {
     issues.push(execution)
   }
   if (root) {
     issues.push(...(await executionBaselineIssues(root, plan)))
   }
-  const verification = config ? verificationIssue(plan, config) : undefined
+  let verification: string | undefined
+  if (config) {
+    verification = verificationIssue(plan, config)
+  } else {
+    verification = undefined
+  }
   if (verification) {
     issues.push(verification)
   }

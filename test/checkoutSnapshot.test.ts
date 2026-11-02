@@ -161,11 +161,19 @@ async function referenceControlDigest(commonDir: string): Promise<string> {
       return [path, ...children]
     }),
   )
-  const paths = nested.flat().sort((left, right) => (left < right ? -1 : Number(left > right)))
+  const paths = nested.flat().sort((left, right) => {
+    if (left < right) {
+      return -1
+    }
+    return Number(left > right)
+  })
   const entries = await Promise.all(
-    paths.map((path) =>
-      emptied.has(path) ? { path, kind: "missing" } : snapshotEntry(commonDir, path),
-    ),
+    paths.map((path) => {
+      if (emptied.has(path)) {
+        return { path, kind: "missing" }
+      }
+      return snapshotEntry(commonDir, path)
+    }),
   )
   const hash = createHash("sha256")
   frameRecord(hash, String(paths.length))

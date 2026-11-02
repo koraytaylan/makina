@@ -152,7 +152,12 @@ async function acquireAll<T>(
     return settled.map((result) => (result as PromiseFulfilledResult<T>).value)
   }
   await Promise.allSettled(
-    settled.flatMap((result) => (result.status === "fulfilled" ? [release(result.value)] : [])),
+    settled.flatMap((result) => {
+      if (result.status === "fulfilled") {
+        return [release(result.value)]
+      }
+      return []
+    }),
   )
   throw failure.reason
 }
@@ -192,7 +197,10 @@ async function readInto(file: FileHandle, buffer: Buffer, offset: number): Promi
     return offset
   }
   const { bytesRead } = await file.read(buffer, offset, buffer.length - offset, offset)
-  return bytesRead === 0 ? offset : readInto(file, buffer, offset + bytesRead)
+  if (bytesRead === 0) {
+    return offset
+  }
+  return readInto(file, buffer, offset + bytesRead)
 }
 
 /** One Git process launch whose output goes to already-open files. */
@@ -298,13 +306,15 @@ function killAfter(
   timeoutMs: number | undefined,
 ): { expired: () => boolean; cancel: () => void } {
   let expired = false
-  const timer =
-    timeoutMs === undefined
-      ? undefined
-      : setTimeout(() => {
-          expired = true
-          child.kill()
-        }, timeoutMs)
+  let timer: NodeJS.Timeout | undefined
+  if (timeoutMs === undefined) {
+    timer = undefined
+  } else {
+    timer = setTimeout(() => {
+      expired = true
+      child.kill()
+    }, timeoutMs)
+  }
   return { expired: () => expired, cancel: () => clearTimeout(timer) }
 }
 
@@ -397,7 +407,13 @@ async function mergeTree(
     throw exitFailure(args, cwd, result)
   }
   const end = fields.indexOf("")
-  return { code: result.code, tree, conflicts: end === -1 ? fields : fields.slice(0, end) }
+  let choice: string[]
+  if (end === -1) {
+    choice = fields
+  } else {
+    choice = fields.slice(0, end)
+  }
+  return { code: result.code, tree, conflicts: choice }
 }
 
 /** The `--git-common-dir` query every common-directory read shares, so one query serves each caller. */
@@ -427,7 +443,10 @@ const currentBranch = (cwd: string) =>
 async function tryRepositoryRoot(cwd: string): Promise<string | undefined> {
   const result = await git(cwd, ["rev-parse", "--show-toplevel"])
   const root = result.stdout.trim()
-  return result.code === 0 && root !== "" ? root : undefined
+  if (result.code === 0 && root !== "") {
+    return root
+  }
+  return undefined
 }
 
 /**
@@ -733,7 +752,10 @@ async function checkoutAt(
 /** The object id `rev` names in `cwd`, or undefined when it names no object. */
 async function resolveRevision(cwd: string, rev: string): Promise<string | undefined> {
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", rev])
-  return result.code === 0 ? result.stdout.trim() : undefined
+  if (result.code === 0) {
+    return result.stdout.trim()
+  }
+  return undefined
 }
 
 /** Test a local branch reference, not a remote-tracking branch or tag. */
@@ -793,7 +815,10 @@ async function diffOmittingLockfiles(
     ...omittedPaths.map((path) => `:(exclude,literal)${path}`),
   ])
   // Drop only Git's final newline: trailing blank context lines belong to the last hunk.
-  return out.endsWith("\n") ? out.slice(0, -1) : out
+  if (out.endsWith("\n")) {
+    return out.slice(0, -1)
+  }
+  return out
 }
 
 /** Merge exit diagnostics plus unresolved paths for host-managed conflict resolution. */
@@ -829,8 +854,20 @@ async function commitAll(
   options: { withoutHooks?: boolean } = {},
 ): Promise<string> {
   await gitOk(cwd, ["add", "-A"])
-  await gitOk(cwd, [...(options.withoutHooks ? WITHOUT_HOOKS : []), "commit", "-F", "-"], {
-    input: message.endsWith("\n") ? message : `${message}\n`,
+  let choice2: never[] | readonly ["-c", "core.hooksPath=/dev/null"]
+  if (options.withoutHooks) {
+    choice2 = WITHOUT_HOOKS
+  } else {
+    choice2 = []
+  }
+  let choice3: string
+  if (message.endsWith("\n")) {
+    choice3 = message
+  } else {
+    choice3 = `${message}\n`
+  }
+  await gitOk(cwd, [...choice2, "commit", "-F", "-"], {
+    input: choice3,
   })
   return revParse(cwd, "HEAD")
 }
@@ -939,7 +976,10 @@ function parseWorktreeRecord(record: string): WorktreeRecord | undefined {
 function parseWorktreeListing(listing: string): WorktreeRecord[] {
   return listing.split(WORKTREE_RECORD_SEPARATOR).flatMap((record) => {
     const parsed = parseWorktreeRecord(record)
-    return parsed ? [parsed] : []
+    if (parsed) {
+      return [parsed]
+    }
+    return []
   })
 }
 

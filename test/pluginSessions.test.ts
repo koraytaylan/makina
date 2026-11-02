@@ -94,26 +94,33 @@ test("native admission hooks recover a compacted final report through the real s
     admitted = true
     return Promise.resolve({ id: input.id }) as never
   })
-  const context = spyOn(h.native.native, "context").mockImplementation((() =>
-    Promise.resolve(
-      admitted
-        ? [
-            {
-              type: "compaction",
-              id: "summary",
-              status: "completed",
-              summary: "old request omitted",
-            },
-            {
-              type: "assistant",
-              id: "report",
-              finish: "stop",
-              content: [{ type: "text", text: "repair completed; host must verify" }],
-            },
-            { type: "idle" as const, id: "done", outcome: "succeeded" as const },
-          ]
-        : [],
-    )) as never)
+  const context = spyOn(h.native.native, "context").mockImplementation((() => {
+    let choice: (
+      | { type: string; id: string; status: string; summary: string }
+      | { type: string; id: string; finish: string; content: { type: string; text: string }[] }
+      | { type: "idle"; id: string; outcome: "succeeded" }
+    )[]
+    if (admitted) {
+      choice = [
+        {
+          type: "compaction",
+          id: "summary",
+          status: "completed",
+          summary: "old request omitted",
+        },
+        {
+          type: "assistant",
+          id: "report",
+          finish: "stop",
+          content: [{ type: "text", text: "repair completed; host must verify" }],
+        },
+        { type: "idle" as const, id: "done", outcome: "succeeded" as const },
+      ]
+    } else {
+      choice = []
+    }
+    return Promise.resolve(choice)
+  }) as never)
   try {
     expect(await promptAndExtract(h.isolated.api, id, "repair", { retries: 0, backoffMs: 1 })).toBe(
       "repair completed; host must verify",
@@ -335,7 +342,10 @@ function disposalContext(log: string[], toolFailure?: Error): PluginContext {
         Promise.resolve({
           dispose: () => {
             log.push("tools")
-            return toolFailure ? Promise.reject(toolFailure) : Promise.resolve()
+            if (toolFailure) {
+              return Promise.reject(toolFailure)
+            }
+            return Promise.resolve()
           },
         }),
     },

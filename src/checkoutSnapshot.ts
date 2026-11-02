@@ -67,7 +67,12 @@ interface SnapshotEntry {
 
 /** Feed one length-prefixed record so adjacent streams or files can never alias one another. */
 function frameRecord(hash: Hash, value: string | Uint8Array): void {
-  const bytes = typeof value === "string" ? Buffer.from(value) : value
+  let bytes: Uint8Array<ArrayBufferLike> | Buffer<ArrayBuffer>
+  if (typeof value === "string") {
+    bytes = Buffer.from(value)
+  } else {
+    bytes = value
+  }
   hash.update(`${bytes.byteLength}:`)
   hash.update(bytes)
 }
@@ -200,10 +205,18 @@ async function snapshotRepository(hash: Hash, directory: string, depth: number):
     throw new Error(`checkout has no HEAD commit: ${directory}`)
   }
   const born = head.code === 0
-  const streams = await Promise.all(
-    (born ? SNAPSHOT_STREAMS : UNBORN_STREAMS).map((args) => gitOk(directory, args)),
-  )
-  for (const output of [born ? head.stdout : "unborn", ...streams]) {
+  let choice: string[][]
+  if (born) {
+    choice = SNAPSHOT_STREAMS
+  } else {
+    choice = UNBORN_STREAMS
+  }
+  const streams = await Promise.all(choice.map((args) => gitOk(directory, args)))
+  let headOutput = "unborn"
+  if (born) {
+    headOutput = head.stdout
+  }
+  for (const output of [headOutput, ...streams]) {
     frameRecord(hash, output)
   }
   // A nested repository's records follow its own entry's record.
@@ -248,10 +261,13 @@ async function snapshotNested(hash: Hash, directory: string, depth: number): Pro
     throw new Error(`untracked repositories nest deeper than ${MAX_NESTED_REPOSITORY_DEPTH} levels`)
   }
   const top = await tryRepositoryRoot(directory)
-  const [own, listed] = await Promise.all([
-    top === undefined ? undefined : realpath(top),
-    realpath(directory),
-  ])
+  let choice2: Promise<string> | undefined
+  if (top === undefined) {
+    choice2 = undefined
+  } else {
+    choice2 = realpath(top)
+  }
+  const [own, listed] = await Promise.all([choice2, realpath(directory)])
   if (own !== listed) {
     throw new Error(`untracked directory is not a nested repository: ${directory}`)
   }
@@ -433,7 +449,13 @@ async function controlDigest(commonDir: string): Promise<string> {
       const children = (await readdir(join(commonDir, path), { recursive: true }))
         .map((child) => join(path, child))
         .filter((child) => !GENERATED_INFO_PATHS.has(child))
-      const recorded: SnapshotEntry = children.length > 0 ? entry : { path, kind: "missing" }
+      let choice3: SnapshotEntry
+      if (children.length > 0) {
+        choice3 = entry
+      } else {
+        choice3 = { path, kind: "missing" }
+      }
+      const recorded: SnapshotEntry = choice3
       return { path, entry: recorded, children }
     }),
   )
@@ -481,7 +503,12 @@ function sharedGitStateChanges(
   const owned = new Set(
     [...before.worktrees]
       .filter(([path]) => foreign(path))
-      .flatMap(([, { branch }]) => (branch === undefined ? [] : [branch])),
+      .flatMap(([, { branch }]) => {
+        if (branch === undefined) {
+          return []
+        }
+        return [branch]
+      }),
   )
   const names = [...new Set([...before.refs.keys(), ...after.refs.keys()])].sort()
   const changes = names
@@ -491,9 +518,15 @@ function sharedGitStateChanges(
     )
     .map((name) => `ref ${name}`)
   // Only the guarded checkout itself is exempt: a worktree registered beneath it is not its own.
-  const exempt = (path: string, { branch }: RegisteredWorktree) =>
-    path === guarded ||
-    (branch === undefined ? hostScratchCheckout(hostScratch, path) : hostRef(branch))
+  const exempt = (path: string, { branch }: RegisteredWorktree) => {
+    if (path === guarded) {
+      return true
+    }
+    if (branch === undefined) {
+      return hostScratchCheckout(hostScratch, path)
+    }
+    return hostRef(branch)
+  }
   const difference = (
     from: SharedGitState,
     to: SharedGitState,
@@ -571,10 +604,13 @@ async function restoreCheckout(
  * @throws {Error} When any Git step fails.
  */
 async function forceRestore(worktree: string, branch: string, head: string): Promise<void> {
-  await gitOk(
-    worktree,
-    branch ? ["checkout", "--force", branch] : ["checkout", "--force", "--detach", head],
-  )
+  let choice4: string[]
+  if (branch) {
+    choice4 = ["checkout", "--force", branch]
+  } else {
+    choice4 = ["checkout", "--force", "--detach", head]
+  }
+  await gitOk(worktree, choice4)
   await gitOk(worktree, ["reset", "--hard", head])
   // Without -x, ignored dependency and build output survives.
   await gitOk(worktree, ["clean", "-fd"])

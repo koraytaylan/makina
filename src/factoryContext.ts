@@ -89,11 +89,17 @@ function roleTurnOptions(
   deps: Pick<FactoryDeps, "config" | "recordTokens">,
   signal: AbortSignal | undefined,
 ): PromptOptions {
+  let choice: { onUsage: (tokens: TokenTotals) => void } | {}
+  if (deps.recordTokens) {
+    choice = { onUsage: deps.recordTokens }
+  } else {
+    choice = {}
+  }
   return {
     retries: deps.config.agentRetries,
     backoffMs: deps.config.agentRetryBackoffMs,
     signal,
-    ...(deps.recordTokens ? { onUsage: deps.recordTokens } : {}),
+    ...choice,
   }
 }
 
@@ -140,7 +146,10 @@ function roleSessionLossLabel(error: unknown): string {
   if (error instanceof SessionTransportError) {
     return "lost its provider connection"
   }
-  return error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"
+  if (error instanceof SessionNoReplyError) {
+    return "produced no assistant reply"
+  }
+  return "disappeared"
 }
 
 /**
@@ -242,7 +251,10 @@ function implementingArchitectRules(): PermissionRule[] {
 
 /** Name a checkout's branch, or its detached HEAD (an empty branch name), for a refusal. */
 function branchLabel(branch: string): string {
-  return branch ? `branch ${branch}` : "a detached HEAD"
+  if (branch) {
+    return `branch ${branch}`
+  }
+  return "a detached HEAD"
 }
 
 /**
@@ -307,7 +319,10 @@ async function promptVerdictWithFormatRetry<T>(
     return announce(first)
   }
   const retried = parse(await promptAndExtract(api, sessionId, retryPacket, options))
-  return retried === null ? null : announce(retried)
+  if (retried === null) {
+    return null
+  }
+  return announce(retried)
 }
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
@@ -550,7 +565,13 @@ function runArchitectScope<T, R>(deps: FactoryDeps, scope: ArchitectScope<T, R>)
     }
     const { error } = outcome
     if (!scope.restartable(error) || attempt >= MAX_SCOPE_SESSION_RESTARTS) {
-      throw scope.onTerminal ? await scope.onTerminal(error) : error
+      let choice2: unknown
+      if (scope.onTerminal) {
+        choice2 = await scope.onTerminal(error)
+      } else {
+        choice2 = error
+      }
+      throw choice2
     }
     deps.log(scope.restartLog(error, attempt))
     await scope.beforeRestart?.()
@@ -671,11 +692,12 @@ function blockingFindings(findings: Finding[]): Finding[] {
  * checkpoint, the accepted follow-ups or the next review packet.
  */
 function compactFindings(findings: Finding[]): Finding[] {
-  return findings.map((finding) =>
-    finding.note && finding.note.length > PRIOR_FINDING_NOTE_LIMIT
-      ? { ...finding, note: compactNote(finding.note) }
-      : finding,
-  )
+  return findings.map((finding) => {
+    if (finding.note && finding.note.length > PRIOR_FINDING_NOTE_LIMIT) {
+      return { ...finding, note: compactNote(finding.note) }
+    }
+    return finding
+  })
 }
 
 /** Cut an over-long note on a code point boundary and mark the cut. */
@@ -710,7 +732,10 @@ function interruptedCause(reason: string): string {
 function stopCause(deps: FactoryDeps): string {
   if (deps.signal?.aborted) {
     const message = parentAbortCause(deps.signal.reason)
-    return isStopRequestReason(message) ? message : interruptedCause(message)
+    if (isStopRequestReason(message)) {
+      return message
+    }
+    return interruptedCause(message)
   }
   // The marker was seen before the stop monitor's next poll aborted the signal.
   return (
@@ -779,7 +804,7 @@ async function repairFactoryPlanRecord(
       return false
     }
     deps.log(
-      `repaired plan record (${repair.changes.join("; ")})${repair.commit ? ` as ${shortOid(repair.commit)}` : ""}; continuing with fresh verification.`,
+      `repaired plan record (${repair.changes.join("; ")})${(repair.commit && ` as ${shortOid(repair.commit)}`) || ""}; continuing with fresh verification.`,
     )
     return true
   } catch (error) {
@@ -872,14 +897,18 @@ function isStopFallout(
     return known
   }
   memo.set(error, false)
-  const fallout =
+  let fallout =
     (signal?.aborted === true && error === signal.reason) ||
     (error as { name?: unknown }).name === "AbortError" ||
     error instanceof SessionInterruptedError ||
-    error instanceof IntegrationReviewStoppedError ||
-    (error instanceof AggregateError && error.errors.length > 0
-      ? error.errors.every((member) => isStopFallout(member, signal, memo))
-      : error instanceof Error && isStopFallout(error.cause, signal, memo))
+    error instanceof IntegrationReviewStoppedError
+  if (!fallout) {
+    if (error instanceof AggregateError && error.errors.length > 0) {
+      fallout = error.errors.every((member) => isStopFallout(member, signal, memo))
+    } else {
+      fallout = error instanceof Error && isStopFallout(error.cause, signal, memo)
+    }
+  }
   memo.set(error, fallout)
   return fallout
 }
@@ -893,9 +922,10 @@ const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
  * failure inside a mixed aggregate is still reported.
  */
 function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
-  return isStopFallout(error, signal)
-    ? ""
-    : `${STOP_CAUSE_SUFFIX_SEPARATOR}concurrent failure: ${errorMessage(error)}`
+  if (isStopFallout(error, signal)) {
+    return ""
+  }
+  return `${STOP_CAUSE_SUFFIX_SEPARATOR}concurrent failure: ${errorMessage(error)}`
 }
 
 export type {

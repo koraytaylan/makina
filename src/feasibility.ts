@@ -84,7 +84,10 @@ async function configuredModelIssue(
         if (!value) {
           return
         }
-        return (await modelExists(value, root, signal)) ? undefined : { role, value }
+        if (await modelExists(value, root, signal)) {
+          return undefined
+        }
+        return { role, value }
       }),
     )
   ).find((result) => result !== undefined)
@@ -143,7 +146,13 @@ function feasibilityRows(section: string): string[][] {
   }
   const body = lines.slice(delimiter + 1)
   const end = body.findIndex((line) => line === "" || !TABLE_DELIMITER.test(line))
-  return (end < 0 ? body : body.slice(0, end)).map(tableCells)
+  let choice: string[]
+  if (end < 0) {
+    choice = body
+  } else {
+    choice = body.slice(0, end)
+  }
+  return choice.map(tableCells)
 }
 
 /** Cells of one GFM table row; see {@link feasibilityRows}. */
@@ -530,7 +539,12 @@ async function verifyRepairFeasibility(
     if (outcome.kind === "refused") {
       throw new Error(outcome.reason)
     }
-    const evidence = outcome.kind === "ready" ? [...outcome.evidence] : []
+    let evidence: string[]
+    if (outcome.kind === "ready") {
+      evidence = [...outcome.evidence]
+    } else {
+      evidence = []
+    }
     evidence.push(
       ...(await replayPlanBlockers(root, plan, config, {
         signal,
@@ -563,7 +577,10 @@ async function withCleanupEvidence(
     }
     throw new Error(`${errorMessage(error)}\n${block()}`, { cause: error })
   }
-  return cleanup.length === 0 ? evidence : [...evidence, block()]
+  if (cleanup.length === 0) {
+    return evidence
+  }
+  return [...evidence, block()]
 }
 
 /**

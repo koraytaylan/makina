@@ -490,13 +490,19 @@ function neutralSessionMembers(native: PluginContext["session"]) {
   return {
     modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: async (spec: SessionSpec, options?: { signal?: AbortSignal }) => {
+      let choice: ReturnType<typeof parseModelRef> | undefined
+      if (spec.model === "") {
+        choice = undefined
+      } else {
+        choice = parseModelRef(spec.model)
+      }
       const input: Record<string, unknown> = {
         title: spec.title,
         agent: OPENCODE_ROLE_AGENT,
         location: { directory: spec.directory },
         permissions: hostPermissions(spec.rules),
         // An empty model leaves the host default in place, as an anchor with no parent model does.
-        model: spec.model === "" ? undefined : parseModelRef(spec.model),
+        model: choice,
       }
       if (spec.parentId) {
         input.parentID = spec.parentId
@@ -562,7 +568,10 @@ function sessionAdapter(
         return members.get(key)
       }
       const value: unknown = Reflect.get(target, key, target)
-      return typeof value === "function" ? value.bind(target) : value
+      if (typeof value === "function") {
+        return value.bind(target)
+      }
+      return value
     },
   }) as unknown as OpenCodeSessionApi
 }
@@ -661,10 +670,16 @@ function assistantMessageOf(raw: Record<string, unknown>, id: string): Transcrip
 }
 
 function compactionMessageOf(raw: Record<string, unknown>, id: string): TranscriptMessage {
+  let choice2: "running" | "completed"
+  if (raw.status === "completed") {
+    choice2 = "completed"
+  } else {
+    choice2 = "running"
+  }
   return {
     type: "compaction",
     id,
-    status: raw.status === "completed" ? "completed" : "running",
+    status: choice2,
     tokens: tokenTotalsOf(raw.tokens),
   }
 }
@@ -679,7 +694,10 @@ function idleMessageOf(raw: Record<string, unknown>, id: string): TranscriptMess
 }
 
 function stringOrUndefined(value: unknown): string | undefined {
-  return typeof value === "string" ? value : undefined
+  if (typeof value === "string") {
+    return value
+  }
+  return undefined
 }
 
 /** A message's text: its `text` field, else its text parts joined by newlines. */

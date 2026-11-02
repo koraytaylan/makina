@@ -141,7 +141,12 @@ test("a gate mutation on an already dirty checkout blocks because it cannot be r
   const head = await revParse(root, "HEAD")
   const outcome = await integrationReviewRound(options)
   expect(outcome.kind).toBe("blocked")
-  const detail = outcome.kind === "blocked" ? outcome.detail : ""
+  let detail: string
+  if (outcome.kind === "blocked") {
+    detail = outcome.detail
+  } else {
+    detail = ""
+  }
   expect(detail).toContain("integration gate(s) 'byproduct' changed project files or Git state")
   expect(detail).toContain("gate-byproduct.txt")
   expect(detail).toEndWith(
@@ -213,7 +218,12 @@ test("gate edits beside a record-repair commit are restored to a clean repair co
   const root = options.integrationWorktree
   const outcome = await integrationReviewRound(options)
   expect(outcome.kind).toBe("fix")
-  const detail = outcome.kind === "fix" ? outcome.detail : ""
+  let detail: string
+  if (outcome.kind === "fix") {
+    detail = outcome.detail
+  } else {
+    detail = ""
+  }
   expect(detail).toStartWith(
     "round 1: repaired an unauthorized plan-record edit; the host also restored the gates' other checkout changes:\n",
   )
@@ -247,7 +257,12 @@ test("gate edits beside a record-repair commit block when the dirty pre-gate che
   await writeFile(join(root, FOREIGN_FILE), "not host authored\n")
   const outcome = await integrationReviewRound(options)
   expect(outcome.kind).toBe("blocked")
-  const detail = outcome.kind === "blocked" ? outcome.detail : ""
+  let detail: string
+  if (outcome.kind === "blocked") {
+    detail = outcome.detail
+  } else {
+    detail = ""
+  }
   expect(detail).toContain("integration gate(s) 'record' changed project files or Git state")
   expect(detail).toEndWith(
     "The host could not restore the pre-gate checkout, so gate byproducts cannot be separated from product edits; refusing review and fix passes.",
@@ -273,7 +288,13 @@ test("gate edits beside a record-repair commit block when the gates switched the
   }
   const outcome = await integrationReviewRound(options)
   expect(outcome.kind).toBe("blocked")
-  expect(outcome.kind === "blocked" ? outcome.detail : "").toEndWith(
+  let choice: string
+  if (outcome.kind === "blocked") {
+    choice = outcome.detail
+  } else {
+    choice = ""
+  }
+  expect(choice).toEndWith(
     "The host could not restore the pre-gate checkout, so gate byproducts cannot be separated from product edits; refusing review and fix passes.",
   )
   expect((await gitOk(root, ["branch", "--show-current"])).trim()).toBe("gate-side")

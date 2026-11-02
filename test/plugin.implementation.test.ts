@@ -258,7 +258,12 @@ class CommandSessions {
     if (input.sessionID === "parent" && this.failParentLookup) {
       return Promise.reject(new Error("host session lookup unavailable"))
     }
-    const hang = input.sessionID === "parent" ? this.hangParentLookup : undefined
+    let hang: (() => void) | undefined
+    if (input.sessionID === "parent") {
+      hang = this.hangParentLookup
+    } else {
+      hang = undefined
+    }
     if (hang) {
       const signal = options?.signal
       return new Promise((_resolve, reject) => {
@@ -478,7 +483,10 @@ class CommandSessions {
   lastNotice(): string | undefined {
     const notices = this.notices.filter((notice) => notice.sessionID === "parent")
     const last = notices.at(-1)
-    return last === undefined ? undefined : String(last.description)
+    if (last === undefined) {
+      return undefined
+    }
+    return String(last.description)
   }
 
   /** Await a parent-conversation command notice whose displayed text contains `text`. */
@@ -1428,7 +1436,10 @@ async function resumedOutcome(
   const key = backgroundRunKey(root, RESULT_SLUG)
   const started = () => {
     const candidate = backgroundRunOutcome(key)
-    return candidate && candidate !== previous ? candidate : undefined
+    if (candidate && candidate !== previous) {
+      return candidate
+    }
+    return undefined
   }
   await eventually(() => started() !== undefined)
   return started()
@@ -2485,9 +2496,13 @@ class LockSnapshotSessions extends CommandSessions {
   override synthetic(input: Record<string, unknown>): Promise<unknown> {
     if (this.locksAtStart === undefined && String(input.text).includes("approval started")) {
       // Synchronous, so the approval cannot register or dispose between the notice and the read.
-      this.locksAtStart = existsSync(this.controlDir)
-        ? readdirSync(this.controlDir).filter((name) => name.endsWith(".lock"))
-        : []
+      let choice: string[]
+      if (existsSync(this.controlDir)) {
+        choice = readdirSync(this.controlDir).filter((name) => name.endsWith(".lock"))
+      } else {
+        choice = []
+      }
+      this.locksAtStart = choice
     }
     return super.synthetic(input)
   }

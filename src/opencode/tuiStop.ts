@@ -39,18 +39,35 @@ function registerStopCommand(context: TuiContext): void {
 
 async function runStop(context: TuiContext): Promise<void> {
   const { root, probeError } = await stopRoot(context)
-  const unresolvedRoot = (label: string): StopMarker[] =>
-    probeError === undefined ? [] : [failedMarker(label, "repository unresolved", probeError)]
-  const { plans, markers: listingMarkers } = root
-    ? await liveFactoryPlans(root)
-    : { plans: [], markers: unresolvedRoot("Makina runs") }
+  const unresolvedRoot = (label: string): StopMarker[] => {
+    if (probeError === undefined) {
+      return []
+    }
+    return [failedMarker(label, "repository unresolved", probeError)]
+  }
+  let choice: { plans: StopPlan[]; markers: StopMarker[] }
+  if (root) {
+    choice = await liveFactoryPlans(root)
+  } else {
+    choice = { plans: [], markers: unresolvedRoot("Makina runs") }
+  }
+  const { plans, markers: listingMarkers } = choice
   const relevant = relevantSessionIDs(context, plans)
   const unresolved = [...unresolvedFamilies(plans), ...relevant.unresolved]
-  const runMarkers = [
-    ...(root ? plans.map((plan) => runMarker(root, plan, relevant.unresolved)) : []),
-    ...listingMarkers,
-  ]
-  const approvals = root ? await approvalMarkers(root) : unresolvedRoot("plan approvals")
+  let choice2: StopMarker[]
+  if (root) {
+    choice2 = plans.map((plan) => runMarker(root, plan, relevant.unresolved))
+  } else {
+    choice2 = []
+  }
+  const runMarkers = [...choice2, ...listingMarkers]
+  let choice3: StopMarker[]
+  if (root) {
+    choice3 = await approvalMarkers(root)
+  } else {
+    choice3 = unresolvedRoot("plan approvals")
+  }
+  const approvals = choice3
   const markers = [...runMarkers, ...approvals]
   const sessions = context.data.session
     .list()
@@ -101,11 +118,19 @@ async function settleStop(
     markers.map((marker, index) => markerTargetEnded(marker, markerResults[index])),
   )
   return stopOutcome(
-    markers.map((marker, index) => ({
-      label: marker.label,
-      result: markerResults[index],
-      ...(ended[index] ? { ended: true } : {}),
-    })),
+    markers.map((marker, index) => {
+      let choice4: { ended: true } | {}
+      if (ended[index]) {
+        choice4 = { ended: true }
+      } else {
+        choice4 = {}
+      }
+      return {
+        label: marker.label,
+        result: markerResults[index],
+        ...choice4,
+      }
+    }),
     sessions.map((session, index) => ({
       label: sessionLabel(session),
       result: interruptResults[index],
@@ -141,7 +166,13 @@ function relevantSessionIDs(
     }
   }
   const route = context.ui.router.current()
-  addFamily(route.type === "session" ? route.sessionID : undefined, "current session")
+  let choice5: string | undefined
+  if (route.type === "session") {
+    choice5 = route.sessionID
+  } else {
+    choice5 = undefined
+  }
+  addFamily(choice5, "current session")
   for (const plan of plans) {
     addFamily(plan.invokingSessionID, plan.slug)
   }
@@ -157,7 +188,10 @@ function relevantSessionIDs(
 async function stopRoot(context: TuiContext): Promise<{ root?: string; probeError?: string }> {
   try {
     const root = await tryRepositoryRoot(invokingLocation(context).directory)
-    return root === undefined ? {} : { root }
+    if (root === undefined) {
+      return {}
+    }
+    return { root }
   } catch (error) {
     return { probeError: errorMessage(error) }
   }

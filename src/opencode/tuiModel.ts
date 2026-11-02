@@ -172,9 +172,15 @@ async function pickVariant(
   if (model.variants.length === 0) {
     return reference
   }
+  let choice: string
+  if (current?.split("#")[0] === reference) {
+    choice = current.split("#")[1] ?? ""
+  } else {
+    choice = ""
+  }
   const variant = await context.ui.dialog.select({
     title: `${ROLE_LABELS[role]} variant · ${model.name}`,
-    current: current?.split("#")[0] === reference ? (current.split("#")[1] ?? "") : "",
+    current: choice,
     options: [
       { title: "Model default", value: "", description: "Use this model’s default settings" },
       ...model.variants.map((item) => ({ title: item.id, value: item.id })),
@@ -186,7 +192,10 @@ async function pickVariant(
   if (variant !== "" && !model.variants.some((item) => item.id === variant)) {
     throw new Error("Selected variant is unavailable — nothing written.")
   }
-  return variant === "" ? reference : `${reference}#${variant}`
+  if (variant === "") {
+    return reference
+  }
+  return `${reference}#${variant}`
 }
 
 export { registerRoleModelPickers }

@@ -55,7 +55,11 @@ function fixBatches(findings: Finding[]): Finding[][] {
       }
       // Full chunks of the group become batches; a partial tail may share a batch with later files.
       const chunks = boundedChunks(group)
-      current = chunks.at(-1)?.length === MAX_FINDINGS_PER_FIX_PASS ? [] : (chunks.pop() ?? [])
+      if (chunks.at(-1)?.length === MAX_FINDINGS_PER_FIX_PASS) {
+        current = []
+      } else {
+        current = chunks.pop() ?? []
+      }
       batches.push(...chunks)
     }
   }
@@ -231,9 +235,15 @@ async function runIntegrationFixer(
 ): Promise<void> {
   const { integrationWorktree, round, archModel, packet, verify, label } = options
   // Each replacement fixer session continues the same findings.
+  let choice: string
+  if (label) {
+    choice = ` — ${label}`
+  } else {
+    choice = ""
+  }
   await runArchitectScope(deps, {
     signal: deps.signal,
-    title: `Architect: integration fixes — round ${round}${label ? ` — ${label}` : ""}`,
+    title: `Architect: integration fixes — round ${round}${choice}`,
     directory: integrationWorktree,
     permissions: implementingArchitectRules(),
     model: archModel,

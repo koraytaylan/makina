@@ -84,13 +84,20 @@ test("commands invoked from a subdirectory resolve the repository root", async (
   let childDirectory = nested
   const { context, commands } = pluginRegistry({
     session: {
-      get: (input: Record<string, unknown>) =>
-        Promise.resolve({
+      get: (input: Record<string, unknown>) => {
+        let choice: string
+        if (input.sessionID === "plan-orchestrator") {
+          choice = childDirectory
+        } else {
+          choice = nested
+        }
+        return Promise.resolve({
           location: {
-            directory: input.sessionID === "plan-orchestrator" ? childDirectory : nested,
+            directory: choice,
           },
           model: { providerID: "test", id: "model" },
-        }),
+        })
+      },
       create: () => Promise.resolve({ id: "plan-orchestrator" }),
       move: (input: { directory: string }) => {
         childDirectory = input.directory
@@ -291,6 +298,25 @@ async function initCommandFixture(mode = "success") {
   const moves: Record<string, unknown>[] = []
   const events = moveEvents()
   let pending = ""
+  let move:
+    | ((input: { sessionID: string; directory: string; delivery: string }) => Promise<void>)
+    | undefined
+  if (mode !== "missing") {
+    move = (input: { sessionID: string; directory: string; delivery: string }): Promise<void> => {
+      moves.push(input)
+      if (mode === "failure") {
+        return Promise.reject(new Error("move unavailable"))
+      }
+      if (mode === "stale") {
+        events.close()
+      } else if (mode === "delayed") {
+        pending = input.directory
+      } else {
+        ;({ directory } = input)
+      }
+      return Promise.resolve()
+    }
+  }
   const { context, commands } = pluginRegistry({
     event: events.event,
     session: {
@@ -308,23 +334,7 @@ async function initCommandFixture(mode = "success") {
         }
         return Promise.resolve({ location: { directory: previous } })
       },
-      move:
-        mode === "missing"
-          ? undefined
-          : (input: { sessionID: string; directory: string; delivery: string }) => {
-              moves.push(input)
-              if (mode === "failure") {
-                return Promise.reject(new Error("move unavailable"))
-              }
-              if (mode === "stale") {
-                events.close()
-              } else if (mode === "delayed") {
-                pending = input.directory
-              } else {
-                ;({ directory } = input)
-              }
-              return Promise.resolve()
-            },
+      move,
       prompt: (input: Record<string, unknown>) => {
         prompts.push(input)
         return Promise.resolve({})
@@ -591,7 +601,10 @@ function failingCommandContext(log: string[], toolFailure?: Error): PluginContex
   const handle = (name: string, failure?: Error) => ({
     dispose: () => {
       log.push(name)
-      return failure ? Promise.reject(failure) : Promise.resolve()
+      if (failure) {
+        return Promise.reject(failure)
+      }
+      return Promise.resolve()
     },
   })
   let tools = 0
@@ -606,8 +619,19 @@ function failingCommandContext(log: string[], toolFailure?: Error): PluginContex
         callback({ namespace: () => undefined, add: () => undefined, update: () => undefined })
         tools += 1
         // The first registration is the session adapter's own verify tool.
-        const name = tools === 1 ? "verify tool" : "makina tools"
-        return Promise.resolve(handle(name, tools === 1 ? undefined : toolFailure))
+        let name: "verify tool" | "makina tools"
+        if (tools === 1) {
+          name = "verify tool"
+        } else {
+          name = "makina tools"
+        }
+        let choice2: Error | undefined
+        if (tools === 1) {
+          choice2 = undefined
+        } else {
+          choice2 = toolFailure
+        }
+        return Promise.resolve(handle(name, choice2))
       },
     },
     command: { transform: () => Promise.reject(new Error("command registration failed")) },

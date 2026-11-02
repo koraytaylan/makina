@@ -65,25 +65,30 @@ export async function loadFactoryProgress(
     observeRunState(root, checkpoint.slug, checkpoint),
   ])
   const phase = observed.state
-  const activity = LIVE_RUN_STATES.has(phase)
-    ? await readFactoryActivity(root, checkpoint.slug)
-    : undefined
+  let choice: FactoryActivity | undefined
+  if (LIVE_RUN_STATES.has(phase)) {
+    choice = await readFactoryActivity(root, checkpoint.slug)
+  } else {
+    choice = undefined
+  }
+  const activity = choice
   // An unreadable packet is never silent, but it is reported on its own rather than
   // folded into the run cause, so a live run never resurfaces a stale stop reason.
   const reason = runReason(observed.lockError, checkpoint)
   const tokens = runTokens(checkpoint)
+  let liveEndedAt = checkpoint.updatedAt
+  if (LIVE_RUN_STATES.has(phase)) {
+    liveEndedAt = Date.now()
+  }
   return {
     ...taskCompletionCounts(tasks, checkpoint.tasks),
     slug: checkpoint.slug,
     phase,
-    ...(reason === undefined ? {} : { reason }),
-    ...(readError === undefined ? {} : { readError }),
-    ...(activity ? { activity } : {}),
-    elapsedMs: runElapsedMs(
-      checkpoint,
-      LIVE_RUN_STATES.has(phase) ? Date.now() : checkpoint.updatedAt,
-    ),
-    ...(tokens ? { tokens } : {}),
+    ...(reason !== undefined && { reason }),
+    ...(readError !== undefined && { readError }),
+    ...(activity && { activity }),
+    elapsedMs: runElapsedMs(checkpoint, liveEndedAt),
+    ...(tokens && { tokens }),
   }
 }
 

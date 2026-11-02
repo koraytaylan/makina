@@ -23,7 +23,10 @@ export function parseModelRef(model: string): ModelRef {
   const providerId = model.slice(0, slash)
   const rest = model.slice(slash + 1)
   const [id, variant] = rest.split("#", 2)
-  return variant ? { providerID: providerId, id, variant } : { providerID: providerId, id }
+  if (variant) {
+    return { providerID: providerId, id, variant }
+  }
+  return { providerID: providerId, id }
 }
 
 /** The OpenCode grammar core consults for role models, the main chat's selection and refusals. */

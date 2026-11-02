@@ -54,9 +54,10 @@ function progressColor(
   if (progress.phase === "landed") {
     return palette.success
   }
-  return WARNING_PHASES.has(progress.phase) || progress.readError !== undefined
-    ? palette.warning
-    : accent
+  if (WARNING_PHASES.has(progress.phase) || progress.readError !== undefined) {
+    return palette.warning
+  }
+  return accent
 }
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
@@ -65,7 +66,13 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
 
   createEffect(() => {
     const { sessionId } = props
-    const session = sessionId ? props.context.data.session.get(sessionId) : undefined
+    let choice: ReturnType<typeof props.context.data.session.get> | undefined
+    if (sessionId) {
+      choice = props.context.data.session.get(sessionId)
+    } else {
+      choice = undefined
+    }
+    const session = choice
     const directory = session?.location.directory ?? invokingLocation(props.context).directory
     let disposed = false
     let loading = false
@@ -141,21 +148,48 @@ function TaskProgressBar(props: {
 
 function progressLabel(progress: FactoryProgressSnapshot): string {
   // Once every task is accepted, the same bar tracks the integration work that remains.
-  const activity =
-    progress.activity && progress.completed >= progress.total ? progress.activity : undefined
+  let choice2: NonNullable<FactoryProgressSnapshot["activity"]> | undefined
+  if (progress.activity && progress.completed >= progress.total) {
+    choice2 = progress.activity
+  } else {
+    choice2 = undefined
+  }
+  const activity = choice2
   const counts = renderProgress(activity ?? progress)
-  const remaining = activity ? ` · ${formatRemaining(activity)}` : ""
+  let remaining: string
+  if (activity) {
+    remaining = ` · ${formatRemaining(activity)}`
+  } else {
+    remaining = ""
+  }
   // Live phases carry no suffix; the bar itself shows the work in progress.
-  const stage = LIVE_RUN_STATES.has(progress.phase) ? "" : ` · ${RUN_STATE_LABELS[progress.phase]}`
-  const reason =
-    progress.reason && REASON_PHASES.has(progress.phase)
-      ? ` · ${truncateReason(progress.reason)}`
-      : ""
+  let stage: string
+  if (LIVE_RUN_STATES.has(progress.phase)) {
+    stage = ""
+  } else {
+    stage = ` · ${RUN_STATE_LABELS[progress.phase]}`
+  }
+  let reason: string
+  if (progress.reason && REASON_PHASES.has(progress.phase)) {
+    reason = ` · ${truncateReason(progress.reason)}`
+  } else {
+    reason = ""
+  }
   // Counts from an unreadable plan record are qualified in every phase.
-  const unreadable =
-    progress.readError === undefined ? "" : ` · unreadable: ${truncateReason(progress.readError)}`
+  let unreadable: string
+  if (progress.readError === undefined) {
+    unreadable = ""
+  } else {
+    unreadable = ` · unreadable: ${truncateReason(progress.readError)}`
+  }
   const metrics = metricsLabel(progress)
-  return `${counts}${metrics === "" ? "" : ` · ${metrics}`}${stage}${remaining}${reason}${unreadable}`
+  let choice3: string
+  if (metrics === "") {
+    choice3 = ""
+  } else {
+    choice3 = ` · ${metrics}`
+  }
+  return `${counts}${choice3}${stage}${remaining}${reason}${unreadable}`
 }
 
 export { FactoryProgress, TaskProgressBar }

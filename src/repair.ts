@@ -60,23 +60,29 @@ async function inspectRunPlanRecord(
       return
     }
     const current = currentFiles.get(path)
-    const id = taskPacketDocument(path, plan.relPath) ? packetFilenameId(basename(path)) : undefined
+    let id: string | undefined
+    if (taskPacketDocument(path, plan.relPath)) {
+      id = packetFilenameId(basename(path))
+    } else {
+      id = undefined
+    }
     const recover = id !== undefined && done.has(id)
     if (entry.oid === current?.oid && !recover) {
       return
     }
     const approvedText = await gitOk(worktree, ["show", `${approved}:${path}`])
+    let choice: string | undefined
+    if (current) {
+      choice = await gitOk(worktree, ["show", `${head}:${path}`])
+    } else {
+      choice = undefined
+    }
     const text = await recoveredTaskProgress({
       worktree,
       path,
       planRelPath: plan.relPath,
       approved: approvedText,
-      text: repairedPlanDocument(
-        path,
-        approvedText,
-        current ? await gitOk(worktree, ["show", `${head}:${path}`]) : undefined,
-        plan.relPath,
-      ),
+      text: repairedPlanDocument(path, approvedText, choice, plan.relPath),
       checkpoint,
       head,
     })
@@ -164,11 +170,22 @@ async function verifiedCommittedLanding(options: {
   }
   const oid = claim.mergedAs ?? ""
   // A missing or non-commit branch leaves no tip, so the claim fails the refusal below.
-  const tip = branch ? await branchHead(worktree, branch).catch(() => undefined) : undefined
+  let tip: string | undefined
+  if (branch) {
+    tip = await branchHead(worktree, branch).catch(() => undefined)
+  } else {
+    tip = undefined
+  }
   // The branch head is a full commit OID, so equality also refuses abbreviated or symbolic names.
   if (oid === "" || tip !== oid || !(await isAncestor(worktree, oid, head))) {
+    let choice2: string
+    if (oid === "") {
+      choice2 = "(empty)"
+    } else {
+      choice2 = oid
+    }
     throw new Error(
-      `cannot ${judge} task ${id}: committed done record has unverified landing OID ${oid === "" ? "(empty)" : oid}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
+      `cannot ${judge} task ${id}: committed done record has unverified landing OID ${choice2}; it must be the head of the task branch ${branch || "(none saved)"} and reachable from ${head}`,
     )
   }
   return oid

@@ -389,12 +389,17 @@ test.each(["passing", "failed", "mutating"])(
     const root = await buildRepo(`legacy-preflight-${kind}`)
     const name = "0004-add-math-functions"
     const draft = await stageDraft(root, name)
-    const command =
-      kind === "passing"
-        ? `test -f docs/plans/${name}/witness.txt && git diff --quiet && git diff --cached --quiet`
-        : kind === "failed"
-          ? "exit 1"
-          : "touch unexpected.txt"
+    let command:
+      | "test -f docs/plans/0004-add-math-functions/witness.txt && git diff --quiet && git diff --cached --quiet"
+      | "exit 1"
+      | "touch unexpected.txt"
+    if (kind === "passing") {
+      command = `test -f docs/plans/${name}/witness.txt && git diff --quiet && git diff --cached --quiet`
+    } else if (kind === "failed") {
+      command = "exit 1"
+    } else {
+      command = "touch unexpected.txt"
+    }
     await writeFile(join(draft, "witness.txt"), "baseline witness\n")
     await writeFile(
       join(draft, "PLAN.md"),
@@ -416,9 +421,8 @@ test.each(["passing", "failed", "mutating"])(
       )
     } else {
       await expect(approval).rejects.toThrow(
-        kind === "failed"
-          ? "Plan feasibility failed"
-          : "gate 'baseline' changed project files or Git state",
+        (kind === "failed" && "Plan feasibility failed") ||
+          "gate 'baseline' changed project files or Git state",
       )
       expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
       expect(await listDrafts(root)).toEqual([name])

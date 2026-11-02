@@ -106,12 +106,21 @@ interface ProofLookup {
 
 /** The cache key for one input digest under one checking mode. */
 function proofKey(digest: string, checked: boolean): string {
-  return `${checked ? "checked" : "unchecked"}:${digest}`
+  let choice: "checked" | "unchecked"
+  if (checked) {
+    choice = "checked"
+  } else {
+    choice = "unchecked"
+  }
+  return `${choice}:${digest}`
 }
 
 /** Cached proofs acceptable to a request, strongest first. */
 function acceptableKeys(digest: string, checked: boolean): string[] {
-  return checked ? [proofKey(digest, true)] : [proofKey(digest, true), proofKey(digest, false)]
+  if (checked) {
+    return [proofKey(digest, true)]
+  }
+  return [proofKey(digest, true), proofKey(digest, false)]
 }
 
 function registry(): VerificationRegistry {
@@ -388,7 +397,10 @@ async function reusableProof(
     return {}
   }
   const cached = await cachedProof(acceptableKeys(digest, checked))
-  return cached ? { proof: reusedProof(cached), digest } : { digest }
+  if (cached) {
+    return { proof: reusedProof(cached), digest }
+  }
+  return { digest }
 }
 
 /**
@@ -564,7 +576,10 @@ async function adoptedFailure(
     return undefined
   }
   signal?.throwIfAborted()
-  return result.passed ? undefined : result
+  if (result.passed) {
+    return undefined
+  }
+  return result
 }
 
 /**

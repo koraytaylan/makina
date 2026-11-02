@@ -43,7 +43,10 @@ test("repeatSequentially numbers ordered attempts until a step settles", async (
   const attempts: number[] = []
   const result = await repeatSequentially(async (attempt) => {
     attempts.push(await later(attempt))
-    return attempt < SETTLING_ATTEMPT ? REPEAT : `settled at ${attempt}`
+    if (attempt < SETTLING_ATTEMPT) {
+      return REPEAT
+    }
+    return `settled at ${attempt}`
   })
   expect(result).toBe(`settled at ${SETTLING_ATTEMPT}`)
   expect(attempts).toEqual([0, 1, SETTLING_ATTEMPT])
@@ -88,7 +91,10 @@ test("findSequentially returns the first defined result without visiting the res
   const items = [1, PIVOT, PIVOT + 1, PIVOT + PIVOT]
   const found = await findSequentially(items, async (item) => {
     visited.push(item)
-    return item === PIVOT ? await later(`found ${item}`) : undefined
+    if (item === PIVOT) {
+      return await later(`found ${item}`)
+    }
+    return undefined
   })
   expect(found).toBe(`found ${PIVOT}`)
   expect(visited).toEqual([1, PIVOT])
@@ -130,9 +136,15 @@ test("long sequences settle in order without chaining one promise per attempt", 
   )
   expect(ordered).toBe(true)
   expect(expected).toBe(LONG_SEQUENCE)
-  const settled = await repeatSequentially((attempt) =>
-    Promise.resolve(attempt < LONG_SEQUENCE ? REPEAT : attempt),
-  )
+  const settled = await repeatSequentially((attempt) => {
+    let choice: number | typeof REPEAT
+    if (attempt < LONG_SEQUENCE) {
+      choice = REPEAT
+    } else {
+      choice = attempt
+    }
+    return Promise.resolve(choice)
+  })
   expect(settled).toBe(LONG_SEQUENCE)
 })
 

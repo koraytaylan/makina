@@ -180,20 +180,25 @@ async function verifiedExecutionBaseline(
   // Every read below is pinned to the admitted integration OID, never the movable branch name.
   const issues = await planRecordIntegrityIssues(root, checkpoint.planDir, approved, integration)
   // Startup already repairs committed derived-record drift; prove that exact projection without moving a branch.
-  const ref =
-    issues.length > 0
-      ? await projectedExecutionRef(root, plan, checkpoint, integration)
-      : integration
-  const integrated =
-    issues.length > 0
-      ? undefined
-      : await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
-          log,
-          integration,
-          // An absent checkout has no working records; read the admitted commit's instead.
-          fromCommit:
-            !(await pathPresent(checkout.path)) || (await protectedPlanRecordsDirty(checkout.path)),
-        })
+  let ref: string
+  if (issues.length > 0) {
+    ref = await projectedExecutionRef(root, plan, checkpoint, integration)
+  } else {
+    ref = integration
+  }
+  let choice: Plan | undefined
+  if (issues.length > 0) {
+    choice = undefined
+  } else {
+    choice = await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
+      log,
+      integration,
+      // An absent checkout has no working records; read the admitted commit's instead.
+      fromCommit:
+        !(await pathPresent(checkout.path)) || (await protectedPlanRecordsDirty(checkout.path)),
+    })
+  }
+  const integrated = choice
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
     ref,
@@ -257,9 +262,10 @@ async function admittedIntegrationHead(
     return revParse(checkout.path, "HEAD")
   }
   await assertWorktreeUnregistered(root, checkout)
-  return (await branchExists(root, checkout.branch))
-    ? branchHead(root, checkout.branch)
-    : pinnedBase
+  if (await branchExists(root, checkout.branch)) {
+    return branchHead(root, checkout.branch)
+  }
+  return pinnedBase
 }
 
 /**
@@ -715,10 +721,12 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   }
   checkpoint.base = base
   await saveCheckpoint(root, checkpoint)
-  const adoption =
-    adopted.size > 0
-      ? `; adopted verified landing(s): ${[...adopted].map(([id, oid]) => `${id} at ${oid}`).join(", ")}`
-      : ""
+  let adoption: string
+  if (adopted.size > 0) {
+    adoption = `; adopted verified landing(s): ${[...adopted].map(([id, oid]) => `${id} at ${oid}`).join(", ")}`
+  } else {
+    adoption = ""
+  }
   return `Recovered ${plan.slug} at ${base}; preserved task progress and all prior commits${adoption}${mutations}; backup: ${backup}; implementation was not started.`
 }
 
@@ -851,15 +859,20 @@ async function ownedIntegration(
     await assertWorktreeUnregistered(root, integration)
     // The run lock is held, so no factory run registers this plan's worktrees concurrently.
     const reattach = await branchExists(root, integration.branch)
-    const args = reattach
-      ? ["worktree", "add", integration.path, integration.branch]
-      : ["worktree", "add", "-b", integration.branch, integration.path, checkpoint.base]
+    let args: string[]
+    if (reattach) {
+      args = ["worktree", "add", integration.path, integration.branch]
+    } else {
+      args = ["worktree", "add", "-b", integration.branch, integration.path, checkpoint.base]
+    }
     await serializedWorktree(() => gitOk(root, args))
-    actions.push(
-      reattach
-        ? `reattached ${integration.path} to ${integration.branch}`
-        : `created ${integration.branch} at ${checkpoint.base} for ${integration.path}`,
-    )
+    let choice2: string
+    if (reattach) {
+      choice2 = `reattached ${integration.path} to ${integration.branch}`
+    } else {
+      choice2 = `created ${integration.branch} at ${checkpoint.base} for ${integration.path}`
+    }
+    actions.push(choice2)
   }
   const overlay = await assertOwnedCheckout(
     root,
@@ -1101,7 +1114,13 @@ async function editTree(
   path: string[],
   edits: Map<string, TreeEdit>,
 ): Promise<string> {
-  const entries = tree ? await treeEntries(root, tree) : []
+  let choice3: TreeEntry[]
+  if (tree) {
+    choice3 = await treeEntries(root, tree)
+  } else {
+    choice3 = []
+  }
+  const entries = choice3
   if (path.length === 0) {
     return writeTree(root, applyTreeEdits(entries, edits))
   }
@@ -1119,7 +1138,13 @@ function applyTreeEdits(entries: TreeEntry[], edits: Map<string, TreeEdit>): Tre
   for (const [name, edit] of edits) {
     const index = result.findIndex((candidate) => candidate.path === name)
     if (index < 0) {
-      result.push({ mode: edit.type === "tree" ? TREE_MODE : BLOB_MODE, ...edit, path: name })
+      let choice4: "040000" | "100644"
+      if (edit.type === "tree") {
+        choice4 = TREE_MODE
+      } else {
+        choice4 = BLOB_MODE
+      }
+      result.push({ mode: choice4, ...edit, path: name })
     } else {
       const entry = result[index]!
       if (edit.type === "tree" && entry.mode !== TREE_MODE) {

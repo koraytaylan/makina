@@ -33,9 +33,15 @@ function integrationBudgetFailure(
     }
   }
   if (progress.stalled >= noProgressCap) {
+    let choice: string
+    if (progress.lastFindings === undefined) {
+      choice = ""
+    } else {
+      choice = `; best review finding count was ${progress.lastFindings}`
+    }
     return {
       ok: false,
-      detail: `no integration review progress in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s)${progress.lastFindings === undefined ? "" : `; best review finding count was ${progress.lastFindings}`}; failing closed instead of retrying`,
+      detail: `no integration review progress in ${progress.stalled} consecutive round(s) after ${progress.rounds} total round(s)${choice}; failing closed instead of retrying`,
     }
   }
   return undefined
@@ -56,16 +62,29 @@ function settleFixProgress(
   progress: IntegrationProgress,
   result: Extract<IntegrationRound, { kind: "fix" }>,
 ): void {
-  const count = result.complete === false ? undefined : result.findings
+  let count: number | undefined
+  if (result.complete === false) {
+    count = undefined
+  } else {
+    count = result.findings
+  }
   if (count === undefined) {
     progress.stalled += 1
     return
   }
   const best = progress.lastFindings
   if (progress.pendingFix === true) {
-    progress.stalled = best === undefined || count < best ? 0 : progress.stalled + 1
+    if (best === undefined || count < best) {
+      progress.stalled = 0
+    } else {
+      progress.stalled = progress.stalled + 1
+    }
   }
-  progress.lastFindings = best === undefined ? count : Math.min(best, count)
+  if (best === undefined) {
+    progress.lastFindings = count
+  } else {
+    progress.lastFindings = Math.min(best, count)
+  }
   if (result.changed) {
     progress.pendingFix = true
     return
@@ -262,11 +281,18 @@ async function recoverLostIntegrationSession(options: {
   progress.sessionRecoveries = recoveries
   const exhausted = recoveries > MAX_ROLE_SESSION_RECOVERIES
   // A failed run's last action is the exhausted recovery, never a restart that did not happen.
-  progress.lastDetail = exhausted
-    ? `round ${round}: a role session disappeared again; session recovery exhausted after ${recoveries} attempts`
-    : `round ${round}: a role session disappeared; restarting the round in fresh sessions`
+  if (exhausted) {
+    progress.lastDetail = `round ${round}: a role session disappeared again; session recovery exhausted after ${recoveries} attempts`
+  } else {
+    progress.lastDetail = `round ${round}: a role session disappeared; restarting the round in fresh sessions`
+  }
   // The exhausted detail already names the attempt count; an over-budget counter would only mislead.
-  const counter = exhausted ? "" : ` (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`
+  let counter: string
+  if (exhausted) {
+    counter = ""
+  } else {
+    counter = ` (${recoveries}/${MAX_ROLE_SESSION_RECOVERIES})`
+  }
   deps.log(`integration ${progress.lastDetail}${counter}: ${errorMessage(error)}`)
   await saveCheckpoint(deps.root, checkpoint)
   if (!exhausted) {

@@ -66,7 +66,10 @@ function replyPayload(text: string): unknown {
 function structuredReply(text: string): Record<string, unknown> | null {
   try {
     const raw = replyPayload(text.trim())
-    return isPlainRecord(raw) ? raw : null
+    if (isPlainRecord(raw)) {
+      return raw
+    }
+    return null
   } catch {
     return null
   }

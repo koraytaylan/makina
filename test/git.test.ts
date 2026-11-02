@@ -695,9 +695,10 @@ test("acquireAll releases every acquired resource and rethrows the first failure
   const first = new Error("first")
   const release = (value: string) => {
     released.push(value)
-    return value === "b"
-      ? Promise.reject(new Error("release failure is tolerated"))
-      : Promise.resolve()
+    if (value === "b") {
+      return Promise.reject(new Error("release failure is tolerated"))
+    }
+    return Promise.resolve()
   }
   await expect(
     acquireAll(

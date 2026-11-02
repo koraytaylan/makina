@@ -54,9 +54,10 @@ function planDocOrder(paths: string[]): string[] {
     if (doc >= 0) {
       return doc
     }
-    return path.startsWith(packetPrefix) && !path.slice(packetPrefix.length).includes("/")
-      ? TASK_PACKET_SORT_ORDER
-      : OTHER_FILE_SORT_ORDER
+    if (path.startsWith(packetPrefix) && !path.slice(packetPrefix.length).includes("/")) {
+      return TASK_PACKET_SORT_ORDER
+    }
+    return OTHER_FILE_SORT_ORDER
   }
   return [...paths].sort((a, b) => rank(a) - rank(b) || compareCodeUnits(a, b))
 }

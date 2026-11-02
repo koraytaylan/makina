@@ -111,9 +111,10 @@ async function fixture(options: {
       session: {
         interrupt: (input: { sessionID: string }) => {
           interrupts.push(input.sessionID)
-          return options.rejectInterrupt?.has(input.sessionID)
-            ? Promise.reject(new Error(`host refused ${input.sessionID}`))
-            : Promise.resolve({})
+          if (options.rejectInterrupt?.has(input.sessionID)) {
+            return Promise.reject(new Error(`host refused ${input.sessionID}`))
+          }
+          return Promise.resolve({})
         },
       },
     },
@@ -138,10 +139,12 @@ async function fixture(options: {
         },
       },
       router: {
-        current: () =>
-          options.currentSessionID
-            ? { type: "session", sessionID: options.currentSessionID }
-            : { type: "home" },
+        current: () => {
+          if (options.currentSessionID) {
+            return { type: "session", sessionID: options.currentSessionID }
+          }
+          return { type: "home" }
+        },
       },
     },
   } as unknown as TuiContext

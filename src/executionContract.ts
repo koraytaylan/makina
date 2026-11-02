@@ -118,7 +118,10 @@ function undeclaredFields(value: unknown, allowed: ReadonlySet<string>, where: s
 }
 
 function listEntries(value: unknown): unknown[] {
-  return Array.isArray(value) ? value : []
+  if (Array.isArray(value)) {
+    return value
+  }
+  return []
 }
 
 /** Collect every unsupported authored key; reported at readiness so older plans stay loadable. */
@@ -133,11 +136,14 @@ function checkUndeclaredFields(raw: Record<string, unknown>, where: string): str
     ),
     ...listEntries(raw.constraints).flatMap((constraint, index) => {
       const at = `${where}.constraints[${index}]`
+      let checks: unknown
+      if (isPlainRecord(constraint)) {
+        checks = constraint.checks
+      }
       return [
         ...undeclaredFields(constraint, CONSTRAINT_FIELDS, at),
-        ...listEntries(isPlainRecord(constraint) ? constraint.checks : undefined).flatMap(
-          (proof, proofIndex) =>
-            undeclaredFields(proof, PROOF_FIELDS, `${at}.checks[${proofIndex}]`),
+        ...listEntries(checks).flatMap((proof, proofIndex) =>
+          undeclaredFields(proof, PROOF_FIELDS, `${at}.checks[${proofIndex}]`),
         ),
       ]
     }),
@@ -177,13 +183,31 @@ function parseExecutionCheck(
   const operations = parseOperations(raw.operations)
   const constraints = parseConstraints(raw.constraints, where)
   const undeclared = checkUndeclaredFields(raw, where)
+  let choice: { actions: Gate[] } | {}
+  if (actions) {
+    choice = { actions }
+  } else {
+    choice = {}
+  }
+  let choice2: { fixtures: { source: string; target: string }[] } | {}
+  if (fixtures) {
+    choice2 = { fixtures }
+  } else {
+    choice2 = {}
+  }
+  let choice3: { operations: ("edit" | "copy" | "shell")[] } | {}
+  if (operations) {
+    choice3 = { operations }
+  } else {
+    choice3 = {}
+  }
   const check: ParsedExecutionCheck = {
     ...gate,
     tasks,
     role: raw.role,
-    ...(actions ? { actions } : {}),
-    ...(fixtures ? { fixtures } : {}),
-    ...(operations ? { operations } : {}),
+    ...choice,
+    ...choice2,
+    ...choice3,
     constraints,
   }
   if (undeclared.length > 0) {

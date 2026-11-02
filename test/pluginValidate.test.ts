@@ -42,7 +42,13 @@ async function fixture(): Promise<Tool> {
       get: (input: { sessionID: string }) => {
         locationLookups += 1
         const directory = sessionLocations[input.sessionID]
-        return Promise.resolve(directory ? { location: { directory } } : {})
+        let choice: { location: { directory: string } } | {}
+        if (directory) {
+          choice = { location: { directory } }
+        } else {
+          choice = {}
+        }
+        return Promise.resolve(choice)
       },
     },
   })

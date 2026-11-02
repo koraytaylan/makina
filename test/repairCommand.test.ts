@@ -220,7 +220,9 @@ test("repair architects are denied nested lifecycle runs and review architects e
   const architect = repairPermissions("architect")
   for (const action of REVIEW_DENIED) {
     expect(decision(reviewer, action)).toBe("deny")
-    expect(decision(architect, action)).toBe(ARCHITECT_DENIED.includes(action) ? "deny" : "allow")
+    expect(decision(architect, action)).toBe(
+      (ARCHITECT_DENIED.includes(action) && "deny") || "allow",
+    )
   }
   for (const action of ["edit", "makina_repair", "shell", "makina_verify"]) {
     expect(decision(architect, action)).toBe("allow")
@@ -344,7 +346,13 @@ test("review findings return to a fresh architect with the accumulated evidence"
     if (role === "reviewer") {
       const first = reviews === 0
       reviews += 1
-      return Promise.resolve(first ? REJECT : ACCEPT_REPAIR)
+      let choice: string
+      if (first) {
+        choice = REJECT
+      } else {
+        choice = ACCEPT_REPAIR
+      }
+      return Promise.resolve(choice)
     }
     if (reviews > 0) {
       expect(text).toContain("Recover the stale baseline")
@@ -373,13 +381,13 @@ test("a rejected architect review guides a fresh repair architect and independen
       architect = true
       expect(text).toContain("perform the repair yourself")
     }
-    return Promise.resolve(
-      role === "reviewer"
-        ? text.includes("Original refusal remains")
-          ? ACCEPT_REPAIR
-          : REJECT
-        : completeReport("Repaired baseline"),
-    )
+    let choice2: string
+    if (role === "reviewer") {
+      choice2 = (text.includes("Original refusal remains") && ACCEPT_REPAIR) || REJECT
+    } else {
+      choice2 = completeReport("Repaired baseline")
+    }
+    return Promise.resolve(choice2)
   })
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
@@ -425,9 +433,13 @@ test("failed architect repair exhausts its bounded budget without spawning devel
         ),
       )
     }
-    return Promise.resolve(
-      role === "reviewer" ? ACCEPT_REPAIR : completeReport("Architect fixed the conflict"),
-    )
+    let choice3: string
+    if (role === "reviewer") {
+      choice3 = ACCEPT_REPAIR
+    } else {
+      choice3 = completeReport("Architect fixed the conflict")
+    }
+    return Promise.resolve(choice3)
   })
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
@@ -612,11 +624,15 @@ test.each([undefined, "0"])(
     await h.configure(FAST_RETRIES)
     const review = JSON.parse(ACCEPT_REPAIR)
     review.checks[0].exitCode = exitCode
-    h.setWorker((role) =>
-      Promise.resolve(
-        role === "architect" ? completeReport("Claimed repair complete") : JSON.stringify(review),
-      ),
-    )
+    h.setWorker((role) => {
+      let choice4: string
+      if (role === "architect") {
+        choice4 = completeReport("Claimed repair complete")
+      } else {
+        choice4 = JSON.stringify(review)
+      }
+      return Promise.resolve(choice4)
+    })
     await h.invoke()
     const result = JSON.parse((await h.feedback()).content)
     expect(result.ok).toBe(false)
@@ -663,12 +679,18 @@ test.each([true, false])(
         return Promise.resolve(JSON.stringify(report))
       }
       expect(text).toContain("serialize that object losslessly as a JSON string")
-      report.attempted[1] = lossless ? JSON.stringify(proof) : "review passed"
+      let choice5: string
+      if (lossless) {
+        choice5 = JSON.stringify(proof)
+      } else {
+        choice5 = "review passed"
+      }
+      report.attempted[1] = choice5
       return Promise.resolve(JSON.stringify(report))
     })
     await h.invoke()
     expect(JSON.parse((await h.feedback()).content).ok).toBe(lossless)
-    expect(h.create.mock.calls).toHaveLength(lossless ? EXPECTED_ROLE_TURNS : 2)
+    expect(h.create.mock.calls).toHaveLength((lossless && EXPECTED_ROLE_TURNS) || 2)
   },
 )
 
@@ -737,13 +759,15 @@ test.each([REJECT, '{"verdict":"ACCEPT","findings":[]}'])(
   async (second) => {
     const h = await fixture()
     await h.configure(FAST_RETRIES)
-    h.setWorker((role) =>
-      Promise.resolve(
-        role === "reviewer"
-          ? `\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\`\n\`\`\`json\n${second}\n\`\`\``
-          : completeReport("Claimed repair complete"),
-      ),
-    )
+    h.setWorker((role) => {
+      let choice6: string
+      if (role === "reviewer") {
+        choice6 = `\`\`\`json\n${ACCEPT_REPAIR}\n\`\`\`\n\`\`\`json\n${second}\n\`\`\``
+      } else {
+        choice6 = completeReport("Claimed repair complete")
+      }
+      return Promise.resolve(choice6)
+    })
     await h.invoke()
     const result = JSON.parse((await h.feedback()).content)
     expect(result.ok).toBe(false)
@@ -844,13 +868,15 @@ test("the host re-pins a repaired run's saved base itself, and ACCEPT still cann
 test("repair rejects a review target outside the published plan namespace", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
-  h.setWorker((role) =>
-    Promise.resolve(
-      role === "reviewer"
-        ? ACCEPT_REPAIR.replace("0004-target", "../outside")
-        : completeReport("Claimed repair complete"),
-    ),
-  )
+  h.setWorker((role) => {
+    let choice7: string
+    if (role === "reviewer") {
+      choice7 = ACCEPT_REPAIR.replace("0004-target", "../outside")
+    } else {
+      choice7 = completeReport("Claimed repair complete")
+    }
+    return Promise.resolve(choice7)
+  })
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
@@ -860,13 +886,15 @@ test("repair rejects a review target outside the published plan namespace", asyn
 test("repair rejects a nonexistent published target even when independent review claims acceptance", async () => {
   const h = await fixture()
   await h.configure(FAST_RETRIES)
-  h.setWorker((role) =>
-    Promise.resolve(
-      role === "reviewer"
-        ? ACCEPT_REPAIR.replace("0004-target", "0005-missing")
-        : completeReport("Claimed repair complete"),
-    ),
-  )
+  h.setWorker((role) => {
+    let choice8: string
+    if (role === "reviewer") {
+      choice8 = ACCEPT_REPAIR.replace("0004-target", "0005-missing")
+    } else {
+      choice8 = completeReport("Claimed repair complete")
+    }
+    return Promise.resolve(choice8)
+  })
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(false)
 })
@@ -976,7 +1004,10 @@ test("only the invoking conversation can await feedback, and duplicate commands 
     ready()
     await release
     signal.throwIfAborted()
-    return role === "reviewer" ? ACCEPT_REPAIR : completeReport(`Verified repair: ${text.length}`)
+    if (role === "reviewer") {
+      return ACCEPT_REPAIR
+    }
+    return completeReport(`Verified repair: ${text.length}`)
   })
   await h.invoke()
   expect(JSON.parse((await h.feedback("other-session")).content).ok).toBe(false)
@@ -1167,9 +1198,12 @@ test.each([
     if (first) {
       return Promise.resolve(JSON.stringify(original))
     }
-    const attempted = (original.attempted as unknown[]).map((entry) =>
-      typeof entry === "string" ? entry : JSON.stringify(entry),
-    )
+    const attempted = (original.attempted as unknown[]).map((entry) => {
+      if (typeof entry === "string") {
+        return entry
+      }
+      return JSON.stringify(entry)
+    })
     return Promise.resolve(
       JSON.stringify({
         status: "COMPLETE",
@@ -1271,14 +1305,22 @@ test.each(["interrupted run", "named plan"])(
         tasks: {},
       })
     }
-    h.setWorker((role) =>
-      Promise.resolve(
-        role === "reviewer"
-          ? ACCEPT_REPAIR.replace("0004-target", "0003-healthy")
-          : completeReport("Claimed repair complete"),
-      ),
-    )
-    await h.invoke(kind === "named plan" ? "repair docs/plans/0004-target/PLAN.md." : "")
+    h.setWorker((role) => {
+      let choice10: string
+      if (role === "reviewer") {
+        choice10 = ACCEPT_REPAIR.replace("0004-target", "0003-healthy")
+      } else {
+        choice10 = completeReport("Claimed repair complete")
+      }
+      return Promise.resolve(choice10)
+    })
+    let choice9: "" | "repair docs/plans/0004-target/PLAN.md."
+    if (kind === "named plan") {
+      choice9 = "repair docs/plans/0004-target/PLAN.md."
+    } else {
+      choice9 = ""
+    }
+    await h.invoke(choice9)
     const result = JSON.parse((await h.feedback()).content)
     const reviewer = h.prompt.mock.calls.find(([input]) => input.sessionID === "repair-role-2")
     expect(reviewer?.[0].text).toContain("0004-target: the independent review")
@@ -1292,11 +1334,15 @@ test("a healthy sibling plan is accepted when the review covers every required t
   await seedHealthyPlan(h.root)
   const review = JSON.parse(ACCEPT_REPAIR)
   review.targets = ["0004-target", "0003-healthy", "0004-target"]
-  h.setWorker((role) =>
-    Promise.resolve(
-      role === "reviewer" ? JSON.stringify(review) : completeReport("Verified repair committed"),
-    ),
-  )
+  h.setWorker((role) => {
+    let choice11: string
+    if (role === "reviewer") {
+      choice11 = JSON.stringify(review)
+    } else {
+      choice11 = completeReport("Verified repair committed")
+    }
+    return Promise.resolve(choice11)
+  })
   await h.invoke("repair 0004-target")
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(true)
@@ -1364,10 +1410,12 @@ test.each(["unrelated", "factory-owned"])(
   async (kind) => {
     const h = await fixture()
     await h.configure(FAST_RETRIES)
-    const stale =
-      kind === "unrelated"
-        ? `${h.root}-stale-worktree`
-        : join(h.root, ".makina/factory/0099-abandoned/wt/plan")
+    let stale: string
+    if (kind === "unrelated") {
+      stale = `${h.root}-stale-worktree`
+    } else {
+      stale = join(h.root, ".makina/factory/0099-abandoned/wt/plan")
+    }
     await gitOk(h.root, ["worktree", "add", "-q", "--detach", stale])
     await rm(stale, { recursive: true, force: true })
     expect(await gitOk(h.root, ["worktree", "list", "--porcelain"])).toContain("prunable")
@@ -1470,11 +1518,12 @@ test("a worker failure keeps its cause when the role cleanup also fails", async 
   const h = await fixture()
   await h.configure(FAST_RETRIES)
   h.setWorker(() => Promise.reject(new Error("provider rejected the repair turn")))
-  h.interrupt.mockImplementation((input) =>
-    input.sessionID === "repair-child"
-      ? Promise.resolve()
-      : Promise.reject(new Error("worker interrupt rejected")),
-  )
+  h.interrupt.mockImplementation((input) => {
+    if (input.sessionID === "repair-child") {
+      return Promise.resolve()
+    }
+    return Promise.reject(new Error("worker interrupt rejected"))
+  })
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)

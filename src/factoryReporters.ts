@@ -58,7 +58,12 @@ export function integrationReviewReporter(
   started: number,
 ): (progress: IntegrationReviewProgress) => void {
   return throttledReporter(deps, (progress: IntegrationReviewProgress) => {
-    const label = progress.label === BATCH_REVIEW_LABEL ? "review batch" : progress.label
+    let label: string
+    if (progress.label === BATCH_REVIEW_LABEL) {
+      label = "review batch"
+    } else {
+      label = progress.label
+    }
     return {
       activity: {
         stage: "review",

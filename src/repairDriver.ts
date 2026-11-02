@@ -136,9 +136,10 @@ class RepairDriver implements TaskDriver {
     }
     signal.throwIfAborted()
     try {
-      return this.stage === "review"
-        ? await this.review(instructions, this.required, signal)
-        : await this.repair(instructions, signal)
+      if (this.stage === "review") {
+        return await this.review(instructions, this.required, signal)
+      }
+      return await this.repair(instructions, signal)
     } catch (error) {
       signal.throwIfAborted()
       if (this.children.size > 0) {
@@ -326,7 +327,10 @@ class RepairDriver implements TaskDriver {
    */
   private async changedRejection(changed: string): Promise<TaskProgress | undefined> {
     const snapshot = await hostRepairSnapshot(this.checkout)
-    return snapshot === this.revision ? undefined : this.reject(changed)
+    if (snapshot === this.revision) {
+      return undefined
+    }
+    return this.reject(changed)
   }
 
   /** Host-owned continuation and feasibility proofs for each target, in order. */
@@ -383,7 +387,7 @@ class RepairDriver implements TaskDriver {
     const { parentId, models, brief, turns } = this.options
     const id = await spawnTrackedSession(this.trackedDeps(), {
       parentID: parentId,
-      title: `Architect${role === "reviewer" ? " review" : ""}: Makina repair`,
+      title: `Architect${(role === "reviewer" && " review") || ""}: Makina repair`,
       directory: this.checkout,
       model: models.architect,
       permissions: repairPermissions(role),
@@ -530,7 +534,10 @@ function reportFormatIssue(
   reply: string,
 ): string | undefined {
   if (role === "architect") {
-    return parseDeveloperReport(reply) ? undefined : INVALID_REPAIR_REPORT
+    if (parseDeveloperReport(reply)) {
+      return undefined
+    }
+    return INVALID_REPAIR_REPORT
   }
   const parsed = parseReview(reply)
   if (!parsed) {
@@ -547,8 +554,17 @@ function parseReview(
   reply: string,
 ): { review: Record<string, unknown>; verdict: Verdict } | undefined {
   const review = structuredReply(reply)
-  const verdict = review ? parseVerdict(JSON.stringify(review)) : null
-  return review && verdict ? { review, verdict } : undefined
+  let choice: Verdict | null
+  if (review) {
+    choice = parseVerdict(JSON.stringify(review))
+  } else {
+    choice = null
+  }
+  const verdict = choice
+  if (review && verdict) {
+    return { review, verdict }
+  }
+  return undefined
 }
 
 function reviewProofIssue(review: Record<string, unknown>): string | undefined {
@@ -602,11 +618,12 @@ function sameArchitectEvidence(original: string, corrected: string): boolean {
   if (before.status !== "COMPLETE" && before.status !== "FAILED") {
     return false
   }
-  const preserved = Object.entries(before).every(([key, value]) =>
-    key === "attempted"
-      ? sameAttemptedEvidence(value, after[key])
-      : isDeepStrictEqual(value, after[key]),
-  )
+  const preserved = Object.entries(before).every(([key, value]) => {
+    if (key === "attempted") {
+      return sameAttemptedEvidence(value, after[key])
+    }
+    return isDeepStrictEqual(value, after[key])
+  })
   return (
     preserved &&
     Object.keys(after)
@@ -653,7 +670,10 @@ function sameAnnotatedProofs(
       return proof
     }
     const expected = EXPECTED_EXIT_ANNOTATION.exec(proof.note)?.[1]
-    return expected === undefined ? proof : { ...proof, expectedExitCode: Number(expected) }
+    if (expected === undefined) {
+      return proof
+    }
+    return { ...proof, expectedExitCode: Number(expected) }
   })
   return isDeepStrictEqual({ ...before, checks: normalized }, after)
 }
@@ -703,7 +723,10 @@ function namedRepairPlans(instructions: string): string[] {
     if (!planDirectoryPattern.test(slug)) {
       return []
     }
-    return record === undefined && numericSlugWordPattern.test(slug) ? [] : [slug]
+    if (record === undefined && numericSlugWordPattern.test(slug)) {
+      return []
+    }
+    return [slug]
   })
   return [...new Set(slugs)]
 }

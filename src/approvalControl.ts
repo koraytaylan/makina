@@ -188,7 +188,10 @@ async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
         if (state === "dead") {
           await releaseApproval(repository, token, noop)
         }
-        return state === "live" ? { token } : undefined
+        if (state === "live") {
+          return { token }
+        }
+        return undefined
       } catch (error) {
         return { token, lockError: errorMessage(error) }
       }
@@ -274,7 +277,10 @@ async function approvalLockState(repository: string, token: string): Promise<App
   if (!("pid" in owner)) {
     throw new Error(`cannot determine the owner of ${path}`)
   }
-  return pidIsLive(owner.pid) ? "live" : "dead"
+  if (pidIsLive(owner.pid)) {
+    return "live"
+  }
+  return "dead"
 }
 
 export {

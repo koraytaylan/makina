@@ -68,12 +68,19 @@ async function simulateRepairTurn(
     state.earlySummary = undefined
     state.earlyOnce = false
   }
-  const role = title.startsWith("Architect review") ? "reviewer" : "architect"
+  let role: "architect" | "reviewer"
+  if (title.startsWith("Architect review")) {
+    role = "reviewer"
+  } else {
+    role = "architect"
+  }
   if (!title.startsWith("Repair orchestrator")) {
     await state.probe?.(input.sessionID)
   }
-  const text = title.startsWith("Repair orchestrator")
-    ? (earlySummary ??
+  let text: string
+  if (title.startsWith("Repair orchestrator")) {
+    text =
+      earlySummary ??
       (await runTaskModel({
         sessionId: input.sessionID,
         prompt: input.text,
@@ -86,13 +93,21 @@ async function simulateRepairTurn(
               instructions: "The repair is deadlocked; take over directly.",
             })
           }
+          let choice: "developer" | "reviewer"
+          if (packet.includes("# Required delegate\nreviewer")) {
+            choice = "reviewer"
+          } else {
+            choice = "developer"
+          }
           return JSON.stringify({
-            role: packet.includes("# Required delegate\nreviewer") ? "reviewer" : "developer",
+            role: choice,
             instructions: "Use the actual accumulated findings and verify the targeted repair.",
           })
         },
-      })))
-    : await state.worker(role, input.text, signal)
+      }))
+  } else {
+    text = await state.worker(role, input.text, signal)
+  }
   before.push({
     type: "assistant",
     id: `reply-${before.length}`,
@@ -104,9 +119,10 @@ async function simulateRepairTurn(
 
 async function defaultRepairWorker(root: string, role: RepairRole): Promise<string> {
   await gitOk(root, ["diff", "--check"])
-  return role === "reviewer"
-    ? ACCEPT_REPAIR
-    : completeReport("Verified repair committed; original refusal cleared.")
+  if (role === "reviewer") {
+    return ACCEPT_REPAIR
+  }
+  return completeReport("Verified repair committed; original refusal cleared.")
 }
 
 function modelInfo(directory: string): Record<string, unknown> {
@@ -122,12 +138,15 @@ type NativeSession = PluginContext["session"]
 function repairMockApi(root: string, state: MockRepairState, methods: object): NativeSession {
   return {
     ...methods,
-    get: ({ sessionID }: { sessionID: string }) =>
-      Promise.resolve(
-        state.sessions.has(sessionID)
-          ? { location: { directory: state.locations.get(sessionID) ?? root } }
-          : state.info,
-      ),
+    get: ({ sessionID }: { sessionID: string }) => {
+      let choice2: Record<string, unknown>
+      if (state.sessions.has(sessionID)) {
+        choice2 = { location: { directory: state.locations.get(sessionID) ?? root } }
+      } else {
+        choice2 = state.info
+      }
+      return Promise.resolve(choice2)
+    },
     move: ({ sessionID, directory }: { sessionID: string; directory: string }) => {
       state.locations.set(sessionID, directory)
       return Promise.resolve()
@@ -143,7 +162,12 @@ function repairMethodMocks(
   state: MockRepairState,
 ) {
   const create = mock((input: Record<string, unknown> = {}) => {
-    const id = sessions.size > 0 ? `repair-role-${sessions.size}` : "repair-child"
+    let id: string
+    if (sessions.size > 0) {
+      id = `repair-role-${sessions.size}`
+    } else {
+      id = "repair-child"
+    }
     sessions.set(id, input)
     return Promise.resolve({ id })
   })

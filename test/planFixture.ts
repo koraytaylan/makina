@@ -111,9 +111,13 @@ export async function writePlanDirectory(
   const plan =
     layout.plan ?? "---\ntoolchains: [bun, git]\nobjective: validate the plan\n---\n# doc\n"
   await Promise.all([
-    ...(layout.docs ?? ["PLAN.md", "STATUS.md"]).map((doc) =>
-      writeFile(join(planDir, doc), doc === "PLAN.md" ? plan : "# doc\n"),
-    ),
+    ...(layout.docs ?? ["PLAN.md", "STATUS.md"]).map((doc) => {
+      let content = "# doc\n"
+      if (doc === "PLAN.md") {
+        content = plan
+      }
+      return writeFile(join(planDir, doc), content)
+    }),
     writeFile(join(planDir, "ARCHITECTURE.md"), layout.architecture ?? INV1_ARCHITECTURE),
     ...tasks.map((task) =>
       writeFile(join(planDir, "tasks", task.name), `---\n${task.frontmatter}\n---\n${task.body}`),
@@ -143,7 +147,7 @@ export function architectScopeDeps(options: {
     config,
     invokingSessionID: "main",
     log: (line) => logs.push(line),
-    ...(signal ? { signal } : {}),
+    ...(signal && { signal }),
   }
 }
 

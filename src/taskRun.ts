@@ -326,8 +326,8 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     // A run stop cancels the coordinator's own turn, not only the stages it starts.
     turns: roleTurnOptions(deps, deps.signal),
     // Its read-only architect consultation is a role session the stop monitor must interrupt too.
-    ...(deps.trackSession ? { trackSession: deps.trackSession } : {}),
-    ...(deps.untrackSession ? { untrackSession: deps.untrackSession } : {}),
+    ...(deps.trackSession && { trackSession: deps.trackSession }),
+    ...(deps.untrackSession && { untrackSession: deps.untrackSession }),
   }
   context.deps = {
     ...deps,
@@ -340,7 +340,10 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
 }
 
 function taskStage(deps: FactoryDeps, stage: string): Promise<void> {
-  return deps.taskOrchestrator ? orchestratorStage(deps.taskOrchestrator, stage) : Promise.resolve()
+  if (deps.taskOrchestrator) {
+    return orchestratorStage(deps.taskOrchestrator, stage)
+  }
+  return Promise.resolve()
 }
 
 /** Task role turns stop with the task's own signal, not only the run's. */
@@ -522,7 +525,10 @@ function implementationBrief(context: TaskRunContext): string {
     instructions,
     checks: implementationChecks(context, role),
   }
-  return role === "architect" ? architectTakeoverPacket(input) : developBriefPacket(input)
+  if (role === "architect") {
+    return architectTakeoverPacket(input)
+  }
+  return developBriefPacket(input)
 }
 
 /**
@@ -571,16 +577,23 @@ function classifyWorkerReply(
  * @param prefix The caller's evidence prefix naming the failed worker.
  */
 function classifyWorkerError(error: unknown, prefix: string): WorkerReroute {
+  let choice: "escalate" | "retry"
+  if (error instanceof SessionTurnError) {
+    choice = "escalate"
+  } else {
+    choice = "retry"
+  }
   return {
-    route: error instanceof SessionTurnError ? "escalate" : "retry",
+    route: choice,
     evidence: `${prefix}: ${errorMessage(error)}`,
   }
 }
 
 function implementationRole(context: TaskRunContext): "developer" | "architect" {
-  return context.task.role === "architect" || context.tstate.architectTakenOver
-    ? "architect"
-    : "developer"
+  if (context.task.role === "architect" || context.tstate.architectTakenOver) {
+    return "architect"
+  }
+  return "developer"
 }
 
 /**
@@ -591,9 +604,10 @@ function implementationRole(context: TaskRunContext): "developer" | "architect" 
  */
 function implementationChecks(context: TaskRunContext, role: "developer" | "architect"): Gate[] {
   const { deps, task } = context
-  return role === "architect"
-    ? architectTaskChecks(deps.plan, task, deps.config)
-    : acceptanceChecks(deps.plan, task, deps.config)
+  if (role === "architect") {
+    return architectTaskChecks(deps.plan, task, deps.config)
+  }
+  return acceptanceChecks(deps.plan, task, deps.config)
 }
 
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
@@ -606,7 +620,12 @@ async function developTask(
   const { deps, checkpoint, task, tstate, worktree } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
   const role = implementationRole(context)
-  const stage = role === "architect" ? "architect" : "develop"
+  let stage: "architect" | "develop"
+  if (role === "architect") {
+    stage = "architect"
+  } else {
+    stage = "develop"
+  }
   const model = resolvedRoleModel(config, role)
   if (!context.developed) {
     context.developed = true
@@ -619,7 +638,7 @@ async function developTask(
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnTrackedSession(deps, {
       parentID: invokingSessionID,
-      title: `${role === "architect" ? "Architect" : "Developer"}: ${task.file}${titleSuffix ?? (role === "architect" && task.role !== "architect" ? " — takeover" : "")}`,
+      title: `${(role === "architect" && "Architect") || "Developer"}: ${task.file}${titleSuffix ?? ((role === "architect" && task.role !== "architect" && " — takeover") || "")}`,
       directory: worktree,
       permissions: implementationPermissions(role, plan, task),
       verification: implementationChecks(context, role),
@@ -635,10 +654,16 @@ async function developTask(
   )
   tstate.implementation.report = reply
   await saveCheckpoint(root, checkpoint)
+  let choice2: "Architect" | "Developer"
+  if (role === "architect") {
+    choice2 = "Architect"
+  } else {
+    choice2 = "Developer"
+  }
   await roleMilestone(
     api,
     invokingSessionID,
-    `${role === "architect" ? "Architect" : "Developer"} ${task.id}:\n${excerpt(reply, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+    `${choice2} ${task.id}:\n${excerpt(reply, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     {
       childSessionID: context.developerSessionId,
       task: task.id,
@@ -799,7 +824,10 @@ function initialTaskStage(context: TaskRunContext): TaskDriveState["stage"] {
   if (persisted === "gate" || context.task.status === "in_review") {
     return "gate"
   }
-  return implementationRole(context) === "architect" ? "architect" : "develop"
+  if (implementationRole(context) === "architect") {
+    return "architect"
+  }
+  return "develop"
 }
 
 /**
@@ -879,8 +907,14 @@ function throwIfTerminal(progress: TaskProgress): void {
 }
 
 function terminalTaskProgress(outcome: TaskOutcome): TaskProgress {
+  let choice4: "done" | "failed"
+  if (outcome.ok) {
+    choice4 = "done"
+  } else {
+    choice4 = "failed"
+  }
   return {
-    stage: outcome.ok ? "done" : "failed",
+    stage: choice4,
     done: true,
     evidence: outcome.detail,
     outcome: { ok: outcome.ok, detail: outcome.detail },
@@ -1016,9 +1050,10 @@ async function discardedPlanRecordEdits(
 
 /** Send a failed implementation turn to its classified escalation or retry path. */
 function rerouteTask(state: TaskDriveState, reroute: WorkerReroute): Promise<TaskProgress> {
-  return reroute.route === "escalate"
-    ? escalateTaskBlocker(state, "develop", reroute.evidence, reroute.planBlocker)
-    : retryTaskImplementation(state, "develop", reroute.evidence)
+  if (reroute.route === "escalate") {
+    return escalateTaskBlocker(state, "develop", reroute.evidence, reroute.planBlocker)
+  }
+  return retryTaskImplementation(state, "develop", reroute.evidence)
 }
 
 /** Append one failed implementation attempt, with its instructions, report and host evidence, to the task's durable history. */
@@ -1187,8 +1222,11 @@ async function collectFailureDiagnosis(
     )
     const report = parseDeveloperReport(reply)
     planBlocker = report?.status === "FAILED" && report.blocker === "plan"
-    diagnosis =
-      report?.status === "FAILED" ? reply : `Invalid failure diagnosis (expected FAILED):\n${reply}`
+    if (report?.status === "FAILED") {
+      diagnosis = reply
+    } else {
+      diagnosis = `Invalid failure diagnosis (expected FAILED):\n${reply}`
+    }
   } catch (error) {
     await rethrowIfStopping(deps, error)
     diagnosis = `Failure diagnosis unavailable: ${errorMessage(error)}`
@@ -1220,11 +1258,21 @@ async function retryTaskImplementation(
   }
   tstate.developerFailureCount = (tstate.developerFailureCount ?? 0) + 1
   tstate.architectTakenOver = developerBudgetExhausted(context)
-  const decision = tstate.architectTakenOver
-    ? "Developer retry budget exhausted; advance to let the architect implement this task itself with the entire failure history."
-    : `Fresh developer retry ${tstate.developerFailureCount}/${deps.config.developerRetries}; include the failure reason and a corrective direction in your next instructions.`
+  let decision: string
+  if (tstate.architectTakenOver) {
+    decision =
+      "Developer retry budget exhausted; advance to let the architect implement this task itself with the entire failure history."
+  } else {
+    decision = `Fresh developer retry ${tstate.developerFailureCount}/${deps.config.developerRetries}; include the failure reason and a corrective direction in your next instructions.`
+  }
   deps.log(`task ${context.task.id}: ${decision}`)
-  await enterTaskStage(state, tstate.architectTakenOver ? "architect" : "develop")
+  let choice5: "develop" | "architect"
+  if (tstate.architectTakenOver) {
+    choice5 = "architect"
+  } else {
+    choice5 = "develop"
+  }
+  await enterTaskStage(state, choice5)
   return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate)}`)
 }
 
@@ -1704,17 +1752,27 @@ function rejectionChecklist(verdict: Verdict): string {
   const { findings } = verdict
   return [
     "Files to commit (fix these findings):",
-    ...findings.map(
-      (finding) =>
-        `- ${finding.file ?? "(file n/a)"}: ${finding.title}${finding.fix ? ` — ${finding.fix}` : ""}`,
-    ),
+    ...findings.map((finding) => {
+      let choice6: string
+      if (finding.fix) {
+        choice6 = ` — ${finding.fix}`
+      } else {
+        choice6 = ""
+      }
+      return `- ${finding.file ?? "(file n/a)"}: ${finding.title}${choice6}`
+    }),
     "Files to undo (collateral edits, if any): none known",
     "",
     "Reviewer notes:",
-    ...findings.map(
-      (finding) =>
-        `- [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${finding.note ? `\n  ${finding.note}` : ""}`,
-    ),
+    ...findings.map((finding) => {
+      let choice7: string
+      if (finding.note) {
+        choice7 = `\n  ${finding.note}`
+      } else {
+        choice7 = ""
+      }
+      return `- [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${choice7}`
+    }),
   ].join("\n")
 }
 
@@ -1971,7 +2029,12 @@ async function runConflictImplementation(
 /** The conflicted paths whose resolved content still carries a Git conflict marker. */
 async function conflictMarkerPaths(worktree: string, paths: string[]): Promise<string[]> {
   const marked = await Promise.all(
-    paths.map(async (path) => ((await hasConflictMarkers(join(worktree, path))) ? path : "")),
+    paths.map(async (path) => {
+      if (await hasConflictMarkers(join(worktree, path))) {
+        return path
+      }
+      return ""
+    }),
   )
   return marked.filter(Boolean)
 }

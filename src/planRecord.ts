@@ -177,9 +177,10 @@ function withoutFrontmatterKeys(text: string, entries: readonly RegExp[]): strin
   const kept = block.split(lineBreakPattern).filter((line) => line !== DROPPED_ENTRY)
   const body = text.slice(match[0].length)
   // Lines are kept verbatim: blank lines inside a YAML block scalar are content.
-  return kept.every((line) => BLANK_LINE.test(line))
-    ? `${NO_FRONTMATTER}${body}`
-    : `---\n${kept.join("\n")}\n---\n${body}`
+  if (kept.every((line) => BLANK_LINE.test(line))) {
+    return `${NO_FRONTMATTER}${body}`
+  }
+  return `---\n${kept.join("\n")}\n---\n${body}`
 }
 
 /** Normalize a plan document to the content the factory itself never changes. */
@@ -242,8 +243,12 @@ function progressUpdates(kind: DocumentKind, text: string): Record<string, strin
   }
   const { meta } = parsed
   const updates: Record<string, string> = {}
-  const status =
-    kind === "task" ? normalizeTaskStatus(meta.status) : normalizePlanStatus(meta.status)
+  let status: "done" | "failed" | "todo" | "in_progress" | "in_review" | "completed" | undefined
+  if (kind === "task") {
+    status = normalizeTaskStatus(meta.status)
+  } else {
+    status = normalizePlanStatus(meta.status)
+  }
   if (status) {
     updates.status = status
   }
@@ -290,7 +295,12 @@ function repairedPlanDocument(
     return text
   }
   const { runs } = notes
-  const after = base.after === "" ? "" : `${eol}${base.after}`
+  let after: string
+  if (base.after === "") {
+    after = ""
+  } else {
+    after = `${eol}${base.after}`
+  }
   return `${base.before.trimEnd()}${eol}${eol}${base.heading ?? notes.heading}${runs.trimEnd()}${eol}${after}`
 }
 
@@ -346,10 +356,12 @@ async function planRecordIntegrityIssues(
     const approvedText = await gitOk(repo, ["show", `${approvedRef}:${path}`])
     const currentText = await gitOk(repo, ["show", `${currentRef}:${path}`])
     const kind = documentKind(path, planRelPath)
-    const preserved =
-      kind === "status"
-        ? statusRecordPreserved(approvedText, currentText)
-        : maskPlanDocument(kind, approvedText) === maskPlanDocument(kind, currentText)
+    let preserved: boolean
+    if (kind === "status") {
+      preserved = statusRecordPreserved(approvedText, currentText)
+    } else {
+      preserved = maskPlanDocument(kind, approvedText) === maskPlanDocument(kind, currentText)
+    }
     if (!preserved) {
       issues.push(`${path}: changed beyond the factory's status fields`)
     }

@@ -57,7 +57,10 @@ test.each(["before", "after"] as const)(
       if (correction === (when === "after")) {
         await chmod(settings, UNREADABLE_MODE)
       }
-      return correction ? completeReport("Repair complete") : "not a report"
+      if (correction) {
+        return completeReport("Repair complete")
+      }
+      return "not a report"
     })
     const repair = driver(root, sessions)
     try {

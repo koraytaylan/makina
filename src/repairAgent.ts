@@ -232,10 +232,12 @@ class RepairAgents {
     if (result.cleanupError === undefined) {
       run.child = undefined
     }
-    const late =
-      result.cleanupError === undefined
-        ? ""
-        : `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(result.cleanupError)}`
+    let late: string
+    if (result.cleanupError === undefined) {
+      late = ""
+    } else {
+      late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(result.cleanupError)}`
+    }
     const recorded = await recordOutcome(run.root, {
       request: run.prompt.text,
       targets: run.targets,
@@ -369,13 +371,11 @@ class RepairAgents {
     const { child } = run
     run.child = undefined
     try {
-      await settleAll(
-        [
-          run.driver?.dispose(),
-          child ? finishTrackedSession(this.runDeps(run), parentId, child) : undefined,
-        ],
-        "repair subagent cleanup failed",
-      )
+      const cleanup = [run.driver?.dispose()]
+      if (child) {
+        cleanup.push(finishTrackedSession(this.runDeps(run), parentId, child))
+      }
+      await settleAll(cleanup, "repair subagent cleanup failed")
     } finally {
       if (this.runs.get(parentId) === run) {
         this.runs.delete(parentId)
@@ -406,11 +406,14 @@ function checkoutOf(run: Pick<RepairRun, "root" | "draft">): string {
 
 /** Tell every role which plans the host itself will verify, whatever the reviewer names. */
 function requiredTargetsNotice(targets: readonly string[]): string {
-  return `# Host-required repair targets\n${
-    targets.length > 0
-      ? `${targets.join(", ")}: the independent review must name every one of these in targets, and the host verifies each of them after an ACCEPT.`
-      : "None: no plan was named and no published plan has an unlanded saved run; the review must still name the plans it verified."
-  }`
+  let choice: string
+  if (targets.length > 0) {
+    choice = `${targets.join(", ")}: the independent review must name every one of these in targets, and the host verifies each of them after an ACCEPT.`
+  } else {
+    choice =
+      "None: no plan was named and no published plan has an unlanded saved run; the review must still name the plans it verified."
+  }
+  return `# Host-required repair targets\n${choice}`
 }
 
 /**

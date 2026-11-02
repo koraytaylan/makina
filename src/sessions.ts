@@ -414,9 +414,10 @@ function recordActivityWarning(api: SessionApi, parentId: string, error: unknown
  * message (never their response body) instead of collapsing to `[object Object]`.
  */
 function describeHostError(error: unknown): string {
-  return typeof error === "string" || error instanceof Error
-    ? errorMessage(error)
-    : formatTurnError(error)
+  if (typeof error === "string" || error instanceof Error) {
+    return errorMessage(error)
+  }
+  return formatTurnError(error)
 }
 
 /** Read the selected parent model without ever falling back to a catalog default. */
@@ -454,9 +455,12 @@ async function resolveRoleModels<Role extends ModelRole>(options: {
   available: (model: string) => Promise<boolean>
 }): Promise<Record<Role, string>> {
   const { roles, overrides } = options
-  const inherited = roles.some((role) => !overrides[role])
-    ? await selectedSessionModel(options.api, options.sessionId)
-    : ""
+  let inherited: string
+  if (roles.some((role) => !overrides[role])) {
+    inherited = await selectedSessionModel(options.api, options.sessionId)
+  } else {
+    inherited = ""
+  }
   const models = Object.fromEntries(
     roles.map((role) => [role, overrides[role] ?? inherited]),
   ) as Record<Role, string>
@@ -570,7 +574,10 @@ function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
         }
       }
       const value: unknown = Reflect.get(target, key, target)
-      return typeof value === "function" ? value.bind(target) : value
+      if (typeof value === "function") {
+        return value.bind(target)
+      }
+      return value
     },
   })
   const warnings = activityWarnings.get(api) ?? new Map<string, Set<string>>()
@@ -612,7 +619,10 @@ interface Message {
 }
 
 function messageText(message: Message): string {
-  return typeof message.text === "string" ? message.text : ""
+  if (typeof message.text === "string") {
+    return message.text
+  }
+  return ""
 }
 
 /** An assistant reply selected for one prompt, with the provider's finish reason when reported. */
@@ -684,15 +694,21 @@ function turnWindow(
     const message = raw as Message
     return (
       message.type === "user" &&
-      (promptId ? message.id === promptId : messageText(message) === promptText)
+      ((promptId && message.id === promptId) || (!promptId && messageText(message) === promptText))
     )
   })
   if (at === -1) {
-    return promptId ? undefined : messages
+    if (promptId) {
+      return undefined
+    }
+    return messages
   }
   const following = messages.slice(at + 1)
   const nextUser = following.findIndex((raw) => (raw as Message).type === "user")
-  return nextUser === -1 ? following : following.slice(0, nextUser)
+  if (nextUser === -1) {
+    return following
+  }
+  return following.slice(0, nextUser)
 }
 
 /** Explicit model, worktree location, and permissions for a host-created child role session. */
@@ -858,7 +874,10 @@ async function liveParentId(api: SessionApi, parentId: string): Promise<string |
   } catch (error) {
     // A transient read failure preserves the normal parented spawn; only a
     // proven missing session authorizes a parentless replacement.
-    return isSessionLostError(error) ? undefined : parentId
+    if (isSessionLostError(error)) {
+      return undefined
+    }
+    return parentId
   }
 }
 
@@ -1349,12 +1368,33 @@ const MISSING_TURN_DIAGNOSTIC = "host supplied no diagnostic"
  */
 function formatTurnError(error: unknown): string {
   if (!error || typeof error !== "object") {
-    return `${DEFAULT_TURN_ERROR_TYPE}: ${typeof error === "string" && error ? error : MISSING_TURN_DIAGNOSTIC}`
+    let choice: string
+    if (typeof error === "string" && error) {
+      choice = error
+    } else {
+      choice = MISSING_TURN_DIAGNOSTIC
+    }
+    return `${DEFAULT_TURN_ERROR_TYPE}: ${choice}`
   }
   const value = error as { type?: unknown; message?: unknown; status?: unknown }
-  const type = typeof value.type === "string" ? value.type : DEFAULT_TURN_ERROR_TYPE
-  const status = typeof value.status === "number" ? ` (HTTP ${value.status})` : ""
-  const message = typeof value.message === "string" ? value.message : MISSING_TURN_DIAGNOSTIC
+  let type: string
+  if (typeof value.type === "string") {
+    type = value.type
+  } else {
+    type = DEFAULT_TURN_ERROR_TYPE
+  }
+  let status: string
+  if (typeof value.status === "number") {
+    status = ` (HTTP ${value.status})`
+  } else {
+    status = ""
+  }
+  let message: string
+  if (typeof value.message === "string") {
+    message = value.message
+  } else {
+    message = MISSING_TURN_DIAGNOSTIC
+  }
   // Deliberately exclude response bodies, which may contain credentials or unrelated request data.
   return `${type}${status}: ${message}`
 }

@@ -48,7 +48,7 @@ import { CHECKOUT_ONLY_RULE } from "../src/roleCheckoutOnly.ts"
 import { type SessionApi, SessionInterruptedError, SessionTransportError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
-import { emptyTokens, totalTokens } from "../src/tokenUsage.ts"
+import { emptyTokens, totalTokens, type TokenTotals } from "../src/tokenUsage.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
@@ -598,12 +598,16 @@ class FakeApi {
       const ordinal = (this.counts.get(key) ?? 0) + 1
       this.counts.set(key, ordinal)
       const answer = (await handler?.({ kind, prompt: text, task, ordinal })) ?? "OK"
-      const reply =
+      let reply: string
+      if (
         (kind === "develop" || kind === "takeover" || kind === "resolve") &&
         !answer.trim().startsWith("{") &&
         !answer.trim().startsWith("```")
-          ? completeReport(answer)
-          : answer
+      ) {
+        reply = completeReport(answer)
+      } else {
+        reply = answer
+      }
       session.turns.push({ role: "assistant", text: reply })
       return {}
     } finally {
@@ -676,12 +680,29 @@ class FakeApi {
       return Promise.reject(new Error(`Session.NotFoundError: ${input.sessionID} was deleted`))
     }
     return Promise.resolve(
-      session.turns.map((turn, index) => ({
-        type: turn.role,
-        id: `msg-${index}`,
-        content: [{ type: "text", text: turn.text }],
-        ...(turn.role === "assistant" ? { tokens: E2E_TURN_USAGE } : {}),
-      })),
+      session.turns.map((turn, index) => {
+        let choice:
+          | {
+              tokens: {
+                input: number
+                output: number
+                reasoning: number
+                cache: { read: number; write: number }
+              }
+            }
+          | {}
+        if (turn.role === "assistant") {
+          choice = { tokens: E2E_TURN_USAGE }
+        } else {
+          choice = {}
+        }
+        return {
+          type: turn.role,
+          id: `msg-${index}`,
+          content: [{ type: "text", text: turn.text }],
+          ...choice,
+        }
+      }),
     )
   }
 }
@@ -705,7 +726,7 @@ async function buildRepo(
   await writeFile(join(root, "bun.lock"), "lock base\n")
   await writeFile(
     join(root, ".makina", "factory.toml"),
-    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "${gateCommand === "true" ? "git diff --check" : gateCommand}"\n`,
+    `base_branch = "main"\nconcurrency = 1\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "${(gateCommand === "true" && "git diff --check") || gateCommand}"\n`,
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
@@ -713,19 +734,29 @@ async function buildRepo(
     join(root, "docs", "plans", "STATUS.md"),
     "# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n",
   )
-  const ids = ["add-math-functions", "add-negate-function", ...(options.fanout ? ["other"] : [])]
+  let choice2: string[]
+  if (options.fanout) {
+    choice2 = ["other"]
+  } else {
+    choice2 = []
+  }
+  const ids = ["add-math-functions", "add-negate-function", ...choice2]
   await writeFile(
     join(planDir, "PLAN.md"),
     `---\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: ${JSON.stringify(ids)}, role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n# Add a math module\n`,
   )
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
-  const proofs = (packet: string) =>
-    options.packetProofs === false ? packet.replace(PACKET_PROOF_LINE, "") : packet
+  const proofs = (packet: string) => {
+    if (options.packetProofs === false) {
+      return packet.replace(PACKET_PROOF_LINE, "")
+    }
+    return packet
+  }
   await writeFile(join(planDir, "tasks", "0101-add-math-functions.md"), proofs(TASK_0101))
   await writeFile(
     join(planDir, "tasks", "0102-add-negate-function.md"),
-    proofs(options.independent ? TASK_0102_INDEPENDENT : TASK_0102),
+    proofs((options.independent && TASK_0102_INDEPENDENT) || TASK_0102),
   )
   if (options.fanout) {
     await writeFile(
@@ -877,8 +908,14 @@ function verdictReply(
 /** Final reviews must echo the host scope receipt embedded in their packet. */
 function finalVerdictReply(prompt: string, verdict = "ACCEPT", findings: unknown[] = []): string {
   const id = REVIEW_ID_PATTERN.exec(prompt)?.[1]
+  let choice3: { review_id: string } | {}
+  if (id) {
+    choice3 = { review_id: id }
+  } else {
+    choice3 = {}
+  }
   return `\`\`\`json\n${JSON.stringify({
-    ...(id ? { review_id: id } : {}),
+    ...choice3,
     verdict,
     findings,
     summary: "Independent final whole-plan review with cross-cutting checks.",
@@ -887,11 +924,12 @@ function finalVerdictReply(prompt: string, verdict = "ACCEPT", findings: unknown
 
 /** A correct default final reviewer rejects still-open prior findings. */
 function defaultFinalReview({ prompt }: Scripted): string {
-  return prompt.includes("# Open findings from the prior review")
-    ? finalVerdictReply(prompt, "REJECT", [
-        { title: "prior finding remains unresolved", severity: "major" },
-      ])
-    : finalVerdictReply(prompt)
+  if (prompt.includes("# Open findings from the prior review")) {
+    return finalVerdictReply(prompt, "REJECT", [
+      { title: "prior finding remains unresolved", severity: "major" },
+    ])
+  }
+  return finalVerdictReply(prompt)
 }
 
 /**
@@ -931,13 +969,14 @@ test("architect-owned tasks start on the architect model and retain ownership th
       takeover: ({ prompt, ordinal }) => {
         expect(prompt).toContain("assigned implementation architect")
         expect(prompt).not.toContain("after developer retries were exhausted")
-        return ordinal === 1
-          ? failedReport(
-              "Architect needs one correction",
-              ["Inspected the scaffold"],
-              ["Implementation incomplete"],
-            )
-          : devWork(prompt)
+        if (ordinal === 1) {
+          return failedReport(
+            "Architect needs one correction",
+            ["Inspected the scaffold"],
+            ["Implementation incomplete"],
+          )
+        }
+        return devWork(prompt)
       },
       review: ACCEPT,
       integration: ACCEPT,
@@ -1170,17 +1209,19 @@ test("an unconfirmed coordinator finish keeps the verified task failure's record
     integration: ACCEPT,
   })
   const coordinators = (): string[] =>
-    h.api.created.flatMap((entry, index) =>
-      String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")
-        ? [`child-${index + 1}`]
-        : [],
-    )
+    h.api.created.flatMap((entry, index) => {
+      if (String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")) {
+        return [`child-${index + 1}`]
+      }
+      return []
+    })
   const interrupt = h.api.interrupt.bind(h.api)
-  const stub = spyOn(h.api, "interrupt").mockImplementation((input) =>
-    coordinators().includes(input.sessionID)
-      ? Promise.reject(new Error("coordinator cancellation unavailable"))
-      : interrupt(input),
-  )
+  const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {
+    if (coordinators().includes(input.sessionID)) {
+      return Promise.reject(new Error("coordinator cancellation unavailable"))
+    }
+    return interrupt(input)
+  })
   let result: string
   try {
     result = await h.run()
@@ -1241,11 +1282,12 @@ test(
     let coordinatorInterrupts = 0
     let lateDevelopment = Promise.resolve("")
     const coordinators = (): string[] =>
-      h.api.created.flatMap((entry, index) =>
-        String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")
-          ? [`child-${index + 1}`]
-          : [],
-      )
+      h.api.created.flatMap((entry, index) => {
+        if (String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")) {
+          return [`child-${index + 1}`]
+        }
+        return []
+      })
     const interrupt = h.api.interrupt.bind(h.api)
     const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {
       if (!coordinators().includes(input.sessionID)) {
@@ -1279,17 +1321,19 @@ test("an unconfirmed coordinator finish after a landed task reaches the run inst
     integration: ACCEPT,
   })
   const coordinators = (): string[] =>
-    h.api.created.flatMap((entry, index) =>
-      String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")
-        ? [`child-${index + 1}`]
-        : [],
-    )
+    h.api.created.flatMap((entry, index) => {
+      if (String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions")) {
+        return [`child-${index + 1}`]
+      }
+      return []
+    })
   const interrupt = h.api.interrupt.bind(h.api)
-  const stub = spyOn(h.api, "interrupt").mockImplementation((input) =>
-    coordinators().includes(input.sessionID)
-      ? Promise.reject(new Error("coordinator cancellation unavailable"))
-      : interrupt(input),
-  )
+  const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {
+    if (coordinators().includes(input.sessionID)) {
+      return Promise.reject(new Error("coordinator cancellation unavailable"))
+    }
+    return interrupt(input)
+  })
   let failure: unknown
   try {
     failure = await h.run().then(
@@ -1808,11 +1852,19 @@ test.each(["develop", "review"] as const)(
       return true
     }
     const h = await harness(`stop-interrupts-${role}`, "true", {
-      develop: ({ prompt, task }) =>
-        interrupts("develop", task) ? interruptedByKillSwitch(h.root) : devWork(prompt),
+      develop: ({ prompt, task }) => {
+        if (interrupts("develop", task)) {
+          return interruptedByKillSwitch(h.root)
+        }
+        return devWork(prompt)
+      },
       takeover: DEVELOP,
-      review: ({ task }) =>
-        interrupts("review", task) ? interruptedByKillSwitch(h.root) : verdictReply("ACCEPT"),
+      review: ({ task }) => {
+        if (interrupts("review", task)) {
+          return interruptedByKillSwitch(h.root)
+        }
+        return verdictReply("ACCEPT")
+      },
       integration: ACCEPT,
     })
     const stopped = await h.run()
@@ -1883,7 +1935,10 @@ test(
       review: ACCEPT,
       integration: () => {
         reviews += 1
-        return reviews === 1 ? "" : verdictReply("ACCEPT")
+        if (reviews === 1) {
+          return ""
+        }
+        return verdictReply("ACCEPT")
       },
     })
     const report = await h.run()
@@ -1970,10 +2025,12 @@ test("a vanished integration fixer restarts with the same findings and still con
   const h = await harness("lost-integration-fixer", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }])
+      }
+      return verdictReply("ACCEPT")
+    },
     integrationFix: async ({ prompt }) => {
       fixers += 1
       if (fixers === 1) {
@@ -2177,8 +2234,8 @@ async function shellFreeWork(prompt: string): Promise<string> {
   await mkdir(join(worktree, "src"), { recursive: true })
   const first = prompt.includes("# Task 0101")
   await writeFile(
-    join(worktree, "src", first ? "mathmod.ts" : "mathops.ts"),
-    first ? MATHMOD_TS : MATHOPS_TS,
+    join(worktree, "src", (first && "mathmod.ts") || "mathops.ts"),
+    (first && MATHMOD_TS) || MATHOPS_TS,
   )
   return completeReport(
     "Implementation ready; focused proof pending host execution, group checks deferred",
@@ -2702,14 +2759,16 @@ test("a task plan amendment that is not recorded is refused uncommitted and fail
 
 test("a missing developer operation is resolved by architect takeover with gates and independent review", async () => {
   const h = await harness("copy-authority", "git diff --check", {
-    develop: ({ prompt }) =>
-      prompt.includes("# Task 0101-")
-        ? planBlockerReport(
-            "Exact-copy operation requires shell authority",
-            ["Read frozen artifacts"],
-            ["No authorized copy tool"],
-          )
-        : devWork(prompt),
+    develop: ({ prompt }) => {
+      if (prompt.includes("# Task 0101-")) {
+        return planBlockerReport(
+          "Exact-copy operation requires shell authority",
+          ["Read frozen artifacts"],
+          ["No authorized copy tool"],
+        )
+      }
+      return devWork(prompt)
+    },
     takeover: ({ prompt }) => {
       expect(prompt).toContain("No authorized copy tool")
       return devWork(prompt)
@@ -2768,8 +2827,12 @@ test("an unusable review verdict gets one architect resolution and a fresh indep
       expect(prompt).toContain("no valid verdict")
       return devWork(prompt)
     },
-    review: ({ ordinal }) =>
-      ordinal <= 2 ? "I considered the implementation but have no verdict" : verdictReply("ACCEPT"),
+    review: ({ ordinal }) => {
+      if (ordinal <= 2) {
+        return "I considered the implementation but have no verdict"
+      }
+      return verdictReply("ACCEPT")
+    },
     integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
@@ -2791,23 +2854,26 @@ test("terminal provider review failures retain their real cause through architec
   const context = h.api.context.bind(h.api)
   const stub = spyOn(h.api, "context").mockImplementation(async (input) => {
     const messages = await context(input)
-    return h.api
-      .promptsOf(input.sessionID)
-      .some((prompt) => prompt.startsWith("You are the factory reviewer"))
-      ? [
-          ...messages,
-          {
-            type: "idle",
-            id: "terminal-provider-error",
-            outcome: "failed",
-            error: {
-              type: "provider.invalid-request",
-              status: 400,
-              message: "The prompt is too long for the configured context",
-            },
+    if (
+      h.api
+        .promptsOf(input.sessionID)
+        .some((prompt) => prompt.startsWith("You are the factory reviewer"))
+    ) {
+      return [
+        ...messages,
+        {
+          type: "idle",
+          id: "terminal-provider-error",
+          outcome: "failed",
+          error: {
+            type: "provider.invalid-request",
+            status: 400,
+            message: "The prompt is too long for the configured context",
           },
-        ]
-      : messages
+        },
+      ]
+    }
+    return messages
   })
   try {
     const result = await h.run()
@@ -2838,26 +2904,29 @@ test("terminal implementation provider failures transfer directly to the archite
   const context = h.api.context.bind(h.api)
   const stub = spyOn(h.api, "context").mockImplementation(async (input) => {
     const messages = await context(input)
-    return h.api
-      .promptsOf(input.sessionID)
-      .some(
-        (prompt) =>
-          prompt.startsWith("You are the factory developer") && prompt.includes("# Task 0101"),
-      )
-      ? [
-          ...messages,
-          {
-            type: "idle",
-            id: "terminal-provider-error",
-            outcome: "failed",
-            error: {
-              type: "provider.invalid-request",
-              status: 400,
-              message: "provider rejected the request",
-            },
+    if (
+      h.api
+        .promptsOf(input.sessionID)
+        .some(
+          (prompt) =>
+            prompt.startsWith("You are the factory developer") && prompt.includes("# Task 0101"),
+        )
+    ) {
+      return [
+        ...messages,
+        {
+          type: "idle",
+          id: "terminal-provider-error",
+          outcome: "failed",
+          error: {
+            type: "provider.invalid-request",
+            status: 400,
+            message: "provider rejected the request",
           },
-        ]
-      : messages
+        },
+      ]
+    }
+    return messages
   })
   try {
     expect(await h.run()).toStartWith("completed:")
@@ -2939,14 +3008,18 @@ test(
   async () => {
     const h = await harness("integration-only-gates", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
-      review: ({ ordinal }) =>
-        ordinal === 1
-          ? verdictReply("REJECT", [{ title: "add task comment", fix: "Add a comment" }])
-          : verdictReply("ACCEPT"),
-      integration: ({ ordinal }) =>
-        ordinal === 1
-          ? verdictReply("REJECT", [{ title: "clarify README", fix: "Clarify the README" }])
-          : verdictReply("ACCEPT"),
+      review: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return verdictReply("REJECT", [{ title: "add task comment", fix: "Add a comment" }])
+        }
+        return verdictReply("ACCEPT")
+      },
+      integration: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return verdictReply("REJECT", [{ title: "clarify README", fix: "Clarify the README" }])
+        }
+        return verdictReply("ACCEPT")
+      },
       integrationFix: async ({ prompt }) => {
         await writeFile(join(checkoutOf(prompt), "README.md"), "# Verified math module\n")
         return "Clarified the README without changing proof inputs."
@@ -2999,15 +3072,32 @@ test(
   "hours-long reviewer and architect turns survive observation retries and still require acceptance before landing",
   async () => {
     const h = await harness("hours-long-reviews", "bun run checks/verify-mathmod.ts", {
-      orchestrate: ({ ordinal, prompt }) =>
-        JSON.stringify({
-          role: ordinal === 1 ? "architect" : (REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"),
+      orchestrate: ({ ordinal, prompt }) => {
+        let choice5: string
+        if (ordinal === 1) {
+          choice5 = "architect"
+        } else {
+          choice5 = REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"
+        }
+        return JSON.stringify({
+          role: choice5,
           instructions: "Follow the approved packet and prove the actual result.",
-        }),
+        })
+      },
       architect: () => "Implement the approved API and run its proof.",
       develop: DEVELOP,
-      review: ({ ordinal }) => (ordinal === 1 ? "Invalid verdict" : verdictReply("ACCEPT")),
-      integration: ({ ordinal }) => (ordinal === 1 ? "Invalid verdict" : verdictReply("ACCEPT")),
+      review: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return "Invalid verdict"
+        }
+        return verdictReply("ACCEPT")
+      },
+      integration: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return "Invalid verdict"
+        }
+        return verdictReply("ACCEPT")
+      },
     })
     let now = Date.now()
     const clock = spyOn(Date, "now").mockImplementation(() => now)
@@ -3112,10 +3202,20 @@ test(
       expect(totalTokens(task.tokens ?? emptyTokens())).toBeGreaterThan(0)
     }
     expect(totalTokens(checkpoint?.integrationTokens ?? emptyTokens())).toBeGreaterThan(0)
-    const run = checkpoint ? runTokens(checkpoint) : undefined
-    expect(run ? totalTokens(run) : 0).toBeGreaterThan(
-      totalTokens(checkpoint?.integrationTokens ?? emptyTokens()),
-    )
+    let choice6: TokenTotals | undefined
+    if (checkpoint) {
+      choice6 = runTokens(checkpoint)
+    } else {
+      choice6 = undefined
+    }
+    const run = choice6
+    let choice7: number
+    if (run) {
+      choice7 = totalTokens(run)
+    } else {
+      choice7 = 0
+    }
+    expect(choice7).toBeGreaterThan(totalTokens(checkpoint?.integrationTokens ?? emptyTokens()))
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -3477,13 +3577,15 @@ test(
       "failure-history",
       "bun run checks/verify-mathmod.ts",
       {
-        orchestrate: ({ prompt }) =>
-          JSON.stringify({
+        orchestrate: ({ prompt }) => {
+          return JSON.stringify({
             role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer",
-            instructions: prompt.includes("Previous stage evidence:")
-              ? "Use the reported failure cause; implement a different approach, preserving the proof."
-              : "Implement the approved API and report the real proof output.",
-          }),
+            instructions:
+              (prompt.includes("Previous stage evidence:") &&
+                "Use the reported failure cause; implement a different approach, preserving the proof.") ||
+              "Implement the approved API and report the real proof output.",
+          })
+        },
         develop: ({ task, ordinal, prompt }) => {
           if (task !== "0101-add-math-functions") {
             return devWork(prompt)
@@ -3492,7 +3594,13 @@ test(
             expect(prompt).toContain(prior)
           }
           const reason = `Cause ${ordinal}: existing approach cannot represent the input`
-          const failure = `Failed check ${ordinal}: exit 1, expected input rejected${ordinal === DEFAULT_DEVELOPER_ATTEMPTS ? `${"x".repeat(LONG_FAILURE_DETAILS)} final diagnostic` : ""}`
+          let choice8: string
+          if (ordinal === DEFAULT_DEVELOPER_ATTEMPTS) {
+            choice8 = `${"x".repeat(LONG_FAILURE_DETAILS)} final diagnostic`
+          } else {
+            choice8 = ""
+          }
+          const failure = `Failed check ${ordinal}: exit 1, expected input rejected${choice8}`
           history.push(reason, `Approach ${ordinal}`, failure)
           return failedReport(reason, [`Approach ${ordinal}`], [failure])
         },
@@ -3535,10 +3643,12 @@ test("architect takeover uses its configured model with only lifecycle and check
     "architect-boundaries",
     "true",
     {
-      develop: ({ task, prompt }) =>
-        task === "0101-add-math-functions"
-          ? failedReport("Proof is blocked", ["Ran proof"], ["Proof exits 1"])
-          : devWork(prompt),
+      develop: ({ task, prompt }) => {
+        if (task === "0101-add-math-functions") {
+          return failedReport("Proof is blocked", ["Ran proof"], ["Proof exits 1"])
+        }
+        return devWork(prompt)
+      },
       takeover: DEVELOP,
       review: ACCEPT,
       integration: ACCEPT,
@@ -3584,12 +3694,14 @@ test(
             ["Missing edge case assertion"],
           )
         },
-        review: ({ task, ordinal }) =>
-          task === "0101-add-math-functions" && ordinal === 1
-            ? verdictReply("REJECT", [
-                { title: "Required API edge case remains unproved", severity: "major" },
-              ])
-            : verdictReply("ACCEPT"),
+        review: ({ task, ordinal }) => {
+          if (task === "0101-add-math-functions" && ordinal === 1) {
+            return verdictReply("REJECT", [
+              { title: "Required API edge case remains unproved", severity: "major" },
+            ])
+          }
+          return verdictReply("ACCEPT")
+        },
         takeover: ({ prompt }) => {
           expect(prompt).toContain("Missing edge case assertion")
           expect(prompt).toContain("gate 'unit'")
@@ -3836,10 +3948,12 @@ test(
         worktree = checkoutOf(prompt)
         return devWork(prompt)
       },
-      review: ({ task }) =>
-        task === "0101-add-math-functions" && !fixed
-          ? verdictReply("ACCEPT", [finding])
-          : verdictReply("ACCEPT"),
+      review: ({ task }) => {
+        if (task === "0101-add-math-functions" && !fixed) {
+          return verdictReply("ACCEPT", [finding])
+        }
+        return verdictReply("ACCEPT")
+      },
       integration: ACCEPT,
     })
 
@@ -3864,16 +3978,18 @@ test(
     let fixed = false
     const h = await harness("editpass", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
-      review: ({ task }) =>
-        task === "0101-add-math-functions" && !fixed
-          ? verdictReply("REJECT", [
-              {
-                title: "style gripe",
-                severity: "minor",
-                file: "src/mathmod.ts:1",
-              },
-            ])
-          : verdictReply("ACCEPT"),
+      review: ({ task }) => {
+        if (task === "0101-add-math-functions" && !fixed) {
+          return verdictReply("REJECT", [
+            {
+              title: "style gripe",
+              severity: "minor",
+              file: "src/mathmod.ts:1",
+            },
+          ])
+        }
+        return verdictReply("ACCEPT")
+      },
       takeover: ({ prompt }) => {
         fixed = true
         return `Applied the fixes in ${checkoutOf(prompt)}; Done when passes: exit 0.`
@@ -3905,16 +4021,18 @@ test(
     const h = await harness("integration", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ({ ordinal }) =>
-        ordinal === 1
-          ? verdictReply("REJECT", [
-              {
-                title: "docs do not mention INV-1",
-                severity: "major",
-                file: "README.md",
-              },
-            ])
-          : verdictReply("ACCEPT"),
+      integration: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return verdictReply("REJECT", [
+            {
+              title: "docs do not mention INV-1",
+              severity: "major",
+              file: "README.md",
+            },
+          ])
+        }
+        return verdictReply("ACCEPT")
+      },
       integrationFix: async ({ prompt }) => {
         const worktree = checkoutOf(prompt)
         await writeFile(
@@ -4047,7 +4165,10 @@ function seedFinalIfNeeded(
 
 function boundedReviewDecision(mode: string, state: BoundedReviewState, prompt: string): string {
   state.scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)?.[1] ?? "format-retry")
-  return mode === "invalid-scope" ? verdictReply("ACCEPT") : boundedReceipt(prompt)
+  if (mode === "invalid-scope") {
+    return verdictReply("ACCEPT")
+  }
+  return boundedReceipt(prompt)
 }
 
 function boundedFinalHandler(mode: string, state: BoundedReviewState): ScriptHandler {
@@ -4058,7 +4179,10 @@ function boundedFinalHandler(mode: string, state: BoundedReviewState): ScriptHan
         { title: "joint invariant violates a cross-batch consumer", severity: "major" },
       ])
     }
-    return mode === "invalid-scope" ? verdictReply("ACCEPT") : finalVerdictReply(prompt)
+    if (mode === "invalid-scope") {
+      return verdictReply("ACCEPT")
+    }
+    return finalVerdictReply(prompt)
   }
 }
 
@@ -4087,9 +4211,13 @@ function collectFindingsReview(state: CollectFindingsState): ScriptHandler {
     if (index !== 1 && index !== state.expected) {
       return boundedReceipt(prompt)
     }
-    return verdictReply("REJECT", [
-      { title: index === 1 ? "early defect" : "late defect", severity: "major" },
-    ])
+    let choice9: "early defect" | "late defect"
+    if (index === 1) {
+      choice9 = "early defect"
+    } else {
+      choice9 = "late defect"
+    }
+    return verdictReply("REJECT", [{ title: choice9, severity: "major" }])
   }
 }
 
@@ -4251,19 +4379,21 @@ test(
     const h = await harness("large-finding-delivery", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: () =>
-        fixed
-          ? verdictReply("ACCEPT")
-          : JSON.stringify({
-              verdict: "REJECT",
-              findings: [
-                {
-                  title: "large joint finding",
-                  severity: "major",
-                  note: "Z".repeat(MAX_INTEGRATION_PACKET_BYTES * 2) + late,
-                },
-              ],
-            }),
+      integration: () => {
+        if (fixed) {
+          return verdictReply("ACCEPT")
+        }
+        return JSON.stringify({
+          verdict: "REJECT",
+          findings: [
+            {
+              title: "large joint finding",
+              severity: "major",
+              note: "Z".repeat(MAX_INTEGRATION_PACKET_BYTES * 2) + late,
+            },
+          ],
+        })
+      },
       integrationFix: async ({ prompt }) => {
         expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
         const manifest = await Bun.file(FIX_EVIDENCE_MANIFEST.exec(prompt)![1]!).json()
@@ -4329,8 +4459,12 @@ test(
     const h = await harness("grouped-fix-batches", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ({ ordinal }) =>
-        ordinal === 1 ? verdictReply("REJECT", findings) : verdictReply("ACCEPT"),
+      integration: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return verdictReply("REJECT", findings)
+        }
+        return verdictReply("ACCEPT")
+      },
       integrationFix: async ({ prompt }) => {
         fixPrompts.push(prompt)
         await writeFile(
@@ -4361,7 +4495,7 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       boundedFinalHandler(mode, state),
     )
     const result = await h.run()
-    expect(result).toStartWith(mode === "accept" ? "completed:" : "failed: integration review")
+    expect(result).toStartWith((mode === "accept" && "completed:") || "failed: integration review")
     if (mode === "accept") {
       expect(state.scopes.length).toBeGreaterThan(2)
       expect(new Set(state.scopes).size).toBe(state.scopes.length)
@@ -4441,31 +4575,35 @@ test(
 test(
   "permanent batch delivery failure retains its diagnostic, closes the role and never retries or lands partial coverage",
   async () => {
-    const h = await largeIntegrationHarness("bounded-provider-failure", ({ prompt }) =>
-      prompt.startsWith(BOUNDED_REVIEW_PREFIX)
-        ? boundedReceipt(prompt)
-        : verdictReply("REJECT", [{ title: "missing integration collateral", severity: "major" }]),
-    )
+    const h = await largeIntegrationHarness("bounded-provider-failure", ({ prompt }) => {
+      if (prompt.startsWith(BOUNDED_REVIEW_PREFIX)) {
+        return boundedReceipt(prompt)
+      }
+      return verdictReply("REJECT", [
+        { title: "missing integration collateral", severity: "major" },
+      ])
+    })
     const context = h.api.context.bind(h.api)
     const stub = spyOn(h.api, "context").mockImplementation(async (input) => {
       const messages = await context(input)
-      return h.api
-        .promptsOf(input.sessionID)
-        .some((prompt) => prompt.startsWith(BOUNDED_REVIEW_PREFIX))
-        ? [
-            ...messages,
-            {
-              type: "idle",
-              id: "permanent-batch-failure",
-              outcome: "failed",
-              error: {
-                type: "provider.invalid-request",
-                status: 413,
-                message: "explicit provider rejection",
-              },
+      if (
+        h.api.promptsOf(input.sessionID).some((prompt) => prompt.startsWith(BOUNDED_REVIEW_PREFIX))
+      ) {
+        return [
+          ...messages,
+          {
+            type: "idle",
+            id: "permanent-batch-failure",
+            outcome: "failed",
+            error: {
+              type: "provider.invalid-request",
+              status: 413,
+              message: "explicit provider rejection",
             },
-          ]
-        : messages
+          },
+        ]
+      }
+      return messages
     })
     try {
       await expect(h.run()).rejects.toThrow("provider.invalid-request (HTTP 413)")
@@ -4499,17 +4637,18 @@ function injectPermanentFailure(api: FakeApi, failing: (sessionId: string) => bo
   const context = api.context.bind(api)
   return spyOn(api, "context").mockImplementation(async (input) => {
     const messages = await context(input)
-    return failing(input.sessionID)
-      ? [
-          ...messages,
-          {
-            type: "idle",
-            id: "permanent-batch-failure",
-            outcome: "failed",
-            error: { type: "provider.invalid-request", status: 413, message: "rejected" },
-          },
-        ]
-      : messages
+    if (failing(input.sessionID)) {
+      return [
+        ...messages,
+        {
+          type: "idle",
+          id: "permanent-batch-failure",
+          outcome: "failed",
+          error: { type: "provider.invalid-request", status: 413, message: "rejected" },
+        },
+      ]
+    }
+    return messages
   })
 }
 
@@ -4593,12 +4732,14 @@ test(
     const h = await harness("compacted-integration", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ({ ordinal }) =>
-        ordinal === 1
-          ? verdictReply("REJECT", [
-              { title: "missing integration note", severity: "major", file: "README.md" },
-            ])
-          : verdictReply("ACCEPT"),
+      integration: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return verdictReply("REJECT", [
+            { title: "missing integration note", severity: "major", file: "README.md" },
+          ])
+        }
+        return verdictReply("ACCEPT")
+      },
       integrationFix: async ({ prompt }) => {
         await writeFile(
           join(checkoutOf(prompt), "docs", "compacted-note.md"),
@@ -4620,9 +4761,10 @@ test(
     })
     const context = spyOn(h.api, "context").mockImplementation(async (input) => {
       const messages = await originalContext(input)
-      return repairSessions.has(input.sessionID)
-        ? [{ type: "compaction", id: "compacted", status: "completed" }, ...messages.slice(1)]
-        : messages
+      if (repairSessions.has(input.sessionID)) {
+        return [{ type: "compaction", id: "compacted", status: "completed" }, ...messages.slice(1)]
+      }
+      return messages
     })
     const api: SessionApi = neutralView(h.api)
     api.ownsCompactedTurn = (input) =>
@@ -4726,16 +4868,18 @@ test("a protected-record finding escalates to one plan amendment architect that 
   const h = await harness("authorized-plan-amendment", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [
-            {
-              title: "the approved criterion needs the owner's recorded amendment",
-              severity: "major",
-              file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
-            },
-          ])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [
+          {
+            title: "the approved criterion needs the owner's recorded amendment",
+            severity: "major",
+            file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+          },
+        ])
+      }
+      return verdictReply("ACCEPT")
+    },
     amendment: async ({ prompt }) => {
       amendments += 1
       expect(prompt).toContain("protected plan-record change")
@@ -4798,15 +4942,19 @@ test("an amendment architect whose finish is unconfirmed is never judged or comm
   })
   await seedOwnerAuthorization(h.root)
   const amendmentArchitects = (): string[] =>
-    h.api.created.flatMap((entry, index) =>
-      String(entry.title).startsWith("Architect: plan amendment") ? [`child-${index + 1}`] : [],
-    )
+    h.api.created.flatMap((entry, index) => {
+      if (String(entry.title).startsWith("Architect: plan amendment")) {
+        return [`child-${index + 1}`]
+      }
+      return []
+    })
   const interrupt = h.api.interrupt.bind(h.api)
-  const stub = spyOn(h.api, "interrupt").mockImplementation((input) =>
-    amendmentArchitects().includes(input.sessionID)
-      ? Promise.reject(new Error("amendment cancellation unavailable"))
-      : interrupt(input),
-  )
+  const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {
+    if (amendmentArchitects().includes(input.sessionID)) {
+      return Promise.reject(new Error("amendment cancellation unavailable"))
+    }
+    return interrupt(input)
+  })
   let report: string
   try {
     report = await h.run().catch((error: unknown) => String(error))
@@ -5178,8 +5326,12 @@ test("a vanished amendment architect is replaced with the same finding and the a
   const h = await harness("amendment-lost-session", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1 ? PROTECTED_CRITERION_REJECT() : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return PROTECTED_CRITERION_REJECT()
+      }
+      return verdictReply("ACCEPT")
+    },
     amendment: async ({ prompt }) => {
       amendments += 1
       if (amendments === 1) {
@@ -5404,22 +5556,24 @@ test("a finding whose note cites the plan record, or whose file is a sibling pla
   const h = await harness("plan-record-citation", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [
-            {
-              title: "subtraction ignores the documented sign rule",
-              severity: "major",
-              file: "src/mathmod.ts:2",
-              note: `see ${PLAN_RECORD_PATH}/PLAN.md "Done when"`,
-            },
-            {
-              title: "a sibling plan's note is stale",
-              severity: "major",
-              file: `${PLAN_RECORD_PATH}-follow-up/NOTES.md:1`,
-            },
-          ])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [
+          {
+            title: "subtraction ignores the documented sign rule",
+            severity: "major",
+            file: "src/mathmod.ts:2",
+            note: `see ${PLAN_RECORD_PATH}/PLAN.md "Done when"`,
+          },
+          {
+            title: "a sibling plan's note is stale",
+            severity: "major",
+            file: `${PLAN_RECORD_PATH}-follow-up/NOTES.md:1`,
+          },
+        ])
+      }
+      return verdictReply("ACCEPT")
+    },
     integrationFix: async ({ prompt }) => {
       fixes += 1
       expect(prompt).toContain("subtraction ignores the documented sign rule")
@@ -5501,25 +5655,27 @@ test("every protected-record finding of one review rides the single amendment es
   const h = await harness("aggregated-protected-amendment", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [
-            {
-              title: "the approved criterion needs the owner's recorded amendment",
-              severity: "major",
-              file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
-              note: "criterion contradicts the frozen API",
-              fix: "amend the 0101 criterion",
-            },
-            {
-              title: "the architecture record repeats the superseded criterion",
-              severity: "blocker",
-              file: `${PLAN_RECORD_PATH}/ARCHITECTURE.md`,
-              note: "architecture cites the old bound",
-              fix: "align the architecture record",
-            },
-          ])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [
+          {
+            title: "the approved criterion needs the owner's recorded amendment",
+            severity: "major",
+            file: `${PLAN_RECORD_PATH}/tasks/0101-add-math-functions.md`,
+            note: "criterion contradicts the frozen API",
+            fix: "amend the 0101 criterion",
+          },
+          {
+            title: "the architecture record repeats the superseded criterion",
+            severity: "blocker",
+            file: `${PLAN_RECORD_PATH}/ARCHITECTURE.md`,
+            note: "architecture cites the old bound",
+            fix: "align the architecture record",
+          },
+        ])
+      }
+      return verdictReply("ACCEPT")
+    },
     amendment: async ({ prompt }) => {
       packets.push(prompt)
       const criterion = criterionFileOf(prompt)
@@ -5595,15 +5751,17 @@ test("only blocking findings are sent to fixers and minor findings converge to a
   const h = await harness("blocking-only-fix", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [
-            { title: "real blocker", severity: "blocker", file: "src/mathmod.ts:2" },
-            { title: "stylistic minor", severity: "minor", file: "src/mathmod.ts:3" },
-          ])
-        : verdictReply("REJECT", [
-            { title: "stylistic minor", severity: "minor", file: "src/mathmod.ts:3" },
-          ]),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [
+          { title: "real blocker", severity: "blocker", file: "src/mathmod.ts:2" },
+          { title: "stylistic minor", severity: "minor", file: "src/mathmod.ts:3" },
+        ])
+      }
+      return verdictReply("REJECT", [
+        { title: "stylistic minor", severity: "minor", file: "src/mathmod.ts:3" },
+      ])
+    },
     integrationFix: async ({ prompt }) => {
       fixPrompts.push(prompt)
       expect(prompt).toContain("real blocker")
@@ -5636,21 +5794,25 @@ test("a minor-only delta review cannot close the plan when the final delta-closu
   const h = await harness("minor-delta-final-blocks", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }])
-        : verdictReply("REJECT", [{ title: "only a nit", severity: "minor" }]),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }])
+      }
+      return verdictReply("REJECT", [{ title: "only a nit", severity: "minor" }])
+    },
     integrationFix: async ({ prompt }) => {
       fixes += 1
       await writeFile(join(checkoutOf(prompt), "docs", `fix-${fixes}.md`), "fixed\n")
       return "Fixed."
     },
-    finalIntegration: ({ prompt, ordinal }) =>
-      ordinal === 1
-        ? finalVerdictReply(prompt, "REJECT", [
-            { title: "cross-cutting regression", severity: "blocker" },
-          ])
-        : finalVerdictReply(prompt),
+    finalIntegration: ({ prompt, ordinal }) => {
+      if (ordinal === 1) {
+        return finalVerdictReply(prompt, "REJECT", [
+          { title: "cross-cutting regression", severity: "blocker" },
+        ])
+      }
+      return finalVerdictReply(prompt)
+    },
   })
   const report = await h.run()
   expect(report).toStartWith("completed:")
@@ -5666,10 +5828,12 @@ test("the final delta-closure review receives instructions for collateral paths 
   const h = await harness("final-review-instructions", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal <= 2
-        ? verdictReply("REJECT", [{ title: `blocker ${ordinal}`, severity: "blocker" }])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal <= 2) {
+        return verdictReply("REJECT", [{ title: `blocker ${ordinal}`, severity: "blocker" }])
+      }
+      return verdictReply("ACCEPT")
+    },
     integrationFix: async ({ prompt }) => {
       fixes += 1
       const checkout = checkoutOf(prompt)
@@ -5700,10 +5864,12 @@ test("the final delta-closure review receives instructions governing the old loc
   const h = await harness("final-review-renamed-instructions", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [{ title: "move the legacy note", severity: "blocker" }])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [{ title: "move the legacy note", severity: "blocker" }])
+      }
+      return verdictReply("ACCEPT")
+    },
     integrationFix: async ({ prompt }) => {
       fixes += 1
       const checkout = checkoutOf(prompt)
@@ -5778,8 +5944,12 @@ test("large blocking finding sets are split into focused fixer batches", async (
   const h = await harness("batched-integration-fix", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1 ? verdictReply("REJECT", findings) : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", findings)
+      }
+      return verdictReply("ACCEPT")
+    },
     integrationFix: async ({ prompt }) => {
       batches += 1
       await writeFile(join(checkoutOf(prompt), "docs", `batch-${batches}.md`), "batch fixed\n")
@@ -5808,7 +5978,12 @@ test(
     const h = await harness("integration-accept-findings", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: () => (fixed ? verdictReply("ACCEPT") : verdictReply("ACCEPT", findings)),
+      integration: () => {
+        if (fixed) {
+          return verdictReply("ACCEPT")
+        }
+        return verdictReply("ACCEPT", findings)
+      },
       integrationFix: async ({ prompt }) => {
         for (const finding of findings) {
           expect(prompt).toContain(`[major] ${finding.title} (${finding.file})`)
@@ -6332,11 +6507,18 @@ test("task orchestrators use their configured model alongside other role overrid
     "task-architect",
     "true",
     {
-      orchestrate: ({ prompt, ordinal }) =>
-        JSON.stringify({
-          role: ordinal === 1 ? "architect" : (REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"),
+      orchestrate: ({ prompt, ordinal }) => {
+        let choice10: string
+        if (ordinal === 1) {
+          choice10 = "architect"
+        } else {
+          choice10 = REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer"
+        }
+        return JSON.stringify({
+          role: choice10,
           instructions: "Keep the math functions stateless and prove the result.",
-        }),
+        })
+      },
       architect: () => "No shared state is needed.",
       develop: DEVELOP,
       review: ACCEPT,
@@ -6788,15 +6970,23 @@ async function writeDependencyFixture(
   )
   await writeFile(join(root, "checks", "verify-mathmod.ts"), VERIFY_MATHMOD)
   await writeFile(join(root, "checks", "verify-mathops.ts"), VERIFY_MATHOPS)
-  const baseRow =
-    dependency === "0002-base"
-      ? "| 0002 | Base | ✅ Complete | 1/1 | ok | [status](0002-base/STATUS.md) |\n"
-      : ""
+  let baseRow: "" | "| 0002 | Base | ✅ Complete | 1/1 | ok | [status](0002-base/STATUS.md) |\n"
+  if (dependency === "0002-base") {
+    baseRow = "| 0002 | Base | ✅ Complete | 1/1 | ok | [status](0002-base/STATUS.md) |\n"
+  } else {
+    baseRow = ""
+  }
   await writeFile(
     join(root, "docs", "plans", "STATUS.md"),
     `# Plans — roll-up board\n\n| Plan | Title | Status | Tasks | Outcome | Status doc |\n|---|---|---|---|---|---|\n| 0001 | Add math | 📋 Planned | 0/2 | outcome | [status](0001-add-math-module/STATUS.md) |\n${baseRow}`,
   )
-  const frontmatter = `---\ntoolchains: [bun, git]\nobjective: add a math module\ndepends_on: ${dependency === undefined ? "[]" : `[${dependency}]`}\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
+  let choice11: string
+  if (dependency === undefined) {
+    choice11 = "[]"
+  } else {
+    choice11 = `[${dependency}]`
+  }
+  const frontmatter = `---\ntoolchains: [bun, git]\nobjective: add a math module\ndepends_on: ${choice11}\nstatus: todo\nchecks: [{name: integration-whitespace, command: "git diff --check"}]\nexecution_checks: [{name: execution, tasks: [add-math-functions, add-negate-function], role: developer, operations: [edit], command: "git diff --check"}, {name: integration-execution, tasks: ["$integration"], role: architect, command: "git diff --check"}]\n---\n`
   await writeFile(join(planDir, "PLAN.md"), `${frontmatter}# Add a math module\n`)
   await writeFile(join(planDir, "ARCHITECTURE.md"), PLAN_ARCHITECTURE)
   await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n# Plan 0001 — status\n")
@@ -7280,7 +7470,15 @@ test("integration-only retries resume landed tasks and completed runs stay close
   const h = await harness("integration-resume", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) => verdictReply(ordinal === 1 ? "REJECT" : "ACCEPT"),
+    integration: ({ ordinal }) => {
+      let choice12: "ACCEPT" | "REJECT"
+      if (ordinal === 1) {
+        choice12 = "REJECT"
+      } else {
+        choice12 = "ACCEPT"
+      }
+      return verdictReply(choice12)
+    },
     integrationFix: () => "fixed",
   })
   h.config.integrationReviewIterations = 1
@@ -7346,7 +7544,15 @@ test("repairs a drifted preserved branch before task loading and resumes only in
   const h = await harness("record-repair-resume", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) => verdictReply(ordinal === 1 ? "REJECT" : "ACCEPT"),
+    integration: ({ ordinal }) => {
+      let choice13: "ACCEPT" | "REJECT"
+      if (ordinal === 1) {
+        choice13 = "REJECT"
+      } else {
+        choice13 = "ACCEPT"
+      }
+      return verdictReply(choice13)
+    },
     integrationFix: () => "No implementation edits needed.",
   })
   h.config.integrationReviewIterations = 1
@@ -7689,10 +7895,12 @@ test(
     const h = await harness("stop-round-boundary", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ({ ordinal }) =>
-        ordinal === 1
-          ? verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }])
-          : verdictReply("ACCEPT"),
+      integration: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }])
+        }
+        return verdictReply("ACCEPT")
+      },
       integrationFix: async ({ prompt }) => {
         fixes += 1
         await writeFile(join(checkoutOf(prompt), "docs", "boundary-fix.md"), "fixed\n")
@@ -7748,15 +7956,16 @@ test(
       integration: () => {
         reviews += 1
         const remaining = productiveFixRounds - fixes
-        return remaining <= 0
-          ? verdictReply("ACCEPT")
-          : verdictReply(
-              "REJECT",
-              Array.from({ length: remaining }, (_, index) => ({
-                title: `finding ${reviews}-${index}`,
-                severity: "major" as const,
-              })),
-            )
+        if (remaining <= 0) {
+          return verdictReply("ACCEPT")
+        }
+        return verdictReply(
+          "REJECT",
+          Array.from({ length: remaining }, (_, index) => ({
+            title: `finding ${reviews}-${index}`,
+            severity: "major" as const,
+          })),
+        )
       },
       integrationFix: async ({ prompt }) => {
         fixes += 1
@@ -7874,10 +8083,12 @@ test(
     const h = await harness("integration-resume-round", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: () =>
-        behavior.accept
-          ? verdictReply("ACCEPT")
-          : verdictReply("REJECT", [{ title: "persist this round", severity: "major" }]),
+      integration: () => {
+        if (behavior.accept) {
+          return verdictReply("ACCEPT")
+        }
+        return verdictReply("REJECT", [{ title: "persist this round", severity: "major" }])
+      },
       integrationFix: () => "No edits.",
     })
     h.config.integrationReviewIterations = 1
@@ -8008,10 +8219,12 @@ test(
     const h = await harness("mutating-final-review", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ({ ordinal }) =>
-        ordinal === 1
-          ? verdictReply("REJECT", [{ title: "document the contract", severity: "major" }])
-          : verdictReply("ACCEPT"),
+      integration: ({ ordinal }) => {
+        if (ordinal === 1) {
+          return verdictReply("REJECT", [{ title: "document the contract", severity: "major" }])
+        }
+        return verdictReply("ACCEPT")
+      },
       integrationFix: async ({ prompt }) => {
         fixPrompts.push(prompt)
         if (fixPrompts.length === 1) {
@@ -8228,7 +8441,7 @@ test("parallel conflicts are replayed and staged by the host without losing task
         const reply = await devWork(prompt)
         await writeFile(
           join(checkoutOf(prompt), "bun.lock"),
-          `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
+          `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
         )
         return reply
       },
@@ -8268,7 +8481,7 @@ test(
           const reply = await devWork(prompt)
           await writeFile(
             join(checkoutOf(prompt), "bun.lock"),
-            `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
+            `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
           )
           return reply
         },
@@ -8310,27 +8523,27 @@ test.each(["report", "markers"])(
           const reply = await devWork(prompt)
           await writeFile(
             join(checkoutOf(prompt), "bun.lock"),
-            `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
+            `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
           )
           return reply
         },
         review: ACCEPT,
         resolve: async ({ prompt, ordinal }) => {
           if (ordinal <= 2) {
-            return failureKind === "report"
-              ? failedReport(
-                  "Cannot reconcile the headings",
-                  ["Inspected both headings"],
-                  ["Conflicting bun.lock headings remain"],
-                )
-              : "Claimed to fix it but left the markers."
+            if (failureKind === "report") {
+              return failedReport(
+                "Cannot reconcile the headings",
+                ["Inspected both headings"],
+                ["Conflicting bun.lock headings remain"],
+              )
+            }
+            return "Claimed to fix it but left the markers."
           }
           expect(prompt).toContain("Address this task yourself")
           expect(prompt).toContain(architectCatalogLine(prompt, h.plan, h.config))
           expect(prompt).toContain(
-            failureKind === "report"
-              ? "Cannot reconcile the headings"
-              : "Unresolved conflict markers remain in: bun.lock",
+            (failureKind === "report" && "Cannot reconcile the headings") ||
+              "Unresolved conflict markers remain in: bun.lock",
           )
           await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
           return "Resolved both headings; proof passes."
@@ -8361,11 +8574,12 @@ const PLAN_SLUG = "0001-add-math-module"
 async function conflictingReadmeHarness(
   name: string,
   resolve: ScriptHandler,
-  readme: (prompt: string) => Promise<void> = (prompt) =>
-    writeFile(
+  readme: (prompt: string) => Promise<void> = (prompt) => {
+    return writeFile(
       join(checkoutOf(prompt), "bun.lock"),
-      `# ${prompt.includes("0101-") ? "mathmod" : "mathops"}\n`,
-    ),
+      `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
+    )
+  },
 ): Promise<Harness> {
   const h = await harness(
     name,
@@ -8416,10 +8630,12 @@ test(
         await rm(join(checkoutOf(prompt), "bun.lock"), { force: true })
         return "Resolved by deleting bun.lock."
       },
-      (prompt) =>
-        prompt.includes("0101-")
-          ? writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod revised\n")
-          : rm(join(checkoutOf(prompt), "bun.lock")),
+      (prompt) => {
+        if (prompt.includes("0101-")) {
+          return writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod revised\n")
+        }
+        return rm(join(checkoutOf(prompt), "bun.lock"))
+      },
     )
     expect(await h.run()).toStartWith("completed:")
     expect(resolutions).toBe(1)
@@ -8499,11 +8715,12 @@ test(
       }
       return originalMerge(cwd, branch, message)
     })
-    const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) =>
-      args[0] === "merge" && args[1] === "--abort" && planMerges <= 2
-        ? Promise.resolve("")
-        : originalGitOk(cwd, args, options),
-    )
+    const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) => {
+      if (args[0] === "merge" && args[1] === "--abort" && planMerges <= 2) {
+        return Promise.resolve("")
+      }
+      return originalGitOk(cwd, args, options)
+    })
     try {
       expect(await h.run()).toStartWith("completed:")
     } finally {
@@ -8618,18 +8835,20 @@ async function simulateLandingConflicts(
       return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["bun.lock"] }
     }
     if (branch.startsWith("plan/")) {
-      return hooks.replay
-        ? hooks.replay(originalMerge, cwd, branch, message)
-        : { code: 0, stdout: "", stderr: "", conflicts: [] }
+      if (hooks.replay) {
+        return hooks.replay(originalMerge, cwd, branch, message)
+      }
+      return { code: 0, stdout: "", stderr: "", conflicts: [] }
     }
     return originalMerge(cwd, branch, message)
   })
   // The simulated conflict leaves no merge in progress, so its abort is a no-op.
-  const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) =>
-    cwd === integration && args[0] === "merge" && args[1] === "--abort"
-      ? Promise.resolve("")
-      : originalGitOk(cwd, args, options),
-  )
+  const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) => {
+    if (cwd === integration && args[0] === "merge" && args[1] === "--abort") {
+      return Promise.resolve("")
+    }
+    return originalGitOk(cwd, args, options)
+  })
   return {
     merges: () => merges,
     restore: () => {
@@ -9191,16 +9410,26 @@ test(
 const tamper: ScriptHandler = async ({ prompt }) => {
   const reply = await devWork(prompt)
   const worktree = checkoutOf(prompt)
-  const packet = prompt.includes("# Task 0101-add-math-functions")
-    ? join(worktree, "docs", "plans", "0001-add-math-module", "tasks", "0101-add-math-functions.md")
-    : join(
-        worktree,
-        "docs",
-        "plans",
-        "0001-add-math-module",
-        "tasks",
-        "0102-add-negate-function.md",
-      )
+  let packet: string
+  if (prompt.includes("# Task 0101-add-math-functions")) {
+    packet = join(
+      worktree,
+      "docs",
+      "plans",
+      "0001-add-math-module",
+      "tasks",
+      "0101-add-math-functions.md",
+    )
+  } else {
+    packet = join(
+      worktree,
+      "docs",
+      "plans",
+      "0001-add-math-module",
+      "tasks",
+      "0102-add-negate-function.md",
+    )
+  }
   await sh(worktree, `printf 'TAMPERED\\n' >> '${packet}'`)
   await sh(worktree, `sed -i 's/verify-mathmod.ts/true/' '${packet}'`)
   return reply
@@ -9481,7 +9710,15 @@ test("a squash landing never commits force-staged local settings the plan did no
   const h = await harness("settings-squash", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) => verdictReply(ordinal === 1 ? "REJECT" : "ACCEPT"),
+    integration: ({ ordinal }) => {
+      let choice14: "ACCEPT" | "REJECT"
+      if (ordinal === 1) {
+        choice14 = "REJECT"
+      } else {
+        choice14 = "ACCEPT"
+      }
+      return verdictReply(choice14)
+    },
     integrationFix: () => "No edits.",
   })
   h.config.integrationReviewIterations = 1
@@ -9551,10 +9788,14 @@ test("an integration fixer that switches the plan checkout to another branch fai
   const h = await harness("fixer-switched-branch", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [{ title: "missing note", severity: "major", file: "README.md" }])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [
+          { title: "missing note", severity: "major", file: "README.md" },
+        ])
+      }
+      return verdictReply("ACCEPT")
+    },
     integrationFix: async ({ prompt }) => {
       const checkout = checkoutOf(prompt)
       await sh(checkout, "git switch -q -c scratch")
@@ -9587,10 +9828,14 @@ test("an integration fixer that rewinds the plan branch fails closed instead of 
   const h = await harness("fixer-rewound-branch", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) =>
-      ordinal === 1
-        ? verdictReply("REJECT", [{ title: "missing note", severity: "major", file: "README.md" }])
-        : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return verdictReply("REJECT", [
+          { title: "missing note", severity: "major", file: "README.md" },
+        ])
+      }
+      return verdictReply("ACCEPT")
+    },
     integrationFix: async ({ prompt }) => {
       const checkout = checkoutOf(prompt)
       await sh(checkout, "git reset -q --hard HEAD~1")
@@ -9651,10 +9896,12 @@ test("a failed activity update after the landed checkpoint never rewrites the la
   const progress = await import("../src/progress.ts")
   const original = progress.writeFactoryActivity
   const write = spyOn(progress, "writeFactoryActivity").mockImplementation(
-    (root, slug, activity) =>
-      activity.stage === "landing" && activity.completed === 1
-        ? Promise.reject(new Error("activity disk full"))
-        : original(root, slug, activity),
+    (root, slug, activity) => {
+      if (activity.stage === "landing" && activity.completed === 1) {
+        return Promise.reject(new Error("activity disk full"))
+      }
+      return original(root, slug, activity)
+    },
   )
   try {
     expect(await h.run()).toStartWith(`completed: plan ${PLAN_SLUG}`)
@@ -9709,8 +9956,12 @@ test("an amendment architect that loses every replacement session refunds the es
     develop: DEVELOP,
     review: ACCEPT,
     // The restarted round re-reviews the unchanged head through the final delta closure.
-    integration: ({ ordinal }) =>
-      ordinal === 1 ? PROTECTED_CRITERION_REJECT() : verdictReply("ACCEPT"),
+    integration: ({ ordinal }) => {
+      if (ordinal === 1) {
+        return PROTECTED_CRITERION_REJECT()
+      }
+      return verdictReply("ACCEPT")
+    },
     finalIntegration: PROTECTED_CRITERION_REJECT,
     amendment: async ({ prompt }) => {
       amendments += 1

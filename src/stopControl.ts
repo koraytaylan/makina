@@ -93,7 +93,7 @@ function stopOutcome(
   return {
     title: stopOutcomeTitle(successes, failures),
     message: parts.join("; "),
-    variant: failures > 0 ? "error" : "success",
+    variant: (failures > 0 && "error") || "success",
   }
 }
 
@@ -101,7 +101,10 @@ function stopOutcomeTitle(successes: number, failures: number): string {
   if (failures === 0) {
     return "Makina stopped"
   }
-  return successes === 0 ? "Makina stop failed" : "Makina partially stopped"
+  if (successes === 0) {
+    return "Makina stop failed"
+  }
+  return "Makina partially stopped"
 }
 
 /** Rejected operations whose target was not proven to have ended, with their causes. */
@@ -109,22 +112,29 @@ function stopOutcomeTitle(successes: number, failures: number): string {
 function rejectedOperations(
   operations: readonly StopOperation[],
 ): { label: string; reason: string }[] {
-  return operations.flatMap(({ label, result, ended }) =>
-    result.status === "rejected" && ended !== true
-      ? [{ label, reason: errorMessage(result.reason) }]
-      : [],
-  )
+  return operations.flatMap(({ label, result, ended }) => {
+    if (result.status === "rejected" && ended !== true) {
+      return [{ label, reason: errorMessage(result.reason) }]
+    }
+    return []
+  })
 }
 
 function sessionLabel(session: { id: string; title?: string }): string {
   const title = session.title?.trim()
-  return title ? `${title} (${session.id})` : session.id
+  if (title) {
+    return `${title} (${session.id})`
+  }
+  return session.id
 }
 
 function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
-  return plans.flatMap((plan) =>
-    plan.familyError === undefined ? [] : [{ label: plan.slug, cause: plan.familyError }],
-  )
+  return plans.flatMap((plan) => {
+    if (plan.familyError === undefined) {
+      return []
+    }
+    return [{ label: plan.slug, cause: plan.familyError }]
+  })
 }
 
 /**
@@ -135,13 +145,30 @@ function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
  * another's count.
  */
 function stopTitle(counts: { sessions: number; runs: number; approvals: number }): string {
-  const parts = [
-    counts.sessions > 0 ? `${counts.sessions} relevant running session(s)` : undefined,
-    counts.runs > 0 ? `${counts.runs} Makina run(s)` : undefined,
-    counts.approvals > 0 ? `${counts.approvals} plan approval(s)` : undefined,
-  ].filter((part) => part !== undefined)
+  let choice: string | undefined
+  if (counts.sessions > 0) {
+    choice = `${counts.sessions} relevant running session(s)`
+  } else {
+    choice = undefined
+  }
+  let choice2: string | undefined
+  if (counts.runs > 0) {
+    choice2 = `${counts.runs} Makina run(s)`
+  } else {
+    choice2 = undefined
+  }
+  let choice3: string | undefined
+  if (counts.approvals > 0) {
+    choice3 = `${counts.approvals} plan approval(s)`
+  } else {
+    choice3 = undefined
+  }
+  const parts = [choice, choice2, choice3].filter((part) => part !== undefined)
   const last = parts.pop()
-  return parts.length === 0 ? `Stop ${last}?` : `Stop ${parts.join(", ")} and ${last}?`
+  if (parts.length === 0) {
+    return `Stop ${last}?`
+  }
+  return `Stop ${parts.join(", ")} and ${last}?`
 }
 
 function stopMessage(
@@ -156,11 +183,23 @@ function stopMessage(
     .slice(0, MAX_LISTED_SESSIONS)
     .map((session) => `- ${sessionLabel(session)}`)
   const remaining = sessions.length - listed.length
+  let choice4: string[]
+  if (remaining > 0) {
+    choice4 = [`- and ${remaining} more`]
+  } else {
+    choice4 = []
+  }
+  let choice5: string[]
+  if (markers.length > 0) {
+    choice5 = ["", markerLine]
+  } else {
+    choice5 = []
+  }
   const lines = [
     `These ${sessions.length} relevant running session(s) will be stopped immediately:`,
     ...listed,
-    ...(remaining > 0 ? [`- and ${remaining} more`] : []),
-    ...(markers.length > 0 ? ["", markerLine] : []),
+    ...choice4,
+    ...choice5,
   ]
   return lines.join("\n")
 }
@@ -186,8 +225,14 @@ function runMarker(
   plan: StopPlan,
   unexpanded: readonly UnresolvedFamily[],
 ): StopMarker {
+  let choice6: string[]
+  if (plan.familyError === undefined) {
+    choice6 = []
+  } else {
+    choice6 = [plan.familyError]
+  }
   const familyCauses = [
-    ...(plan.familyError === undefined ? [] : [plan.familyError]),
+    ...choice6,
     ...unexpanded.filter((family) => family.label === plan.slug).map((family) => family.cause),
   ]
   return {
@@ -221,7 +266,10 @@ async function approvalMarkers(root: string): Promise<StopMarker[]> {
 }
 
 function lockDetail(label: string, lockError: string | undefined): string {
-  return lockError === undefined ? label : `${label} (lock unverified: ${lockError})`
+  if (lockError === undefined) {
+    return label
+  }
+  return `${label} (lock unverified: ${lockError})`
 }
 
 function familyDetail(detail: string, familyError: string): string {
@@ -281,7 +329,10 @@ async function liveFactoryPlans(
     slugs.map(async (slug): Promise<StopPlan | undefined> => {
       try {
         const live = (await runLockIsLive(root, slug)) || (await selfRepairIsLive(root, slug))
-        return live ? { slug } : undefined
+        if (live) {
+          return { slug }
+        }
+        return undefined
       } catch (error) {
         return { slug, lockError: errorMessage(error) }
       }
@@ -299,9 +350,10 @@ async function liveFactoryPlans(
 async function withRunFamily(root: string, plan: StopPlan): Promise<StopPlan> {
   try {
     const checkpoint = await loadCheckpoint(root, plan.slug)
-    return checkpoint?.invokingSessionID === undefined
-      ? plan
-      : { ...plan, invokingSessionID: checkpoint.invokingSessionID }
+    if (checkpoint?.invokingSessionID === undefined) {
+      return plan
+    }
+    return { ...plan, invokingSessionID: checkpoint.invokingSessionID }
   } catch (error) {
     return { ...plan, familyError: errorMessage(error) }
   }

@@ -84,7 +84,10 @@ function tomlScalar(key: ConfigEditKey, values: ConfigValues): string | undefine
   if (value === undefined) {
     return undefined
   }
-  return typeof value === "number" ? String(value) : tomlString(value)
+  if (typeof value === "number") {
+    return String(value)
+  }
+  return tomlString(value)
 }
 
 /**
@@ -150,10 +153,14 @@ interface TomlLines {
 /** Split text into lines without their endings, recording each ending to restore it. */
 function splitTomlLines(text: string): TomlLines {
   const parts = text.split(LINE_ENDING)
+  let eol = "\n"
+  if (text.includes("\r\n")) {
+    eol = "\r\n"
+  }
   return {
     lines: parts.filter((_, index) => index % 2 === 0),
     endings: parts.filter((_, index) => index % 2 === 1),
-    eol: text.includes("\r\n") ? "\r\n" : "\n",
+    eol,
   }
 }
 
@@ -178,7 +185,13 @@ function spliceTomlLines(
   if (count > 0 && replacement.length > 0) {
     endings.splice(start, count - 1, ...replacement.slice(1).map(() => eol))
   } else if (count > 0) {
-    endings.splice(atEnd ? Math.max(0, start - 1) : start, count)
+    let choice: number
+    if (atEnd) {
+      choice = Math.max(0, start - 1)
+    } else {
+      choice = start
+    }
+    endings.splice(choice, count)
   } else if (atEnd) {
     endings.push(...replacement.map(() => eol))
   } else {

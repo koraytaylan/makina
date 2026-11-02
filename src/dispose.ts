@@ -27,13 +27,19 @@ export async function settleAll(
   promises: Iterable<unknown>,
   prefix: string | ((failed: number) => string),
 ): Promise<void> {
-  const failures = (await Promise.allSettled(promises)).flatMap((result) =>
-    result.status === "rejected" ? [result.reason] : [],
-  )
-  const failure = aggregateFailures(
-    failures,
-    typeof prefix === "function" ? prefix(failures.length) : prefix,
-  )
+  const failures = (await Promise.allSettled(promises)).flatMap((result) => {
+    if (result.status === "rejected") {
+      return [result.reason]
+    }
+    return []
+  })
+  let choice: string
+  if (typeof prefix === "function") {
+    choice = prefix(failures.length)
+  } else {
+    choice = prefix
+  }
+  const failure = aggregateFailures(failures, choice)
   if (failure) {
     throw failure
   }

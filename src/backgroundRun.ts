@@ -219,7 +219,10 @@ function backgroundRunOutcome(key: string): Promise<string> | undefined {
  */
 function backgroundRunResumeAttempts(key: string, outcome: Promise<string>): number | undefined {
   const run = outcomes.get(key)
-  return run?.outcome === outcome ? run.resumeAttempts : undefined
+  if (run?.outcome === outcome) {
+    return run.resumeAttempts
+  }
+  return undefined
 }
 
 /** Prevent a second setup pass from starting the same plan while its resumed run is active. */

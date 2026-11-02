@@ -662,7 +662,10 @@ async function canonicalDirectory(directory: string): Promise<string> {
  * like a refusal the factory returns, and anything else is a failure.
  */
 function resumeFailureCause(message: string): string {
-  return isRefusal(message) ? asRefusal(message) : `${FAILED_REPORT_PREFIX}${message}`
+  if (isRefusal(message)) {
+    return asRefusal(message)
+  }
+  return `${FAILED_REPORT_PREFIX}${message}`
 }
 
 /** The resumable checkpoint most recently loaded for one resume, kept for its failure notice. */
@@ -719,10 +722,12 @@ function retainRefusedMarker(root: string, slug: string): void {
 
 /** Advice for a refused resume whose marker is kept: the next load retries it, or the user can start it now. */
 function retainedResumeAdvice(planDir: string, attempts: number | undefined): string {
-  const spent =
-    attempts === undefined
-      ? ""
-      : ` (${attempts} of ${MAX_AUTO_RESUME_ATTEMPTS} reload attempts used)`
+  let spent: string
+  if (attempts === undefined) {
+    spent = ""
+  } else {
+    spent = ` (${attempts} of ${MAX_AUTO_RESUME_ATTEMPTS} reload attempts used)`
+  }
   return `The saved run and its resume marker are kept${spent}: the next makina load of this repository retries it once the cause above is fixed; to start it now, run /makina-implement ${planDir}.`
 }
 
@@ -924,15 +929,20 @@ async function startResumedRun(
     } else {
       clearAutoResumeMarker(root, slug)
     }
-    const cause = refused ? asRefusal(admission.message) : admission.message
+    let cause: string
+    if (refused) {
+      cause = asRefusal(admission.message)
+    } else {
+      cause = admission.message
+    }
     const attempts = readAutoResumeMarker(root, slug)?.attempts
-    await noticeResumeNotStarted(
-      { api, log, checkpoint, slug },
-      cause,
-      refused
-        ? retainedResumeAdvice(checkpoint.planDir, attempts)
-        : clearedResumeAdvice(checkpoint.planDir),
-    )
+    let choice: string
+    if (refused) {
+      choice = retainedResumeAdvice(checkpoint.planDir, attempts)
+    } else {
+      choice = clearedResumeAdvice(checkpoint.planDir)
+    }
+    await noticeResumeNotStarted({ api, log, checkpoint, slug }, cause, choice)
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
@@ -1320,7 +1330,12 @@ function autoResumePendingNotice(planPath: string, slug: string, text: string): 
   const report = text.slice(0, notesAt)
   const warnings = text.slice(notesAt)
   const manualResume = `${STOPPED_REPORT_SEPARATOR}${manualResumeAdvice(slug)}`
-  const body = report.endsWith(manualResume) ? report.slice(0, -manualResume.length) : report
+  let body: string
+  if (report.endsWith(manualResume)) {
+    body = report.slice(0, -manualResume.length)
+  } else {
+    body = report
+  }
   return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; makina keeps a resume marker. If no makina load of this repository follows, run /makina-implement ${planPath} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
 }
 
@@ -1354,9 +1369,19 @@ function admitBackgroundRun(options: {
   const key = backgroundRunKey(dependencies.root, dependencies.plan.slug)
   const controller = new AbortController()
   let cause: CancelCause | undefined
-  const cancel = (next: CancelCause) => (): void => {
-    cause ??= next
-    controller.abort(new Error(next === "unload" ? UNLOAD_REASON : INTERRUPTED_BEFORE_START))
+  const cancel = (next: CancelCause) => {
+    return (): void => {
+      cause ??= next
+      let choice2:
+        | "plugin unloaded"
+        | "stopped safely before starting: implementation was interrupted"
+      if (next === "unload") {
+        choice2 = UNLOAD_REASON
+      } else {
+        choice2 = INTERRUPTED_BEFORE_START
+      }
+      controller.abort(new Error(choice2))
+    }
   }
   const onUnload = cancel("unload")
   const onInterrupt = cancel("interrupted")
@@ -1378,13 +1403,19 @@ function admitBackgroundRun(options: {
       }
       start = await startFactory({ ...dependencies, signal: controller.signal, modelExists })
     } catch (error) {
-      return cause ? { kind: "cancelled", cause } : { kind: "failed", error }
+      if (cause) {
+        return { kind: "cancelled", cause }
+      }
+      return { kind: "failed", error }
     } finally {
       lifetime.signal.removeEventListener("abort", onUnload)
       caller?.removeEventListener("abort", onInterrupt)
     }
     if (start.kind === "refused") {
-      return cause ? { kind: "cancelled", cause } : start
+      if (cause) {
+        return { kind: "cancelled", cause }
+      }
+      return start
     }
     trackBackgroundRun(
       { root: dependencies.root, slug: dependencies.plan.slug },
@@ -1395,7 +1426,10 @@ function admitBackgroundRun(options: {
     if (lifetime.signal.aborted) {
       abortBackgroundRun(key)
     }
-    return cause ? { kind: "cancelled", cause, outcome: start.outcome } : start
+    if (cause) {
+      return { kind: "cancelled", cause, outcome: start.outcome }
+    }
+    return start
   }
   return lifetime.hold(admit())
 }
@@ -1577,9 +1611,10 @@ const PLANNING_ACTIVITY: Readonly<Record<PlanningAction, string>> = {
  * planning host then rejects) falls back to the discovery text.
  */
 function planningActivity(action: unknown): string {
-  return typeof action === "string" && Object.hasOwn(PLANNING_ACTIVITY, action)
-    ? PLANNING_ACTIVITY[action as PlanningAction]
-    : PLANNING_ACTIVITY.discover
+  if (typeof action === "string" && Object.hasOwn(PLANNING_ACTIVITY, action)) {
+    return PLANNING_ACTIVITY[action as PlanningAction]
+  }
+  return PLANNING_ACTIVITY.discover
 }
 
 function repairFeedbackToolDefinition(api: SessionApi, repairs: RepairAgents): MakinaTool {
@@ -1705,8 +1740,18 @@ async function validationPath(
 ): Promise<string> {
   const location = await sessionLocation(api, execution.sessionID, execution.signal)
   const checkout = (await tryRepositoryRoot(location)) ?? location
-  const base = input.root === undefined ? checkout : await insideCheckout(checkout, input.root)
-  const path = isAbsolute(input.path) ? input.path : resolve(base, input.path)
+  let base: string
+  if (input.root === undefined) {
+    base = checkout
+  } else {
+    base = await insideCheckout(checkout, input.root)
+  }
+  let path: string
+  if (isAbsolute(input.path)) {
+    path = input.path
+  } else {
+    path = resolve(base, input.path)
+  }
   return insideCheckout(checkout, path)
 }
 
@@ -2112,9 +2157,10 @@ async function cancelledStart(
   framed: (text: string) => MakinaToolResult,
 ): Promise<MakinaToolResult> {
   if (!admission.outcome) {
-    return admission.cause === "unload"
-      ? { content: UNLOADING_REFUSAL, failed: true }
-      : framed(INTERRUPTED_BEFORE_START)
+    if (admission.cause === "unload") {
+      return { content: UNLOADING_REFUSAL, failed: true }
+    }
+    return framed(INTERRUPTED_BEFORE_START)
   }
   try {
     return framed(await admission.outcome)
@@ -2406,9 +2452,15 @@ async function approvalCommand(
     await reportApprovalFailure(dependencies, input.sessionID, error)
     return
   }
+  let choice3: string
+  if (arg) {
+    choice3 = ` for ${arg}`
+  } else {
+    choice3 = ""
+  }
   const started = notify
     .notice(
-      `Makina plan approval started in the background${arg ? ` for ${arg}` : ""}; /makina-stop cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
+      `Makina plan approval started in the background${choice3}; /makina-stop cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
     )
     .catch((error: unknown) => log(`plan approval notice failed: ${errorMessage(error)}`))
   ignoreRejection(

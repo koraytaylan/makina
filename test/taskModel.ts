@@ -22,8 +22,25 @@ async function modelStep(
   advice = "",
   evidence = "",
 ): Promise<string> {
-  const role = stage === "review" ? "reviewer" : "developer"
-  const packet = `${input.prompt}\n\n# Required delegate\n${role}\n\n# Current stage\n${stage}${advice ? `\nArchitect guidance:\n${advice}` : ""}${evidence ? `\nPrevious stage evidence:\n${evidence}` : ""}`
+  let role: "developer" | "reviewer"
+  if (stage === "review") {
+    role = "reviewer"
+  } else {
+    role = "developer"
+  }
+  let choice: string
+  if (advice) {
+    choice = `\nArchitect guidance:\n${advice}`
+  } else {
+    choice = ""
+  }
+  let choice2: string
+  if (evidence) {
+    choice2 = `\nPrevious stage evidence:\n${evidence}`
+  } else {
+    choice2 = ""
+  }
+  const packet = `${input.prompt}\n\n# Required delegate\n${role}\n\n# Current stage\n${stage}${choice}${choice2}`
   const text =
     (await input.decide?.(packet)) ??
     JSON.stringify({ role, instructions: "Follow the approved packet and prove the work." })
@@ -36,7 +53,12 @@ async function modelStep(
   if (request.role !== role && request.role !== "architect") {
     return text
   }
-  const action = request.role === "architect" ? "architect" : "advance"
+  let action: "architect" | "advance"
+  if (request.role === "architect") {
+    action = "architect"
+  } else {
+    action = "advance"
+  }
   input.observe?.(action, stage)
   const progress = await (input.invoke ?? executeTaskAction)(
     input.sessionId,
@@ -54,12 +76,13 @@ function afterAction(
   if (progress.done) {
     return Promise.resolve(`Verified task ${progress.stage}: ${progress.evidence}`)
   }
-  return modelStep(
-    input,
-    progress.stage,
-    action === "architect" ? progress.evidence : "",
-    progress.evidence,
-  )
+  let choice3: string
+  if (action === "architect") {
+    choice3 = progress.evidence
+  } else {
+    choice3 = ""
+  }
+  return modelStep(input, progress.stage, choice3, progress.evidence)
 }
 
 export { runTaskModel }

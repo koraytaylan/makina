@@ -45,7 +45,12 @@ async function fixture(
   if (git) {
     await gitOk(root, ["init", "-q", "-b", "main"])
   }
-  const directory = nested ? join(root, "src") : root
+  let directory: string
+  if (nested) {
+    directory = join(root, "src")
+  } else {
+    directory = root
+  }
   if (nested) {
     await mkdir(directory)
   }

@@ -271,13 +271,20 @@ test("batch reviews run concurrently up to the configured limit and findings kee
       }
       await within(waveStarted, "the concurrent batch wave", STALL_LIMIT_MS)
       const index = Number(BATCH_INDEX.exec(request.label)?.[1]) - 1
-      await new Promise((resolve) =>
-        setTimeout(resolve, index === 0 || index === total - 1 ? SLOW_REVIEW_MS : FAST_REVIEW_MS),
-      )
+      await new Promise((resolve) => {
+        let choice: 1 | 20
+        if (index === 0 || index === total - 1) {
+          choice = SLOW_REVIEW_MS
+        } else {
+          choice = FAST_REVIEW_MS
+        }
+        return setTimeout(resolve, choice)
+      })
       active -= 1
-      return index === 0 || index === total - 1
-        ? { verdict: "REJECT", findings: [{ title: `defect-${index}` }] }
-        : accept(request)
+      if (index === 0 || index === total - 1) {
+        return { verdict: "REJECT", findings: [{ title: `defect-${index}` }] }
+      }
+      return accept(request)
     },
   )
   expect(peak).toBe(PARALLEL_BATCHES)
@@ -302,9 +309,10 @@ test.each(["batch", "final"])(
     }
     const verdict = await boundedIntegrationReview(h, (request) => {
       calls.push(request.label)
-      return phase === "batch" || request.label.startsWith("final")
-        ? { verdict: "REJECT", findings: [finding] }
-        : accept(request)
+      if (phase === "batch" || request.label.startsWith("final")) {
+        return { verdict: "REJECT", findings: [finding] }
+      }
+      return accept(request)
     })
     expect(verdict?.verdict).toBe("REJECT")
     expect(verdict?.findings.every((item) => item.title === finding.title)).toBe(true)
@@ -354,7 +362,10 @@ test("an invalid later verdict keeps only the real findings for a fix and marks 
   const logs: string[] = []
   const verdict = await boundedIntegrationReview({ ...h, log: (line) => logs.push(line) }, () => {
     calls += 1
-    return calls === 1 ? { verdict: "REJECT", findings: [{ title: "known real defect" }] } : null
+    if (calls === 1) {
+      return { verdict: "REJECT", findings: [{ title: "known real defect" }] }
+    }
+    return null
   })
   expect(calls).toBe(splitIntegrationMaterial(h.packet).length)
   expect(verdict?.verdict).toBe("REJECT")
@@ -376,7 +387,10 @@ test("invalid delivery without any real rejection is retried, never sent to a fi
     { ...h, log: (message) => logs.push(message) },
     (request) => {
       labels.push(request.label)
-      return labels.length === total ? null : accept(request)
+      if (labels.length === total) {
+        return null
+      }
+      return accept(request)
     },
   )
   expect(verdict).toBeNull()
@@ -412,9 +426,15 @@ test.each(["missing", "wrong", "oversized", "blank"])(
     await expect(
       boundedIntegrationReview(h, (request) => {
         calls += 1
+        let reviewId: string | undefined = request.id
+        if (kind === "missing") {
+          reviewId = undefined
+        } else if (kind === "wrong") {
+          reviewId = "stale"
+        }
         return {
           ...accept(request),
-          review_id: kind === "missing" ? undefined : kind === "wrong" ? "stale" : request.id,
+          review_id: reviewId,
           summary:
             new Map([
               ["oversized", "x".repeat(MAX_INTEGRATION_PACKET_BYTES)],
@@ -435,14 +455,15 @@ test.each(["original", "chunk", "manifest"])(
       boundedIntegrationReview(h, async (request) => {
         const path = MANIFEST_PATH.exec(request.packet)![1]!
         const manifest = JSON.parse(await readFile(path, "utf8"))
-        await writeFile(
-          kind === "manifest"
-            ? path
-            : kind === "original"
-              ? manifest.original.file
-              : manifest.chunks[0].evidence.file,
-          "forged evidence",
-        )
+        let target: string
+        if (kind === "manifest") {
+          target = path
+        } else if (kind === "original") {
+          target = manifest.original.file
+        } else {
+          target = manifest.chunks[0].evidence.file
+        }
+        await writeFile(target, "forged evidence")
         return accept(request)
       }),
     ).rejects.toThrow("evidence changed")

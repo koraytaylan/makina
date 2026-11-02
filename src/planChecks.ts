@@ -94,12 +94,13 @@ function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
 }
 
 function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {
-  return setup?.length
-    ? gates.map((gate) => ({
-        ...gate,
-        setup: mergeChecks(setup, gate.setup ?? [], "shared setup checks"),
-      }))
-    : gates
+  if (setup?.length) {
+    return gates.map((gate) => ({
+      ...gate,
+      setup: mergeChecks(setup, gate.setup ?? [], "shared setup checks"),
+    }))
+  }
+  return gates
 }
 
 /** Integration proofs plus preflight checks: the task-independent part of an architect's authority. */

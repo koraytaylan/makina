@@ -18,7 +18,10 @@ function canonicalTouch(path: string): string {
     .normalize(path)
     .replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
     .replace(TRAILING_SLASHES_PATTERN, "")
-  return normalized === "" ? REPOSITORY_ROOT : normalized
+  if (normalized === "") {
+    return REPOSITORY_ROOT
+  }
+  return normalized
 }
 
 function isGlob(path: string): boolean {

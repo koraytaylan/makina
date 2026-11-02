@@ -634,10 +634,12 @@ test("an unconfirmed architect interrupt poisons the task even after the checkou
     return "Tried to continue."
   }, worktree)
   const { interrupt } = h.api
-  h.api.interrupt = (input, options) =>
-    input.sessionID === "architect"
-      ? Promise.reject(new Error("host cancellation request failed"))
-      : (interrupt?.(input, options) ?? Promise.resolve())
+  h.api.interrupt = (input, options) => {
+    if (input.sessionID === "architect") {
+      return Promise.reject(new Error("host cancellation request failed"))
+    }
+    return interrupt?.(input, options) ?? Promise.resolve()
+  }
   let advances = 0
   await expect(
     driveTaskOrchestrator(
@@ -678,10 +680,12 @@ test("an unconfirmed interrupt over an unrestorable mutation keeps both refusal 
     )
     return "Tried to continue."
   }, worktree)
-  h.api.interrupt = ({ sessionID }) =>
-    sessionID === "architect"
-      ? Promise.reject(new Error("host cancellation request failed"))
-      : Promise.resolve()
+  h.api.interrupt = ({ sessionID }) => {
+    if (sessionID === "architect") {
+      return Promise.reject(new Error("host cancellation request failed"))
+    }
+    return Promise.resolve()
+  }
   await expect(driveTaskOrchestrator(h.task, driver())).rejects.toThrow("; also ")
 })
 

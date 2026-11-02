@@ -31,6 +31,8 @@ import {
   isImplementationRole,
   isTaskKind,
   PLAN_STATUSES,
+  type ExecutionCheck,
+  type Gate,
   type Plan,
   type PlanStatus,
   TASK_STATUSES,
@@ -116,8 +118,16 @@ function packetFilenameId(name: string): string | undefined {
 
 /** Normalize the common authoring synonym to the factory's canonical status. */
 function normalizeTaskStatus(value: unknown): TaskStatus | undefined {
-  const status = value === "planned" ? "todo" : value
-  return TASK_STATUSES.includes(status as TaskStatus) ? (status as TaskStatus) : undefined
+  let status: unknown
+  if (value === "planned") {
+    status = "todo"
+  } else {
+    status = value
+  }
+  if (TASK_STATUSES.includes(status as TaskStatus)) {
+    return status as TaskStatus
+  }
+  return undefined
 }
 
 /** Normalize the common authoring synonyms to the factory's canonical plan status. */
@@ -126,13 +136,18 @@ function normalizePlanStatus(value: unknown): PlanStatus | undefined {
     return undefined
   }
   const key = value.trim().toLowerCase().replace(STATUS_SEPARATOR_PATTERN, "_")
-  const status =
-    key === "planned" || key === "not_started"
-      ? "todo"
-      : key === "done" || key === "complete"
-        ? "completed"
-        : key
-  return PLAN_STATUSES.includes(status as PlanStatus) ? (status as PlanStatus) : undefined
+  let status: string
+  if (key === "planned" || key === "not_started") {
+    status = "todo"
+  } else if (key === "done" || key === "complete") {
+    status = "completed"
+  } else {
+    status = key
+  }
+  if (PLAN_STATUSES.includes(status as PlanStatus)) {
+    return status as PlanStatus
+  }
+  return undefined
 }
 
 /** A document's opening YAML frontmatter mapping and the text after its closing delimiter. */
@@ -165,9 +180,10 @@ function readFrontmatter(text: string): Frontmatter | undefined {
  * comment-only block, a list) keeps its own message.
  */
 function frontmatterFailure(error: unknown): string {
-  return error instanceof PlanError
-    ? errorMessage(error)
-    : `frontmatter is not valid YAML: ${errorMessage(error)}`
+  if (error instanceof PlanError) {
+    return errorMessage(error)
+  }
+  return `frontmatter is not valid YAML: ${errorMessage(error)}`
 }
 
 /** A plan's own proof declarations, holding only the fields PLAN.md defines. */
@@ -195,12 +211,23 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
     return emptyPlanDocument([`${PLAN_SCOPE_DOCUMENT}: ${frontmatterFailure(error)}`])
   }
   if (!document) {
-    return emptyPlanDocument(authoring ? [`${PLAN_SCOPE_DOCUMENT}: missing YAML frontmatter`] : [])
+    let choice2: string[]
+    if (authoring) {
+      choice2 = [`${PLAN_SCOPE_DOCUMENT}: missing YAML frontmatter`]
+    } else {
+      choice2 = []
+    }
+    return emptyPlanDocument(choice2)
   }
   const { meta } = document
   const issues: string[] = []
   const proofs = parseDocumentChecks(meta, issues)
-  const status = meta.status === undefined ? "todo" : normalizePlanStatus(meta.status)
+  let status: "failed" | "todo" | "in_progress" | "completed" | undefined
+  if (meta.status === undefined) {
+    status = "todo"
+  } else {
+    status = normalizePlanStatus(meta.status)
+  }
   if (!status) {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: status must be one of ${PLAN_STATUSES.join(", ")}`)
   }
@@ -219,9 +246,15 @@ function parsePlanText(text: string, authoring: boolean): PlanDocument {
   if (authoring) {
     issues.push(...planAuthoringIssues(meta))
   }
+  let choice: string[]
+  if (Array.isArray(dependsOn)) {
+    choice = dependsOn as string[]
+  } else {
+    choice = []
+  }
   return {
     status: status ?? "todo",
-    dependsOn: Array.isArray(dependsOn) ? (dependsOn as string[]) : [],
+    dependsOn: choice,
     issues,
     proofs,
     toolchains,
@@ -261,7 +294,13 @@ function parseProofField<T>(
     return parse()
   } catch (error) {
     const message = errorMessage(error)
-    report(message.startsWith(field) ? message : `${field}: ${message}`)
+    let choice3: string
+    if (message.startsWith(field)) {
+      choice3 = message
+    } else {
+      choice3 = `${field}: ${message}`
+    }
+    report(choice3)
     return undefined
   }
 }
@@ -286,11 +325,35 @@ function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]): P
     () => parseExecutionChecks(meta.execution_checks),
     report,
   )
+  let choice4: { checks: Gate[] } | {}
+  if (checks) {
+    choice4 = { checks }
+  } else {
+    choice4 = {}
+  }
+  let choice5: { preflightChecks: Gate[] } | {}
+  if (preflightChecks) {
+    choice5 = { preflightChecks }
+  } else {
+    choice5 = {}
+  }
+  let choice6: { setupChecks: Gate[] } | {}
+  if (setupChecks) {
+    choice6 = { setupChecks }
+  } else {
+    choice6 = {}
+  }
+  let choice7: { executionChecks: ExecutionCheck[] } | {}
+  if (executionChecks) {
+    choice7 = { executionChecks }
+  } else {
+    choice7 = {}
+  }
   return {
-    ...(checks ? { checks } : {}),
-    ...(preflightChecks ? { preflightChecks } : {}),
-    ...(setupChecks ? { setupChecks } : {}),
-    ...(executionChecks ? { executionChecks } : {}),
+    ...choice4,
+    ...choice5,
+    ...choice6,
+    ...choice7,
   }
 }
 
@@ -321,11 +384,14 @@ function gateEntryKeyIssues(value: unknown, field: string): string[] {
   if (!Array.isArray(value)) {
     return []
   }
-  return value.flatMap((entry, index) =>
-    isPlainRecord(entry)
-      ? unknownKeyIssues(entry, GATE_KEY_SET, "key").map((issue) => `${field}[${index}]: ${issue}`)
-      : [],
-  )
+  return value.flatMap((entry, index) => {
+    if (isPlainRecord(entry)) {
+      return unknownKeyIssues(entry, GATE_KEY_SET, "key").map(
+        (issue) => `${field}[${index}]: ${issue}`,
+      )
+    }
+    return []
+  })
 }
 
 /** Authoring-only typo issues for every listed proof field of a document's frontmatter. */
@@ -385,17 +451,28 @@ async function validatePlan(
       `plan has no ${TASK_PACKETS_DIRECTORY}/ directory — historical monolithic task-list plans are inert records, not executable inputs`,
     )
   }
-  const scope = entries.includes(PLAN_SCOPE_DOCUMENT)
-    ? await readPlanFile(planDir, PLAN_SCOPE_DOCUMENT, issues)
-    : undefined
-  const planDoc = scope === undefined ? emptyPlanDocument() : parsePlanText(scope, authoring)
+  let scope: string | undefined
+  if (entries.includes(PLAN_SCOPE_DOCUMENT)) {
+    scope = await readPlanFile(planDir, PLAN_SCOPE_DOCUMENT, issues)
+  } else {
+    scope = undefined
+  }
+  let planDoc: PlanDocument
+  if (scope === undefined) {
+    planDoc = emptyPlanDocument()
+  } else {
+    planDoc = parsePlanText(scope, authoring)
+  }
   issues.push(...planDoc.issues)
   if (planDoc.dependsOn.includes(basename(planDir))) {
     issues.push(`${PLAN_SCOPE_DOCUMENT}: a plan cannot depend on itself`)
   }
-  const architectureText = entries.includes(PLAN_ARCHITECTURE_DOCUMENT)
-    ? await readPlanFile(planDir, PLAN_ARCHITECTURE_DOCUMENT, issues)
-    : undefined
+  let architectureText: string | undefined
+  if (entries.includes(PLAN_ARCHITECTURE_DOCUMENT)) {
+    architectureText = await readPlanFile(planDir, PLAN_ARCHITECTURE_DOCUMENT, issues)
+  } else {
+    architectureText = undefined
+  }
   // An absent or unreadable ARCHITECTURE.md already has its own issue; do not add missing-section noise.
   if (architectureText !== undefined) {
     issues.push(...architectureIssues(architectureText))
@@ -535,7 +612,12 @@ async function loadPlanTasks(
     files.map((name) => parseTask(join(taskDir, name), name, authoring)),
   )
   const tasks: Task[] = []
-  const issues = files.length === 0 ? ["plan has no task documents"] : []
+  let issues: string[]
+  if (files.length === 0) {
+    issues = ["plan has no task documents"]
+  } else {
+    issues = []
+  }
   const seen = new Set<string>()
   for (const result of results) {
     issues.push(...result.issues)
@@ -643,7 +725,10 @@ function proseText(markdown: string): string {
 
 /** The H2 heading's own name, or `undefined` for any other line. */
 function h2Name(line: string): string | undefined {
-  return H2_HEADING_PATTERN.test(line) ? line.slice(2).trim() : undefined
+  if (H2_HEADING_PATTERN.test(line)) {
+    return line.slice(2).trim()
+  }
+  return undefined
 }
 
 /** Whether an H2 heading names the section, optionally followed by a non-word qualifier. */
@@ -714,7 +799,10 @@ function stepsSection(body: string): string | undefined {
   }
   const rest = body.slice(start.index + start[0].length)
   const end = rest.search(SECTION_BOUNDARY_PATTERN)
-  return end === -1 ? rest : rest.slice(0, end)
+  if (end === -1) {
+    return rest
+  }
+  return rest.slice(0, end)
 }
 
 /**
@@ -724,9 +812,15 @@ function stepsSection(body: string): string | undefined {
  */
 function orderedSteps(prose: string): { section: string | undefined; count: number } {
   const section = stepsSection(prose)
+  let choice8: number
+  if (section === undefined) {
+    choice8 = 0
+  } else {
+    choice8 = [...section.matchAll(NUMBERED_STEP_PATTERN)].length
+  }
   return {
     section,
-    count: section === undefined ? 0 : [...section.matchAll(NUMBERED_STEP_PATTERN)].length,
+    count: choice8,
   }
 }
 
@@ -766,7 +860,12 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
       )
     }
   }
-  const packageProof = authoring ? PACKAGE_PROOF_PATTERN : CARGO_PACKAGE_PROOF_PATTERN
+  let packageProof: RegExp
+  if (authoring) {
+    packageProof = PACKAGE_PROOF_PATTERN
+  } else {
+    packageProof = CARGO_PACKAGE_PROOF_PATTERN
+  }
   if ([...task.doneWhen.matchAll(packageProof)].length >= 2) {
     issues.push(
       `task '${task.id}': one Done when naming two independently runnable package proofs — those are two tasks`,
@@ -814,9 +913,12 @@ function sharedClaim(
   for (const left of task.touches) {
     for (const right of other.touches) {
       if (!(isLockfile(left) || isLockfile(right))) {
-        const conflict = authoring
-          ? touchesOverlap(canonicalTouch(left), canonicalTouch(right))
-          : left === right
+        let conflict: boolean
+        if (authoring) {
+          conflict = touchesOverlap(canonicalTouch(left), canonicalTouch(right))
+        } else {
+          conflict = left === right
+        }
         if (conflict) {
           return { left, right }
         }
@@ -842,10 +944,12 @@ function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
       ) {
         const shared = sharedClaim(task, other, authoring)
         if (shared) {
-          const claim =
-            canonicalTouch(shared.left) === canonicalTouch(shared.right)
-              ? `both claim '${shared.left}'`
-              : `claim overlapping paths '${shared.left}' and '${shared.right}'`
+          let claim: string
+          if (canonicalTouch(shared.left) === canonicalTouch(shared.right)) {
+            claim = `both claim '${shared.left}'`
+          } else {
+            claim = `claim overlapping paths '${shared.left}' and '${shared.right}'`
+          }
           issues.push(
             `tasks '${task.id}' and '${other.id}' ${claim} — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split`,
           )
@@ -859,7 +963,10 @@ function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
 /** New authored plans must be unattended factory implementation, never external gates. */
 function gatedTaskIssue(plan: Plan): string | undefined {
   const gated = plan.tasks.find((task) => task.gated)
-  return gated ? gatedTaskMessage(gated) : undefined
+  if (gated) {
+    return gatedTaskMessage(gated)
+  }
+  return undefined
 }
 
 /** The authoring refusal for one gated task, shared by `gatedTaskIssue` and authoring validation. */
@@ -876,9 +983,13 @@ async function loadPlan(planDir: string): Promise<Plan> {
   // Reading/recovering an older contract must not require that it is already implementation-ready.
   const { plan, issues } = await validatePlan(planDir, { authoring: false })
   if (!plan) {
-    throw new PlanError(
-      issues.length > 1 ? `${issues[0]} (+${issues.length - 1} more issue(s))` : issues[0],
-    )
+    let choice9: string
+    if (issues.length > 1) {
+      choice9 = `${issues[0]} (+${issues.length - 1} more issue(s))`
+    } else {
+      choice9 = issues[0]
+    }
+    throw new PlanError(choice9)
   }
   return plan
 }
@@ -909,7 +1020,12 @@ async function parseTask(path: string, name: string, authoring: boolean): Promis
   const { meta, body } = document
   // Every independent issue is collected; only a missing or unparsable header stops early.
   const filenameId = packetFilenameId(name)
-  const issues = filenameId === undefined ? [where("task filename must be WWSS-task-id.md")] : []
+  let issues: string[]
+  if (filenameId === undefined) {
+    issues = [where("task filename must be WWSS-task-id.md")]
+  } else {
+    issues = []
+  }
   // Authoring holds new packets to the strict id grammar; structural loading keeps older names repairable.
   if (authoring && filenameId !== undefined && !packetFilenamePattern.test(name)) {
     issues.push(
@@ -955,10 +1071,28 @@ function parseTaskProofs(
   if (role !== undefined && !isImplementationRole(role)) {
     report("role must be developer or architect")
   }
+  let choice10: { checks: Gate[] } | {}
+  if (checks) {
+    choice10 = { checks }
+  } else {
+    choice10 = {}
+  }
+  let choice11: { setupChecks: Gate[] } | {}
+  if (setupChecks) {
+    choice11 = { setupChecks }
+  } else {
+    choice11 = {}
+  }
+  let choice12: { role: "architect" | "developer" } | {}
+  if (isImplementationRole(role)) {
+    choice12 = { role }
+  } else {
+    choice12 = {}
+  }
   return {
-    ...(checks ? { checks } : {}),
-    ...(setupChecks ? { setupChecks } : {}),
-    ...(isImplementationRole(role) ? { role } : {}),
+    ...choice10,
+    ...choice11,
+    ...choice12,
     issues,
   }
 }
@@ -974,12 +1108,27 @@ function validateTaskMetadata(
   where: (message: string) => string,
   authoring: boolean,
 ): { fields?: TaskMetadataFields; issues: string[] } {
-  const id = typeof meta.id === "string" && meta.id.trim() !== "" ? meta.id : undefined
+  let id: string | undefined
+  if (typeof meta.id === "string" && meta.id.trim() !== "") {
+    id = meta.id
+  } else {
+    id = undefined
+  }
   const status = normalizeTaskStatus(meta.status)
   const dependsOn = meta.depends_on ?? []
   const touches = meta.touches ?? []
-  const mergedAs = typeof meta.merged_as === "string" ? meta.merged_as : ""
-  const kind = isTaskKind(meta.kind) ? meta.kind : undefined
+  let mergedAs: string
+  if (typeof meta.merged_as === "string") {
+    mergedAs = meta.merged_as
+  } else {
+    mergedAs = ""
+  }
+  let kind: "task" | "chore" | undefined
+  if (isTaskKind(meta.kind)) {
+    kind = meta.kind
+  } else {
+    kind = undefined
+  }
   const issues = [
     ...metadataIdentityIssues({ meta, id, filenameId, where, authoring }),
     ...metadataStateIssues({ meta, status, dependsOn, touches, where }),
@@ -1175,7 +1324,12 @@ function withFrontmatter(text: string, updates: Record<string, string>): string 
     throw new PlanError("missing frontmatter")
   }
   // The opening delimiter decides the line ending, so a CRLF record never gains bare LF lines.
-  const eol = match[0].startsWith("---\r\n") ? "\r\n" : "\n"
+  let eol: "\r\n" | "\n"
+  if (match[0].startsWith("---\r\n")) {
+    eol = "\r\n"
+  } else {
+    eol = "\n"
+  }
   // An immediately closed block (`---` then `---`) leaves the group unset: its first key opens it.
   let frontmatter = match.groups?.frontmatter
   for (const [key, value] of Object.entries(updates)) {
@@ -1186,9 +1340,11 @@ function withFrontmatter(text: string, updates: Record<string, string>): string 
       frontmatter = line
     } else {
       // A replacer function keeps `$` in the serialized value literal.
-      frontmatter = pattern.test(frontmatter)
-        ? frontmatter.replace(pattern, () => line)
-        : `${frontmatter}${eol}${line}`
+      if (pattern.test(frontmatter)) {
+        frontmatter = frontmatter.replace(pattern, () => line)
+      } else {
+        frontmatter = `${frontmatter}${eol}${line}`
+      }
     }
   }
   if (frontmatter === undefined) {
@@ -1215,9 +1371,10 @@ function withFrontmatterBlock(
   if (frontmatterHeaderPattern.test(text)) {
     return withFrontmatter(text, updates)
   }
-  return Object.keys(updates).length === 0
-    ? text
-    : withFrontmatter(`---${eol}---${eol}${text}`, updates)
+  if (Object.keys(updates).length === 0) {
+    return text
+  }
+  return withFrontmatter(`---${eol}---${eol}${text}`, updates)
 }
 
 /**

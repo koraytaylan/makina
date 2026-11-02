@@ -71,7 +71,10 @@ export function findSequentially<T, R>(
       return
     }
     const found = await visit(snapshot[index] as T, index)
-    return found === undefined ? REPEAT : found
+    if (found === undefined) {
+      return REPEAT
+    }
+    return found
   })
 }
 
@@ -129,9 +132,12 @@ export async function mapBounded<T, R>(
   const results = new Array<R>(items.length)
   const width = Math.min(Math.max(1, Math.floor(limit)), items.length)
   const siblings = new AbortController()
-  const signal = options.parent
-    ? AbortSignal.any([options.parent, siblings.signal])
-    : siblings.signal
+  let signal: AbortSignal
+  if (options.parent) {
+    signal = AbortSignal.any([options.parent, siblings.signal])
+  } else {
+    signal = siblings.signal
+  }
   let failure: { error: unknown } | undefined
   let completed = 0
   let next = 0

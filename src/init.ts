@@ -60,15 +60,26 @@ async function initializeMakina(
   )
   const guidePath = `${PLAN_RECORDS_ROOT}/${PLAN_GUIDE_FILE}`
   const ignorePath = `${MAKINA_DIR}/.gitignore`
-  const paths = [
-    ...(guide === "created" ? [guidePath] : []),
-    ...(ignore === "created" ? [ignorePath] : []),
-  ]
+  let choice: string[]
+  if (guide === "created") {
+    choice = [guidePath]
+  } else {
+    choice = []
+  }
+  let choice2: string[]
+  if (ignore === "created") {
+    choice2 = [ignorePath]
+  } else {
+    choice2 = []
+  }
+  const paths = [...choice, ...choice2]
   await commitScaffold(root, paths)
-  const committed =
-    paths.length > 0
-      ? `committed ${paths.join(" and ")} on ${DEFAULT_BASE_BRANCH} as "${SCAFFOLD_COMMIT_SUBJECT}"`
-      : "nothing new to commit"
+  let committed: string
+  if (paths.length > 0) {
+    committed = `committed ${paths.join(" and ")} on ${DEFAULT_BASE_BRANCH} as "${SCAFFOLD_COMMIT_SUBJECT}"`
+  } else {
+    committed = "nothing new to commit"
+  }
   return {
     directory: root,
     report: `Makina initialized in ${root}; ${guidePath} ${guide}, ${ignorePath} ${ignore}; ${committed}.`,
@@ -117,7 +128,12 @@ async function initializationDirectory(
   }
   await mkdir(root, { recursive: true })
   const found = await tryRepositoryRoot(root)
-  const target = !folder && found !== undefined ? found : root
+  let target: string
+  if (!folder && found !== undefined) {
+    target = found
+  } else {
+    target = root
+  }
   return { root: target, isRoot: found === target }
 }
 

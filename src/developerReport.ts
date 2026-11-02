@@ -125,13 +125,15 @@ function parseDeveloperReport(text: string): DeveloperReport | null {
     return null
   }
   if (report.status === "FAILED") {
-    return report.reason.trim() !== "" && report.failed.length > 0
-      ? withoutNullBlocker(report)
-      : null
+    if (report.reason.trim() !== "" && report.failed.length > 0) {
+      return withoutNullBlocker(report)
+    }
+    return null
   }
-  return report.reason.trim() === "" && report.failed.length === 0
-    ? withoutNullBlocker(report)
-    : null
+  if (report.reason.trim() === "" && report.failed.length === 0) {
+    return withoutNullBlocker(report)
+  }
+  return null
 }
 
 /** JSON null spells an absent optional blocker; only a FAILED report may claim a plan blocker. */
@@ -146,7 +148,10 @@ function absentOrPlanBlocker(report: DeveloperReport): boolean {
 /** Drop an explicit null blocker so the returned report carries only `"plan"` or no key. */
 function withoutNullBlocker(report: DeveloperReport): DeveloperReport {
   const { blocker, ...fields } = report
-  return blocker === "plan" ? { ...fields, blocker } : fields
+  if (blocker === "plan") {
+    return { ...fields, blocker }
+  }
+  return fields
 }
 
 export { parseDeveloperReport }

@@ -56,7 +56,10 @@ function stamp(): string {
  * never mixes bare LF lines into a CRLF record.
  */
 function documentLineEnding(text: string): "\r\n" | "\n" {
-  return text.includes("\r\n") ? "\r\n" : "\n"
+  if (text.includes("\r\n")) {
+    return "\r\n"
+  }
+  return "\n"
 }
 
 /** The roll-up board cell for a completed plan. */
@@ -74,7 +77,10 @@ function frontmatter(
 ): { meta: Record<string, unknown> } | { invalid: string } | undefined {
   try {
     const document = readFrontmatter(text)
-    return document === undefined ? undefined : { meta: document.meta }
+    if (document === undefined) {
+      return undefined
+    }
+    return { meta: document.meta }
   } catch (error) {
     return { invalid: frontmatterFailure(error) }
   }
@@ -89,7 +95,10 @@ async function readRecordText(path: string): Promise<string | undefined | { unre
   try {
     return await readFile(path, "utf8")
   } catch (error) {
-    return isAbsentPathError(error) ? undefined : { unreadable: errorCode(error) }
+    if (isAbsentPathError(error)) {
+      return undefined
+    }
+    return { unreadable: errorCode(error) }
   }
 }
 
@@ -127,11 +136,17 @@ function factoryRunsSections(text: string): FactoryRunsSections {
   }
   const rest = text.slice(match.index + match[0].length)
   const next = rest.search(sectionHeadingPattern)
+  let runs = rest
+  let after = ""
+  if (next !== -1) {
+    runs = rest.slice(0, next)
+    after = rest.slice(next)
+  }
   return {
     before: text.slice(0, match.index),
     heading: match[0],
-    runs: next === -1 ? rest : rest.slice(0, next),
-    after: next === -1 ? "" : rest.slice(next),
+    runs,
+    after,
   }
 }
 
@@ -150,7 +165,13 @@ async function recordPlanRun(planDir: string, line: string): Promise<void> {
     text = `${text.replace(trailingLineBreaksPattern, eol)}${eol}## Factory runs${eol}${eol}${entry}${eol}`
   } else {
     const runs = `${sections.runs.replace(trailingLineBreaksPattern, eol)}${entry}${eol}`
-    text = `${sections.before}${sections.heading}${runs}${sections.after === "" ? "" : `${eol}${sections.after}`}`
+    let choice: string
+    if (sections.after === "") {
+      choice = ""
+    } else {
+      choice = `${eol}${sections.after}`
+    }
+    text = `${sections.before}${sections.heading}${runs}${choice}`
   }
   await writeFile(path, text)
 }
@@ -183,13 +204,25 @@ function rawStatus(value: unknown): string | undefined {
   if (value === undefined || value === null) {
     return undefined
   }
-  const raw = (typeof value === "string" ? value : JSON.stringify(value)).trim()
-  return raw === "" ? undefined : raw
+  let choice2: string
+  if (typeof value === "string") {
+    choice2 = value
+  } else {
+    choice2 = JSON.stringify(value)
+  }
+  const raw = choice2.trim()
+  if (raw === "") {
+    return undefined
+  }
+  return raw
 }
 
 /** Classify a raw status value, failing closed to `unrecognized`. */
 function statusRecord(raw: string | undefined, status: PlanStatus | undefined): PlanStatusRecord {
-  return status === undefined ? { kind: "unrecognized", raw } : { kind: "status", status }
+  if (status === undefined) {
+    return { kind: "unrecognized", raw }
+  }
+  return { kind: "status", status }
 }
 
 /** Read STATUS.md status and why it is absent; see {@link planStatusRecordFromText}. */
@@ -224,13 +257,22 @@ function planStatusRecordFromText(text: string): PlanStatusRecord {
   if (raw === undefined) {
     return { kind: "unrecognized" }
   }
-  return statusRecord(raw, completeStatusPattern.test(raw) ? "completed" : normalizePlanStatus(raw))
+  let choice3: "todo" | "in_progress" | "failed" | "completed" | undefined
+  if (completeStatusPattern.test(raw)) {
+    choice3 = "completed"
+  } else {
+    choice3 = normalizePlanStatus(raw)
+  }
+  return statusRecord(raw, choice3)
 }
 
 /** Read STATUS.md status, `undefined` when the record is absent, unreadable or its status is unrecognized. */
 async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
   const record = await readPlanStatusRecord(planDir)
-  return record.kind === "status" ? record.status : undefined
+  if (record.kind === "status") {
+    return record.status
+  }
+  return undefined
 }
 
 /** Why a plan's own STATUS.md yields no status, for a refusal; `undefined` when it does. */
@@ -244,9 +286,10 @@ function planStatusRecordProblem(slug: string, record: PlanStatusRecord): string
   if (record.invalid !== undefined) {
     return `${slug}/${PLAN_STATUS_DOCUMENT} ${record.invalid}`
   }
-  return record.raw === undefined
-    ? `${slug}/${PLAN_STATUS_DOCUMENT} has no status`
-    : `${slug}/${PLAN_STATUS_DOCUMENT} status '${record.raw}' is not a recognized plan status`
+  if (record.raw === undefined) {
+    return `${slug}/${PLAN_STATUS_DOCUMENT} has no status`
+  }
+  return `${slug}/${PLAN_STATUS_DOCUMENT} status '${record.raw}' is not a recognized plan status`
 }
 
 /**
@@ -256,9 +299,19 @@ function planStatusRecordProblem(slug: string, record: PlanStatusRecord): string
  */
 function tableLineCells(line: string): string[] {
   const cells = line.trim().split(tableCellSeparatorPattern)
-  return cells
-    .slice(cells[0] === "" ? 1 : 0, cells.length > 1 && cells.at(-1) === "" ? -1 : undefined)
-    .map((cell) => cell.trim())
+  let choice4: 0 | 1
+  if (cells[0] === "") {
+    choice4 = 1
+  } else {
+    choice4 = 0
+  }
+  let choice5: -1 | undefined
+  if (cells.length > 1 && cells.at(-1) === "") {
+    choice5 = -1
+  } else {
+    choice5 = undefined
+  }
+  return cells.slice(choice4, choice5).map((cell) => cell.trim())
 }
 
 /**
@@ -269,7 +322,10 @@ function tableLineCells(line: string): string[] {
  */
 function rollupCells(line: string): string[] | undefined {
   const inner = tableLineCells(line)
-  return inner.length >= ROLLUP_COLUMNS ? ["", ...inner] : undefined
+  if (inner.length >= ROLLUP_COLUMNS) {
+    return ["", ...inner]
+  }
+  return undefined
 }
 
 /**
@@ -285,7 +341,10 @@ function rollupRowPlan(cells: string[]): string | undefined {
     }
   }
   const title = cells[ROLLUP_TITLE_CELL]
-  return planDirectoryPattern.test(title) ? title : undefined
+  if (planDirectoryPattern.test(title)) {
+    return title
+  }
+  return undefined
 }
 
 /** Where a plan's roll-up row is: its line index, absent, or ambiguous between several rows. */
@@ -381,9 +440,20 @@ function boardWithRow(text: string, row: string): string {
   const end = rollupTableEnd(lines)
   if (end === undefined) {
     const body = text.replace(trailingLineBreaksPattern, "")
-    return `${body === "" ? "" : `${body}${eol}${eol}`}${rollupTable(eol, row)}`
+    let choice6: string
+    if (body === "") {
+      choice6 = ""
+    } else {
+      choice6 = `${body}${eol}${eol}`
+    }
+    return `${choice6}${rollupTable(eol, row)}`
   }
-  const carriageReturn = eol === "\r\n" ? "\r" : ""
+  let carriageReturn: "" | "\r"
+  if (eol === "\r\n") {
+    carriageReturn = "\r"
+  } else {
+    carriageReturn = ""
+  }
   if (end === lines.length - 1) {
     // The table ends the file without a line break: terminate it, then the new row.
     lines[end] = `${lines[end]}${carriageReturn}`
@@ -417,7 +487,10 @@ function rollupCellStatus(cell: string): PlanStatus {
   if (failedStatusPattern.test(cell)) {
     return "failed"
   }
-  return normalizePlanStatus(cell) === "in_progress" ? "in_progress" : "todo"
+  if (normalizePlanStatus(cell) === "in_progress") {
+    return "in_progress"
+  }
+  return "todo"
 }
 
 /**
@@ -451,7 +524,12 @@ async function recordRollupRow(
     cells[ROLLUP_TASKS_CELL] = tasks
     // Rebuild from the inner cells, each with its escapes unchanged, closing with one pipe
     // even for a row written without one and keeping a CRLF board's carriage return.
-    const carriageReturn = lines[location.index].endsWith("\r") ? "\r" : ""
+    let carriageReturn: "" | "\r"
+    if (lines[location.index].endsWith("\r")) {
+      carriageReturn = "\r"
+    } else {
+      carriageReturn = ""
+    }
     lines[location.index] = `| ${cells.slice(1).join(" | ")} |${carriageReturn}`
     await writeFile(path, lines.join("\n"))
     return
@@ -480,7 +558,12 @@ interface PlanStatusAssessment {
  * misnames what the row says; the reading is added only when it differs.
  */
 function unalignedDetail(slug: string, own: PlanStatus, cell: string, rollup: PlanStatus): string {
-  const reading = normalizePlanStatus(cell) === rollup ? "" : ` reads as '${rollup}'`
+  let reading: string
+  if (normalizePlanStatus(cell) === rollup) {
+    reading = ""
+  } else {
+    reading = ` reads as '${rollup}'`
+  }
   return `${slug} is unaligned: ${PLAN_STATUS_DOCUMENT} says '${own}' but the roll-up row status '${cell}'${reading}`
 }
 
@@ -495,7 +578,12 @@ async function assessPlanCompletion(root: string, slug: string): Promise<PlanSta
     readPlanStatusRecord(dir),
     readRollupRow(root, slug),
   ])
-  const own = record.kind === "status" ? record.status : undefined
+  let own: "failed" | "todo" | "in_progress" | "completed" | undefined
+  if (record.kind === "status") {
+    own = record.status
+  } else {
+    own = undefined
+  }
   if (location.kind === "ambiguous") {
     return {
       own,
@@ -503,8 +591,18 @@ async function assessPlanCompletion(root: string, slug: string): Promise<PlanSta
       detail: `${slug} has ${location.rows} ambiguous rows in ${PLAN_ROLLUP_RECORD}`,
     }
   }
-  const cell = location.kind === "row" ? location.cells[ROLLUP_STATUS_CELL].trim() : ""
-  const rollup = location.kind === "row" ? rollupCellStatus(cell) : undefined
+  let cell: string
+  if (location.kind === "row") {
+    cell = location.cells[ROLLUP_STATUS_CELL].trim()
+  } else {
+    cell = ""
+  }
+  let rollup: "failed" | "todo" | "in_progress" | "completed" | undefined
+  if (location.kind === "row") {
+    rollup = rollupCellStatus(cell)
+  } else {
+    rollup = undefined
+  }
   if (own === undefined || rollup === undefined) {
     // Name every absent or unreadable record, so fixing one never meets a second refusal for the other;
     // an existing STATUS.md is never reported missing, only its unrecognized status.
@@ -515,13 +613,16 @@ async function assessPlanCompletion(root: string, slug: string): Promise<PlanSta
     if (location.kind === "missing") {
       absent.push(PLAN_ROLLUP_RECORD)
     }
-    const problems = [
-      ...(absent.length > 0 ? [`missing completion record in ${absent.join(" and ")}`] : []),
+    const problems: string[] = []
+    if (absent.length > 0) {
+      problems.push(`missing completion record in ${absent.join(" and ")}`)
+    }
+    problems.push(
       ...[planStatusRecordProblem(slug, record)].filter((problem) => problem !== undefined),
-      ...(location.kind === "unreadable"
-        ? [`${PLAN_ROLLUP_RECORD} is unreadable (${location.code})`]
-        : []),
-    ]
+    )
+    if (location.kind === "unreadable") {
+      problems.push(`${PLAN_ROLLUP_RECORD} is unreadable (${location.code})`)
+    }
     return { own, rollup, completed: false, detail: problems.join("; ") }
   }
   if (own !== rollup) {
@@ -550,7 +651,13 @@ async function planStatusError(
         return { dep, directory, detail: undefined }
       }
       const assessment = await assessPlanCompletion(root, dep)
-      return { dep, directory, detail: assessment.completed ? undefined : assessment.detail }
+      let choice8: string | undefined
+      if (assessment.completed) {
+        choice8 = undefined
+      } else {
+        choice8 = assessment.detail
+      }
+      return { dep, directory, detail: choice8 }
     }),
   )
   for (const { dep, directory, detail } of dependencies) {
@@ -595,7 +702,12 @@ async function unfinishedDependencyEvidence(
       return { dep, assessment: await assessPlanCompletion(root, dep) }
     }),
   )
-  const known = states.flatMap((state) => (state === null ? [] : [state]))
+  const known = states.flatMap((state) => {
+    if (state === null) {
+      return []
+    }
+    return [state]
+  })
   if (known.length !== dependsOn.length) {
     return undefined
   }
@@ -628,9 +740,15 @@ async function planDirectoryState(
   const path = planDirPath(root, dep)
   try {
     // One stat both classifies absence and checks the kind, leaving no window between two calls.
-    return (await stat(path)).isDirectory() ? "directory" : "missing"
+    if ((await stat(path)).isDirectory()) {
+      return "directory"
+    }
+    return "missing"
   } catch (error) {
-    return isAbsentPathError(error) ? "missing" : { unreadable: errorCode(error) }
+    if (isAbsentPathError(error)) {
+      return "missing"
+    }
+    return { unreadable: errorCode(error) }
   }
 }
 

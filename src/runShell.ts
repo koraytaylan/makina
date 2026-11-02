@@ -259,7 +259,12 @@ function groupReaper(
     if (final) {
       return
     }
-    const failure = pid ? signalProcessGroup(pid, "SIGKILL") : undefined
+    let failure: string | undefined
+    if (pid) {
+      failure = signalProcessGroup(pid, "SIGKILL")
+    } else {
+      failure = undefined
+    }
     if (failure) {
       diagnostics.push(`gate process group could not be terminated: ${failure}`)
     }
@@ -322,7 +327,7 @@ function shellResult(outcome: {
   return {
     code: status,
     output: [text.trim(), ...lines].filter((line) => line !== "").join("\n"),
-    ...(reason === "timeout" ? { timedOut: true } : {}),
+    ...(reason === "timeout" && { timedOut: true }),
   }
 }
 

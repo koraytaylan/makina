@@ -25,10 +25,12 @@ test("failed reports preserve the cause, everything tried, and specific failed c
 test.each(["COMPLETE", "FAILED"] as const)(
   "prose around a fenced %s report preserves the validated diagnostics",
   (status) => {
-    const report =
-      status === "COMPLETE"
-        ? completeReport("The named proof passed: 1 passed, 0 failed")
-        : failedReport("Run is not resumable", ["Checked baseline"], ["Baseline differs"])
+    let report: string
+    if (status === "COMPLETE") {
+      report = completeReport("The named proof passed: 1 passed, 0 failed")
+    } else {
+      report = failedReport("Run is not resumable", ["Checked baseline"], ["Baseline differs"])
+    }
     expect(
       parseDeveloperReport(
         `All verification finished.\n\n\`\`\`json\n${report}\n\`\`\`\n\nFinal report above.`,

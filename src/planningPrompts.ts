@@ -142,15 +142,45 @@ function planningReviewPrompt(
 ): string {
   const { plan, feedback = "", evidence = "" } = review
   const verify = toolCallName(toolCalling, VERIFY_TOOL)
-  const scope = plan
-    ? `Review ONLY docs/plans/${plan.slug}/ for plan-level correctness: architecture/task alignment, scope coverage, ownership, task prerequisites, invariant closure, actionable packets and proof coverage; verify every task's checks authorize its exact focused Done when through ${verify} without developer/reviewer shell access, PLAN.md checks cover required integration proofs, setup has an authorized owner, and architect takeover can finish within approved scope. Reject missing/no-op proof routes, task-level full-suite requirements, forbidden-shell steps, gated: true tasks, externally owned work, verification/validation/approval-only packets, and tasks no authorized architect can safely complete; every task must implement its outcome with a host-run proof; do not approve on an imagined future configuration or claimed diagnostic evidence. Task authors already own their detailed API research, so reopen details only for a concrete material contradiction. Do not audit other plans or product implementation. Review against the agreed objective and declared scope, invariants and authoring contract; do not invent new product behavior or expand the plan's scope. If the agreement is materially incomplete, report the missing owner decision instead of demanding new implementation scope.`
-    : `Review ONLY the HIGH-LEVEL integration of these agreed plan scopes: ${JSON.stringify(record.plans)}; inspect PLAN.md and the boundary/interface sections of ARCHITECTURE.md, checking missing/duplicate scope, cross-plan dependencies/cycles and incompatible interfaces. Assume each plan's independently reviewed task details are sound; do not reread or re-review task packets unless a concrete cross-plan contradiction requires a targeted reference.`
+  let scope: string
+  if (plan) {
+    scope = `Review ONLY docs/plans/${plan.slug}/ for plan-level correctness: architecture/task alignment, scope coverage, ownership, task prerequisites, invariant closure, actionable packets and proof coverage; verify every task's checks authorize its exact focused Done when through ${verify} without developer/reviewer shell access, PLAN.md checks cover required integration proofs, setup has an authorized owner, and architect takeover can finish within approved scope. Reject missing/no-op proof routes, task-level full-suite requirements, forbidden-shell steps, gated: true tasks, externally owned work, verification/validation/approval-only packets, and tasks no authorized architect can safely complete; every task must implement its outcome with a host-run proof; do not approve on an imagined future configuration or claimed diagnostic evidence. Task authors already own their detailed API research, so reopen details only for a concrete material contradiction. Do not audit other plans or product implementation. Review against the agreed objective and declared scope, invariants and authoring contract; do not invent new product behavior or expand the plan's scope. If the agreement is materially incomplete, report the missing owner decision instead of demanding new implementation scope.`
+  } else {
+    scope = `Review ONLY the HIGH-LEVEL integration of these agreed plan scopes: ${JSON.stringify(record.plans)}; inspect PLAN.md and the boundary/interface sections of ARCHITECTURE.md, checking missing/duplicate scope, cross-plan dependencies/cycles and incompatible interfaces. Assume each plan's independently reviewed task details are sound; do not reread or re-review task packets unless a concrete cross-plan contradiction requires a targeted reference.`
+  }
+  let choice: string
+  if (plan) {
+    choice = `Agreed objective: ${plan.objective}; exact plan prerequisites: ${JSON.stringify(plan.dependsOn)}; verify scope against this agreement, not just against the author's own prose.`
+  } else {
+    choice = ""
+  }
+  let choice2: string
+  if (feedback) {
+    choice2 = `This is a corrective pass: focus on the prior findings and their affected interfaces, trusting unaffected prior work instead of restarting a comprehensive audit; prior feedback: ${feedback}`
+  } else {
+    choice2 = "Initial independent review of this scope."
+  }
+  let choice3: string
+  if (evidence) {
+    choice3 = `Host execution evidence (actual output of the approved witnesses, to audit against source):\n${evidence}`
+  } else {
+    choice3 = ""
+  }
+  let choice4:
+    | ""
+    | "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, audit its baseline preflight witness against the host execution evidence above (actual command output) and the real sources without running anything yourself, and reject any witness whose output is missing, red or inconsistent with source, any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible."
+  if (plan) {
+    choice4 =
+      "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, audit its baseline preflight witness against the host execution evidence above (actual command output) and the real sources without running anything yourself, and reject any witness whose output is missing, red or inconsistent with source, any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible."
+  } else {
+    choice4 = ""
+  }
   return `You are a fresh independent read-only architect on ${record.branch} in ${record.directory}; read applicable guidance.
 ${scope}
-${plan ? `Agreed objective: ${plan.objective}; exact plan prerequisites: ${JSON.stringify(plan.dependsOn)}; verify scope against this agreement, not just against the author's own prose.` : ""}
-${feedback ? `This is a corrective pass: focus on the prior findings and their affected interfaces, trusting unaffected prior work instead of restarting a comprehensive audit; prior feedback: ${feedback}` : "Initial independent review of this scope."}
-${evidence ? `Host execution evidence (actual output of the approved witnesses, to audit against source):\n${evidence}` : ""}
-${plan ? "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, audit its baseline preflight witness against the host execution evidence above (actual command output) and the real sources without running anything yourself, and reject any witness whose output is missing, red or inconsistent with source, any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible." : ""}
+${choice}
+${choice2}
+${choice3}
+${choice4}
 Report ONLY medium, high or critical correctness findings; omit cosmetic/low-severity nitpicks entirely. Never edit, commit, delegate, implement, or change requirements to obtain acceptance.
 Return exactly one JSON object, bare or in one JSON code fence: {"findings":[{"severity":"medium"|"high"|"critical","plan":"numbered-plan-slug","message":"specific evidence and required correction"}]}; findings:[] means ACCEPT with zero blocking findings. Every finding must name an assigned plan; empty, malformed or multiple payloads are not acceptance.`
 }

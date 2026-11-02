@@ -168,7 +168,10 @@ function nativeAdmissions(native: PluginContext["session"]) {
         }
       }
       const value: unknown = Reflect.get(target, key, target)
-      return typeof value === "function" ? value.bind(target) : value
+      if (typeof value === "function") {
+        return value.bind(target)
+      }
+      return value
     },
   })
   return { session, admit }

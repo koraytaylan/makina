@@ -30,7 +30,10 @@ function parseSeverity(value: unknown): Severity | undefined {
     return undefined
   }
   const key = value.trim().toLowerCase()
-  return Object.hasOwn(SEVERITY_SYNONYMS, key) ? SEVERITY_SYNONYMS[key] : undefined
+  if (Object.hasOwn(SEVERITY_SYNONYMS, key)) {
+    return SEVERITY_SYNONYMS[key]
+  }
+  return undefined
 }
 
 /** The first string value among `keys`, so a documented alias still reaches the finding. */
@@ -45,18 +48,31 @@ function firstString(record: Record<string, unknown>, keys: readonly string[]): 
 }
 
 function parseFinding(item: unknown): Finding | null {
-  const finding = isPlainRecord(item) ? item : {}
+  let finding: Record<string, unknown>
+  if (isPlainRecord(item)) {
+    finding = item
+  } else {
+    finding = {}
+  }
   if (typeof finding.title !== "string" || finding.title.trim() === "") {
     return null
+  }
+  let file: string | undefined
+  if (typeof finding.file === "string") {
+    file = finding.file
+  }
+  let fix: string | undefined
+  if (typeof finding.fix === "string") {
+    fix = finding.fix
   }
   return {
     title: finding.title,
     severity: parseSeverity(finding.severity),
-    file: typeof finding.file === "string" ? finding.file : undefined,
+    file,
     // Reviewers following prose sometimes name the evidence key "evidence";
     // keep it rather than silently dropping what the fixer must act on.
     note: firstString(finding, ["note", "evidence"]),
-    fix: typeof finding.fix === "string" ? finding.fix : undefined,
+    fix,
     // Only an explicit true routes to a plan amendment; any other value is an ordinary finding.
     ...(finding.planRecord === true && { planRecord: true }),
   }
@@ -84,7 +100,13 @@ function coerce(raw: unknown): Verdict | null {
   }
   // Findings are authoritative: a contradictory ACCEPT must never land or
   // lose the defects that the next fix pass needs.
-  return { verdict: findings.length > 0 ? "REJECT" : verdict, findings }
+  let choice: "ACCEPT" | "REJECT"
+  if (findings.length > 0) {
+    choice = "REJECT"
+  } else {
+    choice = verdict
+  }
+  return { verdict: choice, findings }
 }
 
 /** Textual verdict key, used to recognize a malformed (unparseable) verdict block. */
@@ -133,7 +155,13 @@ function spanSignalsRejection(text: string, span: JsonSpan): boolean {
  */
 function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number): boolean {
   for (let next = index + 1; next <= spans.length; next += 1) {
-    const gap = text.slice(spans[next - 1][1], next < spans.length ? spans[next][0] : text.length)
+    let choice2: number
+    if (next < spans.length) {
+      choice2 = spans[next][0]
+    } else {
+      choice2 = text.length
+    }
+    const gap = text.slice(spans[next - 1][1], choice2)
     if (VERDICT_KEY_PATTERN.test(gap)) {
       return true
     }
@@ -170,11 +198,18 @@ function parseVerdictRecord(
   const spans = jsonSpans(text)
   for (let i = spans.length - 1; i >= 0; i -= 1) {
     const raw = parseJsonSpan(text, spans[i])
-    const verdict = raw === undefined ? null : coerce(raw)
+    let choice3: Verdict | null
+    if (raw === undefined) {
+      choice3 = null
+    } else {
+      choice3 = coerce(raw)
+    }
+    const verdict = choice3
     if (verdict) {
-      return ambiguous(text, spans, i, verdict)
-        ? null
-        : { verdict, raw: raw as Record<string, unknown> }
+      if (ambiguous(text, spans, i, verdict)) {
+        return null
+      }
+      return { verdict, raw: raw as Record<string, unknown> }
     }
     // Any span that names a verdict but does not give a valid one (unparseable
     // JSON, an invalid top-level shape, or a nested key such as
@@ -217,7 +252,10 @@ function ambiguous(text: string, spans: JsonSpan[], index: number, verdict: Verd
 function findingPath(finding: Finding): string {
   const raw = (finding.file ?? "").trim().replace(FINDING_LOCATOR_PATTERN, "").replaceAll("\\", "/")
   const path = posix.normalize(raw).replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
-  return path === EMPTY_NORMALIZED_PATH ? "" : path
+  if (path === EMPTY_NORMALIZED_PATH) {
+    return ""
+  }
+  return path
 }
 
 export { parseVerdict, parseVerdictRecord, findingPath }
