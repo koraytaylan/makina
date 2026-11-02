@@ -69,6 +69,19 @@ test("a command's programs are the first plain word of each simple command", () 
   expect(commandPrograms("true")).toEqual([])
 })
 
+test("a path-form program word is kept as written, so its location is judged, and a relative path is no program", () => {
+  expect(commandPrograms("/home/u/.bun/bin/bun test; ~/.cargo/bin/cargo build")).toEqual([
+    "/home/u/.bun/bin/bun",
+    "~/.cargo/bin/cargo",
+  ])
+  expect(commandPrograms("$HOME/.bun/bin/bun x && $HOME/.bun/bin/bun y")).toEqual([
+    "$HOME/.bun/bin/bun",
+    "$HOME/.bun/bin/bun",
+  ])
+  expect(commandPrograms("/usr/bin/git status ./x")).toEqual(["/usr/bin/git"])
+  expect(commandPrograms("/bin/true")).toEqual([])
+})
+
 test("toolchains parse as unique program names, and anything else is refused", () => {
   expect(parseToolchains(undefined)).toEqual({ issues: [] })
   expect(parseToolchains(["cargo", "git"])).toEqual({ toolchains: ["cargo", "git"], issues: [] })
@@ -97,8 +110,39 @@ test("authoring refuses an unresolvable toolchain and a home-installed check pro
   // A configured gate's program counts as well; a system program needs no declaration.
   const gates = [{ name: "lint", command: "cargo clippy" }]
   expect(await toolchainIssues(planWith([], "ls"), { gates }, variables)).toHaveLength(1)
+  expect(await toolchainIssues(planWith([], "/usr/bin/env ls"), undefined, variables)).toEqual([])
   // A plan approved before toolchains existed is not judged.
   expect(await toolchainIssues(planWith(undefined, "cargo test"), undefined, variables)).toEqual([])
+})
+
+test("a path-form invocation of a home-installed program is refused unless the list declares it", async () => {
+  const home = await realpath(await scratch())
+  const bunBin = await installed(home, ".bun/bin", ["bun"])
+  const variables = homeVariables(home, `${bunBin}:/usr/bin:/bin`)
+  const bunPath = join(bunBin, "bun")
+  const issue = [
+    "check 'suite' runs 'bun', which is installed under the home directory; add it to PLAN.md toolchains so roles' sandboxed shells can run it",
+  ]
+  expect(await toolchainIssues(planWith([], `${bunPath} test`), undefined, variables)).toEqual(
+    issue,
+  )
+  expect(await toolchainIssues(planWith([], "~/.bun/bin/bun test"), undefined, variables)).toEqual(
+    issue,
+  )
+  expect(
+    await toolchainIssues(planWith([], "$HOME/.bun/bin/bun test"), undefined, variables),
+  ).toEqual(issue)
+  expect(await toolchainIssues(planWith(["bun"], `${bunPath} test`), undefined, variables)).toEqual(
+    [],
+  )
+  // A path-form program that is not an executable under the home is not an installed toolchain.
+  expect(
+    await toolchainIssues(
+      planWith([], `${join(home, ".bun/bin/missing")} run`),
+      undefined,
+      variables,
+    ),
+  ).toEqual([])
 })
 
 test("a declared toolchain keeps only its own trees, its link target's and its data homes", async () => {

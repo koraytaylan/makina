@@ -6,13 +6,24 @@
  * missing tool by failing inside its sandbox. An amendment may extend it.
  */
 import { homedir } from "node:os"
-import { delimiter, dirname, join } from "node:path"
+import { basename, delimiter, dirname, join } from "node:path"
 import { canonicalPath } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
 
 /** One toolchain name: a bare program name, never a path or shell syntax. */
 const TOOLCHAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u
+
+/** A program word written as a path from the root or the home: `/...`, `~/...` or `$HOME/...`. */
+const PATH_FORM = /^(?:\/|~\/|\$HOME\/)/u
+
+/** The program a command word runs: its name, or the basename of a path-form word. */
+function programName(word: string): string {
+  if (PATH_FORM.test(word)) {
+    return basename(word)
+  }
+  return word
+}
 
 /** Shell control operators that start a new simple command. */
 const COMMAND_SEPARATOR = /&&|\|\||[;|&()\n]/u
@@ -94,16 +105,38 @@ function planCommands(plan: Plan, config: Pick<FactoryConfig, "gates"> | undefin
   ]
 }
 
-/** Whether `program` resolves on `path` to a file, or the target of a link, under `home`. */
-async function installedUnderHome(program: string, path: string, home: string): Promise<boolean> {
-  const resolved = resolveProgram(program, path)
+/**
+ * Whether the program `word` (a bare name resolved on `path`, or a path form such as `~/.bun/bin/bun`
+ * resolved as written) is a file, or the target of a link, under `home`.
+ */
+async function installedUnderHome(word: string, path: string, home: string): Promise<boolean> {
+  const resolved = resolveInvocation(word, path, home)
   if (resolved === undefined) {
     return false
   }
   return inPathTree(resolved, home) || inPathTree(await canonicalPath(resolved), home)
 }
 
-/** The program each simple command of a shell `command` starts, as far as plain words show it. */
+/**
+ * Where a program word is an executable file: a bare name on `path`, or a path form taken as written,
+ * with `~` and `$HOME` read as `home`.
+ */
+function resolveInvocation(word: string, path: string, home: string): string | undefined {
+  if (!PATH_FORM.test(word)) {
+    return resolveProgram(word, path)
+  }
+  let target = join(home, word.slice(word.indexOf("/")))
+  if (word.startsWith("/")) {
+    target = word
+  }
+  return Bun.which(target, Object.fromEntries([["PATH", path]])) ?? undefined
+}
+
+/**
+ * The program word each simple command of a shell `command` starts, as far as plain words show it: a
+ * bare name, or a path form (kept as written, so its location can be judged). A relative path such as
+ * `./scripts/x.sh` runs from the checkout and is not a program.
+ */
 export function commandPrograms(command: string): string[] {
   const programs: string[] = []
   for (const segment of command.split(COMMAND_SEPARATOR)) {
@@ -117,7 +150,11 @@ export function commandPrograms(command: string): string[] {
           PREFIX_ARGUMENT.test(word)
         ),
     )
-    if (program !== undefined && TOOLCHAIN_NAME.test(program) && !SHELL_WORDS.has(program)) {
+    if (
+      program !== undefined &&
+      TOOLCHAIN_NAME.test(programName(program)) &&
+      !SHELL_WORDS.has(programName(program))
+    ) {
       programs.push(program)
     }
   }
@@ -156,13 +193,11 @@ export async function toolchainIssues(
   const undeclared = new Map<string, string>()
   const runs = planCommands(plan, config).flatMap((gate) =>
     commandPrograms(gate.command)
-      .filter((program) => !declared.has(program))
-      .map((program) => ({ program, check: gate.name })),
+      .map((word) => ({ word, program: programName(word), check: gate.name }))
+      .filter(({ program }) => !declared.has(program)),
   )
   // A system link into the home (`/usr/local/bin/x` -> `~/...`) needs the home tree as well.
-  const installed = await Promise.all(
-    runs.map(({ program }) => installedUnderHome(program, path, home)),
-  )
+  const installed = await Promise.all(runs.map(({ word }) => installedUnderHome(word, path, home)))
   for (const [index, { program, check }] of runs.entries()) {
     if (installed[index] && !undeclared.has(program)) {
       undeclared.set(program, check)
