@@ -460,15 +460,14 @@ async function repositoryRoot(cwd: string): Promise<string> {
 }
 
 /**
- * The checkout that owns a directory's factory state. A linked worktree (a
- * factory task or integration checkout under `.makina/factory/<slug>/wt`) shares
- * its owner's `.git` directory, so the owner is the parent of the common Git
- * directory; any other layout that Git answers for falls back to the work tree
- * root. A failed `--git-common-dir` query is Git's own failure, reported before
- * any fallback runs.
+ * The checkout that owns a directory's factory state: the main working tree that owns its shared Git directory (see
+ * mainWorktreeOf). A linked worktree (a factory task or integration checkout under `.makina/factory/<slug>/wt`)
+ * resolves to that tree; a shared directory that names no owner is refused, never answered by the linked checkout.
+ * A failed `--git-common-dir` query is Git's own failure, reported before any resolution runs.
  * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics when Git cannot
  * run in `cwd`, including outside any repository; `refused: <cwd> is not a git repository`
- * when Git answers but the directory has no work tree (inside a `.git` directory or a bare repository).
+ * when Git answers but the directory has no work tree (inside a `.git` directory or a bare repository); a refusal
+ * naming the shared directory when no main working tree owns it.
  */
 async function owningCheckoutRoot(cwd: string): Promise<string> {
   const result = await git(cwd, COMMON_DIR_QUERY)
@@ -476,29 +475,20 @@ async function owningCheckoutRoot(cwd: string): Promise<string> {
     throw exitFailure(COMMON_DIR_QUERY, cwd, result)
   }
   const common = result.stdout.trim()
-  return (await mainWorkTreeSharing(cwd, common)) ?? ownerOfQuery(result) ?? repositoryRoot(cwd)
-}
-
-/**
- * The owning checkout root a `--git-common-dir` result names: the parent of a `.git` common directory. Undefined
- * for a failed query or any other layout, which the caller resolves from the work tree instead.
- */
-function ownerOfQuery(result: RunResult): string | undefined {
-  const common = result.stdout.trim()
-  if (result.code !== 0 || posix.basename(common) !== ".git") {
-    return undefined
+  const owner = await mainWorktreeOf(cwd, common)
+  if (owner !== undefined) {
+    return owner
   }
-  return posix.dirname(common)
+  await repositoryRoot(cwd)
+  throw unownedCommonDirectory(cwd, common)
 }
 
 /**
  * The shared Git directory of the repository containing `cwd` together with its main working tree. The
- * `--git-common-dir` query runs once; the owner is `cwd`'s own work tree when `cwd` is the main working tree, else
- * the parent of a common directory named `.git`, and for
- * a separate Git directory (named otherwise) the main working tree its `core.worktree` records, never the
- * checkout `cwd` is in, which may be a linked worktree.
+ * `--git-common-dir` query runs once and the owner is resolved by {@link mainWorktreeOf}, never the checkout `cwd`
+ * is in, which may be a linked worktree.
  * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics, including outside a work tree;
- * a refusal when the separate Git directory records no main working tree that shares it.
+ * a refusal when no main working tree owns the shared Git directory.
  */
 async function commonDirectoryAndOwner(
   cwd: string,
@@ -508,11 +498,40 @@ async function commonDirectoryAndOwner(
     throw exitFailure(COMMON_DIR_QUERY, cwd, result)
   }
   const common = result.stdout.trim()
-  const owner =
-    (await mainWorkTreeSharing(cwd, common)) ??
-    ownerOfQuery(result) ??
-    (await recordedMainWorktree(cwd, common))
+  const owner = await mainWorktreeOf(cwd, common)
+  if (owner === undefined) {
+    throw unownedCommonDirectory(cwd, common)
+  }
   return { common, owner }
+}
+
+/**
+ * The main working tree that owns the shared Git directory `common`, resolved from `cwd` in order: `cwd` itself when
+ * it is that tree; else the tree `core.worktree` records, whatever the Git directory is named (a separate Git
+ * directory); else the parent of a common directory named `.git`, accepted only when that parent is a work tree
+ * whose own Git directory is `common`. Undefined when no source names an owner; callers refuse.
+ * @throws {Error} When `core.worktree` is recorded but names no work tree of `common`.
+ */
+async function mainWorktreeOf(cwd: string, common: string): Promise<string | undefined> {
+  const shared = await mainWorkTreeSharing(cwd, common)
+  if (shared !== undefined) {
+    return shared
+  }
+  const recorded = await recordedMainWorktree(cwd, common)
+  if (recorded !== undefined) {
+    return recorded
+  }
+  if (posix.basename(common) !== ".git") {
+    return undefined
+  }
+  return mainWorkTreeSharing(posix.dirname(common), common)
+}
+
+/** The refusal for a checkout whose shared Git directory names no main working tree. */
+function unownedCommonDirectory(cwd: string, common: string): Error {
+  return new Error(
+    asRefusal(`${cwd} has a separate Git directory ${common} that records no main working tree`),
+  )
 }
 
 /**
@@ -536,17 +555,15 @@ async function mainWorkTreeSharing(cwd: string, common: string): Promise<string 
 const CORE_WORKTREE_KEY = "core.worktree"
 
 /**
- * The main working tree a separate shared Git directory records in `core.worktree`. Git's worktree listing
- * names the Git directory itself for such a repository, so this key is the only Git data naming the tree. The
- * recorded tree is accepted only when it is a work tree whose shared Git directory is `common`.
- * @throws {Error} `refused:` when no tree is recorded or the recorded path is not a work tree of `common`.
+ * The main working tree a shared Git directory records in `core.worktree`, or undefined when it records none. Git's
+ * worktree listing names the Git directory itself for such a repository, so this key is the only Git data naming
+ * the tree. The recorded tree is accepted only when it is a work tree whose shared Git directory is `common`.
+ * @throws {Error} `refused:` when the recorded path is not a work tree of `common`.
  */
-async function recordedMainWorktree(cwd: string, common: string): Promise<string> {
+async function recordedMainWorktree(cwd: string, common: string): Promise<string | undefined> {
   const recorded = await git(cwd, ["config", "--path", "--get", CORE_WORKTREE_KEY])
   if (recorded.code === GIT_CONFIG_UNSET_EXIT_CODE) {
-    throw new Error(
-      asRefusal(`${cwd} has a separate Git directory ${common} that records no main working tree`),
-    )
+    return undefined
   }
   if (recorded.code !== 0) {
     throw exitFailure(["config", "--path", "--get", CORE_WORKTREE_KEY], cwd, recorded)

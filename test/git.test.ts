@@ -398,6 +398,43 @@ test("a main working tree whose separate Git directory is named .git is owned by
   expect(await owningCheckoutRoot(main)).toBe(main)
 })
 
+/** A main working tree whose separate Git directory is `base/store/.git`, with one linked checkout under it. */
+async function separateDotGitDirectory(): Promise<{
+  main: string
+  gitDir: string
+  linked: string
+}> {
+  const base = await realpath(await scratchDirectory())
+  const main = join(base, "proj")
+  const gitDir = join(base, "store", ".git")
+  await mkdir(main)
+  await mkdir(join(base, "store"))
+  await gitOk(main, ["init", "-q", "--separate-git-dir", gitDir])
+  await gitOk(main, ["config", "user.email", "test@example.invalid"])
+  await gitOk(main, ["config", "user.name", "test"])
+  await gitOk(main, ["config", "commit.gpgsign", "false"])
+  await writeFile(join(main, "README"), "readme\n")
+  await commitAll(main, "test: init")
+  const linked = join(main, ".makina", "factory", "0004-named", "wt", "task")
+  await mkdir(dirname(linked), { recursive: true })
+  await gitOk(main, ["worktree", "add", "-q", "--detach", linked])
+  return { main, gitDir, linked }
+}
+
+test("a linked checkout of a separate Git directory named .git is owned by the main working tree its core.worktree records, never the directory's parent", async () => {
+  const { main, gitDir, linked } = await separateDotGitDirectory()
+  await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", main])
+  expect(await commonDirectoryAndOwner(linked)).toEqual({ common: gitDir, owner: main })
+  expect(await owningCheckoutRoot(linked)).toBe(main)
+})
+
+test("a linked checkout of a separate Git directory named .git that records no core.worktree is owned by the work tree Git itself reports for it, its parent", async () => {
+  const { gitDir, linked } = await separateDotGitDirectory()
+  const parent = dirname(gitDir)
+  expect(await commonDirectoryAndOwner(linked)).toEqual({ common: gitDir, owner: parent })
+  expect(await owningCheckoutRoot(linked)).toBe(parent)
+})
+
 test("a recorded main working tree that is gone fails closed, naming its path", async () => {
   const { main, gitDir } = await separateGitDirectory()
   await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", main])
