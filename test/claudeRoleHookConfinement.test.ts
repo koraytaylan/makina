@@ -1,7 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
+import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { BASH_PROGRAM } from "../src/execution.ts"
@@ -18,6 +20,7 @@ import {
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { ask, fixture, removeRoleHookFixtures, roleSpec, scratch } from "./claudeRoleHarness.ts"
 import { withEnv } from "./env.ts"
+import { within } from "./timing.ts"
 
 afterEach(removeRoleHookFixtures)
 
@@ -210,4 +213,66 @@ test("without bubblewrap, a commit the host lands into the main working tree dur
   expect(run.stderr).toBe("")
   expect((await gitOk(repository, ["log", "-1", "--format=%s"])).trim()).toBe("chore: land plan")
   expect((await gitOk(repository, ["rev-parse", "HEAD"])).trim()).not.toBe(headBefore.trim())
+})
+
+/** How long an interrupted command gets to write before the test looks, past its two-second sleep. */
+const INTERRUPTED_WRITE_WINDOW_MS = 3000
+/** When the test interrupts the shell, before the two-second sleep of its command ends. */
+const INTERRUPT_DELAY_MS = 500
+
+test("without bubblewrap, a command keeps the shell's stdin, so it reads the input it was given", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const out = join(f.checkout, "stdin.txt")
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", { command: `read -r line; echo "got:$line" > ${out}` })
+    const child = Bun.spawn([BASH_PROGRAM, "-c", String(verdict.input?.command)], {
+      cwd: f.checkout,
+      stdin: new Blob(["typed-input\n"]),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    return { code: await child.exited, stderr: await new Response(child.stderr).text() }
+  })
+  expect(run.code).toBe(0)
+  expect(run.stderr).toBe("")
+  expect(await readFile(out, "utf8")).toBe("got:typed-input\n")
+})
+
+test("without bubblewrap, interrupting the shell stops the command it started before the main working tree is judged", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const late = join(f.checkout, "interrupted.txt")
+  const verdict = await withoutBubblewrap(() =>
+    ask(f, "Bash", { command: `sleep 2; echo late > ${late}` }),
+  )
+  const shell = spawn(BASH_PROGRAM, ["-c", String(verdict.input?.command)], {
+    cwd: f.checkout,
+    detached: true,
+    stdio: "ignore",
+  })
+  const exited = new Promise<void>((resolve) => shell.once("exit", () => resolve()))
+  await Bun.sleep(INTERRUPT_DELAY_MS)
+  // The shell's own group is its process group, which is the only group this test created.
+  process.kill(-(shell.pid ?? 0), "SIGTERM")
+  await within(exited, "interrupted shell exit")
+  await Bun.sleep(INTERRUPTED_WRITE_WINDOW_MS)
+  expect(existsSync(late)).toBe(false)
+})
+
+test("without bubblewrap, a shell killed outright takes its command down with it", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const late = join(f.checkout, "killed.txt")
+  const verdict = await withoutBubblewrap(() =>
+    ask(f, "Bash", { command: `sleep 2; echo late > ${late}` }),
+  )
+  const shell = spawn(BASH_PROGRAM, ["-c", String(verdict.input?.command)], {
+    cwd: f.checkout,
+    detached: true,
+    stdio: "ignore",
+  })
+  const exited = new Promise<void>((resolve) => shell.once("exit", () => resolve()))
+  await Bun.sleep(INTERRUPT_DELAY_MS)
+  process.kill(-(shell.pid ?? 0), "SIGKILL")
+  await within(exited, "killed shell exit")
+  await Bun.sleep(INTERRUPTED_WRITE_WINDOW_MS)
+  expect(existsSync(late)).toBe(false)
 })

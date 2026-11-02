@@ -47,6 +47,10 @@ const GUARD_PROGRAM = fileURLToPath(new URL("./roleShellGuard.ts", import.meta.u
 /** The shell variables the rewritten command keeps the command's, its session's and the guard's statuses in. */
 const COMMAND_STATUS_VARIABLE = "__makina_status"
 const COMMAND_PID_VARIABLE = "__makina_pid"
+/** The shell variable the rewritten command keeps the watcher that stops the command's session in. */
+const COMMAND_WATCH_VARIABLE = "__makina_watch"
+/** The seconds between the watcher's checks that the shell which started a command is still alive. */
+const COMMAND_WATCH_INTERVAL_SECONDS = 1
 const GUARD_STATUS_VARIABLE = "__makina_guard"
 
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
@@ -187,15 +191,16 @@ async function roleShellCommand(
   file: RoleRulesFile,
   confinement: Confinement,
 ): Promise<string> {
-  const masks = await confinementMasks(file.protectedPaths)
   if (
     confinesToCheckout(file.rules) &&
     (await checkoutOnlySandboxAvailable(confinement.checkout))
   ) {
     const scope = await checkoutOnlyShellScope(confinement, processEnvironment)
+    const masks = await confinementMasks(file.protectedPaths)
     return checkoutOnlyCommand(command, BASH_PROGRAM, confinement, { ...scope, masks })
   }
   if (await sandboxAvailable(confinement.checkout)) {
+    const masks = await confinementMasks(file.protectedPaths)
     return confinedCommand(command, BASH_PROGRAM, confinement, masks)
   }
   return guardedMainTreeCommand(command, confinement)
@@ -205,9 +210,11 @@ async function roleShellCommand(
  * The unsandboxed form of a role's Bash `command`: the command runs as it is, and the guard runs after it
  * with the main working tree's state recorded here, before the command starts. The command runs in its own
  * bash so an `exit` in it cannot skip the guard, and the status it returns is the status the role sees.
- * Where `setsid` exists the command leads its own session, and once it returns every process left in that
- * session is killed, so a background process cannot change the tree after the guard has judged it. A
- * checkout that is the main working tree has nothing to guard.
+ * Where `setsid` exists the command leads its own session, so a process it leaves behind is not reached by
+ * a signal to the shell's group. The session is therefore killed when the command returns, when the shell
+ * is interrupted (TERM, INT, HUP, QUIT), and by a watcher once the shell is gone, so the command never
+ * outlives the shell untracked. The command's stdin stays the shell's stdin. A checkout that is the main
+ * working tree has nothing to guard.
  */
 async function guardedMainTreeCommand(command: string, confinement: Confinement): Promise<string> {
   if (confinement.repository === confinement.checkout) {
@@ -218,8 +225,11 @@ async function guardedMainTreeCommand(command: string, confinement: Confinement)
   const guard = `(${codeRootBunCommand(GUARD_PROGRAM, [payload])})`
   const commandLine = `${BASH_PROGRAM} -c ${shellQuote(command)}`
   const pid = `"$${COMMAND_PID_VARIABLE}"`
+  const watchPid = `"$${COMMAND_WATCH_VARIABLE}"`
+  const killSession = `kill -KILL -- -${pid} 2>/dev/null`
+  const watchLine = `while kill -0 "$1" 2>/dev/null; do sleep ${COMMAND_WATCH_INTERVAL_SECONDS}; done; kill -KILL -- -"$2" 2>/dev/null`
   return [
-    `if command -v setsid >/dev/null 2>&1; then setsid ${commandLine} & ${COMMAND_PID_VARIABLE}=$!; wait ${pid}; ${COMMAND_STATUS_VARIABLE}=$?; kill -KILL -- -${pid} 2>/dev/null; else ${commandLine}; ${COMMAND_STATUS_VARIABLE}=$?; fi`,
+    `if command -v setsid >/dev/null 2>&1; then setsid ${commandLine} 0<&0 & ${COMMAND_PID_VARIABLE}=$!; setsid ${BASH_PROGRAM} -c ${shellQuote(watchLine)} _ $$ ${pid} & ${COMMAND_WATCH_VARIABLE}=$!; trap ${shellQuote(killSession)} TERM INT HUP QUIT; wait ${pid}; ${COMMAND_STATUS_VARIABLE}=$?; trap - TERM INT HUP QUIT; ${killSession}; kill -KILL ${watchPid} 2>/dev/null; else ${commandLine}; ${COMMAND_STATUS_VARIABLE}=$?; fi`,
     guard,
     `${GUARD_STATUS_VARIABLE}=$?`,
     `if [ "$${GUARD_STATUS_VARIABLE}" -eq 0 ]; then (exit "$${COMMAND_STATUS_VARIABLE}"); else (exit "$${GUARD_STATUS_VARIABLE}"); fi`,

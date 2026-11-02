@@ -1097,7 +1097,9 @@ before the command, when it was clean before; a tree already dirty beforehand is
 left as the command left it. An OpenCode role is told to restore what it wrote
 itself. Where `setsid` is available, a Claude Code role's command runs in its own
 session, which Makina kills when the command returns, before it checks the tree,
-so a background process the command started cannot change the tree afterwards; a
+so a background process the command started cannot change the tree afterwards.
+That session is also killed when the shell is interrupted or killed, so an aborted
+command does not keep running, and the command keeps the shell's stdin. A
 process that leaves that session itself is not reached. A HEAD that moved while the command ran is a commit the host landed, so
 it is never reverted and the command is not refused for it. This detects rather
 than prevents, and cannot see ignored paths or other worktrees, so a missed
