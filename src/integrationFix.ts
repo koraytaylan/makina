@@ -53,20 +53,27 @@ function fixBatches(findings: Finding[]): Finding[][] {
       if (current.length > 0) {
         batches.push(current)
       }
-      // Full chunks of the group become batches; a partial tail may share a batch with later files.
-      const chunks = boundedChunks(group)
-      if (chunks.at(-1)?.length === MAX_FINDINGS_PER_FIX_PASS) {
-        current = []
-      } else {
-        current = chunks.pop() ?? []
-      }
-      batches.push(...chunks)
+      const spill = spillGroup(group)
+      batches.push(...spill.full)
+      current = spill.tail
     }
   }
   if (current.length > 0) {
     batches.push(current)
   }
   return batches
+}
+
+/**
+ * A group too large for the current batch: its full chunks become batches, and its partial tail, which may
+ * share a batch with later files, is returned as the next current batch. A full last chunk leaves no tail.
+ */
+function spillGroup(group: Finding[]): { full: Finding[][]; tail: Finding[] } {
+  const chunks = boundedChunks(group)
+  if (chunks.at(-1)?.length === MAX_FINDINGS_PER_FIX_PASS) {
+    return { full: chunks, tail: [] }
+  }
+  return { full: chunks.slice(0, -1), tail: chunks.at(-1) ?? [] }
 }
 
 /** Split findings into consecutive chunks of at most {@link MAX_FINDINGS_PER_FIX_PASS}. */
