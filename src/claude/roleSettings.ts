@@ -38,13 +38,19 @@ function isLoopbackUrl(value: string): boolean {
 }
 
 /**
- * The PreToolUse command hook settings: one hook for every tool, run by this process's Bun. The command
- * first enters the plugin code root, because Bun reads the bunfig.toml and .env of its working directory,
- * which for a role's hook is the role's writable checkout; a rewritten bunfig would run code before the
+ * A shell command that runs `program` with this process's Bun from the plugin code root, with `args`. The
+ * command first enters that root, because Bun reads the bunfig.toml and .env of its working directory, which
+ * for a role's hook or guard is the role's writable checkout; a rewritten bunfig would run code before the
  * hook judged the call.
  */
+function codeRootBunCommand(program: string, args: readonly string[] = []): string {
+  const words = [program, ...args].map(shellQuote).join(" ")
+  return `cd ${shellQuote(PLUGIN_CODE_ROOT)} && ${shellQuote(process.execPath)} ${words}`
+}
+
+/** The PreToolUse command hook settings: one hook for every tool, run by this process's Bun from the code root. */
 function hookSettings(): Record<string, unknown> {
-  const command = `cd ${shellQuote(PLUGIN_CODE_ROOT)} && ${shellQuote(process.execPath)} ${shellQuote(HOOK_PROGRAM)}`
+  const command = codeRootBunCommand(HOOK_PROGRAM)
   return {
     // A host message sent to a role must not wake it into an unsolicited turn.
     crossSessionInbound: CROSS_SESSION_INBOUND,
@@ -141,6 +147,7 @@ export {
   AUTHORIZATION_HEADER,
   CROSS_SESSION_INBOUND,
   canonicalRolePath,
+  codeRootBunCommand,
   HOOK_EVENT,
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,

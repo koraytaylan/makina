@@ -17,7 +17,6 @@ import {
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
-  PLUGIN_CODE_ROOT,
 } from "../roleCheckoutOnly.ts"
 import {
   type Confinement,
@@ -38,7 +37,7 @@ import {
   type RoleRulesFile,
   ruleVerdict,
 } from "./roleRules.ts"
-import { HOOK_EVENT } from "./roleSettings.ts"
+import { codeRootBunCommand, HOOK_EVENT } from "./roleSettings.ts"
 
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
 const MAX_HOOK_INPUT_KIBIBYTES = 4096
@@ -213,7 +212,7 @@ async function guardedMainTreeCommand(command: string, confinement: Confinement)
   }
   const before = await checkoutState(confinement.repository)
   const payload = JSON.stringify({ confinement, before })
-  const guard = `(cd ${shellQuote(PLUGIN_CODE_ROOT)} && ${shellQuote(process.execPath)} ${shellQuote(GUARD_PROGRAM)} ${shellQuote(payload)})`
+  const guard = `(${codeRootBunCommand(GUARD_PROGRAM, [payload])})`
   return [
     `${BASH_PROGRAM} -c ${shellQuote(command)}`,
     `${COMMAND_STATUS_VARIABLE}=$?`,
