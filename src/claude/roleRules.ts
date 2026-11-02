@@ -37,11 +37,16 @@ const BUILT_IN_TOOLS: readonly string[] = BUILT_IN_TOOL_NAMES.split(" ")
 /** Tools every role may use whatever its rules say: they only load other tool definitions. */
 const ALWAYS_ALLOWED_TOOLS: readonly string[] = ["ToolSearch"]
 
+/** The built-in search tool whose path defaults to the checkout when it names none. */
+const GREP_TOOL = "Grep"
+/** The built-in file-pattern tool, judged by its own pattern rules. */
+const GLOB_TOOL = "Glob"
+
 /** The rule action each built-in role tool exercises. A built-in tool outside this map is never allowed. */
 const TOOL_ACTIONS: ReadonlyMap<string, string> = new Map([
   ["Read", "read"],
-  ["Grep", "grep"],
-  ["Glob", "glob"],
+  [GREP_TOOL, "grep"],
+  [GLOB_TOOL, "glob"],
   ["Write", "edit"],
   ["Edit", "edit"],
   ["NotebookEdit", "edit"],
@@ -257,6 +262,8 @@ export {
   BUILT_IN_TOOLS,
   BYTES_PER_KIBIBYTE,
   bridgeToolNamesOf,
+  GLOB_TOOL,
+  GREP_TOOL,
   MAX_ROLE_RULES,
   MAX_RULE_TEXT_LENGTH,
   MAX_RULES_FILE_BYTES,

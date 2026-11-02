@@ -16,7 +16,7 @@ import {
   outsideCheckoutRefusal,
 } from "../roleCheckoutOnly.ts"
 import { confinementRefusal, sharedGitRefusal } from "../roleConfinement.ts"
-import { type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
+import { GLOB_TOOL, GREP_TOOL, type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
 
 /** The tool call the hook reads from Claude Code's stdin, under camelCase names. */
 interface HookInput {
@@ -62,7 +62,7 @@ function pathArguments(toolName: string, input: Record<string, unknown>, cwd: st
     }
   }
   if (named.length === 0) {
-    if (toolName === "Grep" || toolName === "Glob") {
+    if (toolName === GREP_TOOL || toolName === GLOB_TOOL) {
       return [cwd]
     }
     throw new Error(asRefusal(`${toolName} call names no path`))
@@ -315,7 +315,7 @@ function judgeLocation(
   action: string,
   location: PathLocation,
 ): Promise<HookVerdict> {
-  if (input.toolName === "Glob") {
+  if (input.toolName === GLOB_TOOL) {
     return judgeGlob(input, file, location)
   }
   return judgePath(input, file, action, location)

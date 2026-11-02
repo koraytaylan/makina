@@ -12,6 +12,8 @@ import type { RoleSpec } from "../src/claude/roleContract.ts"
 import {
   actionOfTool,
   BUILT_IN_TOOLS,
+  GLOB_TOOL,
+  GREP_TOOL,
   MAX_ROLE_RULES,
   parseRoleRulesFile,
   parseRules,
@@ -289,4 +291,9 @@ test("the rules file carries the rules, the confinement and the protected paths,
   expect(roleFlags(developerSpec({ confinement: undefined })).rulesFile).toMatchObject({
     confinement: null,
   })
+})
+
+test("the Grep and Glob tool names map to the grep and glob rule actions", () => {
+  expect(TOOL_ACTIONS.get(GREP_TOOL)).toBe("grep")
+  expect(TOOL_ACTIONS.get(GLOB_TOOL)).toBe("glob")
 })
