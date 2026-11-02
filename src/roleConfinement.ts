@@ -1,10 +1,12 @@
 /**
  * Confines a factory role's writes to its own checkout: the rest of the
- * repository (its main working tree, its other worktrees, its factory state
- * and every other ref and object in the shared Git directory) is read-only to
- * the role. A role that wrote outside its checkout once copied amended plan
- * records into the user's main working tree, which the next run then refused.
- * A checkout-only role is confined further (see roleCheckoutOnly.ts).
+ * repository (its main working tree, its other worktrees and its factory state)
+ * is read-only to the role. The shared Git directory is read-only to every
+ * role's file tools and to a linked role's shell; a main working tree's role
+ * writes it only from its shell, through its checkout (bashWritesSharedGit),
+ * and only Git does. A role that wrote outside its checkout once copied amended
+ * plan records into the user's main working tree, which the next run then
+ * refused. A checkout-only role is confined further (see roleCheckoutOnly.ts).
  */
 import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
@@ -89,9 +91,10 @@ export interface Confinement {
   /** The role checkout's own Git directory, which Git updates for that checkout's index. */
   gitDirectory: string
   /**
-   * The shared Git directory every worktree of the repository reports (`--git-common-dir`), read-only even
-   * where the checkout is writable. It is the main working tree's own `.git`, or wherever a separate
-   * Git directory keeps it.
+   * The shared Git directory every worktree of the repository reports (`--git-common-dir`). Read-only to
+   * the file tools and to a linked role's shell, even where the checkout is writable; a main working
+   * tree's role writes it from its shell through its checkout (bashWritesSharedGit). It is the main
+   * working tree's own `.git`, or wherever a separate Git directory keeps it.
    */
   commonDirectory: string
 }
