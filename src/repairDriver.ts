@@ -11,7 +11,11 @@ import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
-import { markDraftReviewed, verifyDraftRepair } from "./draftRepair.ts"
+import {
+  markDraftReviewed,
+  TRAILING_REFERENCE_PUNCTUATION,
+  verifyDraftRepair,
+} from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   finishAfterTurn,
@@ -707,8 +711,6 @@ function reviewProofs(value: Record<string, unknown>): boolean {
 const PLAN_REFERENCE_SEPARATORS = /[\s,;:()[\]{}<>"'`]+/u
 /** A path naming a plan record directory, such as `./docs/plans/<slug>/PLAN.md`. */
 const PLAN_RECORD_REFERENCE = new RegExp(`(?:^|/)${RegExp.escape(PLAN_RECORDS_ROOT)}/([^/]+)`, "u")
-/** Sentence punctuation or a directory slash trailing a referenced slug. */
-const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
 
 /**
  * Plan slugs a free-text repair request names explicitly, as bare slugs or record

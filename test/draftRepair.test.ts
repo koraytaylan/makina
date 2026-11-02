@@ -2,7 +2,12 @@ import { afterEach, expect, test } from "bun:test"
 import { realpath, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
-import { draftRepairScope, markDraftReviewed, verifyDraftRepair } from "../src/draftRepair.ts"
+import {
+  draftRepairScope,
+  markDraftReviewed,
+  TRAILING_REFERENCE_PUNCTUATION,
+  verifyDraftRepair,
+} from "../src/draftRepair.ts"
 import { revParse } from "../src/git.ts"
 import {
   createPlanningBranch,
@@ -210,3 +215,9 @@ test(
   },
   TEST_TIMEOUT_MS,
 )
+
+test("the trailing reference punctuation pattern strips sentence punctuation and a slash from a named plan", () => {
+  expect("plan-one.".replace(TRAILING_REFERENCE_PUNCTUATION, "")).toBe("plan-one")
+  expect("plan-one/!?".replace(TRAILING_REFERENCE_PUNCTUATION, "")).toBe("plan-one")
+  expect("plan-one-2".replace(TRAILING_REFERENCE_PUNCTUATION, "")).toBe("plan-one-2")
+})

@@ -22,8 +22,6 @@ import { forEachSequentially } from "./sequential.ts"
 /** `planning:<branch-slug>/<plan-reference>`; the plan reference stops at the first delimiter. */
 const DRAFT_REFERENCE_PATTERN =
   /(?:^|[\s,;(])planning:([A-Za-z0-9][A-Za-z0-9._-]*)\/([^\s,;()[\]{}<>"'`]+)/gu
-/** Sentence punctuation trailing a referenced plan. */
-const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
 
 /** The planning batch a repair targets and every plan that batch must make approvable. */
 interface DraftRepairScope {
@@ -128,3 +126,6 @@ export async function markDraftReviewed(record: PlanningRecord): Promise<string>
   await savePlanningRecord({ ...record, readyOid })
   return readyOid
 }
+
+/** Sentence punctuation or a directory slash trailing a referenced plan or slug. */
+export const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
