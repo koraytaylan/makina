@@ -1,4 +1,3 @@
-/** Which of several possibly-missing paths exist, at their canonical locations. */
 import type { Stats } from "node:fs"
 import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
 
