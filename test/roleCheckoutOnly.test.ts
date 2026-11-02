@@ -3,12 +3,14 @@ import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import process from "node:process"
+import { BASH_PROGRAM } from "../src/execution.ts"
 import { developerRules, implementingArchitectRules, reviewerRules } from "../src/factoryContext.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
+  CLAUDE_HOME_DIRECTORY,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
@@ -172,7 +174,7 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
         join(homedir(), ".local", "share", "opencode"),
         join(homedir(), ".local", "state", "makina"),
         join(homedir(), ".config", "opencode"),
-        join(homedir(), ".claude"),
+        join(homedir(), CLAUDE_HOME_DIRECTORY),
         join(homedir(), "Workspace"),
       ]
       const probe = hostTrees.map((path) => `test -e ${path} && echo ${path}`).join("; ")
@@ -190,12 +192,12 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
 )
 
 test("a checkout-only command hides the private roots before binding back the role's trees and build directory", () => {
-  const command = checkoutOnlyCommand(COMMAND, "/bin/bash", CONFINEMENT, {
+  const command = checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, {
     hidden: ["/home", "/tmp"],
     writable: ["/home/u/.cache/build"],
   })
   expect(command).toBe(
-    `exec bwrap --dev-bind / / '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
+    `exec bwrap --dev-bind / / '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })
 
