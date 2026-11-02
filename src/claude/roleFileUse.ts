@@ -9,6 +9,7 @@ import { env as hostEnvironment } from "node:process"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
+import { GLOB_CHARACTER_PATTERN } from "../touchClaims.ts"
 import { confinesToCheckout, inReadableTree, outsideCheckoutRefusal } from "../roleCheckoutOnly.ts"
 import { confinementRefusal, sharedGitRefusal } from "../roleConfinement.ts"
 import { type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
@@ -64,9 +65,6 @@ function pathArguments(toolName: string, input: Record<string, unknown>, cwd: st
   }
   return named
 }
-
-/** A glob segment holding any wildcard metacharacter; the segments before the first such one are static. */
-const GLOB_WILDCARD = /[*?[\]{}]/
 
 /** The most plain patterns one Glob pattern's brace alternatives may stand for; more is refused, never judged in part. */
 const MAX_GLOB_EXPANSIONS = 64
@@ -130,7 +128,7 @@ function expandBraces(pattern: string): string[] | undefined {
 function staticPrefix(pattern: string): string {
   const fixed: string[] = []
   for (const segment of pattern.split("/")) {
-    if (GLOB_WILDCARD.test(segment)) {
+    if (GLOB_CHARACTER_PATTERN.test(segment)) {
       break
     }
     fixed.push(segment)
