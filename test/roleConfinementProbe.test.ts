@@ -12,39 +12,35 @@ const TIMED_OUT_PROBE_TEST_MS = 30_000
 
 const scratch = scratchDirectories("makina-role-probe-")
 
-test("a probe that cannot run rejects without being memoized, so a later probe checks the host again", async () => {
+test("a probe that cannot run resolves unsandboxed without being memoized, so a later probe checks the host again", async () => {
   const home = await realpath(await scratch())
   // The build root lies under HOME/.cache/makina, fixed when the child process loads; a regular file there
   // makes that build directory uncreatable, so the probe cannot run at all until the file is removed.
   await mkdir(join(home, ".cache"), { recursive: true })
   const blocker = join(home, ".cache", "makina")
   await writeFile(blocker, "not a directory\n")
-  const probing = `(async () => { const { rm } = await import("node:fs/promises"); const { probeSandbox } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/roleConfinement.ts"))}); const outcome = (value) => (typeof value === "boolean" ? "answered" : "rejected"); const broken = await probeSandbox(${JSON.stringify(home)}, "test-role-sandbox-recheck", "true").then(outcome, outcome); await rm(${JSON.stringify(blocker)}); const recovered = await probeSandbox(${JSON.stringify(home)}, "test-role-sandbox-recheck", "true").then(outcome, outcome); console.log(JSON.stringify([broken, recovered])) })()`
+  const probing = `(async () => { const { rm } = await import("node:fs/promises"); const { probeSandbox } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/roleConfinement.ts"))}); const broken = await probeSandbox(${JSON.stringify(home)}, "test-role-sandbox-recheck", "true"); await rm(${JSON.stringify(blocker)}); const recovered = await probeSandbox(${JSON.stringify(home)}, "test-role-sandbox-recheck", "true"); console.log(JSON.stringify([broken, recovered])) })()`
   const run = await runShell(
     home,
     `HOME=${shellQuote(home)} ${shellQuote(process.execPath)} -e ${shellQuote(probing)}`,
   )
   expect(run.code).toBe(0)
-  expect(JSON.parse(run.output.trim())).toEqual(["rejected", "answered"])
+  expect(JSON.parse(run.output.trim())).toEqual([false, true])
 })
 
 test(
-  "a probe the host ends by timeout rejects without being memoized, so the next probe checks the host again",
+  "a probe the host ends by timeout resolves unsandboxed without being memoized, so the next probe checks the host again",
   async () => {
     const key = "test-role-sandbox-timeout"
-    await expect(probeSandbox(process.cwd(), key, "sleep 60")).rejects.toThrow(
-      "did not run to its own exit",
-    )
+    expect(await probeSandbox(process.cwd(), key, "sleep 60")).toBe(false)
     expect(await probeSandbox(process.cwd(), key, "true")).toBe(true)
   },
   TIMED_OUT_PROBE_TEST_MS,
 )
 
-test("a probe whose command cannot be spawned rejects without being memoized", async () => {
+test("a probe whose command cannot be spawned resolves unsandboxed without being memoized", async () => {
   const key = "test-role-sandbox-spawn"
-  await expect(probeSandbox(process.cwd(), key, "echo a\u0000b")).rejects.toThrow(
-    "did not run to its own exit",
-  )
+  expect(await probeSandbox(process.cwd(), key, "echo a\u0000b")).toBe(false)
   expect(await probeSandbox(process.cwd(), key, "true")).toBe(true)
 })
 
