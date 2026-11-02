@@ -287,6 +287,8 @@ test.each([
   { developerFailureCount: "1" },
   { architectCorrections: -1 },
   { architectCorrections: "1" },
+  { toolchainAmendments: "1" },
+  { toolchainAmendments: -1 },
   { architectTakenOver: "yes" },
   { developerFailures: {} },
   { developerFailures: [null] },
