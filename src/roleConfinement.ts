@@ -33,6 +33,12 @@ const SANDBOX_PROBE_TIMEOUT_MS = 10_000
 /** The program a sandbox probe runs inside the view it names: it exits 0 when bubblewrap can make that view. */
 const PROBE_PROGRAM = "/bin/true"
 
+/** The bubblewrap words every role sandbox starts with: the whole filesystem bound writable, then each view's words. */
+const BWRAP_PREFIX = "bwrap --dev-bind / /"
+
+/** The bubblewrap words giving a shell its own process namespace and `/proc`, which only its own processes show. */
+const PROCESS_NAMESPACE_WORDS: readonly string[] = ["--unshare-pid", "--proc", "/proc"]
+
 /**
  * The binds that re-expose a role's own trees: its checkout writable, the shared Git directory read-only
  * for a linked role and a linked worktree's own Git directory writable.
@@ -68,6 +74,11 @@ function confinementMaskWords(
     before: masks.filter(holdsRoleTree).flatMap(maskBinds),
     after: masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds),
   }
+}
+
+/** `command` run by `shell` in the sandbox view `view` (its bubblewrap words), which dies with this process. */
+function sandboxedShell(view: string, shell: string, command: string): string {
+  return `exec ${BWRAP_PREFIX} ${view} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
 }
 
 /** `value` as one single-quoted POSIX shell word. */
@@ -185,7 +196,7 @@ export function confinedCommand(
   const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
   const { before, after } = confinementMaskWords(confinement, masks)
   const words = [...repositoryBind, ...before, ...roleTreeBinds(confinement), ...after].join(" ")
-  return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+  return sandboxedShell(words, shell, command)
 }
 
 /**
@@ -214,9 +225,7 @@ export function checkoutOnlyCommand(
   scope: CheckoutOnlyShellScope,
 ): string {
   const words = [
-    "--unshare-pid",
-    "--proc",
-    "/proc",
+    ...PROCESS_NAMESPACE_WORDS,
     ...scope.hidden.flatMap((root) => ["--tmpfs", root]),
     ...(scope.readable ?? []).flatMap((path) => ["--ro-bind", path, path]),
   ].map(shellQuote)
@@ -231,7 +240,7 @@ export function checkoutOnlyCommand(
     ...held,
     ...after,
   ].join(" ")
-  return `exec bwrap --dev-bind / / ${all} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+  return sandboxedShell(all, shell, command)
 }
 
 /**
@@ -253,7 +262,7 @@ export function probeSandbox(checkout: string, key: string, command: string): Pr
  * shape the view, then {@link PROBE_PROGRAM}. Every probe is built here, so the prefix is spelled once.
  */
 export function sandboxProbeCommand(words: readonly string[]): string {
-  return `bwrap --dev-bind / / ${words.join(" ")} -- ${PROBE_PROGRAM}`
+  return `${BWRAP_PREFIX} ${words.join(" ")} -- ${PROBE_PROGRAM}`
 }
 
 /**
@@ -264,4 +273,4 @@ export function sandboxAvailable(checkout: string): Promise<boolean> {
   return probeSandbox(checkout, SANDBOX_REGISTRY_KEY, sandboxProbeCommand(["--ro-bind", "/", "/"]))
 }
 
-export { USER_RUNTIME_ROOT }
+export { PROCESS_NAMESPACE_WORDS, USER_RUNTIME_ROOT }

@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
 import { CHECKOUT_ONLY_RULE, checkoutOnlyVariables } from "../src/roleCheckoutOnly.ts"
+import { PROCESS_NAMESPACE_WORDS, shellQuote } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import {
@@ -40,9 +41,8 @@ test("a checkout-only role's Bash hides the home and private roots, then binds b
   const verdict = await ask(f, "Bash", { command: "git status" })
   expect(verdict.decision).toBe("allow")
   const command = String(verdict.input?.command)
-  expect(command.startsWith("exec bwrap --dev-bind / / '--unshare-pid' '--proc' '/proc' ")).toBe(
-    true,
-  )
+  const namespace = PROCESS_NAMESPACE_WORDS.map(shellQuote).join(" ")
+  expect(command.startsWith(`exec bwrap --dev-bind / / ${namespace} `)).toBe(true)
   expect(command).toContain(`'--tmpfs' '/home'`)
   expect(command).toContain(`'--bind' '${f.confinement.checkout}' '${f.confinement.checkout}'`)
   expect(command).not.toContain(`'--ro-bind' '${f.confinement.repository}'`)

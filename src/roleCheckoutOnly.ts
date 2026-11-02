@@ -15,6 +15,7 @@ import { inPathTree } from "./planPaths.ts"
 import {
   type CheckoutOnlyShellScope,
   type Confinement,
+  PROCESS_NAMESPACE_WORDS,
   probeSandbox,
   sandboxProbeCommand,
   USER_RUNTIME_ROOT,
@@ -277,14 +278,7 @@ export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean>
   return probeSandbox(
     checkout,
     CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-    sandboxProbeCommand([
-      "--unshare-pid",
-      "--proc",
-      "/proc",
-      "--tmpfs",
-      SCRATCH_ROOT,
-      "--die-with-parent",
-    ]),
+    sandboxProbeCommand([...PROCESS_NAMESPACE_WORDS, "--tmpfs", SCRATCH_ROOT, "--die-with-parent"]),
   )
 }
 
