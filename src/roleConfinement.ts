@@ -25,19 +25,14 @@ function maskBinds(mask: ConfinementMask): string[] {
   return ["--ro-bind", "/dev/null", mask.path].map(shellQuote)
 }
 
-/** `value` as one single-quoted POSIX shell word. */
-export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", () => `'\\''`)}'`
-}
-
 /** Bound on the one-time probe of whether the host can sandbox role shells. */
-export const SANDBOX_PROBE_TIMEOUT_MS = 10_000
+const SANDBOX_PROBE_TIMEOUT_MS = 10_000
 
 /**
  * The binds that re-expose a role's own trees: its checkout writable, the shared Git directory read-only
  * for a linked role and a linked worktree's own Git directory writable.
  */
-export function roleTreeBinds(confinement: Confinement): string[] {
+function roleTreeBinds(confinement: Confinement): string[] {
   const { checkout, gitDirectory, commonDirectory } = confinement
   const binds = ["--bind", checkout, checkout]
   // Bound after the checkout, since a main working tree's checkout contains the shared Git directory, which a
@@ -50,6 +45,29 @@ export function roleTreeBinds(confinement: Confinement): string[] {
     binds.push("--bind", gitDirectory, gitDirectory)
   }
   return binds.map(shellQuote)
+}
+
+/**
+ * The bubblewrap words of `masks`, split at the role's own trees: a mask holding the checkout or its Git
+ * directory is applied before their binds (`before`), so the role still reaches them, and every other
+ * mask after them (`after`), so it hides its path even inside a writable tree.
+ */
+function confinementMaskWords(
+  confinement: Confinement,
+  masks: readonly ConfinementMask[],
+): { before: string[]; after: string[] } {
+  const { checkout, gitDirectory } = confinement
+  const holdsRoleTree = (mask: ConfinementMask): boolean =>
+    inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
+  return {
+    before: masks.filter(holdsRoleTree).flatMap(maskBinds),
+    after: masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds),
+  }
+}
+
+/** `value` as one single-quoted POSIX shell word. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", () => `'\\''`)}'`
 }
 
 /** Process-wide registry key of the memoized sandbox probe. */
@@ -162,24 +180,6 @@ export function confinedCommand(
   const { before, after } = confinementMaskWords(confinement, masks)
   const words = [...repositoryBind, ...before, ...roleTreeBinds(confinement), ...after].join(" ")
   return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
-}
-
-/**
- * The bubblewrap words of `masks`, split at the role's own trees: a mask holding the checkout or its Git
- * directory is applied before their binds (`before`), so the role still reaches them, and every other
- * mask after them (`after`), so it hides its path even inside a writable tree.
- */
-export function confinementMaskWords(
-  confinement: Confinement,
-  masks: readonly ConfinementMask[],
-): { before: string[]; after: string[] } {
-  const { checkout, gitDirectory } = confinement
-  const holdsRoleTree = (mask: ConfinementMask): boolean =>
-    inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
-  return {
-    before: masks.filter(holdsRoleTree).flatMap(maskBinds),
-    after: masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds),
-  }
 }
 
 /**
