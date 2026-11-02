@@ -89,6 +89,9 @@ test("a glob's static directory is its text before the first special character",
   expect(globStaticDirectory("/home/user/.config/*")).toBe("/home/user/.config/")
   expect(globStaticDirectory("../../other/{a,b}")).toBe("../../other/")
   expect(globStaticDirectory("README.md")).toBe(".")
+  // A glob character is any of the claim grammar's metacharacters, so a bracket or brace closer cuts the static part too.
+  expect(globStaticDirectory("/x/a]/*")).toBe("/x/")
+  expect(globStaticDirectory("/x/a}/*")).toBe("/x/")
 })
 
 test("a checkout-only role's file tools reach its checkout and nothing else, links followed", async () => {

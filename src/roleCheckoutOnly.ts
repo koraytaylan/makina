@@ -28,6 +28,7 @@ import {
   toolchainPaths,
   toolchainsVariable,
 } from "./toolchains.ts"
+import { GLOB_CHARACTER_PATTERN } from "./touchClaims.ts"
 import type { PermissionRule } from "./types.ts"
 
 /** A trailing `bin` directory of a `PATH` entry, which a toolchain root drops. */
@@ -93,9 +94,6 @@ const PRIVATE_ROOTS: readonly string[] = [
   "/srv",
   USER_RUNTIME_ROOT,
 ]
-
-/** Characters that start the dynamic part of a glob pattern. */
-const GLOB_SPECIAL = /[*?[{]/u
 
 /**
  * The host programs a checkout-only shell must never rewrite, each as its link on the role's `PATH` (or
@@ -260,7 +258,7 @@ export function outsideCheckoutRefusal(path: string, confinement: Confinement): 
  * character, cut back to the last separator. A pattern with no static directory searches its base.
  */
 export function globStaticDirectory(pattern: string): string {
-  const special = pattern.search(GLOB_SPECIAL)
+  const special = pattern.search(GLOB_CHARACTER_PATTERN)
   let literal = pattern
   if (special !== -1) {
     literal = pattern.slice(0, special)
