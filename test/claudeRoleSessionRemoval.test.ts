@@ -116,7 +116,8 @@ test("a removal after a failed drain keeps the surviving process tracked, so a l
   await expect(within(removeSession(context, SESSION_ID), "removal")).rejects.toThrow(
     "could not be signalled",
   )
-  expect(supervisor.process(SESSION_ID)).toBe(fake)
+  // A role whose close failed hands back no process; its start is refused until a close settles.
+  expect(supervisor.process(SESSION_ID)).toBeUndefined()
   expect(supervisor.handles(SESSION_ID)).toEqual([fake])
   fake.failClose = undefined
   await within(supervisor.drain(), "second drain")

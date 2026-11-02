@@ -56,26 +56,38 @@ test("a role whose exit rejects on an undeliverable group signal stays live, and
   expect(fake.made).toHaveLength(1)
 })
 
+test("a role whose close failed hands back no process, so a start is refused with the admission message", async () => {
+  const fake = fakeRoles(() => ({ closeError: new Error("EPERM") }))
+  const supervisor = supervisorOver(fake.create)
+  await within(supervisor.start(lifecycleRoleSpec("reused"), signal()), LABEL)
+  expect((await failureOf(supervisor.end("reused"))).message).toBe("EPERM")
+  expect(supervisor.process("reused")).toBeUndefined()
+  expect((await failureOf(supervisor.start(lifecycleRoleSpec("reused"), signal()))).message).toBe(
+    "refused: role reused failed to close; end it before starting it again",
+  )
+  expect(fake.made).toHaveLength(1)
+})
+
 test("a role whose close fails stays tracked, so a drain closes it again and reports the failure", async () => {
   const fake = fakeRoles(() => ({ closeError: new Error("EPERM") }))
   const supervisor = supervisorOver(fake.create)
   await within(supervisor.start(lifecycleRoleSpec("stuck"), signal()), LABEL)
   expect((await failureOf(supervisor.end("stuck"))).message).toBe("EPERM")
-  expect(supervisor.process("stuck")).toBeDefined()
+  expect(supervisor.process("stuck")).toBeUndefined()
   expect(supervisor.handles("stuck")).toHaveLength(1)
   const drainFailure = await failureOf(supervisor.drain())
   expect(drainFailure.message).toContain("role process(es) failed to close")
   expect(fake.made[0]?.closes()).toBe(2)
 })
 
-test("a drain whose close fails keeps the role tracked, so its process and launch records stay reachable", async () => {
+test("a drain whose close fails keeps the role tracked, so its launch records stay reachable and its process is not handed back", async () => {
   const fake = fakeRoles(() => ({ closeError: new Error("EPERM") }))
   const supervisor = supervisorOver(fake.create)
   await within(supervisor.start(lifecycleRoleSpec("stuck"), signal()), LABEL)
   expect((await failureOf(supervisor.drain())).message).toContain(
     "role process(es) failed to close",
   )
-  expect(supervisor.process("stuck")).toBeDefined()
+  expect(supervisor.process("stuck")).toBeUndefined()
   expect(supervisor.handles("stuck")).toHaveLength(1)
   expect((await failureOf(supervisor.drain())).message).toContain(
     "role process(es) failed to close",

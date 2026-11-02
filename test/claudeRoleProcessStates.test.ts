@@ -170,7 +170,7 @@ test("a second end meeting a close that fails rejects with that failure and leav
   gated.release()
   expect((await within(first, LABEL)).message).toBe("EPERM")
   expect((await within(second, LABEL)).message).toBe("EPERM")
-  expect(supervisor.process("held")).toBeDefined()
+  expect(supervisor.process("held")).toBeUndefined()
   expect(fake.made[0]?.closes()).toBe(1)
 })
 test("a drain started while an end's close fails rejects and leaves the role live", async () => {
@@ -184,7 +184,7 @@ test("a drain started while an end's close fails rejects and leaves the role liv
   gated.release()
   expect((await within(drained, LABEL)).message).toContain("1 role process(es) failed to close")
   expect((await within(ending, LABEL)).message).toBe("EPERM")
-  expect(supervisor.process("held-drain")).toBeDefined()
+  expect(supervisor.process("held-drain")).toBeUndefined()
   expect(fake.made[0]?.closes()).toBe(1)
 })
 
@@ -225,12 +225,12 @@ test("a launch that fails together with its close stays tracked, and a drain clo
     (await failureOf(supervisor.start(lifecycleRoleSpec("broken-close"), signal()))).message,
   ).toBe("spawn failed")
   expect(fake.made[0]?.closes()).toBe(1)
-  expect(supervisor.process("broken-close")).toBeDefined()
+  expect(supervisor.process("broken-close")).toBeUndefined()
   expect(supervisor.handles("broken-close")).toHaveLength(1)
   const drainFailure = await failureOf(supervisor.drain())
   expect(drainFailure.message).toContain("1 role process(es) failed to close")
   expect(fake.made[0]?.closes()).toBe(2)
-  expect(supervisor.process("broken-close")).toBeDefined()
+  expect(supervisor.process("broken-close")).toBeUndefined()
   expect(fake.made).toHaveLength(1)
 })
 
@@ -249,7 +249,7 @@ test("a drain started while a failed launch's close is in flight waits for it an
   expect((await within(starting, LABEL)).message).toBe(
     "refused: role gated-close was closed while it started",
   )
-  expect(supervisor.process("gated-close")).toBeDefined()
+  expect(supervisor.process("gated-close")).toBeUndefined()
   expect(fake.made[0]?.closes()).toBe(1)
 })
 
@@ -261,7 +261,7 @@ test("a second end meeting an end whose close failed closes the role again and l
   expect(fake.made[0]?.closes()).toBe(1)
   expect((await failureOf(supervisor.end("retried"))).message).toBe("EPERM")
   expect(fake.made[0]?.closes()).toBe(2)
-  expect(supervisor.process("retried")).toBeDefined()
+  expect(supervisor.process("retried")).toBeUndefined()
   expect(fake.made).toHaveLength(1)
 })
 
@@ -275,7 +275,7 @@ test("a start of a role whose close failed is refused until an end settles that 
     "refused: role held-start failed to close; end it before starting it again",
   )
   expect(fake.made).toHaveLength(1)
-  expect(supervisor.process("held-start")).toBeDefined()
+  expect(supervisor.process("held-start")).toBeUndefined()
   await within(supervisor.end("held-start"), LABEL)
   expect(supervisor.process("held-start")).toBeUndefined()
   await within(supervisor.start(lifecycleRoleSpec("held-start"), signal()), LABEL)

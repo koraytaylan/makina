@@ -37,7 +37,10 @@ interface RoleSupervisor {
    * that meets the start cancels it, and the start then rejects without closing again.
    */
   readonly start: (spec: RoleSpec, signal: AbortSignal) => Promise<void>
-  /** The role's live process, replaced on a restart; undefined while the role is closing or not tracked. */
+  /**
+   * The role's live process, replaced on a restart; undefined while the role is closing, after a failed close (its
+   * start is then refused until an end settles that close), or not tracked.
+   */
   readonly process: (sessionId: string) => RoleProcess | undefined
   /** Settles once the role's current launch has started or failed to start; resolves at once when the role is not tracked. */
   readonly startSettled: (sessionId: string) => Promise<void>
@@ -107,7 +110,7 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
     },
     process: (sessionId) => {
       const role = live.get(sessionId)
-      if (role === undefined || role.state === "closing") {
+      if (role === undefined || role.state === "closing" || role.state === "close-failed") {
         return
       }
       return role.launch.handle
