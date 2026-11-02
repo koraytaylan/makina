@@ -70,6 +70,20 @@ const MAX_ROLE_RECORD_BYTES = 65_536
 const ROLE_RECORD_MALFORMED = "role record in the state directory is malformed"
 
 /**
+ * The refusal for a child without a pid. Node reports why a spawn failed (a missing executable, a nonexistent
+ * working directory) on its `error` event, which follows the spawn call asynchronously, and `close` follows
+ * every spawn error, so the wait settles on one of them.
+ */
+function spawnFailure(child: ChildProcess): Promise<string> {
+  return new Promise((resolve) => {
+    child.once("error", (error) =>
+      resolve(`role process could not be spawned: ${errorMessage(error)}`),
+    )
+    child.once("close", () => resolve("role process has no pid after spawn"))
+  })
+}
+
+/**
  * Records the process's identity, tracks it, and runs the initialize handshake. Any failure throws
  * to {@link startSession}, which kills the group and waits for the exit.
  */
@@ -80,7 +94,7 @@ async function launchValidated(session: Session, signal: AbortSignal): Promise<v
   }
   const { pid } = child
   if (pid === undefined) {
-    throw new Error(asRefusal("role process has no pid after spawn"))
+    throw new Error(asRefusal(await spawnFailure(child)))
   }
   const startTime = (await processIdentity(pid))?.startTime
   if (startTime === undefined) {

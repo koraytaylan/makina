@@ -6,6 +6,7 @@ import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
+import { errorMessage } from "../src/errorMessage.ts"
 import { noop } from "../src/noop.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
@@ -96,11 +97,16 @@ test("a start whose initialize reply names another pid is refused", async () => 
   expect((await exitOf(role)).signal).toBe("SIGKILL")
 })
 
-test("a start whose executable does not exist is refused without a recorded process", async () => {
+test("a start whose executable does not exist is refused with its spawn error and no recorded process", async () => {
   const root = await realpath(await scratch())
   const spec = stubSpec(root, SESSION_ID)
   const role = createRoleProcessFactory(() => stubFlags())(join(root, "no-such-claude"))
-  await expect(startRole(role, spec, NO_SIGNAL)).rejects.toThrow("no pid after spawn")
+  const failure = await startRole(role, spec, NO_SIGNAL).then(
+    () => "started",
+    (error: unknown) => errorMessage(error),
+  )
+  expect(failure).toContain("role process could not be spawned: ")
+  expect(failure).toContain("ENOENT")
   expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
 })
 
