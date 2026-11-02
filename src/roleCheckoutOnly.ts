@@ -136,6 +136,33 @@ async function homeToolchains(
   )
 }
 
+/** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
+async function checkoutOnlyHiddenRoots(confinement: Confinement): Promise<string[]> {
+  const candidates = [homedir(), ...PRIVATE_ROOTS]
+  if (confinement.repository !== confinement.checkout) {
+    candidates.push(confinement.repository)
+  }
+  const found = await Promise.all(
+    candidates.map(async (raw) => {
+      const path = await canonicalPath(raw)
+      return { path, stats: await lstatIfPresent(path) }
+    }),
+  )
+  const roots = [
+    ...new Set(found.filter(({ stats }) => stats?.isDirectory()).map(({ path }) => path)),
+  ]
+  return roots.filter((root) => !roots.some((other) => other !== root && inPathTree(root, other)))
+}
+/** The build directory a role's execution variables name, which a checkout-only shell keeps writable. */
+function roleBuildDirectories(variables: Readonly<Record<string, string | undefined>>): string[] {
+  const scratch = variables.TMPDIR
+  if (scratch === undefined || scratch === "") {
+    return []
+  }
+  return [dirname(scratch)]
+}
+/** The role variable carrying the trees outside its checkout a role reads, `PATH`-delimited. */
+const ROLE_READABLE_VARIABLE = "MAKINA_ROLE_READABLE"
 /**
  * The rule that confines a role's file tools and shell to its own checkout: nothing outside it (another
  * checkout, the repository's main working tree, the plugin's code, the host's state, the user's home) is
@@ -191,35 +218,6 @@ export function globStaticDirectory(pattern: string): string {
   return literal.slice(0, literal.lastIndexOf("/") + 1) || "."
 }
 
-/** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
-export async function checkoutOnlyHiddenRoots(confinement: Confinement): Promise<string[]> {
-  const candidates = [homedir(), ...PRIVATE_ROOTS]
-  if (confinement.repository !== confinement.checkout) {
-    candidates.push(confinement.repository)
-  }
-  const found = await Promise.all(
-    candidates.map(async (raw) => {
-      const path = await canonicalPath(raw)
-      return { path, stats: await lstatIfPresent(path) }
-    }),
-  )
-  const roots = [
-    ...new Set(found.filter(({ stats }) => stats?.isDirectory()).map(({ path }) => path)),
-  ]
-  return roots.filter((root) => !roots.some((other) => other !== root && inPathTree(root, other)))
-}
-
-/** The build directory a role's execution variables name, which a checkout-only shell keeps writable. */
-export function roleBuildDirectories(
-  variables: Readonly<Record<string, string | undefined>>,
-): string[] {
-  const scratch = variables.TMPDIR
-  if (scratch === undefined || scratch === "") {
-    return []
-  }
-  return [dirname(scratch)]
-}
-
 /** Process-wide registry key of the memoized checkout-only sandbox probe. */
 export const CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY = "role-checkout-only-sandbox"
 
@@ -263,9 +261,6 @@ export async function checkoutOnlyShellScope(
     readable: [...readable, ...trees, ...signing.readable],
   }
 }
-
-/** The role variable carrying the trees outside its checkout a role reads, `PATH`-delimited. */
-export const ROLE_READABLE_VARIABLE = "MAKINA_ROLE_READABLE"
 
 /** The trees outside its checkout a role's variables let it read. */
 export function roleReadable(variables: Readonly<Record<string, string | undefined>>): string[] {

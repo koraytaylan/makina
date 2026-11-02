@@ -132,6 +132,11 @@ function resolveInvocation(word: string, path: string, home: string): string | u
   return Bun.which(target, Object.fromEntries([["PATH", path]])) ?? undefined
 }
 
+/** Where `name` resolves on `path` (a `PATH` value), or undefined when it does not. */
+function resolveProgram(name: string, path: string): string | undefined {
+  // Bun's option is named after the variable it stands for.
+  return Bun.which(name, Object.fromEntries([["PATH", path]])) ?? undefined
+}
 /**
  * The program word each simple command of a shell `command` starts, as far as plain words show it: a
  * bare name, or a path form (kept as written, so its location can be judged). A relative path such as
@@ -159,12 +164,6 @@ export function commandPrograms(command: string): string[] {
     }
   }
   return programs
-}
-
-/** Where `name` resolves on `path` (a `PATH` value), or undefined when it does not. */
-export function resolveProgram(name: string, path: string): string | undefined {
-  // Bun's option is named after the variable it stands for.
-  return Bun.which(name, Object.fromEntries([["PATH", path]])) ?? undefined
 }
 
 /**
