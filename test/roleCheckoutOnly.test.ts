@@ -217,6 +217,40 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
   },
 )
 
+describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
+  "with a checkout-only sandbox over a main working tree whose Git directory is separate",
+  () => {
+    test("a checkout-only main-tree role runs Git through its separate Git directory, which lies under the hidden home", async () => {
+      const h = await fixture()
+      const base = await realpath(await scratch())
+      const main = join(base, "main")
+      const gitDir = join(base, "git-dir")
+      await mkdir(main)
+      await gitOk(main, ["init", "-q", "--separate-git-dir", gitDir])
+      await gitOk(main, ["config", "user.email", "test@example.invalid"])
+      await gitOk(main, ["config", "user.name", "test"])
+      await gitOk(main, ["config", "commit.gpgsign", "false"])
+      // Git records no main working tree for a separate Git directory; confinement needs it recorded.
+      await gitOk(main, ["config", "core.worktree", main])
+      await writeFile(join(main, "README"), "readme\n")
+      await commitAll(main, "test: init")
+      const repairer = await h.spawn(main, [], true, CHECKOUT_ONLY)
+      const log = await h.hooks.shell(
+        repairer,
+        "git status --short && git log -1 --format=%s",
+        main,
+      )
+      expect(log.content).toContain("test: init")
+      await h.hooks.shell(
+        repairer,
+        "printf ok > inside && git add inside && git commit -qm 'test: role commit'",
+        main,
+      )
+      expect((await gitOk(main, ["log", "-1", "--format=%s"])).trim()).toBe("test: role commit")
+    })
+  },
+)
+
 test("a checkout-only command hides the private roots before binding back the role's trees and build directory", () => {
   const command = checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, {
     hidden: ["/home", "/tmp"],

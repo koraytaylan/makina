@@ -46,10 +46,13 @@ const PROCESS_NAMESPACE_WORDS: readonly string[] = ["--unshare-pid", "--proc", "
 function roleTreeBinds(confinement: Confinement): string[] {
   const { checkout, gitDirectory, commonDirectory } = confinement
   const binds = ["--bind", checkout, checkout]
-  // Bound after the checkout, since a main working tree's checkout contains the shared Git directory, which a
-  // main working tree's role keeps writable through that checkout, so it is bound read-only only for a linked role.
+  // Bound after the checkout. A main working tree's role keeps the shared Git directory writable: through its
+  // checkout when the directory lies inside it, else by binding the separate directory itself. A linked role
+  // binds it read-only.
   if (!bashWritesSharedGit(confinement)) {
     binds.push("--ro-bind", commonDirectory, commonDirectory)
+  } else if (!inPathTree(commonDirectory, checkout)) {
+    binds.push("--bind", commonDirectory, commonDirectory)
   }
   // Bound after the shared Git directory, since a linked worktree's own directory lies inside it.
   if (gitDirectory !== commonDirectory) {
