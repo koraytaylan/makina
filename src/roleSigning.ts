@@ -62,7 +62,7 @@ export async function signingTrees(
     ),
   )
   if (format === "ssh") {
-    const keyFile = key.replace(LEADING_TILDE, home)
+    const keyFile = key.replace(LEADING_TILDE, () => home)
     const sockets = [variables.SSH_AUTH_SOCK ?? "", keyFile].filter((path) => path.startsWith("/"))
     return { writable: [], readable: await existingCanonicalPaths(sockets) }
   }
