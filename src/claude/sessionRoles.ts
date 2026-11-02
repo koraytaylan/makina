@@ -170,7 +170,11 @@ export async function clearRoleEnvironment(
   )
 }
 
-/** Unmaps the role first, so no new call reaches it; its launch records and state go only once its close succeeded. */
+/**
+ * Unmaps the role while its close runs, so no new call reaches it. A failed close maps it back, so its
+ * surviving process stays reachable by a retried removal; its launch records and state go only once its
+ * close succeeded.
+ */
 export async function removeSession(context: SessionContext, sessionId: string): Promise<void> {
   const role = context.roles.get(sessionId)
   if (role === undefined) {
@@ -181,7 +185,12 @@ export async function removeSession(context: SessionContext, sessionId: string):
   await disposeInOrder(
     [
       async () => {
-        await closeRole(role)
+        try {
+          await closeRole(role)
+        } catch (error) {
+          context.roles.set(sessionId, role)
+          throw error
+        }
         closed = true
         role.roles?.forget(sessionId)
       },

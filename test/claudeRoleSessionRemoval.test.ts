@@ -120,3 +120,34 @@ test("a removal after a failed drain keeps the surviving process tracked, so a l
   await within(supervisor.drain(), "second drain")
   expect(supervisor.process(SESSION_ID)).toBeUndefined()
 })
+
+test("a removal whose close fails keeps the role mapped, so a retried removal closes it before forgetting it", async () => {
+  const root = await realpath(await scratch())
+  const failure = new Error("role process 42 did not exit after SIGKILL")
+  const forgotten: string[] = []
+  let closes = 0
+  const supervisor: RoleSupervisor = {
+    ...supervisorWith(undefined).supervisor,
+    end: () => {
+      closes += 1
+      if (closes === 1) {
+        return Promise.reject(failure)
+      }
+      return Promise.resolve()
+    },
+    forget: (sessionId) => {
+      forgotten.push(sessionId)
+    },
+  }
+  const { context, stateDir } = await roleWithState(root, supervisor)
+  await expect(within(removeSession(context, SESSION_ID), "removal")).rejects.toThrow(
+    "did not exit after SIGKILL",
+  )
+  expect(context.roles.has(SESSION_ID)).toBe(true)
+  expect(forgotten).toEqual([])
+  await within(removeSession(context, SESSION_ID), "retried removal")
+  expect(closes).toBe(2)
+  expect(context.roles.has(SESSION_ID)).toBe(false)
+  expect(existsSync(stateDir)).toBe(false)
+  expect(forgotten).toEqual([SESSION_ID])
+})
