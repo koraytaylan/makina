@@ -9,13 +9,12 @@ import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-  checkoutOnlyCommand,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
   globStaticDirectory,
 } from "../src/roleCheckoutOnly.ts"
-import type { SandboxProbe } from "../src/roleConfinement.ts"
+import { checkoutOnlyCommand, type SandboxProbe } from "../src/roleConfinement.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"

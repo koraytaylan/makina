@@ -12,11 +12,10 @@ import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
+  type CheckoutOnlyShellScope,
   type Confinement,
-  roleTreeBinds,
   SANDBOX_PROBE_TIMEOUT_MS,
   type SandboxProbe,
-  shellQuote,
 } from "./roleConfinement.ts"
 import { signingTrees } from "./roleSigning.ts"
 import { runShell } from "./runShell.ts"
@@ -210,30 +209,6 @@ export async function checkoutOnlyHiddenRoots(confinement: Confinement): Promise
   return roots.filter((root) => !roots.some((other) => other !== root && inPathTree(root, other)))
 }
 
-/**
- * `command` rewritten for a checkout-only role: bubblewrap shows the system read-write as before but
- * hides every root in `hidden` behind an empty tmpfs, then binds back the role's own trees and the
- * `writable` build directories, and gives the shell its own process namespace and `/proc`, so no
- * other process's files are reachable through `/proc/<pid>/root` or `cwd` either.
- */
-export function checkoutOnlyCommand(
-  command: string,
-  shell: string,
-  confinement: Confinement,
-  scope: CheckoutOnlyShellScope,
-): string {
-  const words = [
-    "--unshare-pid",
-    "--proc",
-    "/proc",
-    ...scope.hidden.flatMap((root) => ["--tmpfs", root]),
-    ...(scope.readable ?? []).flatMap((path) => ["--ro-bind", path, path]),
-  ].map(shellQuote)
-  const builds = scope.writable.flatMap((path) => ["--bind", path, path]).map(shellQuote)
-  const all = [...words, ...roleTreeBinds(confinement), ...builds].join(" ")
-  return `exec bwrap --dev-bind / / ${all} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
-}
-
 /** The build directory a role's execution variables name, which a checkout-only shell keeps writable. */
 export function roleBuildDirectories(
   variables: Readonly<Record<string, string | undefined>>,
@@ -262,17 +237,6 @@ export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean>
     SANDBOX_PROBE_TIMEOUT_MS,
   ).then((result) => result.code === 0)
   return state.probe
-}
-
-/**
- * What a checkout-only shell hides, keeps writable and keeps readable: `hidden` roots behind a tmpfs,
- * then `readable` paths bound read-only and `writable` ones (the build directory and toolchains)
- * bound back writable, after which the role's own trees are bound.
- */
-export interface CheckoutOnlyShellScope {
-  hidden: readonly string[]
-  writable: readonly string[]
-  readable?: readonly string[]
 }
 
 /**

@@ -13,8 +13,6 @@ import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import {
-  type CheckoutOnlyShellScope,
-  checkoutOnlyCommand,
   checkoutOnlyRefusal,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
@@ -24,7 +22,9 @@ import {
   roleReadable,
 } from "../roleCheckoutOnly.ts"
 import {
+  type CheckoutOnlyShellScope,
   type Confinement,
+  checkoutOnlyCommand,
   confinedCommand,
   confinedWriteRefusal,
   confinementRefusal,

@@ -10,12 +10,16 @@ import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {
-  checkoutOnlyCommand,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
 } from "../roleCheckoutOnly.ts"
-import { type Confinement, type ConfinementMask, confinedCommand } from "../roleConfinement.ts"
+import {
+  type Confinement,
+  type ConfinementMask,
+  checkoutOnlyCommand,
+  confinedCommand,
+} from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { ALLOW, decideFileUse, type HookInput, type HookVerdict, refuse } from "./roleFileUse.ts"
@@ -178,15 +182,14 @@ async function roleShellCommand(
   file: RoleRulesFile,
   confinement: Confinement,
 ): Promise<string> {
-  // Without a sandbox that hides the host, the plain write confinement still runs the command.
+  const masks = await confinementMasks(file.protectedPaths)
   if (
     confinesToCheckout(file.rules) &&
     (await checkoutOnlySandboxAvailable(confinement.checkout))
   ) {
     const scope = await checkoutOnlyShellScope(confinement, hostEnvironment)
-    return checkoutOnlyCommand(command, ROLE_SHELL, confinement, scope)
+    return checkoutOnlyCommand(command, ROLE_SHELL, confinement, { ...scope, masks })
   }
-  const masks = await confinementMasks(file.protectedPaths)
   return confinedCommand(command, ROLE_SHELL, confinement, masks)
 }
 

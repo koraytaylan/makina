@@ -154,16 +154,65 @@ export function confinedCommand(
   confinement: Confinement,
   masks: readonly ConfinementMask[] = [],
 ): string {
-  const { checkout, repository, gitDirectory } = confinement
+  const { repository } = confinement
+  const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
+  const { before, after } = confinementMaskWords(confinement, masks)
+  const words = [...repositoryBind, ...before, ...roleTreeBinds(confinement), ...after].join(" ")
+  return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+}
+
+/**
+ * The bubblewrap words of `masks`, split at the role's own trees: a mask holding the checkout or its Git
+ * directory is applied before their binds (`before`), so the role still reaches them, and every other
+ * mask after them (`after`), so it hides its path even inside a writable tree.
+ */
+export function confinementMaskWords(
+  confinement: Confinement,
+  masks: readonly ConfinementMask[],
+): { before: string[]; after: string[] } {
+  const { checkout, gitDirectory } = confinement
   const holdsRoleTree = (mask: ConfinementMask): boolean =>
     inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
-  const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
-  const ancestorHides = masks.filter(holdsRoleTree).flatMap(maskBinds)
-  const hides = masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds)
-  const words = [...repositoryBind, ...ancestorHides, ...roleTreeBinds(confinement), ...hides].join(
-    " ",
-  )
-  return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+  return {
+    before: masks.filter(holdsRoleTree).flatMap(maskBinds),
+    after: masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds),
+  }
+}
+
+/**
+ * What a checkout-only shell hides, keeps writable and keeps readable: `hidden` roots behind a tmpfs,
+ * then `readable` paths bound read-only and `writable` ones (the build directory and toolchains)
+ * bound back writable, after which the role's own trees are bound.
+ */
+export interface CheckoutOnlyShellScope {
+  hidden: readonly string[]
+  writable: readonly string[]
+  readable?: readonly string[]
+  masks?: readonly ConfinementMask[]
+}
+
+/**
+ * `command` rewritten for a checkout-only role: bubblewrap shows the system read-write as before but hides every root in
+ * `hidden` behind an empty tmpfs, then binds back the role's own trees and the `writable` build directories, applies the
+ * protected-state `masks` as confinedCommand does, and gives the shell its own process namespace and `/proc`.
+ */
+export function checkoutOnlyCommand(
+  command: string,
+  shell: string,
+  confinement: Confinement,
+  scope: CheckoutOnlyShellScope,
+): string {
+  const words = [
+    "--unshare-pid",
+    "--proc",
+    "/proc",
+    ...scope.hidden.flatMap((root) => ["--tmpfs", root]),
+    ...(scope.readable ?? []).flatMap((path) => ["--ro-bind", path, path]),
+  ].map(shellQuote)
+  const builds = scope.writable.flatMap((path) => ["--bind", path, path]).map(shellQuote)
+  const { before, after } = confinementMaskWords(confinement, scope.masks ?? [])
+  const all = [...words, ...before, ...roleTreeBinds(confinement), ...builds, ...after].join(" ")
+  return `exec bwrap --dev-bind / / ${all} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
 }
 
 /**
