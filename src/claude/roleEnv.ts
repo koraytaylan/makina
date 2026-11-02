@@ -46,7 +46,7 @@ function roleEnvironment(
         asRefusal(`role variable ${name} is a Claude Code variable the role environment scrubs`),
       )
     }
-    if (name in spawnerVariables) {
+    if (Object.hasOwn(spawnerVariables, name)) {
       throw new Error(
         asRefusal(`role variable ${name} is set by the role spawner and may not be overridden`),
       )
