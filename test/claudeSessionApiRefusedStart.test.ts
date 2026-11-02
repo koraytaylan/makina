@@ -15,8 +15,8 @@ import {
   checkout,
   engine,
   environmentedRole,
+  failureTextOf,
   MAIN_SESSION,
-  refusalOf,
 } from "./claudeSessionApiHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -59,7 +59,7 @@ test("an interrupt after a start refused before its spawn is a no-op, not a refu
   await mkdir(stateDir, { recursive: true })
   await writeFile(join(stateDir, ROLE_RECORD_FILE), JSON.stringify({ sessionId: OTHER_SESSION_ID }))
   expect(
-    await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
+    await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
   ).toBe(`refused: state directory belongs to role session ${OTHER_SESSION_ID}`)
   const interrupted = await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false }).then(
     () => "resolved",

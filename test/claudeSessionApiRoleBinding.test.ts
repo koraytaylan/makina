@@ -13,11 +13,11 @@ import {
   createRole,
   engine,
   environmentedRole,
+  failureTextOf,
   harness,
   MAIN_SESSION,
   PROMPT_ID_FIELD,
   promptedRole,
-  refusalOf,
   SONNET_HIGH,
   turn,
   UNKNOWN_SESSION,
@@ -31,10 +31,10 @@ afterEach(unbindHarnessRuntime)
 
 test("the main session's turn and transcript are refused, since only role sessions are read", async () => {
   const { api } = await boundSession(scratch)
-  expect(await refusalOf(api.wait({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
+  expect(await failureTextOf(api.wait({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
     "refused: the main session's turn is not readable by the Claude Code engine; only role sessions are prompted and read",
   )
-  expect(await refusalOf(api.context({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
+  expect(await failureTextOf(api.context({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
     "refused: the main session's transcript is not readable by the Claude Code engine; only role sessions are prompted and read",
   )
 })
@@ -73,7 +73,7 @@ test("update retitles a role that get then reports, and refuses an empty title w
   const sessionId = await createRole(api, directory)
   await api.update?.({ [SESSION_ID_FIELD]: sessionId, title: "reviewer" })
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.update?.({ [SESSION_ID_FIELD]: sessionId, title: "" }) ?? Promise.resolve(),
     ),
   ).toBe("refused: a session title must be a non-empty string")
@@ -95,7 +95,7 @@ test("dispose closes every live role process and unregisters each role, leaving 
   await host.dispose()
   expect(h.processes[0]?.closes).toBe(1)
   expect(h.unregistered).toEqual([first])
-  expect(await refusalOf(host.api.get({ [SESSION_ID_FIELD]: second }))).toBe(
+  expect(await failureTextOf(host.api.get({ [SESSION_ID_FIELD]: second }))).toBe(
     NOT_THIS_SESSION_REFUSAL,
   )
   expect((await stat(join(h.stateRoot, first))).isDirectory()).toBe(true)
@@ -152,7 +152,7 @@ test("a prompt queued behind a remove is refused, and it revives neither the pro
   const removed = api.remove({ [SESSION_ID_FIELD]: sessionId })
   const queued = api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "late", id: "msg_late" })
   await removed
-  expect(await refusalOf(queued)).toBe(NOT_THIS_SESSION_REFUSAL)
+  expect(await failureTextOf(queued)).toBe(NOT_THIS_SESSION_REFUSAL)
   expect(h.processes).toHaveLength(1)
   expect(fake?.sent.length).toBe(sentBefore)
   expect(fake?.sent.some((sent) => sent.admissionId === "msg_late")).toBe(false)
@@ -166,7 +166,7 @@ test("a prompt whose signal aborted before it was sent starts no process and sen
   const aborted = new AbortController()
   aborted.abort()
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.prompt(
         { [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_1" },
         { signal: aborted.signal },

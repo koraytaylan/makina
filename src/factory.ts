@@ -131,7 +131,7 @@ function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefin
   )
   const { root, plan, config, log, signal } = deps
   // A failed proof or plan record is the plan's defect; a fatal host fault is not.
-  return refusalOf(
+  return admissionRefusalOf(
     () =>
       implementationAdmission(root, plan, config, {
         log,
@@ -146,7 +146,7 @@ function preflightRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefin
  * The refusal or "nothing to run" outcome `work` returns, or a refusal naming
  * the error it throws, repairable as `thrownRepairable` judges that error.
  */
-async function refusalOf(
+async function admissionRefusalOf(
   work: () => Promise<AdmissionOutcome | AdmissionPrecheck>,
   thrownRepairable: (error: unknown) => boolean,
 ): Promise<AdmissionRefusal | undefined> {
@@ -350,7 +350,7 @@ async function admissionDecision(
 
 /** The cheap structural admission refusal or "nothing to run" outcome; a failed read refuses too. */
 function structuralRefusal(deps: FactoryDeps): Promise<AdmissionRefusal | undefined> {
-  return refusalOf(
+  return admissionRefusalOf(
     () => implementationPrecheck(deps.root, deps.plan, deps.config),
     () => false,
   )

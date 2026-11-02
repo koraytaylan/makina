@@ -11,9 +11,9 @@ import {
   checkout,
   createRole,
   engine,
+  failureTextOf,
   MAIN_SESSION,
   promptedRole,
-  refusalOf,
   SONNET_HIGH,
   UNKNOWN_SESSION,
   unbindHarnessRuntime,
@@ -84,7 +84,7 @@ test("create refuses every invalid input before it reserves anything", async () 
     ],
   ]
   const messages = await Promise.all(
-    cases.map(([, input]) => refusalOf(api.create(input as unknown as SessionSpec))),
+    cases.map(([, input]) => failureTextOf(api.create(input as unknown as SessionSpec))),
   )
   cases.forEach(([, , message], index) => {
     expect(messages[index]).toContain(message)
@@ -110,7 +110,7 @@ test("the main session's get reports its directory and the mod's model facts, an
   expect((await api.get({ [SESSION_ID_FIELD]: MAIN_SESSION })).model).toBeUndefined()
   h.facts.value = { model: "opus", effort: undefined }
   expect((await api.get({ [SESSION_ID_FIELD]: MAIN_SESSION })).model).toBeUndefined()
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: UNKNOWN_SESSION }))).toBe(
+  expect(await failureTextOf(api.get({ [SESSION_ID_FIELD]: UNKNOWN_SESSION }))).toBe(
     NOT_THIS_SESSION_REFUSAL,
   )
 })
@@ -118,7 +118,7 @@ test("the main session's get reports its directory and the mod's model facts, an
 test("an engine without a main session answers no session but its own roles", async () => {
   const { directory } = await boundSession(scratch)
   const api = engine(directory, undefined)
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
+  expect(await failureTextOf(api.get({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
     NOT_THIS_SESSION_REFUSAL,
   )
 })
@@ -129,7 +129,7 @@ test("move accepts only the bound checkout and refuses any other directory witho
   const sessionId = await createRole(api, directory)
   await api.move?.({ [SESSION_ID_FIELD]: sessionId, directory })
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.move?.({ [SESSION_ID_FIELD]: sessionId, directory: elsewhere }) ?? Promise.resolve(),
     ),
   ).toBe(
@@ -143,7 +143,7 @@ test("environment refuses another checkout or non-string variables and stores ne
   const elsewhere = await checkout(scratch)
   const sessionId = await createRole(api, directory)
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.environment?.({
         [SESSION_ID_FIELD]: sessionId,
         variables: { [TMP_VARIABLE]: "/x" },
@@ -154,7 +154,7 @@ test("environment refuses another checkout or non-string variables and stores ne
     `refused: role session ${sessionId} is bound to ${directory}; its environment cannot name ${elsewhere}`,
   )
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.environment?.({
         [SESSION_ID_FIELD]: sessionId,
         variables: { [TMP_VARIABLE]: 1 as unknown as string },
@@ -163,7 +163,7 @@ test("environment refuses another checkout or non-string variables and stores ne
     ),
   ).toBe(`refused: role session ${sessionId} environment must map names to strings`)
   expect(
-    await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
+    await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
   ).toBe(`refused: role session ${sessionId} has no environment; set it before prompting the role`)
   expect(h.processes).toHaveLength(0)
 })

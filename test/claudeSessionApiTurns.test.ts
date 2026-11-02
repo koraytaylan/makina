@@ -14,10 +14,10 @@ import {
   checkout,
   engine,
   environmentedRole,
+  failureTextOf,
   harness,
   MAIN_SESSION,
   promptedRole,
-  refusalOf,
   TURN_TOKENS,
   turn,
   UNKNOWN_SESSION,
@@ -38,7 +38,7 @@ test("a repeated admission of a confirmed id is not resent, and a second turn wa
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "do the task", id: admissionId })
   expect(h.processes[0]?.sent).toHaveLength(1)
   expect(
-    await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "next", id: "msg_2" })),
+    await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "next", id: "msg_2" })),
   ).toBe(
     `refused: role session ${sessionId} is still running a turn; prompt it after the turn settles`,
   )
@@ -49,11 +49,11 @@ test("a prompt with attachments, or to an unknown session, is refused and sends 
   const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_9", files: [{ path: "a" }] }),
     ),
   ).toBe("refused: the Claude Code engine does not forward prompt attachments")
-  expect(await refusalOf(api.prompt({ [SESSION_ID_FIELD]: UNKNOWN_SESSION, text: "x" }))).toBe(
+  expect(await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: UNKNOWN_SESSION, text: "x" }))).toBe(
     NOT_THIS_SESSION_REFUSAL,
   )
   expect(h.processes[0]?.sent).toHaveLength(1)
@@ -65,7 +65,7 @@ test("a prompt without a bound runtime is refused, since no process can be start
   const api = engine(directory, MAIN_SESSION)
   const sessionId = await environmentedRole(api, directory)
   expect(
-    await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
+    await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
   ).toBe("refused: the Claude Code role runtime is not running, so role sessions cannot be driven")
   expect(h.processes).toHaveLength(0)
 })
@@ -75,7 +75,7 @@ test("a start that fails closes its process, reports the failure and leaves the 
   const sessionId = await environmentedRole(api, directory)
   h.failNextStart(new Error("spawn EACCES"))
   expect(
-    await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
+    await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
   ).toBe("spawn EACCES")
   expect(h.processes[0]?.closes).toBe(1)
   expect(h.processes[0]?.sent).toHaveLength(0)
@@ -141,7 +141,7 @@ test("a turn event that names another admission fails closed rather than misattr
   const { h, directory, api } = await boundSession(scratch)
   const { sessionId, admissionId } = await promptedRole(api, directory)
   h.processes[0]?.emit(turn("msg_other"))
-  expect(await refusalOf(api.context({ [SESSION_ID_FIELD]: sessionId }))).toBe(
+  expect(await failureTextOf(api.context({ [SESSION_ID_FIELD]: sessionId }))).toBe(
     `role turn msg_other was reported inside the events of admission ${admissionId}`,
   )
 })

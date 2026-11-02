@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import {
   boundSession,
+  failureTextOf,
   promptedRole,
-  refusalOf,
   turn,
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
@@ -58,6 +58,6 @@ test("clearing the environment in the window after a signalled exit closes the p
   )
   expect(h.processes[0]?.closes).toBe(1)
   expect(
-    await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "after", id: "msg_3" })),
+    await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "after", id: "msg_3" })),
   ).toBe(`refused: role session ${sessionId} has no environment; set it before prompting the role`)
 })

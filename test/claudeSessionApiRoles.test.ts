@@ -11,9 +11,9 @@ import {
   CLEAR_TEST_TIMEOUT_MS,
   createRole,
   environmentedRole,
+  failureTextOf,
   MAIN_SESSION,
   promptedRole,
-  refusalOf,
   turn,
   UNKNOWN_SESSION,
   unbindHarnessRuntime,
@@ -39,7 +39,7 @@ test("interrupt reaches the live process and is a no-op for a role that has no p
   await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false })
   expect(h.processes[0]?.interruptCalls).toBe(1)
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.interrupt?.({ [SESSION_ID_FIELD]: MAIN_SESSION, resume: false }) ?? Promise.resolve(),
     ),
   ).toBe("refused: the main session's turn is interrupted through the mod, not the engine")
@@ -49,7 +49,7 @@ test("interrupt is a no-op for a role whose start failed before its process was 
   const { h, directory, api } = await boundSession(scratch)
   const sessionId = await environmentedRole(api, directory)
   h.failNextStart(new Error("role start was aborted before any process was spawned"))
-  await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }))
+  await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }))
   await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false })
   expect(h.processes[0]?.interruptCalls).toBe(0)
 })
@@ -87,13 +87,13 @@ test(
       `refused: role session ${sessionId} is still running its turn; interrupt it before clearing its environment`,
     )
     expect(
-      await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
+      await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
     ).toContain("still running a turn")
     h.processes[0]?.emit(turn(admissionId))
     await api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId })
     expect(h.processes[0]?.closes).toBe(1)
     expect(
-      await refusalOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
+      await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
     ).toBe(
       `refused: role session ${sessionId} has no environment; set it before prompting the role`,
     )
@@ -108,8 +108,10 @@ test("remove closes the role, drops its bridge token and state directory, and a 
   await api.remove({ [SESSION_ID_FIELD]: sessionId })
   expect(h.processes[0]?.closes).toBe(1)
   expect(h.unregistered).toEqual([sessionId])
-  expect(await refusalOf(stat(stateDir))).toContain("ENOENT")
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(NOT_THIS_SESSION_REFUSAL)
+  expect(await failureTextOf(stat(stateDir))).toContain("ENOENT")
+  expect(await failureTextOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(
+    NOT_THIS_SESSION_REFUSAL,
+  )
   await api.remove({ [SESSION_ID_FIELD]: sessionId })
   expect(h.unregistered).toEqual([sessionId])
 })
@@ -121,7 +123,7 @@ test("a failed close during remove is reported, the role stays mapped for a retr
   if (fake !== undefined) {
     fake.failClose = new Error("close boom")
   }
-  const message = await refusalOf(api.remove({ [SESSION_ID_FIELD]: sessionId }))
+  const message = await failureTextOf(api.remove({ [SESSION_ID_FIELD]: sessionId }))
   expect(message).toContain("close failed: close boom")
   expect(h.unregistered).toEqual([sessionId])
   expect(await api.get({ [SESSION_ID_FIELD]: sessionId })).toBeDefined()
@@ -129,7 +131,9 @@ test("a failed close during remove is reported, the role stays mapped for a retr
     fake.failClose = undefined
   }
   await api.remove({ [SESSION_ID_FIELD]: sessionId })
-  expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(NOT_THIS_SESSION_REFUSAL)
+  expect(await failureTextOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(
+    NOT_THIS_SESSION_REFUSAL,
+  )
 })
 
 test("synthetic notices are published for the main session and its roles, and refused for any other session", async () => {
@@ -149,7 +153,7 @@ test("synthetic notices are published for the main session and its roles, and re
     { kind: "notice", text: "role note" },
   ])
   expect(
-    await refusalOf(
+    await failureTextOf(
       api.synthetic?.({ [SESSION_ID_FIELD]: UNKNOWN_SESSION, text: "x" }) ?? Promise.resolve(),
     ),
   ).toBe(NOT_THIS_SESSION_REFUSAL)
@@ -161,7 +165,9 @@ test("a main-session prompt is published to the mod, and a payload over the brid
   await api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: "report", delivery: "queue" })
   expect(h.published).toEqual([{ kind: "report", text: "report" }])
   const oversized = "x".repeat(MAX_PAYLOAD_BYTES)
-  const message = await refusalOf(api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: oversized }))
+  const message = await failureTextOf(
+    api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: oversized }),
+  )
   expect(message).toContain(`over the ${MAX_PAYLOAD_BYTES} byte bridge payload bound`)
   expect(h.published).toHaveLength(1)
 })

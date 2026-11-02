@@ -179,7 +179,7 @@ async function createRole(api: Api, directory: string, model = SONNET_HIGH): Pro
 }
 
 /** The refusal text a rejected call raised. */
-async function refusalOf(work: Promise<unknown>): Promise<string> {
+async function failureTextOf(work: Promise<unknown>): Promise<string> {
   return errorMessage(await failureOf(work))
 }
 
@@ -240,12 +240,12 @@ export {
   createRole,
   engine,
   environmentedRole,
+  failureTextOf,
   type Harness,
   harness,
   MAIN_SESSION,
   PROMPT_ID_FIELD,
   promptedRole,
-  refusalOf,
   SONNET_HIGH,
   TURN_TOKENS,
   turn,

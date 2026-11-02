@@ -8,7 +8,7 @@ import { errorCode, errorMessage } from "../src/errorMessage.ts"
 import {
   boundSession,
   createRole,
-  refusalOf,
+  failureTextOf,
   unbindHarnessRuntime,
 } from "./claudeSessionApiHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -100,7 +100,7 @@ test(
         "the interrupt in the exit window",
         WINDOW_CALL_MS,
       )
-      const lost = refusalOf(
+      const lost = failureTextOf(
         within(api.wait({ [SESSION_ID_FIELD]: sessionId }), "the lost turn", WINDOW_CALL_MS),
       )
       expect(await lost).toContain("exited before its turn finished")

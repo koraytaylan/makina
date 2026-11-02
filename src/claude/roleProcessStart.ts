@@ -74,7 +74,7 @@ const ROLE_RECORD_MALFORMED = "role record in the state directory is malformed"
  * working directory) on its `error` event, which follows the spawn call asynchronously, and `close` follows
  * every spawn error, so the wait settles on one of them.
  */
-function spawnFailure(child: ChildProcess): Promise<string> {
+function awaitSpawnFailure(child: ChildProcess): Promise<string> {
   return new Promise((resolve) => {
     child.once("error", (error) =>
       resolve(`role process could not be spawned: ${errorMessage(error)}`),
@@ -94,7 +94,7 @@ async function launchValidated(session: Session, signal: AbortSignal): Promise<v
   }
   const { pid } = child
   if (pid === undefined) {
-    throw new Error(asRefusal(await spawnFailure(child)))
+    throw new Error(asRefusal(await awaitSpawnFailure(child)))
   }
   const startTime = (await processIdentity(pid))?.startTime
   if (startTime === undefined) {
