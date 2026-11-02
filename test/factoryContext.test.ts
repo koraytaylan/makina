@@ -546,11 +546,13 @@ test("a developer of a known task may edit only that task's exact touches, never
     "src/b.ts",
   ])
   expect(edits).toContainEqual({ action: "edit", resource: "*", effect: "deny" })
-  expect(rules.at(-1)).toEqual({
+  expect(edits.at(-1)).toEqual({
     action: "edit",
     resource: "**/docs/plans/0001-scope/**",
     effect: "deny",
   })
+  // Last of all, nothing outside the developer's own checkout is reached.
+  expect(rules.at(-1)).toEqual({ action: "external_directory", resource: "*", effect: "deny" })
   // Without a task there is no per-file scope, so the plan-level edit allowance stays.
   expect(developerRules(plan).filter((rule) => rule.action === "edit")).toContainEqual({
     action: "edit",

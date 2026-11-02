@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import { join, resolve as resolvePath } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext } from "@opencode/plugin/promise/session"
 import type { ToolEditor } from "@opencode/plugin/promise/tool"
@@ -11,13 +12,23 @@ import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import {
+  CHECKOUT_ONLY_RULE,
+  CHECKOUT_ONLY_SHELL_REFUSAL,
   type Confinement,
+  checkoutOnlyCommand,
+  checkoutOnlyHiddenRoots,
+  checkoutOnlyRefusal,
+  checkoutOnlySandboxAvailable,
   confinedCommand,
   confinedWriteRefusal,
   confinementRefusal,
+  confinesToCheckout,
+  globStaticDirectory,
+  roleBuildDirectories,
   roleConfinement,
   sandboxAvailable,
 } from "../roleConfinement.ts"
+import { xdgDataHome } from "../stateHome.ts"
 import type { SessionInfo, SessionSpec, TranscriptMessage, TurnOutcome } from "../sessionShapes.ts"
 import type { PromptInput, SessionApi } from "../sessions.ts"
 import type { TokenTotals } from "../tokenUsage.ts"
@@ -51,6 +62,23 @@ interface RoleEnvironment {
   sandboxed?: boolean
   /** Tool call ids and reasoning hashes whose payloads this role's requests no longer resend. */
   clearedContext?: Set<string>
+  /** Present for a role confined to its checkout (confinesToCheckout): what its shell hides and keeps. */
+  checkoutOnly?: CheckoutOnlyScope
+}
+
+/** A checkout-only role's shell scope; without a capable sandbox it runs no raw shell at all. */
+interface CheckoutOnlyScope {
+  sandboxed: boolean
+  hidden: string[]
+  writable: string[]
+}
+
+/**
+ * Where OpenCode saves a truncated tool output for the role to page through with read or grep; the one
+ * tree outside its checkout a checkout-only role still reads.
+ */
+function toolOutputDirectory(): string {
+  return join(xdgDataHome(), "opencode", "tool-output")
 }
 
 /** One held session step; `held` is what the host's `context` hook awaits. */
@@ -102,7 +130,14 @@ async function pluginSessions(context: PluginContext): Promise<{
       return
     }
     Object.assign(event.env, role.variables)
-    if (role.confinement && role.sandboxed) {
+    if (role.confinement && role.checkoutOnly?.sandboxed) {
+      event.command = checkoutOnlyCommand(
+        event.command,
+        event.shell,
+        role.confinement,
+        role.checkoutOnly,
+      )
+    } else if (role.confinement && role.sandboxed) {
       event.command = confinedCommand(event.command, event.shell, role.confinement)
     }
   })
@@ -150,6 +185,9 @@ async function pluginSessions(context: PluginContext): Promise<{
 /** Native file tools whose path argument writes; a confined role may write only inside its checkout. */
 const WRITING_FILE_TOOLS = ["edit", "write"] as const
 
+/** Native file tools whose path argument reads or searches; a checkout-only role reads only its checkout. */
+const READING_FILE_TOOLS = ["read", "grep", "glob"] as const
+
 /** Register the makina verification tool and the role-scoped shell and file-tool wrappers. */
 function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
   return context.tool.transform((editor) => {
@@ -167,6 +205,7 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
         if (!role) {
           return registry.execution.run(undefined, () => execute(input, execution))
         }
+        assertCheckoutOnlyShell(role)
         const run = () =>
           registry.execution.run(role, () => execute(foregroundShell(input), execution))
         if (role.confinement && !role.sandboxed) {
@@ -179,15 +218,72 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
       editor.update(name, (tool) => {
         const { execute } = tool
         tool.execute = async (input, execution) => {
-          const confinement = registry.sessions.get(execution.sessionID)?.confinement
-          if (confinement) {
-            await assertConfinedWrite(input, confinement)
+          const role = registry.sessions.get(execution.sessionID)
+          if (role?.confinement) {
+            await assertCheckoutOnly(role, input, { allowed: [], glob: false })
+            await assertConfinedWrite(input, role.confinement)
+          }
+          return execute(input, execution)
+        }
+      })
+    }
+    for (const name of READING_FILE_TOOLS) {
+      editor.update(name, (tool) => {
+        const { execute } = tool
+        tool.execute = async (input, execution) => {
+          const role = registry.sessions.get(execution.sessionID)
+          if (role) {
+            await assertCheckoutOnly(role, input, {
+              allowed: [toolOutputDirectory()],
+              glob: name === "glob",
+            })
           }
           return execute(input, execution)
         }
       })
     }
   })
+}
+
+/** Refuse the raw shell of a checkout-only role this host cannot sandbox to its checkout. */
+function assertCheckoutOnlyShell(role: RoleEnvironment): void {
+  if (role.checkoutOnly && !role.checkoutOnly.sandboxed) {
+    throw new Error(CHECKOUT_ONLY_SHELL_REFUSAL)
+  }
+}
+
+/**
+ * Refuse a checkout-only role's file-tool call whose path, or glob pattern's static directory, lies
+ * outside its checkout and the host's `allowed` trees; a call naming no path searches the checkout.
+ * A grep pattern is a regular expression over contents, never a path, so only a glob's is judged.
+ */
+async function assertCheckoutOnly(
+  role: RoleEnvironment,
+  input: unknown,
+  scope: { allowed: readonly string[]; glob: boolean },
+): Promise<void> {
+  if (!(role.checkoutOnly && role.confinement && isPlainRecord(input))) {
+    return
+  }
+  const { checkout } = role.confinement
+  let base = checkout
+  const named = input.path ?? input.filePath
+  if (typeof named === "string") {
+    base = named
+  }
+  const paths = [base]
+  if (scope.glob && typeof input.pattern === "string") {
+    // An absolute pattern names its own directory; a relative one, `..` steps included, climbs from the base.
+    paths.push(resolvePath(checkout, base, globStaticDirectory(input.pattern)))
+  }
+  const { confinement } = role
+  const refusals = await Promise.all(
+    paths.map((path) => checkoutOnlyRefusal(path, checkout, confinement, scope.allowed)),
+  )
+  const refusal = refusals.find((text) => text !== undefined)
+  if (refusal !== undefined) {
+    throw new Error(refusal)
+  }
 }
 
 /** Refuse a file-tool write whose path lies in the repository outside the role's checkout. */
@@ -326,11 +422,28 @@ function foreignAdmission(
     [...(registry.prompts.get(input.sessionID)?.observed ?? [])].some((id) => id !== input.promptID)
 }
 
+/** What a checkout-only role's shell hides and keeps writable, and whether the host can sandbox it so. */
+async function checkoutOnlyScope(
+  confinement: Confinement,
+  variables: Record<string, string>,
+): Promise<CheckoutOnlyScope> {
+  const [sandboxed, hidden] = await Promise.all([
+    checkoutOnlySandboxAvailable(confinement.checkout),
+    checkoutOnlyHiddenRoots(confinement),
+  ])
+  return { sandboxed, hidden, writable: roleBuildDirectories(variables) }
+}
+
 /** The role-environment members: a role's variables and confinement bound to its checkout, and their clearing. */
 function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
   return {
     environment: async (
-      input: { sessionID: string; variables: Record<string, string>; checkout: string },
+      input: {
+        sessionID: string
+        variables: Record<string, string>
+        checkout: string
+        checkoutOnly?: boolean
+      },
       options?: { signal?: AbortSignal },
     ) => {
       options?.signal?.throwIfAborted()
@@ -338,12 +451,17 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
         roleConfinement(input.checkout),
         sandboxAvailable(input.checkout),
       ])
+      let checkoutOnly: CheckoutOnlyScope | undefined
+      if (input.checkoutOnly === true) {
+        checkoutOnly = await checkoutOnlyScope(confinement, input.variables)
+      }
       options?.signal?.throwIfAborted()
       registry.sessions.set(input.sessionID, {
         owner,
         variables: { ...input.variables },
         confinement,
         sandboxed,
+        checkoutOnly,
       })
     },
     clearEnvironment: (input: { sessionID: string }) => {
@@ -354,6 +472,20 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
       return Promise.resolve()
     },
   }
+}
+
+/**
+ * A role's rules as OpenCode receives them: a checkout-only role (confinesToCheckout) may still page
+ * through its own truncated tool outputs, which OpenCode saves outside the checkout.
+ */
+function hostPermissions(rules: SessionSpec["rules"]): SessionSpec["rules"] {
+  if (!confinesToCheckout(rules)) {
+    return rules
+  }
+  return [
+    ...rules,
+    { ...CHECKOUT_ONLY_RULE, resource: join(toolOutputDirectory(), "*"), effect: "allow" },
+  ]
 }
 
 /**
@@ -368,7 +500,7 @@ function neutralSessionMembers(native: PluginContext["session"]) {
         title: spec.title,
         agent: OPENCODE_ROLE_AGENT,
         location: { directory: spec.directory },
-        permissions: spec.rules,
+        permissions: hostPermissions(spec.rules),
         // An empty model leaves the host default in place, as an anchor with no parent model does.
         model: spec.model === "" ? undefined : parseModelRef(spec.model),
       }

@@ -10,7 +10,7 @@ import { setupMakina } from "../src/opencode/plugin.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
 import { finishRoleSession, type PromptInput, spawnSession } from "../src/sessions.ts"
-import type { Gate } from "../src/types.ts"
+import type { Gate, PermissionRule } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
@@ -350,14 +350,19 @@ async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
     isolated,
     tools,
     namespaces,
-    spawn: async (directory = root, verification?: Gate[], unrestrictedVerification = false) => {
+    spawn: async (
+      directory = root,
+      verification?: Gate[],
+      unrestrictedVerification = false,
+      permissions: PermissionRule[] = [],
+    ) => {
       await mkdir(directory, { recursive: true })
       const id = await spawnSession(isolated.api, {
         parentID: "parent",
         directory,
         title: "Role environment regression",
         model: "test/main",
-        permissions: [],
+        permissions,
         verification,
         unrestrictedVerification,
       })

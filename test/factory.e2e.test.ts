@@ -44,6 +44,7 @@ import { acceptanceChecks, architectTaskChecks, taskChecks } from "../src/planCh
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
+import { CHECKOUT_ONLY_RULE } from "../src/roleConfinement.ts"
 import { type SessionApi, SessionInterruptedError, SessionTransportError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
@@ -2895,8 +2896,16 @@ test(
       const title = String(role.title)
       if (title.startsWith("Architect: integration review")) {
         // Integration reviewers verify like architects but may never edit, delegate or start
-        // lifecycle runs.
-        expect(role.permissions).toEqual(READ_ONLY_ARCHITECT_RULES)
+        // lifecycle runs, and reach nothing outside their checkout but OpenCode's saved tool outputs.
+        expect(role.permissions).toEqual([
+          ...READ_ONLY_ARCHITECT_RULES,
+          CHECKOUT_ONLY_RULE,
+          {
+            action: "external_directory",
+            resource: expect.stringMatching(/\/opencode\/tool-output\/\*$/u),
+            effect: "allow",
+          },
+        ])
       } else if (title.startsWith("Architect:")) {
         expect(role.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
       } else {

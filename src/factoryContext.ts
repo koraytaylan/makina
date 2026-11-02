@@ -20,6 +20,7 @@ import { taskPacketRelPath } from "./planPaths.ts"
 import { clearFactoryActivity, type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
+import { CHECKOUT_ONLY_RULE } from "./roleConfinement.ts"
 import { parentAbortCause } from "./runControl.ts"
 import { createKeyedSerializer, REPEAT, repeatSequentially } from "./sequential.ts"
 import {
@@ -176,16 +177,18 @@ function planRecordRules(plan: Plan): PermissionRule[] {
  * Developers build, but never edit the plan record and never write git history.
  * A developer of a known task edits only that task's exact touches: a junior task
  * is bounded to the files it names, so any other edit is refused by the host.
+ * Nothing outside its own checkout is read, searched or written (CHECKOUT_ONLY_RULE).
  */
 function developerRules(plan: Plan, task?: Task): PermissionRule[] {
   return [
     { action: "*", resource: "*", effect: "deny" },
-    ...["read", "grep", "glob", "execute", "external_directory"].map(
+    ...["read", "grep", "glob", "execute"].map(
       (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
     ),
     ...taskEditRules(task),
     ...ROLE_TOOL_RULES,
     ...planRecordRules(plan),
+    CHECKOUT_ONLY_RULE,
   ]
 }
 

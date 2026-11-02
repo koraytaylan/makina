@@ -8,7 +8,12 @@ import { relative, resolve } from "node:path"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
-import { confinementRefusal, sharedGitRefusal } from "../roleConfinement.ts"
+import {
+  confinementRefusal,
+  confinesToCheckout,
+  outsideCheckoutRefusal,
+  sharedGitRefusal,
+} from "../roleConfinement.ts"
 import { type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
 
 /** The tool call the hook reads from Claude Code's stdin, under camelCase names. */
@@ -180,6 +185,10 @@ async function judgePath(
   // A search of a tree that holds role state would read the state through the search itself.
   if (protectedPaths.some((protectedPath) => inPathTree(protectedPath, target))) {
     return refuse(`${path} contains role state and is not searchable from this role`)
+  }
+  // A checkout-only role reaches nothing outside its own checkout, whatever the action.
+  if (file.confinement !== null && confinesToCheckout(file.rules) && !ownCheckout) {
+    return refuse(outsideCheckoutRefusal(path, file.confinement))
   }
   // An edit of a role with no confinement has no checkout to write under, so it is refused, as Bash is.
   if (action === "edit") {

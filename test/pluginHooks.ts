@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process"
-import { writeFile } from "node:fs/promises"
+import { readFile, writeFile } from "node:fs/promises"
 import process from "node:process"
 import type { CommandDefinition } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
@@ -54,6 +54,18 @@ function nativeWrite(): MutableTool {
       const input = raw as { path: string; content: string }
       await writeFile(input.path, input.content)
       return { content: `wrote ${input.path}` }
+    },
+  }
+}
+
+function nativeRead(): MutableTool {
+  return {
+    name: "read",
+    description: "Native read fixture",
+    input: { type: "object" },
+    execute: async (raw) => {
+      const input = raw as { path: string }
+      return { content: await readFile(input.path, "utf8") }
     },
   }
 }
@@ -293,6 +305,7 @@ function withPluginHooks(context: PluginContext) {
   const environments: ShellEnvironment[] = []
   const shellTool = nativeShell(callbacks, environments)
   const writeTool = nativeWrite()
+  const readTool = nativeRead()
   const nativeContext = new Proxy(context, {
     get(target, key) {
       if (key === "session") {
@@ -315,7 +328,7 @@ function withPluginHooks(context: PluginContext) {
         }
       }
       if (key === "tool") {
-        return nativeToolDomain(target.tool, { shell: shellTool, write: writeTool })
+        return nativeToolDomain(target.tool, { shell: shellTool, write: writeTool, read: readTool })
       }
       return Reflect.get(target, key, target)
     },
@@ -328,6 +341,9 @@ function withPluginHooks(context: PluginContext) {
     /** Write through the native file tool as the role session `sessionId` would. */
     write: (sessionId: string, path: string, content: string) =>
       writeTool.execute({ path, content }, { sessionID: sessionId } as ToolContext),
+    /** Read through the native file tool as the role session `sessionId` would. */
+    read: (sessionId: string, path: string) =>
+      readTool.execute({ path }, { sessionID: sessionId } as ToolContext),
   }
 }
 

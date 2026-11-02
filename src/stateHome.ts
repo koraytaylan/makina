@@ -11,9 +11,19 @@ import { gitCommonDir } from "./git.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
 
+/** The XDG base directory `variable` names, or `fallback` under the home directory when unset or empty. */
+function xdgHome(variable: string, fallback: readonly string[]): string {
+  return process.env[variable] || join(homedir(), ...fallback)
+}
+
 /** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */
 function makinaStateHome(): string {
-  return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "makina")
+  return join(xdgHome("XDG_STATE_HOME", [".local", "state"]), "makina")
+}
+
+/** The user's XDG data home (`XDG_DATA_HOME`), where hosts keep their own per-user data. */
+function xdgDataHome(): string {
+  return xdgHome("XDG_DATA_HOME", [".local", "share"])
 }
 
 /** Per-repository staging key: a readable name plus a hash of the root path. */
@@ -51,4 +61,4 @@ async function repositoryIdentity(root: string): Promise<string> {
   return checkout === owner ? root : main
 }
 
-export { makinaStateHome, repoKey, repositoryIdentity }
+export { makinaStateHome, repoKey, repositoryIdentity, xdgDataHome }

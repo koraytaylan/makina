@@ -444,6 +444,11 @@ function toolEconomyRule(): string {
   return "- Every tool step resends your whole conversation, so explore economically: issue independent reads, searches and listings together as parallel tool calls in one step, read only the line ranges you need, and do not re-read a file whose content you still have unchanged in context."
 }
 
+/** The checkout scope of a developer or reviewer, which the host enforces (CHECKOUT_ONLY_RULE). */
+function checkoutScopeRule(): string {
+  return "- You reach only your own checkout: every path outside it (the repository's main working tree, other checkouts, the plugin, the host's state and the home directory) is refused to your file tools and absent from your shell, so never look there; everything you need is in this packet and the checkout."
+}
+
 /** The touches rule: architects may roam within intent, developers are held to their exact files. */
 function touchesRule(architect: boolean): string {
   if (architect) {
@@ -455,6 +460,7 @@ function touchesRule(architect: boolean): string {
 /** Developer rules: edit-tool implementation plus the shared shell-free execution boundary. */
 function developerExecutionRules(): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
+${checkoutScopeRule()}
 ${toolEconomyRule()}
 - Run every command in the foreground to completion within its timeout. Never start a background process, poll it, sleep, or wait on a job; a check you did not wait for is not evidence, and a report that a check is still running is a failure.
 ${sharedExecutionRules()}`
@@ -463,6 +469,7 @@ ${sharedExecutionRules()}`
 /** Reviewer rules: read-only inspection plus the shared shell-free execution boundary. */
 function reviewExecutionRules(): string {
   return `- Judge with read/grep/glob and named ${MAKINA_PERMISSIONS.verify} checks only; never modify the working tree.
+${checkoutScopeRule()}
 ${toolEconomyRule()}
 ${sharedExecutionRules()}`
 }
@@ -566,6 +573,7 @@ These gate results are host evidence for this exact head: do not rerun configure
 
 Check: every invariant at every construction and consumer site, state scope and teardown, fail-closed absent cases, untrusted-input bounds, shared-parser compatibility, and that every Done when passes verbatim.
 
+${checkoutScopeRule()}
 ${architectExecutionRules()}
 
 ${verdictContract()}`

@@ -61,6 +61,7 @@ import {
   integrationFinalReviewPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
+import { CHECKOUT_ONLY_RULE } from "./roleConfinement.ts"
 import { roleMilestone, SessionNoReplyError, SessionTransportError } from "./sessions.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
@@ -1084,8 +1085,9 @@ function integrationVerdict(options: {
     title: `Architect: integration review — round ${round}${scope}`,
     directory: worktree,
     // Integration and final reviewers verify like architects but never edit, delegate or
-    // start lifecycle runs: read-only scope is denied up front for every path.
-    permissions: readOnlyArchitectRules(),
+    // start lifecycle runs: read-only scope is denied up front for every path, and nothing
+    // outside the integration checkout is read either.
+    permissions: [...readOnlyArchitectRules(), CHECKOUT_ONLY_RULE],
     model: resolvedRoleModel(deps.config, "architect"),
     turn: (sessionId) => integrationVerdictAttempt(deps, sessionId, options),
     onSuccess: (decision) => Promise.resolve(decision),

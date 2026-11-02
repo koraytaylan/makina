@@ -21,6 +21,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
 import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
+import { confinesToCheckout } from "./roleConfinement.ts"
 import { executionPathVariables } from "./runShell.ts"
 import type { ModelGrammar, SessionInfo, SessionSpec, TranscriptMessage } from "./sessionShapes.ts"
 import { newMessageTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
@@ -52,8 +53,16 @@ interface SessionApi {
   ) => Promise<unknown>
   /** Adapter-provided capability; no host session API is assumed to have it. */
   environment?: (
-    /** `checkout` is the role's own checkout, the one part of the repository it may write. */
-    input: { sessionID: string; variables: Record<string, string>; checkout: string },
+    /**
+     * `checkout` is the role's own checkout, the one part of the repository it may write; `checkoutOnly`
+     * (see confinesToCheckout) confines its reads there too.
+     */
+    input: {
+      sessionID: string
+      variables: Record<string, string>
+      checkout: string
+      checkoutOnly?: boolean
+    },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Remove the adapter's variables only after the role has stopped. */
@@ -793,7 +802,7 @@ async function prepareRoleSession(
       HOST_REQUEST_TIMEOUT_MS,
     )
   }
-  await isolateRoleEnvironment(api, capabilities.isolate, sessionId, options.directory)
+  await isolateRoleEnvironment(api, capabilities.isolate, sessionId, options)
   if (options.verification) {
     bindVerification(
       sessionId,
@@ -865,8 +874,9 @@ async function isolateRoleEnvironment(
   api: SessionApi,
   isolate: RoleSetupCapabilities["isolate"],
   sessionId: string,
-  directory: string,
+  options: Pick<SpawnOptions, "directory" | "permissions">,
 ): Promise<void> {
+  const { directory } = options
   const environment = await executionEnvironment(directory)
   const environments = roleEnvironments.get(api) ?? new Map<string, () => Promise<void>>()
   roleEnvironments.set(api, environments)
@@ -874,7 +884,16 @@ async function isolateRoleEnvironment(
   // Role shells search the same login-shell PATH as host gates, so a proof a role reruns finds the same tools.
   const variables = { ...environment.variables, ...(await executionPathVariables()) }
   await boundedHostRequest(
-    (signal) => isolate({ sessionID: sessionId, variables, checkout: directory }, { signal }),
+    (signal) =>
+      isolate(
+        {
+          sessionID: sessionId,
+          variables,
+          checkout: directory,
+          checkoutOnly: confinesToCheckout(options.permissions),
+        },
+        { signal },
+      ),
     HOST_REQUEST_TIMEOUT_MS,
   )
 }

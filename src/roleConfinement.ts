@@ -6,15 +6,36 @@
  * records into the user's main working tree, which the next run then refused.
  */
 import { realpath } from "node:fs/promises"
-import { resolve } from "node:path"
-import { canonicalPath } from "./fsPath.ts"
+import { homedir } from "node:os"
+import { dirname, resolve } from "node:path"
+import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
 import { commonDirectoryAndOwner, gitOk } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
 import { runShell } from "./runShell.ts"
+import type { PermissionRule } from "./types.ts"
 
 /** Bound on the one-time probe of whether the host can sandbox role shells. */
 const SANDBOX_PROBE_TIMEOUT_MS = 10_000
+
+/**
+ * Directories, besides the user's home, a checkout-only role's shell sees empty: every per-user or
+ * scratch tree, and the repository's main working tree when the role works in a linked checkout. The
+ * role's own trees and `writable` build directories are bound back over them; system directories stay.
+ */
+const PRIVATE_ROOTS: readonly string[] = [
+  "/home",
+  "/root",
+  "/tmp",
+  "/var/tmp",
+  "/mnt",
+  "/media",
+  "/srv",
+  "/run/user",
+]
+
+/** Characters that start the dynamic part of a glob pattern. */
+const GLOB_SPECIAL = /[*?[{]/u
 
 /** The bubblewrap words hiding one mask: an empty tmpfs over a directory, /dev/null over a file. */
 function maskBinds(mask: ConfinementMask): string[] {
@@ -22,6 +43,25 @@ function maskBinds(mask: ConfinementMask): string[] {
     return ["--tmpfs", mask.path].map(shellQuote)
   }
   return ["--ro-bind", "/dev/null", mask.path].map(shellQuote)
+}
+
+/**
+ * The binds that re-expose a role's own trees: its checkout writable, the shared Git directory read-only
+ * for a linked role and a linked worktree's own Git directory writable.
+ */
+function roleTreeBinds(confinement: Confinement): string[] {
+  const { checkout, gitDirectory, commonDirectory } = confinement
+  const binds = ["--bind", checkout, checkout]
+  // Bound after the checkout, since a main working tree's checkout contains the shared Git directory, which a
+  // main working tree's role keeps writable through that checkout, so it is bound read-only only for a linked role.
+  if (!bashWritesSharedGit(confinement)) {
+    binds.push("--ro-bind", commonDirectory, commonDirectory)
+  }
+  // Bound after the shared Git directory, since a linked worktree's own directory lies inside it.
+  if (gitDirectory !== commonDirectory) {
+    binds.push("--bind", gitDirectory, gitDirectory)
+  }
+  return binds.map(shellQuote)
 }
 
 /** `value` as one single-quoted POSIX shell word. */
@@ -134,33 +174,123 @@ export function confinedCommand(
   confinement: Confinement,
   masks: readonly ConfinementMask[] = [],
 ): string {
-  const { checkout, repository, gitDirectory, commonDirectory } = confinement
+  const { checkout, repository, gitDirectory } = confinement
   const holdsRoleTree = (mask: ConfinementMask): boolean =>
     inPathTree(checkout, mask.path) || inPathTree(gitDirectory, mask.path)
   const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
-  const checkoutBind = ["--bind", checkout, checkout].map(shellQuote)
-  // Bound after the checkout, since a main working tree's checkout contains the shared Git directory, which a
-  // main working tree's role keeps writable through that checkout, so it is bound read-only only for a linked role.
-  const sharedGitBinds: string[] = []
-  if (!bashWritesSharedGit(confinement)) {
-    sharedGitBinds.push(...["--ro-bind", commonDirectory, commonDirectory].map(shellQuote))
-  }
-  // Bound after the shared Git directory, since a linked worktree's own directory lies inside it.
-  const worktreeBind: string[] = []
-  if (gitDirectory !== commonDirectory) {
-    worktreeBind.push(...["--bind", gitDirectory, gitDirectory].map(shellQuote))
-  }
   const ancestorHides = masks.filter(holdsRoleTree).flatMap(maskBinds)
   const hides = masks.filter((mask) => !holdsRoleTree(mask)).flatMap(maskBinds)
-  const words = [
-    ...repositoryBind,
-    ...ancestorHides,
-    ...checkoutBind,
-    ...sharedGitBinds,
-    ...worktreeBind,
-    ...hides,
-  ].join(" ")
+  const words = [...repositoryBind, ...ancestorHides, ...roleTreeBinds(confinement), ...hides].join(
+    " ",
+  )
   return `exec bwrap --dev-bind / / ${words} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+}
+
+/**
+ * The rule that confines a role's file tools and shell to its own checkout: nothing outside it (another
+ * checkout, the repository's main working tree, the plugin's code, the host's state, the user's home) is
+ * read, searched or written. It is the host vocabulary's `external_directory` action, which OpenCode
+ * enforces natively and both adapters enforce again on every file-tool path and in the sandboxed shell.
+ */
+export const CHECKOUT_ONLY_RULE: PermissionRule = {
+  action: "external_directory",
+  resource: "*",
+  effect: "deny",
+}
+
+/** Whether `rules` confine the role to its checkout: the last blanket `external_directory` rule denies. */
+export function confinesToCheckout(rules: readonly PermissionRule[]): boolean {
+  const last = rules.findLast(
+    (rule) => rule.action === CHECKOUT_ONLY_RULE.action && rule.resource === "*",
+  )
+  return last?.effect === "deny"
+}
+
+/**
+ * The refusal for a checkout-only role's file-tool `path` (resolved against `cwd`, links followed), or
+ * undefined when it lies inside the role's checkout or one of the host's `allowed` trees.
+ */
+export async function checkoutOnlyRefusal(
+  path: string,
+  cwd: string,
+  confinement: Confinement,
+  allowed: readonly string[] = [],
+): Promise<string | undefined> {
+  const target = await canonicalPath(resolve(cwd, path))
+  if ([confinement.checkout, ...allowed].some((root) => inPathTree(target, root))) {
+    return undefined
+  }
+  return outsideCheckoutRefusal(path, confinement)
+}
+
+/** The refusal a checkout-only role receives for a path outside its checkout. */
+export function outsideCheckoutRefusal(path: string, confinement: Confinement): string {
+  return `refused: ${path} is outside your checkout ${confinement.checkout}; this role reads, searches and writes only its own checkout, so work from your packet and the files in it`
+}
+
+/**
+ * The directory a glob `pattern` can match nothing outside of: its text before the first special
+ * character, cut back to the last separator. A pattern with no static directory searches its base.
+ */
+export function globStaticDirectory(pattern: string): string {
+  const special = pattern.search(GLOB_SPECIAL)
+  let literal = pattern
+  if (special !== -1) {
+    literal = pattern.slice(0, special)
+  }
+  return literal.slice(0, literal.lastIndexOf("/") + 1) || "."
+}
+
+/** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
+export async function checkoutOnlyHiddenRoots(confinement: Confinement): Promise<string[]> {
+  const candidates = [homedir(), ...PRIVATE_ROOTS]
+  if (confinement.repository !== confinement.checkout) {
+    candidates.push(confinement.repository)
+  }
+  const found = await Promise.all(
+    candidates.map(async (raw) => {
+      const path = await canonicalPath(raw)
+      return { path, stats: await lstatIfPresent(path) }
+    }),
+  )
+  const roots = [
+    ...new Set(found.filter(({ stats }) => stats?.isDirectory()).map(({ path }) => path)),
+  ]
+  return roots.filter((root) => !roots.some((other) => other !== root && inPathTree(root, other)))
+}
+
+/**
+ * `command` rewritten for a checkout-only role: bubblewrap shows the system read-write as before but
+ * hides every root in `hidden` behind an empty tmpfs, then binds back the role's own trees and the
+ * `writable` build directories, and gives the shell its own process namespace and `/proc`, so no
+ * other process's files are reachable through `/proc/<pid>/root` or `cwd` either.
+ */
+export function checkoutOnlyCommand(
+  command: string,
+  shell: string,
+  confinement: Confinement,
+  scope: { hidden: readonly string[]; writable: readonly string[] },
+): string {
+  const words = [
+    "--unshare-pid",
+    "--proc",
+    "/proc",
+    ...scope.hidden.flatMap((root) => ["--tmpfs", root]),
+  ].map(shellQuote)
+  const builds = scope.writable.flatMap((path) => ["--bind", path, path]).map(shellQuote)
+  const all = [...words, ...roleTreeBinds(confinement), ...builds].join(" ")
+  return `exec bwrap --dev-bind / / ${all} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+}
+
+/** The build directory a role's execution variables name, which a checkout-only shell keeps writable. */
+export function roleBuildDirectories(
+  variables: Readonly<Record<string, string | undefined>>,
+): string[] {
+  const scratch = variables.TMPDIR
+  if (scratch === undefined || scratch === "") {
+    return []
+  }
+  return [dirname(scratch)]
 }
 
 /**
@@ -177,3 +307,26 @@ export function sandboxAvailable(checkout: string): Promise<boolean> {
   ).then((result) => result.code === 0)
   return state.probe
 }
+
+/** Process-wide registry key of the memoized checkout-only sandbox probe. */
+export const CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY = "role-checkout-only-sandbox"
+
+/**
+ * Whether this host can run a checkout-only role's shell (see checkoutOnlyCommand), probed once per
+ * process: it needs a process namespace and a tmpfs on top of the plain sandbox. Without one a
+ * checkout-only role runs no raw shell, since nothing would keep its reads inside its checkout.
+ */
+export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean> {
+  const state = reloadSafeRegistry<SandboxProbe>(CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, () => ({}))
+  state.probe ??= runShell(
+    checkout,
+    "bwrap --dev-bind / / --unshare-pid --proc /proc --tmpfs /tmp --die-with-parent -- /bin/true",
+    undefined,
+    SANDBOX_PROBE_TIMEOUT_MS,
+  ).then((result) => result.code === 0)
+  return state.probe
+}
+
+/** Why a checkout-only role runs no raw shell on a host that cannot sandbox it. */
+export const CHECKOUT_ONLY_SHELL_REFUSAL =
+  "refused: this host cannot sandbox a checkout-only role's shell (bubblewrap with a process namespace), so this role runs checks through makina_verify instead"

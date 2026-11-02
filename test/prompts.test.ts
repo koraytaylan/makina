@@ -485,6 +485,14 @@ test("every factory role packet asks for batched independent lookups, and repair
   )
 })
 
+test("developer and reviewer packets state their checkout-only scope, and architect packets do not", () => {
+  const scope = "You reach only your own checkout"
+  for (const packet of [developBriefPacket(input), packets.task, packets.integration]) {
+    expect(packet).toContain(scope)
+  }
+  expect(architectTakeoverPacket(input)).not.toContain(scope)
+})
+
 test("a developer packet names its live check catalog, so it never asks for a listing step", () => {
   const gate = { name: "proof", command: "true" }
   const developer = developBriefPacket({ ...input, checks: [gate] })

@@ -467,6 +467,13 @@ reviewers must check these manually:
   sandbox with the repository read-only except that checkout and its own Git
   directory; where no sandbox is available, a shell command that changed the
   repository's main working tree fails instead.
+- Developers, task reviewers and integration reviewers reach only their own
+  checkout: their rules end with a blanket `external_directory` deny, both
+  hosts refuse every file-tool path outside the checkout, and their shell runs
+  in a bubblewrap sandbox that hides the home directory, every per-user and
+  scratch root, the repository's main working tree and other processes, binding
+  back only the checkout, its Git directories and its build directory; where
+  that sandbox is unavailable such a role runs no raw shell.
 - A factory role's model request may clear only its oldest tool outputs and the
   text of its oldest plain-text reasoning, never the most recent ones, a prompt,
   a reply's text or tool calls, signed or encrypted reasoning, or the stored

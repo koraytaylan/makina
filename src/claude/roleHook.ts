@@ -4,12 +4,20 @@
  * Any failure answers a deny: a hook that crashed would let the call through.
  */
 
-import process from "node:process"
+import process, { env as hostEnvironment } from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
-import { type ConfinementMask, confinedCommand } from "../roleConfinement.ts"
+import {
+  type Confinement,
+  type ConfinementMask,
+  checkoutOnlyCommand,
+  checkoutOnlyHiddenRoots,
+  confinedCommand,
+  confinesToCheckout,
+  roleBuildDirectories,
+} from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { ALLOW, decideFileUse, type HookInput, type HookVerdict, refuse } from "./roleFileUse.ts"
@@ -152,15 +160,33 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
   if (typeof command !== "string" || command.length === 0) {
     return refuse("Bash call names no command")
   }
-  const masks = await confinementMasks(file.protectedPaths)
   return {
     decision: "allow",
     updatedInput: {
       ...input.toolInput,
-      command: confinedCommand(command, ROLE_SHELL, file.confinement, masks),
+      command: await roleShellCommand(command, file, file.confinement),
       [RUN_IN_BACKGROUND]: false,
     },
   }
+}
+
+/**
+ * The sandboxed form of a confined role's Bash `command`: a checkout-only role (confinesToCheckout) sees
+ * only its own trees and its build directory, which already excludes the protected state; any other
+ * confined role sees the system with the protected state masked.
+ */
+async function roleShellCommand(
+  command: string,
+  file: RoleRulesFile,
+  confinement: Confinement,
+): Promise<string> {
+  if (confinesToCheckout(file.rules)) {
+    const hidden = await checkoutOnlyHiddenRoots(confinement)
+    const writable = roleBuildDirectories(hostEnvironment)
+    return checkoutOnlyCommand(command, ROLE_SHELL, confinement, { hidden, writable })
+  }
+  const masks = await confinementMasks(file.protectedPaths)
+  return confinedCommand(command, ROLE_SHELL, confinement, masks)
 }
 
 /**
