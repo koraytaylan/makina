@@ -11,6 +11,7 @@ import { slugDir } from "./checkpoint.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { isMissingFileError, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { parseJsonText } from "./jsonSpans.ts"
 import { noop } from "./noop.ts"
 import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 
@@ -118,12 +119,7 @@ function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | un
     }
     throw error
   }
-  let record: unknown
-  try {
-    record = JSON.parse(text)
-  } catch {
-    return undefined
-  }
+  const record = parseJsonText(text)
   if (!isPlainRecord(record)) {
     return undefined
   }

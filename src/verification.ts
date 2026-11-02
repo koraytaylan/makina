@@ -15,6 +15,7 @@ import {
 } from "./fsPath.ts"
 import type { GateResult } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
+import { parseJsonText } from "./jsonSpans.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { isPlainRecord } from "./record.ts"
 import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
@@ -325,12 +326,7 @@ async function persistedProof(key: string): Promise<GateResult | undefined> {
   if (text === undefined) {
     return undefined
   }
-  let record: unknown
-  try {
-    record = JSON.parse(text)
-  } catch {
-    record = undefined
-  }
+  const record = parseJsonText(text)
   if (
     isPlainRecord(record) &&
     record.key === key &&

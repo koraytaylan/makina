@@ -2,6 +2,7 @@ import { mkdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "./checkpoint.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "./fsPath.ts"
+import { parseJsonText } from "./jsonSpans.ts"
 import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 
 /** Host-owned activity stages, in run order; the single source for the type and its validator. */
@@ -59,15 +60,17 @@ async function readFactoryActivity(
   root: string,
   slug: string,
 ): Promise<FactoryActivity | undefined> {
+  let text: string
   try {
-    const value = JSON.parse(await readFile(factoryActivityPath(root, slug), "utf8")) as unknown
-    if (validActivity(value)) {
-      return value
-    }
-    return undefined
+    text = await readFile(factoryActivityPath(root, slug), "utf8")
   } catch {
     return undefined
   }
+  const value = parseJsonText(text)
+  if (!validActivity(value)) {
+    return undefined
+  }
+  return value
 }
 
 function validActivity(record: unknown): record is FactoryActivity {

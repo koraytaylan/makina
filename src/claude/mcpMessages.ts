@@ -5,6 +5,7 @@
  */
 
 import { Buffer } from "node:buffer"
+import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import { isJsonRpcId, type JsonRpcId, MAX_MCP_LINE_BYTES } from "./contract.ts"
 import { createIdScanner, type IdScanner, scanTopLevelId } from "./requestIdScanner.ts"
@@ -134,10 +135,8 @@ function parseLine(text: string): ParsedLine {
   if (trimmed.length === 0) {
     return { kind: "silent" }
   }
-  let message: unknown
-  try {
-    message = JSON.parse(trimmed)
-  } catch {
+  const message = parseJsonText(trimmed)
+  if (message === undefined) {
     return rpcRefusal(null, JSON_RPC_ERRORS.parse, "message is not valid JSON")
   }
   if (!isPlainRecord(message)) {

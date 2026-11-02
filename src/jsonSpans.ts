@@ -108,18 +108,30 @@ export function jsonSpans(text: string): JsonSpan[] {
 }
 
 /**
+ * Parses a whole text as JSON, keeping the SyntaxError when it is not JSON so a caller can
+ * report its cause. Only a SyntaxError means "not JSON"; any other failure propagates.
+ */
+export function parseJsonTextOrError(text: string): { value: unknown } | { error: SyntaxError } {
+  try {
+    return { value: JSON.parse(text) }
+  } catch (error) {
+    if (error instanceof SyntaxError) {
+      return { error }
+    }
+    throw error
+  }
+}
+
+/**
  * Parses a whole text as JSON, or undefined when it is not JSON. Only a SyntaxError means
  * "not JSON"; any other failure propagates. JSON never yields undefined, so the result is unambiguous.
  */
 export function parseJsonText(text: string): unknown {
-  try {
-    return JSON.parse(text)
-  } catch (error) {
-    if (error instanceof SyntaxError) {
-      return undefined
-    }
-    throw error
+  const parsed = parseJsonTextOrError(text)
+  if ("error" in parsed) {
+    return undefined
   }
+  return parsed.value
 }
 
 /**

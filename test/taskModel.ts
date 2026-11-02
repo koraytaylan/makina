@@ -1,3 +1,4 @@
+import { parseJsonText } from "../src/jsonSpans.ts"
 import { executeTaskAction, type TaskProgress } from "../src/taskOrchestrator.ts"
 
 const INITIAL_STAGE = /# Initial stage\n(\S+)/u
@@ -44,10 +45,8 @@ async function modelStep(
   const text =
     (await input.decide?.(packet)) ??
     JSON.stringify({ role, instructions: "Follow the approved packet and prove the work." })
-  let request: { role?: string; instructions?: string }
-  try {
-    request = JSON.parse(text) as typeof request
-  } catch {
+  const request = parseJsonText(text) as { role?: string; instructions?: string } | undefined
+  if (request === undefined) {
     return text
   }
   if (request.role !== role && request.role !== "architect") {

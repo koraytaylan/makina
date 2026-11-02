@@ -23,6 +23,7 @@ import {
   WITHOUT_HOOKS,
   withDisposableScratchCheckout,
 } from "./git.ts"
+import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { logCheckoutCleanup, runExecutionChecks } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
@@ -465,11 +466,14 @@ async function readPlanningRecord(
 ): Promise<PlanningRecord> {
   const text = await readFile(join(base, file), "utf8")
   try {
-    const parsed: unknown = JSON.parse(text)
-    if (!isPlainRecord(parsed)) {
+    const parsed = parseJsonTextOrError(text)
+    if ("error" in parsed) {
+      throw parsed.error
+    }
+    if (!isPlainRecord(parsed.value)) {
       throw new Error("record is not an object")
     }
-    const record = parsed
+    const record = parsed.value
     const shape = recordShapeIssue(record)
     if (shape) {
       throw new Error(shape)

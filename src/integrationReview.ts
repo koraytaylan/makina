@@ -7,6 +7,7 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
+import { parseJsonText } from "./jsonSpans.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"
 import { createSerializer, forEachSequentially, mapBounded, mapSequentially } from "./sequential.ts"
@@ -387,12 +388,7 @@ async function readLedger(ledger: ReceiptLedger): Promise<Record<string, string>
   if (text === undefined) {
     return {}
   }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch {
-    return {}
-  }
+  const parsed = parseJsonText(text)
   if (!isPlainRecord(parsed)) {
     return {}
   }

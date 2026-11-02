@@ -35,6 +35,7 @@ import {
   parseWorktreeRecord,
   WORKTREE_RECORD_SEPARATOR,
 } from "./git.ts"
+import { parseJsonText } from "./jsonSpans.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { existingPlans, parsePlanNumber } from "./planNumbers.ts"
@@ -651,11 +652,7 @@ function sameAttemptedEvidence(before: unknown, after: unknown): boolean {
     if (!isPlainRecord(entry) || typeof after[index] !== "string") {
       return false
     }
-    try {
-      return isDeepStrictEqual(entry, JSON.parse(after[index]))
-    } catch {
-      return false
-    }
+    return isDeepStrictEqual(entry, parseJsonText(after[index]))
   })
 }
 

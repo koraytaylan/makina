@@ -18,6 +18,7 @@ import {
   MAKINA_DIR,
   OBJECT_ID_PATTERN,
 } from "./git.ts"
+import { parseJsonText, parseJsonTextOrError } from "./jsonSpans.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
 import {
@@ -297,15 +298,15 @@ function stopReasonFor(source: StopSource | undefined): string {
 }
 
 function markerSource(text: string): StopSource | undefined {
-  try {
-    const { source } = JSON.parse(text) as { source?: unknown }
-    if (typeof source === "string" && STOP_SOURCE_SET.has(source)) {
-      return source as StopSource
-    }
-    return undefined
-  } catch {
+  const value = parseJsonText(text)
+  if (!isPlainRecord(value)) {
     return undefined
   }
+  const { source } = value
+  if (typeof source === "string" && STOP_SOURCE_SET.has(source)) {
+    return source as StopSource
+  }
+  return undefined
 }
 
 /** Remove a previous stop marker before resuming; a missing marker is harmless. */
@@ -433,17 +434,18 @@ async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | 
   if (text === undefined) {
     return undefined
   }
-  try {
-    const value: unknown = JSON.parse(text)
-    if (!validCheckpoint(value, slug)) {
-      throw new Error("invalid checkpoint shape")
-    }
-    return value as Checkpoint
-  } catch (error) {
-    throw new Error(`${INVALID_CHECKPOINT_REFUSAL} at ${path}: ${errorMessage(error)}`, {
-      cause: error,
-    })
+  const parsed = parseJsonTextOrError(text)
+  if ("error" in parsed) {
+    throw invalidCheckpoint(path, parsed.error)
   }
+  if (!validCheckpoint(parsed.value, slug)) {
+    throw invalidCheckpoint(path, new Error("invalid checkpoint shape"))
+  }
+  return parsed.value as Checkpoint
+}
+
+function invalidCheckpoint(path: string, cause: unknown): Error {
+  return new Error(`${INVALID_CHECKPOINT_REFUSAL} at ${path}: ${errorMessage(cause)}`, { cause })
 }
 
 function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
@@ -699,12 +701,11 @@ type LockOwner = { pid: number } | { parseError: unknown } | { ownerless: true }
 
 /** Parse a lock file's JSON owner record; the single owner-pid validation rule. */
 function parseLockOwner(text: string): LockOwner {
-  let owner: unknown
-  try {
-    owner = JSON.parse(text)
-  } catch (error) {
-    return { parseError: error }
+  const parsed = parseJsonTextOrError(text)
+  if ("error" in parsed) {
+    return { parseError: parsed.error }
   }
+  const owner = parsed.value
   let pid: unknown
   if (isPlainRecord(owner)) {
     ;({ pid } = owner)
