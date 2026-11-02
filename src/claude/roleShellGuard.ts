@@ -51,11 +51,14 @@ function parseGuardPayload(text: string): GuardPayload {
 /**
  * The refusal for a main working tree the command changed, or undefined when it is as it was before.
  * A changed tree that was clean before is restored; one dirty beforehand is left as the command left it.
+ * A HEAD that moved while the command ran is a commit the host landed in the main working tree, which
+ * the guard never reverts, so the command is not refused for it.
  */
 async function mainTreeRefusal(payload: GuardPayload): Promise<string | undefined> {
   const { confinement, before } = payload
   const { repository } = confinement
-  if (sameCheckout(before, await checkoutState(repository))) {
+  const after = await checkoutState(repository)
+  if (sameCheckout(before, after) || after.head !== before.head) {
     return undefined
   }
   const restored = await restoreCheckout(repository, before, { allowDetached: false })

@@ -1094,8 +1094,10 @@ command; when it changed, the command fails with the same `refused: …` message
 after it ran. For a Claude Code role Makina then restores the tree to its state
 before the command, when it was clean before; a tree already dirty beforehand is
 left as the command left it. An OpenCode role is told to restore what it wrote
-itself. This detects rather than prevents, and cannot see ignored paths or other
-worktrees, so a missed restore still leaves the next run refusing a dirty tree.
+itself. A HEAD that moved while the command ran is a commit the host landed, so
+it is never reverted and the command is not refused for it. This detects rather
+than prevents, and cannot see ignored paths or other worktrees, so a missed
+restore still leaves the next run refusing a dirty tree.
 A role whose directory is not a Git checkout cannot have its confinement
 resolved, so that role session fails to start.
 A repository whose Git directory is separate from its working tree (`git init

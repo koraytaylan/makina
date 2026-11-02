@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { LOGIN_PATH_REGISTRY_KEY } from "../src/loginPath.ts"
 import { CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY } from "../src/roleCheckoutOnly.ts"
@@ -169,4 +170,22 @@ test("without bubblewrap, a Bash call that leaves the main working tree unchange
   expect(run.code).toBe(0)
   expect(run.stdout).toBe("ok")
   expect(run.stderr).toBe("")
+})
+
+test("without bubblewrap, a commit the host lands into the main working tree during a role's command is kept", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const { repository } = f.confinement
+  const headBefore = await gitOk(repository, ["rev-parse", "HEAD"])
+  // The commit stands in for a host landing that moves the main working tree's HEAD while the command runs.
+  const landing = `git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -C ${repository} commit -q --allow-empty -m 'chore: land plan'`
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", { command: `${landing}; echo ran` })
+    expect(verdict.decision).toBe("allow")
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).toBe(0)
+  expect(run.stdout).toBe("ran\n")
+  expect(run.stderr).toBe("")
+  expect((await gitOk(repository, ["log", "-1", "--format=%s"])).trim()).toBe("chore: land plan")
+  expect((await gitOk(repository, ["rev-parse", "HEAD"])).trim()).not.toBe(headBefore.trim())
 })
