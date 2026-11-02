@@ -545,7 +545,7 @@ async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
           if (await branchExists(root, record.branch)) {
             return record
           }
-          return undefined
+          return
         }),
       ),
     ),

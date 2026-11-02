@@ -1439,7 +1439,7 @@ async function resumedOutcome(
     if (candidate && candidate !== previous) {
       return candidate
     }
-    return undefined
+    return
   }
   await eventually(() => started() !== undefined)
   return started()

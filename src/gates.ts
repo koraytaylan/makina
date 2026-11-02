@@ -99,7 +99,7 @@ async function runGates(
     }
     results.push(result)
     if (result.passed) {
-      return undefined
+      return
     }
     return result
   })

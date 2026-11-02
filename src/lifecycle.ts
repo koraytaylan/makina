@@ -549,7 +549,7 @@ async function checkoutViolations(
     revParse(checkout, "HEAD").then(
       (oid) => {
         if (oid === base) {
-          return undefined
+          return
         }
         return `${label} changed Git history`
       },

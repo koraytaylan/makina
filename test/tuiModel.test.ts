@@ -96,7 +96,7 @@ async function fixture(options: FixtureOptions = {}) {
           sync,
           list: () => {
             if (options.catalog === null) {
-              return undefined
+              return
             }
             return options.catalog ?? CATALOG
           },

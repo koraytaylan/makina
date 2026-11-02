@@ -85,7 +85,7 @@ async function configuredModelIssue(
           return
         }
         if (await modelExists(value, root, signal)) {
-          return undefined
+          return
         }
         return { role, value }
       }),

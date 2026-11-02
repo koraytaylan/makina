@@ -94,7 +94,7 @@ test("findSequentially returns the first defined result without visiting the res
     if (item === PIVOT) {
       return await later(`found ${item}`)
     }
-    return undefined
+    return
   })
   expect(found).toBe(`found ${PIVOT}`)
   expect(visited).toEqual([1, PIVOT])
