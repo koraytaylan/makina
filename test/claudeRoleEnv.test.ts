@@ -88,7 +88,7 @@ test("a role variable the spawner also sets is refused rather than overridden", 
 
 test("a role variable named like an inherited Object property is not mistaken for a spawner variable", () => {
   const environment = roleEnvironment(HOST, envOf([["toString", "role"]]), {})
-  expect(environment.toString).toBe("role")
+  expect(environment).toMatchObject({ toString: "role" })
   expect(
     roleEnvironment(HOST, envOf([["constructor", "role"]]), { [ROLE_RULES_VARIABLE]: "/rules" }),
   ).toMatchObject({ constructor: "role", [ROLE_RULES_VARIABLE]: "/rules" })
