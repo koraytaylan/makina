@@ -568,6 +568,36 @@ function unalignedDetail(slug: string, own: PlanStatus, cell: string, rollup: Pl
 }
 
 /**
+ * The detail for a completion record that is absent, unreadable or unrecognized. It names every such record at
+ * once, so fixing one never meets a second refusal for the other; an existing STATUS.md is never reported
+ * missing, only its unrecognized status.
+ */
+function missingRecordsDetail(
+  slug: string,
+  record: Awaited<ReturnType<typeof readPlanStatusRecord>>,
+  location: Awaited<ReturnType<typeof readRollupRow>>,
+): string {
+  const absent: string[] = []
+  if (record.kind === "absent") {
+    absent.push(`${slug}/${PLAN_STATUS_DOCUMENT}`)
+  }
+  if (location.kind === "missing") {
+    absent.push(PLAN_ROLLUP_RECORD)
+  }
+  const problems: string[] = []
+  if (absent.length > 0) {
+    problems.push(`missing completion record in ${absent.join(" and ")}`)
+  }
+  problems.push(
+    ...[planStatusRecordProblem(slug, record)].filter((problem) => problem !== undefined),
+  )
+  if (location.kind === "unreadable") {
+    problems.push(`${PLAN_ROLLUP_RECORD} is unreadable (${location.code})`)
+  }
+  return problems.join("; ")
+}
+
+/**
  * Assess whether a plan is complete: the plan's own STATUS.md and the
  * docs/plans/STATUS.md roll-up row must agree, and only then can a dependent
  * plan start. Unaligned records refuse the run rather than guessing.
@@ -581,8 +611,6 @@ async function assessPlanCompletion(root: string, slug: string): Promise<PlanSta
   let own: "failed" | "todo" | "in_progress" | "completed" | undefined
   if (record.kind === "status") {
     own = record.status
-  } else {
-    own = undefined
   }
   if (location.kind === "ambiguous") {
     return {
@@ -591,39 +619,14 @@ async function assessPlanCompletion(root: string, slug: string): Promise<PlanSta
       detail: `${slug} has ${location.rows} ambiguous rows in ${PLAN_ROLLUP_RECORD}`,
     }
   }
-  let cell: string
-  if (location.kind === "row") {
-    cell = location.cells[ROLLUP_STATUS_CELL].trim()
-  } else {
-    cell = ""
-  }
+  let cell = ""
   let rollup: "failed" | "todo" | "in_progress" | "completed" | undefined
   if (location.kind === "row") {
+    cell = location.cells[ROLLUP_STATUS_CELL].trim()
     rollup = rollupCellStatus(cell)
-  } else {
-    rollup = undefined
   }
   if (own === undefined || rollup === undefined) {
-    // Name every absent or unreadable record, so fixing one never meets a second refusal for the other;
-    // an existing STATUS.md is never reported missing, only its unrecognized status.
-    const absent: string[] = []
-    if (record.kind === "absent") {
-      absent.push(`${slug}/${PLAN_STATUS_DOCUMENT}`)
-    }
-    if (location.kind === "missing") {
-      absent.push(PLAN_ROLLUP_RECORD)
-    }
-    const problems: string[] = []
-    if (absent.length > 0) {
-      problems.push(`missing completion record in ${absent.join(" and ")}`)
-    }
-    problems.push(
-      ...[planStatusRecordProblem(slug, record)].filter((problem) => problem !== undefined),
-    )
-    if (location.kind === "unreadable") {
-      problems.push(`${PLAN_ROLLUP_RECORD} is unreadable (${location.code})`)
-    }
-    return { own, rollup, completed: false, detail: problems.join("; ") }
+    return { own, rollup, completed: false, detail: missingRecordsDetail(slug, record, location) }
   }
   if (own !== rollup) {
     return { own, rollup, completed: false, detail: unalignedDetail(slug, own, cell, rollup) }
