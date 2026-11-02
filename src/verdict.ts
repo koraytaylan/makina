@@ -66,7 +66,7 @@ function coerce(raw: unknown): Verdict | null {
   if (!isPlainRecord(raw)) {
     return null
   }
-  const verdict = raw.verdict
+  const { verdict } = raw
   if (verdict !== "ACCEPT" && verdict !== "REJECT") {
     return null
   }

@@ -101,7 +101,7 @@ function feasibilityIssue(plan: Plan): string | undefined {
   const rows = feasibilityRows(section)
   for (const task of pendingTasks(plan)) {
     const matches = rows.filter((candidate) => candidate[0] === task.id)
-    const row = matches[0]
+    const [row] = matches
     if (matches.length !== 1 || !row || row.length !== TABLE_COLUMNS || row.some((cell) => !cell)) {
       return `ARCHITECTURE.md ## Feasibility must cover task '${task.id}' exactly once: task | constraints and sources | compatibility witness | preflight check`
     }

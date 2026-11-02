@@ -279,7 +279,7 @@ test.each([
     { rejectCheckoutChanges: true },
   )
   expect(results.map((result) => result.passed)).toEqual([true, false])
-  const failure = results[1]
+  const [, failure] = results
   expect(failure?.output).toContain(`gate 'generator' (${command}) -> exit 0`)
   expect(failure?.output).toContain("gate 'generator' changed project files or Git state")
   expect(failure?.output).toContain(`Checkout status after the gate:\n${status}`)

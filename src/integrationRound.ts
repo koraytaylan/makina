@@ -382,7 +382,7 @@ async function integrationReviewRound(options: IntegrationRoundOptions): Promise
   if (reviewed.kind === "blocked") {
     return reviewed
   }
-  const verdict = reviewed.verdict
+  const { verdict } = reviewed
   if (verdict?.verdict === "ACCEPT") {
     deps.log(`integration round ${round}: ACCEPT`)
     return { kind: "accept" }
@@ -606,7 +606,7 @@ async function checkedIntegrationVerdict(
     if ("kind" in delta) {
       return delta
     }
-    verdict = delta.verdict
+    ;({ verdict } = delta)
   }
   const changed = await verifyReadOnlyReview(options, snapshot)
   if (changed) {

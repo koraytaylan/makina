@@ -125,7 +125,7 @@ async function baselinePathIssue(
   if (tree.code !== 0) {
     return `cannot be inspected at baseline '${ref}'`
   }
-  const mode = tree.stdout.trim().split(OUTPUT_SEPARATOR)[0]
+  const [mode] = tree.stdout.trim().split(OUTPUT_SEPARATOR)
   if (!mode) {
     // Authoring validation may see plan-owned files before their checkpoint commit;
     // execution readiness in a fresh checkout never relies on an uncommitted tree.

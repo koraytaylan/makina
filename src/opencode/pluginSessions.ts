@@ -156,7 +156,7 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
     editor.namespace(MAKINA_TOOL_NAMESPACE)
     addMakinaTool(editor, verifyToolDefinition())
     editor.update("shell", (tool) => {
-      const execute = tool.execute
+      const { execute } = tool
       tool.execute = (input, execution) => {
         if (verificationShellRestricted(execution.sessionID)) {
           throw new Error(

@@ -306,7 +306,7 @@ async function startMakina(
   options: MakinaSetupOptions = {},
 ): Promise<() => Promise<void>> {
   const { sessions, modelExists } = host
-  const api = sessions.api
+  const { api } = sessions
   setHostConcurrencyCeiling(host.concurrencyCeiling)
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
@@ -748,7 +748,7 @@ async function startWhenLockReleases(
   attempt = 0,
 ): Promise<LockWaitResult> {
   const { root, slug } = input
-  const signal = input.lifetime.signal
+  const { signal } = input.lifetime
   if (attempt > 0) {
     await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
   }
@@ -1533,7 +1533,7 @@ function planningToolDefinition(
     },
     permission: MAKINA_PERMISSIONS.plan,
     execute: (input, execution) => {
-      const action = (input as { action?: unknown }).action
+      const { action } = input as { action?: unknown }
       const text = planningActivity(action)
       return guardedToolResult("result", () =>
         withActivity({

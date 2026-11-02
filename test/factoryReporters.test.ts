@@ -66,7 +66,7 @@ async function fixture(): Promise<{ deps: FactoryDeps; posts: string[] }> {
 function record(): Recorder {
   const recorder: Recorder = { activities: [], milestones: [], pending: [] }
   const now = spyOn(Date, "now").mockImplementation(() => clock)
-  const writeRunActivity = factoryContext.writeRunActivity
+  const { writeRunActivity } = factoryContext
   const activity = spyOn(factoryContext, "writeRunActivity").mockImplementation(
     (owner, snapshot) => {
       recorder.activities.push(snapshot)
@@ -75,7 +75,7 @@ function record(): Recorder {
       return written
     },
   )
-  const roleMilestone = sessions.roleMilestone
+  const { roleMilestone } = sessions
   const milestone = spyOn(sessions, "roleMilestone").mockImplementation(
     (api, parentId, text, metadata) => {
       recorder.milestones.push({ text, metadata })

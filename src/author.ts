@@ -48,7 +48,7 @@ interface AuthorDeps {
  */
 async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   const { root, invokingSessionID, objective } = deps
-  const api = deps.api
+  const { api } = deps
   if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
       `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-approve publishes and /makina-implement lands inside git; run it inside a git repository`,

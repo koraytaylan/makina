@@ -9092,7 +9092,7 @@ test("a thrown integration failure names the last integration action", async () 
     (thrown: unknown) => thrown,
   )
   expect(rejection).toBeInstanceOf(Error)
-  const message = (rejection as Error).message
+  const { message } = rejection as Error
   expect(message).toContain("fixer unavailable")
   // The in-flight round-2 fix pass is the last action, not the settled round 1.
   expect(message).toContain(

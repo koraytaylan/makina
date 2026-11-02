@@ -632,7 +632,7 @@ test("an unconfirmed architect interrupt poisons the task even after the checkou
     )
     return "Tried to continue."
   }, worktree)
-  const interrupt = h.api.interrupt
+  const { interrupt } = h.api
   h.api.interrupt = (input, options) =>
     input.sessionID === "architect"
       ? Promise.reject(new Error("host cancellation request failed"))

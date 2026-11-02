@@ -57,7 +57,7 @@ async function simulateRepairTurn(
   before.push({ type: "user", id: input.id, content: [{ type: "text", text: input.text }] })
   state.messages.set(input.sessionID, before)
   const title = String(state.sessions.get(input.sessionID)?.title)
-  const earlySummary = state.earlySummary
+  const { earlySummary } = state
   if (title.startsWith("Repair orchestrator") && state.earlyOnce) {
     state.earlySummary = undefined
     state.earlyOnce = false

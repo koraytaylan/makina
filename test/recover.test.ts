@@ -569,7 +569,7 @@ test("repair drives a partial success back to an architect, fixes the run, and o
     turns: { retries: 0, backoffMs: 0 },
     requiredTargets: await repairRequiredTargets(h.root, ""),
   })
-  const signal = new AbortController().signal
+  const { signal } = new AbortController()
   try {
     expect(await driver.advance("", signal)).toMatchObject({ stage: "review" })
     const rejected = await driver.advance("", signal)

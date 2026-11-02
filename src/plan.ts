@@ -391,7 +391,7 @@ async function validatePlan(
   }
   const taskLoad = await loadPlanTasks(planDir, entries.includes(TASK_PACKETS_DIRECTORY), authoring)
   issues.push(...taskLoad.issues)
-  const tasks = taskLoad.tasks
+  const { tasks } = taskLoad
   issues.push(...validateTaskGraph(tasks, authoring))
   // Without a readable ARCHITECTURE.md every citation would read as undeclared noise.
   if (architectureText !== undefined) {
@@ -935,7 +935,7 @@ function parseTaskProofs(
   const report = (message: string) => issues.push(where(message))
   const checks = parseGateField(meta, "checks", "task", report)
   const setupChecks = parseGateField(meta, "setup_checks", "task", report)
-  const role = meta.role
+  const { role } = meta
   if (role !== undefined && !isImplementationRole(role)) {
     report("role must be developer or architect")
   }

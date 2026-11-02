@@ -304,7 +304,7 @@ type RollupRowLocation = BoardRowLocation | { kind: "unreadable"; code: string }
  * caller fails closed instead of reading or overwriting another plan's row.
  */
 function locateRollupRow(lines: string[], slug: string): BoardRowLocation {
-  const number = slug.split("-")[0]
+  const [number] = slug.split("-")
   const named: { index: number; cells: string[] }[] = []
   const numbered: { index: number; cells: string[]; plan?: string }[] = []
   for (const [index, line] of lines.entries()) {
@@ -435,7 +435,7 @@ async function recordRollupRow(
   tasks: string,
 ): Promise<void> {
   const path = rollupPath(root)
-  const number = slug.split("-")[0]
+  const [number] = slug.split("-")
   // Read once per invocation: appending must see the row a prior plan added.
   await mkdir(plansDirPath(root), { recursive: true })
   const text = await readRecordOr(path, `${ROLLUP_TITLE}\n\n${rollupTable("\n")}`)

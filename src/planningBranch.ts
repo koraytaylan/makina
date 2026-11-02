@@ -705,7 +705,7 @@ async function approvePlanningBranch(
   ) {
     throw new Error("planning branch is not independently reviewed at its current commit")
   }
-  const readyOid = record.readyOid
+  const { readyOid } = record
   if (record.approvedOid) {
     if (!(await isAncestor(root, record.approvedOid, `refs/heads/${record.baseBranch}`))) {
       throw new Error("previous approval is no longer reachable from the configured base branch")

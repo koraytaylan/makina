@@ -150,7 +150,7 @@ test("searches enabled models by name/provider/id, selects a variant, and change
   })
   expect(await run(h)).toMatchObject({ title: "Architect model saved", variant: "success" })
   expect(h.sync).toHaveBeenCalledWith(h.location)
-  const picker = h.dialogs[0]
+  const [picker] = h.dialogs
   expect(picker?.current).toBe("openai/team/large")
   expect(picker?.options.map((option) => option.value)).toEqual([
     "inherit",

@@ -488,7 +488,7 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
   if (await runStopRequested(deps)) {
     return stoppedBeforeStart(deps)
   }
-  const slug = plan.slug
+  const { slug } = plan
   if (saved?.phase === "landed") {
     return `nothing to run: plan ${slug} is already landed`
   }

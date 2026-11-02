@@ -366,7 +366,7 @@ class RepairAgents {
    */
   private async cancelRun(parentId: string, run: RepairRun): Promise<void> {
     run.cancellation.abort()
-    const child = run.child
+    const { child } = run
     run.child = undefined
     try {
       await settleAll(

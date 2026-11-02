@@ -49,14 +49,14 @@ export async function loadFactoryProgress(
       loadCheckpoint(root, slug).catch(() => undefined),
     ),
   )
-  const checkpoint = checkpoints
+  const [checkpoint] = checkpoints
     .filter((value): value is Checkpoint => value?.invokingSessionID === sessionId)
     .sort(
       (left, right) =>
         right.startedAt - left.startedAt ||
         right.updatedAt - left.updatedAt ||
         compareCodeUnits(right.slug, left.slug),
-    )[0]
+    )
   if (!checkpoint) {
     return undefined
   }

@@ -189,7 +189,7 @@ async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<Task
       return outcome
     }
     outcome = { task: context.task, ...result.outcome }
-    summary = result.summary
+    ;({ summary } = result)
     return outcome
   } catch (error) {
     if (context.tstate.stage === "done") {
@@ -1765,8 +1765,8 @@ async function attemptTaskLanding(
   options: TaskLandingRun,
 ): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
   const { checkpoint, task, serialized } = options
-  const integrationWorktree = checkpoint.integrationWorktree
-  const worktree = checkpoint.tasks[task.id].worktree
+  const { integrationWorktree } = checkpoint
+  const { worktree } = checkpoint.tasks[task.id]
   const oid = await serialized(async () => {
     const taskOid = await verifiedTaskRevision(deps, options)
     // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
@@ -1848,7 +1848,7 @@ async function finishTaskLanding(
 ): Promise<string> {
   const { root, plan, log } = deps
   const { checkpoint, task } = options
-  const integrationWorktree = checkpoint.integrationWorktree
+  const { integrationWorktree } = checkpoint
   const tstate = checkpoint.tasks[task.id]
   await writeTaskStatus(integrationWorktree, plan, task, landedTaskUpdates(taskOid))
   await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
@@ -1901,7 +1901,7 @@ async function resolveTaskConflict(
 ): Promise<void> {
   const { plan } = deps
   const { checkpoint, task } = options
-  const worktree = checkpoint.tasks[task.id].worktree
+  const { worktree } = checkpoint.tasks[task.id]
   const context = await replayTaskContext(deps, options)
   try {
     if (!(await runConflictImplementation(context, conflicts))) {

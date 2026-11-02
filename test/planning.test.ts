@@ -861,7 +861,7 @@ test(
     expect(selectPlanningRecord([first, second], "math-tools-2")).toBe(second)
     expect(selectPlanningRecord([first], "1")).toBe(first)
     // Only a decimal argument selects by plan number; a slug prefix or padded word does not.
-    const slug = first.plans[0].slug
+    const { slug } = first.plans[0]
     expect(() => selectPlanningRecord([first], slug.slice(0, -1))).toThrow(
       `no planning batch matches '${slug.slice(0, -1)}'; available: ${first.branch}`,
     )
@@ -1554,7 +1554,7 @@ test(
       await peer.dispose()
       hold.resolve()
       await pending
-      const role = [...api.sessions.values()][0]
+      const [role] = [...api.sessions.values()]
       const router = new Planning(neutralView(api), () => Promise.resolve(true), noop, {
         toolCalling: "code-mode",
       })
@@ -2423,7 +2423,7 @@ test(
     )
     expect((await listPlanningRecords(root))[0].readyOid).toBe(result.reviewedCommit)
     // Every settled commit queue removes itself once no later commit is queued behind it.
-    const commits = (planner as unknown as { commits: KeyedSerializer }).commits
+    const { commits } = planner as unknown as { commits: KeyedSerializer }
     await waitFor(() => commits.size === 0)
     expect(commits.size).toBe(0)
   },
@@ -3087,7 +3087,7 @@ test(
     expect(outcomes.retired).toEqual({ file: "0102-obsolete.md", retired: true, committed: true })
     // Retiring a packet that is being authored is refused; the authoring itself proceeds.
     expect(outcomes.concurrent[0]?.status).toBe("fulfilled")
-    const busy = outcomes.concurrent[1]
+    const [, busy] = outcomes.concurrent
     expect(busy?.status === "rejected" && errorMessage(busy.reason)).toBe(
       "packet is already being authored: 0101-addition.md",
     )

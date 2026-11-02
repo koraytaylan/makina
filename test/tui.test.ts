@@ -184,9 +184,9 @@ test("config picker offers exactly the supported land strategies, each described
   h.commands.get("makina.config")?.run()
   await h.completion
   expect(h.selects).toHaveLength(1)
-  const options = (
-    h.selects[0] as { options: Array<{ title: string; value: string; description: string }> }
-  ).options
+  const { options } = h.selects[0] as {
+    options: Array<{ title: string; value: string; description: string }>
+  }
   expect(options.map((option) => option.value)).toEqual([...LAND_STRATEGIES])
   for (const option of options) {
     expect(option.title).toBe(option.value)

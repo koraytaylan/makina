@@ -40,7 +40,7 @@ function replyPayload(text: string): unknown {
   try {
     return JSON.parse(text)
   } catch {
-    const fence = fences[0]
+    const [fence] = fences
     if (fence) {
       const outside = text.slice(0, fence.start) + text.slice(fence.end)
       if (JSON_OBJECT_START.test(outside)) {

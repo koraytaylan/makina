@@ -258,7 +258,7 @@ test("sharedControlDigest equals sharedGitState's control from every linked work
   await writeNested(join(root, ".git"), "hooks/pre-commit", "#!/bin/sh\n")
   const linked = join(await scratchDirectory(), "linked")
   await gitOk(root, ["worktree", "add", "-q", "-b", "linked", linked])
-  const control = (await sharedGitState(root)).control
+  const { control } = await sharedGitState(root)
   expect(await sharedControlDigest(root)).toBe(control)
   expect(await sharedControlDigest(linked)).toBe(control)
   expect((await sharedGitState(linked)).control).toBe(control)

@@ -321,7 +321,7 @@ async function initCommandFixture(mode = "success") {
               } else if (mode === "delayed") {
                 pending = input.directory
               } else {
-                directory = input.directory
+                ;({ directory } = input)
               }
               return Promise.resolve()
             },

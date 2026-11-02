@@ -656,7 +656,7 @@ class Planning {
     objective: string,
     signal: AbortSignal,
   ): Promise<unknown> {
-    const root = run.record.root
+    const { root } = run.record
     try {
       return await this.operation(run, signal, async () => {
         const pending = await listPlanningRecords(root)
@@ -743,7 +743,7 @@ class Planning {
     slug: string,
     plans: unknown,
   ): Promise<unknown> {
-    const root = run.record.root
+    const { root } = run.record
     const { activeRepositories } = planningRegistry()
     if (activeRepositories.has(run.repositoryKey)) {
       throw new Error("another planning workflow is active in this repository")
@@ -869,7 +869,7 @@ class Planning {
       planDirPath(run.record.directory, plan.slug),
     )
     let feedback = ""
-    let reviewed = pass.reviewed
+    let { reviewed } = pass
     if (!validated) {
       feedback = `Structural validation failed: ${issues.join("; ")}`
     } else if (sameDependencies(validated.dependsOn, plan.dependsOn)) {
@@ -878,7 +878,7 @@ class Planning {
         feedback = `Static readiness failed:\n${initialIssues.join("\n")}`
       } else {
         const outcome = await this.readinessFeedback(parent, run, { plan, validated, pass })
-        feedback = outcome.feedback
+        ;({ feedback } = outcome)
         if (outcome.reviewed) {
           reviewed = feedback
         }
@@ -1138,7 +1138,7 @@ class Planning {
       await this.commit(run, paths, `docs(plans): checkpoint ${plan.slug}`)
       return { committed: true }
     }
-    const file = input.file
+    const { file } = input
     // Checked and reserved with no intervening await, so admission stays race-free.
     if (binding.packets.has(file)) {
       throw new CorrectablePlanningRequest(`packet is already being authored: ${file}`)
@@ -1195,7 +1195,7 @@ class Planning {
    */
   private async retire(run: PlanningRun, plan: PlanBrief, file: string): Promise<unknown> {
     const path = `${planRecordDir(plan.slug)}/${TASK_PACKETS_DIRECTORY}/${file}`
-    const directory = run.record.directory
+    const { directory } = run.record
     // Rejects symlinked parents or a symlinked packet before anything is removed.
     await inspectPlanningFile(directory, path)
     if (!(await gitOk(directory, ["ls-files", "--", path])).trim()) {

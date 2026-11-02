@@ -191,7 +191,7 @@ async function landingDuringGates() {
   const landing = await commitAll(root, "feat: only module")
   await mkdir(join(root, ".makina", "build"), { recursive: true })
   await writeFile(join(root, IGNORED_OUTPUT), "kept\n")
-  const log = options.deps.log
+  const { log } = options.deps
   options.deps.log = (message) => {
     log(message)
     if (!message.startsWith("gate 'record': started")) {
@@ -263,7 +263,7 @@ test("gate edits beside a record-repair commit block when the dirty pre-gate che
 test("gate edits beside a record-repair commit block when the gates switched the branch", async () => {
   const { options, spawned } = await landingDuringGates()
   const root = options.integrationWorktree
-  const log = options.deps.log
+  const { log } = options.deps
   options.deps.log = (message) => {
     log(message)
     // A gate that finished on another branch: the repair then commits there.

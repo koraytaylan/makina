@@ -64,7 +64,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
 
   createEffect(() => {
-    const sessionId = props.sessionId
+    const { sessionId } = props
     const session = sessionId ? props.context.data.session.get(sessionId) : undefined
     const directory = session?.location.directory ?? invokingLocation(props.context).directory
     let disposed = false

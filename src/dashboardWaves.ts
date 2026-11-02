@@ -158,7 +158,7 @@ function connectDependencies<T extends WaveTask>(
     } else if (targets.length > 1) {
       node.reasons.add("ambiguous-dependency")
     } else {
-      const target = targets[0]
+      const [target] = targets
       if (target) {
         node.dependencies.push(target)
         target.dependents.push(node)

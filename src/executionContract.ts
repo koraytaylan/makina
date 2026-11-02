@@ -399,7 +399,7 @@ function integrationIssue(
 }
 
 function constraintIssue(check: ExecutionCheck, pending: string[]): string | undefined {
-  const constraints = check.constraints
+  const { constraints } = check
   if (!constraints) {
     return undefined // Legacy exact-gate witnesses remain explicit opt-in proofs.
   }

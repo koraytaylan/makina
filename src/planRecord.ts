@@ -289,7 +289,7 @@ function repairedPlanDocument(
   if (notes.runs.trimEnd() === base.runs.trimEnd() || !appendsTo(notes.runs, base.runs)) {
     return text
   }
-  const runs = notes.runs
+  const { runs } = notes
   const after = base.after === "" ? "" : `${eol}${base.after}`
   return `${base.before.trimEnd()}${eol}${eol}${base.heading ?? notes.heading}${runs.trimEnd()}${eol}${after}`
 }

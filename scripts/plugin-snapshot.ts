@@ -157,7 +157,7 @@ async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
 
 async function main(argv: readonly string[]): Promise<void> {
   const paths = defaultPaths()
-  const command = argv[0]
+  const [command] = argv
   if (command === "install" || command === "refresh") {
     const snapshot = await installSnapshot(paths)
     const pending = await gitOk(paths.repository, ["status", "--porcelain", "--", "src"])

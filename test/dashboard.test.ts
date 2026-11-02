@@ -550,7 +550,7 @@ test("projects task and run time and token spend from the checkpoint", () =>
         tokens: TASK_TOKENS,
       })
     })
-    const plan = (await loadDashboardPlans(root))[1]
+    const [, plan] = await loadDashboardPlans(root)
     expect(plan?.execution).toBe("interrupted")
     // A run that is not live is timed to its last save, never to the reader's clock.
     expect(plan?.elapsedMs).toBe(LAST_SAVE_MS - RUN_START_MS)
@@ -572,7 +572,7 @@ test("times a live run to the reader's clock and omits spend nobody reported", (
       checkpoint.startedAt = before - TASK_SPAN_MS
       Object.assign(checkpoint.tasks.widget, { startedAt: before - TASK_SPAN_MS })
     })
-    const plan = (await loadDashboardPlans(root))[1]
+    const [, plan] = await loadDashboardPlans(root)
     expect(plan?.execution).toBe("running")
     expect(plan?.elapsedMs).toBeGreaterThanOrEqual(TASK_SPAN_MS)
     expect(plan?.tasks[0]?.elapsedMs).toBeGreaterThanOrEqual(TASK_SPAN_MS)
@@ -640,7 +640,7 @@ test("reports an unverifiable lock owner with its cause instead of a dead run", 
     const lock = join(runDir, "run.lock")
     await writeFile(lock, JSON.stringify({ owner: "unknown" }))
     await utimes(lock, STALE_LOCK_TIME, STALE_LOCK_TIME)
-    const plan = (await loadDashboardPlans(root))[1]
+    const [, plan] = await loadDashboardPlans(root)
     expect(plan?.execution).toBe("lock unverified")
     expect(plan?.lockError).toContain("cannot determine owner")
   }))
@@ -692,7 +692,7 @@ test("counts progress over runnable packets exactly like the footer", () =>
       "---\nid: gate\ntitle: Manual gate\nstatus: todo\ngated: true\n---\n",
     )
     await writeFile(join(tasks, "0301-done.md"), "---\nid: done\ntitle: Done\nstatus: done\n---\n")
-    const plan = (await loadDashboardPlans(root))[1]
+    const [, plan] = await loadDashboardPlans(root)
     expect(plan?.tasks.find((task) => task.id === "gate")?.gated).toBe(true)
     expect(Object.hasOwn(plan?.tasks.find((task) => task.id === "done") ?? {}, "gated")).toBe(false)
     const footer = taskCompletionCounts(plan?.tasks ?? [], plan?.checkpoint?.tasks ?? {})
@@ -707,7 +707,7 @@ test("treats task packets case-insensitively so no packet is invisible", () =>
       join(root, "docs", "plans", "0001-add-widget", "tasks", "0201-upper.MD"),
       "---\nid: upper\ntitle: Upper\nstatus: todo\n---\n",
     )
-    const plan = (await loadDashboardPlans(root))[1]
+    const [, plan] = await loadDashboardPlans(root)
     expect(plan?.tasks.map((task) => [task.id, task.filePath])).toEqual([
       ["widget", "tasks/0101-widget.md"],
       ["upper", "tasks/0201-upper.MD"],
@@ -813,7 +813,7 @@ test("reads packets only from the exact tasks directory, like the footer", () =>
       join(planDir, "Tasks", "0301-mixed.md"),
       "---\nid: mixed\ntitle: Mixed\nstatus: todo\n---\n",
     )
-    const plan = (await loadDashboardPlans(root))[1]
+    const [, plan] = await loadDashboardPlans(root)
     expect(plan?.tasks.map((task) => task.id)).toEqual(["widget"])
     expect(plan?.files.map((file) => file.path)).toContain("Tasks/0301-mixed.md")
     expect((await readPlanTasks(planDir)).tasks.map((task) => task.id)).toEqual(["widget"])

@@ -572,7 +572,7 @@ test("a report request hidden by another compaction fails without a third reques
 
 test("post-compaction observation retries preserve the original admission", async () => {
   const h = compactedTurn()
-  const context = h.api.context
+  const { context } = h.api
   let reads = 0
   h.api.context = (input, options) => {
     reads += 1
@@ -612,7 +612,7 @@ test.each(["missing", "old", "running", "summary-only", "tool-only", "stale-answ
       h.compacted.shift()
     }
     if (kind === "old") {
-      const context = h.api.context
+      const { context } = h.api
       let first = true
       h.api.context = (input, options) => {
         if (!first) {
@@ -632,7 +632,7 @@ test.each(["missing", "old", "running", "summary-only", "tool-only", "stale-answ
       h.compacted[1] = { ...h.answer, finish: "tool-calls" }
     }
     if (kind === "stale-answer") {
-      const context = h.api.context
+      const { context } = h.api
       let first = true
       h.api.context = (input, options) => {
         if (!first) {
@@ -1489,7 +1489,7 @@ test("spawns a child session with the parsed model ref", async () => {
       }),
     move: (input: { directory: string }) => {
       operations.push("move")
-      directory = input.directory
+      ;({ directory } = input)
       return Promise.resolve(undefined)
     },
     wait: () => {
@@ -1503,7 +1503,7 @@ test("spawns a child session with the parsed model ref", async () => {
     interrupt: () => Promise.resolve(undefined),
     environment: (input: { variables: Record<string, string> }) => {
       operations.push("environment")
-      variables = input.variables
+      ;({ variables } = input)
       return Promise.resolve()
     },
   } as unknown as SessionApi
@@ -1543,7 +1543,7 @@ test("a deleted parent session yields a durable parentless replacement child", a
         return { id: `child-${created.length}` }
       }),
     move: (input: { directory: string }) => {
-      directory = input.directory
+      ;({ directory } = input)
       return Promise.resolve(undefined)
     },
     wait: () => Promise.resolve(undefined),

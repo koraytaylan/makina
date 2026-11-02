@@ -586,7 +586,7 @@ test("a run that ended while the confirmation was open is reported as already fi
     currentSessionID: "ses-a",
     whileConfirming: () => rm(join(root, ".makina", "factory", "0001-a", "run.lock")),
   })
-  root = h.root
+  ;({ root } = h)
   await liveRun(h.root, "0001-a")
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)

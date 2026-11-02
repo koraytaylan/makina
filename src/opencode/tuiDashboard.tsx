@@ -1071,7 +1071,7 @@ function DashboardTimeline(props: {
   theme: DashboardTheme
   selected: (groupKey: string, row?: PlanWaveRow) => boolean
 }) {
-  const view = props.view
+  const { view } = props
   const colors: Record<WaveStatus, RGBA | string> = {
     todo: props.theme.muted,
     in_progress: props.theme.accent,
@@ -1350,7 +1350,7 @@ interface RunAdmission {
 }
 
 function checkpointIdentity(plan: DashboardPlan): CheckpointIdentity | undefined {
-  const checkpoint = plan.checkpoint
+  const { checkpoint } = plan
   return checkpoint
     ? {
         sessionId: checkpoint.invokingSessionID,
@@ -1383,7 +1383,7 @@ function admissionObserved(plan: DashboardPlan, admission: RunAdmission): boolea
   ) {
     return false
   }
-  const baseline = admission.baseline
+  const { baseline } = admission
   return (
     baseline === undefined ||
     baseline.sessionId !== current.sessionId ||

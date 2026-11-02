@@ -21,7 +21,7 @@ function diagnosticsPath(): string {
 function rotateIfLarge(path: string): void {
   let size = 0
   try {
-    size = statSync(path).size
+    ;({ size } = statSync(path))
   } catch {
     return // No file yet: nothing to rotate.
   }

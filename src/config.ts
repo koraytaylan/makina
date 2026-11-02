@@ -382,7 +382,7 @@ function applyModels(models: unknown, config: FactoryConfig): void {
   }
   // Legacy key: validated so a malformed value still fails closed, but implementation
   // roles always delegate, so its value is not retained.
-  const spawn = models.spawn
+  const { spawn } = models
   if (spawn !== undefined && typeof spawn !== "boolean") {
     throw new Error("factory.toml: models.spawn must be a boolean")
   }
