@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
+import { shellQuote } from "../src/execution.ts"
 import { CHECKOUT_ONLY_RULE, checkoutOnlyVariables } from "../src/roleCheckoutOnly.ts"
-import { PROCESS_NAMESPACE_WORDS, shellQuote } from "../src/roleConfinement.ts"
+import { PROCESS_NAMESPACE_WORDS } from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import {

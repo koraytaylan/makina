@@ -8,7 +8,7 @@ import process, { env as hostEnvironment } from "node:process"
 import { fileURLToPath } from "node:url"
 import { checkoutState } from "../checkoutSnapshot.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { BASH_PROGRAM } from "../execution.ts"
+import { BASH_PROGRAM, shellQuote } from "../execution.ts"
 import { existingCanonicalEntries } from "../existingPaths.ts"
 import { readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
@@ -24,7 +24,6 @@ import {
   checkoutOnlyCommand,
   confinedCommand,
   sandboxAvailable,
-  shellQuote,
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import process from "node:process"
-import { shellQuote } from "../src/roleConfinement.ts"
+import { shellQuote } from "../src/execution.ts"
 import { runShell } from "../src/runShell.ts"
 import { scratchDirectories } from "./execution.ts"
 

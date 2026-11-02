@@ -14,6 +14,11 @@ export const SCRATCH_PREFIX = "scratch-"
 /** The bash every host-run shell command runs under, by absolute path. */
 export const BASH_PROGRAM = "/bin/bash"
 
+/** `value` as one single-quoted POSIX shell word. */
+export function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", () => `'\\''`)}'`
+}
+
 /**
  * One checkout's build-directory name under {@link buildRoot}: a lowercase SHA-256
  * hex key, sized from {@link sha256Hex} itself so the pattern cannot drift from it.

@@ -9,6 +9,7 @@
  */
 import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
+import { shellQuote } from "./execution.ts"
 import { canonicalPath } from "./fsPath.ts"
 import { commonDirectoryAndOwner, gitOk } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -81,11 +82,6 @@ function confinementMaskWords(
 /** `command` run by `shell` in the sandbox view `view` (its bubblewrap words), which dies with this process. */
 function sandboxedShell(view: string, shell: string, command: string): string {
   return `exec ${BWRAP_PREFIX} ${view} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
-}
-
-/** `value` as one single-quoted POSIX shell word. */
-export function shellQuote(value: string): string {
-  return `'${value.replaceAll("'", () => `'\\''`)}'`
 }
 
 /** Process-wide registry key of the memoized sandbox probe. */

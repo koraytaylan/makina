@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { delimiter } from "node:path"
-import { BASH_PROGRAM } from "./execution.ts"
+import { BASH_PROGRAM, shellQuote } from "./execution.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 
 /** Runs a Bash command under a deadline and resolves to its combined output. */
@@ -58,9 +58,8 @@ export async function loginShellPath(
   capture: CaptureShell,
 ): Promise<string | undefined> {
   const marker = randomUUID()
-  const quoted = `'${shell.replaceAll("'", "'\\''")}'`
   const output = await capture(
-    `exec ${quoted} -ilc 'printf %s ${marker}; env -0; printf %s ${marker}'`,
+    `exec ${shellQuote(shell)} -ilc 'printf %s ${marker}; env -0; printf %s ${marker}'`,
     LOGIN_PATH_TIMEOUT_MS,
   )
   const start = output.indexOf(marker)
