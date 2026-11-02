@@ -11,6 +11,7 @@ import {
   SANDBOX_REGISTRY_KEY,
   type SandboxProbe,
   sandboxAvailable,
+  sandboxProbeCommand,
 } from "../src/roleConfinement.ts"
 import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -275,5 +276,14 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
   ]
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, masks)).toBe(
     `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
+  )
+})
+
+test("the sandbox probes are one builder's commands: the same bubblewrap prefix and /bin/true, with the named view", () => {
+  expect(sandboxProbeCommand(["--ro-bind", "/", "/"])).toBe(
+    "bwrap --dev-bind / / --ro-bind / / -- /bin/true",
+  )
+  expect(sandboxProbeCommand(["--tmpfs", "/tmp"])).toBe(
+    "bwrap --dev-bind / / --tmpfs /tmp -- /bin/true",
   )
 })

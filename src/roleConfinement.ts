@@ -30,6 +30,9 @@ function maskBinds(mask: ConfinementMask): string[] {
 /** Bound on the one-time probe of whether the host can sandbox role shells. */
 const SANDBOX_PROBE_TIMEOUT_MS = 10_000
 
+/** The program a sandbox probe runs inside the view it names: it exits 0 when bubblewrap can make that view. */
+const PROBE_PROGRAM = "/bin/true"
+
 /**
  * The binds that re-expose a role's own trees: its checkout writable, the shared Git directory read-only
  * for a linked role and a linked worktree's own Git directory writable.
@@ -234,15 +237,19 @@ export function probeSandbox(checkout: string, key: string, command: string): Pr
 }
 
 /**
+ * The bubblewrap command that probes one sandbox view: the filesystem bound writable, then the `words` that
+ * shape the view, then {@link PROBE_PROGRAM}. Every probe is built here, so the prefix is spelled once.
+ */
+export function sandboxProbeCommand(words: readonly string[]): string {
+  return `bwrap --dev-bind / / ${words.join(" ")} -- ${PROBE_PROGRAM}`
+}
+
+/**
  * Whether this host can sandbox role shells with bubblewrap, probed once per
  * process: some hosts lack it or forbid the user namespaces it needs.
  */
 export function sandboxAvailable(checkout: string): Promise<boolean> {
-  return probeSandbox(
-    checkout,
-    SANDBOX_REGISTRY_KEY,
-    "bwrap --dev-bind / / --ro-bind / / -- /bin/true",
-  )
+  return probeSandbox(checkout, SANDBOX_REGISTRY_KEY, sandboxProbeCommand(["--ro-bind", "/", "/"]))
 }
 
 export { USER_RUNTIME_ROOT }

@@ -16,6 +16,7 @@ import {
   type CheckoutOnlyShellScope,
   type Confinement,
   probeSandbox,
+  sandboxProbeCommand,
   USER_RUNTIME_ROOT,
 } from "./roleConfinement.ts"
 import { signingTrees } from "./roleSigning.ts"
@@ -72,6 +73,9 @@ const GIT_CONFIGURATION: readonly string[][] = [[".gitconfig"], [".config", "git
  */
 const PLUGIN_CODE_ROOT = resolve(import.meta.dir, "..")
 
+/** The shared scratch root a role's shell sees empty, so no other process's scratch files are readable. */
+const SCRATCH_ROOT = "/tmp"
+
 /**
  * Directories, besides the user's home, a checkout-only role's shell sees empty: every per-user or
  * scratch tree, and the repository's main working tree when the role works in a linked checkout. The
@@ -80,7 +84,7 @@ const PLUGIN_CODE_ROOT = resolve(import.meta.dir, "..")
 const PRIVATE_ROOTS: readonly string[] = [
   "/home",
   "/root",
-  "/tmp",
+  SCRATCH_ROOT,
   "/var/tmp",
   "/mnt",
   "/media",
@@ -258,7 +262,14 @@ export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean>
   return probeSandbox(
     checkout,
     CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-    "bwrap --dev-bind / / --unshare-pid --proc /proc --tmpfs /tmp --die-with-parent -- /bin/true",
+    sandboxProbeCommand([
+      "--unshare-pid",
+      "--proc",
+      "/proc",
+      "--tmpfs",
+      SCRATCH_ROOT,
+      "--die-with-parent",
+    ]),
   )
 }
 
