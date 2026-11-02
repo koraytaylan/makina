@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, realpath, symlink, writeFile } from "node:fs/promises"
+import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { commitAll, gitOk } from "../src/git.ts"
@@ -47,6 +47,38 @@ test("a checkout-only refusal admits a readable tree named through a symbolic li
   expect(await checkoutOnlyRefusal(join(root, "other"), root, confinement, [link])).toContain(
     "is outside your checkout",
   )
+})
+
+/** Permission bits of a directory no one may enter, so a path under it cannot be resolved. */
+const SEALED_MODE = 0o000
+/** Permission bits restoring a directory a test sealed, so the fixture can be removed. */
+const OPEN_MODE = 0o755
+
+test("an allowed tree that cannot be resolved admits nothing, and a path inside the checkout is still allowed", async () => {
+  const root = await realpath(await scratch())
+  const checkout = join(root, "checkout")
+  const sealed = join(root, "sealed")
+  await mkdir(checkout)
+  await mkdir(sealed)
+  await writeFile(join(checkout, "a.txt"), "inside\n")
+  const confinement: Confinement = {
+    checkout,
+    repository: root,
+    gitDirectory: checkout,
+    commonDirectory: join(root, "git"),
+  }
+  await chmod(sealed, SEALED_MODE)
+  try {
+    const unresolvable = [join(sealed, "tree")]
+    expect(
+      await checkoutOnlyRefusal(join(checkout, "a.txt"), root, confinement, unresolvable),
+    ).toBeUndefined()
+    expect(
+      await checkoutOnlyRefusal(join(root, "other"), root, confinement, unresolvable),
+    ).toContain("is outside your checkout")
+  } finally {
+    await chmod(sealed, OPEN_MODE)
+  }
 })
 
 describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(

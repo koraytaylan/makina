@@ -10,7 +10,7 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { existingCanonicalEntries, existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
-import { canonicalPath } from "./fsPath.ts"
+import { canonicalPath, resolvableCanonicalPaths } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
   type CheckoutOnlyShellScope,
@@ -241,8 +241,11 @@ export async function checkoutOnlyRefusal(
   allowed: readonly string[] = [],
 ): Promise<string | undefined> {
   const target = await canonicalPath(resolve(cwd, path))
-  const roots = await Promise.all([confinement.checkout, ...allowed].map(canonicalPath))
-  if (roots.some((root) => inPathTree(target, root))) {
+  const [checkout, trees] = await Promise.all([
+    canonicalPath(confinement.checkout),
+    resolvableCanonicalPaths(allowed),
+  ])
+  if ([checkout, ...trees].some((root) => inPathTree(target, root))) {
     return undefined
   }
   return outsideCheckoutRefusal(path, confinement)
@@ -319,7 +322,7 @@ export async function inReadableTree(
   target: string,
   variables: Readonly<Record<string, string | undefined>>,
 ): Promise<boolean> {
-  const trees = await Promise.all(roleReadable(variables).map((tree) => canonicalPath(tree)))
+  const trees = await resolvableCanonicalPaths(roleReadable(variables))
   return trees.some((tree) => inPathTree(target, tree))
 }
 

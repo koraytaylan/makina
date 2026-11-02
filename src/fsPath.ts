@@ -228,6 +228,21 @@ function canonicalPath(path: string): Promise<string> {
   })
 }
 
+/**
+ * {@link canonicalPath} of each path that can be resolved. A path that cannot (an unreadable directory on
+ * its way) is dropped, so a caller testing containment in these trees admits nothing through it.
+ */
+async function resolvableCanonicalPaths(paths: readonly string[]): Promise<string[]> {
+  const settled = await Promise.allSettled(paths.map((path) => canonicalPath(path)))
+  const resolved: string[] = []
+  for (const result of settled) {
+    if (result.status === "fulfilled") {
+      resolved.push(result.value)
+    }
+  }
+  return resolved
+}
+
 function symlinkChainError(path: string): Error {
   return Object.assign(
     new Error(`${path} is a symbolic link chain longer than ${MAX_SYMLINK_HOPS}`),
@@ -364,6 +379,7 @@ export {
   readBoundedStateBytes,
   readBoundedStateFile,
   readToLimit,
+  resolvableCanonicalPaths,
   unlessAbsent,
   unlessMissing,
   writeFileAtomic,
