@@ -1142,10 +1142,11 @@ projects or your home directory:
   A tree that is, holds or lies inside
   OpenCode's, Makina's or Claude Code's own directories, the plugin's code or
   the repository is never bound. A toolchain tree that holds the Bun interpreter
-  running the role hooks, or a `claude` launcher on the role's `PATH`, is bound
-  read-only, so no role command can replace the hook program. The shell has its
-  own process namespace, so
-  no other process's files are reachable through `/proc`. When Git in the
+  running the role hooks, or a `claude` launcher on the role's `PATH`, stays
+  writable except that program and its directory, which are bound read-only, so
+  no role command can replace the hook program while the tree's caches (Bun's
+  package cache, for example) remain writable. The shell has its own process
+  namespace, so no other process's files are reachable through `/proc`. When Git in the
   checkout signs commits or tags, the shell also keeps what signing needs: the
   GnuPG home and the agent's `/run/user/<uid>/gnupg` socket directory for
   OpenPGP, or the `SSH_AUTH_SOCK` socket and the signing key file for SSH.

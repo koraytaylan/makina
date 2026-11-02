@@ -99,12 +99,13 @@ const GLOB_SPECIAL = /[*?[{]/u
  * The host programs a checkout-only shell must never rewrite, each as its link on the role's `PATH` (or
  * as given) and at its canonical location: the interpreter that runs every PreToolUse hook, and each
  * `claude` launcher the `PATH` names. A rewritten one would decide the role's later calls or the host's
- * next launch. Only the ones that exist are pinned.
+ * next launch. Only the ones that exist are pinned: `links` are the names on the `PATH` (symbolic links
+ * counted as themselves) and `programs` the canonical files they resolve to.
  */
 async function pinnedHostPrograms(
   variables: Readonly<Record<string, string | undefined>>,
   interpreter: string,
-): Promise<string[]> {
+): Promise<{ links: string[]; programs: string[] }> {
   const launchers = (variables.PATH ?? "")
     .split(delimiter)
     .filter((entry) => entry.startsWith("/"))
@@ -113,7 +114,7 @@ async function pinnedHostPrograms(
   const links = await Promise.all(
     raws.map(async (raw) => join(await canonicalPath(dirname(raw)), basename(raw))),
   )
-  return [...(await presentPaths(links)), ...(await existingCanonicalPaths(raws))]
+  return { links: await presentPaths(links), programs: await existingCanonicalPaths(raws) }
 }
 
 /**
@@ -121,13 +122,14 @@ async function pinnedHostPrograms(
  * tool root (the entry without its `bin`, or the entry itself inside a shared container such as
  * `~/.local`) and the named toolchain homes (`CARGO_HOME`, `RUSTUP_HOME`, ...). A tree that is, holds
  * or lies inside a host's own tree, the plugin's code or the repository is never kept. A tree that
- * holds a pinned host program (see pinnedHostPrograms) is kept read-only, all of it, never writable.
+ * holds a pinned host program (see pinnedHostPrograms) stays writable, except the program and its directory,
+ * which pinnedHolds keeps read-only.
  */
 async function homeToolchains(
   confinement: Confinement,
   variables: Readonly<Record<string, string | undefined>>,
   interpreter: string,
-): Promise<{ writable: string[]; readable: string[] }> {
+): Promise<{ writable: string[]; held: string[] }> {
   const home = await canonicalPath(variables.HOME || homedir())
   const containers = HOME_CONTAINERS.map((parts) => join(home, ...parts))
   // A program directory's tool root drops its `bin`, unless that root is a shared container.
@@ -167,11 +169,24 @@ async function homeToolchains(
       !containers.includes(path) &&
       !off.some((tree) => inPathTree(path, tree) || inPathTree(tree, path)),
   )
-  const holdsPinned = (path: string): boolean => pinned.some((host) => inPathTree(host, path))
-  return {
-    writable: usable.filter((path) => !holdsPinned(path)),
-    readable: usable.filter(holdsPinned),
-  }
+  return { writable: usable, held: pinnedHolds(usable, pinned) }
+}
+
+/**
+ * The read-only paths that keep each pinned host program unchanged inside the writable toolchain trees
+ * that hold it, so the rest of those trees (a package cache, say) stays writable. Each pinned name's
+ * directory is held, which keeps the name itself from being replaced, and a canonical program is held
+ * too. A symbolic link is never bound itself: its target lies outside the sandbox's visible trees. Only
+ * paths inside a usable tree are held, since the sandbox reaches nothing else.
+ */
+function pinnedHolds(
+  usable: readonly string[],
+  pinned: { links: readonly string[]; programs: readonly string[] },
+): string[] {
+  const reachable = (path: string): boolean => usable.some((tree) => inPathTree(path, tree))
+  const directories = [...pinned.links, ...pinned.programs].map((path) => dirname(path))
+  const holds = [...directories, ...pinned.programs].filter(reachable)
+  return [...new Set(holds)]
 }
 
 /** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
@@ -295,7 +310,8 @@ export async function checkoutOnlyShellScope(
   return {
     hidden,
     writable: [...roleBuildDirectories(variables), ...toolchains.writable, ...signing.writable],
-    readable: [...readable, ...toolchains.readable, ...trees, ...signing.readable],
+    readable: [...readable, ...trees, ...signing.readable],
+    held: toolchains.held,
   }
 }
 

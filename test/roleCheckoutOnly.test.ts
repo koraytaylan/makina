@@ -257,8 +257,33 @@ test("a checkout-only shell binds the hook interpreter's tree and the claude lau
     variables,
     interpreter,
   )
-  // A role's Bash could otherwise rm and replace the interpreter every PreToolUse hook runs.
-  expect(scope.writable).not.toContain(join(home, ".bun"))
-  expect(scope.writable).not.toContain(launcherDir)
-  expect(scope.readable).toEqual(expect.arrayContaining([join(home, ".bun"), launcherDir]))
+  // A role's Bash could otherwise rm and replace the interpreter or launcher every PreToolUse hook runs.
+  expect(scope.held).toEqual(expect.arrayContaining([interpreter, bunBin, launcherDir]))
+  expect(scope.held).not.toContain(join(home, ".bun"))
+  expect(scope.readable).not.toContain(join(home, ".bun"))
+})
+
+test("a checkout-only shell keeps a pinned interpreter's toolchain tree writable beyond the interpreter and its directory", async () => {
+  const home = await realpath(await scratch())
+  const bunBin = join(home, ".bun", "bin")
+  await mkdir(join(home, ".bun", "install", "cache"), { recursive: true })
+  await mkdir(bunBin, { recursive: true })
+  const interpreter = join(bunBin, "bun")
+  await writeFile(interpreter, "#!/bin/sh\n")
+  const variables = Object.fromEntries([
+    ["HOME", home],
+    ["PATH", [bunBin, "/usr/bin"].join(":")],
+    ["TMPDIR", "/build/scratch-cache"],
+  ])
+  const repository = await realpath(await scratch())
+  await initTestRepository(repository)
+  const scope = await checkoutOnlyShellScope(
+    await roleConfinement(repository),
+    variables,
+    interpreter,
+  )
+  // Bun's package cache lies under the pinned tree, so that tree stays writable; only the held paths are not.
+  expect(scope.writable).toContain(join(home, ".bun"))
+  expect(scope.held).toEqual(expect.arrayContaining([interpreter, bunBin]))
+  expect(scope.held).not.toContain(join(home, ".bun"))
 })

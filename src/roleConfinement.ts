@@ -191,12 +191,14 @@ export function confinedCommand(
 /**
  * What a checkout-only shell hides, keeps writable and keeps readable: `hidden` roots behind a tmpfs,
  * then `readable` paths bound read-only and `writable` ones (the build directory and toolchains)
- * bound back writable, after which the role's own trees are bound.
+ * bound back writable, after which the role's own trees are bound, and `held` paths bound read-only
+ * again, so they stay read-only inside a writable tree.
  */
 export interface CheckoutOnlyShellScope {
   hidden: readonly string[]
   writable: readonly string[]
   readable?: readonly string[]
+  held?: readonly string[]
   masks?: readonly ConfinementMask[]
 }
 
@@ -219,8 +221,16 @@ export function checkoutOnlyCommand(
     ...(scope.readable ?? []).flatMap((path) => ["--ro-bind", path, path]),
   ].map(shellQuote)
   const builds = scope.writable.flatMap((path) => ["--bind", path, path]).map(shellQuote)
+  const held = (scope.held ?? []).flatMap((path) => ["--ro-bind", path, path]).map(shellQuote)
   const { before, after } = confinementMaskWords(confinement, scope.masks ?? [])
-  const all = [...words, ...before, ...roleTreeBinds(confinement), ...builds, ...after].join(" ")
+  const all = [
+    ...words,
+    ...before,
+    ...roleTreeBinds(confinement),
+    ...builds,
+    ...held,
+    ...after,
+  ].join(" ")
   return `exec bwrap --dev-bind / / ${all} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
 }
 
