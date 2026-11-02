@@ -145,8 +145,13 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      its own bind when it is a separate directory), so it can commit and update
      refs, and edits still refuse every path inside it;
    - the protected paths are the shared role state root (every role's bridge token
-     and rules file) and the main session's bridge credential, so no role can read,
-     write or search another role's state;
+     and rules file) and the main session's bridge credential. Where bubblewrap is
+     available, a Bash call masks them, so no role can read, write or search another
+     role's state. Where bubblewrap is absent, a role's Bash runs unmasked: it can
+     read other roles' bridge tokens and rules files and write the plugin's own hook
+     code. The file tools still refuse those paths. This is a documented platform
+     limit, accepted as decided: nothing in the repository can close it without
+     bubblewrap;
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.
    - the main working tree of a repository whose Git directory is separate is the
@@ -330,7 +335,8 @@ refusal, the config diff and the picker data are host-neutral in core
 (`src/stopControl.ts`, `src/dashboard.ts`, `src/configEdit.ts`,
 `src/modelPicker.ts`); `concurrency` above the host's subagent ceiling is refused
 at config parse; a role's shell and reads cannot reach another role's state or the
-bridge credential; a role's rules are sealed by digest; a dead engine's roles are
+bridge credential when bubblewrap is available (without it, see the limit in the
+confinement section); a role's rules are sealed by digest; a dead engine's roles are
 reaped and a live engine's are not; a start after drain is refused; a late
 interrupt success no longer kills a role, and a late refusal fails it closed; an end or drain that meets a role
 already closing waits for that close, which still counts against the role cap, and a
