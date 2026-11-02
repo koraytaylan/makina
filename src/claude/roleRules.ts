@@ -260,6 +260,7 @@ export {
   MAX_ROLE_RULES,
   MAX_RULE_TEXT_LENGTH,
   MAX_RULES_FILE_BYTES,
+  parseConfinement,
   parseRoleRulesFile,
   parseRules,
   permittedTools,

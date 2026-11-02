@@ -1091,8 +1091,10 @@ Without bubblewrap the shell is not sandboxed. Instead Makina fingerprints
 the main working tree (HEAD plus staged, unstaged and untracked files; ignored
 paths such as `.makina/` are not covered) before and after each role shell
 command; when it changed, the command fails with the same `refused: …` message
-after it ran, so the role is told to restore what it wrote. This detects rather
-than prevents, does not undo the write, and cannot see ignored paths or other
+after it ran. For a Claude Code role Makina then restores the tree to its state
+before the command, when it was clean before; a tree already dirty beforehand is
+left as the command left it. An OpenCode role is told to restore what it wrote
+itself. This detects rather than prevents, and cannot see ignored paths or other
 worktrees, so a missed restore still leaves the next run refusing a dirty tree.
 A role whose directory is not a Git checkout cannot have its confinement
 resolved, so that role session fails to start.
@@ -1102,7 +1104,9 @@ core.worktree <main working tree>`): Git records no main working tree for such a
 repository otherwise, so its linked roles refuse to start with the name of the
 missing `core.worktree`, and nothing is guessed. Without bubblewrap, a write a role
 makes to that main working tree is detected after its command runs, not prevented:
-the file stays written, the command fails with the refusal, and the role must restore it.
+the command fails with the refusal. A Claude Code role's write is then restored by
+Makina when the tree was clean before the command; an OpenCode role's file stays
+written, and that role must restore it.
 
 Every factory role (planning roles, developers, reviewers, architects, the task
 orchestrator and the repair coordinator, architect and reviewer) is confined

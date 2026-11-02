@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
+import { existsSync } from "node:fs"
 import { readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
@@ -7,7 +8,11 @@ import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { LOGIN_PATH_REGISTRY_KEY } from "../src/loginPath.ts"
 import { CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY } from "../src/roleCheckoutOnly.ts"
-import { SANDBOX_REGISTRY_KEY, type SandboxProbe } from "../src/roleConfinement.ts"
+import {
+  confinementRefusal,
+  SANDBOX_REGISTRY_KEY,
+  type SandboxProbe,
+} from "../src/roleConfinement.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { ask, fixture, removeRoleHookFixtures, roleSpec, scratch } from "./claudeRoleHarness.ts"
 import { withEnv } from "./env.ts"
@@ -67,10 +72,14 @@ test("a checkout-only role's Bash masks protected state outside the hidden roots
   expect(stdout).toBe("ran\n")
 })
 
-test("without bubblewrap on PATH, a Bash call runs unwrapped under the write confinement instead of losing its shell", async () => {
-  const f = await fixture(implementingArchitectRules())
+/**
+ * Runs `body` as a host without bubblewrap: both sandbox probes are re-run from a PATH that holds no
+ * bubblewrap, and the shell's PATH holds a directory with Git alone, so the role's shell and its guard
+ * still run.
+ */
+async function withoutBubblewrap<T>(body: () => Promise<T>): Promise<T> {
   const bare = await scratch()
-  // Both sandbox probes are re-run from a PATH that holds no bubblewrap, as on a host without it.
+  await symlink(String(Bun.which("git")), join(bare, "git"))
   const probes = [SANDBOX_REGISTRY_KEY, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY].map((key) =>
     reloadSafeRegistry<SandboxProbe>(key, () => ({})),
   )
@@ -85,22 +94,79 @@ test("without bubblewrap on PATH, a Bash call runs unwrapped under the write con
   }
   login.path = Promise.resolve(bare)
   try {
-    await withEnv(Object.fromEntries([["PATH", bare]]), async () => {
-      const verdict = await ask(f, "Bash", { command: "printf ok" })
-      expect(verdict.decision).toBe("allow")
-      expect(verdict.input?.command).toBe("printf ok")
-      const child = Bun.spawn(["/bin/bash", "-c", String(verdict.input?.command)], {
-        cwd: f.checkout,
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      expect(await new Response(child.stdout).text()).toBe("ok")
-      expect(await child.exited).toBe(0)
-    })
+    return await withEnv(Object.fromEntries([["PATH", bare]]), body)
   } finally {
     probes.forEach((probe, index) => {
       probe.probe = savedProbes[index]
     })
     login.path = savedLogin
   }
+}
+
+/** Runs a rewritten Bash command as Claude Code's shell does: `bash -c` in the role's checkout. */
+async function runCommand(command: string, cwd: string) {
+  const child = Bun.spawn(["/bin/bash", "-c", command], { cwd, stdout: "pipe", stderr: "pipe" })
+  const [stdout, stderr] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  return { code: await child.exited, stdout, stderr }
+}
+
+test("without bubblewrap, a Bash write into the main working tree is refused and the tree restored", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const mainFile = join(f.confinement.repository, "README.md")
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", { command: `printf changed > ${mainFile}; echo ran` })
+    expect(verdict.decision).toBe("allow")
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).not.toBe(0)
+  expect(run.stdout).toBe("ran\n")
+  expect(run.stderr).toContain(confinementRefusal(f.confinement.repository, f.confinement))
+  expect(await readFile(mainFile, "utf8")).toBe("fixture\n")
+})
+
+test("without bubblewrap, the refusal names the main working tree and an untracked file written there is removed", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const created = join(f.confinement.repository, "created.txt")
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", { command: `printf new > ${created}` })
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).not.toBe(0)
+  expect(run.stderr).toContain(
+    `refused: ${f.confinement.repository} is outside your checkout ${f.confinement.checkout}`,
+  )
+  expect(run.stderr).toContain(
+    "The main working tree was restored to its state before the command.",
+  )
+  expect(existsSync(created)).toBe(false)
+})
+
+test("without bubblewrap, a write into a main working tree that was dirty beforehand is refused and left in place", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const mainFile = join(f.confinement.repository, "README.md")
+  const created = join(f.confinement.repository, "created.txt")
+  await writeFile(mainFile, "edited by the user\n")
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", { command: `printf new > ${created}` })
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).not.toBe(0)
+  expect(run.stderr).toContain("was dirty before the command, so this change was left in place.")
+  expect(existsSync(created)).toBe(true)
+  expect(await readFile(mainFile, "utf8")).toBe("edited by the user\n")
+})
+
+test("without bubblewrap, a Bash call that leaves the main working tree unchanged still returns its output", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", { command: "printf ok" })
+    expect(verdict.decision).toBe("allow")
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).toBe(0)
+  expect(run.stdout).toBe("ok")
+  expect(run.stderr).toBe("")
 })

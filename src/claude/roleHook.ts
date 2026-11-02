@@ -5,6 +5,8 @@
  */
 
 import process, { env as hostEnvironment } from "node:process"
+import { fileURLToPath } from "node:url"
+import { checkoutState } from "../checkoutSnapshot.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
@@ -13,6 +15,7 @@ import {
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
+  PLUGIN_CODE_ROOT,
 } from "../roleCheckoutOnly.ts"
 import {
   type Confinement,
@@ -20,6 +23,7 @@ import {
   checkoutOnlyCommand,
   confinedCommand,
   sandboxAvailable,
+  shellQuote,
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
@@ -39,6 +43,13 @@ const MAX_HOOK_INPUT_KIBIBYTES = 4096
 
 /** The shell a rewritten Bash command runs under, inside the confinement. */
 const ROLE_SHELL = "/bin/bash"
+
+/** The program that judges the main working tree after an unsandboxed command (see roleShellGuard.ts). */
+const GUARD_PROGRAM = fileURLToPath(new URL("./roleShellGuard.ts", import.meta.url))
+
+/** The shell variables the rewritten command keeps the command's and the guard's statuses in. */
+const COMMAND_STATUS_VARIABLE = "__makina_status"
+const GUARD_STATUS_VARIABLE = "__makina_guard"
 
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
 const RUN_IN_BACKGROUND = "run_in_background"
@@ -176,8 +187,8 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
 /**
  * The sandboxed form of a confined role's Bash `command`. A checkout-only role (confinesToCheckout) sees
  * only its own trees and its build directory, with the protected state masked wherever it lies; any other
- * confined role sees the system with the protected state masked. Without bubblewrap the command runs
- * unwrapped under the plain write confinement, so the role never loses its shell (as the OpenCode adapter).
+ * confined role sees the system with the protected state masked. Without bubblewrap the command runs under
+ * the plain write confinement, guarded so a change to the main working tree is refused (the role keeps its shell).
  */
 async function roleShellCommand(
   command: string,
@@ -195,7 +206,29 @@ async function roleShellCommand(
   if (await sandboxAvailable(confinement.checkout)) {
     return confinedCommand(command, ROLE_SHELL, confinement, masks)
   }
-  return command
+  return guardedMainTreeCommand(command, confinement)
+}
+
+/**
+ * The unsandboxed form of a role's Bash `command`: the command runs as it is, and the guard runs after it
+ * with the main working tree's state recorded here, before the command starts. The command runs in its own
+ * bash so an `exit` in it cannot skip the guard, and the status it returns is the status the role sees.
+ * A checkout that is the main working tree has nothing to guard.
+ */
+async function guardedMainTreeCommand(command: string, confinement: Confinement): Promise<string> {
+  if (confinement.repository === confinement.checkout) {
+    return command
+  }
+  const before = await checkoutState(confinement.repository)
+  const payload = JSON.stringify({ confinement, before })
+  const guard = `(cd ${shellQuote(PLUGIN_CODE_ROOT)} && ${shellQuote(process.execPath)} ${shellQuote(GUARD_PROGRAM)} ${shellQuote(payload)})`
+  return [
+    `${ROLE_SHELL} -c ${shellQuote(command)}`,
+    `${COMMAND_STATUS_VARIABLE}=$?`,
+    guard,
+    `${GUARD_STATUS_VARIABLE}=$?`,
+    `if [ "$${GUARD_STATUS_VARIABLE}" -eq 0 ]; then (exit "$${COMMAND_STATUS_VARIABLE}"); else (exit "$${GUARD_STATUS_VARIABLE}"); fi`,
+  ].join("; ")
 }
 
 /**
