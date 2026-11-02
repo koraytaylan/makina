@@ -1645,6 +1645,60 @@ test("a malformed saved checkpoint clears its auto-resume marker instead of retr
   expect(api.children).toEqual([])
 })
 
+test("an unreadable saved checkpoint keeps its auto-resume marker and logs its cause", async () => {
+  await repository()
+  const api = new CommandSessions()
+  // A directory where the checkpoint file belongs fails its read with EISDIR, which is not a missing record.
+  await mkdir(join(root, ".makina/factory", RESULT_SLUG, "state.json"), { recursive: true })
+  writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 0, reason: "test" })
+  const lines: string[] = []
+  await command(api, true, undefined, { setup: { log: (line) => lines.push(line) } })
+  expect(
+    await eventually(() =>
+      lines.some((line) => line.startsWith(`makina auto-resume for ${RESULT_SLUG} failed`)),
+    ),
+  ).toBe(true)
+  expect(lines.find((line) => line.includes("failed"))).toContain("EISDIR")
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(api.children).toEqual([])
+})
+
+test("a resume held by the run lock logs an unreadable checkpoint's cause and keeps its marker", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const checkpoint = join(root, ".makina/factory", RESULT_SLUG, "state.json")
+  // The invoking session lookup runs after the resume read the checkpoint and before the held notice rereads it.
+  const lookup = api.get.bind(api)
+  let swapped = false
+  api.get = async (input, options) => {
+    if (!swapped && input.sessionID === "parent") {
+      swapped = true
+      await rm(checkpoint)
+      await mkdir(checkpoint)
+    }
+    return lookup(input, options)
+  }
+  const release = await acquireLock(root, RESULT_SLUG)
+  const lines: string[] = []
+  try {
+    await command(api, true, undefined, {
+      setup: { autoResumeLockWait: TINY_LOCK_WAIT, log: (line) => lines.push(line) },
+    })
+    expect(
+      await eventually(() =>
+        lines.some((line) => line.includes("its checkpoint could not be read")),
+      ),
+    ).toBe(true)
+    const notice = lines.find((line) => line.includes("its checkpoint could not be read")) ?? ""
+    expect(notice).toContain("deferred because the run lock is still held")
+    expect(notice).toContain("EISDIR")
+    expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  } finally {
+    await release()
+  }
+})
+
 test("a host opened in a checkout subdirectory auto-resumes the run saved at the repository root", async () => {
   await repository()
   const api = new CommandSessions()

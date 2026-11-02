@@ -6,6 +6,7 @@
 import { realpath } from "node:fs/promises"
 import { basename, isAbsolute, join, relative, sep } from "node:path"
 import { compareCodeUnits } from "./compare.ts"
+import { unlessAbsent } from "./fsPath.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import type { Plan } from "./types.ts"
 
@@ -195,7 +196,7 @@ async function isPublishedPlan(
   if (!planDirectoryPattern.test(plan.slug)) {
     return false
   }
-  const published = await realpath(planDirPath(root, plan.slug)).catch(() => undefined)
+  const published = await unlessAbsent(realpath(planDirPath(root, plan.slug)))
   return published === plan.dir
 }
 

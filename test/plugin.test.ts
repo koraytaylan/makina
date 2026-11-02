@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -531,6 +531,24 @@ test("config tool refuses a subdirectory root instead of writing a config nothin
     expect(result.error).toContain(`use ${root}`)
   }
   expect(await Bun.file(join(nested, ".makina/factory.toml")).exists()).toBe(false)
+})
+
+test("config tool reports a root it cannot resolve instead of refusing it as another repository", async () => {
+  const config = await fixture()
+  const loop = join(root, "..", `${basename(root)}-loop`)
+  await mkdir(loop)
+  try {
+    await symlink(join(loop, "b"), join(loop, "a"))
+    await symlink(join(loop, "a"), join(loop, "b"))
+    const result = JSON.parse(
+      (await config({ action: "set", root: join(loop, "a"), values: { concurrency: 2 } })).content,
+    ) as { ok: boolean; error: string }
+    expect(result.ok).toBe(false)
+    expect(result.error).toContain("ELOOP")
+    expect(result.error).not.toContain("is not this session's repository root")
+  } finally {
+    await rm(loop, { recursive: true, force: true })
+  }
 })
 
 test("config tool refuses another repository's root and a non-Git session", async () => {

@@ -184,3 +184,13 @@ test("only the canonical published plan directory is admitted, naming the refuse
     "refused: implementation requires the published plan under docs/plans",
   )
 })
+
+test("a published plan entry that cannot be resolved rejects instead of being refused as unpublished", async () => {
+  const { repo } = await scratch()
+  const plans = join(await realpath(repo), "docs", "plans")
+  await symlink(join(plans, "loop-target"), join(plans, "0003-loop"))
+  await symlink(join(plans, "0003-loop"), join(plans, "loop-target"))
+  await expect(
+    requirePublishedPlan(repo, join(plans, "0003-loop"), "recovery"),
+  ).rejects.toMatchObject({ code: "ELOOP" })
+})

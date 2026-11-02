@@ -10,7 +10,7 @@ import { basename, delimiter, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { refusalOf } from "./errorMessage.ts"
 import { existingCanonicalEntries, existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
-import { canonicalPath, resolvableCanonicalPaths } from "./fsPath.ts"
+import { canonicalPath, canonicalPaths } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
   type CheckoutOnlyShellScope,
@@ -209,7 +209,8 @@ export function confinesToCheckout(rules: readonly PermissionRule[]): boolean {
 
 /**
  * The refusal for a checkout-only role's file-tool `path` (resolved against `cwd`, links followed), or
- * undefined when it lies inside the role's checkout or one of the host's `allowed` trees.
+ * undefined when it lies inside the role's checkout or one of the host's `allowed` trees. An allowed tree
+ * that cannot be resolved for a reason other than absence rejects with that cause, never a refusal.
  */
 export async function checkoutOnlyRefusal(
   path: string,
@@ -218,11 +219,12 @@ export async function checkoutOnlyRefusal(
   allowed: readonly string[] = [],
 ): Promise<string | undefined> {
   const target = await canonicalPath(resolve(cwd, path))
-  const [checkout, trees] = await Promise.all([
-    canonicalPath(confinement.checkout),
-    resolvableCanonicalPaths(allowed),
-  ])
-  if ([checkout, ...trees].some((root) => inPathTree(target, root))) {
+  const checkout = await canonicalPath(confinement.checkout)
+  if (inPathTree(target, checkout)) {
+    return undefined
+  }
+  const trees = await canonicalPaths(allowed)
+  if (trees.some((tree) => inPathTree(target, tree))) {
     return undefined
   }
   return outsideCheckoutRefusal(path, confinement)
@@ -301,7 +303,7 @@ export async function inReadableTree(
   target: string,
   variables: Readonly<Record<string, string | undefined>>,
 ): Promise<boolean> {
-  const trees = await resolvableCanonicalPaths(roleReadable(variables))
+  const trees = await canonicalPaths(roleReadable(variables))
   return trees.some((tree) => inPathTree(target, tree))
 }
 

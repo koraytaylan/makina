@@ -86,7 +86,7 @@ const SEALED_MODE = 0o000
 /** Permission bits restoring a directory a test sealed, so the fixture can be removed. */
 const OPEN_MODE = 0o755
 
-test("an allowed tree that cannot be resolved admits nothing, and a path inside the checkout is still allowed", async () => {
+test("an allowed tree that cannot be resolved rejects with its cause, and a path inside the checkout is still allowed", async () => {
   const root = await realpath(await scratch())
   const checkout = join(root, "checkout")
   const sealed = join(root, "sealed")
@@ -105,9 +105,10 @@ test("an allowed tree that cannot be resolved admits nothing, and a path inside 
     expect(
       await checkoutOnlyRefusal(join(checkout, "a.txt"), root, confinement, unresolvable),
     ).toBeUndefined()
-    expect(
-      await checkoutOnlyRefusal(join(root, "other"), root, confinement, unresolvable),
-    ).toContain("is outside your checkout")
+    // The unreadable tree is not a missing one, so the refusal names its cause rather than "outside your checkout".
+    await expect(
+      checkoutOnlyRefusal(join(root, "other"), root, confinement, unresolvable),
+    ).rejects.toMatchObject({ code: "EACCES" })
   } finally {
     await chmod(sealed, OPEN_MODE)
   }

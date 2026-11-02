@@ -9,6 +9,7 @@ import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
+  checkoutOnlyRefusal,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
@@ -81,6 +82,15 @@ test("a glob's static directory is its text before the first special character",
   expect(globStaticDirectory("/x/a]/*")).toBe("/x/a]/")
   expect(globStaticDirectory("/x/a}/*")).toBe("/x/a}/")
   expect(globStaticDirectory("/x/a[b]/*")).toBe("/x/")
+})
+
+test("a checkout-only refusal rejects an unresolvable allowed tree instead of admitting or refusing past it", async () => {
+  const base = await scratch()
+  await symlink(join(base, "b"), join(base, "a"))
+  await symlink(join(base, "a"), join(base, "b"))
+  await expect(
+    checkoutOnlyRefusal(join(base, "stray"), CHECKOUT, CONFINEMENT, [join(base, "a")]),
+  ).rejects.toMatchObject({ code: "ELOOP" })
 })
 
 test("a checkout-only role's file tools reach its checkout and nothing else, links followed", async () => {

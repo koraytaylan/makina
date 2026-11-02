@@ -14,6 +14,7 @@ import process from "node:process"
 import {
   canonicalPath,
   canonicalPathSync,
+  canonicalPaths,
   isAbsentPathError,
   isMissingFileError,
   MAX_SYMLINK_HOPS,
@@ -210,6 +211,14 @@ test("canonicalPath fails closed with ELOOP on a dangling link chain it cannot r
   await symlink(join(root, "a"), join(root, "b"))
   await expect(canonicalPath(join(root, "a"))).rejects.toMatchObject({ code: "ELOOP" })
   expect(() => canonicalPathSync(join(root, "a"))).toThrow("too many symbolic links")
+})
+
+test("canonicalPaths rejects a link loop it cannot resolve instead of dropping that path", async () => {
+  const root = await scratch()
+  await symlink(join(root, "b"), join(root, "a"))
+  await symlink(join(root, "a"), join(root, "b"))
+  await expect(canonicalPaths([root, join(root, "a")])).rejects.toMatchObject({ code: "ELOOP" })
+  expect(await canonicalPaths([root])).toEqual([await realpath(root)])
 })
 
 /**

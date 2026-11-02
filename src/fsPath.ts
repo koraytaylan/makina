@@ -229,18 +229,12 @@ function canonicalPath(path: string): Promise<string> {
 }
 
 /**
- * {@link canonicalPath} of each path that can be resolved. A path that cannot (an unreadable directory on
- * its way) is dropped, so a caller testing containment in these trees admits nothing through it.
+ * {@link canonicalPath} of each path, in order. Every rejection propagates, such as an unreadable directory
+ * on the way or a symbolic link loop: only a path proven absent resolves, so a containment check never
+ * treats a tree it could not resolve as absent.
  */
-async function resolvableCanonicalPaths(paths: readonly string[]): Promise<string[]> {
-  const settled = await Promise.allSettled(paths.map((path) => canonicalPath(path)))
-  const resolved: string[] = []
-  for (const result of settled) {
-    if (result.status === "fulfilled") {
-      resolved.push(result.value)
-    }
-  }
-  return resolved
+function canonicalPaths(paths: readonly string[]): Promise<string[]> {
+  return Promise.all(paths.map((path) => canonicalPath(path)))
 }
 
 function symlinkChainError(path: string): Error {
@@ -369,6 +363,7 @@ export {
   BOUNDED_READ_FLAGS,
   canonicalPath,
   canonicalPathSync,
+  canonicalPaths,
   isAbsentPathError,
   isMissingFileError,
   lstatIfPresent,
@@ -379,7 +374,6 @@ export {
   readBoundedStateBytes,
   readBoundedStateFile,
   readToLimit,
-  resolvableCanonicalPaths,
   unlessAbsent,
   unlessMissing,
   writeFileAtomic,

@@ -589,14 +589,21 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
  * location is unloaded and unload it again. Only the invoking session's
  * location adopts the run; when that session cannot be read (deleted, or the
  * lookup failed), the checkout root's work tree does, from its root or any
- * subdirectory of it, and an unreadable checkpoint is likewise judged there.
+ * subdirectory of it. A malformed checkpoint is likewise judged there; any
+ * other failure to read the checkpoint rejects, so the marker is kept.
  */
 async function hostsResume(input: ResumeInput): Promise<boolean> {
   const { api, log, root, slug } = input
   const directory = await canonicalDirectory(input.directory)
   const invoking = await loadCheckpoint(root, slug).then(
     (checkpoint) => checkpoint?.invokingSessionID,
-    () => undefined,
+    (error: unknown) => {
+      // A malformed checkpoint is judged by the resume path, which clears its marker; any other
+      // read failure is not a missing record, so it propagates and the marker is kept.
+      if (!errorMessage(error).startsWith(INVALID_CHECKPOINT_REFUSAL)) {
+        throw error
+      }
+    },
   )
   if (!invoking) {
     return isRootWorkTreeLocation(directory, root)
@@ -677,13 +684,21 @@ interface LoadedResume {
  * Keep a marker whose run lock never released and tell the invoking
  * conversation, since the log is silent. The checkpoint may still be the
  * predecessor's running one, so it names the conversation only when it records
- * one; an unreadable or ownerless checkpoint goes to the plugin's no-op log sink
- * and leaves no trace, because the host offers plugins no log API.
+ * one; an ownerless checkpoint leaves no notice. An unreadable checkpoint is
+ * logged with its cause, and the marker is kept either way.
  */
 async function noticeResumeHeld(input: ResumeInput, message: string): Promise<void> {
   const { log, root, slug } = input
   const cause = `deferred because the run lock is still held (${message})`
-  const saved = await loadCheckpoint(root, slug).catch(() => undefined)
+  let saved: Checkpoint | undefined
+  try {
+    saved = await loadCheckpoint(root, slug)
+  } catch (error) {
+    log(
+      `makina auto-resume for ${slug} ${cause}; its checkpoint could not be read: ${errorMessage(error)}; the next host reload retries it`,
+    )
+    return
+  }
   if (!saved?.invokingSessionID) {
     log(`makina auto-resume for ${slug} ${cause}; the next host reload retries it`)
     return
@@ -1877,10 +1892,7 @@ async function configRoot(
   if (supplied === undefined) {
     return root
   }
-  const [actual, expected] = await Promise.all([
-    realpath(supplied).catch(() => resolve(supplied)),
-    realpath(root),
-  ])
+  const [actual, expected] = await Promise.all([canonicalDirectory(supplied), realpath(root)])
   if (actual !== expected) {
     throw new Error(
       `refused: ${supplied} is not this session's repository root; use ${root} or omit root`,
