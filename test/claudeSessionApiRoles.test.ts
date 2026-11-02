@@ -114,7 +114,7 @@ test("remove closes the role, drops its bridge token and state directory, and a 
   expect(h.unregistered).toEqual([sessionId])
 })
 
-test("a failed close during remove is reported, and the role is still forgotten and unregistered", async () => {
+test("a failed close during remove is reported, the role stays mapped for a retried removal, and the retry forgets it", async () => {
   const { h, directory, api } = await boundSession(scratch)
   const { sessionId } = await promptedRole(api, directory)
   const [fake] = h.processes
@@ -124,6 +124,11 @@ test("a failed close during remove is reported, and the role is still forgotten 
   const message = await refusalOf(api.remove({ [SESSION_ID_FIELD]: sessionId }))
   expect(message).toContain("close failed: close boom")
   expect(h.unregistered).toEqual([sessionId])
+  expect(await api.get({ [SESSION_ID_FIELD]: sessionId })).toBeDefined()
+  if (fake !== undefined) {
+    fake.failClose = undefined
+  }
+  await api.remove({ [SESSION_ID_FIELD]: sessionId })
   expect(await refusalOf(api.get({ [SESSION_ID_FIELD]: sessionId }))).toBe(NOT_THIS_SESSION_REFUSAL)
 })
 
