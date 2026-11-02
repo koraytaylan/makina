@@ -170,7 +170,7 @@ function onExit(
 ): void {
   session.exitRecord = { kind: "exit", code, signal }
   if (child.pid !== undefined) {
-    session.exitSignalFailure = signalGroupRecorded(session, child.pid, "SIGKILL")
+    signalGroupRecorded(session, child.pid, "SIGKILL")
   }
   session.drainTimer = setTimeout(() => finish(session), STREAM_DRAIN_MS)
 }
@@ -211,9 +211,9 @@ function finish(session: Session): void {
     untrackRoleProcess(session.handle)
   }
   // A group any signal could not reach may still hold a child, and the pid record is the only way to reap
-  // it, so the record is kept then (see settleExit for the exit's own failure).
+  // it, so the record is kept then, and settleExit rejects the exit with the failure.
   let record: Promise<void> = Promise.resolve()
-  if (session.exitSignalFailure === undefined && !session.undeliveredGroup) {
+  if (session.undeliveredGroup === undefined) {
     record = removeRecordOf(session)
   }
   record.then(

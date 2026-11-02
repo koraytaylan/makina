@@ -192,7 +192,7 @@ test("a started role's state directory holds private files and no pid record onc
 })
 
 test(
-  "a close whose group SIGTERM is undeliverable keeps the pid record even though the exit was clean",
+  "a close whose group SIGTERM is undeliverable rejects naming the group failure and keeps the pid record, even though the exit was clean",
   async () => {
     const root = await realpath(await scratch())
     const executable = await writeClaudeLauncher(root)
@@ -205,7 +205,15 @@ test(
     )(executable)
     await within(role.start(spec, NO_SIGNAL), "start")
     // The close sends SIGTERM at once, then waits the terminate grace before its SIGKILL.
-    await within(role.close(0), "close", UNDELIVERED_CLOSE_BUDGET_MS)
+    const closed = await within(
+      role.close(0).then(
+        () => undefined,
+        (error: unknown) => error,
+      ),
+      "close",
+      UNDELIVERED_CLOSE_BUDGET_MS,
+    )
+    expect(String(closed)).toContain("could not be signalled after its exit: EPERM: injected")
     expect(await readPidRecord(spec.stateDir)).toBeDefined()
     await reapRecordedRoleProcess(spec.stateDir)
   },

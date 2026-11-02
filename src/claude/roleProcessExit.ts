@@ -25,7 +25,7 @@ function tailDetailOf(tail: string): string {
 
 /** Resolves the exit, or rejects it with the group's signal failure so the close and the state removal see it. */
 export function settleExit(session: Session, exit: ExitEvent): void {
-  const groupFailure = session.exitSignalFailure
+  const groupFailure = session.undeliveredGroup
   if (groupFailure === undefined) {
     session.resolveExited(exit)
     return

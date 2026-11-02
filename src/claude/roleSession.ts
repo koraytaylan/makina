@@ -136,15 +136,11 @@ interface Session {
   /** Set when the recorded failure is the late refusal of an interrupt, whose turn then settles as interrupted. */
   interruptFailure?: boolean
   /**
-   * The signal failure of the SIGKILL sent when the leader exited, when its group could not be signalled. The
-   * exit then rejects and the pid record is kept, so the surviving group stays reapable.
+   * The text of the first group signal of this session that could not be delivered, undefined when every
+   * signal was delivered. The exit then rejects with it and the pid record is kept, since it is the only way
+   * to reap a surviving child, whatever the exit.
    */
-  exitSignalFailure: string | undefined
-  /**
-   * Whether any group signal of this session could not be delivered. The pid record is then the only
-   * way to reap a surviving child, so the record is kept whatever the exit.
-   */
-  undeliveredGroup: boolean
+  undeliveredGroup: string | undefined
   /**
    * Set when the exit could not remove the pid record, which then stays on disk. The exit stays rejected, and a
    * later `closeSession` removes the record and clears this flag.
@@ -348,7 +344,7 @@ function signalGroupRecorded(
 ): string | undefined {
   const failure = session.signalGroup(pid, signal)
   if (failure !== undefined) {
-    session.undeliveredGroup = true
+    session.undeliveredGroup ??= failure
     session.failure ??= asRefusal(`role process group could not be signalled: ${failure}`)
   }
   return failure
