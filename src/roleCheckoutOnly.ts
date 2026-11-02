@@ -257,8 +257,9 @@ export const CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY = "role-checkout-only-sandbox"
 /**
  * Whether this host can run a checkout-only role's shell (see checkoutOnlyCommand), probed once per
  * process: it needs a process namespace and a tmpfs on top of the plain sandbox. Without one a
- * checkout-only role's shell keeps only the plain write confinement, never losing its shell; a probe whose
- * outcome is unknown rejects instead (see {@link probeSandbox}).
+ * checkout-only role's shell falls back to the plain sandbox where the host has it, and otherwise keeps only
+ * the plain write confinement, never losing its shell; a probe whose outcome is unknown rejects instead (see
+ * {@link probeSandbox}).
  */
 export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean> {
   return probeSandbox(
