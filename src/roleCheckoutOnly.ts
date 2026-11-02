@@ -34,7 +34,7 @@ import type { PermissionRule } from "./types.ts"
 const TRAILING_BIN = /\/bin\/?$/u
 
 /** Home-relative trees that hold many tools' data at once; a toolchain inside one is bound alone. */
-const HOME_CONTAINERS: readonly string[][] = [
+const HOME_CONTAINERS: readonly (readonly string[])[] = [
   [],
   LOCAL_TREE,
   XDG_DATA_DEFAULT,
@@ -50,7 +50,7 @@ const CLAUDE_HOME_DIRECTORY = ".claude"
  * Home-relative trees of the hosts themselves (OpenCode, Makina, Claude Code): their code, databases,
  * logs and state. No toolchain bind ever re-exposes one, nor a tree that holds one.
  */
-const HOST_TREES: readonly string[][] = [
+const HOST_TREES: readonly (readonly string[])[] = [
   [".opencode"],
   [CLAUDE_HOME_DIRECTORY],
   [".claude.json"],
