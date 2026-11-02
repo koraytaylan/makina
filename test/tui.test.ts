@@ -45,13 +45,9 @@ async function fixture(
   if (git) {
     await gitOk(root, ["init", "-q", "-b", "main"])
   }
-  let directory: string
+  let directory = root
   if (nested) {
     directory = join(root, "src")
-  } else {
-    directory = root
-  }
-  if (nested) {
     await mkdir(directory)
   }
   const commands = new Map<string, { run: () => void }>()
