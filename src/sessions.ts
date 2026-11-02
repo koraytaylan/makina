@@ -1542,7 +1542,6 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export type {
-  AssistantReply,
   CommandRequest,
   ProgressUpdate,
   PromptAttachments,

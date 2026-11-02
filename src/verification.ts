@@ -769,7 +769,7 @@ async function fileHash(
   }
 }
 
-export type { GateExecution, ProofLookup, ProofOptions, VerificationPolicy, VerifiedGateOptions }
+export type { GateExecution, VerificationPolicy }
 export {
   architectVerificationRules,
   bindVerification,

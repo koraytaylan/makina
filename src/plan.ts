@@ -1415,7 +1415,7 @@ function landedTaskUpdates(landingOid: string): Record<string, string> {
   return { status: "done", merged_as: JSON.stringify(landingOid) }
 }
 
-export type { Frontmatter, PlanValidation, PlanValidationOptions }
+export type { Frontmatter }
 export {
   frontmatterFailure,
   frontmatterKeyPattern,

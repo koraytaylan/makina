@@ -571,7 +571,6 @@ async function checkoutViolations(
   return issues
 }
 
-export type { ExecutionCheckOptions, IsolatedCheckoutOptions, ProveOptions, ReplayOptions }
 export {
   guardedCheckout,
   isolatedCheckout,

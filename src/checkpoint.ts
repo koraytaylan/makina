@@ -819,7 +819,7 @@ function pidIsLive(pid: number): boolean {
   }
 }
 
-export type { LockOwner, OwnedCheckout, StopSource }
+export type { StopSource }
 export {
   acquireLock,
   acquireSelfRepairLock,

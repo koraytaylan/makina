@@ -298,7 +298,6 @@ async function drainBackgroundRuns(owner: object): Promise<void> {
   }
 }
 
-export type { AutoResumeMarker }
 export {
   abortBackgroundRun,
   abortBackgroundRuns,

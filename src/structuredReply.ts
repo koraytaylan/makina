@@ -75,5 +75,4 @@ function structuredReply(text: string): Record<string, unknown> | null {
   }
 }
 
-export type { JsonFence }
 export { jsonFences, structuredReply }

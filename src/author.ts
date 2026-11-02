@@ -552,5 +552,4 @@ async function publicationName(
   return publishAs
 }
 
-export type { ApproveDeps, AuthorDeps }
 export { approvePlan, preselectLegacyDraft, replacePlanName, startPlanAuthor }

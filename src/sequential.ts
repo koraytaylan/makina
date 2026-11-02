@@ -11,6 +11,14 @@
 
 import { noop } from "./noop.ts"
 
+/** Options for {@link mapBounded}. */
+interface MapBoundedOptions {
+  /** Stops new items and aborts in-flight ones' signal when it aborts. */
+  parent?: AbortSignal
+  /** Called with the running count of items completed successfully, after each one. */
+  onDone?: (completed: number) => void
+}
+
 /** Returned by a {@link repeatSequentially} step to request another ordered attempt. */
 export const REPEAT: unique symbol = Symbol("repeat")
 
@@ -101,14 +109,6 @@ export async function foldSequentially<T, A>(
     accumulator = await step(accumulator, item, index)
   })
   return accumulator
-}
-
-/** Options for {@link mapBounded}. */
-export interface MapBoundedOptions {
-  /** Stops new items and aborts in-flight ones' signal when it aborts. */
-  parent?: AbortSignal
-  /** Called with the running count of items completed successfully, after each one. */
-  onDone?: (completed: number) => void
 }
 
 /**

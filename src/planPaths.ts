@@ -218,7 +218,6 @@ async function requirePublishedPlan(
   }
 }
 
-export type { CanonicalCheckoutChild }
 export {
   canonicalCheckoutChild,
   inPathTree,

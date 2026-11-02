@@ -315,5 +315,4 @@ async function repairRunPlanRecord(
   return { changes, commit }
 }
 
-export type { LandingJudge, RunPlanRepair }
 export { committedTaskLanding, inspectRunPlanRecord, repairRunPlanRecord }

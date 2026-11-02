@@ -956,7 +956,7 @@ async function protectedRecordPaths(root: string): Promise<string[]> {
   ]
 }
 
-export type { PlanNumberSpan, RepairDriverOptions, RepairModelRole, RepairRole }
+export type { RepairModelRole, RepairRole }
 export {
   namedRepairPlans,
   numericRepairSpans,

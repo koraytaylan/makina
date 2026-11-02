@@ -616,7 +616,7 @@ async function forceRestore(worktree: string, branch: string, head: string): Pro
   await gitOk(worktree, ["clean", "-fd"])
 }
 
-export type { CheckoutState, RegisteredWorktree, RegularFileHash, SharedGitState, SnapshotEntry }
+export type { CheckoutState, RegisteredWorktree, SharedGitState, SnapshotEntry }
 export {
   checkoutSnapshot,
   checkoutState,

@@ -654,7 +654,7 @@ ${architectExecutionRules()}
 Amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
 }
 
-export type { InstructionFiles, IntegrationPacketInput, PacketInput, ReviewPacketInput }
+export type { InstructionFiles }
 export {
   amendmentCorrectionPacket,
   architectTakeoverPacket,

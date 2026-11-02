@@ -930,7 +930,6 @@ function concurrentFailure(error: unknown, signal: AbortSignal | undefined): str
 
 export type {
   ActivityInput,
-  ArchitectScope,
   FactoryDeps,
   FactoryExecutionState,
   IntegrationAcceptance,
@@ -938,9 +937,6 @@ export type {
   IntegrationRound,
   IntegrationRoundOptions,
   LandingSerializer,
-  PlanContract,
-  RunActivityListener,
-  Settled,
   TaskLandingOptions,
   TaskOutcome,
   TaskPoolContext,

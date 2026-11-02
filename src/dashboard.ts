@@ -1033,16 +1033,7 @@ function proposalRefusal(plan: DashboardPlan): string {
   return `Legacy draft pending approval: run /makina-approve legacy/${plan.slug}`
 }
 
-export type {
-  DashboardFile,
-  DashboardPlan,
-  DashboardTask,
-  ObservedRunState,
-  PlanTaskRead,
-  RunState,
-  RunStateLabel,
-  TaskCompletionCounts,
-}
+export type { DashboardPlan, DashboardTask, RunState, TaskCompletionCounts }
 export {
   canRequestStop,
   checkoutRoot,
