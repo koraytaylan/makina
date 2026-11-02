@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { realpath } from "node:fs/promises"
 import { MAX_TOOLCHAIN_AMENDMENTS, refundToolchainAmendment } from "../src/planAmendment.ts"
-import type { Checkpoint, Plan } from "../src/types.ts"
+import type { Checkpoint, Plan, TaskCheckpoint } from "../src/types.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -27,11 +27,11 @@ test("a toolchain-only amendment past its refund budget leaves the task's one es
     refunded: number,
     logs: string[],
   ): Promise<{ attempts: number | undefined; refunded: number | undefined }> => {
-    const tstate = { amendmentAttempts: 1, toolchainAmendments: refunded }
+    const tstate = { amendmentAttempts: 1, toolchainAmendments: refunded } as TaskCheckpoint
     const checkpoint = { slug: "01-x", updatedAt: 0 } as unknown as Checkpoint
     const deps = { root, plan: previous, log: (line: string) => logs.push(line) }
     return refundToolchainAmendment(
-      deps as Parameters<typeof refundToolchainAmendment>[0],
+      deps as unknown as Parameters<typeof refundToolchainAmendment>[0],
       checkpoint,
       {
         taskId: "0101",
