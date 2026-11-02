@@ -4,7 +4,7 @@ import process from "node:process"
 import type { Readable, Writable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { errorMessage } from "./errorMessage.ts"
-import { executionEnvironment } from "./execution.ts"
+import { BASH_PROGRAM, executionEnvironment } from "./execution.ts"
 import { withoutGitOverrides } from "./git.ts"
 import { loginPathVariables } from "./loginPath.ts"
 
@@ -219,7 +219,7 @@ function spawnGate(
   command: string,
   variables: Record<string, string>,
 ): ChildProcessByStdio<null, Readable, Readable> {
-  return spawn("/bin/bash", ["-c", command], {
+  return spawn(BASH_PROGRAM, ["-c", command], {
     cwd: workdir,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],

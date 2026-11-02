@@ -8,6 +8,7 @@ import process, { env as hostEnvironment } from "node:process"
 import { fileURLToPath } from "node:url"
 import { checkoutState } from "../checkoutSnapshot.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
+import { BASH_PROGRAM } from "../execution.ts"
 import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
@@ -40,9 +41,6 @@ import { HOOK_EVENT } from "./roleSettings.ts"
 
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
 const MAX_HOOK_INPUT_KIBIBYTES = 4096
-
-/** The shell a rewritten Bash command runs under, inside the confinement. */
-const ROLE_SHELL = "/bin/bash"
 
 /** The program that judges the main working tree after an unsandboxed command (see roleShellGuard.ts). */
 const GUARD_PROGRAM = fileURLToPath(new URL("./roleShellGuard.ts", import.meta.url))
@@ -201,10 +199,10 @@ async function roleShellCommand(
     (await checkoutOnlySandboxAvailable(confinement.checkout))
   ) {
     const scope = await checkoutOnlyShellScope(confinement, hostEnvironment)
-    return checkoutOnlyCommand(command, ROLE_SHELL, confinement, { ...scope, masks })
+    return checkoutOnlyCommand(command, BASH_PROGRAM, confinement, { ...scope, masks })
   }
   if (await sandboxAvailable(confinement.checkout)) {
-    return confinedCommand(command, ROLE_SHELL, confinement, masks)
+    return confinedCommand(command, BASH_PROGRAM, confinement, masks)
   }
   return guardedMainTreeCommand(command, confinement)
 }
@@ -223,7 +221,7 @@ async function guardedMainTreeCommand(command: string, confinement: Confinement)
   const payload = JSON.stringify({ confinement, before })
   const guard = `(cd ${shellQuote(PLUGIN_CODE_ROOT)} && ${shellQuote(process.execPath)} ${shellQuote(GUARD_PROGRAM)} ${shellQuote(payload)})`
   return [
-    `${ROLE_SHELL} -c ${shellQuote(command)}`,
+    `${BASH_PROGRAM} -c ${shellQuote(command)}`,
     `${COMMAND_STATUS_VARIABLE}=$?`,
     guard,
     `${GUARD_STATUS_VARIABLE}=$?`,

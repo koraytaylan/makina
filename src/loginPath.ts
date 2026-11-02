@@ -5,6 +5,7 @@
  */
 import { randomUUID } from "node:crypto"
 import { delimiter } from "node:path"
+import { BASH_PROGRAM } from "./execution.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 
 /** Runs a Bash command under a deadline and resolves to its combined output. */
@@ -16,8 +17,6 @@ const LOGIN_PATH_TIMEOUT_MS = 10_000
 const SEARCH_PATH_VARIABLE = "PATH"
 /** How `env -0` prints the search path variable. */
 const PATH_ASSIGNMENT = `${SEARCH_PATH_VARIABLE}=`
-/** The shell assumed when the environment names none. */
-const DEFAULT_SHELL = "/bin/bash"
 /** Process-wide registry key of the memoized login-shell `PATH`. */
 export const LOGIN_PATH_REGISTRY_KEY = "login-path"
 
@@ -37,7 +36,7 @@ export async function loginPathVariables(
     LOGIN_PATH_REGISTRY_KEY,
     () => ({}),
   )
-  resolution.path ??= loginShellPath(environment.SHELL || DEFAULT_SHELL, capture)
+  resolution.path ??= loginShellPath(environment.SHELL || BASH_PROGRAM, capture)
   const login = await resolution.path
   if (login === undefined) {
     return {}
