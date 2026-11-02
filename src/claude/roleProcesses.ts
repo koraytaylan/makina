@@ -22,9 +22,6 @@ import {
   type SupervisorState,
 } from "./roleSupervisorState.ts"
 
-/** The executable each role process starts, resolved on the engine's PATH. */
-const ROLE_EXECUTABLE = "claude"
-
 /**
  * Supervises one engine's role processes. A role whose process exits outside a drain or an `end` is
  * restarted with the same spec up to MAX_ROLE_RESTARTS times; every launch stays recorded until the
@@ -137,4 +134,4 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
 }
 
 export type { RoleSupervisor }
-export { createRoleSupervisor, ROLE_EXECUTABLE }
+export { createRoleSupervisor }

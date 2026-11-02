@@ -4,12 +4,13 @@ import { join } from "node:path"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { createRoleSupervisor, ROLE_EXECUTABLE } from "../src/claude/roleProcesses.ts"
+import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStart.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
 import {
   checkout,
   engine,

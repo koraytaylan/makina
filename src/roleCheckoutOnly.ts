@@ -20,7 +20,7 @@ import {
   sandboxProbeCommand,
   USER_RUNTIME_ROOT,
 } from "./roleConfinement.ts"
-import { HOME_CONTAINERS, HOST_TREES } from "./roleHomeTrees.ts"
+import { HOME_CONTAINERS, HOST_TREES, ROLE_EXECUTABLE } from "./roleHomeTrees.ts"
 import { signingTrees } from "./roleSigning.ts"
 import {
   roleToolchains,
@@ -32,9 +32,6 @@ import type { PermissionRule } from "./types.ts"
 
 /** A trailing `bin` directory of a `PATH` entry, which a toolchain root drops. */
 const TRAILING_BIN = /\/bin\/?$/u
-
-/** The name of the Claude Code launcher, which a role's PATH may carry beside the hook interpreter. */
-const CLAUDE_LAUNCHER = "claude"
 
 /** Home-relative Git configuration a checkout-only shell reads, so Git keeps the user's identity. */
 const GIT_CONFIGURATION: readonly string[][] = [[".gitconfig"], [".config", "git"]]
@@ -78,7 +75,7 @@ async function pinnedHostPrograms(
   const launchers = (variables.PATH ?? "")
     .split(delimiter)
     .filter((entry) => entry.startsWith("/"))
-    .map((dir) => join(dir, CLAUDE_LAUNCHER))
+    .map((dir) => join(dir, ROLE_EXECUTABLE))
   const raws = [interpreter, ...launchers]
   const links = await Promise.all(
     raws.map(async (raw) => join(await canonicalPath(dirname(raw)), basename(raw))),

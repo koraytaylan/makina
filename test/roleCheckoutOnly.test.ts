@@ -22,7 +22,7 @@ import {
   roleConfinement,
   type SandboxProbe,
 } from "../src/roleConfinement.ts"
-import { CLAUDE_HOME_DIRECTORY } from "../src/roleHomeTrees.ts"
+import { CLAUDE_HOME_DIRECTORY, ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import {
@@ -252,7 +252,7 @@ test("a checkout-only shell binds the hook interpreter's tree and the claude lau
   await mkdir(launcherDir, { recursive: true })
   const interpreter = join(bunBin, "bun")
   await writeFile(interpreter, "#!/bin/sh\n")
-  await writeFile(join(launcherDir, "claude"), "#!/bin/sh\n")
+  await writeFile(join(launcherDir, ROLE_EXECUTABLE), "#!/bin/sh\n")
   const variables = Object.fromEntries([
     ["HOME", home],
     ["PATH", [bunBin, launcherDir, "/usr/bin"].join(":")],

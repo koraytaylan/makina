@@ -1,6 +1,7 @@
 /**
  * Home-relative trees a checkout-only role's shell binds or hides: the containers that hold many tools'
- * data at once, Claude Code's own directory, and the trees of the hosts themselves.
+ * data at once, Claude Code's own directory, and the trees of the hosts themselves. Also the Claude Code
+ * launcher's name, which core confinement and the Claude adapter both spell.
  */
 import { LOCAL_TREE, XDG_DATA_DEFAULT, XDG_STATE_DEFAULT } from "./stateHome.ts"
 
@@ -16,6 +17,9 @@ export const HOME_CONTAINERS: readonly (readonly string[])[] = [
 
 /** Claude Code's configuration directory under the home directory, and the directory of its per-project transcripts. */
 export const CLAUDE_HOME_DIRECTORY = ".claude"
+
+/** The executable each role process starts, resolved on the engine's PATH. */
+export const ROLE_EXECUTABLE = "claude"
 
 /**
  * Home-relative trees of the hosts themselves (OpenCode, Makina, Claude Code): their code, databases,

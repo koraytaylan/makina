@@ -103,7 +103,7 @@ export interface RoleProcess {
   readonly exiting: () => boolean
 }
 
-/** Tests inject a stub for the executable; production passes "claude". */
+/** Tests inject a stub for the executable; production passes `ROLE_EXECUTABLE` (`roleHomeTrees.ts`). */
 export type CreateRoleProcess = (executable: string) => RoleProcess
 
 /** Invokes one role-visible tool with the role's arguments and abort signal. */

@@ -12,17 +12,14 @@ import type {
   RoleSpec,
 } from "../src/claude/roleContract.ts"
 import { ROLE_CAP_MESSAGE } from "../src/claude/roleProcessAdmission.ts"
-import {
-  createRoleSupervisor,
-  ROLE_EXECUTABLE,
-  type RoleSupervisor,
-} from "../src/claude/roleProcesses.ts"
+import { createRoleSupervisor, type RoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { untilAborted } from "../src/claude/roleSession.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { planDirPath } from "../src/planPaths.ts"
+import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { fakeQueue } from "./claudeLifecycleFixtures.ts"

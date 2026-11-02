@@ -2,14 +2,11 @@ import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { mkdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import {
-  createRoleSupervisor,
-  ROLE_EXECUTABLE,
-  type RoleSupervisor,
-} from "../src/claude/roleProcesses.ts"
+import { createRoleSupervisor, type RoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { removeSession } from "../src/claude/sessionRoles.ts"
 import type { RoleSession, SessionContext } from "../src/claude/sessionState.ts"
+import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
 import { FakeRoleProcess } from "./claudeFakeRoleProcess.ts"
 import { signal } from "./claudeMcpHarness.ts"
 import { lifecycleRoleSpec } from "./claudeRoleLifecycleFixtures.ts"
