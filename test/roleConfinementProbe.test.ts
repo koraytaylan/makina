@@ -8,17 +8,18 @@ import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-role-probe-")
 
-test("a probe that cannot start is an unavailable sandbox, not a rejected sandbox check", async () => {
+test("a probe that cannot run rejects without being memoized, so a later probe checks the host again", async () => {
   const home = await realpath(await scratch())
-  // The build root lies under HOME/.cache/makina, which the child process reads from HOME at start; a regular
-  // file there makes that build directory unwritable, so the probe's shell cannot start.
+  // The build root lies under HOME/.cache/makina, fixed when the child process loads; a regular file there
+  // makes that build directory uncreatable, so the probe cannot run at all until the file is removed.
   await mkdir(join(home, ".cache"), { recursive: true })
-  await writeFile(join(home, ".cache", "makina"), "not a directory\n")
-  const probing = `(async () => { const { probeSandbox } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/roleConfinement.ts"))}); console.log(String(await probeSandbox(${JSON.stringify(home)}, "test-role-sandbox-unstartable", "true"))) })()`
+  const blocker = join(home, ".cache", "makina")
+  await writeFile(blocker, "not a directory\n")
+  const probing = `(async () => { const { rm } = await import("node:fs/promises"); const { probeSandbox } = await import(${JSON.stringify(resolve(import.meta.dir, "../src/roleConfinement.ts"))}); const outcome = (value) => (typeof value === "boolean" ? "answered" : "rejected"); const broken = await probeSandbox(${JSON.stringify(home)}, "test-role-sandbox-recheck", "true").then(outcome, outcome); await rm(${JSON.stringify(blocker)}); const recovered = await probeSandbox(${JSON.stringify(home)}, "test-role-sandbox-recheck", "true").then(outcome, outcome); console.log(JSON.stringify([broken, recovered])) })()`
   const run = await runShell(
     home,
     `HOME=${shellQuote(home)} ${shellQuote(process.execPath)} -e ${shellQuote(probing)}`,
   )
   expect(run.code).toBe(0)
-  expect(run.output.trim()).toBe("false")
+  expect(JSON.parse(run.output.trim())).toEqual(["rejected", "answered"])
 })

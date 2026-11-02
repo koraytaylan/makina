@@ -248,14 +248,19 @@ export function checkoutOnlyCommand(
 
 /**
  * Whether bubblewrap runs `command` from `checkout`, memoized once per process under `key` in the
- * process-wide registry. A probe that cannot start (its shell or build directory fails), or one that
- * exits non-zero, is a host without that sandbox, so the role keeps the plain write confinement.
+ * process-wide registry. A probe that runs and exits non-zero (bubblewrap missing or forbidden) is a
+ * host without that sandbox, so the role keeps the plain write confinement. A probe that could not run
+ * at all (its build directory cannot be created) says nothing about the host: it rejects, the rejection
+ * is not memoized, and the next call probes again.
  */
 export function probeSandbox(checkout: string, key: string, command: string): Promise<boolean> {
   const state = reloadSafeRegistry<SandboxProbe>(key, () => ({}))
   state.probe ??= runShell(checkout, command, undefined, SANDBOX_PROBE_TIMEOUT_MS).then(
     (result) => result.code === 0,
-    () => false,
+    (error: unknown) => {
+      state.probe = undefined
+      throw error
+    },
   )
   return state.probe
 }
