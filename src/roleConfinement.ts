@@ -199,8 +199,8 @@ export interface ConfinementMask {
  * read-only, the role's checkout writable again and the shared Git directory
  * read-only, so no ref, object or config is writable from a linked role. A role
  * whose worktree has its own Git directory may write that directory alone. For
- * a main working tree the shared directory is inside its checkout and so stays
- * writable through it (see bashWritesSharedGit). Everything outside the
+ * a main working tree the shared directory stays writable: through its checkout
+ * when it lies inside it, else bound on its own (see bashWritesSharedGit). Everything outside the
  * repository keeps its normal access. A mask that holds the checkout or its Git
  * directory is applied before their binds, so the role still reaches its own
  * checkout through it; every other mask is applied after the binds, so it hides

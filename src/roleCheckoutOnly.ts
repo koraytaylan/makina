@@ -1,9 +1,12 @@
 /**
  * Confines a factory role to its own checkout (CHECKOUT_ONLY_RULE): its file
- * tools reach nothing outside the checkout, and its shell runs in a bubblewrap
- * sandbox that sees only the checkout, its Git directories, its build directory,
- * the Git configuration, the toolchains it builds with, the trees its spawn names
- * readable and, when Git there signs, the signing sockets and GnuPG home.
+ * tools reach nothing outside the checkout except the trees its spawn names
+ * readable, and its shell runs in a bubblewrap sandbox that hides the user's home
+ * and the per-user and scratch trees behind empty tmpfs roots. The system stays
+ * visible and writable under those roots. The checkout, its Git directories, its
+ * build directory, the Git configuration, the toolchains it builds with, the
+ * readable trees and, when Git there signs, the signing sockets and GnuPG home
+ * are bound back over them.
  */
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
@@ -48,7 +51,8 @@ const SCRATCH_ROOT = "/tmp"
 /**
  * Directories, besides the user's home, a checkout-only role's shell sees empty: every per-user or
  * scratch tree, and the repository's main working tree when the role works in a linked checkout. The
- * role's own trees and `writable` build directories are bound back over them; system directories stay.
+ * role's own trees and `writable` build directories are bound back over them; system directories stay
+ * visible and writable under the whole-filesystem bind (BWRAP_PREFIX in roleConfinement.ts).
  */
 const PRIVATE_ROOTS: readonly string[] = [
   "/home",

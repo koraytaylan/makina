@@ -2,7 +2,8 @@
  * Loopback HTTP MCP endpoint the role processes reach through their --mcp-config. It listens on
  * 127.0.0.1 at a random port and answers each request in order: the bearer token (401 when it is
  * missing, malformed or unknown), the role's session header (403 when it does not match the token's
- * role), the route (404), the method (405), the role's in-flight bound (429) and the body bound (413).
+ * role), the route (404), the method (405) and the role's in-flight bound (429). The server refuses a
+ * body past the line cap with 413 before any of those checks run, so that bound precedes them all.
  * Only the role's own tools are advertised and callable, through the registered invoker.
  */
 
@@ -104,8 +105,8 @@ async function serveRole(entry: RoleEntry, request: Request): Promise<Response> 
 }
 
 /**
- * Answers one HTTP request in the documented order: credential, session, route, method, bounds,
- * then the role's protocol. Nothing past the credential and session checks reads the role's state.
+ * Answers one HTTP request in the order: credential, session, route, method, the in-flight bound,
+ * then the role's protocol. The body bound runs in the server before this handler (see serveRole).
  */
 function handleRequest(registry: RoleRegistry, request: Request): Response | Promise<Response> {
   const entry = authenticate(registry, request.headers.get(AUTHORIZATION_HEADER))
