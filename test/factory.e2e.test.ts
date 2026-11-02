@@ -705,6 +705,18 @@ class FakeApi {
   }
 }
 
+/** The third task of a fan-out repository, a copy of the second with its own verifier. */
+async function writeFanoutTask(root: string, planDir: string): Promise<void> {
+  await writeFile(
+    join(planDir, "tasks", "0103-other.md"),
+    TASK_0102.replaceAll("add-negate-function", "other").replaceAll("mathops", "other"),
+  )
+  await writeFile(
+    join(root, "checks/verify-other.ts"),
+    VERIFY_MATHOPS.replaceAll("mathops", "other"),
+  )
+}
+
 async function buildRepo(
   name: string,
   gateCommand: string,
@@ -757,14 +769,7 @@ async function buildRepo(
     proofs((options.independent && TASK_0102_INDEPENDENT) || TASK_0102),
   )
   if (options.fanout) {
-    await writeFile(
-      join(planDir, "tasks", "0103-other.md"),
-      TASK_0102.replaceAll("add-negate-function", "other").replaceAll("mathops", "other"),
-    )
-    await writeFile(
-      join(root, "checks/verify-other.ts"),
-      VERIFY_MATHOPS.replaceAll("mathops", "other"),
-    )
+    await writeFanoutTask(root, planDir)
   }
   await initTestRepository(root)
   await commitAll(root, "chore: test repo with mathmod plan")
