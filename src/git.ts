@@ -526,7 +526,10 @@ async function mainWorkTreeSharing(cwd: string, common: string): Promise<string 
     return undefined
   }
   const gitDir = await git(cwd, ["rev-parse", "--path-format=absolute", "--absolute-git-dir"])
-  return gitDir.code === 0 && gitDir.stdout.trim() === common ? tryRepositoryRoot(cwd) : undefined
+  if (gitDir.code === 0 && gitDir.stdout.trim() === common) {
+    return tryRepositoryRoot(cwd)
+  }
+  return undefined
 }
 
 /** The key Git reads for a separate Git directory's main working tree. */
