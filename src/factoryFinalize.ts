@@ -523,9 +523,10 @@ async function cleanUpLandedPlan(
 
 /** One single-line `[severity] title (file)` entry per accepted minor finding, in review order. */
 function followUpEntries(findings: readonly Finding[]): string[] {
-  return findings.map((finding) => {
-    return `[${finding.severity ?? NON_BLOCKING_SEVERITY}] ${singleLine(finding.title)}${(finding.file && ` (${singleLine(finding.file)})`) || ""}`
-  })
+  return findings.map(
+    (finding) =>
+      `[${finding.severity ?? NON_BLOCKING_SEVERITY}] ${singleLine(finding.title)}${(finding.file && ` (${singleLine(finding.file)})`) || ""}`,
+  )
 }
 
 /** Collapse reviewer-supplied text to one line so it cannot break a record or commit layout. */

@@ -1369,19 +1369,17 @@ function admitBackgroundRun(options: {
   const key = backgroundRunKey(dependencies.root, dependencies.plan.slug)
   const controller = new AbortController()
   let cause: CancelCause | undefined
-  const cancel = (next: CancelCause) => {
-    return (): void => {
-      cause ??= next
-      let choice2:
-        | "plugin unloaded"
-        | "stopped safely before starting: implementation was interrupted"
-      if (next === "unload") {
-        choice2 = UNLOAD_REASON
-      } else {
-        choice2 = INTERRUPTED_BEFORE_START
-      }
-      controller.abort(new Error(choice2))
+  const cancel = (next: CancelCause) => (): void => {
+    cause ??= next
+    let choice2:
+      | "plugin unloaded"
+      | "stopped safely before starting: implementation was interrupted"
+    if (next === "unload") {
+      choice2 = UNLOAD_REASON
+    } else {
+      choice2 = INTERRUPTED_BEFORE_START
     }
+    controller.abort(new Error(choice2))
   }
   const onUnload = cancel("unload")
   const onInterrupt = cancel("interrupted")

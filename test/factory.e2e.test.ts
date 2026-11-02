@@ -3577,15 +3577,14 @@ test(
       "failure-history",
       "bun run checks/verify-mathmod.ts",
       {
-        orchestrate: ({ prompt }) => {
-          return JSON.stringify({
+        orchestrate: ({ prompt }) =>
+          JSON.stringify({
             role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer",
             instructions:
               (prompt.includes("Previous stage evidence:") &&
                 "Use the reported failure cause; implement a different approach, preserving the proof.") ||
               "Implement the approved API and report the real proof output.",
-          })
-        },
+          }),
         develop: ({ task, ordinal, prompt }) => {
           if (task !== "0101-add-math-functions") {
             return devWork(prompt)
@@ -8574,12 +8573,11 @@ const PLAN_SLUG = "0001-add-math-module"
 async function conflictingReadmeHarness(
   name: string,
   resolve: ScriptHandler,
-  readme: (prompt: string) => Promise<void> = (prompt) => {
-    return writeFile(
+  readme: (prompt: string) => Promise<void> = (prompt) =>
+    writeFile(
       join(checkoutOf(prompt), "bun.lock"),
       `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
-    )
-  },
+    ),
 ): Promise<Harness> {
   const h = await harness(
     name,
