@@ -1079,9 +1079,10 @@ Two mechanisms enforce it:
   and refs and updates the checkout's own index, so `git status`, `git diff` and
   `git log` work, while `git commit`, `git stash` or any other write to shared
   objects or refs fails, as the host owns those. A repair architect in a main
-  working tree is the named exception: its checkout holds the shared Git
-  directory, so that directory stays writable through the checkout and
-  `git commit` and ref updates work there, while its file tools still refuse it.
+  working tree is the named exception: its shared Git directory stays writable
+  (through its checkout when it lies inside it, or by its own bind when it is
+  separate), so `git commit` and ref updates work there, while its file tools
+  still refuse it.
   Build
   directories, `TMPDIR` scratch, package caches and everything else outside the
   repository stay writable, and the network, processes and environment are
