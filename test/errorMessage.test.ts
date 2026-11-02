@@ -6,6 +6,7 @@ import {
   errorCode,
   errorMessage,
   isRefusal,
+  refusalOf,
   refusalReason,
 } from "../src/errorMessage.ts"
 
@@ -24,6 +25,11 @@ test("errorCode prefers a real errno code and falls back to the message", async 
   expect(errorCode("thrown text")).toBe("thrown text")
   expect(errorCode(null)).toBe("null")
   expect(errorCode(undefined)).toBe("undefined")
+})
+
+test("refusalOf labels a reason literally, keeping a leading refused: the reason itself carries", () => {
+  expect(refusalOf("notes/a.md is outside")).toBe("refused: notes/a.md is outside")
+  expect(refusalOf("refused:notes/a.md is outside")).toBe("refused: refused:notes/a.md is outside")
 })
 
 test.each([

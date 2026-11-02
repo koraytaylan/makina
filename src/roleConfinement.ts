@@ -9,7 +9,7 @@
  */
 import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
-import { asRefusal } from "./errorMessage.ts"
+import { refusalOf } from "./errorMessage.ts"
 import { shellQuote } from "./execution.ts"
 import { canonicalPath } from "./fsPath.ts"
 import { commonDirectoryAndOwner, gitOk } from "./git.ts"
@@ -156,14 +156,14 @@ export async function confinedWriteRefusal(
 
 /** The refusal a confined role receives for a write outside its checkout. */
 export function confinementRefusal(path: string, confinement: Confinement): string {
-  return asRefusal(
+  return refusalOf(
     `${path} is outside your checkout ${confinement.checkout}; a factory role writes only inside its own checkout, and the rest of the repository is read-only to it`,
   )
 }
 
 /** The refusal a confined role receives for an edit inside the shared Git directory, which only Git writes. */
 export function sharedGitRefusal(path: string, confinement: Confinement): string {
-  return asRefusal(
+  return refusalOf(
     `${path} is inside the shared Git directory ${confinement.commonDirectory}, which edit and write tools never change`,
   )
 }

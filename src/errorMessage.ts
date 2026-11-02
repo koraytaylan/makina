@@ -22,7 +22,13 @@ const isRefusal = (message: string): boolean => refusalPrefixPattern.test(messag
 /** A refusal's cause without its leading `refused:` word; other messages are returned unchanged. */
 const refusalReason = (message: string): string => message.replace(refusalPrefixPattern, "")
 
-/** One `refused: <reason>` label for a message, carrying the prefix exactly once. */
-const asRefusal = (message: string): string => `refused: ${refusalReason(message)}`
+/**
+ * The refusal for a reason taken literally: the prefix is added without stripping, so a reason that
+ * itself begins with `refused:` (a path or name the role supplied) keeps that text.
+ */
+const refusalOf = (reason: string): string => `refused: ${reason}`
 
-export { asRefusal, errorCode, errorMessage, isRefusal, refusalReason }
+/** One `refused: <reason>` label for a message, carrying the prefix exactly once. */
+const asRefusal = (message: string): string => refusalOf(refusalReason(message))
+
+export { asRefusal, errorCode, errorMessage, isRefusal, refusalOf, refusalReason }

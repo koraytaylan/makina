@@ -5,14 +5,17 @@ import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import { outsideCheckoutRefusal } from "../src/roleCheckoutOnly.ts"
 import {
   BWRAP_PREFIX,
   bashWritesSharedGit,
   confinedCommand,
+  confinementRefusal,
   SANDBOX_REGISTRY_KEY,
   type SandboxProbe,
   sandboxAvailable,
   sandboxProbeCommand,
+  sharedGitRefusal,
 } from "../src/roleConfinement.ts"
 import {
   CHECKOUT,
@@ -281,4 +284,17 @@ test("the sandbox probes are one builder's commands: the same bubblewrap prefix 
     `${BWRAP_PREFIX} --ro-bind / / -- /bin/true`,
   )
   expect(sandboxProbeCommand(["--tmpfs", "/tmp"])).toBe(`${BWRAP_PREFIX} --tmpfs /tmp -- /bin/true`)
+})
+
+test("path-led confinement refusals keep a path that itself begins with refused:", () => {
+  const path = "refused:notes/a.md"
+  expect(confinementRefusal(path, CONFINEMENT)).toStartWith(
+    `refused: ${path} is outside your checkout ${CONFINEMENT.checkout};`,
+  )
+  expect(sharedGitRefusal(path, CONFINEMENT)).toStartWith(
+    `refused: ${path} is inside the shared Git directory`,
+  )
+  expect(outsideCheckoutRefusal(path, CONFINEMENT)).toStartWith(
+    `refused: ${path} is outside your checkout ${CONFINEMENT.checkout};`,
+  )
 })
