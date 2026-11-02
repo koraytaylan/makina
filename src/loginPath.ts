@@ -18,6 +18,8 @@ const SEARCH_PATH_VARIABLE = "PATH"
 const PATH_ASSIGNMENT = `${SEARCH_PATH_VARIABLE}=`
 /** The shell assumed when the environment names none. */
 const DEFAULT_SHELL = "/bin/bash"
+/** Process-wide registry key of the memoized login-shell `PATH`. */
+export const LOGIN_PATH_REGISTRY_KEY = "login-path"
 
 /**
  * The `PATH` overlay for gates and role shells: the user's login-shell `PATH`,
@@ -32,7 +34,7 @@ export async function loginPathVariables(
   capture: CaptureShell,
 ): Promise<Record<string, string>> {
   const resolution = reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
-    "login-path",
+    LOGIN_PATH_REGISTRY_KEY,
     () => ({}),
   )
   resolution.path ??= loginShellPath(environment.SHELL || DEFAULT_SHELL, capture)

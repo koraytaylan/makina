@@ -3,8 +3,14 @@ import { readFile, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
+import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import { LOGIN_PATH_REGISTRY_KEY } from "../src/loginPath.ts"
+import { CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY } from "../src/roleCheckoutOnly.ts"
+import { SANDBOX_REGISTRY_KEY, type SandboxProbe } from "../src/roleConfinement.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
-import { ask, fixture, removeRoleHookFixtures, roleSpec } from "./claudeRoleHarness.ts"
+import { ask, fixture, removeRoleHookFixtures, roleSpec, scratch } from "./claudeRoleHarness.ts"
+import { withEnv } from "./env.ts"
 
 afterEach(removeRoleHookFixtures)
 
@@ -87,4 +93,42 @@ test("a checkout-only role's Bash masks protected state outside the hidden roots
   expect(await child.exited).toBe(0)
   // The masked file reads as empty, so the only output is the echo.
   expect(stdout).toBe("ran\n")
+})
+
+test("without bubblewrap on PATH, a Bash call runs unwrapped under the write confinement instead of losing its shell", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const bare = await scratch()
+  // Both sandbox probes are re-run from a PATH that holds no bubblewrap, as on a host without it.
+  const probes = [SANDBOX_REGISTRY_KEY, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY].map((key) =>
+    reloadSafeRegistry<SandboxProbe>(key, () => ({})),
+  )
+  const savedProbes = probes.map((probe) => probe.probe)
+  const login = reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
+    LOGIN_PATH_REGISTRY_KEY,
+    () => ({}),
+  )
+  const savedLogin = login.path
+  for (const probe of probes) {
+    probe.probe = undefined
+  }
+  login.path = Promise.resolve(bare)
+  try {
+    await withEnv(Object.fromEntries([["PATH", bare]]), async () => {
+      const verdict = await ask(f, "Bash", { command: "printf ok" })
+      expect(verdict.decision).toBe("allow")
+      expect(verdict.input?.command).toBe("printf ok")
+      const child = Bun.spawn(["/bin/bash", "-c", String(verdict.input?.command)], {
+        cwd: f.checkout,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      expect(await new Response(child.stdout).text()).toBe("ok")
+      expect(await child.exited).toBe(0)
+    })
+  } finally {
+    probes.forEach((probe, index) => {
+      probe.probe = savedProbes[index]
+    })
+    login.path = savedLogin
+  }
 })

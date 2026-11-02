@@ -19,6 +19,7 @@ import {
   type ConfinementMask,
   checkoutOnlyCommand,
   confinedCommand,
+  sandboxAvailable,
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
@@ -173,9 +174,10 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
 }
 
 /**
- * The sandboxed form of a confined role's Bash `command`: a checkout-only role (confinesToCheckout) sees
- * only its own trees and its build directory, which already excludes the protected state; any other
- * confined role sees the system with the protected state masked.
+ * The sandboxed form of a confined role's Bash `command`. A checkout-only role (confinesToCheckout) sees
+ * only its own trees and its build directory, with the protected state masked wherever it lies; any other
+ * confined role sees the system with the protected state masked. Without bubblewrap the command runs
+ * unwrapped under the plain write confinement, so the role never loses its shell (as the OpenCode adapter).
  */
 async function roleShellCommand(
   command: string,
@@ -190,7 +192,10 @@ async function roleShellCommand(
     const scope = await checkoutOnlyShellScope(confinement, hostEnvironment)
     return checkoutOnlyCommand(command, ROLE_SHELL, confinement, { ...scope, masks })
   }
-  return confinedCommand(command, ROLE_SHELL, confinement, masks)
+  if (await sandboxAvailable(confinement.checkout)) {
+    return confinedCommand(command, ROLE_SHELL, confinement, masks)
+  }
+  return command
 }
 
 /**
