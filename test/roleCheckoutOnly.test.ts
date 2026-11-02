@@ -11,12 +11,18 @@ import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
   CLAUDE_HOME_DIRECTORY,
+  checkoutOnlyRefusal,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
   globStaticDirectory,
 } from "../src/roleCheckoutOnly.ts"
-import { checkoutOnlyCommand, roleConfinement, type SandboxProbe } from "../src/roleConfinement.ts"
+import {
+  checkoutOnlyCommand,
+  type Confinement,
+  roleConfinement,
+  type SandboxProbe,
+} from "../src/roleConfinement.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
@@ -110,6 +116,26 @@ test("a checkout-only role's file tools reach its checkout and nothing else, lin
   // A role without the rule still reads outside its checkout.
   const architect = await h.spawn(checkout, [], true)
   expect((await h.hooks.read(architect, outside)).content).toBe("outside\n")
+})
+
+test("a checkout-only refusal admits a readable tree named through a symbolic link, as the tree it links to", async () => {
+  const root = await realpath(await scratch())
+  const real = join(root, "real")
+  await mkdir(real)
+  await writeFile(join(real, "file.txt"), "shared\n")
+  const link = join(root, "link")
+  await symlink(real, link)
+  const confinement: Confinement = {
+    checkout: join(root, "checkout"),
+    repository: root,
+    gitDirectory: join(root, "checkout"),
+    commonDirectory: join(root, "git"),
+  }
+  expect(await checkoutOnlyRefusal(join(link, "file.txt"), root, confinement, [link])).toBeUndefined()
+  expect(await checkoutOnlyRefusal(join(real, "file.txt"), root, confinement, [link])).toBeUndefined()
+  expect(await checkoutOnlyRefusal(join(root, "other"), root, confinement, [link])).toContain(
+    "is outside your checkout",
+  )
 })
 
 test("a checkout-only role reads, but never writes, a tree its spawn names readable", async () => {

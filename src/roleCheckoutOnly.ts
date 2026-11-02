@@ -243,7 +243,8 @@ export async function checkoutOnlyRefusal(
   allowed: readonly string[] = [],
 ): Promise<string | undefined> {
   const target = await canonicalPath(resolve(cwd, path))
-  if ([confinement.checkout, ...allowed].some((root) => inPathTree(target, root))) {
+  const roots = await Promise.all([confinement.checkout, ...allowed].map(canonicalPath))
+  if (roots.some((root) => inPathTree(target, root))) {
     return undefined
   }
   return outsideCheckoutRefusal(path, confinement)
