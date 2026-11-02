@@ -44,8 +44,9 @@ const MAX_HOOK_INPUT_KIBIBYTES = 4096
 /** The program that judges the main working tree after an unsandboxed command (see roleShellGuard.ts). */
 const GUARD_PROGRAM = fileURLToPath(new URL("./roleShellGuard.ts", import.meta.url))
 
-/** The shell variables the rewritten command keeps the command's and the guard's statuses in. */
+/** The shell variables the rewritten command keeps the command's, its session's and the guard's statuses in. */
 const COMMAND_STATUS_VARIABLE = "__makina_status"
+const COMMAND_PID_VARIABLE = "__makina_pid"
 const GUARD_STATUS_VARIABLE = "__makina_guard"
 
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
@@ -203,7 +204,9 @@ async function roleShellCommand(
  * The unsandboxed form of a role's Bash `command`: the command runs as it is, and the guard runs after it
  * with the main working tree's state recorded here, before the command starts. The command runs in its own
  * bash so an `exit` in it cannot skip the guard, and the status it returns is the status the role sees.
- * A checkout that is the main working tree has nothing to guard.
+ * Where `setsid` exists the command leads its own session, and once it returns every process left in that
+ * session is killed, so a background process cannot change the tree after the guard has judged it. A
+ * checkout that is the main working tree has nothing to guard.
  */
 async function guardedMainTreeCommand(command: string, confinement: Confinement): Promise<string> {
   if (confinement.repository === confinement.checkout) {
@@ -212,9 +215,10 @@ async function guardedMainTreeCommand(command: string, confinement: Confinement)
   const before = await checkoutState(confinement.repository)
   const payload = JSON.stringify({ confinement, before })
   const guard = `(${codeRootBunCommand(GUARD_PROGRAM, [payload])})`
+  const commandLine = `${BASH_PROGRAM} -c ${shellQuote(command)}`
+  const pid = `"$${COMMAND_PID_VARIABLE}"`
   return [
-    `${BASH_PROGRAM} -c ${shellQuote(command)}`,
-    `${COMMAND_STATUS_VARIABLE}=$?`,
+    `if command -v setsid >/dev/null 2>&1; then setsid ${commandLine} & ${COMMAND_PID_VARIABLE}=$!; wait ${pid}; ${COMMAND_STATUS_VARIABLE}=$?; kill -KILL -- -${pid} 2>/dev/null; else ${commandLine}; ${COMMAND_STATUS_VARIABLE}=$?; fi`,
     guard,
     `${GUARD_STATUS_VARIABLE}=$?`,
     `if [ "$${GUARD_STATUS_VARIABLE}" -eq 0 ]; then (exit "$${COMMAND_STATUS_VARIABLE}"); else (exit "$${GUARD_STATUS_VARIABLE}"); fi`,

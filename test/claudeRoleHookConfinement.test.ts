@@ -82,6 +82,7 @@ test("a checkout-only role's Bash masks protected state outside the hidden roots
 async function withoutBubblewrap<T>(body: () => Promise<T>): Promise<T> {
   const bare = await scratch()
   await symlink(String(Bun.which("git")), join(bare, "git"))
+  await symlink(String(Bun.which("setsid")), join(bare, "setsid"))
   const probes = [SANDBOX_REGISTRY_KEY, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY].map((key) =>
     reloadSafeRegistry<SandboxProbe>(key, () => ({})),
   )
@@ -159,6 +160,26 @@ test("without bubblewrap, a write into a main working tree that was dirty before
   expect(run.stderr).toContain("was dirty before the command, so this change was left in place.")
   expect(existsSync(created)).toBe(true)
   expect(await readFile(mainFile, "utf8")).toBe("edited by the user\n")
+})
+
+/** How long after the command returns a process it started still gets to write before the test looks. */
+const LATE_WRITE_WINDOW_MS = 2000
+/** How long the background process waits before it writes, inside that window. */
+const BACKGROUND_DELAY_SECONDS = 1
+
+test("without bubblewrap, a background process the command starts is stopped before the main working tree is judged", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const late = join(f.confinement.repository, "late.txt")
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", {
+      command: `(sleep ${BACKGROUND_DELAY_SECONDS}; echo late > ${late}) > /dev/null 2>&1 & echo ran`,
+    })
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).toBe(0)
+  expect(run.stdout).toBe("ran\n")
+  await Bun.sleep(LATE_WRITE_WINDOW_MS)
+  expect(existsSync(late)).toBe(false)
 })
 
 test("without bubblewrap, a Bash call that leaves the main working tree unchanged still returns its output", async () => {

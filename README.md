@@ -1095,7 +1095,10 @@ command; when it changed, the command fails with the same `refused: …` message
 after it ran. For a Claude Code role Makina then restores the tree to its state
 before the command, when it was clean before; a tree already dirty beforehand is
 left as the command left it. An OpenCode role is told to restore what it wrote
-itself. A HEAD that moved while the command ran is a commit the host landed, so
+itself. Where `setsid` is available, a Claude Code role's command runs in its own
+session, which Makina kills when the command returns, before it checks the tree,
+so a background process the command started cannot change the tree afterwards; a
+process that leaves that session itself is not reached. A HEAD that moved while the command ran is a commit the host landed, so
 it is never reverted and the command is not refused for it. This detects rather
 than prevents, and cannot see ignored paths or other worktrees, so a missed
 restore still leaves the next run refusing a dirty tree.
