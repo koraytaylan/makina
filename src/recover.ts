@@ -186,11 +186,11 @@ async function verifiedExecutionBaseline(
   } else {
     ref = integration
   }
-  let choice: Plan | undefined
+  let integrated: Plan | undefined
   if (issues.length > 0) {
-    choice = undefined
+    integrated = undefined
   } else {
-    choice = await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
+    integrated = await loadIntegratedPlan(root, checkout.path, checkpoint.planDir, {
       log,
       integration,
       // An absent checkout has no working records; read the admitted commit's instead.
@@ -198,7 +198,6 @@ async function verifiedExecutionBaseline(
         !(await pathPresent(checkout.path)) || (await protectedPlanRecordsDirty(checkout.path)),
     })
   }
-  const integrated = choice
   return {
     plan: executionProgressPlan(plan, checkpoint, integrated),
     ref,
