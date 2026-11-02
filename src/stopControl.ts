@@ -108,7 +108,6 @@ function stopOutcomeTitle(successes: number, failures: number): string {
 }
 
 /** Rejected operations whose target was not proven to have ended, with their causes. */
-
 function rejectedOperations(
   operations: readonly StopOperation[],
 ): { label: string; reason: string }[] {
