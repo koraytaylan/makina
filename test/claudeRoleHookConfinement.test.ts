@@ -9,17 +9,16 @@ import { roleFlags } from "../src/claude/roleSettings.ts"
 import { BASH_PROGRAM } from "../src/execution.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { gitOk } from "../src/git.ts"
-import { reloadSafeRegistry } from "../src/hostRegistry.ts"
-import { LOGIN_PATH_REGISTRY_KEY } from "../src/loginPath.ts"
-import { CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY } from "../src/roleCheckoutOnly.ts"
-import {
-  confinementRefusal,
-  SANDBOX_REGISTRY_KEY,
-  type SandboxProbe,
-} from "../src/roleConfinement.ts"
+import { confinementRefusal } from "../src/roleConfinement.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
-import { ask, fixture, removeRoleHookFixtures, roleSpec, scratch } from "./claudeRoleHarness.ts"
-import { withEnv } from "./env.ts"
+import {
+  ask,
+  fixture,
+  removeRoleHookFixtures,
+  roleSpec,
+  runCommand,
+  withoutBubblewrap,
+} from "./claudeRoleHarness.ts"
 import { within } from "./timing.ts"
 
 afterEach(removeRoleHookFixtures)
@@ -76,48 +75,6 @@ test("a checkout-only role's Bash masks protected state outside the hidden roots
   // The masked file reads as empty, so the only output is the echo.
   expect(stdout).toBe("ran\n")
 })
-
-/**
- * Runs `body` as a host without bubblewrap: both sandbox probes are re-run from a PATH that holds no
- * bubblewrap, and the shell's PATH holds a directory with Git alone, so the role's shell and its guard
- * still run.
- */
-async function withoutBubblewrap<T>(body: () => Promise<T>): Promise<T> {
-  const bare = await scratch()
-  await symlink(String(Bun.which("git")), join(bare, "git"))
-  await symlink(String(Bun.which("setsid")), join(bare, "setsid"))
-  const probes = [SANDBOX_REGISTRY_KEY, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY].map((key) =>
-    reloadSafeRegistry<SandboxProbe>(key, () => ({})),
-  )
-  const savedProbes = probes.map((probe) => probe.probe)
-  const login = reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
-    LOGIN_PATH_REGISTRY_KEY,
-    () => ({}),
-  )
-  const savedLogin = login.path
-  for (const probe of probes) {
-    probe.probe = undefined
-  }
-  login.path = Promise.resolve(bare)
-  try {
-    return await withEnv(Object.fromEntries([["PATH", bare]]), body)
-  } finally {
-    probes.forEach((probe, index) => {
-      probe.probe = savedProbes[index]
-    })
-    login.path = savedLogin
-  }
-}
-
-/** Runs a rewritten Bash command as Claude Code's shell does: `bash -c` in the role's checkout. */
-async function runCommand(command: string, cwd: string) {
-  const child = Bun.spawn([BASH_PROGRAM, "-c", command], { cwd, stdout: "pipe", stderr: "pipe" })
-  const [stdout, stderr] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ])
-  return { code: await child.exited, stdout, stderr }
-}
 
 test("without bubblewrap, a Bash write into the main working tree is refused and the tree restored", async () => {
   const f = await fixture(implementingArchitectRules())
@@ -213,6 +170,37 @@ test("without bubblewrap, a commit the host lands into the main working tree dur
   expect(run.stderr).toBe("")
   expect((await gitOk(repository, ["log", "-1", "--format=%s"])).trim()).toBe("chore: land plan")
   expect((await gitOk(repository, ["rev-parse", "HEAD"])).trim()).not.toBe(headBefore.trim())
+})
+
+test("without bubblewrap, a file left in the main working tree after a HEAD move is refused, not exempted", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const { repository } = f.confinement
+  const created = join(repository, "created.txt")
+  const commit = `git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -C ${repository} commit -q --allow-empty -m 'chore: role commit'`
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", {
+      command: `${commit} && printf new > ${created}; echo ran`,
+    })
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).not.toBe(0)
+  expect(run.stdout).toBe("ran\n")
+  expect(run.stderr).toContain(`${confinementRefusal(repository, f.confinement)}\nHEAD moved`)
+  expect(existsSync(created)).toBe(true)
+})
+
+test("without bubblewrap, a HEAD move onto another branch is refused, not exempted", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const { repository } = f.confinement
+  const git = `git -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false -C ${repository}`
+  const run = await withoutBubblewrap(async () => {
+    const verdict = await ask(f, "Bash", {
+      command: `${git} checkout -q -b role-branch && ${git} commit -q --allow-empty -m 'chore: role commit'`,
+    })
+    return runCommand(String(verdict.input?.command), f.checkout)
+  })
+  expect(run.code).not.toBe(0)
+  expect(run.stderr).toContain(confinementRefusal(repository, f.confinement))
 })
 
 /** How long an interrupted command gets to write before the test looks, past its two-second sleep. */

@@ -48,18 +48,29 @@ function parseGuardPayload(text: string): GuardPayload {
   return { confinement, before: { head, branch, clean, snapshot } }
 }
 
+/** The sentence that tells the role the main working tree was left as the command moved it. */
+const HEAD_MOVED_OUTCOME =
+  "HEAD moved during the command, and a commit the host may have landed cannot be reverted, so the main working tree was left as the command left it."
+
 /**
  * The refusal for a main working tree the command changed, or undefined when it is as it was before.
  * A changed tree that was clean before is restored; one dirty beforehand is left as the command left it.
- * A HEAD that moved while the command ran is a commit the host landed in the main working tree, which
- * the guard never reverts, so the command is not refused for it.
+ * A HEAD that moved is never exempt from the content check: the only tolerated move is a clean tree on
+ * the same branch, clean before too, which is the commit the host landed. Any other move is refused and
+ * left in place, since reverting HEAD could discard a commit the host landed.
  */
 async function mainTreeRefusal(payload: GuardPayload): Promise<string | undefined> {
   const { confinement, before } = payload
   const { repository } = confinement
   const after = await checkoutState(repository)
-  if (sameCheckout(before, after) || after.head !== before.head) {
+  if (sameCheckout(before, after)) {
     return undefined
+  }
+  if (after.head !== before.head) {
+    if (before.clean && after.clean && after.branch === before.branch) {
+      return undefined
+    }
+    return `${confinementRefusal(repository, confinement)}\n${HEAD_MOVED_OUTCOME}`
   }
   const restored = await restoreCheckout(repository, before, { allowDetached: false })
   const outcome = restoreOutcome(restored, before.clean)

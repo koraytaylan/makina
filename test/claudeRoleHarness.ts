@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { taskWorktreePath } from "../src/checkpoint.ts"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
@@ -9,10 +9,20 @@ import { RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { rulesFileDigest } from "../src/claude/roleRules.ts"
 import type { Session } from "../src/claude/roleSession.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
+import { BASH_PROGRAM } from "../src/execution.ts"
 import { commitAll, gitOk } from "../src/git.ts"
+import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import { LOGIN_PATH_REGISTRY_KEY } from "../src/loginPath.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
-import { type Confinement, roleConfinement } from "../src/roleConfinement.ts"
+import { CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY } from "../src/roleCheckoutOnly.ts"
+import {
+  type Confinement,
+  roleConfinement,
+  SANDBOX_REGISTRY_KEY,
+  type SandboxProbe,
+} from "../src/roleConfinement.ts"
 import type { PermissionRule } from "../src/types.ts"
+import { withEnv } from "./env.ts"
 import { initTestRepository, removeFixtures, scratchInto } from "./execution.ts"
 
 /**
@@ -243,4 +253,46 @@ export async function factoryTaskCheckoutNamed(root: string, name: string): Prom
   const checkout = taskWorktreePath(root, "plan", name)
   await gitOk(root, ["worktree", "add", "-q", "--detach", checkout])
   return checkout
+}
+
+/**
+ * Runs `body` as a host without bubblewrap: both sandbox probes are re-run from a PATH that holds no
+ * bubblewrap, and the shell's PATH holds a directory with Git alone, so the role's shell and its guard
+ * still run.
+ */
+export async function withoutBubblewrap<T>(body: () => Promise<T>): Promise<T> {
+  const bare = await scratch()
+  await symlink(String(Bun.which("git")), join(bare, "git"))
+  await symlink(String(Bun.which("setsid")), join(bare, "setsid"))
+  const probes = [SANDBOX_REGISTRY_KEY, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY].map((key) =>
+    reloadSafeRegistry<SandboxProbe>(key, () => ({})),
+  )
+  const savedProbes = probes.map((probe) => probe.probe)
+  const login = reloadSafeRegistry<{ path?: Promise<string | undefined> }>(
+    LOGIN_PATH_REGISTRY_KEY,
+    () => ({}),
+  )
+  const savedLogin = login.path
+  for (const probe of probes) {
+    probe.probe = undefined
+  }
+  login.path = Promise.resolve(bare)
+  try {
+    return await withEnv(Object.fromEntries([["PATH", bare]]), body)
+  } finally {
+    probes.forEach((probe, index) => {
+      probe.probe = savedProbes[index]
+    })
+    login.path = savedLogin
+  }
+}
+
+/** Runs a rewritten Bash command as Claude Code's shell does: `bash -c` in the role's checkout. */
+export async function runCommand(command: string, cwd: string) {
+  const child = Bun.spawn([BASH_PROGRAM, "-c", command], { cwd, stdout: "pipe", stderr: "pipe" })
+  const [stdout, stderr] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+  ])
+  return { code: await child.exited, stdout, stderr }
 }
