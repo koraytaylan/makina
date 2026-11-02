@@ -60,7 +60,6 @@ async function executionBaselineIssues(
       if ((await resolveRevision(root, `${ref}^{tree}`)) === undefined) {
         return `execution baseline '${ref}' cannot be inspected; no cited source or fixture can be verified`
       }
-      return
     },
     { parent: options.signal },
   )

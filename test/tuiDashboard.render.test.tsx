@@ -1463,7 +1463,6 @@ test("an expired admission window reuses the recorded run session instead of cre
       if (id === "run-session") {
         return { id }
       }
-      return
     },
   })
   try {
@@ -1673,7 +1672,6 @@ test("a resumed run reuses the checkpoint's session and queues behind its runnin
       if (id === "running-session") {
         return { id }
       }
-      return
     },
   })
   harness.run("run")
@@ -1699,7 +1697,6 @@ test("a resumed plan's existing checkpoint does not release the admission guard"
       if (id === "reused-session") {
         return { id }
       }
-      return
     },
   })
   harness.run("run")

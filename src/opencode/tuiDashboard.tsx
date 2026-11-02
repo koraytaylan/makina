@@ -256,7 +256,6 @@ function timelineFileDetail(selection: DashboardSelection, path?: string) {
   if (selection.activeItem()?.kind === "timeline" && file) {
     return fileMarkdown(file)
   }
-  return
 }
 
 /** Host-derived palette shared by dashboard layout and selection rendering. */
@@ -706,7 +705,6 @@ function dashboardSelection(options: {
     if (item?.kind === "file" || item?.kind === "task") {
       return plans()[item.planIndex]?.files[item.fileIndex]
     }
-    return
   }
   return { treeItems, activeItem, current, currentFile }
 }
@@ -1664,7 +1662,6 @@ function DashboardPanel(props: Omit<MakinaDashboardProps, "root">) {
       if (sessionDirectory() === undefined) {
         return invokingLocation(props.context).directory
       }
-      return
     },
     (directory) => checkoutRoot(directory).catch(() => directory),
   )
@@ -1794,7 +1791,6 @@ async function findStoredDashboardSession(
   if (isDashboardSession(session, directory)) {
     return session
   }
-  return
 }
 
 /**
