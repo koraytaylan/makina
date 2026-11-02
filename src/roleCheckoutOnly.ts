@@ -6,8 +6,9 @@
  * thousands of tool calls in the plugin's own code and the host's database.
  */
 import { homedir } from "node:os"
-import { delimiter, dirname, join, resolve } from "node:path"
-import { existingCanonicalPaths } from "./existingPaths.ts"
+import { basename, delimiter, dirname, join, resolve } from "node:path"
+import process from "node:process"
+import { existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
 import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
@@ -53,6 +54,9 @@ const HOST_TREES: readonly string[][] = [
   [".makina"],
 ]
 
+/** The name of the Claude Code launcher, which a role's PATH may carry beside the hook interpreter. */
+const CLAUDE_LAUNCHER = "claude"
+
 /** Toolchain data homes beyond the PATH: the variable naming each and its home-relative default. */
 const TOOLCHAIN_HOMES: readonly (readonly [string, string])[] = [
   ["CARGO_HOME", ".cargo"],
@@ -91,15 +95,38 @@ const PRIVATE_ROOTS: readonly string[] = [
 const GLOB_SPECIAL = /[*?[{]/u
 
 /**
+ * The host programs a checkout-only shell must never rewrite, each as its link on the role's `PATH` (or
+ * as given) and at its canonical location: the interpreter that runs every PreToolUse hook, and each
+ * `claude` launcher the `PATH` names. A rewritten one would decide the role's later calls or the host's
+ * next launch. Only the ones that exist are pinned.
+ */
+async function pinnedHostPrograms(
+  variables: Readonly<Record<string, string | undefined>>,
+  interpreter: string,
+): Promise<string[]> {
+  const launchers = (variables.PATH ?? "")
+    .split(delimiter)
+    .filter((entry) => entry.startsWith("/"))
+    .map((dir) => join(dir, CLAUDE_LAUNCHER))
+  const raws = [interpreter, ...launchers]
+  const links = await Promise.all(
+    raws.map(async (raw) => join(await canonicalPath(dirname(raw)), basename(raw))),
+  )
+  return [...(await presentPaths(links)), ...(await existingCanonicalPaths(raws))]
+}
+
+/**
  * The toolchain trees under the home directory a checkout-only shell keeps: each home `PATH` entry's
  * tool root (the entry without its `bin`, or the entry itself inside a shared container such as
  * `~/.local`) and the named toolchain homes (`CARGO_HOME`, `RUSTUP_HOME`, ...). A tree that is, holds
- * or lies inside a host's own tree, the plugin's code or the repository is never kept.
+ * or lies inside a host's own tree, the plugin's code or the repository is never kept. A tree that
+ * holds a pinned host program (see pinnedHostPrograms) is kept read-only, all of it, never writable.
  */
 async function homeToolchains(
   confinement: Confinement,
   variables: Readonly<Record<string, string | undefined>>,
-): Promise<string[]> {
+  interpreter: string,
+): Promise<{ writable: string[]; readable: string[] }> {
   const home = await canonicalPath(variables.HOME || homedir())
   const containers = HOME_CONTAINERS.map((parts) => join(home, ...parts))
   // A program directory's tool root drops its `bin`, unless that root is a shared container.
@@ -132,12 +159,18 @@ async function homeToolchains(
     confinement.commonDirectory,
   ])
   const kept = await existingCanonicalPaths(candidates)
-  return kept.filter(
+  const pinned = await pinnedHostPrograms(variables, interpreter)
+  const usable = kept.filter(
     (path) =>
       inPathTree(path, home) &&
       !containers.includes(path) &&
       !off.some((tree) => inPathTree(path, tree) || inPathTree(tree, path)),
   )
+  const holdsPinned = (path: string): boolean => pinned.some((host) => inPathTree(host, path))
+  return {
+    writable: usable.filter((path) => !holdsPinned(path)),
+    readable: usable.filter(holdsPinned),
+  }
 }
 
 /** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
@@ -245,11 +278,12 @@ export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean>
 export async function checkoutOnlyShellScope(
   confinement: Confinement,
   variables: Readonly<Record<string, string | undefined>>,
+  interpreter: string = process.execPath,
 ): Promise<CheckoutOnlyShellScope> {
   const home = variables.HOME || homedir()
   const [hidden, toolchains, readable] = await Promise.all([
     checkoutOnlyHiddenRoots(confinement),
-    homeToolchains(confinement, variables),
+    homeToolchains(confinement, variables, interpreter),
     existingCanonicalPaths(GIT_CONFIGURATION.map((parts) => join(home, ...parts))),
   ])
   const [trees, signing] = await Promise.all([
@@ -258,8 +292,8 @@ export async function checkoutOnlyShellScope(
   ])
   return {
     hidden,
-    writable: [...roleBuildDirectories(variables), ...toolchains, ...signing.writable],
-    readable: [...readable, ...trees, ...signing.readable],
+    writable: [...roleBuildDirectories(variables), ...toolchains.writable, ...signing.writable],
+    readable: [...readable, ...toolchains.readable, ...trees, ...signing.readable],
   }
 }
 

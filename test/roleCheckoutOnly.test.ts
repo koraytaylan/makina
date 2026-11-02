@@ -233,3 +233,30 @@ test("a checkout-only shell keeps home toolchains and Git configuration, never a
   ])
   expect(scope.readable).toEqual([join(home, ".gitconfig"), join(home, ".config", "git")])
 })
+
+test("a checkout-only shell binds the hook interpreter's tree and the claude launcher's directory read-only", async () => {
+  const home = await realpath(await scratch())
+  const bunBin = join(home, ".bun", "bin")
+  const launcherDir = join(home, ".local", "bin")
+  await mkdir(bunBin, { recursive: true })
+  await mkdir(launcherDir, { recursive: true })
+  const interpreter = join(bunBin, "bun")
+  await writeFile(interpreter, "#!/bin/sh\n")
+  await writeFile(join(launcherDir, "claude"), "#!/bin/sh\n")
+  const variables = Object.fromEntries([
+    ["HOME", home],
+    ["PATH", [bunBin, launcherDir, "/usr/bin"].join(":")],
+    ["TMPDIR", "/build/scratch-pinned"],
+  ])
+  const repository = await realpath(await scratch())
+  await initTestRepository(repository)
+  const scope = await checkoutOnlyShellScope(
+    await roleConfinement(repository),
+    variables,
+    interpreter,
+  )
+  // A role's Bash could otherwise rm and replace the interpreter every PreToolUse hook runs.
+  expect(scope.writable).not.toContain(join(home, ".bun"))
+  expect(scope.writable).not.toContain(launcherDir)
+  expect(scope.readable).toEqual(expect.arrayContaining([join(home, ".bun"), launcherDir]))
+})

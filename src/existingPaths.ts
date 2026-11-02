@@ -11,3 +11,9 @@ export async function existingCanonicalPaths(paths: readonly string[]): Promise<
   )
   return [...new Set(found.filter(({ stats }) => stats !== undefined).map(({ path }) => path))]
 }
+
+/** Those `paths` that exist as given, a symbolic link itself counted rather than followed, each once. */
+export async function presentPaths(paths: readonly string[]): Promise<string[]> {
+  const stats = await Promise.all(paths.map((path) => lstatIfPresent(path)))
+  return [...new Set(paths.filter((_, index) => stats[index] !== undefined))]
+}
