@@ -264,68 +264,42 @@ function displayTask(
     elapsedMs = undefined
   }
   const publishedStatus = taskStatus(frontmatter.status)
-  let choice: string
-  if (typeof frontmatter.title === "string") {
-    choice = frontmatter.title
-  } else {
-    choice = file
-  }
-  let choice2: "todo" | "in_progress" | "in_review" | "done" | "failed" | "unknown"
-  if (publishedStatus === "done" || !runStage) {
-    choice2 = publishedStatus
-  } else {
-    choice2 = stageStatus[runStage]
-  }
-  let choice3: Partial<{
-    stage: "done" | "failed" | "registered" | "develop" | "architect" | "gate" | "review" | "land"
-  }>
-  if (runStage) {
-    choice3 = { stage: runStage }
-  } else {
-    choice3 = {}
-  }
-  let choice4: Partial<{ elapsedMs: number }>
-  if (elapsedMs === undefined) {
-    choice4 = {}
-  } else {
-    choice4 = { elapsedMs }
-  }
-  let choice5: Partial<{ tokens: TokenTotals }>
-  if (taskRecord?.tokens && totalTokens(taskRecord.tokens) > 0) {
-    choice5 = { tokens: taskRecord.tokens }
-  } else {
-    choice5 = {}
-  }
-  let choice6: string[]
-  if (Array.isArray(frontmatter.depends_on)) {
-    choice6 = frontmatter.depends_on.filter((entry) => typeof entry === "string")
-  } else {
-    choice6 = []
-  }
-  let choice7: Partial<{ workstream: string }>
-  if (typeof frontmatter.workstream === "string") {
-    choice7 = { workstream: frontmatter.workstream }
-  } else {
-    choice7 = {}
-  }
-  let choice8: Partial<{ gated: true }>
-  if (frontmatter.gated === true) {
-    choice8 = { gated: true }
-  } else {
-    choice8 = {}
+  const { title: declaredTitle } = frontmatter
+  let title = file
+  if (typeof declaredTitle === "string") {
+    title = declaredTitle
   }
   return {
     id,
     filePath: `${TASK_PACKETS_DIRECTORY}/${file}`,
-    title: choice,
-    status: choice2,
-    ...choice3,
-    ...choice4,
-    ...choice5,
-    dependsOn: choice6,
-    ...choice7,
-    ...choice8,
+    title,
+    status: displayedStatus(publishedStatus, runStage),
+    ...(runStage && { stage: runStage }),
+    ...(elapsedMs !== undefined && { elapsedMs }),
+    ...(taskRecord?.tokens && totalTokens(taskRecord.tokens) > 0 && { tokens: taskRecord.tokens }),
+    dependsOn: dependencyNames(frontmatter.depends_on),
+    ...(typeof frontmatter.workstream === "string" && { workstream: frontmatter.workstream }),
+    ...(frontmatter.gated === true && { gated: true as const }),
   }
+}
+
+/** The status a packet shows: its published status, unless a live run stage still owns it. */
+function displayedStatus(
+  published: DashboardTask["status"],
+  runStage: Checkpoint["tasks"][string]["stage"] | undefined,
+): DashboardTask["status"] {
+  if (published === "done" || !runStage) {
+    return published
+  }
+  return stageStatus[runStage]
+}
+
+/** The `depends_on` entries of a packet that are strings; anything else is no dependency. */
+function dependencyNames(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.filter((entry) => typeof entry === "string")
+  }
+  return []
 }
 
 /** Parse the direct `tasks/*.md` packets among a plan's documents in filename order. */
@@ -497,59 +471,86 @@ async function checkoutRoot(directory: string): Promise<string> {
   return (await tryRepositoryRoot(directory)) ?? directory
 }
 
+/** The directory a plan's documents are read from: its planning branch's checkout, a staged draft or the plans. */
+function planDirectory(
+  root: string,
+  slug: string,
+  staged: boolean,
+  source?: { directory: string; branch: string },
+): string {
+  if (source) {
+    return planDirPath(source.directory, slug)
+  }
+  if (staged) {
+    return join(draftsDir(root), slug)
+  }
+  return join(plansDirPath(root), slug)
+}
+
+/** A published plan's checkpoint; a staged draft has none, and a failed read is reported as its error. */
+async function readPlanCheckpoint(
+  root: string,
+  slug: string,
+  staged: boolean,
+): Promise<{ checkpoint?: Checkpoint; checkpointError?: string }> {
+  if (staged) {
+    return {}
+  }
+  try {
+    return { checkpoint: await loadCheckpoint(root, slug) }
+  } catch (error) {
+    return { checkpointError: errorMessage(error) }
+  }
+}
+
+/** The observed run state of a published plan; a staged draft is never observed. */
+function observedRunOf(
+  root: string,
+  slug: string,
+  staged: boolean,
+  checkpoint: Checkpoint | undefined,
+): Promise<ObservedRunState | undefined> {
+  if (staged) {
+    return Promise.resolve(undefined)
+  }
+  return observeRunState(root, slug, checkpoint)
+}
+
+/** The progress line: the task completion counts of a checkpointed plan, else the STATUS.md progress field. */
+function planProgress(
+  checkpoint: Checkpoint | undefined,
+  tasks: readonly DashboardTask[],
+  statusText: string,
+): string {
+  if (checkpoint) {
+    return formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
+  }
+  return statusField(statusText, "Progress")
+}
+
 async function readPlan(
   root: string,
   slug: string,
   staged: boolean,
   source?: { directory: string; branch: string },
 ): Promise<DashboardPlan> {
-  let dir: string
-  if (source) {
-    dir = planDirPath(source.directory, slug)
-  } else {
-    let choice12: string
-    if (staged) {
-      choice12 = draftsDir(root)
-    } else {
-      choice12 = plansDirPath(root)
-    }
-    dir = join(choice12, slug)
-  }
-  let checkpointError: string | undefined
-  let choice10: Promise<Checkpoint | undefined> | undefined
-  if (staged) {
-    choice10 = undefined
-  } else {
-    choice10 = loadCheckpoint(root, slug).catch((error: unknown): undefined => {
-      checkpointError = errorMessage(error)
-    })
-  }
-  const [checkpoint, { files, readError }] = await Promise.all([choice10, readPlanFiles(dir)])
+  const [{ checkpoint, checkpointError }, { files, readError }] = await Promise.all([
+    readPlanCheckpoint(root, slug, staged),
+    readPlanFiles(planDirectory(root, slug, staged, source)),
+  ])
   // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
-  let choice11: ObservedRunState | undefined
-  if (staged) {
-    choice11 = undefined
-  } else {
-    choice11 = await observeRunState(root, slug, checkpoint)
-  }
-  const observed = choice11
+  const observed = await observedRunOf(root, slug, staged, checkpoint)
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const { end, metrics } = runMetrics(checkpoint, execution)
   const tasks = packetTasks(files, checkpoint, end)
-  let progress: string | undefined
-  if (checkpoint) {
-    progress = formatTaskCompletionCounts(taskCompletionCounts(tasks, checkpoint.tasks))
-  } else {
-    progress = statusField(statusText, "Progress")
-  }
   return {
     slug,
     title: heading?.[1]?.trim() || slug,
     status: (staged && "Draft — staged") || planStatusLabel(planStatusRecordOf(statusFile)),
-    progress,
+    progress: planProgress(checkpoint, tasks, statusText),
     outcome: statusField(statusText, "Outcome"),
     scope: files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? "",
     tasks,
@@ -561,7 +562,6 @@ async function readPlan(
     ...metrics,
     ...(checkpointError && { checkpointError }),
     ...(observed?.lockError && { lockError: observed.lockError }),
-
     ...(readError && { readError }),
     execution,
   }
