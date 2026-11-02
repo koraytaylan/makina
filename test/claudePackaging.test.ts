@@ -18,6 +18,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/register.ts",
   "src/errorMessage.ts",
   "src/hostRegistry.ts",
+  "src/jsonSpans.ts",
   "src/noop.ts",
   "src/permissions.ts",
   "src/record.ts",
