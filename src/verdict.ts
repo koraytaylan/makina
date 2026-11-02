@@ -132,7 +132,7 @@ function spanSignalsRejection(text: string, span: JsonSpan): boolean {
  * marks a truncated or unbalanced final decision such as a trailing `{"verdict":`.
  */
 function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number): boolean {
-  for (let next = index + 1; next <= spans.length; next++) {
+  for (let next = index + 1; next <= spans.length; next += 1) {
     const gap = text.slice(spans[next - 1][1], next < spans.length ? spans[next][0] : text.length)
     if (VERDICT_KEY_PATTERN.test(gap)) {
       return true
@@ -168,7 +168,7 @@ export function parseVerdictRecord(
   text: string,
 ): { verdict: Verdict; raw: Record<string, unknown> } | null {
   const spans = jsonSpans(text)
-  for (let i = spans.length - 1; i >= 0; i--) {
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
     const raw = parseJsonSpan(text, spans[i])
     const verdict = raw === undefined ? null : coerce(raw)
     if (verdict) {

@@ -448,8 +448,9 @@ function dashboardReloader(options: {
     if (poll && inFlight > 0) {
       return
     }
-    const generation = ++issued
-    inFlight++
+    issued += 1
+    const generation = issued
+    inFlight += 1
     try {
       const plans = await loadDashboardPlans(props.root)
       if (!current(generation)) {
@@ -465,7 +466,7 @@ function dashboardReloader(options: {
       published = generation
       state.setError(errorMessage(cause))
     } finally {
-      inFlight--
+      inFlight -= 1
       if (!disposed) {
         state.setLoading(false)
       }

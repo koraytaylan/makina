@@ -99,7 +99,7 @@ const tomlString = (value: string) => JSON.stringify(value)
  * `lines.length` when none follows: the end of the table that precedes it.
  */
 export function tableBoundary(lines: readonly string[], from = 0): number {
-  for (let i = from; i < lines.length; i++) {
+  for (let i = from; i < lines.length; i += 1) {
     if (tomlTableHeaderPattern.test(lines[i])) {
       return i
     }

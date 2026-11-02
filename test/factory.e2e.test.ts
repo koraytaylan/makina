@@ -546,7 +546,7 @@ class FakeApi {
     if (text.startsWith("You are the task orchestrator") || text.startsWith("Your task is still")) {
       return this.admitTaskActor(session, text)
     }
-    session.inFlight++
+    session.inFlight += 1
     this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
     this.maxConcurrentSessions = Math.max(
       this.maxConcurrentSessions,
@@ -581,7 +581,7 @@ class FakeApi {
       session.turns.push({ role: "assistant", text: reply })
       return {}
     } finally {
-      session.inFlight--
+      session.inFlight -= 1
     }
   }
 
@@ -589,7 +589,7 @@ class FakeApi {
     this.prompts.push(text)
     session.prompts.push(text)
     session.turns.push({ role: "user", text })
-    session.inFlight++
+    session.inFlight += 1
     session.actorSignal = new AbortController()
     this.maxInFlight = Math.max(this.maxInFlight, session.inFlight)
     this.maxConcurrentTaskActors = Math.max(
@@ -598,7 +598,7 @@ class FakeApi {
         .length,
     )
     session.actorTurn = this.answerTaskActor(session, text).finally(() => {
-      session.inFlight--
+      session.inFlight -= 1
     })
     return Promise.resolve({})
   }
@@ -1114,7 +1114,7 @@ test("a failure record that cannot be committed is logged while the task still f
   let refused = 0
   const stub = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) => {
     if (options?.input?.startsWith("chore: mark task add-math-functions failed")) {
-      refused++
+      refused += 1
       return Promise.reject(new Error("simulated failure-record commit refusal"))
     }
     return original(cwd, args, options)
@@ -1225,7 +1225,7 @@ test(
       if (!coordinators().includes(input.sessionID)) {
         return interrupt(input)
       }
-      coordinatorInterrupts++
+      coordinatorInterrupts += 1
       return Promise.reject(new Error("coordinator cancellation unavailable"))
     })
     let result: string
@@ -1361,7 +1361,7 @@ test("a vanished integration review session restarts the same round in a fresh s
     develop: DEVELOP,
     review: ACCEPT,
     integration: () => {
-      reviews++
+      reviews += 1
       if (reviews === 1) {
         throw new Error("Session.NotFoundError: review session deleted")
       }
@@ -1392,7 +1392,7 @@ test("an integration session lost to a requested stop reports the stop instead o
     integration: () =>
       verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }]),
     integrationFix: async () => {
-      fixers++
+      fixers += 1
       // The last in-call replacement is lost to a kill switch whose marker is not yet an abort.
       if (fixers > SCOPE_SESSION_RESTARTS) {
         await writeFile(stopRequestPath(h.root, "0001-add-math-module"), '{"source":"dashboard"}')
@@ -1416,7 +1416,7 @@ test("a vanished reviewer session restarts review without spending a review or d
   const h = await harness("lost-reviewer-session", "true", {
     develop: DEVELOP,
     review: () => {
-      reviews++
+      reviews += 1
       if (reviews === 1) {
         throw new Error("Session.NotFoundError: reviewer deleted")
       }
@@ -1438,7 +1438,7 @@ test("a vanished developer session restarts the stage without spending a develop
   let developers = 0
   const h = await harness("lost-developer-session", "true", {
     develop: ({ prompt }) => {
-      developers++
+      developers += 1
       if (developers === 1) {
         throw new Error("Session.NotFoundError: developer deleted")
       }
@@ -1612,7 +1612,7 @@ test(
     let developers = 0
     const h = await harness("coordinator-recovery-budget", "true", {
       develop: async ({ prompt }) => {
-        developers++
+        developers += 1
         if (developers <= ROLE_SESSION_RECOVERY_BUDGET) {
           throw new Error("Session.NotFoundError: developer deleted")
         }
@@ -1695,7 +1695,7 @@ test(
     const h = await harness("stop-during-review", "true", {
       develop: DEVELOP,
       review: async () => {
-        reviews++
+        reviews += 1
         if (reviews === 1) {
           // The stop lands while the reviewer is mid-turn; the verdict it sends
           // only after the host interrupts it must not count.
@@ -1830,7 +1830,7 @@ test(
       develop: DEVELOP,
       review: ACCEPT,
       integration: () => {
-        reviews++
+        reviews += 1
         return reviews === 1 ? "" : verdictReply("ACCEPT")
       },
     })
@@ -1889,7 +1889,7 @@ test(
       develop: DEVELOP,
       review: ACCEPT,
       integration: async () => {
-        reviews++
+        reviews += 1
         // Persisted before the monitor's next poll: the retry must observe it itself.
         await requestStop(h.root, "0001-add-math-module", "dashboard")
         return ""
@@ -1923,7 +1923,7 @@ test("a vanished integration fixer restarts with the same findings and still con
         ? verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }])
         : verdictReply("ACCEPT"),
     integrationFix: async ({ prompt }) => {
-      fixers++
+      fixers += 1
       if (fixers === 1) {
         throw new Error("Session.NotFoundError: fixer deleted")
       }
@@ -1953,7 +1953,7 @@ test(
       integration: () =>
         verdictReply("REJECT", [{ title: "correct the contract", severity: "major" }]),
       integrationFix: async ({ prompt }) => {
-        fixers++
+        fixers += 1
         await writeFile(join(checkoutOf(prompt), "docs", `partial-fix-${fixers}.md`), "partial\n")
         return ""
       },
@@ -3618,7 +3618,7 @@ test("changing gate failures do not masquerade as review convergence", async () 
     review: ACCEPT,
     integration: ACCEPT,
     integrationFix: async ({ prompt }) => {
-      fixes++
+      fixes += 1
       await writeFile(
         join(checkoutOf(prompt), "docs", `gate-fix-${crypto.randomUUID()}.md`),
         "gate repair that does not make the proof pass\n",
@@ -3928,7 +3928,7 @@ function seedFinalIfNeeded(
   if (!prompt.includes("; final cross-cutting review;")) {
     return undefined
   }
-  state.finalReviews++
+  state.finalReviews += 1
   if (mode !== "final-reject" || state.seeded) {
     return undefined
   }
@@ -3943,7 +3943,7 @@ function boundedReviewDecision(mode: string, state: BoundedReviewState, prompt: 
 
 function boundedFinalHandler(mode: string, state: BoundedReviewState): ScriptHandler {
   return ({ prompt }) => {
-    state.finalReviews++
+    state.finalReviews += 1
     if (mode === "final-reject") {
       return finalVerdictReply(prompt, "REJECT", [
         { title: "joint invariant violates a cross-batch consumer", severity: "major" },
@@ -3974,7 +3974,7 @@ function collectFindingsReview(state: CollectFindingsState): ScriptHandler {
     if (state.fixed) {
       return boundedReceipt(prompt)
     }
-    state.scanned++
+    state.scanned += 1
     if (index !== 1 && index !== state.expected) {
       return boundedReceipt(prompt)
     }
@@ -4018,7 +4018,7 @@ test(
       "collect-all-findings",
       collectFindingsReview(state),
       async ({ prompt }) => {
-        state.fixes++
+        state.fixes += 1
         if (state.fixes === 1) {
           await writeFile(
             join(checkoutOf(prompt), "docs", "large-collateral.md"),
@@ -4038,7 +4038,7 @@ test(
         return "Fix complete; the host still owns proof and acceptance."
       },
       ({ prompt }) => {
-        finals++
+        finals += 1
         return finalVerdictReply(prompt)
       },
     )
@@ -4225,7 +4225,7 @@ test(
       }
       scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)![1]!)
       if (prompt.includes("; final cross-cutting review;")) {
-        finals++
+        finals += 1
       }
       if (!stopped) {
         stopped = true
@@ -4468,7 +4468,7 @@ test("a protected review finding the amendment architect declines blocks for aut
         },
       ]),
     integrationFix: () => {
-      fixes++
+      fixes += 1
       return "Cannot change the protected plan record."
     },
     amendment: () => "The frozen policy is correct; the implementation must change instead.",
@@ -4547,7 +4547,7 @@ test("a protected-record finding escalates to one plan amendment architect that 
           ])
         : verdictReply("ACCEPT"),
     amendment: async ({ prompt }) => {
-      amendments++
+      amendments += 1
       expect(prompt).toContain("protected plan-record change")
       expect(prompt).toContain("AUTHORIZATION.md")
       const criterion = criterionFileOf(prompt)
@@ -4934,7 +4934,7 @@ test("a vanished amendment architect is replaced with the same finding and the a
     integration: ({ ordinal }) =>
       ordinal === 1 ? PROTECTED_CRITERION_REJECT() : verdictReply("ACCEPT"),
     amendment: async ({ prompt }) => {
-      amendments++
+      amendments += 1
       if (amendments === 1) {
         throw new Error("Session.NotFoundError: amendment architect deleted")
       }
@@ -5174,13 +5174,13 @@ test("a finding whose note cites the plan record, or whose file is a sibling pla
           ])
         : verdictReply("ACCEPT"),
     integrationFix: async ({ prompt }) => {
-      fixes++
+      fixes += 1
       expect(prompt).toContain("subtraction ignores the documented sign rule")
       await writeFile(join(checkoutOf(prompt), "docs", "sign-rule.md"), "sign rule fixed\n")
       return "Fixed the cited behavior."
     },
     amendment: () => {
-      amendments++
+      amendments += 1
       return "No amendment."
     },
   })
@@ -5206,7 +5206,7 @@ test("a repeated protected-record finding spends at most the campaign's amendmen
         },
       ]),
     amendment: async ({ prompt }) => {
-      amendments++
+      amendments += 1
       const criterion = criterionFileOf(prompt)
       await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmendment ${amendments}.\n`)
       await recordAmendmentAuthorization(prompt)
@@ -5394,7 +5394,7 @@ test("a minor-only delta review cannot close the plan when the final delta-closu
         ? verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }])
         : verdictReply("REJECT", [{ title: "only a nit", severity: "minor" }]),
     integrationFix: async ({ prompt }) => {
-      fixes++
+      fixes += 1
       await writeFile(join(checkoutOf(prompt), "docs", `fix-${fixes}.md`), "fixed\n")
       return "Fixed."
     },
@@ -5424,7 +5424,7 @@ test("the final delta-closure review receives instructions for collateral paths 
         ? verdictReply("REJECT", [{ title: `blocker ${ordinal}`, severity: "blocker" }])
         : verdictReply("ACCEPT"),
     integrationFix: async ({ prompt }) => {
-      fixes++
+      fixes += 1
       const checkout = checkoutOf(prompt)
       if (fixes === 1) {
         await mkdir(join(checkout, "collateral"), { recursive: true })
@@ -5458,7 +5458,7 @@ test("the final delta-closure review receives instructions governing the old loc
         ? verdictReply("REJECT", [{ title: "move the legacy note", severity: "blocker" }])
         : verdictReply("ACCEPT"),
     integrationFix: async ({ prompt }) => {
-      fixes++
+      fixes += 1
       const checkout = checkoutOf(prompt)
       // A pure move: rename detection would list only docs/legacy-note.md.
       await rename(join(checkout, "legacy", "note.md"), join(checkout, "docs", "legacy-note.md"))
@@ -5534,7 +5534,7 @@ test("large blocking finding sets are split into focused fixer batches", async (
     integration: ({ ordinal }) =>
       ordinal === 1 ? verdictReply("REJECT", findings) : verdictReply("ACCEPT"),
     integrationFix: async ({ prompt }) => {
-      batches++
+      batches += 1
       await writeFile(join(checkoutOf(prompt), "docs", `batch-${batches}.md`), "batch fixed\n")
       return "Fixed this finding batch."
     },
@@ -6646,7 +6646,7 @@ test("a squash index that drifts from the plan branch refuses to land and keeps 
     const result = await original(cwd, args, options)
     // The host's hook-free landing prefixes its own config, so match the subcommand anywhere.
     if (args.includes("merge") && args.includes("--squash")) {
-      squashes++
+      squashes += 1
       await writeFile(join(cwd, "stray-staged.txt"), "not part of the plan\n")
       await original(cwd, ["add", "--", "stray-staged.txt"])
     }
@@ -7447,7 +7447,7 @@ test(
           ? verdictReply("REJECT", [{ title: "real blocker", severity: "blocker" }])
           : verdictReply("ACCEPT"),
       integrationFix: async ({ prompt }) => {
-        fixes++
+        fixes += 1
         await writeFile(join(checkoutOf(prompt), "docs", "boundary-fix.md"), "fixed\n")
         // The fix pass completes; the next round observes the stop before any gate runs.
         await requestStop(h.root, "0001-add-math-module", "dashboard")
@@ -7581,11 +7581,14 @@ test(
     const counts = [firstFindings, bestFindings, regressedFindings, regressedFindings]
     let reviews = 0
     let fixes = 0
-    const findings = () =>
-      Array.from({ length: counts[Math.min(reviews++, counts.length - 1)] ?? 0 }, (_, index) => ({
+    const findings = () => {
+      const length = counts[Math.min(reviews, counts.length - 1)] ?? 0
+      reviews += 1
+      return Array.from({ length }, (_, index) => ({
         title: `regression finding ${reviews}-${index}`,
         severity: "major" as const,
       }))
+    }
     const h = await harness("integration-regression-after-no-change", "true", {
       develop: DEVELOP,
       review: ACCEPT,
@@ -7657,11 +7660,14 @@ test(
     const firstFindings = 8
     let reviews = 0
     let fixes = 0
-    const findings = () =>
-      Array.from({ length: firstFindings - reviews++ }, (_, index) => ({
+    const findings = () => {
+      const length = firstFindings - reviews
+      reviews += 1
+      return Array.from({ length }, (_, index) => ({
         title: `converging finding ${reviews}-${index}`,
         severity: "major" as const,
       }))
+    }
     const h = await harness("integration-ceiling", "true", {
       develop: DEVELOP,
       review: ACCEPT,
@@ -7715,7 +7721,7 @@ test(
       develop: DEVELOP,
       review: ACCEPT,
       integration: () => {
-        reviews++
+        reviews += 1
         throw new Error("Session.NotFoundError: review session deleted")
       },
     })
@@ -7736,7 +7742,7 @@ test(
     // Restarts log their in-budget counter; the exhausted attempt logs no over-budget count.
     const recoveryLogs = h.logs.filter((line) => line.includes("a role session disappeared"))
     expect(recoveryLogs).toHaveLength(attempts)
-    for (let attempt = 1; attempt <= ROLE_SESSION_RECOVERY_BUDGET; attempt++) {
+    for (let attempt = 1; attempt <= ROLE_SESSION_RECOVERY_BUDGET; attempt += 1) {
       expect(recoveryLogs[attempt - 1]).toContain(`(${attempt}/${ROLE_SESSION_RECOVERY_BUDGET}): `)
     }
     expect(recoveryLogs.at(-1)).toStartWith(`${RUN_LOG}integration ${lastAction}: `)
@@ -7767,7 +7773,7 @@ test(
         return "Fix pass finished; the host owns proof and acceptance."
       },
       finalIntegration: async ({ prompt }) => {
-        finals++
+        finals += 1
         if (finals === 1) {
           await writeFile(join(checkoutOf(prompt), "docs", "final-reviewer-edit.md"), "edit\n")
         }
@@ -7813,7 +7819,7 @@ test(
           scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)?.[1] ?? "missing-scope")
           return boundedReceipt(prompt)
         }
-        reviews++
+        reviews += 1
         if (reviews === 1) {
           return verdictReply("REJECT", [{ title: "seed a delta round", severity: "major" }])
         }
@@ -7869,7 +7875,7 @@ test(
           }
           return boundedReceipt(prompt)
         }
-        reviews++
+        reviews += 1
         if (reviews === 1) {
           return verdictReply("REJECT", [{ title: "seed a delta round", severity: "major" }])
         }
@@ -7948,13 +7954,13 @@ test("parallel task workers serialize shared Git worktree registration", async (
     ) {
       return original(cwd, args, options)
     }
-    registrations++
-    active++
+    registrations += 1
+    active += 1
     peak = Math.max(peak, active)
     try {
       return await original(cwd, args, options)
     } finally {
-      active--
+      active -= 1
     }
   })
   try {
@@ -8138,7 +8144,7 @@ test(
   async () => {
     let resolutions = 0
     const h = await conflictingReadmeHarness("conflict-setext", async ({ prompt }) => {
-      resolutions++
+      resolutions += 1
       await writeFile(
         join(checkoutOf(prompt), "bun.lock"),
         "mathmod and mathops\n=======\n\nBoth modules.\n",
@@ -8159,7 +8165,7 @@ test(
     const h = await conflictingReadmeHarness(
       "conflict-delete",
       async ({ prompt }) => {
-        resolutions++
+        resolutions += 1
         await rm(join(checkoutOf(prompt), "bun.lock"), { force: true })
         return "Resolved by deleting bun.lock."
       },
@@ -8208,7 +8214,7 @@ test(
       develop: DEVELOP,
       review: ACCEPT,
       resolve: async ({ prompt }) => {
-        resolutions++
+        resolutions += 1
         if (resolutions === 2) {
           throw new Error("Session.NotFoundError: conflict worker deleted")
         }
@@ -8226,7 +8232,7 @@ test(
     // reports a conflict without starting a real merge, so aborting it is a no-op.
     const merge = spyOn(gitModule, "mergeBranch").mockImplementation((cwd, branch, message) => {
       if (cwd === integration && isTaskLandingMerge(message)) {
-        planMerges++
+        planMerges += 1
         if (planMerges <= 2) {
           return Promise.resolve({
             code: 1,
@@ -8360,7 +8366,7 @@ async function simulateLandingConflicts(
   let merges = 0
   const merge = spyOn(gitModule, "mergeBranch").mockImplementation(async (cwd, branch, message) => {
     if (cwd === integration && isTaskLandingMerge(message)) {
-      merges++
+      merges += 1
       await hooks.onPlanMerge?.(merges)
       return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["bun.lock"] }
     }
@@ -8577,7 +8583,7 @@ test.each([
       if (cwd !== h.root || !refuse(args)) {
         return original(cwd, args, options)
       }
-      refused++
+      refused += 1
       if (strategy === "merge") {
         const at = args.indexOf("--no-ff") + 1
         await original(cwd, [...args.slice(0, at), "--no-commit", ...args.slice(at)], options)
@@ -8649,7 +8655,7 @@ test("a failed landed-checkout cleanup cannot split the landing record from the 
       path !== integration &&
       refused === 0
     ) {
-      refused++
+      refused += 1
       return Promise.reject(new Error("simulated worktree removal failure"))
     }
     return original(cwd, args, options)
@@ -9460,7 +9466,7 @@ test("an amendment architect that loses every replacement session refunds the es
       ordinal === 1 ? PROTECTED_CRITERION_REJECT() : verdictReply("ACCEPT"),
     finalIntegration: PROTECTED_CRITERION_REJECT,
     amendment: async ({ prompt }) => {
-      amendments++
+      amendments += 1
       if (amendments <= AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART) {
         throw new Error("Session.NotFoundError: amendment architect deleted")
       }

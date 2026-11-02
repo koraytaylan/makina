@@ -323,7 +323,9 @@ test("review findings return to a fresh architect with the accumulated evidence"
   let reviews = 0
   h.setWorker((role, text) => {
     if (role === "reviewer") {
-      return Promise.resolve(reviews++ === 0 ? REJECT : ACCEPT_REPAIR)
+      const first = reviews === 0
+      reviews += 1
+      return Promise.resolve(first ? REJECT : ACCEPT_REPAIR)
     }
     if (reviews > 0) {
       expect(text).toContain("Recover the stale baseline")
@@ -398,7 +400,7 @@ test("failed architect repair exhausts its bounded budget without spawning devel
     if (role === "architect") {
       return Promise.resolve(
         failedReport(
-          `baseline conflict, attempt ${++failures}`,
+          `baseline conflict, attempt ${(failures += 1)}`,
           ["inspect checkpoint"],
           ["original refusal remains"],
         ),
@@ -478,7 +480,9 @@ test("malformed completion is corrected once in the same architect session witho
     if (role === "reviewer") {
       return Promise.resolve(ACCEPT_REPAIR)
     }
-    if (attempts++ === 0) {
+    const first = attempts === 0
+    attempts += 1
+    if (first) {
       return Promise.resolve(
         JSON.stringify({
           status: "COMPLETE",
@@ -517,7 +521,9 @@ test("an annotated negative proof is corrected by its original reviewer, not ano
     if (role === "architect") {
       return Promise.resolve(`All proofs are complete: ${completeReport("Run recovered")}`)
     }
-    if (reviewTurns++ === 0) {
+    const first = reviewTurns === 0
+    reviewTurns += 1
+    if (first) {
       return Promise.resolve(JSON.stringify(review))
     }
     expect(text).toContain("Format correction only")
@@ -551,7 +557,9 @@ test.each(["exit code", "new expectation", "output", "targets", "mutation"])(
       if (role === "architect") {
         return completeReport("Claimed repair complete")
       }
-      if (turns++ === 0) {
+      const first = turns === 0
+      turns += 1
+      if (first) {
         return JSON.stringify(review)
       }
       if (kind === "exit code") {
@@ -630,7 +638,9 @@ test.each([true, false])(
       if (role === "reviewer") {
         return Promise.resolve(ACCEPT_REPAIR)
       }
-      if (turns++ === 0) {
+      const first = turns === 0
+      turns += 1
+      if (first) {
         return Promise.resolve(JSON.stringify(report))
       }
       expect(text).toContain("serialize that object losslessly as a JSON string")
@@ -680,16 +690,17 @@ test.each([
     }
     if (kind === "checkpoint edits") {
       await mkdir(join(h.root, ".makina/factory/0004-target"), { recursive: true })
+      reviewerWrites += 1
       await writeFile(
         join(h.root, ".makina/factory/0004-target/state.json"),
-        JSON.stringify({ unauthorized: ++reviewerWrites }),
+        JSON.stringify({ unauthorized: reviewerWrites }),
       )
       return ACCEPT_REPAIR
     }
     await mkdir(join(h.root, "docs/plans"), { recursive: true })
     await writeFile(
       join(h.root, "docs/plans/reviewer-drift.md"),
-      `unauthorized reviewer write ${++reviewerWrites}\n`,
+      `unauthorized reviewer write ${(reviewerWrites += 1)}\n`,
     )
     return ACCEPT_REPAIR
   })
@@ -1095,7 +1106,9 @@ test.each([
     if (role === "reviewer") {
       return Promise.resolve(ACCEPT_REPAIR)
     }
-    if (turns++ === 0) {
+    const first = turns === 0
+    turns += 1
+    if (first) {
       return Promise.resolve(JSON.stringify(original))
     }
     const attempted = (original.attempted as unknown[]).map((entry) =>
@@ -1134,7 +1147,9 @@ test("an architect format correction may serialize attempted records without fab
     if (role === "reviewer") {
       return Promise.resolve(ACCEPT_REPAIR)
     }
-    if (turns++ === 0) {
+    const first = turns === 0
+    turns += 1
+    if (first) {
       return Promise.resolve(JSON.stringify(original))
     }
     return Promise.resolve(JSON.stringify({ ...original, attempted: ['{"command":"probe"}'] }))
@@ -1159,7 +1174,9 @@ test("command output that merely prints an expectedExitCode cannot relabel a fai
     if (role === "architect") {
       return Promise.resolve(completeReport("Run recovered"))
     }
-    if (reviewTurns++ === 0) {
+    const first = reviewTurns === 0
+    reviewTurns += 1
+    if (first) {
       return Promise.resolve(JSON.stringify(review))
     }
     review.checks[1].expectedExitCode = 1
@@ -1425,7 +1442,11 @@ function failCoordinatorInterrupt(
 ): void {
   let calls = 0
   h.interrupt.mockImplementation((input) => {
-    if (input.sessionID !== "repair-child" || !failing.includes(++calls)) {
+    if (input.sessionID !== "repair-child") {
+      return Promise.resolve()
+    }
+    calls += 1
+    if (!failing.includes(calls)) {
       return Promise.resolve()
     }
     return Promise.reject(new Error("host interrupt rejected"))

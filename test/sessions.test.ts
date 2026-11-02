@@ -298,7 +298,7 @@ class Fake implements SessionApi {
   prompt(input: Record<string, unknown>): Promise<unknown> {
     this.prompts.push(input)
     if (this.failNext > 0) {
-      this.failNext--
+      this.failNext -= 1
       return Promise.reject(new Error("model hiccup"))
     }
     this.turns.push(["user", String(input.text ?? "")])
@@ -358,7 +358,7 @@ test("reports the tokens a turn's new messages spent exactly once across a re-re
   }
   let waits = 0
   api.wait = () => {
-    waits++
+    waits += 1
     return waits === 1 ? Promise.reject(new Error("wait transport failed")) : Promise.resolve()
   }
   const reported: TokenTotals[] = []
@@ -414,7 +414,7 @@ test("a deleted role session fails fast as a recoverable session loss", async ()
   api.context = () => Promise.reject(new Error("Session.NotFoundError: deleted by host"))
   let prompts = 0
   api.prompt = () => {
-    prompts++
+    prompts += 1
     return Promise.resolve({})
   }
   const failure = await promptAndExtract(api, "s1", "do a thing", {
@@ -442,7 +442,7 @@ test("completion retries do not resubmit already-admitted editing work", async (
   const api = new Fake()
   let waits = 0
   api.wait = () => {
-    waits++
+    waits += 1
     return waits === 1
       ? Promise.reject(new Error("wait transport failed"))
       : Promise.resolve(undefined)
@@ -484,7 +484,7 @@ function compactedTurn(outcome: TurnOutcome = "succeeded") {
   let prompts = 0
   api.prompt = () => {
     admitted = true
-    prompts++
+    prompts += 1
     return Promise.resolve({ id: request.id })
   }
   api.context = () =>
@@ -575,7 +575,7 @@ test("post-compaction observation retries preserve the original admission", asyn
   const context = h.api.context
   let reads = 0
   h.api.context = (input, options) => {
-    reads++
+    reads += 1
     return reads === 2 ? Promise.reject(new Error("context transport")) : context(input, options)
   }
   expect(
@@ -653,7 +653,7 @@ test("a transient baseline context read retries before any editing work is admit
   const context = api.context.bind(api)
   let reads = 0
   api.context = () => {
-    reads++
+    reads += 1
     return reads === 1 ? Promise.reject(new Error("context transport failed")) : context()
   }
   expect(await promptAndExtract(api, "s1", "work", { retries: 1, backoffMs: 1 })).toBe(
@@ -688,7 +688,7 @@ test.each(["assistant", "idle"])(
       return Promise.resolve({ id: "submitted" })
     }
     api.wait = () => {
-      waits++
+      waits += 1
       return Promise.resolve()
     }
     api.context = () =>
@@ -1032,7 +1032,7 @@ test.each(["developer", "reviewer", "architect", "orchestrator"])(
     const interrupted: string[] = []
     let waits = 0
     sessionApi.wait = (_input, options) => {
-      waits++
+      waits += 1
       if (waits > EXPIRED_WAIT_SLICES) {
         return Promise.resolve()
       }
@@ -1086,7 +1086,7 @@ test("unbounded turns retry transport failures without resubmitting admitted wor
   const api = new Fake()
   let waits = 0
   api.wait = () => {
-    waits++
+    waits += 1
     if (waits === 1) {
       return Promise.reject(new Error("wait transport failed"))
     }
@@ -1310,7 +1310,7 @@ test("hours-long work and completion retries have no overall deadline", async ()
   let waits = 0
   const interrupted: string[] = []
   sessionApi.wait = () => {
-    waits++
+    waits += 1
     now += HOURS_LONG_PROOF_MS
     return waits === 1 ? Promise.reject(new Error("temporary wait failure")) : Promise.resolve()
   }
@@ -1769,7 +1769,7 @@ describe("session-loss classification", () => {
   test("a deeply nested acyclic marker is still found", () => {
     const depth = 10_000
     let error: unknown = new Error("Session.NotFoundError: deleted")
-    for (let index = 0; index < depth; index++) {
+    for (let index = 0; index < depth; index += 1) {
       error = { message: `wrap ${index}`, cause: error }
     }
     expect(isSessionLostError(error)).toBe(true)

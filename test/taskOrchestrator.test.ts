@@ -191,7 +191,7 @@ test("a terminal result is idempotent and cannot rerun the task", async () => {
   await driveTaskOrchestrator(
     h.task,
     driver(() => {
-      advances++
+      advances += 1
       return Promise.resolve(COMPLETE)
     }),
   )
@@ -398,7 +398,7 @@ test.each([
   await driveTaskOrchestrator(
     h.task,
     driver(() => {
-      advances++
+      advances += 1
       return Promise.resolve(COMPLETE)
     }),
   )
@@ -437,7 +437,7 @@ test("claiming success without invoking task tools never causes main-chat fallba
     driveTaskOrchestrator(
       h.task,
       driver(() => {
-        advances++
+        advances += 1
         return Promise.resolve(COMPLETE)
       }),
     ),
@@ -642,7 +642,7 @@ test("an unconfirmed architect interrupt poisons the task even after the checkou
     driveTaskOrchestrator(
       h.task,
       driver(() => {
-        advances++
+        advances += 1
         return Promise.resolve(COMPLETE)
       }),
     ),
@@ -870,7 +870,7 @@ test("an action is refused before admission once the coordinator's run signal is
     driveTaskOrchestrator(
       h.task,
       driver(() => {
-        advances++
+        advances += 1
         return Promise.resolve(COMPLETE)
       }),
     ),

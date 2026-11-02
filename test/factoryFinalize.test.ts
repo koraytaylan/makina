@@ -107,7 +107,7 @@ test("a stop observed after every task landed stops before integration and persi
   let reads = 0
   const signal = {
     get aborted() {
-      reads++
+      reads += 1
       return reads > 1
     },
     reason: new Error(cause),

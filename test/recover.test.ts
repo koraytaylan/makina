@@ -544,7 +544,9 @@ test("repair drives a partial success back to an architect, fixes the run, and o
       })
       return `Independently verified.\n\`\`\`json\n${review}\n\`\`\`\nReview finished.`
     }
-    if (passes++ > 0) {
+    const hadPass = passes > 0
+    passes += 1
+    if (hadPass) {
       expect(text).toContain("Implementation cannot resume safely")
       await recoverFactoryRun(h.root, "4")
     }

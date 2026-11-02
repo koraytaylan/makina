@@ -606,7 +606,7 @@ const TRUNCATED_FINISHES: ReadonlySet<string> = new Set(["length", "content-filt
  * An errored or tool-call-only latest message yields undefined, not an older reply.
  */
 function extractAssistantText(messages: readonly TranscriptMessage[]): AssistantReply | undefined {
-  for (let i = messages.length - 1; i >= 0; i--) {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i] as Message
     if (message.type === "assistant" && message.id) {
       if (message.error || message.finish === "tool-calls") {

@@ -225,8 +225,8 @@ test("batch reviews run concurrently up to the configured limit and findings kee
   const verdict = await boundedIntegrationReview(
     { ...h, concurrency: PARALLEL_BATCHES },
     async (request) => {
-      calls++
-      active++
+      calls += 1
+      active += 1
       peak = Math.max(peak, active)
       if (active === PARALLEL_BATCHES) {
         releaseWave()
@@ -236,7 +236,7 @@ test("batch reviews run concurrently up to the configured limit and findings kee
       await new Promise((resolve) =>
         setTimeout(resolve, index === 0 || index === total - 1 ? SLOW_REVIEW_MS : FAST_REVIEW_MS),
       )
-      active--
+      active -= 1
       return index === 0 || index === total - 1
         ? { verdict: "REJECT", findings: [{ title: `defect-${index}` }] }
         : accept(request)
@@ -283,7 +283,7 @@ test("early and late rejections are both collected on the full snapshot with the
   const total = splitIntegrationMaterial(h.packet).length
   let calls = 0
   const result = await boundedIntegrationReview(h, (request) => {
-    calls++
+    calls += 1
     if (calls !== 1 && calls !== total) {
       return accept(request)
     }
@@ -314,7 +314,7 @@ test("an invalid later verdict retains earlier findings but cannot claim full re
   const h = await fixture()
   let calls = 0
   const verdict = await boundedIntegrationReview(h, () => {
-    calls++
+    calls += 1
     return calls === 1 ? { verdict: "REJECT", findings: [{ title: "known real defect" }] } : null
   })
   expect(calls).toBe(splitIntegrationMaterial(h.packet).length)
@@ -367,7 +367,7 @@ test.each(["missing", "wrong", "oversized", "blank"])(
     let calls = 0
     await expect(
       boundedIntegrationReview(h, (request) => {
-        calls++
+        calls += 1
         return {
           ...accept(request),
           review_id: kind === "missing" ? undefined : kind === "wrong" ? "stale" : request.id,
@@ -410,7 +410,7 @@ test("transport failure and cancellation never reuse accepted partial coverage",
   let calls = 0
   await expect(
     boundedIntegrationReview(h, () => {
-      calls++
+      calls += 1
       throw new Error("provider.invalid-request HTTP 413")
     }),
   ).rejects.toThrow("HTTP 413")
@@ -426,7 +426,7 @@ test("transport failure and cancellation never reuse accepted partial coverage",
   expect(
     (
       await boundedIntegrationReview(h, (request) => {
-        fresh++
+        fresh += 1
         return accept(request)
       })
     )?.verdict,
@@ -546,8 +546,11 @@ test("a slow batch never stalls queued batches that an idle reviewer could take"
           setTimeout(() => reject(new Error("queued batches stalled")), STALL_LIMIT_MS),
         ),
       ])
-    } else if (request.label.startsWith("batch") && ++othersDone === total - 1) {
-      releaseSlow()
+    } else if (request.label.startsWith("batch")) {
+      othersDone += 1
+      if (othersDone === total - 1) {
+        releaseSlow()
+      }
     }
     return accept(request)
   })
