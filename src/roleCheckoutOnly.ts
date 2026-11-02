@@ -57,7 +57,10 @@ const TOOLCHAIN_HOMES: readonly (readonly [string, string])[] = [
 /** Home-relative Git configuration a checkout-only shell reads, so Git keeps the user's identity. */
 const GIT_CONFIGURATION: readonly string[][] = [[".gitconfig"], [".config", "git"]]
 
-/** This plugin's own code, which no role reaches. */
+/**
+ * This plugin's own source tree, which no role reaches. The Claude hook program and the modules it imports
+ * live here, so a role may neither read nor write it: a rewritten hook would decide every later call.
+ */
 const PLUGIN_CODE_ROOT = resolve(import.meta.dir, "..")
 
 /**
@@ -293,3 +296,5 @@ export function checkoutOnlyVariables(scope: {
   }
   return variables
 }
+
+export { PLUGIN_CODE_ROOT }

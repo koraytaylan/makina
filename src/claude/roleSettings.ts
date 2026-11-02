@@ -3,13 +3,13 @@
  * enforcement hook, the loopback MCP config, and the flags assembled from a role's rules.
  */
 
-import { resolve } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { canonicalPathSync } from "../fsPath.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { inPathTree } from "../planPaths.ts"
+import { PLUGIN_CODE_ROOT } from "../roleCheckoutOnly.ts"
 import { shellQuote } from "../roleConfinement.ts"
 import { BEARER_SCHEME, LOOPBACK_HOST, ROLE_SESSION_HEADER } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
@@ -21,11 +21,6 @@ import { MAX_RULES_FILE_BYTES, parseRoleRulesFile, permittedTools } from "./role
  */
 const HOOK_TIMEOUT_SECONDS = 30
 const HOOK_PROGRAM = fileURLToPath(new URL("./roleHook.ts", import.meta.url))
-/**
- * The plugin's own source tree. The hook program and the modules it imports live here, so a role
- * may neither read nor write it: a rewritten hook would decide every later call of every role.
- */
-const PLUGIN_CODE_ROOT = resolve(import.meta.dir, "..", "..")
 const HOOK_EVENT = "PreToolUse"
 /** The hook setting that makes a crashed, unreadable or timed-out run block the call (Claude Code 2.1.295 or later). */
 const HOOK_FAILURE_BLOCKS = "block"
@@ -150,6 +145,5 @@ export {
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,
   HOOK_TIMEOUT_SECONDS,
-  PLUGIN_CODE_ROOT,
   roleFlags,
 }
