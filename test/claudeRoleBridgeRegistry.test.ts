@@ -161,6 +161,12 @@ test("a host_facts call without the bridge token is unauthorized, and the store 
   expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
 })
 
+test("the host_facts invalid-arguments refusal names the three exact fields the check requires", () => {
+  expect(FACTS_INVALID_MESSAGE).toBe(
+    `host_facts arguments must be exactly model, effort and token, with model and effort text of 1 to ${MAX_FACT_LENGTH} characters`,
+  )
+})
+
 test("host_facts arguments that are not exactly the two bounded facts are invalid, and the store keeps its facts", () => {
   const store = createMainSessionFacts()
   store.record(factsArgs(FACTS_TOKEN), FACTS_TOKEN)
