@@ -475,7 +475,8 @@ async function owningCheckoutRoot(cwd: string): Promise<string> {
   if (result.code !== 0) {
     throw exitFailure(COMMON_DIR_QUERY, cwd, result)
   }
-  return ownerOfQuery(result) ?? repositoryRoot(cwd)
+  const common = result.stdout.trim()
+  return (await mainWorkTreeSharing(cwd, common)) ?? ownerOfQuery(result) ?? repositoryRoot(cwd)
 }
 
 /**
@@ -492,7 +493,8 @@ function ownerOfQuery(result: RunResult): string | undefined {
 
 /**
  * The shared Git directory of the repository containing `cwd` together with its main working tree. The
- * `--git-common-dir` query runs once; the owner is the parent of a common directory named `.git`, and for
+ * `--git-common-dir` query runs once; the owner is `cwd`'s own work tree when `cwd` is the main working tree, else
+ * the parent of a common directory named `.git`, and for
  * a separate Git directory (named otherwise) the main working tree its `core.worktree` records, never the
  * checkout `cwd` is in, which may be a linked worktree.
  * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics, including outside a work tree;
@@ -506,8 +508,25 @@ async function commonDirectoryAndOwner(
     throw exitFailure(COMMON_DIR_QUERY, cwd, result)
   }
   const common = result.stdout.trim()
-  const owner = ownerOfQuery(result) ?? (await recordedMainWorktree(cwd, common))
+  const owner =
+    (await mainWorkTreeSharing(cwd, common)) ??
+    ownerOfQuery(result) ??
+    (await recordedMainWorktree(cwd, common))
   return { common, owner }
+}
+
+/**
+ * The work tree `cwd` is when `cwd` is a main working tree whose own Git directory is `common`, which names it
+ * even when the Git directory's parent is not that tree (a separate Git directory named `.git`). Undefined for a
+ * linked worktree, whose Git directory lies under `common`.
+ */
+async function mainWorkTreeSharing(cwd: string, common: string): Promise<string | undefined> {
+  const inside = await git(cwd, ["rev-parse", "--is-inside-work-tree"])
+  if (inside.code !== 0 || inside.stdout.trim() !== "true") {
+    return undefined
+  }
+  const gitDir = await git(cwd, ["rev-parse", "--path-format=absolute", "--absolute-git-dir"])
+  return gitDir.code === 0 && gitDir.stdout.trim() === common ? tryRepositoryRoot(cwd) : undefined
 }
 
 /** The key Git reads for a separate Git directory's main working tree. */

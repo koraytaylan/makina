@@ -382,6 +382,22 @@ test("a separate Git directory that records no main working tree is refused, nev
   )
 })
 
+test("a main working tree whose separate Git directory is named .git is owned by itself, never by the directory's parent", async () => {
+  const base = await realpath(await scratchDirectory())
+  const main = join(base, "proj")
+  const gitDir = join(base, "store", ".git")
+  await mkdir(main)
+  await mkdir(join(base, "store"))
+  await gitOk(main, ["init", "-q", "--separate-git-dir", gitDir])
+  await gitOk(main, ["config", "user.email", "test@example.invalid"])
+  await gitOk(main, ["config", "user.name", "test"])
+  await gitOk(main, ["config", "commit.gpgsign", "false"])
+  await writeFile(join(main, "README"), "readme\n")
+  await commitAll(main, "test: init")
+  expect(await commonDirectoryAndOwner(main)).toEqual({ common: gitDir, owner: main })
+  expect(await owningCheckoutRoot(main)).toBe(main)
+})
+
 test("a recorded main working tree that is gone fails closed, naming its path", async () => {
   const { main, gitDir } = await separateGitDirectory()
   await gitOk(main, ["--git-dir", gitDir, "config", "core.worktree", main])
