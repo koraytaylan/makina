@@ -805,6 +805,11 @@ function dashboardDetail(options: {
   if (options.item?.kind === "tasks" || options.item?.kind === "workstream") {
     return taskBranchDetail(options.item, options.view)
   }
+  return planDetailLines(plan).join("\n")
+}
+
+/** The summary lines of a plan's detail page; an optional field's line appears only when the field is set. */
+function planDetailLines(plan: DashboardPlan): string[] {
   return [
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
@@ -816,9 +821,7 @@ function dashboardDetail(options: {
     (plan.tokens && `**Tokens:** ${formatTokenBreakdown(plan.tokens)}`) || "",
     (plan.outcome !== "—" && `**Outcome:** ${plan.outcome}`) || "",
     (plan.readError && `**Unreadable:** ${plan.readError}`) || "",
-  ]
-    .filter(Boolean)
-    .join("\n")
+  ].filter(Boolean)
 }
 
 function taskBranchDetail(item: TreeItem, view?: PlanTimeline): string {
@@ -1303,6 +1306,20 @@ function moveDashboardSelection(options: DashboardKeyOptions, delta: number): vo
   }
 }
 
+/** Tab enters a selected timeline, and otherwise moves focus between the plans and details panes. */
+function switchDashboardPane(options: DashboardKeyOptions): void {
+  if (options.focusedPane() === "plans" && options.activeItem()?.kind === "timeline") {
+    options.timeline.enter()
+    return
+  }
+  options.setFocusedPane((value) => {
+    if (value === "plans") {
+      return "details"
+    }
+    return "plans"
+  })
+}
+
 function dashboardNavigationCommands(options: DashboardKeyOptions) {
   const { props, activeItem, treeItems, collapseSelected } = options
   const { focusedPane, setFocusedPane } = options
@@ -1311,18 +1328,7 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
       id: "makina.dashboard.pane",
       title: "Switch dashboard pane",
       bind: "tab",
-      run: () => {
-        if (focusedPane() === "plans" && activeItem()?.kind === "timeline") {
-          options.timeline.enter()
-        } else {
-          setFocusedPane((value) => {
-            if (value === "plans") {
-              return "details"
-            }
-            return "plans"
-          })
-        }
-      },
+      run: () => switchDashboardPane(options),
     },
     {
       id: "makina.dashboard.plan.previous",
