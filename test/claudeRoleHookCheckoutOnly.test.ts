@@ -63,3 +63,14 @@ test("a checkout-only role reads a tree its role variables name readable, and ed
   })
   expect((await ask(f, "Read", { [FILE_PATH]: blocked })).decision).toBe("deny")
 })
+
+test("a checkout-only role with no confinement refuses every file read and search, since it reaches no checkout", async () => {
+  const f = await fixture(CHECKOUT_ONLY_REVIEWER, false)
+  const outside = join(f.root, "README.md")
+  const refused = await ask(f, "Read", { [FILE_PATH]: outside })
+  expect(refused.decision).toBe("deny")
+  expect(String(refused.reason)).toContain(`${outside} is outside your checkout`)
+  expect((await ask(f, "Grep", { pattern: "x", path: "/etc" })).decision).toBe("deny")
+  expect((await ask(f, "Glob", { pattern: "../**" })).decision).toBe("deny")
+  expect((await ask(f, "Read", { [FILE_PATH]: "README.md" })).decision).toBe("deny")
+})

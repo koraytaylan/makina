@@ -156,6 +156,17 @@ function ruleCandidates(target: string, root: string): string[] {
 }
 
 /**
+ * The refusal a checkout-only role gets for a path outside its checkout and readable trees. A role with no
+ * confinement has no recorded checkout, so nothing is inside one and the refusal names none.
+ */
+function checkoutOnlyPathRefusal(path: string, confinement: RoleRulesFile["confinement"]): string {
+  if (confinement === null) {
+    return `${path} is outside your checkout, and this role has no recorded checkout to read from; work from your packet and the files in it`
+  }
+  return outsideCheckoutRefusal(path, confinement)
+}
+
+/**
  * Judges one path a file tool reaches: protected state first, then the write-confinement refusals, then the
  * rules. The rules match a path inside the role's checkout by its checkout-relative name, so a leading `**`
  * cannot reach outside the checkout; a path outside it is covered only by a blanket rule. The role's own
@@ -187,8 +198,8 @@ async function judgePath(
   }
   // A checkout-only role reaches nothing outside its own checkout but reads its readable trees.
   const readable = action !== "edit" && (await inReadableTree(target, processEnvironment))
-  if (file.confinement !== null && confinesToCheckout(file.rules) && !ownCheckout && !readable) {
-    return refuse(outsideCheckoutRefusal(path, file.confinement))
+  if (confinesToCheckout(file.rules) && !ownCheckout && !readable) {
+    return refuse(checkoutOnlyPathRefusal(path, file.confinement))
   }
   // An edit of a role with no confinement has no checkout to write under, so it is refused, as Bash is.
   if (action === "edit") {

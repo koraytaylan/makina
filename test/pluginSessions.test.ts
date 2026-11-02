@@ -691,3 +691,65 @@ test("the OpenCode adapter reads sessions and transcripts into the host-neutral 
     { type: "idle", id: "i1", outcome: "failed", error: { type: "provider.failed" } },
   ])
 })
+
+test("a checkout-only role with no recorded checkout refuses its file reads rather than running them unjudged", async () => {
+  const unconfinedSession = "unconfined-checkout-only" as ToolContext["sessionID"]
+  let executed = 0
+  const tools = new Map<
+    string,
+    (input: unknown, execution: Pick<ToolContext, "sessionID">) => unknown
+  >()
+  const handle = { dispose: () => Promise.resolve() }
+  const context = {
+    session: { hook: () => Promise.resolve(handle), prompt: () => Promise.resolve() },
+    shell: { hook: () => Promise.resolve(handle) },
+    tool: {
+      transform: (apply: (editor: unknown) => void) => {
+        apply({
+          namespace: () => undefined,
+          add: () => undefined,
+          update: (name: string, edit: (tool: { execute: unknown }) => void) => {
+            const tool = {
+              execute: () => {
+                executed += 1
+                return "ran"
+              },
+            }
+            edit(tool)
+            tools.set(
+              name,
+              tool.execute as (
+                input: unknown,
+                execution: Pick<ToolContext, "sessionID">,
+              ) => unknown,
+            )
+          },
+        })
+        return Promise.resolve(handle)
+      },
+    },
+  } as unknown as PluginContext
+  const adapter = await pluginSessions(context)
+  cleanups.push(adapter.dispose)
+  const sessions = registryView().sessions as Map<string, unknown>
+  sessions.set(unconfinedSession, {
+    owner: Symbol("fixture"),
+    variables: {},
+    checkoutOnly: {},
+  })
+  try {
+    const read = tools.get("read")
+    expect(read).toBeDefined()
+    const execution = { sessionID: unconfinedSession }
+    const input = { filePath: "/elsewhere/secret.txt" }
+    await expect(Promise.resolve(read?.(input, execution))).rejects.toThrow(
+      "has no recorded checkout",
+    )
+    await expect(Promise.resolve(tools.get("edit")?.(input, execution))).rejects.toThrow(
+      "has no recorded checkout",
+    )
+    expect(executed).toBe(0)
+  } finally {
+    sessions.delete(unconfinedSession)
+  }
+})

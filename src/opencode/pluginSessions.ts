@@ -7,6 +7,7 @@ import type { ToolEditor } from "@opencode/plugin/promise/tool"
 import { checkoutSnapshot } from "../checkoutSnapshot.ts"
 import { clearOldContext } from "../contextBudget.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
+import { refusalOf } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
@@ -222,9 +223,11 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
         const { execute } = tool
         tool.execute = async (input, execution) => {
           const role = registry.sessions.get(execution.sessionID)
-          if (role?.confinement) {
+          if (role) {
             await assertCheckoutOnly(role, input, { allowed: [], glob: false })
-            await assertConfinedWrite(input, role.confinement)
+            if (role.confinement) {
+              await assertConfinedWrite(input, role.confinement)
+            }
           }
           return execute(input, execution)
         }
@@ -258,10 +261,18 @@ async function assertCheckoutOnly(
   input: unknown,
   scope: { allowed: readonly string[]; glob: boolean },
 ): Promise<void> {
-  if (!(role.checkoutOnly && role.confinement && isPlainRecord(input))) {
+  if (!(role.checkoutOnly && isPlainRecord(input))) {
     return
   }
-  const { checkout } = role.confinement
+  const { confinement } = role
+  if (confinement === undefined) {
+    throw new Error(
+      refusalOf(
+        "a checkout-only role has no recorded checkout, so its file tool call cannot be judged against one",
+      ),
+    )
+  }
+  const { checkout } = confinement
   let base = checkout
   const named = input.path ?? input.filePath
   if (typeof named === "string") {
@@ -272,7 +283,6 @@ async function assertCheckoutOnly(
     // An absolute pattern names its own directory; a relative one, `..` steps included, climbs from the base.
     paths.push(resolvePath(checkout, base, globStaticDirectory(input.pattern)))
   }
-  const { confinement } = role
   const refusals = await Promise.all(
     paths.map((path) => checkoutOnlyRefusal(path, checkout, confinement, scope.allowed)),
   )
