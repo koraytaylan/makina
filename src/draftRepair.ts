@@ -26,7 +26,7 @@ const DRAFT_REFERENCE_PATTERN =
 const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
 
 /** The planning batch a repair targets and every plan that batch must make approvable. */
-export interface DraftRepairScope {
+interface DraftRepairScope {
   record: PlanningRecord
   targets: string[]
 }

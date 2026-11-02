@@ -2,10 +2,19 @@
 
 import type { TokenTotals } from "./tokenUsage.ts"
 
+type TaskKind = (typeof TASK_KINDS)[number]
+
+type ImplementationRole = (typeof IMPLEMENTATION_ROLES)[number]
+
+/** Latest implementation context, retained across verification and checkpoint resumes. */
+interface TaskImplementation {
+  role: ImplementationRole
+  instructions: string
+  report: string
+}
+
 /** Every task packet kind; the single source for {@link TaskKind}. */
 export const TASK_KINDS = ["task", "chore"] as const
-
-export type TaskKind = (typeof TASK_KINDS)[number]
 
 /** Whether a frontmatter value is one of the {@link TASK_KINDS}. */
 export function isTaskKind(value: unknown): value is TaskKind {
@@ -22,8 +31,6 @@ export type ToolCalling = "code-mode" | "direct"
 
 /** Every role that may own a task's implementation; the single source for {@link ImplementationRole}. */
 export const IMPLEMENTATION_ROLES = ["developer", "architect"] as const
-
-export type ImplementationRole = (typeof IMPLEMENTATION_ROLES)[number]
 
 /** Whether a frontmatter value is one of the {@link IMPLEMENTATION_ROLES}. */
 export function isImplementationRole(value: unknown): value is ImplementationRole {
@@ -200,13 +207,6 @@ export interface DeveloperFailure {
   instructions: string
   report: string
   evidence: string
-}
-
-/** Latest implementation context, retained across verification and checkpoint resumes. */
-export interface TaskImplementation {
-  role: ImplementationRole
-  instructions: string
-  report: string
 }
 
 /** Every resumable task stage; the single source for `TaskCheckpoint["stage"]`. */

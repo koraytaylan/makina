@@ -21,6 +21,21 @@ import { foldSequentially } from "./sequential.ts"
  * @throws {Error} Naming the missing ancestry when the histories are disjoint, or
  * carrying Git's diagnostics for any other failure, so review always fails closed.
  */
+/** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
+interface TaskReviewDiff {
+  head: string
+  base: string
+  bases: string[]
+  diff: string
+}
+
+/** A review baseline: the virtual base every review diff is measured from, and the bases it merges. */
+interface ReviewBaseline {
+  head: string
+  base: string
+  bases: string[]
+}
+
 async function mergeBases(worktree: string, left: string, right: string): Promise<string[]> {
   const args = ["merge-base", "--all", left, right]
   const result = await git(worktree, args)
@@ -60,26 +75,11 @@ function omittedReviewPath(path: string, planPath: string): boolean {
   return inPathTree(path, planPath) || isLockfile(path)
 }
 
-/** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
-export interface TaskReviewDiff {
-  head: string
-  base: string
-  bases: string[]
-  diff: string
-}
-
 /**
  * Raised when the best common ancestors of a review cannot be combined into one
  * baseline without a conflict outside the plan record, so no review diff exists.
  */
 export class AmbiguousReviewBaseline extends Error {}
-
-/** A review baseline: the virtual base every review diff is measured from, and the bases it merges. */
-export interface ReviewBaseline {
-  head: string
-  base: string
-  bases: string[]
-}
 
 /**
  * Combine ALL best ancestors of the plan integration tip and `head` into one

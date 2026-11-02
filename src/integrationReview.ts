@@ -932,7 +932,6 @@ export {
   DIRECT_REVIEW_LABEL,
   integrationReceiptInstructions,
   MAX_INTEGRATION_PACKET_BYTES,
-  MAX_LEDGER_RECEIPTS,
   parseIntegrationDecision,
   partitionIntegrationMaterial,
   RECEIPT_SUMMARY_BYTES,

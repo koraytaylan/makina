@@ -2,7 +2,7 @@ import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemp
 import { errorMessage } from "./errorMessage.ts"
 
 /** Durable record of one repair attempt under the factory state. */
-export function recordRepairAttempt(root: string, record: Record<string, unknown>): Promise<void> {
+function recordRepairAttempt(root: string, record: Record<string, unknown>): Promise<void> {
   return writeAttemptRecord(attemptRecordDirectory(root, "repairs"), record)
 }
 
