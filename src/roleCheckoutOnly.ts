@@ -3,8 +3,7 @@
  * tools reach nothing outside the checkout, and its shell runs in a bubblewrap
  * sandbox that sees only the checkout, its Git directories, its build directory,
  * the Git configuration, the toolchains it builds with, the trees its spawn names
- * readable and, when Git there signs, the signing sockets and GnuPG home. Roles once spent
- * thousands of tool calls in the plugin's own code and the host's database.
+ * readable and, when Git there signs, the signing sockets and GnuPG home.
  */
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
