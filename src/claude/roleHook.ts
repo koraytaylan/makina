@@ -179,7 +179,8 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
  * The sandboxed form of a confined role's Bash `command`. A checkout-only role (confinesToCheckout) sees
  * only its own trees and its build directory, with the protected state masked wherever it lies; any other
  * confined role sees the system with the protected state masked. Without bubblewrap the command runs under
- * the plain write confinement, guarded so a change to the main working tree is refused (the role keeps its shell).
+ * the plain write confinement, guarded so a change to the main working tree is refused (the role keeps its shell);
+ * its reads are not masked there, since masking needs the sandbox.
  */
 async function roleShellCommand(
   command: string,
