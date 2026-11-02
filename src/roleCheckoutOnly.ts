@@ -9,8 +9,8 @@
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
 import process from "node:process"
-import { existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
-import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
+import { existingCanonicalEntries, existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
+import { canonicalPath } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
   type CheckoutOnlyShellScope,
@@ -180,15 +180,9 @@ async function checkoutOnlyHiddenRoots(confinement: Confinement): Promise<string
   if (confinement.repository !== confinement.checkout) {
     candidates.push(confinement.repository)
   }
-  const found = await Promise.all(
-    candidates.map(async (raw) => {
-      const path = await canonicalPath(raw)
-      return { path, stats: await lstatIfPresent(path) }
-    }),
-  )
-  const roots = [
-    ...new Set(found.filter(({ stats }) => stats?.isDirectory()).map(({ path }) => path)),
-  ]
+  const roots = (await existingCanonicalEntries(candidates))
+    .filter(({ stats }) => stats.isDirectory())
+    .map(({ path }) => path)
   return roots.filter((root) => !roots.some((other) => other !== root && inPathTree(root, other)))
 }
 /** The build directory a role's execution variables name, which a checkout-only shell keeps writable. */

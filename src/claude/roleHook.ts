@@ -9,7 +9,8 @@ import { fileURLToPath } from "node:url"
 import { checkoutState } from "../checkoutSnapshot.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { BASH_PROGRAM } from "../execution.ts"
-import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.ts"
+import { existingCanonicalEntries } from "../existingPaths.ts"
+import { readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {
@@ -127,20 +128,13 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
  * its canonical location, since bubblewrap cannot mount over a symbolic link.
  */
 async function confinementMasks(protectedPaths: readonly string[]): Promise<ConfinementMask[]> {
-  const found = await Promise.all(
-    protectedPaths.map(async (raw): Promise<ConfinementMask | undefined> => {
-      const path = await canonicalPath(raw)
-      const stats = await lstatIfPresent(path)
-      if (stats === undefined) {
-        return undefined
-      }
-      if (stats.isDirectory()) {
-        return { path, kind: "directory" }
-      }
-      return { path, kind: "file" }
-    }),
-  )
-  return found.filter((mask): mask is ConfinementMask => mask !== undefined)
+  const entries = await existingCanonicalEntries(protectedPaths)
+  return entries.map(({ path, stats }): ConfinementMask => {
+    if (stats.isDirectory()) {
+      return { path, kind: "directory" }
+    }
+    return { path, kind: "file" }
+  })
 }
 
 /**
