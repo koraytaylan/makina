@@ -8,6 +8,7 @@ import {
   CHECKOUT_ONLY_RULE,
   checkoutOnlyRefusal,
   checkoutOnlySandboxAvailable,
+  globStaticDirectory,
 } from "../src/roleCheckoutOnly.ts"
 import type { Confinement } from "../src/roleConfinement.ts"
 import { removeRoleHookFixtures } from "./claudeRoleHarness.ts"
@@ -64,6 +65,20 @@ test("a checkout-only refusal is a host refusal whose reason names the path it r
   expect(isRefusal(String(message))).toBe(true)
   expect(refusalReason(String(message))).toStartWith(`${outside} is outside your checkout`)
   expect(String(message).split("refused:")).toHaveLength(2)
+})
+
+test("a glob inside a checkout whose path holds a bracket or brace closer is still admitted", async () => {
+  const root = await realpath(await scratch())
+  const checkout = join(root, "b]x", "repo")
+  await mkdir(join(checkout, "src"), { recursive: true })
+  const confinement: Confinement = {
+    checkout,
+    repository: root,
+    gitDirectory: checkout,
+    commonDirectory: join(root, "git"),
+  }
+  const pattern = join(checkout, "src", "*.ts")
+  expect(await checkoutOnlyRefusal(globStaticDirectory(pattern), root, confinement)).toBeUndefined()
 })
 
 /** Permission bits of a directory no one may enter, so a path under it cannot be resolved. */

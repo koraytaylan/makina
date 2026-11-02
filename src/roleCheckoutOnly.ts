@@ -29,7 +29,6 @@ import {
   toolchainPaths,
   toolchainsVariable,
 } from "./toolchains.ts"
-import { GLOB_CHARACTER_PATTERN } from "./touchClaims.ts"
 import type { PermissionRule } from "./types.ts"
 
 /** A trailing `bin` directory of a `PATH` entry, which a toolchain root drops. */
@@ -209,6 +208,14 @@ function roleBuildDirectories(variables: Readonly<Record<string, string | undefi
   }
   return [dirname(scratch)]
 }
+
+/**
+ * The characters that open a glob's dynamic part: a wildcard, a character class or a brace alternation. A
+ * bare `]` or `}` is literal to a glob matcher, so a path holding one keeps its directory (the claim grammar's
+ * wider set, touchClaims' GLOB_CHARACTER_PATTERN, judges plan touches and stays separate).
+ */
+const GLOB_WILDCARD_PATTERN = /[*?[{]/u
+
 /** The role variable carrying the trees outside its checkout a role reads, `PATH`-delimited. */
 const ROLE_READABLE_VARIABLE = "MAKINA_ROLE_READABLE"
 /**
@@ -260,11 +267,11 @@ export function outsideCheckoutRefusal(path: string, confinement: Confinement): 
 }
 
 /**
- * The directory a glob `pattern` can match nothing outside of: its text before the first special
+ * The directory a glob `pattern` can match nothing outside of: its text before the first wildcard
  * character, cut back to the last separator. A pattern with no static directory searches its base.
  */
 export function globStaticDirectory(pattern: string): string {
-  const special = pattern.search(GLOB_CHARACTER_PATTERN)
+  const special = pattern.search(GLOB_WILDCARD_PATTERN)
   let literal = pattern
   if (special !== -1) {
     literal = pattern.slice(0, special)
@@ -357,4 +364,4 @@ export function checkoutOnlyVariables(scope: {
   return variables
 }
 
-export { CLAUDE_HOME_DIRECTORY, PLUGIN_CODE_ROOT }
+export { CLAUDE_HOME_DIRECTORY, GLOB_WILDCARD_PATTERN, PLUGIN_CODE_ROOT }

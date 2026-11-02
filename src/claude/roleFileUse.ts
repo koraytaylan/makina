@@ -9,9 +9,13 @@ import { env as hostEnvironment } from "node:process"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
-import { confinesToCheckout, inReadableTree, outsideCheckoutRefusal } from "../roleCheckoutOnly.ts"
+import {
+  confinesToCheckout,
+  GLOB_WILDCARD_PATTERN,
+  inReadableTree,
+  outsideCheckoutRefusal,
+} from "../roleCheckoutOnly.ts"
 import { confinementRefusal, sharedGitRefusal } from "../roleConfinement.ts"
-import { GLOB_CHARACTER_PATTERN } from "../touchClaims.ts"
 import { type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
 
 /** The tool call the hook reads from Claude Code's stdin, under camelCase names. */
@@ -128,7 +132,7 @@ function expandBraces(pattern: string): string[] | undefined {
 function staticPrefix(pattern: string): string {
   const fixed: string[] = []
   for (const segment of pattern.split("/")) {
-    if (GLOB_CHARACTER_PATTERN.test(segment)) {
+    if (GLOB_WILDCARD_PATTERN.test(segment)) {
       break
     }
     fixed.push(segment)
