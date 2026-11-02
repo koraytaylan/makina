@@ -66,7 +66,8 @@ test(
 test("a start whose exit lands while its pid record is written keeps the record when the group could not be signalled", async () => {
   const root = await realpath(await scratch())
   const executable = await writeClaudeLauncher(root)
-  const spec = stubSpec(root, SESSION_ID)
+  // A fresh session id keeps this start clear of any role another test left tracked under SESSION_ID.
+  const spec = stubSpec(root, crypto.randomUUID())
   const groups: number[] = []
   let exitSignalled = (): void => undefined
   const exitSeen = new Promise<void>((resolve) => {
