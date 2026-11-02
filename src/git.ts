@@ -1140,6 +1140,7 @@ export {
   diffOmittingLockfiles,
   exitFailure,
   FACTORY_STATE_PATH,
+  GIT_CONFIG_UNSET_EXIT_CODE,
   git,
   gitCommonDir,
   gitOk,

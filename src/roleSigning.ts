@@ -6,14 +6,11 @@
 import { join } from "node:path"
 import process from "node:process"
 import { existingCanonicalPaths } from "./existingPaths.ts"
-import { git } from "./git.ts"
+import { GIT_CONFIG_UNSET_EXIT_CODE, git } from "./git.ts"
 import { type Confinement, USER_RUNTIME_ROOT } from "./roleConfinement.ts"
 
 /** A leading `~/` of a configured key path, which Git expands to the home directory. */
 const LEADING_TILDE = /^~(?=\/)/u
-
-/** The exit status `git config --get` gives for a key that is not set: the one absence it reports. */
-const GIT_CONFIG_UNSET = 1
 
 /**
  * One Git setting in `checkout`, or empty when it is unset. Any other failure, such as an unreadable or
@@ -22,7 +19,7 @@ const GIT_CONFIG_UNSET = 1
  */
 async function gitSetting(checkout: string, args: string[]): Promise<string> {
   const result = await git(checkout, ["config", ...args])
-  if (result.code === GIT_CONFIG_UNSET) {
+  if (result.code === GIT_CONFIG_UNSET_EXIT_CODE) {
     return ""
   }
   if (result.code !== 0) {
