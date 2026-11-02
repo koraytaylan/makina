@@ -9,7 +9,6 @@ import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-  CLAUDE_HOME_DIRECTORY,
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
@@ -22,6 +21,7 @@ import {
   roleConfinement,
   type SandboxProbe,
 } from "../src/roleConfinement.ts"
+import { CLAUDE_HOME_DIRECTORY } from "../src/roleHomeTrees.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import {

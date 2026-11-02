@@ -10,7 +10,7 @@ import {
   ROLE_RECORD_MALFORMED,
 } from "../src/claude/roleProcessStart.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../src/fsPath.ts"
-import { CLAUDE_HOME_DIRECTORY } from "../src/roleCheckoutOnly.ts"
+import { CLAUDE_HOME_DIRECTORY } from "../src/roleHomeTrees.ts"
 import { signalProcessGroup } from "../src/runShell.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {

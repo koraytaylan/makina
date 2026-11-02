@@ -43,6 +43,7 @@ Keep this table current per Change discipline.
 | Claude role failed-turn text: result text and bounded provider diagnostics from the errors list | `src/claude/roleFailure.ts`, `src/claude/roleStream.ts` |
 | Worker reports and independent review verdicts | `src/developerReport.ts`, `src/verdict.ts` |
 | Gate execution, role authority, proof caching, build/scratch directories and the login-shell `PATH` | `src/gates.ts`, `src/verifyTool.ts` (the `makina_verify` tool, kept out of `src/verification.ts` because `src/gates.ts` imports that module), `src/verification.ts`, `src/runShell.ts`, `src/loginPath.ts`, `src/execution.ts` |
+| Checkout-only role confinement: home and host tree fences a role shell binds or hides | `src/roleCheckoutOnly.ts`, `src/roleHomeTrees.ts` (home containers, Claude Code home directory, host trees) |
 | Git operations, disposable worktrees, review diff provenance, checkout fingerprints, checkpoints, locks and stop markers | `src/git.ts`, `src/reviewDiff.ts`, `src/checkoutSnapshot.ts` (read-only and shared-Git-state guards), `src/checkpoint.ts` |
 | Immediate stop control, background runs and auto-resume markers | `src/runControl.ts`, `src/backgroundRun.ts`, `src/stopControl.ts` (host-neutral kill-switch model: targets, markers, confirmation and outcome), `src/opencode/tuiStop.ts` (OpenCode session discovery, interrupts and dialog), `src/plugin.ts`; approval stops in `src/approvalControl.ts` |
 | Approved plan integrity and completion roll-up | `src/planRecord.ts`, `src/status.ts` |

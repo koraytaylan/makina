@@ -20,8 +20,8 @@ import {
   sandboxProbeCommand,
   USER_RUNTIME_ROOT,
 } from "./roleConfinement.ts"
+import { HOME_CONTAINERS, HOST_TREES } from "./roleHomeTrees.ts"
 import { signingTrees } from "./roleSigning.ts"
-import { LOCAL_TREE, XDG_DATA_DEFAULT, XDG_STATE_DEFAULT } from "./stateHome.ts"
 import {
   roleToolchains,
   TOOLCHAIN_HOMES,
@@ -32,36 +32,6 @@ import type { PermissionRule } from "./types.ts"
 
 /** A trailing `bin` directory of a `PATH` entry, which a toolchain root drops. */
 const TRAILING_BIN = /\/bin\/?$/u
-
-/** Home-relative trees that hold many tools' data at once; a toolchain inside one is bound alone. */
-const HOME_CONTAINERS: readonly (readonly string[])[] = [
-  [],
-  LOCAL_TREE,
-  XDG_DATA_DEFAULT,
-  XDG_STATE_DEFAULT,
-  [".config"],
-  [".cache"],
-]
-
-/** Claude Code's configuration directory under the home directory, and the directory of its per-project transcripts. */
-const CLAUDE_HOME_DIRECTORY = ".claude"
-
-/**
- * Home-relative trees of the hosts themselves (OpenCode, Makina, Claude Code): their code, databases,
- * logs and state. No toolchain bind ever re-exposes one, nor a tree that holds one.
- */
-const HOST_TREES: readonly (readonly string[])[] = [
-  [".opencode"],
-  [CLAUDE_HOME_DIRECTORY],
-  [".claude.json"],
-  [...XDG_DATA_DEFAULT, "opencode"],
-  [...XDG_DATA_DEFAULT, "makina"],
-  [...XDG_STATE_DEFAULT, "opencode"],
-  [...XDG_STATE_DEFAULT, "makina"],
-  [".config", "opencode"],
-  [".cache", "opencode"],
-  [".makina"],
-]
 
 /** The name of the Claude Code launcher, which a role's PATH may carry beside the hook interpreter. */
 const CLAUDE_LAUNCHER = "claude"
@@ -363,4 +333,4 @@ export function checkoutOnlyVariables(scope: {
   return variables
 }
 
-export { CLAUDE_HOME_DIRECTORY, GLOB_WILDCARD_PATTERN, PLUGIN_CODE_ROOT }
+export { GLOB_WILDCARD_PATTERN, PLUGIN_CODE_ROOT }

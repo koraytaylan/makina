@@ -17,7 +17,7 @@ import {
 } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
-import { CLAUDE_HOME_DIRECTORY } from "../roleCheckoutOnly.ts"
+import { CLAUDE_HOME_DIRECTORY } from "../roleHomeTrees.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import {
   ROLE_SESSION_ID_PATTERN,

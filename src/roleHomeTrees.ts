@@ -1,0 +1,35 @@
+/**
+ * Home-relative trees a checkout-only role's shell binds or hides: the containers that hold many tools'
+ * data at once, Claude Code's own directory, and the trees of the hosts themselves.
+ */
+import { LOCAL_TREE, XDG_DATA_DEFAULT, XDG_STATE_DEFAULT } from "./stateHome.ts"
+
+/** Home-relative trees that hold many tools' data at once; a toolchain inside one is bound alone. */
+export const HOME_CONTAINERS: readonly (readonly string[])[] = [
+  [],
+  LOCAL_TREE,
+  XDG_DATA_DEFAULT,
+  XDG_STATE_DEFAULT,
+  [".config"],
+  [".cache"],
+]
+
+/** Claude Code's configuration directory under the home directory, and the directory of its per-project transcripts. */
+export const CLAUDE_HOME_DIRECTORY = ".claude"
+
+/**
+ * Home-relative trees of the hosts themselves (OpenCode, Makina, Claude Code): their code, databases,
+ * logs and state. No toolchain bind ever re-exposes one, nor a tree that holds one.
+ */
+export const HOST_TREES: readonly (readonly string[])[] = [
+  [".opencode"],
+  [CLAUDE_HOME_DIRECTORY],
+  [".claude.json"],
+  [...XDG_DATA_DEFAULT, "opencode"],
+  [...XDG_DATA_DEFAULT, "makina"],
+  [...XDG_STATE_DEFAULT, "opencode"],
+  [...XDG_STATE_DEFAULT, "makina"],
+  [".config", "opencode"],
+  [".cache", "opencode"],
+  [".makina"],
+]

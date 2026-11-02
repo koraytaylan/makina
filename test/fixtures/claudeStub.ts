@@ -19,7 +19,7 @@ import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 import { ROLE_EXECUTABLE } from "../../src/claude/roleProcesses.ts"
 import { CLAUDE_PROJECTS_DIRECTORY } from "../../src/claude/roleProcessStart.ts"
 import { CROSS_SESSION_INBOUND } from "../../src/claude/roleSettings.ts"
-import { CLAUDE_HOME_DIRECTORY } from "../../src/roleCheckoutOnly.ts"
+import { CLAUDE_HOME_DIRECTORY } from "../../src/roleHomeTrees.ts"
 import { EXECUTABLE_MODE } from "../execution.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
