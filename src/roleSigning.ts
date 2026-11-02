@@ -7,7 +7,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { existingCanonicalPaths } from "./existingPaths.ts"
 import { git } from "./git.ts"
-import type { Confinement } from "./roleConfinement.ts"
+import { type Confinement, USER_RUNTIME_ROOT } from "./roleConfinement.ts"
 
 /** A leading `~/` of a configured key path, which Git expands to the home directory. */
 const LEADING_TILDE = /^~(?=\/)/u
@@ -66,7 +66,7 @@ export async function signingTrees(
     const sockets = [variables.SSH_AUTH_SOCK ?? "", keyFile].filter((path) => path.startsWith("/"))
     return { writable: [], readable: await existingCanonicalPaths(sockets) }
   }
-  const agent = join("/run/user", String(process.getuid?.() ?? ""), "gnupg")
+  const agent = join(USER_RUNTIME_ROOT, String(process.getuid?.() ?? ""), "gnupg")
   const gnupg = variables.GNUPGHOME || join(home, ".gnupg")
   return { writable: await existingCanonicalPaths([gnupg, agent]), readable: [] }
 }

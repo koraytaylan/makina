@@ -10,7 +10,12 @@ import { delimiter, dirname, join, resolve } from "node:path"
 import { existingCanonicalPaths } from "./existingPaths.ts"
 import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
 import { inPathTree } from "./planPaths.ts"
-import { type CheckoutOnlyShellScope, type Confinement, probeSandbox } from "./roleConfinement.ts"
+import {
+  type CheckoutOnlyShellScope,
+  type Confinement,
+  probeSandbox,
+  USER_RUNTIME_ROOT,
+} from "./roleConfinement.ts"
 import { signingTrees } from "./roleSigning.ts"
 import { roleToolchains, toolchainPaths, toolchainsVariable } from "./toolchains.ts"
 import type { PermissionRule } from "./types.ts"
@@ -79,7 +84,7 @@ const PRIVATE_ROOTS: readonly string[] = [
   "/mnt",
   "/media",
   "/srv",
-  "/run/user",
+  USER_RUNTIME_ROOT,
 ]
 
 /** Characters that start the dynamic part of a glob pattern. */

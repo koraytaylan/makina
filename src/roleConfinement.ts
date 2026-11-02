@@ -14,6 +14,9 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
 import { runShell } from "./runShell.ts"
 
+/** The per-user runtime root: each user's runtime directory, with its GnuPG agent socket directory, lies under it. */
+const USER_RUNTIME_ROOT = "/run/user"
+
 /** The bubblewrap words hiding one mask: an empty tmpfs over a directory, /dev/null over a file. */
 function maskBinds(mask: ConfinementMask): string[] {
   if (mask.kind === "directory") {
@@ -238,3 +241,5 @@ export function sandboxAvailable(checkout: string): Promise<boolean> {
     "bwrap --dev-bind / / --ro-bind / / -- /bin/true",
   )
 }
+
+export { USER_RUNTIME_ROOT }
