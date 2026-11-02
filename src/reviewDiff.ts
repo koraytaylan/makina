@@ -16,11 +16,6 @@ import {
 import { inPathTree, PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially } from "./sequential.ts"
 
-/**
- * Every best common ancestor of `left` and `right`, sorted.
- * @throws {Error} Naming the missing ancestry when the histories are disjoint, or
- * carrying Git's diagnostics for any other failure, so review always fails closed.
- */
 /** A pinned, complete implementation diff; protected plan records are independently restored and verified. */
 interface TaskReviewDiff {
   head: string
@@ -36,6 +31,11 @@ interface ReviewBaseline {
   bases: string[]
 }
 
+/**
+ * Every best common ancestor of `left` and `right`, sorted.
+ * @throws {Error} Naming the missing ancestry when the histories are disjoint, or
+ * carrying Git's diagnostics for any other failure, so review always fails closed.
+ */
 async function mergeBases(worktree: string, left: string, right: string): Promise<string[]> {
   const args = ["merge-base", "--all", left, right]
   const result = await git(worktree, args)
