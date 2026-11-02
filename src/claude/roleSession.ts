@@ -118,7 +118,7 @@ interface Session {
   /** Delivers a signal to the role's process group; a failure is its text. */
   readonly signalGroup: GroupSignal
   readonly events: RoleEvent[]
-  /** Characters of assistant text in `events`, kept within {@link MAX_ROLE_PROCESS_TEXT_CHARACTERS}. */
+  /** Characters of assistant text in `events`, kept within `MAX_ROLE_PROCESS_TEXT_CHARACTERS`. */
   retainedTextCharacters: number
   readonly turns: Map<string, Turn>
   readonly controls: Map<string, ControlWaiter>
@@ -155,10 +155,10 @@ interface Session {
 
 /**
  * Appends one event to the process's record and returns whether it was recorded. An assistant reply whose text
- * would take the process past {@link MAX_ROLE_PROCESS_TEXT_CHARACTERS} in all is refused: it is dropped and the
+ * would take the process past `MAX_ROLE_PROCESS_TEXT_CHARACTERS` in all is refused: it is dropped and the
  * process fails closed, so its turn settles failed rather than with shortened text. Past
- * {@link MAX_ROLE_PROCESS_EVENTS} events a process also fails closed, and only terminal events still record, one
- * turn settlement and then the exit, so at most {@link MAX_TERMINAL_EVENTS_PAST_BOUND} events follow the bound.
+ * `MAX_ROLE_PROCESS_EVENTS` events a process also fails closed, and only terminal events still record, one
+ * turn settlement and then the exit, so at most `MAX_TERMINAL_EVENTS_PAST_BOUND` events follow the bound.
  * Every refusal drops the event, records the failure and kills the group.
  */
 function recordEvent(session: Session, event: RoleEvent): boolean {
