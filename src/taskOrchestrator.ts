@@ -616,15 +616,15 @@ async function finishTaskOrchestrator(
   )
 }
 
+export type { TaskDriveResult, TaskDriver, TaskOrchestrator, TaskProgress }
 export {
-  TASK_INSTRUCTIONS_LIMIT,
-  TERMINAL_SUMMARY_GRACE_MS,
-  TASK_IDLE_LIMIT_MS,
-  MAX_IDLE_RESTARTS,
-  executeTaskAction,
-  TaskOrchestratorFailure,
   driveTaskOrchestrator,
-  orchestratorStage,
+  executeTaskAction,
   finishTaskOrchestrator,
+  MAX_IDLE_RESTARTS,
+  orchestratorStage,
+  TASK_IDLE_LIMIT_MS,
+  TASK_INSTRUCTIONS_LIMIT,
+  TaskOrchestratorFailure,
+  TERMINAL_SUMMARY_GRACE_MS,
 }
-export type { TaskOrchestrator, TaskProgress, TaskDriver, TaskDriveResult }

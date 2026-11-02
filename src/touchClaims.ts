@@ -102,12 +102,12 @@ function unclaimedChanges(
 }
 
 export {
+  canonicalTouch,
   GLOB_CHARACTER_PATTERN,
+  isExactFileTouch,
   LEADING_CURRENT_DIRECTORY_PATTERN,
   REPOSITORY_ROOT,
-  canonicalTouch,
   touchCovers,
   touchesOverlap,
-  isExactFileTouch,
   unclaimedChanges,
 }

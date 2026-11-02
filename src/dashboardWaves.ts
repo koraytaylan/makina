@@ -527,23 +527,23 @@ function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): T
   }
 }
 
-export {
-  UNRESOLVED_REASONS,
-  WAVE_STATUS_GLYPHS,
-  TIMELINE_UNGROUPED_LABEL,
-  displayWidth,
-  truncateLabel,
-  chartBarTail,
-  truncateReason,
-  layoutTaskWaves,
-  timelineView,
-}
 export type {
-  WaveStatus,
-  UnresolvedReason,
-  WaveTask,
-  WaveRow,
   TaskWaveView,
   TimelineGroup,
   TimelineView,
+  UnresolvedReason,
+  WaveRow,
+  WaveStatus,
+  WaveTask,
+}
+export {
+  chartBarTail,
+  displayWidth,
+  layoutTaskWaves,
+  TIMELINE_UNGROUPED_LABEL,
+  timelineView,
+  truncateLabel,
+  truncateReason,
+  UNRESOLVED_REASONS,
+  WAVE_STATUS_GLYPHS,
 }

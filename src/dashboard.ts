@@ -276,31 +276,21 @@ function displayTask(
   } else {
     choice2 = stageStatus[runStage]
   }
-  let choice3:
-    | {
-        stage:
-          | "done"
-          | "failed"
-          | "registered"
-          | "develop"
-          | "architect"
-          | "gate"
-          | "review"
-          | "land"
-      }
-    | {}
+  let choice3: Partial<{
+    stage: "done" | "failed" | "registered" | "develop" | "architect" | "gate" | "review" | "land"
+  }>
   if (runStage) {
     choice3 = { stage: runStage }
   } else {
     choice3 = {}
   }
-  let choice4: {} | { elapsedMs: number }
+  let choice4: Partial<{ elapsedMs: number }>
   if (elapsedMs === undefined) {
     choice4 = {}
   } else {
     choice4 = { elapsedMs }
   }
-  let choice5: { tokens: TokenTotals } | {}
+  let choice5: Partial<{ tokens: TokenTotals }>
   if (taskRecord?.tokens && totalTokens(taskRecord.tokens) > 0) {
     choice5 = { tokens: taskRecord.tokens }
   } else {
@@ -312,13 +302,13 @@ function displayTask(
   } else {
     choice6 = []
   }
-  let choice7: { workstream: string } | {}
+  let choice7: Partial<{ workstream: string }>
   if (typeof frontmatter.workstream === "string") {
     choice7 = { workstream: frontmatter.workstream }
   } else {
     choice7 = {}
   }
-  let choice8: { gated: true } | {}
+  let choice8: Partial<{ gated: true }>
   if (frontmatter.gated === true) {
     choice8 = { gated: true }
   } else {
@@ -1043,31 +1033,31 @@ function proposalRefusal(plan: DashboardPlan): string {
   return `Legacy draft pending approval: run /makina-approve legacy/${plan.slug}`
 }
 
-export {
-  RUN_STATE_LABELS,
-  LIVE_RUN_STATES,
-  runReason,
-  isTaskPacketPath,
-  readPlanTasks,
-  taskCompletionCounts,
-  taskElapsedMs,
-  runElapsedMs,
-  runTokens,
-  observeRunState,
-  executionMayBeLive,
-  checkoutRoot,
-  loadDashboardPlans,
-  sameDashboardPlans,
-  canRequestStop,
-  runRefusal,
-}
 export type {
-  DashboardTask,
   DashboardFile,
-  RunState,
-  RunStateLabel,
   DashboardPlan,
-  TaskCompletionCounts,
+  DashboardTask,
   ObservedRunState,
   PlanTaskRead,
+  RunState,
+  RunStateLabel,
+  TaskCompletionCounts,
+}
+export {
+  canRequestStop,
+  checkoutRoot,
+  executionMayBeLive,
+  isTaskPacketPath,
+  LIVE_RUN_STATES,
+  loadDashboardPlans,
+  observeRunState,
+  RUN_STATE_LABELS,
+  readPlanTasks,
+  runElapsedMs,
+  runReason,
+  runRefusal,
+  runTokens,
+  sameDashboardPlans,
+  taskCompletionCounts,
+  taskElapsedMs,
 }

@@ -25,4 +25,4 @@ const refusalReason = (message: string): string => message.replace(refusalPrefix
 /** One `refused: <reason>` label for a message, carrying the prefix exactly once. */
 const asRefusal = (message: string): string => `refused: ${refusalReason(message)}`
 
-export { errorMessage, errorCode, isRefusal, refusalReason, asRefusal }
+export { asRefusal, errorCode, errorMessage, isRefusal, refusalReason }

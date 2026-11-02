@@ -183,19 +183,19 @@ function parseExecutionCheck(
   const operations = parseOperations(raw.operations)
   const constraints = parseConstraints(raw.constraints, where)
   const undeclared = checkUndeclaredFields(raw, where)
-  let choice: { actions: Gate[] } | {}
+  let choice: Partial<{ actions: Gate[] }>
   if (actions) {
     choice = { actions }
   } else {
     choice = {}
   }
-  let choice2: { fixtures: { source: string; target: string }[] } | {}
+  let choice2: Partial<{ fixtures: { source: string; target: string }[] }>
   if (fixtures) {
     choice2 = { fixtures }
   } else {
     choice2 = {}
   }
-  let choice3: { operations: ("edit" | "copy" | "shell")[] } | {}
+  let choice3: Partial<{ operations: ("edit" | "copy" | "shell")[] }>
   if (operations) {
     choice3 = { operations }
   } else {
@@ -504,13 +504,13 @@ function prerequisitePaths(plan: Plan, byId: Map<string, Task>, root: Task): str
 }
 
 export {
-  INTEGRATION_EXECUTION,
+  applicableConstraints,
   EXECUTION_DIRECTORY,
   EXECUTION_FIXTURE_DIRECTORY,
   EXECUTION_SCRATCH_DIRECTORY,
-  applicableConstraints,
-  planRecordPrefix,
-  executionPath,
-  parseExecutionChecks,
   executionIssue,
+  executionPath,
+  INTEGRATION_EXECUTION,
+  parseExecutionChecks,
+  planRecordPrefix,
 }

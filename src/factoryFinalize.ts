@@ -706,12 +706,12 @@ async function assertLandedTree(root: string, head: string): Promise<void> {
   }
 }
 
+export type { StoppedReportFacts }
 export {
+  finalizeFactoryRun,
+  lastIntegrationAction,
   manualResumeAdvice,
+  migrateLocalSettings,
   STOPPED_REPORT_SEPARATOR,
   stoppedReport,
-  migrateLocalSettings,
-  lastIntegrationAction,
-  finalizeFactoryRun,
 }
-export type { StoppedReportFacts }

@@ -176,5 +176,5 @@ if (import.meta.main) {
   await main(process.argv.slice(2))
 }
 
-export { ENTRY_MODULES, defaultPaths, snapshotCommit, installSnapshot, pointEntriesLive }
 export type { SnapshotPaths }
+export { defaultPaths, ENTRY_MODULES, installSnapshot, pointEntriesLive, snapshotCommit }

@@ -296,7 +296,7 @@ async function writeFileAtomic(
     if (durable) {
       await writeFlushed(temporary, text, mode)
     } else {
-      let choice: {} | { mode: number }
+      let choice: Partial<{ mode: number }>
       if (mode === undefined) {
         choice = {}
       } else {
@@ -351,20 +351,20 @@ async function syncDirectory(dir: string): Promise<void> {
 }
 
 export {
-  PRIVATE_FILE_MODE,
-  PRIVATE_DIRECTORY_MODE,
+  BOUNDED_READ_FLAGS,
+  canonicalPath,
+  canonicalPathSync,
   isAbsentPathError,
   isMissingFileError,
-  unlessMissing,
-  unlessAbsent,
-  BOUNDED_READ_FLAGS,
-  readToLimit,
+  lstatIfPresent,
+  MAX_SYMLINK_HOPS,
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  pathPresent,
   readBoundedStateBytes,
   readBoundedStateFile,
-  MAX_SYMLINK_HOPS,
-  canonicalPathSync,
-  canonicalPath,
-  lstatIfPresent,
-  pathPresent,
+  readToLimit,
+  unlessAbsent,
+  unlessMissing,
   writeFileAtomic,
 }

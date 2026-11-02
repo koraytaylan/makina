@@ -369,14 +369,14 @@ async function planRecordIntegrityIssues(
   return issues
 }
 
+export type { PlanRecordEntry }
 export {
   approvedPlanRef,
-  restorePlanRecord,
   planRecordEntries,
-  verifyPlanRecordReadiness,
-  progressDocument,
-  taskPacketDocument,
-  repairedPlanDocument,
   planRecordIntegrityIssues,
+  progressDocument,
+  repairedPlanDocument,
+  restorePlanRecord,
+  taskPacketDocument,
+  verifyPlanRecordReadiness,
 }
-export type { PlanRecordEntry }

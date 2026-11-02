@@ -82,5 +82,5 @@ async function observeMove(
   throw new Error("session move event stream ended before confirmation")
 }
 
-export { moveInitializedSession }
 export type { InitHost }
+export { moveInitializedSession }

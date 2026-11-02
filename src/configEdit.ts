@@ -362,20 +362,20 @@ function changedSettings(
   return values
 }
 
+export type { ConfigValues, TomlLines }
 export {
-  ConfigEditError,
+  applyConfigValues,
   CONFIG_EDIT_KEYS,
-  validatedConfigValues,
+  ConfigEditError,
+  changedSettings,
+  declarationLength,
+  editedConfig,
+  insertionBeforeTrailingBlanks,
+  joinTomlLines,
+  keyDeclarationPattern,
+  spliceTomlLines,
+  splitTomlLines,
   tableBoundary,
   trailingComment,
-  splitTomlLines,
-  joinTomlLines,
-  spliceTomlLines,
-  keyDeclarationPattern,
-  declarationLength,
-  insertionBeforeTrailingBlanks,
-  applyConfigValues,
-  editedConfig,
-  changedSettings,
+  validatedConfigValues,
 }
-export type { ConfigValues, TomlLines }

@@ -344,7 +344,7 @@ async function decide(
   const work = async (directory: string): Promise<IntegrationDecision | null> => {
     const packet = scopePacket(context, node, kind, directory)
     assertIntegrationPacket(packet)
-    let choice2: { signal: AbortSignal } | {}
+    let choice2: Partial<{ signal: AbortSignal }>
     if (context.signal) {
       choice2 = { signal: context.signal }
     } else {
@@ -825,13 +825,13 @@ async function directReview(
   judge: ReviewContext["judge"],
 ): Promise<IntegrationDecision | null> {
   input.progress?.({ completed: 0, total: 1, label: DIRECT_REVIEW_LABEL })
-  let choice4: {} | { id: string }
+  let choice4: Partial<{ id: string }>
   if (input.receiptId === undefined) {
     choice4 = {}
   } else {
     choice4 = { id: input.receiptId }
   }
-  let choice5: { signal: AbortSignal } | {}
+  let choice5: Partial<{ signal: AbortSignal }>
   if (input.signal) {
     choice5 = { signal: input.signal }
   } else {

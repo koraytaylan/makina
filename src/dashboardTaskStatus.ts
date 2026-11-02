@@ -101,11 +101,11 @@ function chartTaskStatus(task: WaveTask): string {
 }
 
 export {
+  chartTaskStatus,
+  dashboardTaskStatus,
+  metricsLabel,
   TASK_STATUS_WIDTH,
   taskCountWithGated,
   taskStateLabel,
   taskTitleLabel,
-  metricsLabel,
-  dashboardTaskStatus,
-  chartTaskStatus,
 }

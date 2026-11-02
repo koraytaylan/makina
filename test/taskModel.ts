@@ -85,5 +85,5 @@ function afterAction(
   return modelStep(input, progress.stage, choice3, progress.evidence)
 }
 
-export { runTaskModel }
 export type { TaskModelInput }
+export { runTaskModel }

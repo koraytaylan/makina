@@ -128,5 +128,5 @@ function startStopMonitor(options: {
   }
 }
 
-export { interruptSession, parentAbortCause, startStopMonitor }
 export type { StopMonitor }
+export { interruptSession, parentAbortCause, startStopMonitor }

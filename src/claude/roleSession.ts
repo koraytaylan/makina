@@ -371,29 +371,31 @@ async function settlesWithin(work: Promise<unknown>, timeoutMs: number): Promise
   }
 }
 
-export { WIRE_PARENT_TOOL_USE_ID, WIRE_REQUEST_ID, WIRE_SESSION_ID }
+export type { ChildProcess, GroupSignal, JsonRecord, RoleFlagsOf, Session, Turn, TurnResult }
 export {
-  ROLE_PERMISSION_MODE,
-  MAX_ROLE_STREAM_LINE_BYTES,
-  MAX_ROLE_TURN_BYTES,
-  ROLE_START_TIMEOUT_MS,
-  ROLE_CONTROL_TIMEOUT_MS,
-  ROLE_TURN_WRITE_TIMEOUT_MS,
+  ControlRefusedError,
+  failSession,
+  MAX_ABANDONED_CONTROL_REQUESTS,
   MAX_ROLE_PROCESS_EVENTS,
   MAX_ROLE_PROCESS_TEXT_CHARACTERS,
+  MAX_ROLE_STREAM_LINE_BYTES,
+  MAX_ROLE_TURN_BYTES,
   MAX_TERMINAL_EVENTS_PAST_BOUND,
-  MAX_ABANDONED_CONTROL_REQUESTS,
-  STREAM_DRAIN_MS,
-  TERMINATE_GRACE_MS,
   NEWLINE,
-  ControlRefusedError,
+  ROLE_CONTROL_TIMEOUT_MS,
+  ROLE_PERMISSION_MODE,
+  ROLE_START_TIMEOUT_MS,
+  ROLE_TURN_WRITE_TIMEOUT_MS,
   recordEvent,
-  failSession,
-  writeWithDeadline,
-  sendControl,
-  untilAborted,
   requireLive,
-  signalGroupRecorded,
+  STREAM_DRAIN_MS,
+  sendControl,
   settlesWithin,
+  signalGroupRecorded,
+  TERMINATE_GRACE_MS,
+  untilAborted,
+  WIRE_PARENT_TOOL_USE_ID,
+  WIRE_REQUEST_ID,
+  WIRE_SESSION_ID,
+  writeWithDeadline,
 }
-export type { RoleFlagsOf, ChildProcess, TurnResult, JsonRecord, Turn, GroupSignal, Session }

@@ -1829,5 +1829,5 @@ function showDashboardPanel(context: TuiContext, panelName: string, sessionId: s
   }
 }
 
-export { MakinaDashboard, RUN_ADMISSION_GRACE_MS, registerMakinaDashboard }
 export type { MakinaDashboardProps }
+export { MakinaDashboard, RUN_ADMISSION_GRACE_MS, registerMakinaDashboard }

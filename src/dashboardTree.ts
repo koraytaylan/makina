@@ -246,15 +246,15 @@ function planChildTreeOption(options: {
   }
 }
 
-export {
-  treeMarker,
-  treeBranchKey,
-  planIdentity,
-  treeItemKey,
-  treeSelectionKey,
-  relocateTreeSelection,
-  flattenTree,
-  treeParentIndex,
-  planChildTreeOption,
-}
 export type { TreeItem, TreeSelectionKey }
+export {
+  flattenTree,
+  planChildTreeOption,
+  planIdentity,
+  relocateTreeSelection,
+  treeBranchKey,
+  treeItemKey,
+  treeMarker,
+  treeParentIndex,
+  treeSelectionKey,
+}

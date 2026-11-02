@@ -159,5 +159,5 @@ async function baselinePathIssue(
   return undefined
 }
 
-export { executionBaselineIssues }
 export type { ExecutionBaselineOptions }
+export { executionBaselineIssues }

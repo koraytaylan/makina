@@ -113,16 +113,16 @@ function formatTokenBreakdown(tokens: TokenTotals): string {
   ].join(" · ")
 }
 
+export type { TokenTotals }
 export {
-  emptyTokens,
-  validTokenTotals,
-  totalTokens,
   addTokens,
-  sumTokens,
-  tokenRecorder,
-  newMessageTokens,
+  emptyTokens,
+  formatTokenBreakdown,
   formatTokenCount,
   formatTokenTotal,
-  formatTokenBreakdown,
+  newMessageTokens,
+  sumTokens,
+  tokenRecorder,
+  totalTokens,
+  validTokenTotals,
 }
-export type { TokenTotals }

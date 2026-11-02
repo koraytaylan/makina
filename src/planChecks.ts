@@ -196,12 +196,12 @@ function verificationIssue(plan: Plan, config: FactoryConfig): string | undefine
 }
 
 export {
-  parsePlanChecks,
-  taskChecks,
-  integrationChecks,
-  planWideTaskChecks,
   acceptanceChecks,
   architectTaskChecks,
+  integrationChecks,
+  parsePlanChecks,
   pendingTasks,
+  planWideTaskChecks,
+  taskChecks,
   verificationIssue,
 }

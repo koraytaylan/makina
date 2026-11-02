@@ -425,9 +425,10 @@ test("failed architect repair exhausts its bounded budget without spawning devel
   let failures = 0
   h.setWorker((role) => {
     if (role === "architect") {
+      failures += 1
       return Promise.resolve(
         failedReport(
-          `baseline conflict, attempt ${(failures += 1)}`,
+          `baseline conflict, attempt ${failures}`,
           ["inspect checkpoint"],
           ["original refusal remains"],
         ),
@@ -738,10 +739,11 @@ test.each([
       )
       return ACCEPT_REPAIR
     }
+    reviewerWrites += 1
     await mkdir(join(h.root, "docs/plans"), { recursive: true })
     await writeFile(
       join(h.root, "docs/plans/reviewer-drift.md"),
-      `unauthorized reviewer write ${(reviewerWrites += 1)}\n`,
+      `unauthorized reviewer write ${reviewerWrites}\n`,
     )
     return ACCEPT_REPAIR
   })

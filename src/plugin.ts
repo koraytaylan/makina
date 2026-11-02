@@ -2524,10 +2524,10 @@ async function reportApprovalFailure(
   await notifier(api, sessionId).notice(`Makina plan approval failed: ${errorMessage(error)}`)
 }
 
+export type { MakinaCommand, MakinaHost, MakinaSetupOptions, MakinaTool }
 export {
-  MAX_AUTO_RESUME_ATTEMPTS,
-  INIT_MOVE_UNAVAILABLE_REFUSAL,
-  startMakina,
   autoResumePendingNotice,
+  INIT_MOVE_UNAVAILABLE_REFUSAL,
+  MAX_AUTO_RESUME_ATTEMPTS,
+  startMakina,
 }
-export type { MakinaTool, MakinaCommand, MakinaHost, MakinaSetupOptions }

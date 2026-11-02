@@ -119,7 +119,7 @@ async function settleStop(
   )
   return stopOutcome(
     markers.map((marker, index) => {
-      let choice4: { ended: true } | {}
+      let choice4: Partial<{ ended: true }>
       if (ended[index]) {
         choice4 = { ended: true }
       } else {

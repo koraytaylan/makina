@@ -803,12 +803,12 @@ async function registerIntegrationWorktree(
 }
 
 export type { FactoryDeps } from "./factoryContext.ts"
+export type { AdmissionRefusal, FactoryStart }
 export {
-  INTERRUPTED_BEFORE_START,
-  ACTIVITY_WARNINGS_PREFIX,
-  startFactory,
   ABANDONED_RUN_CAUSE,
+  ACTIVITY_WARNINGS_PREFIX,
+  INTERRUPTED_BEFORE_START,
   LOCK_RELEASE_FAILED_PREFIX,
   runFactory,
+  startFactory,
 }
-export type { AdmissionRefusal, FactoryStart }

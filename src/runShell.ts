@@ -400,10 +400,10 @@ function signalProcessGroup(pid: number, signal: NodeJS.Signals): string | undef
 }
 
 export {
+  executionPathVariables,
   GATE_TIMEOUT_RULE,
   isGateTimeout,
   runShell,
-  spawnRoleProcess,
-  executionPathVariables,
   signalProcessGroup,
+  spawnRoleProcess,
 }

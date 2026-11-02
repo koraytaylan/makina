@@ -46,4 +46,4 @@ function appendDiagnostic(message: string, now: () => Date = () => new Date()): 
   }
 }
 
-export { DIAGNOSTICS_ROTATE_BYTES, diagnosticsPath, appendDiagnostic }
+export { appendDiagnostic, DIAGNOSTICS_ROTATE_BYTES, diagnosticsPath }

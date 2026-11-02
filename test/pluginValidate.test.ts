@@ -42,7 +42,7 @@ async function fixture(): Promise<Tool> {
       get: (input: { sessionID: string }) => {
         locationLookups += 1
         const directory = sessionLocations[input.sessionID]
-        let choice: { location: { directory: string } } | {}
+        let choice: Partial<{ location: { directory: string } }>
         if (directory) {
           choice = { location: { directory } }
         } else {

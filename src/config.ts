@@ -323,19 +323,19 @@ function parseGate(
       `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
     )
   }
-  let choice2: {} | { timeoutMs: number }
+  let choice2: Partial<{ timeoutMs: number }>
   if (timeoutMs === undefined) {
     choice2 = {}
   } else {
     choice2 = { timeoutMs }
   }
-  let choice3: {} | { scope: "task" | "integration" }
+  let choice3: Partial<{ scope: "task" | "integration" }>
   if (scope === undefined) {
     choice3 = {}
   } else {
     choice3 = { scope }
   }
-  let choice4: {} | { inputs: string[] }
+  let choice4: Partial<{ inputs: string[] }>
   if (inputs === undefined) {
     choice4 = {}
   } else {
@@ -426,21 +426,21 @@ function applyModels(models: unknown, config: FactoryConfig): void {
   }
 }
 
+export type { ModelRole }
 export {
-  LAND_STRATEGY_REQUIREMENT,
+  baseBranchProblem,
+  DEFAULT_BASE_BRANCH,
+  factoryConfigPath,
+  GATE_KEYS,
   isLandStrategy,
+  LAND_STRATEGY_REQUIREMENT,
+  loadFactoryConfig,
+  MODEL_ROLES,
   PERMISSION_MODULUS,
+  parseFactoryConfig,
+  parseGate,
   readFactoryConfig,
   readFactoryConfigText,
-  loadFactoryConfig,
-  factoryConfigPath,
-  writeFactoryConfigText,
-  MODEL_ROLES,
-  parseFactoryConfig,
-  DEFAULT_BASE_BRANCH,
-  baseBranchProblem,
   setHostConcurrencyCeiling,
-  GATE_KEYS,
-  parseGate,
+  writeFactoryConfigText,
 }
-export type { ModelRole }

@@ -571,13 +571,13 @@ async function checkoutViolations(
   return issues
 }
 
+export type { ExecutionCheckOptions, IsolatedCheckoutOptions, ProveOptions, ReplayOptions }
 export {
+  guardedCheckout,
+  isolatedCheckout,
+  logCheckoutCleanup,
+  prove,
+  replayPlanBlockers,
   runExecutionChecks,
   WITNESS_SCOPE,
-  replayPlanBlockers,
-  prove,
-  guardedCheckout,
-  logCheckoutCleanup,
-  isolatedCheckout,
 }
-export type { ExecutionCheckOptions, ReplayOptions, ProveOptions, IsolatedCheckoutOptions }

@@ -283,13 +283,13 @@ async function approvalLockState(repository: string, token: string): Promise<App
   return "dead"
 }
 
+export type { ApprovalControl, ApprovalControlOptions, ApprovalStopTarget }
 export {
   APPROVAL_STOP_REASON,
   approvalControlDir,
   approvalStopPath,
-  startApprovalControl,
-  writeApprovalLock,
   liveApprovals,
   requestApprovalStop,
+  startApprovalControl,
+  writeApprovalLock,
 }
-export type { ApprovalStopTarget, ApprovalControl, ApprovalControlOptions }

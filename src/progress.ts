@@ -202,15 +202,15 @@ function sweepLog(
   return `Makina ${slug} · ${sweep.stage} finished; steps in order, each with its wall-clock time (the run's next milestone in the invoking chat names its outcome):\n${lines.join("\n")}`
 }
 
+export type { FactoryActivity, SweepStep }
 export {
-  writeFactoryActivity,
   clearFactoryActivity,
-  readFactoryActivity,
   estimateRemainingMs,
   formatDuration,
   formatRemaining,
+  readFactoryActivity,
   runStatusTitle,
-  sweepTitle,
   sweepLog,
+  sweepTitle,
+  writeFactoryActivity,
 }
-export type { FactoryActivity, SweepStep }

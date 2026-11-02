@@ -323,7 +323,7 @@ async function runGate(
   } else {
     choice4 = header
   }
-  let choice5: {} | { fingerprint: string }
+  let choice5: Partial<{ fingerprint: string }>
   if (result.code === 0) {
     choice5 = {}
   } else {
@@ -388,5 +388,5 @@ function gateBlocker(results: GateResult[], previous?: string): string | undefin
   return undefined
 }
 
-export { runGates, gateBlocker }
-export type { GateResult, GateProgress, GateRunOptions }
+export type { GateProgress, GateResult, GateRunOptions }
+export { gateBlocker, runGates }

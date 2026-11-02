@@ -1243,7 +1243,7 @@ class LocationShapeApi extends PlanningApi {
     if (input.sessionID !== this.invokingSession) {
       return super.get(input)
     }
-    let choice5: {} | { directory: {} | null }
+    let choice5: Partial<{ directory: unknown }>
     if (this.legacyDirectory === undefined) {
       choice5 = {}
     } else {

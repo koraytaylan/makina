@@ -151,4 +151,4 @@ async function executeQueuedTask(
   log(`${landed}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)
 }
 
-export { createTaskPool, runnableTasks, landedCount, runTaskWorkers }
+export { createTaskPool, landedCount, runnableTasks, runTaskWorkers }

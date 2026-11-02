@@ -28,11 +28,11 @@ import { dependencyAncestors } from "./taskGraph.ts"
 import { parseToolchains } from "./toolchains.ts"
 import { canonicalTouch, isExactFileTouch, REPOSITORY_ROOT, touchesOverlap } from "./touchClaims.ts"
 import {
+  type ExecutionCheck,
+  type Gate,
   isImplementationRole,
   isTaskKind,
   PLAN_STATUSES,
-  type ExecutionCheck,
-  type Gate,
   type Plan,
   type PlanStatus,
   TASK_STATUSES,
@@ -325,25 +325,25 @@ function parseDocumentChecks(meta: Record<string, unknown>, issues: string[]): P
     () => parseExecutionChecks(meta.execution_checks),
     report,
   )
-  let choice4: { checks: Gate[] } | {}
+  let choice4: Partial<{ checks: Gate[] }>
   if (checks) {
     choice4 = { checks }
   } else {
     choice4 = {}
   }
-  let choice5: { preflightChecks: Gate[] } | {}
+  let choice5: Partial<{ preflightChecks: Gate[] }>
   if (preflightChecks) {
     choice5 = { preflightChecks }
   } else {
     choice5 = {}
   }
-  let choice6: { setupChecks: Gate[] } | {}
+  let choice6: Partial<{ setupChecks: Gate[] }>
   if (setupChecks) {
     choice6 = { setupChecks }
   } else {
     choice6 = {}
   }
-  let choice7: { executionChecks: ExecutionCheck[] } | {}
+  let choice7: Partial<{ executionChecks: ExecutionCheck[] }>
   if (executionChecks) {
     choice7 = { executionChecks }
   } else {
@@ -1071,19 +1071,19 @@ function parseTaskProofs(
   if (role !== undefined && !isImplementationRole(role)) {
     report("role must be developer or architect")
   }
-  let choice10: { checks: Gate[] } | {}
+  let choice10: Partial<{ checks: Gate[] }>
   if (checks) {
     choice10 = { checks }
   } else {
     choice10 = {}
   }
-  let choice11: { setupChecks: Gate[] } | {}
+  let choice11: Partial<{ setupChecks: Gate[] }>
   if (setupChecks) {
     choice11 = { setupChecks }
   } else {
     choice11 = {}
   }
-  let choice12: { role: "architect" | "developer" } | {}
+  let choice12: Partial<{ role: "architect" | "developer" }>
   if (isImplementationRole(role)) {
     choice12 = { role }
   } else {
@@ -1385,22 +1385,22 @@ function landedTaskUpdates(landingOid: string): Record<string, string> {
   return { status: "done", merged_as: JSON.stringify(landingOid) }
 }
 
+export type { Frontmatter, PlanValidation, PlanValidationOptions }
 export {
-  INTEGRATION_CHECKOUT_NAME,
-  MAX_TASK_TOUCHES,
-  MAX_TASK_BODY_CHARACTERS,
-  packetFilenameId,
-  normalizeTaskStatus,
-  normalizePlanStatus,
-  readFrontmatter,
   frontmatterFailure,
-  validatePlan,
-  juniorTaskIssues,
-  gatedTaskIssue,
-  loadPlan,
   frontmatterKeyPattern,
+  gatedTaskIssue,
+  INTEGRATION_CHECKOUT_NAME,
+  juniorTaskIssues,
+  landedTaskUpdates,
+  loadPlan,
+  MAX_TASK_BODY_CHARACTERS,
+  MAX_TASK_TOUCHES,
+  normalizePlanStatus,
+  normalizeTaskStatus,
+  packetFilenameId,
+  readFrontmatter,
+  validatePlan,
   withFrontmatter,
   withFrontmatterBlock,
-  landedTaskUpdates,
 }
-export type { Frontmatter, PlanValidation, PlanValidationOptions }

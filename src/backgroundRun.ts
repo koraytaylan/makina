@@ -298,20 +298,20 @@ async function drainBackgroundRuns(owner: object): Promise<void> {
   }
 }
 
+export type { AutoResumeMarker }
 export {
-  UNLOAD_REASON,
-  SELF_REPAIR_REASON,
-  STABLE_RUN_MS,
+  abortBackgroundRun,
+  abortBackgroundRuns,
+  backgroundRunActive,
   backgroundRunKey,
-  readAutoResumeMarker,
-  writeAutoResumeMarker,
-  clearAutoResumeMarker,
-  trackBackgroundRun,
   backgroundRunOutcome,
   backgroundRunResumeAttempts,
-  backgroundRunActive,
-  abortBackgroundRuns,
-  abortBackgroundRun,
+  clearAutoResumeMarker,
   drainBackgroundRuns,
+  readAutoResumeMarker,
+  SELF_REPAIR_REASON,
+  STABLE_RUN_MS,
+  trackBackgroundRun,
+  UNLOAD_REASON,
+  writeAutoResumeMarker,
 }
-export type { AutoResumeMarker }

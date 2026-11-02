@@ -38,10 +38,10 @@ import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir, relativeInside } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
+import { executionPathVariables } from "./runShell.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 import { readPlanStatusMarker } from "./status.ts"
-import { executionPathVariables } from "./runShell.ts"
 import { toolchainIssues } from "./toolchains.ts"
 import type { FactoryConfig, Plan } from "./types.ts"
 
@@ -1051,26 +1051,26 @@ async function approvalPreflight(
   })
 }
 
+export type { ApprovalOptions, PlanningRecordBase, ReservedPlanName }
 export {
+  approvePlanningBranch,
+  claimPlanningBranch,
+  createPlanningBranch,
+  initialPlanningIssues,
+  listPlanningRecords,
+  numberPlanBriefs,
   PLANNING_RECORD_EXTENSION,
   planningDirectory,
-  validatePlanningSlug,
-  reservedPlanNames,
-  numberPlanBriefs,
-  createPlanningBranch,
-  claimPlanningBranch,
-  savePlanningRecord,
-  safePlanningParents,
   planningRecordAtLocation,
-  readPlanningRecord,
   planningRecordBases,
-  listPlanningRecords,
-  selectPlanningRecord,
-  sameDependencies,
-  validatePlanningRecord,
-  initialPlanningIssues,
-  approvePlanningBranch,
-  withApprovalCheckout,
   proveApprovalReadiness,
+  readPlanningRecord,
+  reservedPlanNames,
+  safePlanningParents,
+  sameDependencies,
+  savePlanningRecord,
+  selectPlanningRecord,
+  validatePlanningRecord,
+  validatePlanningSlug,
+  withApprovalCheckout,
 }
-export type { ReservedPlanName, PlanningRecordBase, ApprovalOptions }

@@ -1347,7 +1347,7 @@ test("fixtures and actions cannot replace the baseline bytes a constraint proves
   const source = `${REL}/execution/probe.ts`
   const constrained = (actions: Gate[]) =>
     executionChecks().map((check) => {
-      let choice7: { actions: Gate[] } | {}
+      let choice7: Partial<{ actions: Gate[] }>
       if (check.name === "bootstrap-route") {
         choice7 = { actions: [INITIAL, ...actions] }
       } else {
@@ -1397,7 +1397,7 @@ test("constraint gates prove the verified bytes before the witness command may r
   await mkdir(join(root, "src"))
   await writeFile(join(root, source), "export const api = 1\n")
   const checks = executionChecks().map((check) => {
-    let choice8: { command: string } | {}
+    let choice8: Partial<{ command: string }>
     if (check.name === "bootstrap-route") {
       choice8 = { command: `${check.command} && printf '//' >> ${source}` }
     } else {
@@ -1431,7 +1431,7 @@ test("an action cannot hide a constraint source rewrite behind eol normalization
     scope: "task",
   }
   const checks = executionChecks().map((check) => {
-    let choice9: { actions: Gate[] } | {}
+    let choice9: Partial<{ actions: Gate[] }>
     if (check.name === "bootstrap-route") {
       choice9 = { actions: [INITIAL, rewrite] }
     } else {
@@ -2070,7 +2070,7 @@ test("a constraint source whose parent an action replaced with a file is named a
     scope: "task",
   }
   const checks = executionChecks().map((check) => {
-    let choice10: { actions: Gate[] } | {}
+    let choice10: Partial<{ actions: Gate[] }>
     if (check.name === "bootstrap-route") {
       choice10 = { actions: [INITIAL, replace] }
     } else {
@@ -2376,7 +2376,7 @@ test("constraint sources with glob characters are compared literally, never as p
   await writeFile(join(root, "[id]"), `${ROUTE_SOURCE}\n`)
   const touch: Gate = { name: "touch-unrelated", command: "printf x >> i", scope: "task" }
   const checks = executionChecks().map((check) => {
-    let choice11: { actions: Gate[] } | {}
+    let choice11: Partial<{ actions: Gate[] }>
     if (check.name === "bootstrap-route") {
       choice11 = { actions: [INITIAL, touch] }
     } else {

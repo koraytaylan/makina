@@ -359,16 +359,16 @@ async function withRunFamily(root: string, plan: StopPlan): Promise<StopPlan> {
   }
 }
 
+export type { StopMarker, StopOperation, StopPlan, UnresolvedFamily }
 export {
-  markerTargetEnded,
-  stopOutcome,
-  sessionLabel,
-  unresolvedFamilies,
-  stopTitle,
-  stopMessage,
-  runMarker,
   approvalMarkers,
   failedMarker,
   liveFactoryPlans,
+  markerTargetEnded,
+  runMarker,
+  sessionLabel,
+  stopMessage,
+  stopOutcome,
+  stopTitle,
+  unresolvedFamilies,
 }
-export type { StopOperation, UnresolvedFamily, StopMarker, StopPlan }

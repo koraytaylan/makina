@@ -89,7 +89,7 @@ function roleTurnOptions(
   deps: Pick<FactoryDeps, "config" | "recordTokens">,
   signal: AbortSignal | undefined,
 ): PromptOptions {
-  let choice: { onUsage: (tokens: TokenTotals) => void } | {}
+  let choice: Partial<{ onUsage: (tokens: TokenTotals) => void }>
   if (deps.recordTokens) {
     choice = { onUsage: deps.recordTokens }
   } else {

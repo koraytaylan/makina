@@ -48,7 +48,7 @@ import { CHECKOUT_ONLY_RULE } from "../src/roleCheckoutOnly.ts"
 import { type SessionApi, SessionInterruptedError, SessionTransportError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
-import { emptyTokens, totalTokens, type TokenTotals } from "../src/tokenUsage.ts"
+import { emptyTokens, type TokenTotals, totalTokens } from "../src/tokenUsage.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
@@ -681,16 +681,14 @@ class FakeApi {
     }
     return Promise.resolve(
       session.turns.map((turn, index) => {
-        let choice:
-          | {
-              tokens: {
-                input: number
-                output: number
-                reasoning: number
-                cache: { read: number; write: number }
-              }
-            }
-          | {}
+        let choice: Partial<{
+          tokens: {
+            input: number
+            output: number
+            reasoning: number
+            cache: { read: number; write: number }
+          }
+        }>
         if (turn.role === "assistant") {
           choice = { tokens: E2E_TURN_USAGE }
         } else {
@@ -908,7 +906,7 @@ function verdictReply(
 /** Final reviews must echo the host scope receipt embedded in their packet. */
 function finalVerdictReply(prompt: string, verdict = "ACCEPT", findings: unknown[] = []): string {
   const id = REVIEW_ID_PATTERN.exec(prompt)?.[1]
-  let choice3: { review_id: string } | {}
+  let choice3: Partial<{ review_id: string }>
   if (id) {
     choice3 = { review_id: id }
   } else {

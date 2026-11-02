@@ -616,25 +616,25 @@ async function forceRestore(worktree: string, branch: string, head: string): Pro
   await gitOk(worktree, ["clean", "-fd"])
 }
 
+export type { CheckoutState, RegisteredWorktree, RegularFileHash, SharedGitState, SnapshotEntry }
 export {
-  SNAPSHOT_DIFF,
-  DIRTY_STREAMS,
-  frameRecord,
-  snapshotEntry,
-  RegularFileMismatchError,
-  hashRegularFile,
   checkoutSnapshot,
+  checkoutState,
+  DIRTY_STREAMS,
+  forceRestore,
+  frameRecord,
   frameRepository,
   frameUntrackedEntries,
-  SHARED_CONTROL_CHANGE,
-  sharedGitState,
-  sharedControlDigest,
+  hashRegularFile,
+  RegularFileMismatchError,
   realOrListedPath,
-  sharedHostScratchRoot,
-  sharedGitStateChanges,
-  checkoutState,
-  sameCheckout,
   restoreCheckout,
-  forceRestore,
+  SHARED_CONTROL_CHANGE,
+  SNAPSHOT_DIFF,
+  sameCheckout,
+  sharedControlDigest,
+  sharedGitState,
+  sharedGitStateChanges,
+  sharedHostScratchRoot,
+  snapshotEntry,
 }
-export type { SnapshotEntry, RegularFileHash, RegisteredWorktree, SharedGitState, CheckoutState }

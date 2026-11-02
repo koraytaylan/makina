@@ -752,18 +752,18 @@ async function planDirectoryState(
   }
 }
 
+export type { FactoryRunsSections, PlanStatusAssessment, PlanStatusRecord }
 export {
-  documentLineEnding,
-  ROLLUP_COMPLETE,
-  factoryRunsSections,
-  recordPlanRun,
-  writeStatusMarker,
-  readPlanStatusRecord,
-  planStatusRecordFromText,
-  readPlanStatusMarker,
-  recordRollupRow,
   assessPlanCompletion,
+  documentLineEnding,
+  factoryRunsSections,
   planStatusError,
+  planStatusRecordFromText,
+  ROLLUP_COMPLETE,
+  readPlanStatusMarker,
+  readPlanStatusRecord,
+  recordPlanRun,
+  recordRollupRow,
   unfinishedDependencyEvidence,
+  writeStatusMarker,
 }
-export type { FactoryRunsSections, PlanStatusRecord, PlanStatusAssessment }

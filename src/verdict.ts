@@ -258,4 +258,4 @@ function findingPath(finding: Finding): string {
   return path
 }
 
-export { parseVerdict, parseVerdictRecord, findingPath }
+export { findingPath, parseVerdict, parseVerdictRecord }

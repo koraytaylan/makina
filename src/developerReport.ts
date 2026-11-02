@@ -154,5 +154,5 @@ function withoutNullBlocker(report: DeveloperReport): DeveloperReport {
   return fields
 }
 
-export { parseDeveloperReport }
 export type { DeveloperReport }
+export { parseDeveloperReport }
