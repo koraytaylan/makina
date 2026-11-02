@@ -3,8 +3,7 @@
  * repository (its main working tree, its other worktrees and its factory state)
  * is read-only to the role. The shared Git directory is read-only to every
  * role's file tools and to a linked role's shell; a main working tree's role
- * writes it only from its shell, through its checkout (bashWritesSharedGit),
- * and only Git does. A role that wrote outside its checkout once copied amended
+ * writes it only from its shell (bashWritesSharedGit), and only Git does. A role that wrote outside its checkout once copied amended
  * plan records into the user's main working tree, which the next run then
  * refused. A checkout-only role is confined further (see roleCheckoutOnly.ts).
  */
@@ -110,8 +109,8 @@ export interface Confinement {
   /**
    * The shared Git directory every worktree of the repository reports (`--git-common-dir`). Read-only to
    * the file tools and to a linked role's shell, even where the checkout is writable; a main working
-   * tree's role writes it from its shell through its checkout (bashWritesSharedGit). It is the main
-   * working tree's own `.git`, or wherever a separate Git directory keeps it.
+   * tree's role writes it from its shell (bashWritesSharedGit). It is the main working tree's own `.git`,
+   * or wherever a separate Git directory keeps it, inside or outside the checkout.
    */
   commonDirectory: string
 }
@@ -128,11 +127,11 @@ export async function roleConfinement(checkout: string): Promise<Confinement> {
 }
 
 /**
- * The named rule for the shared Git directory of a main working tree's role. Its checkout is the repository
- * itself, so Bash reaches that directory through the checkout's writable bind, and `git commit` and ref updates
- * work for the repair architect that commits there. The file tools still refuse every path inside it
- * (sharedGitRefusal), so only Git writes it. A linked role's shared directory lies outside its checkout and
- * stays read-only to Bash.
+ * The named rule for the shared Git directory of a main working tree's role: Bash may write it, so `git commit`
+ * and ref updates work for the repair architect that commits there. It is bound writable through the checkout
+ * when it lies inside it, and by its own bind when a separate Git directory lies outside it (roleTreeBinds).
+ * The file tools still refuse every path inside it (sharedGitRefusal), so only Git writes it. A linked role's
+ * shared directory stays read-only to Bash.
  */
 export function bashWritesSharedGit(confinement: Confinement): boolean {
   return confinement.gitDirectory === confinement.commonDirectory
