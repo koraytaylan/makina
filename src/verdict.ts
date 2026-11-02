@@ -59,11 +59,11 @@ function parseFinding(item: unknown): Finding | null {
   }
   let file: string | undefined
   if (typeof finding.file === "string") {
-    file = finding.file
+    ;({ file } = finding)
   }
   let fix: string | undefined
   if (typeof finding.fix === "string") {
-    fix = finding.fix
+    ;({ fix } = finding)
   }
   return {
     title: finding.title,
@@ -157,7 +157,7 @@ function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number)
   for (let next = index + 1; next <= spans.length; next += 1) {
     let choice2: number
     if (next < spans.length) {
-      choice2 = spans[next][0]
+      ;[choice2] = spans[next]
     } else {
       choice2 = text.length
     }

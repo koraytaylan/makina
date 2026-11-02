@@ -136,7 +136,7 @@ export async function mapBounded<T, R>(
   if (options.parent) {
     signal = AbortSignal.any([options.parent, siblings.signal])
   } else {
-    signal = siblings.signal
+    ;({ signal } = siblings)
   }
   let failure: { error: unknown } | undefined
   let completed = 0

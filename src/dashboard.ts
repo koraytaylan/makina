@@ -251,7 +251,7 @@ function displayTask(
   }
   let id: string
   if (typeof frontmatter.id === "string") {
-    id = frontmatter.id
+    ;({ id } = frontmatter)
   } else {
     id = file.replace(markdownFileCandidatePattern, "")
   }

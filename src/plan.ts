@@ -987,7 +987,7 @@ async function loadPlan(planDir: string): Promise<Plan> {
     if (issues.length > 1) {
       choice9 = `${issues[0]} (+${issues.length - 1} more issue(s))`
     } else {
-      choice9 = issues[0]
+      ;[choice9] = issues
     }
     throw new PlanError(choice9)
   }
@@ -1110,7 +1110,7 @@ function validateTaskMetadata(
 ): { fields?: TaskMetadataFields; issues: string[] } {
   let id: string | undefined
   if (typeof meta.id === "string" && meta.id.trim() !== "") {
-    id = meta.id
+    ;({ id } = meta)
   } else {
     id = undefined
   }
@@ -1125,7 +1125,7 @@ function validateTaskMetadata(
   }
   let kind: "task" | "chore" | undefined
   if (isTaskKind(meta.kind)) {
-    kind = meta.kind
+    ;({ kind } = meta)
   } else {
     kind = undefined
   }

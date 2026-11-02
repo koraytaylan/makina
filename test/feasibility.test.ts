@@ -369,7 +369,7 @@ test("admission distinguishes refusal from nothing to run by kind, not message t
   // The returned evidence is exactly the preflight and execution blocks, each also logged.
   let evidence: string[]
   if (ready.kind === "ready") {
-    evidence = ready.evidence
+    ;({ evidence } = ready)
   } else {
     evidence = []
   }

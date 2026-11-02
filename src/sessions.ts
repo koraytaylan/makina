@@ -1379,7 +1379,7 @@ function formatTurnError(error: unknown): string {
   const value = error as { type?: unknown; message?: unknown; status?: unknown }
   let type: string
   if (typeof value.type === "string") {
-    type = value.type
+    ;({ type } = value)
   } else {
     type = DEFAULT_TURN_ERROR_TYPE
   }
@@ -1391,7 +1391,7 @@ function formatTurnError(error: unknown): string {
   }
   let message: string
   if (typeof value.message === "string") {
-    message = value.message
+    ;({ message } = value)
   } else {
     message = MISSING_TURN_DIAGNOSTIC
   }

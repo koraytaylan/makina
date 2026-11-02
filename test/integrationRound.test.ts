@@ -143,7 +143,7 @@ test("a gate mutation on an already dirty checkout blocks because it cannot be r
   expect(outcome.kind).toBe("blocked")
   let detail: string
   if (outcome.kind === "blocked") {
-    detail = outcome.detail
+    ;({ detail } = outcome)
   } else {
     detail = ""
   }
@@ -220,7 +220,7 @@ test("gate edits beside a record-repair commit are restored to a clean repair co
   expect(outcome.kind).toBe("fix")
   let detail: string
   if (outcome.kind === "fix") {
-    detail = outcome.detail
+    ;({ detail } = outcome)
   } else {
     detail = ""
   }
@@ -259,7 +259,7 @@ test("gate edits beside a record-repair commit block when the dirty pre-gate che
   expect(outcome.kind).toBe("blocked")
   let detail: string
   if (outcome.kind === "blocked") {
-    detail = outcome.detail
+    ;({ detail } = outcome)
   } else {
     detail = ""
   }

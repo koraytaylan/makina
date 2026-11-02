@@ -62,7 +62,7 @@ export function integrationReviewReporter(
     if (progress.label === BATCH_REVIEW_LABEL) {
       label = "review batch"
     } else {
-      label = progress.label
+      ;({ label } = progress)
     }
     return {
       activity: {

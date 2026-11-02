@@ -1746,7 +1746,7 @@ async function validationPath(
   }
   let path: string
   if (isAbsolute(input.path)) {
-    path = input.path
+    ;({ path } = input)
   } else {
     path = resolve(base, input.path)
   }

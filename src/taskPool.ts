@@ -132,7 +132,7 @@ async function executeQueuedTask(
   if (task.status === "failed" || checkpoint.tasks[task.id]?.stage === "failed") {
     status = "failed" as const
   } else {
-    status = task.status
+    ;({ status } = task)
   }
   const outcome = await runTask(
     { ...deps, plan },

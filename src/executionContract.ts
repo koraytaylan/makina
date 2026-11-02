@@ -138,7 +138,7 @@ function checkUndeclaredFields(raw: Record<string, unknown>, where: string): str
       const at = `${where}.constraints[${index}]`
       let checks: unknown
       if (isPlainRecord(constraint)) {
-        checks = constraint.checks
+        ;({ checks } = constraint)
       }
       return [
         ...undeclaredFields(constraint, CONSTRAINT_FIELDS, at),

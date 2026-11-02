@@ -706,7 +706,7 @@ function parseLockOwner(text: string): LockOwner {
   }
   let pid: unknown
   if (isPlainRecord(owner)) {
-    pid = owner.pid
+    ;({ pid } = owner)
   } else {
     pid = undefined
   }

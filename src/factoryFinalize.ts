@@ -236,7 +236,7 @@ async function integrateAndLand(
   if (integration.ok) {
     concurrent = ""
   } else {
-    concurrent = integration.concurrent
+    ;({ concurrent } = integration)
   }
   const stopAfterReview = await stopAfterIntegration(runDeps, checkpoint, planBranch, concurrent)
   if (stopAfterReview) {
