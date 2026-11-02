@@ -5,12 +5,12 @@ import { join } from "node:path"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { readPidRecord } from "../src/claude/roleProcessRegistry.ts"
 import {
-  CLAUDE_HOME_DIRECTORY,
   CLAUDE_PROJECTS_DIRECTORY,
   ROLE_RECORD_FILE,
   ROLE_RECORD_MALFORMED,
 } from "../src/claude/roleProcessStart.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../src/fsPath.ts"
+import { CLAUDE_HOME_DIRECTORY } from "../src/roleCheckoutOnly.ts"
 import { signalProcessGroup } from "../src/runShell.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {

@@ -28,13 +28,16 @@ const HOME_CONTAINERS: readonly string[][] = [
   [".cache"],
 ]
 
+/** Claude Code's configuration directory under the home directory, and the directory of its per-project transcripts. */
+const CLAUDE_HOME_DIRECTORY = ".claude"
+
 /**
  * Home-relative trees of the hosts themselves (OpenCode, Makina, Claude Code): their code, databases,
  * logs and state. No toolchain bind ever re-exposes one, nor a tree that holds one.
  */
 const HOST_TREES: readonly string[][] = [
   [".opencode"],
-  [".claude"],
+  [CLAUDE_HOME_DIRECTORY],
   [".claude.json"],
   [".local", "share", "opencode"],
   [".local", "share", "makina"],
@@ -297,4 +300,4 @@ export function checkoutOnlyVariables(scope: {
   return variables
 }
 
-export { PLUGIN_CODE_ROOT }
+export { CLAUDE_HOME_DIRECTORY, PLUGIN_CODE_ROOT }

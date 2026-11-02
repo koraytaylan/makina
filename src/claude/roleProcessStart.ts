@@ -17,6 +17,7 @@ import {
 } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
+import { CLAUDE_HOME_DIRECTORY } from "../roleCheckoutOnly.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import {
   ROLE_SESSION_ID_PATTERN,
@@ -57,8 +58,7 @@ const MCP_CONFIG_FILE = "mcp.json"
 
 const RULES_FILE = "rules.json"
 
-/** Claude's configuration directory under the home directory, and the directory of its per-project transcripts. */
-const CLAUDE_HOME_DIRECTORY = ".claude"
+/** The directory of Claude's per-project transcripts under its configuration directory. */
 const CLAUDE_PROJECTS_DIRECTORY = "projects"
 const TRANSCRIPT_SUFFIX = ".jsonl"
 
@@ -262,7 +262,6 @@ export async function startSession(
 
 export {
   AUTO_MEMORY_VARIABLE,
-  CLAUDE_HOME_DIRECTORY,
   CLAUDE_PROJECTS_DIRECTORY,
   MAX_ROLE_RECORD_BYTES,
   MCP_CONFIG_FILE,
