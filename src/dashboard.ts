@@ -472,7 +472,7 @@ async function checkoutRoot(directory: string): Promise<string> {
 }
 
 /** The directory a plan's documents are read from: its planning branch's checkout, a staged draft or the plans. */
-function planDirectory(
+function planDocumentDirectory(
   root: string,
   slug: string,
   staged: boolean,
@@ -536,7 +536,7 @@ async function readPlan(
 ): Promise<DashboardPlan> {
   const [{ checkpoint, checkpointError }, { files, readError }] = await Promise.all([
     readPlanCheckpoint(root, slug, staged),
-    readPlanFiles(planDirectory(root, slug, staged, source)),
+    readPlanFiles(planDocumentDirectory(root, slug, staged, source)),
   ])
   // Judge the status from the STATUS.md this poll already read, never a second, possibly newer read.
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)

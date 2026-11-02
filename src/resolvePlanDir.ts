@@ -103,7 +103,7 @@ async function tryDirectory(path: string): Promise<string | undefined> {
 }
 
 /** Whether a docs/plans entry is a plan directory, following a symlink to one. */
-async function planDirectory(plansDir: string, entry: Dirent): Promise<boolean> {
+async function isPlanDirectory(plansDir: string, entry: Dirent): Promise<boolean> {
   if (!planDirectoryPattern.test(entry.name)) {
     return false
   }
@@ -123,7 +123,7 @@ async function numberedPlan(root: string, arg: string): Promise<string | undefin
   const directory = plansDirPath(root)
   const entries = await unlessAbsent(readdir(directory, { withFileTypes: true }), [])
   const numbered = entries.filter((entry) => matchesPlanNumber(entry.name, arg))
-  const flags = await Promise.all(numbered.map((entry) => planDirectory(directory, entry)))
+  const flags = await Promise.all(numbered.map((entry) => isPlanDirectory(directory, entry)))
   // Default sort compares UTF-16 code units, which is locale-independent.
   const matches = numbered
     .filter((_, index) => flags[index])

@@ -496,13 +496,13 @@ function validIntegrationProgress(value: unknown): boolean {
     ) &&
     optionalOid(record.reviewedHead) &&
     (record.openFindings === undefined ||
-      (Array.isArray(record.openFindings) && record.openFindings.every(validFinding))) &&
+      (Array.isArray(record.openFindings) && record.openFindings.every(validCheckpointFinding))) &&
     isOptionalString(record.lastDetail) &&
     (record.pendingFix === undefined || typeof record.pendingFix === "boolean")
   )
 }
 
-function validFinding(value: unknown): boolean {
+function validCheckpointFinding(value: unknown): boolean {
   if (!isPlainRecord(value)) {
     return false
   }

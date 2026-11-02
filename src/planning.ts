@@ -272,7 +272,7 @@ function parsedAcceptance(before: Record<string, unknown>): boolean {
 }
 
 /** Whether one raw finding already passes {@link planningFindings} validation. */
-function validFinding(finding: unknown, plans: PlanBrief[]): boolean {
+function validPlanningFinding(finding: unknown, plans: PlanBrief[]): boolean {
   if (!isPlainRecord(finding)) {
     return false
   }
@@ -332,7 +332,7 @@ function assertPreservedFindings(
   }
   original.forEach((raw, index) => {
     let repaired: boolean
-    if (validFinding(raw, plans)) {
+    if (validPlanningFinding(raw, plans)) {
       repaired = isDeepStrictEqual(raw, corrected[index])
     } else {
       repaired = faithfulRepair(raw, corrected[index], plans)
@@ -447,7 +447,7 @@ function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
   }
   const { findings, ...rest } = parsed
   const blocking = (findings as unknown[]).flatMap((raw: unknown) => {
-    if (!validFinding(raw, plans)) {
+    if (!validPlanningFinding(raw, plans)) {
       throw new Error("invalid planning finding severity, plan or evidence")
     }
     if ((raw as Record<string, unknown>).severity === "low") {

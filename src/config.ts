@@ -162,7 +162,7 @@ function applyBasicSettings(raw: Record<string, unknown>, config: FactoryConfig)
   applyBaseBranch(raw.base_branch, config)
   applyLandStrategy(raw.land_strategy, config)
   applyConcurrency(raw.concurrency, config)
-  validateTaskGrain(raw.task_grain)
+  validateTaskGrainSetting(raw.task_grain)
 }
 
 /** Matches characters no Git ref name, and so no configured base branch, can contain. */
@@ -254,7 +254,7 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
  * `task_grain` is an authoring concern this plugin does not enforce; it is
  * accepted for compatibility and still validated so a typo fails closed.
  */
-function validateTaskGrain(value: unknown): void {
+function validateTaskGrainSetting(value: unknown): void {
   if (value !== undefined && value !== "intern" && value !== "standard" && value !== "coarse") {
     throw new Error("factory.toml: task_grain must be 'intern', 'standard', or 'coarse'")
   }
