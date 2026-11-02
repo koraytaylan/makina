@@ -979,5 +979,12 @@ function findingTouchesPlanRecord(
   return inPathTree(relative, planRelPath)
 }
 
-export { protectedRecordBlock, amendPlanForTask, protectedFindingsTitle, findingTouchesPlanRecord }
 export type { TaskPlanAmendment }
+export {
+  amendPlanForTask,
+  findingTouchesPlanRecord,
+  MAX_TOOLCHAIN_AMENDMENTS,
+  protectedFindingsTitle,
+  protectedRecordBlock,
+  refundToolchainAmendment,
+}
