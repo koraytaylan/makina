@@ -66,26 +66,43 @@ const SHELL_WORDS = new Set([
   "}",
 ])
 
+/** The variable naming a toolchain data home and its home-relative default, as one table entry. */
+type ToolchainHome = readonly [string, string]
+
+const CARGO_HOMES: readonly ToolchainHome[] = [
+  ["CARGO_HOME", ".cargo"],
+  ["RUSTUP_HOME", ".rustup"],
+]
+const GO_HOMES: readonly ToolchainHome[] = [["GOPATH", "go"]]
+const BUN_HOMES: readonly ToolchainHome[] = [["BUN_INSTALL", ".bun"]]
+const NVM_HOMES: readonly ToolchainHome[] = [["NVM_DIR", ".nvm"]]
+
+/**
+ * Every toolchain data home a checkout-only shell keeps beyond the `PATH`, in the order its binds are
+ * made. Each program's own homes below are drawn from this table.
+ */
+const TOOLCHAIN_HOMES: readonly ToolchainHome[] = [
+  ...CARGO_HOMES,
+  ...GO_HOMES,
+  ...BUN_HOMES,
+  ...NVM_HOMES,
+]
+
 /**
  * Toolchain data homes a program needs beyond its own directory: the variable naming each and its
  * home-relative default. A rustup proxy, for one, runs the toolchain under `RUSTUP_HOME`.
  */
-const PROGRAM_HOMES: ReadonlyMap<string, readonly (readonly [string, string])[]> = new Map([
+const PROGRAM_HOMES: ReadonlyMap<string, readonly ToolchainHome[]> = new Map([
   ...["cargo", "rustc", "rustup", "rustfmt", "rustdoc", "clippy-driver", "rust-analyzer"].map(
-    (name): [string, readonly (readonly [string, string])[]] => [
-      name,
-      [
-        ["CARGO_HOME", ".cargo"],
-        ["RUSTUP_HOME", ".rustup"],
-      ],
-    ],
+    (name): [string, readonly ToolchainHome[]] => [name, CARGO_HOMES],
   ),
-  ["go", [["GOPATH", "go"]]],
-  ["bun", [["BUN_INSTALL", ".bun"]]],
-  ["bunx", [["BUN_INSTALL", ".bun"]]],
-  ...["node", "npm", "npx", "corepack"].map(
-    (name): [string, readonly (readonly [string, string])[]] => [name, [["NVM_DIR", ".nvm"]]],
-  ),
+  ["go", GO_HOMES],
+  ["bun", BUN_HOMES],
+  ["bunx", BUN_HOMES],
+  ...["node", "npm", "npx", "corepack"].map((name): [string, readonly ToolchainHome[]] => [
+    name,
+    NVM_HOMES,
+  ]),
 ])
 
 /** Every proof command a plan approves, with the configured gates of its repository. */
@@ -270,3 +287,5 @@ export function roleToolchains(
 export function toolchainsVariable(names: readonly string[]): Record<string, string> {
   return { [ROLE_TOOLCHAINS_VARIABLE]: names.join(delimiter) }
 }
+
+export { TOOLCHAIN_HOMES }

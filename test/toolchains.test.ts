@@ -9,6 +9,7 @@ import {
   parseToolchains,
   ROLE_TOOLCHAINS_VARIABLE,
   roleToolchains,
+  TOOLCHAIN_HOMES,
   toolchainIssues,
 } from "../src/toolchains.ts"
 import type { Plan } from "../src/types.ts"
@@ -216,4 +217,14 @@ test("a signing checkout whose Git configuration cannot be read is refused, not 
   await expect(checkoutOnlyShellScope(confinement, variables)).rejects.toThrow(
     "could not read Git setting",
   )
+})
+
+test("the toolchain data homes a checkout-only shell keeps are one table, named by variable and default", () => {
+  expect(TOOLCHAIN_HOMES).toEqual([
+    ["CARGO_HOME", ".cargo"],
+    ["RUSTUP_HOME", ".rustup"],
+    ["GOPATH", "go"],
+    ["BUN_INSTALL", ".bun"],
+    ["NVM_DIR", ".nvm"],
+  ])
 })

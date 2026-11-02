@@ -19,7 +19,12 @@ import {
   USER_RUNTIME_ROOT,
 } from "./roleConfinement.ts"
 import { signingTrees } from "./roleSigning.ts"
-import { roleToolchains, toolchainPaths, toolchainsVariable } from "./toolchains.ts"
+import {
+  roleToolchains,
+  TOOLCHAIN_HOMES,
+  toolchainPaths,
+  toolchainsVariable,
+} from "./toolchains.ts"
 import type { PermissionRule } from "./types.ts"
 
 /** A trailing `bin` directory of a `PATH` entry, which a toolchain root drops. */
@@ -57,15 +62,6 @@ const HOST_TREES: readonly string[][] = [
 
 /** The name of the Claude Code launcher, which a role's PATH may carry beside the hook interpreter. */
 const CLAUDE_LAUNCHER = "claude"
-
-/** Toolchain data homes beyond the PATH: the variable naming each and its home-relative default. */
-const TOOLCHAIN_HOMES: readonly (readonly [string, string])[] = [
-  ["CARGO_HOME", ".cargo"],
-  ["RUSTUP_HOME", ".rustup"],
-  ["GOPATH", "go"],
-  ["BUN_INSTALL", ".bun"],
-  ["NVM_DIR", ".nvm"],
-]
 
 /** Home-relative Git configuration a checkout-only shell reads, so Git keeps the user's identity. */
 const GIT_CONFIGURATION: readonly string[][] = [[".gitconfig"], [".config", "git"]]
