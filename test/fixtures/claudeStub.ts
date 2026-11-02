@@ -13,7 +13,9 @@ import { fileURLToPath } from "node:url"
 import { BEARER_SCHEME, LOOPBACK_HOST } from "../../src/claude/bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
 import { ROLE_EXECUTABLE } from "../../src/claude/roleProcesses.ts"
+import { CLAUDE_PROJECTS_DIRECTORY } from "../../src/claude/roleProcessStart.ts"
 import { AUTHORIZATION_HEADER, CROSS_SESSION_INBOUND } from "../../src/claude/roleSettings.ts"
+import { CLAUDE_HOME_DIRECTORY } from "../../src/roleCheckoutOnly.ts"
 import { EXECUTABLE_MODE } from "../execution.ts"
 import { runClaudeStub } from "./claudeStubTurns.ts"
 
@@ -84,7 +86,7 @@ export function stubFlags(): RoleFlags {
  * restart finds it the way the real CLI would after its first turn was written.
  */
 export async function persistTranscript(home: string, sessionId: string): Promise<void> {
-  const project = join(home, ".claude", "projects", "-stub-project")
+  const project = join(home, CLAUDE_HOME_DIRECTORY, CLAUDE_PROJECTS_DIRECTORY, "-stub-project")
   await mkdir(project, { recursive: true })
   await writeFile(join(project, `${sessionId}.jsonl`), "")
 }
