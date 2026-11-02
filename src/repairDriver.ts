@@ -39,6 +39,7 @@ import { PLAN_RECORDS_ROOT, planRecordDir, relativeInside } from "./planPaths.ts
 import { isOptionalString, isPlainRecord } from "./record.ts"
 import { recoverRepairedRun, verifyFactoryRunRecovery } from "./recover.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
+import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { type PromptOptions, promptAndExtract, type SessionApi, taskRoleApi } from "./sessions.ts"
 import { structuredReply } from "./structuredReply.ts"
@@ -489,7 +490,7 @@ function repairPermissions(role: RepairRole): PermissionRule[] {
   return [
     { action: "*", resource: "*", effect: "deny" },
     // The host tool wrapper carries plugin tools; nested calls still enforce their permissions.
-    ...["read", "grep", "glob", "external_directory", "execute"].map(
+    ...["read", "grep", "glob", "execute"].map(
       (action): PermissionRule => ({ action, resource: "*", effect: "allow" }),
     ),
     // Shares the read-only architect deny list so the two cannot drift; makina_task is the
@@ -498,6 +499,7 @@ function repairPermissions(role: RepairRole): PermissionRule[] {
       ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.filter((action) => action !== MAKINA_PERMISSIONS.task),
       "shell",
     ].map((action): PermissionRule => ({ action, resource: "*", effect: "deny" })),
+    CHECKOUT_ONLY_RULE,
     { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "allow" },
   ]
 }
@@ -929,12 +931,12 @@ async function protectedRecordPaths(root: string): Promise<string[]> {
   ]
 }
 
+export type { PlanNumberSpan, RepairDriverOptions, RepairModelRole, RepairRole }
 export {
-  RepairDriver,
-  repairPermissions,
   namedRepairPlans,
   numericRepairSpans,
+  RepairDriver,
+  repairPermissions,
   repairRequiredTargets,
   repairSnapshot,
 }
-export type { RepairRole, RepairModelRole, RepairDriverOptions, PlanNumberSpan }

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { readFile, symlink, writeFile } from "node:fs/promises"
+import { mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 import process from "node:process"
-import { developerRules, reviewerRules } from "../src/factoryContext.ts"
+import { developerRules, implementingArchitectRules, reviewerRules } from "../src/factoryContext.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
@@ -12,10 +12,11 @@ import {
   CHECKOUT_ONLY_SHELL_REFUSAL,
   checkoutOnlyCommand,
   checkoutOnlySandboxAvailable,
+  checkoutOnlyShellScope,
   confinesToCheckout,
   globStaticDirectory,
-  type SandboxProbe,
-} from "../src/roleConfinement.ts"
+} from "../src/roleCheckoutOnly.ts"
+import type { SandboxProbe } from "../src/roleConfinement.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
@@ -30,6 +31,9 @@ afterEach(async () => {
 })
 
 const fixture = () => pluginSessionsFixture(cleanups)
+
+/** This plugin's own code, which a confined role never sees. */
+const PLUGIN_CODE = resolve(import.meta.dir, "..")
 
 /** More than the sandboxed shell's own processes, fewer than any host. */
 const FEW_PROCESSES = 5
@@ -53,7 +57,9 @@ const CHECKOUT_ONLY = [CHECKOUT_ONLY_RULE]
 test("only a final blanket external_directory deny confines a role to its checkout", () => {
   expect(confinesToCheckout(developerRules(PLAN))).toBe(true)
   expect(confinesToCheckout(reviewerRules(PLAN))).toBe(true)
-  expect(confinesToCheckout(readOnlyArchitectRules())).toBe(false)
+  expect(confinesToCheckout(readOnlyArchitectRules())).toBe(true)
+  expect(confinesToCheckout(implementingArchitectRules())).toBe(true)
+  expect(confinesToCheckout([{ action: "*", resource: "*", effect: "allow" }])).toBe(false)
   expect(confinesToCheckout([CHECKOUT_ONLY_RULE, { ...CHECKOUT_ONLY_RULE, effect: "allow" }])).toBe(
     false,
   )
@@ -136,10 +142,24 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       await expect(
         h.hooks.shell(reviewer, `cat ${join(h.root, "main-only")}`, checkout),
       ).rejects.toThrow("No such file or directory")
-      const home = await h.hooks.shell(reviewer, `ls -A ${homedir()}`, checkout)
-      // Only the bound-back trees' ancestors remain under the hidden home.
-      expect(home.content.split("\n").filter(Boolean)).not.toContain(".config")
-      expect(home.content.split("\n").filter(Boolean).length).toBeLessThanOrEqual(2)
+      // The home keeps only bound-back toolchains, Git configuration and the role's own trees: no
+      // host's code, database or state, and no other project.
+      const hostTrees = [
+        PLUGIN_CODE,
+        join(homedir(), ".local", "share", "opencode"),
+        join(homedir(), ".local", "state", "makina"),
+        join(homedir(), ".config", "opencode"),
+        join(homedir(), ".claude"),
+        join(homedir(), "Workspace"),
+      ]
+      const probe = hostTrees.map((path) => `test -e ${path} && echo ${path}`).join("; ")
+      const visible = await h.hooks.shell(reviewer, `${probe}; true`, checkout)
+      expect(visible.content.trim()).toBe("")
+      // Toolchains installed under the home still run, so architects keep their diagnostics.
+      if (Bun.which("cargo") !== null) {
+        const cargo = await h.hooks.shell(reviewer, "cargo --version", checkout)
+        expect(cargo.content).toStartWith("cargo ")
+      }
       const processes = await h.hooks.shell(reviewer, "ls /proc | grep -c '^[0-9]'", checkout)
       expect(Number(processes.content.trim())).toBeLessThan(FEW_PROCESSES)
     })
@@ -154,4 +174,37 @@ test("a checkout-only command hides the private roots before binding back the ro
   expect(command).toBe(
     `exec bwrap --dev-bind / / '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
   )
+})
+
+test("a checkout-only shell keeps home toolchains and Git configuration, never a host's own tree", async () => {
+  const home = await realpath(await scratch())
+  const made = [
+    [".cargo", "bin"],
+    [".rustup"],
+    [".local", "bin"],
+    [".local", "share", "opencode"],
+    [".opencode", "bin"],
+    [".config", "git"],
+  ]
+  await Promise.all(made.map((parts) => mkdir(join(home, ...parts), { recursive: true })))
+  await writeFile(join(home, ".gitconfig"), "[user]\n")
+  const path = [".cargo/bin", ".local/bin", ".opencode/bin", ".local/share/opencode/bin"]
+    .map((entry) => join(home, entry))
+    .concat("/usr/bin")
+    .join(":")
+  const variables = Object.fromEntries([
+    ["HOME", home],
+    ["PATH", path],
+    ["TMPDIR", "/build/scratch-1"],
+  ])
+  const scope = await checkoutOnlyShellScope(CONFINEMENT, variables)
+  // The home is hidden, itself or through a root that holds it.
+  expect(scope.hidden.some((root) => home === root || home.startsWith(`${root}/`))).toBe(true)
+  expect(scope.writable).toEqual([
+    "/build",
+    join(home, ".cargo"),
+    join(home, ".local", "bin"),
+    join(home, ".rustup"),
+  ])
+  expect(scope.readable).toEqual([join(home, ".gitconfig"), join(home, ".config", "git")])
 })

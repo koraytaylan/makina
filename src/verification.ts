@@ -17,6 +17,7 @@ import type { GateResult } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
 import { isPlainRecord } from "./record.ts"
+import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import { findSequentially, forEachSequentially } from "./sequential.ts"
 import { sha256Hex } from "./sha256.ts"
 import { makinaStateHome } from "./stateHome.ts"
@@ -182,7 +183,8 @@ const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
  * Read-only architects keep the architect's verification authority (bounded
  * shell diagnostics and any configured gate) while every side effect in
  * {@link READ_ONLY_ARCHITECT_DENIED_ACTIONS} is denied after the allow rule,
- * so read-only scope is enforced rather than only detected afterwards.
+ * so read-only scope is enforced rather than only detected afterwards, and
+ * nothing outside the reviewed checkout is reached (CHECKOUT_ONLY_RULE).
  */
 function readOnlyArchitectRules(): PermissionRule[] {
   return [
@@ -190,6 +192,7 @@ function readOnlyArchitectRules(): PermissionRule[] {
     ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.map(
       (action): PermissionRule => ({ action, resource: "*", effect: "deny" }),
     ),
+    CHECKOUT_ONLY_RULE,
   ]
 }
 
@@ -751,26 +754,26 @@ async function fileHash(
   }
 }
 
+export type { GateExecution, ProofLookup, ProofOptions, VerificationPolicy, VerifiedGateOptions }
 export {
+  architectVerificationRules,
+  bindVerification,
+  CHECK_SELECTION_ERROR,
+  clearVerification,
+  failedExecution,
+  failureFingerprint,
   MAX_CACHED_PROOFS,
   MAX_PERSISTED_PROOFS,
-  failedExecution,
-  bindVerification,
-  clearVerification,
-  verificationBound,
-  verificationShellRestricted,
-  architectVerificationRules,
+  NON_BOOLEAN_ALL_ERROR,
+  NON_STRING_CHECK_NAME_ERROR,
+  persistedProofDirectory,
   READ_ONLY_ARCHITECT_DENIED_ACTIONS,
   readOnlyArchitectRules,
-  UNBOUND_VERIFICATION_ERROR,
-  NON_STRING_CHECK_NAME_ERROR,
-  NON_BOOLEAN_ALL_ERROR,
-  CHECK_SELECTION_ERROR,
-  unapprovedGateError,
-  roleVerification,
-  failureFingerprint,
-  persistedProofDirectory,
   reusableProof,
+  roleVerification,
+  UNBOUND_VERIFICATION_ERROR,
+  unapprovedGateError,
+  verificationBound,
+  verificationShellRestricted,
   verifiedGate,
 }
-export type { VerificationPolicy, ProofOptions, VerifiedGateOptions, GateExecution, ProofLookup }

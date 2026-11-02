@@ -44,7 +44,7 @@ import { acceptanceChecks, architectTaskChecks, taskChecks } from "../src/planCh
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
-import { CHECKOUT_ONLY_RULE } from "../src/roleConfinement.ts"
+import { CHECKOUT_ONLY_RULE } from "../src/roleCheckoutOnly.ts"
 import { type SessionApi, SessionInterruptedError, SessionTransportError } from "../src/sessions.ts"
 import { executeTaskAction } from "../src/taskOrchestrator.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
@@ -231,9 +231,8 @@ const READ_ONLY_ARCHITECT_RULES = [
 /** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout. */
 const TOOL_OUTPUT_GLOB = /\/opencode\/tool-output\/\*$/u
 
-/** Integration reviewers: read-only architects that reach nothing outside their checkout but saved tool outputs. */
-const INTEGRATION_REVIEWER_RULES = [
-  ...READ_ONLY_ARCHITECT_RULES,
+/** The checkout-only rules a confined role ends with, as OpenCode receives them. */
+const HOST_CHECKOUT_ONLY_RULES = [
   CHECKOUT_ONLY_RULE,
   {
     action: "external_directory",
@@ -242,12 +241,16 @@ const INTEGRATION_REVIEWER_RULES = [
   },
 ]
 
+/** Integration reviewers: read-only architects that reach nothing outside their checkout but saved tool outputs. */
+const INTEGRATION_REVIEWER_RULES = [...READ_ONLY_ARCHITECT_RULES, ...HOST_CHECKOUT_ONLY_RULES]
+
 /** Implementing architects keep edit and verification authority but never start nested lifecycle runs. */
 const IMPLEMENTING_ARCHITECT_RULES = [
   { action: "*", resource: "*", effect: "allow" },
   ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
     (action) => ({ action, resource: "*", effect: "deny" as const }),
   ),
+  ...HOST_CHECKOUT_ONLY_RULES,
 ]
 const MODELS_ALL = `base_branch = "main"\nconcurrency = 1\n\n[models]\nspawn = true\norchestrator = "test/orchestrator-model"\ndeveloper = "test/dev-model"\nreviewer = "test/rev-model"\narchitect = "test/arch-model"\n\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "bun run checks/verify-mathmod.ts"\n`
 
@@ -3464,7 +3467,7 @@ test(
   FACTORY_TEST_TIMEOUT_MS,
 )
 
-test("architect takeover uses its configured model without any tool-permission restrictions", async () => {
+test("architect takeover uses its configured model with only lifecycle and checkout-scope restrictions", async () => {
   const h = await harness(
     "architect-boundaries",
     "true",

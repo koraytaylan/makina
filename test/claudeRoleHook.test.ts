@@ -9,6 +9,7 @@ import { roleFlags } from "../src/claude/roleSettings.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { unlessMissing } from "../src/fsPath.ts"
 import { MAKINA_MCP_SERVER } from "../src/permissions.ts"
+import { CHECKOUT_ONLY_RULE } from "../src/roleCheckoutOnly.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import {
@@ -149,8 +150,8 @@ test("an edit of a plan record is refused by its own rule while other files stay
   expect((await ask(f, "Edit", { [FILE_PATH]: "src/ok.ts", ...edit })).decision).toBe("allow")
 })
 
-test("a read-only architect's Bash is rewritten to run confined, role state masked, in foreground", async () => {
-  const f = await fixture(readOnlyArchitectRules())
+test("a Bash role not confined to its checkout runs confined, role state masked, in foreground", async () => {
+  const f = await fixture(readOnlyArchitectRules().filter((rule) => rule !== CHECKOUT_ONLY_RULE))
   const verdict = await ask(f, "Bash", { command: "make check", description: "check" })
   expect(verdict.decision).toBe("allow")
   expect(verdict.input).toMatchObject({ description: "check", [RUN_IN_BACKGROUND]: false })

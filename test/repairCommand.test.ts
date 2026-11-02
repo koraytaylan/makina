@@ -32,11 +32,25 @@ const REVIEW_DENIED = [
 /** Nested lifecycle runs a repair architect is denied; makina_repair stays for locked recovery. */
 const ARCHITECT_DENIED = ["makina_implement", "makina_repair_feedback", "makina_plan"]
 
+/** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout. */
+const TOOL_OUTPUT_GLOB = /\/opencode\/tool-output\/\*$/u
+
+/** The checkout-only rules every repair role ends with, as OpenCode receives them. */
+const CHECKOUT_ONLY_RULES = [
+  { action: "external_directory", resource: "*", effect: "deny" },
+  {
+    action: "external_directory",
+    resource: expect.stringMatching(TOOL_OUTPUT_GLOB),
+    effect: "allow",
+  },
+]
+
 /** The exact rules a repair architect must be created with: allow-all, then each lifecycle denial. */
 function architectRules() {
   return [
     { action: "*", resource: "*", effect: "allow" },
     ...ARCHITECT_DENIED.map((action) => ({ action, resource: "*", effect: "deny" })),
+    ...CHECKOUT_ONLY_RULES,
   ]
 }
 
@@ -45,6 +59,7 @@ function reviewRules() {
   return [
     { action: "*", resource: "*", effect: "allow" },
     ...REVIEW_DENIED.map((action) => ({ action, resource: "*", effect: "deny" })),
+    ...CHECKOUT_ONLY_RULES,
   ]
 }
 
@@ -1104,10 +1119,12 @@ test("the orchestrator may only delegate through makina_task; every other side e
     "webfetch",
     "websearch",
     "an_unlisted_future_tool",
+    // Nothing outside the coordinator's checkout is reached.
+    "external_directory",
   ]) {
     expect(decision(action)).toBe("deny")
   }
-  for (const action of ["read", "grep", "glob", "external_directory", "execute"]) {
+  for (const action of ["read", "grep", "glob", "execute"]) {
     expect(decision(action)).toBe("allow")
   }
   expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "deny" })

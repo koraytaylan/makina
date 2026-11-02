@@ -154,6 +154,7 @@ Repair readiness includes the feasibility of EVERY pending packet, including tas
 - ${PLAN_PATH_GUIDANCE}
 - Repair only the invoking repository; never edit the Makina plugin, its installation, or another repository as part of this workflow, even when diagnostics identify a tooling defect; report that separate defect instead, since editing a live plugin reloads it and cancels active repairs.
 - Diagnose the repository, its plans and the run's recorded failure, checkpoint and evidence, not the host: do not read the Makina plugin's or the host application's own source, installation, databases or logs to explain host behaviour; a host behaviour the recorded failure does not explain is a separate defect to report, not something this repair can fix.
+${checkoutScopeRule()}
 ${toolEconomyRule()}
 - Choose the investigation and minimal repair yourself within the objective, asking only when evidence or authorization is genuinely insufficient; preserve user objectives, safety invariants, dependencies and task identities, and never change version numbers. While a run is stopped, correct a demonstrably contradictory derived acceptance requirement only when the repair request authorizes it and the original user intent is preserved; record the old contradiction, source-backed derivation, corrected units/bounds and executable witness in the plan. Material changes to user-visible behavior or scope still require explicit user approval; never silently drop a requirement or merely lower a threshold until tests pass.
 - For document repairs, edit only relevant plan/task documents and affected docs/plans/STATUS.md rows; recover lost records from Git when justified, preserving legacy SCOPE.md rather than silently migrating or reauthoring it, and align human-readable status/progress text with machine-readable markers without discarding run history.
@@ -444,9 +445,9 @@ function toolEconomyRule(): string {
   return "- Every tool step resends your whole conversation, so explore economically: issue independent reads, searches and listings together as parallel tool calls in one step, read only the line ranges you need, and do not re-read a file whose content you still have unchanged in context."
 }
 
-/** The checkout scope of a developer or reviewer, which the host enforces (CHECKOUT_ONLY_RULE). */
+/** The checkout scope of every factory role, which the host enforces (CHECKOUT_ONLY_RULE). */
 function checkoutScopeRule(): string {
-  return "- You reach only your own checkout: every path outside it (the repository's main working tree, other checkouts, the plugin, the host's state and the home directory) is refused to your file tools and absent from your shell, so never look there; everything you need is in this packet and the checkout."
+  return "- You reach only your own checkout: every path outside it (the repository's main working tree, other checkouts, the plugin, the host's state and your home directory beyond its installed toolchains) is refused to your file tools and absent from your shell, so never look there; everything you need is in this packet and the checkout."
 }
 
 /** The touches rule: architects may roam within intent, developers are held to their exact files. */
@@ -479,7 +480,7 @@ function architectExecutionRules(): string {
   return `${toolEconomyRule()}
 - Architect exemption: no plugin-imposed tool-permission restrictions apply; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
-- You write only inside your own checkout: the rest of the repository (its main working tree, other checkouts and factory state, and Git's shared objects and refs) is read-only to you, so never copy, move or write files there.
+${checkoutScopeRule()}
 - Run a configured gate through ${MAKINA_PERMISSIONS.verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
 - Run each other proof with a bounded, observable foreground command and an explicit timeout, including hours for approved soak tests; never start a check in the background and poll it with sleep. Check memory before expensive jobs and avoid concurrent memory-heavy work.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
@@ -573,7 +574,6 @@ These gate results are host evidence for this exact head: do not rerun configure
 
 Check: every invariant at every construction and consumer site, state scope and teardown, fail-closed absent cases, untrusted-input bounds, shared-parser compatibility, and that every Done when passes verbatim.
 
-${checkoutScopeRule()}
 ${architectExecutionRules()}
 
 ${verdictContract()}`
@@ -611,23 +611,23 @@ ${architectExecutionRules()}
 Amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
 }
 
+export type { InstructionFiles, IntegrationPacketInput, PacketInput, ReviewPacketInput }
 export {
-  planAmendmentPacket,
-  taskPlanAmendmentPacket,
   amendmentCorrectionPacket,
-  repairPacket,
+  architectTakeoverPacket,
   collectInstructionFiles,
-  instructionBlock,
   developBriefPacket,
   developerFailurePacket,
   GATE_CORRECTION_LEAD,
   gateCorrectionPacket,
-  architectTakeoverPacket,
-  reviewBriefPacket,
-  verdictRetryPacket,
-  resolveConflictPacket,
+  instructionBlock,
   integrationBriefPacket,
   integrationFinalReviewPacket,
   integrationFixPacket,
+  planAmendmentPacket,
+  repairPacket,
+  resolveConflictPacket,
+  reviewBriefPacket,
+  taskPlanAmendmentPacket,
+  verdictRetryPacket,
 }
-export type { InstructionFiles, PacketInput, ReviewPacketInput, IntegrationPacketInput }

@@ -83,7 +83,6 @@ import {
   reviewBriefPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
-import { CHECKOUT_ONLY_RULE } from "./roleConfinement.ts"
 import {
   AmbiguousReviewBaseline,
   restartTaskBranch,
@@ -308,8 +307,6 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     permissions: [
       ...reviewerRules(deps.plan),
       { action: MAKINA_PERMISSIONS.task, resource: "*", effect: "allow" },
-      // The orchestrator coordinates from the repository root, so it is not confined to one checkout.
-      { ...CHECKOUT_ONLY_RULE, effect: "allow" },
     ],
     model,
     verification: [],
@@ -2072,6 +2069,12 @@ async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
   return verifyReplayRounds(state)
 }
 
-export { MAX_TAKEOVER_CORRECTIONS }
-export { runTask, classifyWorkerReply, classifyWorkerError, failureSummary, cleanUpLandedTask }
 export type { WorkerReroute }
+export {
+  classifyWorkerError,
+  classifyWorkerReply,
+  cleanUpLandedTask,
+  failureSummary,
+  MAX_TAKEOVER_CORRECTIONS,
+  runTask,
+}

@@ -8,12 +8,8 @@ import { relative, resolve } from "node:path"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
-import {
-  confinementRefusal,
-  confinesToCheckout,
-  outsideCheckoutRefusal,
-  sharedGitRefusal,
-} from "../roleConfinement.ts"
+import { confinesToCheckout, outsideCheckoutRefusal } from "../roleCheckoutOnly.ts"
+import { confinementRefusal, sharedGitRefusal } from "../roleConfinement.ts"
 import { type RoleRulesFile, ruleVerdict } from "./roleRules.ts"
 
 /** The tool call the hook reads from Claude Code's stdin, under camelCase names. */

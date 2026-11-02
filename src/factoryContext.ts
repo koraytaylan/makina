@@ -20,7 +20,7 @@ import { taskPacketRelPath } from "./planPaths.ts"
 import { clearFactoryActivity, type FactoryActivity, writeFactoryActivity } from "./progress.ts"
 import type { InstructionFiles } from "./prompts.ts"
 import { repairRunPlanRecord } from "./repair.ts"
-import { CHECKOUT_ONLY_RULE } from "./roleConfinement.ts"
+import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import { parentAbortCause } from "./runControl.ts"
 import { createKeyedSerializer, REPEAT, repeatSequentially } from "./sequential.ts"
 import {
@@ -227,7 +227,8 @@ const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
  * authority their work needs, while nested lifecycle runs are denied after the
  * allow rule. Repair architects reuse these rules (see `repairPermissions` in
  * repairDriver.ts) with only the makina_repair denial dropped, for the locked
- * recovery path the repair packet requires.
+ * recovery path the repair packet requires. Like every factory role, they reach
+ * nothing outside their own checkout (CHECKOUT_ONLY_RULE).
  */
 function implementingArchitectRules(): PermissionRule[] {
   return [
@@ -235,6 +236,7 @@ function implementingArchitectRules(): PermissionRule[] {
     ...IMPLEMENTING_ARCHITECT_DENIED_ACTIONS.map(
       (action): PermissionRule => ({ action, resource: "*", effect: "deny" }),
     ),
+    CHECKOUT_ONLY_RULE,
   ]
 }
 
@@ -889,61 +891,61 @@ function concurrentFailure(error: unknown, signal: AbortSignal | undefined): str
     : `${STOP_CAUSE_SUFFIX_SEPARATOR}concurrent failure: ${errorMessage(error)}`
 }
 
-export {
-  MAX_ROLE_SESSION_RECOVERIES,
-  MAX_SCOPE_SESSION_RESTARTS,
-  roleTurnOptions,
-  settled,
-  PRIOR_FINDING_NOTE_LIMIT,
-  isRecoverableRoleSession,
-  roleSessionLossLabel,
-  developerRules,
-  reviewerRules,
-  implementingArchitectRules,
-  branchLabel,
-  assertOwnedBranchCheckout,
-  promptVerdictWithFormatRetry,
-  writeTaskStatus,
-  spawnTrackedSession,
-  finishTrackedSession,
-  finishAfterTurn,
-  runArchitectScope,
-  factoryActivity,
-  observeRunActivity,
-  writeRunActivity,
-  clearRunActivity,
-  publishProgress,
-  blockingFindings,
-  compactFindings,
-  runStopRequested,
-  interruptedCause,
-  stopCause,
-  persistStop,
-  persistFailure,
-  resolvedRoleModel,
-  repairFactoryPlanRecord,
-  IntegrationReviewStoppedError,
-  STOP_CAUSE_SUFFIX_SEPARATOR,
-  concurrentFailure,
-}
 export type {
-  Settled,
+  ActivityInput,
+  ArchitectScope,
   FactoryDeps,
-  TaskOutcome,
-  TaskPoolState,
+  FactoryExecutionState,
+  IntegrationAcceptance,
+  IntegrationOutcome,
+  IntegrationRound,
+  IntegrationRoundOptions,
   LandingSerializer,
   PlanContract,
-  TaskPoolContext,
-  TaskLandingOptions,
-  TaskRunOptions,
-  FactoryExecutionState,
-  TaskRunContext,
-  TrackedSessionDeps,
-  ArchitectScope,
-  ActivityInput,
   RunActivityListener,
-  IntegrationRound,
-  IntegrationOutcome,
-  IntegrationAcceptance,
-  IntegrationRoundOptions,
+  Settled,
+  TaskLandingOptions,
+  TaskOutcome,
+  TaskPoolContext,
+  TaskPoolState,
+  TaskRunContext,
+  TaskRunOptions,
+  TrackedSessionDeps,
+}
+export {
+  assertOwnedBranchCheckout,
+  blockingFindings,
+  branchLabel,
+  clearRunActivity,
+  compactFindings,
+  concurrentFailure,
+  developerRules,
+  factoryActivity,
+  finishAfterTurn,
+  finishTrackedSession,
+  IntegrationReviewStoppedError,
+  implementingArchitectRules,
+  interruptedCause,
+  isRecoverableRoleSession,
+  MAX_ROLE_SESSION_RECOVERIES,
+  MAX_SCOPE_SESSION_RESTARTS,
+  observeRunActivity,
+  PRIOR_FINDING_NOTE_LIMIT,
+  persistFailure,
+  persistStop,
+  promptVerdictWithFormatRetry,
+  publishProgress,
+  repairFactoryPlanRecord,
+  resolvedRoleModel,
+  reviewerRules,
+  roleSessionLossLabel,
+  roleTurnOptions,
+  runArchitectScope,
+  runStopRequested,
+  STOP_CAUSE_SUFFIX_SEPARATOR,
+  settled,
+  spawnTrackedSession,
+  stopCause,
+  writeRunActivity,
+  writeTaskStatus,
 }

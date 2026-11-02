@@ -10,14 +10,11 @@ import { canonicalPath, lstatIfPresent, readBoundedStateBytes } from "../fsPath.
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {
-  type Confinement,
-  type ConfinementMask,
   checkoutOnlyCommand,
-  checkoutOnlyHiddenRoots,
-  confinedCommand,
+  checkoutOnlyShellScope,
   confinesToCheckout,
-  roleBuildDirectories,
-} from "../roleConfinement.ts"
+} from "../roleCheckoutOnly.ts"
+import { type Confinement, type ConfinementMask, confinedCommand } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { ALLOW, decideFileUse, type HookInput, type HookVerdict, refuse } from "./roleFileUse.ts"
@@ -181,9 +178,8 @@ async function roleShellCommand(
   confinement: Confinement,
 ): Promise<string> {
   if (confinesToCheckout(file.rules)) {
-    const hidden = await checkoutOnlyHiddenRoots(confinement)
-    const writable = roleBuildDirectories(hostEnvironment)
-    return checkoutOnlyCommand(command, ROLE_SHELL, confinement, { hidden, writable })
+    const scope = await checkoutOnlyShellScope(confinement, hostEnvironment)
+    return checkoutOnlyCommand(command, ROLE_SHELL, confinement, scope)
   }
   const masks = await confinementMasks(file.protectedPaths)
   return confinedCommand(command, ROLE_SHELL, confinement, masks)

@@ -99,9 +99,12 @@ test("read-only architects keep verification authority but every side effect is 
       "makina_task",
       "makina_plan",
       "makina_config",
-    ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
+    ]
+      .map((action) => ({ action, resource: "*", effect: "deny" as const }))
+      // Last of all, nothing outside the reviewed checkout is reached.
+      .concat([{ action: "external_directory", resource: "*", effect: "deny" }]),
   )
-  expect(READ_ONLY_ARCHITECT_DENIED_ACTIONS).toHaveLength(rules.length - 1)
+  expect(READ_ONLY_ARCHITECT_DENIED_ACTIONS).toHaveLength(rules.length - 2)
 })
 
 test("implementing architects keep edit authority but never start nested lifecycle runs", () => {
@@ -110,6 +113,7 @@ test("implementing architects keep edit authority but never start nested lifecyc
     ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
       (action) => ({ action, resource: "*", effect: "deny" as const }),
     ),
+    { action: "external_directory", resource: "*", effect: "deny" },
   ])
 })
 

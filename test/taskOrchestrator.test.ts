@@ -502,6 +502,7 @@ test("architect consultation is a nested, read-only action requested by the task
       "makina_plan",
       "makina_config",
     ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
+    { action: "external_directory", resource: "*", effect: "deny" },
   ])
   expect(h.interrupted).toEqual(["architect", "orchestrator"])
 })

@@ -1089,10 +1089,11 @@ missing `core.worktree`, and nothing is guessed. Without bubblewrap, a write a r
 makes to that main working tree is detected after its command runs, not prevented:
 the file stays written, the command fails with the refusal, and the role must restore it.
 
-Developers, task reviewers and integration reviewers are confined further, to
-their own checkout and nothing else, so a run spends no tokens wandering into
-Makina's code, OpenCode's database or logs, other projects or your home
-directory:
+Every implementation and repair role (developers, reviewers, architects, the
+task orchestrator and the repair coordinator, architect and reviewer) is
+confined further, to its own checkout and nothing else, so a run spends no
+tokens wandering into Makina's code, OpenCode's database or logs, other
+projects or your home directory:
 
 - **File tools.** `read`, `grep`, `glob`, `edit` and `write` refuse any path
   outside the role's checkout, links followed, with `refused: <path> is outside
@@ -1102,21 +1103,24 @@ directory:
   its own saved tool-output directory, so a role can page through a truncated
   result. The role's rules also carry OpenCode's `external_directory` deny.
 - **Shell commands.** Where a role has a shell, it runs as `bwrap --dev-bind / /
-  --unshare-pid --proc /proc --tmpfs <home> --tmpfs /tmp … --bind <checkout> …
-  --ro-bind <shared Git directory> … --bind <build directory> … --die-with-parent
-  -- <shell> -c <command>`: system directories stay visible, but your home,
-  `/home`, `/root`, `/tmp`, `/var/tmp`, `/mnt`, `/media`, `/srv`, `/run/user` and
-  the repository's main working tree are empty, and only the checkout, its Git
-  directories and its `TMPDIR` build directory are bound back. The shell has
-  its own process namespace, so no other process's files are reachable through
-  `/proc`. Toolchains installed under your home are therefore absent: such a
-  role runs checks through `makina_verify`, whose gates run in the host. Without
-  a bubblewrap that can create a process namespace, such a role runs no raw
-  shell at all.
+  --unshare-pid --proc /proc --tmpfs <home> --tmpfs /tmp … --ro-bind
+  <~/.gitconfig> … --bind <checkout> … --ro-bind <shared Git directory> …
+  --bind <build directory> … --bind <toolchain> … --die-with-parent -- <shell>
+  -c <command>`: system directories stay visible, but your home, `/home`,
+  `/root`, `/tmp`, `/var/tmp`, `/mnt`, `/media`, `/srv`, `/run/user` and the
+  repository's main working tree are empty, and only the checkout, its Git
+  directories, its `TMPDIR` build directory, your Git configuration and the
+  toolchains installed under your home are bound back. A toolchain is the tool
+  root of each home `PATH` entry (`~/.cargo` for `~/.cargo/bin`, but only
+  `~/.local/bin` itself for `~/.local/bin`) and `CARGO_HOME`, `RUSTUP_HOME`,
+  `GOPATH`, `BUN_INSTALL` and `NVM_DIR`; a tree that is, holds or lies inside
+  OpenCode's, Makina's or Claude Code's own directories, the plugin's code or
+  the repository is never bound. The shell has its own process namespace, so
+  no other process's files are reachable through `/proc`. Without a bubblewrap
+  that can create a process namespace, such a role runs no raw shell at all.
 
 Confinement is a guardrail against a model working in the wrong place, not a
-security boundary: architects and other unconfined roles still have your
-user's access to everything outside the repository, and every role keeps the
+security boundary: planning roles are not confined, and every role keeps the
 network.
 
 ## Model

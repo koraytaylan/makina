@@ -14,23 +14,25 @@ import { isPlainRecord } from "../record.ts"
 import {
   CHECKOUT_ONLY_RULE,
   CHECKOUT_ONLY_SHELL_REFUSAL,
-  type Confinement,
+  type CheckoutOnlyShellScope,
   checkoutOnlyCommand,
-  checkoutOnlyHiddenRoots,
   checkoutOnlyRefusal,
   checkoutOnlySandboxAvailable,
+  checkoutOnlyShellScope,
+  confinesToCheckout,
+  globStaticDirectory,
+} from "../roleCheckoutOnly.ts"
+import {
+  type Confinement,
   confinedCommand,
   confinedWriteRefusal,
   confinementRefusal,
-  confinesToCheckout,
-  globStaticDirectory,
-  roleBuildDirectories,
   roleConfinement,
   sandboxAvailable,
 } from "../roleConfinement.ts"
-import { xdgDataHome } from "../stateHome.ts"
 import type { SessionInfo, SessionSpec, TranscriptMessage, TurnOutcome } from "../sessionShapes.ts"
 import type { PromptInput, SessionApi } from "../sessions.ts"
+import { xdgDataHome } from "../stateHome.ts"
 import type { TokenTotals } from "../tokenUsage.ts"
 import { verificationShellRestricted } from "../verification.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
@@ -67,10 +69,8 @@ interface RoleEnvironment {
 }
 
 /** A checkout-only role's shell scope; without a capable sandbox it runs no raw shell at all. */
-interface CheckoutOnlyScope {
+interface CheckoutOnlyScope extends CheckoutOnlyShellScope {
   sandboxed: boolean
-  hidden: string[]
-  writable: string[]
 }
 
 /**
@@ -427,11 +427,11 @@ async function checkoutOnlyScope(
   confinement: Confinement,
   variables: Record<string, string>,
 ): Promise<CheckoutOnlyScope> {
-  const [sandboxed, hidden] = await Promise.all([
+  const [sandboxed, scope] = await Promise.all([
     checkoutOnlySandboxAvailable(confinement.checkout),
-    checkoutOnlyHiddenRoots(confinement),
+    checkoutOnlyShellScope(confinement, variables),
   ])
-  return { sandboxed, hidden, writable: roleBuildDirectories(variables) }
+  return { sandboxed, ...scope }
 }
 
 /** The role-environment members: a role's variables and confinement bound to its checkout, and their clearing. */
@@ -733,4 +733,4 @@ function counter(value: unknown): number {
   return Math.round(value)
 }
 
-export { addMakinaTool, pluginSessions, neutralSessionMembers }
+export { addMakinaTool, neutralSessionMembers, pluginSessions }

@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { join } from "node:path"
-import { CHECKOUT_ONLY_RULE } from "../src/roleConfinement.ts"
+import { CHECKOUT_ONLY_RULE } from "../src/roleCheckoutOnly.ts"
 import type { PermissionRule } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { ask, FILE_PATH, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
@@ -8,7 +8,7 @@ import { ask, FILE_PATH, fixture, removeRoleHookFixtures } from "./claudeRoleHar
 afterEach(removeRoleHookFixtures)
 
 /** A read-only reviewer confined to its checkout, as integration reviewers are. */
-const CHECKOUT_ONLY_REVIEWER: PermissionRule[] = [...readOnlyArchitectRules(), CHECKOUT_ONLY_RULE]
+const CHECKOUT_ONLY_REVIEWER: PermissionRule[] = readOnlyArchitectRules()
 
 test("a checkout-only role's file tools reach nothing outside its checkout, the main working tree included", async () => {
   const f = await fixture(CHECKOUT_ONLY_REVIEWER)
@@ -21,7 +21,7 @@ test("a checkout-only role's file tools reach nothing outside its checkout, the 
   expect((await ask(f, "Glob", { pattern: "../**" })).decision).toBe("deny")
   expect((await ask(f, "Read", { [FILE_PATH]: "README.md" })).decision).toBe("allow")
   // Without the rule the same reviewer still reads the main working tree.
-  const open = await fixture(readOnlyArchitectRules())
+  const open = await fixture(readOnlyArchitectRules().filter((rule) => rule !== CHECKOUT_ONLY_RULE))
   expect((await ask(open, "Read", { [FILE_PATH]: join(open.root, "README.md") })).decision).toBe(
     "allow",
   )
