@@ -110,7 +110,12 @@ interface ActiveTask {
   turnExpiry: AbortController
   summaryTimer?: ReturnType<typeof setTimeout>
   /** Aborts the current coordinator turn when no action has been in flight for the idle limit. */
-  idle?: { controller: AbortController; timer?: ReturnType<typeof setTimeout> }
+  idle?: {
+    controller: AbortController
+    /** The idle limit this turn was armed with, resolved once from the task's override or the default. */
+    limitMs: number
+    timer?: ReturnType<typeof setTimeout>
+  }
   pending?: Promise<TaskProgress>
   /**
    * Set when a read-only consultation mutated the checkout beyond host
@@ -184,10 +189,7 @@ function armIdleWatch(entry: ActiveTask): void {
     return
   }
   clearTimeout(idle.timer)
-  idle.timer = setTimeout(
-    () => idle.controller.abort(),
-    entry.task.idleLimitMs ?? TASK_IDLE_LIMIT_MS,
-  )
+  idle.timer = setTimeout(() => idle.controller.abort(), idle.limitMs)
   idle.timer.unref?.()
 }
 
@@ -416,7 +418,10 @@ function coordinatorTurn(
   let prompt = text
   let turnAttachments = attachments
   return repeatSequentially(async (restarts) => {
-    const idle: NonNullable<ActiveTask["idle"]> = { controller: new AbortController() }
+    const idle: NonNullable<ActiveTask["idle"]> = {
+      controller: new AbortController(),
+      limitMs: task.idleLimitMs ?? TASK_IDLE_LIMIT_MS,
+    }
     entry.idle = idle
     armIdleWatch(entry)
     const signals = [task.turns.signal, entry.turnExpiry.signal, idle.controller.signal].filter(
@@ -440,11 +445,11 @@ function coordinatorTurn(
       }
       if (restarts >= MAX_IDLE_RESTARTS) {
         throw new Error(
-          `task ${task.slug}: orchestrator made no ${MAKINA_PERMISSIONS.task} call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms, ${restarts + 1} times`,
+          `task ${task.slug}: orchestrator made no ${MAKINA_PERMISSIONS.task} call for ${idle.limitMs} ms, ${restarts + 1} times`,
           { cause: error },
         )
       }
-      prompt = `You made no ${MAKINA_PERMISSIONS.task} call for ${task.idleLimitMs ?? TASK_IDLE_LIMIT_MS} ms and were interrupted. Your task is at ${entry.progress.stage}; do not wait, poll or sleep: call ${MAKINA_PERMISSIONS.task}(action="advance") now.`
+      prompt = `You made no ${MAKINA_PERMISSIONS.task} call for ${idle.limitMs} ms and were interrupted. Your task is at ${entry.progress.stage}; do not wait, poll or sleep: call ${MAKINA_PERMISSIONS.task}(action="advance") now.`
       turnAttachments = undefined
       return REPEAT
     } finally {
@@ -621,10 +626,7 @@ export {
   driveTaskOrchestrator,
   executeTaskAction,
   finishTaskOrchestrator,
-  MAX_IDLE_RESTARTS,
   orchestratorStage,
-  TASK_IDLE_LIMIT_MS,
   TASK_INSTRUCTIONS_LIMIT,
   TaskOrchestratorFailure,
-  TERMINAL_SUMMARY_GRACE_MS,
 }
