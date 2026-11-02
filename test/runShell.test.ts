@@ -233,7 +233,17 @@ test("gate environments override shared Cargo targets and clean private scratch"
 test("a command Node refuses to spawn synchronously settles as exit 127 instead of rejecting", async () => {
   const result = await runShell(process.cwd(), "echo a\u0000b")
   expect(result.code).toBe(SPAWN_ERROR_EXIT_CODE)
+  expect(result.terminated).toBe(true)
   expect(result.output).toContain("null bytes")
+})
+
+test("a deadline and a run that exits on its own differ in whether the host terminated them", async () => {
+  const timed = await runShell(process.cwd(), "sleep 60", undefined, TIMEOUT_MS)
+  expect(timed.timedOut).toBe(true)
+  expect(timed.terminated).toBe(true)
+  const exited = await runShell(process.cwd(), `exit ${EXPECTED_FAILURE_CODE}`)
+  expect(exited.code).toBe(EXPECTED_FAILURE_CODE)
+  expect(exited.terminated).toBeUndefined()
 })
 
 test("an asynchronous spawn error such as a missing working directory settles as exit 127", async () => {
@@ -242,6 +252,7 @@ test("an asynchronous spawn error such as a missing working directory settles as
   try {
     const result = await runShell(join(root, "missing"), "echo unreachable")
     expect(result.code).toBe(SPAWN_ERROR_EXIT_CODE)
+    expect(result.terminated).toBe(true)
     expect(result.output).not.toContain("unreachable")
   } finally {
     await removeFixtures([root, join(root, "missing")])

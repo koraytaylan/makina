@@ -10,6 +10,7 @@
 import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
 import { refusalOf } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
 import { shellQuote } from "./execution.ts"
 import { canonicalPath } from "./fsPath.ts"
 import { commonDirectoryAndOwner, gitOk } from "./git.ts"
@@ -30,6 +31,8 @@ function maskBinds(mask: ConfinementMask): string[] {
 
 /** Bound on the one-time probe of whether the host can sandbox role shells. */
 const SANDBOX_PROBE_TIMEOUT_MS = 10_000
+/** Bound on the runner diagnostic quoted when a sandbox probe does not run to its own exit. */
+const SANDBOX_PROBE_DIAGNOSTIC_CHARACTERS = 400
 
 /** The program a sandbox probe runs inside the view it names: it exits 0 when bubblewrap can make that view. */
 const PROBE_PROGRAM = "/bin/true"
@@ -248,20 +251,26 @@ export function checkoutOnlyCommand(
 
 /**
  * Whether bubblewrap runs `command` from `checkout`, memoized once per process under `key` in the
- * process-wide registry. A probe that runs and exits non-zero (bubblewrap missing or forbidden) is a
- * host without that sandbox, so the role keeps the plain write confinement. A probe that could not run
- * at all (its build directory cannot be created) says nothing about the host: it rejects, the rejection
- * is not memoized, and the next call probes again.
+ * process-wide registry. A probe that runs to its own exit and exits non-zero (bubblewrap missing or
+ * forbidden) is a host without that sandbox, so the role keeps the plain write confinement. A probe the
+ * host or a signal ended (a timeout, an overflow, a kill) or that never started says nothing about the
+ * host: it rejects, the rejection is not memoized, and the next call probes again.
  */
 export function probeSandbox(checkout: string, key: string, command: string): Promise<boolean> {
   const state = reloadSafeRegistry<SandboxProbe>(key, () => ({}))
-  state.probe ??= runShell(checkout, command, undefined, SANDBOX_PROBE_TIMEOUT_MS).then(
-    (result) => result.code === 0,
-    (error: unknown) => {
+  state.probe ??= runShell(checkout, command, undefined, SANDBOX_PROBE_TIMEOUT_MS)
+    .then((result) => {
+      if (result.terminated === true) {
+        throw new Error(
+          `the sandbox probe in ${checkout} did not run to its own exit, so this host's sandbox support is unknown: ${excerpt(result.output, SANDBOX_PROBE_DIAGNOSTIC_CHARACTERS)}`,
+        )
+      }
+      return result.code === 0
+    })
+    .catch((error: unknown) => {
       state.probe = undefined
       throw error
-    },
-  )
+    })
   return state.probe
 }
 

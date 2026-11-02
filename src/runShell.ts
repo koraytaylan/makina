@@ -38,11 +38,15 @@ function isGateTimeout(value: unknown): value is number {
 /** Why the host stopped a gate; the first cause wins, except that interruption always reports 130. */
 type StopReason = "overflow" | "timeout" | "interrupt"
 
-/** Captured gate exit status and combined output. */
+/**
+ * Captured gate exit status and combined output. `terminated` is set when the host or a signal ended the
+ * process, or it never started, so `code` is then the host's status rather than the command's own exit.
+ */
 interface ShellResult {
   code: number
   output: string
   timedOut?: boolean
+  terminated?: boolean
 }
 
 /**
@@ -61,8 +65,9 @@ const ESCAPED_DESCENDANT_DIAGNOSTIC =
  * Output overflow and deadlines kill the process group and return code 124 with a
  * diagnostic line; explicit cancellation returns 130; an external signal kill returns
  * 128 + the signal number and names the signal; spawn failure returns code 127 rather
- * than rejecting. When Bash exits, remaining members of its process group are reaped
- * so background jobs neither leak nor hold the output pipes open. Descendants that
+ * than rejecting. Each of those host- or signal-ended results is also flagged `terminated`.
+ * When Bash exits, remaining members of its process group are reaped so background jobs
+ * neither leak nor hold the output pipes open. Descendants that
  * leave the group (for example via `setsid`) escape this best-effort reaping, but they
  * can never hold the result open: within {@link STOP_DRAIN_GRACE_MS} of Bash exiting or
  * of a deadline, overflow or cancellation stop, the host closes its end of the pipes
@@ -197,7 +202,7 @@ function executeShell(
       cancel()
     }
     captureOutput(child, output, () => stop("overflow"))
-    child.once("error", (error) => finish({ code: SPAWN_ERROR_EXIT_CODE, output: error.message }))
+    child.once("error", (error) => finish(spawnFailure(error.message)))
     // Bash has exited: reap leftover group members, then let "close" drain the pipes.
     child.once("exit", (code, exitSignal) => {
       exited = { code, exitSignal }
@@ -227,6 +232,11 @@ function spawnGate(
   })
 }
 
+/** The result of a gate that never started: the host, not Bash, supplies its status. */
+function spawnFailure(message: string): ShellResult {
+  return { code: SPAWN_ERROR_EXIT_CODE, output: message, terminated: true }
+}
+
 /**
  * Spawn the gate, or report a synchronous spawn refusal (for example a NUL byte
  * in the command, which Node rejects before any process exists) as exit
@@ -241,7 +251,7 @@ function spawnOrFailure(
   try {
     return spawnGate(workdir, command, variables)
   } catch (error) {
-    return { code: SPAWN_ERROR_EXIT_CODE, output: errorMessage(error) }
+    return spawnFailure(errorMessage(error))
   }
 }
 
@@ -306,6 +316,7 @@ function shellResult(outcome: {
   text: string
 }): ShellResult {
   const { code, exitSignal, reason, timeoutMs, diagnostics, text } = outcome
+  const terminated = reason !== undefined || code === null
   const lines = [...diagnostics]
   let status: number
   if (reason === "interrupt") {
@@ -328,6 +339,7 @@ function shellResult(outcome: {
     code: status,
     output: [text.trim(), ...lines].filter((line) => line !== "").join("\n"),
     ...(reason === "timeout" && { timedOut: true }),
+    ...(terminated && { terminated: true }),
   }
 }
 

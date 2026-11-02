@@ -870,8 +870,10 @@ distribution exempts its own `/usr/bin/bwrap` through the
 elsewhere is not exempt, and the probe fails for it); on other systems check
 `kernel.unprivileged_userns_clone` or `user.max_user_namespaces`. Makina probes
 once per OpenCode process and remembers the answer across plugin reloads, so
-restart OpenCode after installing or enabling bubblewrap. Without it Makina
-still works, with the weaker fallback that [Role confinement](#role-confinement)
+restart OpenCode after installing or enabling bubblewrap. A probe the host ends
+early (its 10-second bound, or a spawn failure) is not remembered: the role shell
+that needed it fails with that error, and the next one probes again. Without it
+Makina still works, with the weaker fallback that [Role confinement](#role-confinement)
 describes; on macOS and other non-Linux hosts the fallback always applies.
 
 ## Factory config
