@@ -25,7 +25,7 @@ interface Tool {
   ) => Promise<{ content: string }>
 }
 
-export const ACCEPT_REPAIR = JSON.stringify({
+const ACCEPT_REPAIR = JSON.stringify({
   verdict: "ACCEPT",
   findings: [],
   targets: ["0004-target"],
@@ -155,7 +155,7 @@ function repairMethodMocks(
   return { create, prompt, wait, interrupt, synthetic, contextMessages }
 }
 
-export function repairSessionHarness(root: string) {
+function repairSessionHarness(root: string) {
   const sessions = new Map<string, Record<string, unknown>>()
   const messages = new Map<string, unknown[]>()
   const worker = (role: RepairRole) => defaultRepairWorker(root, role)
@@ -225,7 +225,7 @@ function repairRegistry(api: NativeSession) {
   return { ...pluginRegistry<Tool>({ session: api, model: { list: models } }), models }
 }
 
-export async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) {
+async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) {
   await mkdir(fixtureScratchRoot(), { recursive: true })
   const root = await mkdtemp(join(fixtureScratchRoot(), "makina-repair-command-"))
   if (options.git !== false) {
@@ -270,7 +270,7 @@ export async function repairHarness(options: { git?: boolean; nested?: boolean }
 }
 
 /** A Git repository on `main` whose ignored `.makina/factory.toml` names that base branch. */
-export async function seedRepairRepository(root: string): Promise<void> {
+async function seedRepairRepository(root: string): Promise<void> {
   await initTestRepository(root)
   await mkdir(join(root, ".makina"))
   await writeFile(join(root, ".gitignore"), ".makina/\n")
@@ -300,7 +300,7 @@ async function seedRepairPlan(root: string): Promise<void> {
 }
 
 /** A committed Git checkout, the kind of directory every factory role works in; removed by `cleanups`. */
-export async function roleCheckout(cleanups: Array<() => Promise<void>>): Promise<string> {
+async function roleCheckout(cleanups: Array<() => Promise<void>>): Promise<string> {
   await mkdir(fixtureScratchRoot(), { recursive: true })
   const root = await mkdtemp(join(fixtureScratchRoot(), "makina-role-checkout-"))
   cleanups.push(() => removeFixtures([root]))
@@ -314,7 +314,7 @@ export async function roleCheckout(cleanups: Array<() => Promise<void>>): Promis
  * session adapter installed, in a committed checkout; `spawn` starts a role
  * session there or in another directory. Everything is disposed by `cleanups`.
  */
-export async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
+async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
   await mkdir(fixtureScratchRoot(), { recursive: true })
   const root = await mkdtemp(join(fixtureScratchRoot(), "makina-native-plugin-"))
   // Roles verify in a Git checkout, whose state the checked sweep guards.
@@ -365,4 +365,13 @@ export async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>
       return id
     },
   }
+}
+
+export {
+  ACCEPT_REPAIR,
+  repairSessionHarness,
+  repairHarness,
+  seedRepairRepository,
+  roleCheckout,
+  pluginSessionsFixture,
 }

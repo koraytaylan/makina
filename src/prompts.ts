@@ -66,7 +66,7 @@ function numberedAmendmentFinding(finding: Finding, index: number): string {
  * commit and a fresh independent review judges the amended contract.
  * @throws {Error} When no finding is supplied, since an empty escalation has nothing to amend.
  */
-export function planAmendmentPacket(input: {
+function planAmendmentPacket(input: {
   planRelPath: string
   round: number
   findings: Finding[]
@@ -94,7 +94,7 @@ ${amendmentRules(authorizationPath)}`
  * host owns the commit, and the task's implementation is judged again by fresh
  * gates and an independent review against the amended contract.
  */
-export function taskPlanAmendmentPacket(input: {
+function taskPlanAmendmentPacket(input: {
   planRelPath: string
   taskId: string
   taskWorktree: string
@@ -125,14 +125,14 @@ Do not edit implementation files, run Git commands that write, change task statu
  * host refused for a reason it can still correct; its refused edit has already
  * been discarded, and settlement judges whatever this turn leaves.
  */
-export function amendmentCorrectionPacket(rejected: string, authorizationPath: string): string {
+function amendmentCorrectionPacket(rejected: string, authorizationPath: string): string {
   return `The host refused your plan amendment: ${rejected}. Your plan-record edits were restored to the approved record.
 In this final turn of the same escalation, either make one corrected amendment that respects that boundary, or make NO change and report that only an authorized stopped-run repair can make the required change.
 ${amendmentRules(authorizationPath)}`
 }
 
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
-export function repairPacket(input: { root: string; instructions: string }): string {
+function repairPacket(input: { root: string; instructions: string }): string {
   return `You are a Makina repair specialist running under a host-assigned repair architect or independent read-only review architect role; use your pinned architect model and normal tools, and follow your role contract below without spawning further agents.
 The repository you repair is ${JSON.stringify(input.root)}; run every repository command from that checkout, not the plugin's directory.
 
@@ -172,7 +172,7 @@ Repair readiness includes the feasibility of EVERY pending packet, including tas
 }
 
 /** Instruction and reference paths discovered for the files a worker is expected to touch. */
-export interface InstructionFiles {
+interface InstructionFiles {
   /** AGENTS.md / CONTRIBUTING.md paths to obey, absolute. */
   agreements: string[]
   /** README.md files on the ancestor path — named, not inlined. */
@@ -198,10 +198,7 @@ function literalClaimPrefix(claim: string): string {
  * skipped, so an unreadable directory never silently drops binding instructions.
  * @throws {Error} A stat failure other than a missing path, such as EACCES.
  */
-export async function collectInstructionFiles(
-  root: string,
-  paths: string[],
-): Promise<InstructionFiles> {
+async function collectInstructionFiles(root: string, paths: string[]): Promise<InstructionFiles> {
   const dirs = new Set<string>([root])
   for (const path of paths) {
     const start = literalClaimPrefix(path)
@@ -237,7 +234,7 @@ export async function collectInstructionFiles(
 }
 
 /** Render required instruction paths and optional README references without reading their bodies. */
-export function instructionBlock(files: InstructionFiles, root: string): string {
+function instructionBlock(files: InstructionFiles, root: string): string {
   const show = (path: string) => relative(root, path) || path
   const lines: string[] = []
   if (files.agreements.length > 0) {
@@ -255,7 +252,7 @@ export function instructionBlock(files: InstructionFiles, root: string): string 
 }
 
 /** Approved task material and checkout context shared by developer prompt variants. */
-export interface PacketInput {
+interface PacketInput {
   plan: Plan
   task: Task
   /** The task checkout; plan records and instruction references resolve against it. */
@@ -270,7 +267,7 @@ export interface PacketInput {
 }
 
 /** Task-review material for the reviewer packet. */
-export interface ReviewPacketInput {
+interface ReviewPacketInput {
   plan: Plan
   task: Task
   /** The task diff under review, rendered losslessly. */
@@ -281,7 +278,7 @@ export interface ReviewPacketInput {
 }
 
 /** Integration-review material shared by integration reviewer prompt variants. */
-export interface IntegrationPacketInput {
+interface IntegrationPacketInput {
   plan: Plan
   /** The plan-branch checkout under review. */
   worktree: string
@@ -345,7 +342,7 @@ ${architect ? architectExecutionRules() : developerExecutionRules()}
 }
 
 /** The developer packet for a host-spawned subagent whose working directory is the worktree itself. */
-export function developBriefPacket(input: PacketInput): string {
+function developBriefPacket(input: PacketInput): string {
   return `You are the factory developer for exactly one task of plan ${input.plan.slug}, running as an isolated subagent. Your working directory is the task worktree: ${input.worktree} — all host checks execute there.
 
 ${developBody(input)}
@@ -368,7 +365,7 @@ Example failure:
 }
 
 /** Collect the implementer's diagnosis of a host verification failure before retiring its session. */
-export function developerFailurePacket(evidence: string): string {
+function developerFailurePacket(evidence: string): string {
   return `Host verification of your implementation failed; report back to the task orchestrator without editing, running commands, or spawning agents.
 Explain the reason, what you tried, and specifically what failed so a fresh worker can avoid repeating it; use FAILED and the evidence below, distinguishing known causes from uncertainty.
 
@@ -378,11 +375,11 @@ ${developerReportContract()}`
 }
 
 /** Opening of the in-place gate correction request; a correction turn is recognized by it. */
-export const GATE_CORRECTION_LEAD =
+const GATE_CORRECTION_LEAD =
   "The host ran every acceptance check on your report and some failed, so the task is not done."
 
 /** Return failed host gates to the live implementer, which keeps its context, for an in-place correction. */
-export function gateCorrectionPacket(evidence: string, worktree: string): string {
+function gateCorrectionPacket(evidence: string, worktree: string): string {
   return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — run ${MAKINA_PERMISSIONS.verify} with all=true until every check passes, then report again. A failure marked pre-existing is not yours to fix.
 
 ${evidence}
@@ -391,7 +388,7 @@ ${developerReportContract()}`
 }
 
 /** Exhausted retries transfer implementation to the architect, not another advisory conversation. */
-export function architectTakeoverPacket(input: PacketInput): string {
+function architectTakeoverPacket(input: PacketInput): string {
   const ownership =
     input.task.role === "architect"
       ? `You are the assigned implementation architect for task ${input.task.id}; this task requires architect authority from its first attempt, not exhausted developer retries,`
@@ -473,7 +470,7 @@ function architectExecutionRules(): string {
 }
 
 /** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
-export function reviewBriefPacket(input: ReviewPacketInput): string {
+function reviewBriefPacket(input: ReviewPacketInput): string {
   return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named ${MAKINA_PERMISSIONS.verify} checks only. Your working directory is the task worktree: ${input.root}.
 
 ${instructionBlock(input.instructions, input.root)}
@@ -499,14 +496,14 @@ ${verdictContract()}`
 }
 
 /** Request one format correction when a review reply cannot be parsed as a verdict. */
-export function verdictRetryPacket(): string {
+function verdictRetryPacket(): string {
   return `Your reply was not a valid verdict object. Correct the JSON shape without discarding unresolved findings; if findings remain, the verdict must be REJECT.
 
 ${verdictContract()}`
 }
 
 /** Request file-only conflict resolution in the task checkout; the host completes the merge. */
-export function resolveConflictPacket(files: string[], worktree: string): string {
+function resolveConflictPacket(files: string[], worktree: string): string {
   return `Landing this task onto the plan branch conflicted in these files under the task worktree: ${worktree} — paths relative to it:
 ${files.map((f) => `- ${f}`).join("\n")}
 
@@ -563,14 +560,14 @@ ${verdictContract()}`
 }
 
 /** The integration reviewer packet for a host-spawned subagent on the configured architect model. */
-export function integrationBriefPacket(input: IntegrationPacketInput): string {
+function integrationBriefPacket(input: IntegrationPacketInput): string {
   return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated architect subagent. Judge, do not implement: do not edit source or plan records; diagnostic build/test artifacts are permitted in the host-isolated cache. Your working directory is the plan-branch checkout: ${input.worktree}.
 
 ${integrationCore(input)}`
 }
 
 /** Fresh, bounded delta-closure review after an incremental integration round: verifies the fix delta, every open finding and the cross-cutting interfaces and invariants it touches, without re-auditing previously accepted scopes. */
-export function integrationFinalReviewPacket(
+function integrationFinalReviewPacket(
   input: Omit<IntegrationPacketInput, "diff" | "scopeNote">,
 ): string {
   return `You are the final integration reviewer for plan ${input.plan.slug}, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted. Your working directory is the plan-branch checkout: ${input.worktree}.
@@ -583,7 +580,7 @@ ${integrationCore({
 }
 
 /** Turn integration findings into an architect fix pass with bounded diagnostic execution. */
-export function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
+function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
   const list = findings.map(formatFinding).join("\n")
   return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — finish all related edits, then report the files changed and the necessary proof output; as the architect, you may run heavy gates and shell diagnostics when needed:
 
@@ -593,3 +590,24 @@ ${architectExecutionRules()}
 
 Amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
 }
+
+export {
+  planAmendmentPacket,
+  taskPlanAmendmentPacket,
+  amendmentCorrectionPacket,
+  repairPacket,
+  collectInstructionFiles,
+  instructionBlock,
+  developBriefPacket,
+  developerFailurePacket,
+  GATE_CORRECTION_LEAD,
+  gateCorrectionPacket,
+  architectTakeoverPacket,
+  reviewBriefPacket,
+  verdictRetryPacket,
+  resolveConflictPacket,
+  integrationBriefPacket,
+  integrationFinalReviewPacket,
+  integrationFixPacket,
+}
+export type { InstructionFiles, PacketInput, ReviewPacketInput, IntegrationPacketInput }

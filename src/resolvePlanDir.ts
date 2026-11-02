@@ -42,7 +42,7 @@ function namesNoDirectory(error: unknown): boolean {
  * @throws {Error} When no directory matches, a number names several plans, or
  *   the resolved path is outside the checkout.
  */
-export async function resolvePlanDir(root: string, arg: string): Promise<string> {
+async function resolvePlanDir(root: string, arg: string): Promise<string> {
   const direct = resolve(root, arg)
   const directMatch = await tryDirectory(direct)
   if (directMatch) {
@@ -123,3 +123,5 @@ async function numberedPlan(root: string, arg: string): Promise<string | undefin
   }
   return matches[0] === undefined ? undefined : join(directory, matches[0])
 }
+
+export { resolvePlanDir }

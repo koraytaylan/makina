@@ -18,7 +18,7 @@ import {
  * unbound session or an unapproved check is refused as `{ ok: false, error }`
  * before any gate runs.
  */
-export function verifyToolDefinition(): MakinaTool {
+function verifyToolDefinition(): MakinaTool {
   return {
     name: "verify",
     description:
@@ -79,3 +79,5 @@ async function sweep(policy: VerificationPolicy, signal: AbortSignal): Promise<u
     return { ok: false, error: errorMessage(error) }
   }
 }
+
+export { verifyToolDefinition }

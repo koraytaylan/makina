@@ -5,15 +5,15 @@
 import { posix } from "node:path"
 
 /** Any glob metacharacter; a claim or claim segment holding one is read as a pattern. */
-export const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
+const GLOB_CHARACTER_PATTERN = /[*?[\]{}]/u
 /** Any run of leading `./` segments, which name the same repository-relative path. */
-export const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
+const LEADING_CURRENT_DIRECTORY_PATTERN = /^(?:\.\/)+/u
 const TRAILING_SLASHES_PATTERN = /\/+$/u
 /** The canonical claim naming the whole repository. */
-export const REPOSITORY_ROOT = "."
+const REPOSITORY_ROOT = "."
 
 /** Repository-relative claim with `./`, `//`, `.` segments and trailing slashes removed. */
-export function canonicalTouch(path: string): string {
+function canonicalTouch(path: string): string {
   const normalized = posix
     .normalize(path)
     .replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
@@ -51,7 +51,7 @@ function globCovers(glob: string, other: string): boolean {
  * trailing slashes removed), the claim equals the path, names a directory
  * containing it, or is a glob matching it or one of its ancestors.
  */
-export function touchCovers(touch: string, path: string): boolean {
+function touchCovers(touch: string, path: string): boolean {
   const claim = canonicalTouch(touch)
   const target = canonicalTouch(path)
   return claim === target || containsPath(claim, target) || globCovers(claim, target)
@@ -63,7 +63,7 @@ export function touchCovers(touch: string, path: string): boolean {
  * is detected when either pattern matches the other read literally, which
  * catches nesting such as `src/**` and `src/*.ts`.
  */
-export function touchesOverlap(left: string, right: string): boolean {
+function touchesOverlap(left: string, right: string): boolean {
   return (
     left === right ||
     containsPath(left, right) ||
@@ -77,7 +77,7 @@ export function touchesOverlap(left: string, right: string): boolean {
  * Whether a claim names exactly one file: no glob metacharacter and no directory
  * form, so a developer's edit scope is that file and nothing wider.
  */
-export function isExactFileTouch(touch: string): boolean {
+function isExactFileTouch(touch: string): boolean {
   if (GLOB_CHARACTER_PATTERN.test(touch) || TRAILING_SLASHES_PATTERN.test(touch)) {
     return false
   }
@@ -88,7 +88,7 @@ export function isExactFileTouch(touch: string): boolean {
  * The changed paths no exact task touch claims, excluding paths the host protects
  * itself (`exempt`). Each path is compared canonically, and the result is sorted.
  */
-export function unclaimedChanges(
+function unclaimedChanges(
   changed: readonly string[],
   touches: readonly string[],
   exempt: (path: string) => boolean,
@@ -96,4 +96,15 @@ export function unclaimedChanges(
   const claimed = new Set(touches.map(canonicalTouch))
   const outside = changed.filter((path) => !(exempt(path) || claimed.has(canonicalTouch(path))))
   return [...new Set(outside)].sort()
+}
+
+export {
+  GLOB_CHARACTER_PATTERN,
+  LEADING_CURRENT_DIRECTORY_PATTERN,
+  REPOSITORY_ROOT,
+  canonicalTouch,
+  touchCovers,
+  touchesOverlap,
+  isExactFileTouch,
+  unclaimedChanges,
 }

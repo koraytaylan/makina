@@ -55,12 +55,12 @@ function stamp(): string {
  * A document's line ending: CRLF when it uses any, else LF, so a host write
  * never mixes bare LF lines into a CRLF record.
  */
-export function documentLineEnding(text: string): "\r\n" | "\n" {
+function documentLineEnding(text: string): "\r\n" | "\n" {
   return text.includes("\r\n") ? "\r\n" : "\n"
 }
 
 /** The roll-up board cell for a completed plan. */
-export const ROLLUP_COMPLETE = "✅ Complete"
+const ROLLUP_COMPLETE = "✅ Complete"
 
 /**
  * Lenient STATUS.md frontmatter: a present block that is not a YAML mapping
@@ -108,7 +108,7 @@ function readRecordOr<T>(path: string, fallback: T): Promise<string | T> {
  * `before + heading + runs + after` reproduces the text exactly. The section
  * runs from the heading line to the next level-one or level-two heading.
  */
-export interface FactoryRunsSections {
+interface FactoryRunsSections {
   /** Text before the heading line, or the whole document when it has no section. */
   before: string
   /** The heading line itself, absent when the document has no runs section. */
@@ -120,7 +120,7 @@ export interface FactoryRunsSections {
 }
 
 /** Locate the first anchored `## Factory runs` heading and the extent of its section. */
-export function factoryRunsSections(text: string): FactoryRunsSections {
+function factoryRunsSections(text: string): FactoryRunsSections {
   const match = factoryRunsHeadingPattern.exec(text)
   if (!match) {
     return { before: text, runs: "", after: "" }
@@ -140,7 +140,7 @@ export function factoryRunsSections(text: string): FactoryRunsSections {
  * the section at the end of the document when absent, and abbreviating
  * home-directory paths for portable records. Later sections stay untouched.
  */
-export async function recordPlanRun(planDir: string, line: string): Promise<void> {
+async function recordPlanRun(planDir: string, line: string): Promise<void> {
   const path = planStatusPath(planDir)
   let text = await readRecordOr(path, "# Plan status\n")
   const entry = `- ${stamp()} — ${line.replaceAll(`${homedir()}/`, "~/")}`
@@ -156,10 +156,7 @@ export async function recordPlanRun(planDir: string, line: string): Promise<void
 }
 
 /** Set Markdown frontmatter status, adding the block when absent; missing files are left untouched. */
-export async function writeStatusMarker(
-  path: string,
-  status: PlanStatus | TaskStatus,
-): Promise<void> {
+async function writeStatusMarker(path: string, status: PlanStatus | TaskStatus): Promise<void> {
   const text = await readRecordOr(path, undefined)
   if (text === undefined) {
     return
@@ -175,7 +172,7 @@ export async function writeStatusMarker(
  * `frontmatter must be a mapping` or `frontmatter is not valid YAML: ...`), or
  * a recognized status. Only `status` can release work.
  */
-export type PlanStatusRecord =
+type PlanStatusRecord =
   | { kind: "absent" }
   | { kind: "unreadable"; code: string }
   | { kind: "unrecognized"; raw?: string; invalid?: string }
@@ -196,7 +193,7 @@ function statusRecord(raw: string | undefined, status: PlanStatus | undefined): 
 }
 
 /** Read STATUS.md status and why it is absent; see {@link planStatusRecordFromText}. */
-export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusRecord> {
+async function readPlanStatusRecord(planDir: string): Promise<PlanStatusRecord> {
   const text = await readRecordText(planStatusPath(planDir))
   if (text === undefined) {
     return { kind: "absent" }
@@ -213,7 +210,7 @@ export async function readPlanStatusRecord(planDir: string): Promise<PlanStatusR
  * completion pattern (such as `✅ Complete`) reads as completed, exactly as the
  * roll-up cell does; frontmatter values keep the canonical normalization.
  */
-export function planStatusRecordFromText(text: string): PlanStatusRecord {
+function planStatusRecordFromText(text: string): PlanStatusRecord {
   const block = frontmatter(text)
   if (block !== undefined && "invalid" in block) {
     return { kind: "unrecognized", invalid: block.invalid }
@@ -231,7 +228,7 @@ export function planStatusRecordFromText(text: string): PlanStatusRecord {
 }
 
 /** Read STATUS.md status, `undefined` when the record is absent, unreadable or its status is unrecognized. */
-export async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
+async function readPlanStatusMarker(planDir: string): Promise<PlanStatus | undefined> {
   const record = await readPlanStatusRecord(planDir)
   return record.kind === "status" ? record.status : undefined
 }
@@ -431,7 +428,7 @@ function rollupCellStatus(cell: string): PlanStatus {
  * @throws {Error} When several rows could belong to the plan, rather than
  *   overwriting another plan's row.
  */
-export async function recordRollupRow(
+async function recordRollupRow(
   root: string,
   slug: string,
   status: string,
@@ -467,7 +464,7 @@ export async function recordRollupRow(
 }
 
 /** Dependency-release decision requiring agreement between the plan board and shared roll-up. */
-export interface PlanStatusAssessment {
+interface PlanStatusAssessment {
   /** The plan's own STATUS.md marker, when it has one. */
   own?: PlanStatus
   /** The docs/plans/STATUS.md roll-up marker, when the board has a row. */
@@ -493,10 +490,7 @@ function unalignedDetail(slug: string, own: PlanStatus, cell: string, rollup: Pl
  * docs/plans/STATUS.md roll-up row must agree, and only then can a dependent
  * plan start. Unaligned records refuse the run rather than guessing.
  */
-export async function assessPlanCompletion(
-  root: string,
-  slug: string,
-): Promise<PlanStatusAssessment> {
+async function assessPlanCompletion(root: string, slug: string): Promise<PlanStatusAssessment> {
   const dir = planDirPath(root, slug)
   const [record, location] = await Promise.all([
     readPlanStatusRecord(dir),
@@ -543,7 +537,7 @@ export async function assessPlanCompletion(
  * own STATUS.md and the roll-up board. Returns undefined when every
  * dependency is satisfied.
  */
-export async function planStatusError(
+async function planStatusError(
   root: string,
   slug: string,
   dependsOn: string[],
@@ -586,7 +580,7 @@ export async function planStatusError(
  * and not yet completed. Any missing, unreadable, misaligned or completed-but-
  * unaligned dependency returns undefined, so it stays a refusal.
  */
-export async function unfinishedDependencyEvidence(
+async function unfinishedDependencyEvidence(
   root: string,
   slug: string,
   dependsOn: string[],
@@ -640,3 +634,19 @@ async function planDirectoryState(
     return isAbsentPathError(error) ? "missing" : { unreadable: errorCode(error) }
   }
 }
+
+export {
+  documentLineEnding,
+  ROLLUP_COMPLETE,
+  factoryRunsSections,
+  recordPlanRun,
+  writeStatusMarker,
+  readPlanStatusRecord,
+  planStatusRecordFromText,
+  readPlanStatusMarker,
+  recordRollupRow,
+  assessPlanCompletion,
+  planStatusError,
+  unfinishedDependencyEvidence,
+}
+export type { FactoryRunsSections, PlanStatusRecord, PlanStatusAssessment }

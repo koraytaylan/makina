@@ -45,59 +45,59 @@ function stdinOpen(session: Session): boolean {
 }
 
 /** Derives a role's flags from its spec; production passes the rules module's roleFlags. */
-export type RoleFlagsOf = (spec: RoleSpec) => RoleFlags
+type RoleFlagsOf = (spec: RoleSpec) => RoleFlags
 
-export type ChildProcess = ChildProcessByStdio<Writable, Readable, Readable>
+type ChildProcess = ChildProcessByStdio<Writable, Readable, Readable>
 
-export type TurnResult = Pick<TurnEvent, "outcome" | "error" | "tokens" | "lostToExit">
+type TurnResult = Pick<TurnEvent, "outcome" | "error" | "tokens" | "lostToExit">
 
-export type JsonRecord = Record<string, unknown>
+type JsonRecord = Record<string, unknown>
 
-export const ROLE_PERMISSION_MODE = "dontAsk"
+const ROLE_PERMISSION_MODE = "dontAsk"
 
 /** Bound on one stream-json record read from the process's stdout. */
-export const MAX_ROLE_STREAM_LINE_BYTES = 4_194_304
+const MAX_ROLE_STREAM_LINE_BYTES = 4_194_304
 
 /** Bound on one turn's text written to the process's stdin. */
-export const MAX_ROLE_TURN_BYTES = 1_048_576
+const MAX_ROLE_TURN_BYTES = 1_048_576
 
-export const ROLE_START_TIMEOUT_MS = 30_000
+const ROLE_START_TIMEOUT_MS = 30_000
 
-export const ROLE_CONTROL_TIMEOUT_MS = 30_000
+const ROLE_CONTROL_TIMEOUT_MS = 30_000
 
 /** Bound on one turn's stdin write; a write still unconfirmed at the bound fails the process closed. */
-export const ROLE_TURN_WRITE_TIMEOUT_MS = 30_000
+const ROLE_TURN_WRITE_TIMEOUT_MS = 30_000
 
 /** Most events one role process records for its lifetime; past it the process fails closed. */
-export const MAX_ROLE_PROCESS_EVENTS = 100_000
+const MAX_ROLE_PROCESS_EVENTS = 100_000
 
 /**
  * Most characters of assistant text one role process retains in all. A reply that would pass it fails the
  * process closed, so a reply the core reads is never kept shortened.
  */
-export const MAX_ROLE_PROCESS_TEXT_CHARACTERS = 16_777_216
+const MAX_ROLE_PROCESS_TEXT_CHARACTERS = 16_777_216
 
 /** Terminal events (a turn's settlement and the exit) recorded past the bound: at most one turn is in flight, plus the exit. */
-export const MAX_TERMINAL_EVENTS_PAST_BOUND = 2
+const MAX_TERMINAL_EVENTS_PAST_BOUND = 2
 
 /** Control requests whose waiter gave up (abort or timeout) and may still be answered; more than this fails the process. */
-export const MAX_ABANDONED_CONTROL_REQUESTS = 64
+const MAX_ABANDONED_CONTROL_REQUESTS = 64
 
 /** Grace after the process exits for its last stdout records to drain before the process settles. */
-export const STREAM_DRAIN_MS = 2000
+const STREAM_DRAIN_MS = 2000
 
 /** Time a SIGTERMed process has to exit before its group is SIGKILLed. */
-export const TERMINATE_GRACE_MS = 5000
+const TERMINATE_GRACE_MS = 5000
 
-export const NEWLINE = 0x0a
+const NEWLINE = 0x0a
 
 /**
  * A control request Claude answered with a refusal. Unlike a timeout or an abort, a refusal is a known
  * outcome: the request was not carried out.
  */
-export class ControlRefusedError extends Error {}
+class ControlRefusedError extends Error {}
 
-export interface Turn {
+interface Turn {
   readonly admissionId: string
   /** Index in the process's events of the turn's first event; its assistant records are the turn's own. */
   readonly eventStart: number
@@ -109,10 +109,10 @@ export interface Turn {
 }
 
 /** Signals a process group; returns the failure text, or undefined when the signal was delivered or the group is gone. */
-export type GroupSignal = (pid: number, signal: NodeJS.Signals) => string | undefined
+type GroupSignal = (pid: number, signal: NodeJS.Signals) => string | undefined
 
 /** Mutable state of one role process; every transition goes through the functions below. */
-export interface Session {
+interface Session {
   readonly executable: string
   readonly flagsOf: RoleFlagsOf
   /** Delivers a signal to the role's process group; a failure is its text. */
@@ -165,7 +165,7 @@ export interface Session {
  * turn settlement and then the exit, so at most {@link MAX_TERMINAL_EVENTS_PAST_BOUND} events follow the bound.
  * Every refusal drops the event, records the failure and kills the group.
  */
-export function recordEvent(session: Session, event: RoleEvent): boolean {
+function recordEvent(session: Session, event: RoleEvent): boolean {
   if (session.events.length < MAX_ROLE_PROCESS_EVENTS) {
     // An assistant reply past the retained text bound is not recorded: the process fails closed, so its turn
     // settles failed rather than with shortened text.
@@ -200,7 +200,7 @@ export function recordEvent(session: Session, event: RoleEvent): boolean {
 }
 
 /** Records the first failure and kills the group; the exit then settles the turn in flight. */
-export function failSession(session: Session, message: string): void {
+function failSession(session: Session, message: string): void {
   session.failure ??= message
   if (session.child?.pid !== undefined && session.exitRecord === undefined) {
     signalGroupRecorded(session, session.child.pid, "SIGKILL")
@@ -222,7 +222,7 @@ interface DeadlineWrite<T> {
  * stdin that never drains is bounded too. `answerOf` maps the write's confirmation to the answer. A write given up while
  * stdin has neither confirmed nor refused it runs `onUnconfirmed`, since it may still reach stdin later.
  */
-export function writeWithDeadline<T>(
+function writeWithDeadline<T>(
   session: Session,
   record: JsonRecord,
   bound: {
@@ -267,7 +267,7 @@ export function writeWithDeadline<T>(
 }
 
 /** One control request, bounded by `timeoutMs`; a `signal`, when given, also abandons the wait. */
-export async function sendControl(
+async function sendControl(
   session: Session,
   request: JsonRecord,
   signal: AbortSignal | undefined,
@@ -300,7 +300,7 @@ export async function sendControl(
   }
 }
 
-export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
     return Promise.reject(signal.reason)
   }
@@ -328,7 +328,7 @@ function writeLine(session: Session, record: JsonRecord): Promise<void> {
   })
 }
 
-export function requireLive(session: Session): void {
+function requireLive(session: Session): void {
   if (session.spec === undefined) {
     throw new Error(asRefusal("role process has not been started"))
   }
@@ -341,7 +341,7 @@ export function requireLive(session: Session): void {
  * Signals a role's process group. A failed signal is kept on the session, so the teardown outcome names
  * it instead of dropping it; returns the failure text, or undefined when the signal was delivered.
  */
-export function signalGroupRecorded(
+function signalGroupRecorded(
   session: Session,
   pid: number,
   signal: NodeJS.Signals,
@@ -355,7 +355,7 @@ export function signalGroupRecorded(
 }
 
 /** True when `work` settles within `timeoutMs`; the timer is always cleared. */
-export async function settlesWithin(work: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+async function settlesWithin(work: Promise<unknown>, timeoutMs: number): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined
   const deadline = new Promise<false>((resolve) => {
     timer = setTimeout(() => resolve(false), timeoutMs)
@@ -372,3 +372,28 @@ export async function settlesWithin(work: Promise<unknown>, timeoutMs: number): 
 }
 
 export { WIRE_PARENT_TOOL_USE_ID, WIRE_REQUEST_ID, WIRE_SESSION_ID }
+export {
+  ROLE_PERMISSION_MODE,
+  MAX_ROLE_STREAM_LINE_BYTES,
+  MAX_ROLE_TURN_BYTES,
+  ROLE_START_TIMEOUT_MS,
+  ROLE_CONTROL_TIMEOUT_MS,
+  ROLE_TURN_WRITE_TIMEOUT_MS,
+  MAX_ROLE_PROCESS_EVENTS,
+  MAX_ROLE_PROCESS_TEXT_CHARACTERS,
+  MAX_TERMINAL_EVENTS_PAST_BOUND,
+  MAX_ABANDONED_CONTROL_REQUESTS,
+  STREAM_DRAIN_MS,
+  TERMINATE_GRACE_MS,
+  NEWLINE,
+  ControlRefusedError,
+  recordEvent,
+  failSession,
+  writeWithDeadline,
+  sendControl,
+  untilAborted,
+  requireLive,
+  signalGroupRecorded,
+  settlesWithin,
+}
+export type { RoleFlagsOf, ChildProcess, TurnResult, JsonRecord, Turn, GroupSignal, Session }

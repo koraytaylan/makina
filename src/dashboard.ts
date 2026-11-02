@@ -51,13 +51,13 @@ import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
  * verbatim including empty or whitespace values, and that `gated` is present
  * (true) only for legacy gated packets, which the factory never runs or counts.
  */
-export interface DashboardTask extends WaveTask {
+interface DashboardTask extends WaveTask {
   /** Exact plan-relative packet path, including for duplicate or malformed IDs. */
   filePath: string
 }
 
 /** Markdown document body paired with its plan-relative path for dashboard selection. */
-export interface DashboardFile {
+interface DashboardFile {
   path: string
   /** File text; empty both for an empty file and for one whose read failed (see `unreadable`). */
   content: string
@@ -72,7 +72,7 @@ export interface DashboardFile {
  * lock acquisition, displays treat it as possibly live (fail closed).
  * `repairing` is a failed run whose automatic repair holds its self-repair lock.
  */
-export type RunState =
+type RunState =
   | "running"
   | "integrating"
   | "stopping"
@@ -84,7 +84,7 @@ export type RunState =
   | "unverified"
 
 /** User-facing run vocabulary; every TUI surface renders a run state through this one table. */
-export const RUN_STATE_LABELS = {
+const RUN_STATE_LABELS = {
   running: "running",
   integrating: "running",
   stopping: "stop requested",
@@ -97,14 +97,14 @@ export const RUN_STATE_LABELS = {
 } as const satisfies Record<RunState, string>
 
 /** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
-export const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
+const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
 
 /**
  * The one cause every TUI surface shows for a run: an unverifiable lock first,
  * then the checkpoint's stop and failure reasons, and finally why host records
  * (the checkpoint, or plan documents and packets) could not be read.
  */
-export function runReason(
+function runReason(
   lockError: string | undefined,
   checkpoint: Pick<Checkpoint, "stopReason" | "failureReason"> | undefined,
   readError?: string,
@@ -113,10 +113,10 @@ export function runReason(
 }
 
 /** Display label of a run state, or "not started" when no run has been observed. */
-export type RunStateLabel = (typeof RUN_STATE_LABELS)[RunState] | "not started"
+type RunStateLabel = (typeof RUN_STATE_LABELS)[RunState] | "not started"
 
 /** Display snapshot combining plan documents, optional checkpoint state, and observed liveness. */
-export interface DashboardPlan {
+interface DashboardPlan {
   slug: string
   title: string
   status: string
@@ -158,13 +158,13 @@ export interface DashboardPlan {
 }
 
 /** Completion counts for non-gated tasks, combining packet status with checkpoint state. */
-export interface TaskCompletionCounts {
+interface TaskCompletionCounts {
   completed: number
   total: number
 }
 
 /** Run state plus the reason a present lock could not be verified, if any. */
-export interface ObservedRunState {
+interface ObservedRunState {
   state: RunState
   lockError?: string
 }
@@ -187,7 +187,7 @@ function taskPacketFile(path: string): string | undefined {
  * True only for a direct `tasks/<file>.md` packet; markdown nested deeper under
  * `tasks/` is an ordinary plan document, never a task, so it stays listed.
  */
-export function isTaskPacketPath(path: string): boolean {
+function isTaskPacketPath(path: string): boolean {
   return taskPacketFile(path) !== undefined
 }
 
@@ -288,7 +288,7 @@ function packetTasks(
 }
 
 /** Display tasks plus why some packets could not be read, so a partial read is never silent. */
-export interface PlanTaskRead {
+interface PlanTaskRead {
   tasks: DashboardTask[]
   /** Present when the packets directory or a packet failed for a reason other than absence. */
   readError?: string
@@ -300,13 +300,13 @@ export interface PlanTaskRead {
  * absence (a plan or packet removed mid-read) is silent; any other failure is
  * reported in `readError`, and an unreadable packet stays listed with unknown status.
  */
-export async function readPlanTasks(planDir: string): Promise<PlanTaskRead> {
+async function readPlanTasks(planDir: string): Promise<PlanTaskRead> {
   const { files, readError } = await readPlanFiles(planDir, TASK_PACKETS_DIRECTORY)
   return { tasks: packetTasks(files), ...(readError ? { readError } : {}) }
 }
 
 /** Count runnable tasks complete, including landed work from an earlier run. */
-export function taskCompletionCounts(
+function taskCompletionCounts(
   tasks: readonly { id: string; gated?: boolean; status?: string }[],
   checkpointTasks: Record<string, { stage: string } | undefined>,
 ): TaskCompletionCounts {
@@ -324,7 +324,7 @@ export function taskCompletionCounts(
  * or to `end` (now for a live run, the last checkpoint save otherwise) while it
  * is unsettled. A settled task from before timing was recorded has none.
  */
-export function taskElapsedMs(state: TaskCheckpoint, end: number): number | undefined {
+function taskElapsedMs(state: TaskCheckpoint, end: number): number | undefined {
   if (state.startedAt === undefined) {
     return undefined
   }
@@ -334,12 +334,12 @@ export function taskElapsedMs(state: TaskCheckpoint, end: number): number | unde
 }
 
 /** Wall-clock time since the run first started, to `end` (see {@link taskElapsedMs}). */
-export function runElapsedMs(checkpoint: Pick<Checkpoint, "startedAt">, end: number): number {
+function runElapsedMs(checkpoint: Pick<Checkpoint, "startedAt">, end: number): number {
   return Math.max(0, end - checkpoint.startedAt)
 }
 
 /** Tokens spent by every task and by the integration roles, or undefined while none were reported. */
-export function runTokens(
+function runTokens(
   checkpoint: Pick<Checkpoint, "tasks" | "integrationTokens">,
 ): TokenTotals | undefined {
   const sum = sumTokens([
@@ -373,7 +373,7 @@ function runMetrics(
  * cannot be determined is reported as `unverified` with its cause rather than
  * silently mapped to a dead run; the invoking chat's activity is never evidence.
  */
-export async function observeRunState(
+async function observeRunState(
   root: string,
   slug: string,
   checkpoint: Checkpoint | undefined,
@@ -404,7 +404,7 @@ export async function observeRunState(
 }
 
 /** True when a run may still be active, so starting another is refused. */
-export function executionMayBeLive(execution: RunStateLabel): boolean {
+function executionMayBeLive(execution: RunStateLabel): boolean {
   return (
     execution === "running" ||
     execution === "repairing" ||
@@ -414,7 +414,7 @@ export function executionMayBeLive(execution: RunStateLabel): boolean {
 }
 
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
-export async function checkoutRoot(directory: string): Promise<string> {
+async function checkoutRoot(directory: string): Promise<string> {
   return (await tryRepositoryRoot(directory)) ?? directory
 }
 
@@ -804,7 +804,7 @@ async function listPlanDirectories(
 }
 
 /** Load published plans, pending branch batches, and legacy drafts without authoring validation. */
-export async function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
+async function loadDashboardPlans(root: string): Promise<DashboardPlan[]> {
   const [published, staged, planning] = await Promise.all([
     listPlanDirectories(plansDirPath(root), UNREADABLE_PUBLISHED_PLANS),
     listPlanDirectories(draftsDir(root), UNREADABLE_LEGACY_DRAFTS),
@@ -835,7 +835,7 @@ function snapshot(plans: readonly DashboardPlan[]): string {
 }
 
 /** Structural equality for polled snapshots, so an unchanged poll does not rebuild every view. */
-export function sameDashboardPlans(
+function sameDashboardPlans(
   left: readonly DashboardPlan[],
   right: readonly DashboardPlan[],
 ): boolean {
@@ -843,7 +843,7 @@ export function sameDashboardPlans(
 }
 
 /** A stop marker is useful while a run is live or its lock owner cannot be verified. */
-export function canRequestStop(plan: DashboardPlan | undefined): boolean {
+function canRequestStop(plan: DashboardPlan | undefined): boolean {
   return (
     plan?.execution === "running" ||
     plan?.execution === "repairing" ||
@@ -852,7 +852,7 @@ export function canRequestStop(plan: DashboardPlan | undefined): boolean {
 }
 
 /** Why `plan` cannot be run from the dashboard, or undefined when a run may be requested. */
-export function runRefusal(plan: DashboardPlan): { title?: string; message: string } | undefined {
+function runRefusal(plan: DashboardPlan): { title?: string; message: string } | undefined {
   if (plan.staged) {
     return { title: "Proposal not runnable", message: proposalRefusal(plan) }
   }
@@ -883,4 +883,33 @@ function proposalRefusal(plan: DashboardPlan): string {
     return `Not runnable: ${truncateReason(plan.checkpointError)}`
   }
   return `Legacy draft pending approval: run /makina-approve legacy/${plan.slug}`
+}
+
+export {
+  RUN_STATE_LABELS,
+  LIVE_RUN_STATES,
+  runReason,
+  isTaskPacketPath,
+  readPlanTasks,
+  taskCompletionCounts,
+  taskElapsedMs,
+  runElapsedMs,
+  runTokens,
+  observeRunState,
+  executionMayBeLive,
+  checkoutRoot,
+  loadDashboardPlans,
+  sameDashboardPlans,
+  canRequestStop,
+  runRefusal,
+}
+export type {
+  DashboardTask,
+  DashboardFile,
+  RunState,
+  RunStateLabel,
+  DashboardPlan,
+  TaskCompletionCounts,
+  ObservedRunState,
+  PlanTaskRead,
 }

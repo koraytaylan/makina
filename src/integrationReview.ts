@@ -15,7 +15,7 @@ import { isUtf8Continuation } from "./utf8.ts"
 import { parseVerdictRecord } from "./verdict.ts"
 
 /** Transport envelope in UTF-8 bytes, not a claimed token count or a provider context override. */
-export const MAX_INTEGRATION_PACKET_BYTES = 262_144
+const MAX_INTEGRATION_PACKET_BYTES = 262_144
 /**
  * UTF-8 bytes of each packet reserved for the review instructions, scope and
  * receipt rules, and authorization text wrapped around `<review-material>`.
@@ -29,26 +29,26 @@ const MATERIAL_BYTES = MAX_INTEGRATION_PACKET_BYTES - PACKET_FRAMING_HEADROOM_BY
 /** Caps a receipt summary carried into synthesis material, measured in UTF-8 bytes as a JSON string. */
 const SUMMARY_BYTES = 2048
 /** Bound on remembered batch receipts per run; the oldest receipt is forgotten first. */
-export const MAX_LEDGER_RECEIPTS = 512
+const MAX_LEDGER_RECEIPTS = 512
 
 /**
  * Where a run remembers accepted batch receipts, and the pinned reviewer model
  * they were judged on, so an interrupted review resumes from them.
  */
-export interface ReceiptLedger {
+interface ReceiptLedger {
   path: string
   reviewer: string
 }
 
 /** A batch acceptance must acknowledge its exact host scope and supply bounded cross-cutting evidence. */
-export interface IntegrationDecision extends Verdict {
+interface IntegrationDecision extends Verdict {
   review_id?: string
   summary?: string
   report?: string
 }
 
 /** Each invocation is a fresh, independently checked review session; no receipts survive a changed snapshot. */
-export interface IntegrationReviewRequest {
+interface IntegrationReviewRequest {
   packet: string
   label: string
   id?: string
@@ -61,7 +61,7 @@ export interface IntegrationReviewRequest {
 }
 
 /** Bounded progress for one review level or final synthesis. */
-export interface IntegrationReviewProgress {
+interface IntegrationReviewProgress {
   completed: number
   total: number
   label: string
@@ -130,7 +130,7 @@ function assertAcceptedReceipt(decision: IntegrationDecision | null, id: string)
 }
 
 /** Preserve the ordinary verdict parser, but fail closed on missing, stale or oversized batch receipts. */
-export function parseIntegrationDecision(text: string, id?: string): IntegrationDecision | null {
+function parseIntegrationDecision(text: string, id?: string): IntegrationDecision | null {
   const record = parseVerdictRecord(text)
   if (!record) {
     return null
@@ -149,7 +149,7 @@ export function parseIntegrationDecision(text: string, id?: string): Integration
 }
 
 /** The transport bound is enforced on the complete rendered packet, not merely its diff. */
-export function assertIntegrationPacket(packet: string): void {
+function assertIntegrationPacket(packet: string): void {
   if (Buffer.byteLength(packet) > MAX_INTEGRATION_PACKET_BYTES) {
     throw new Error(
       `Integration review packet exceeds the ${MAX_INTEGRATION_PACKET_BYTES}-byte transport envelope`,
@@ -158,7 +158,7 @@ export function assertIntegrationPacket(packet: string): void {
 }
 
 /** Exact, ordered UTF-8 partitioning also handles a single huge diff line, binary patch or Unicode scalar. */
-export function splitIntegrationMaterial(text: string, limit = MATERIAL_BYTES): string[] {
+function splitIntegrationMaterial(text: string, limit = MATERIAL_BYTES): string[] {
   if (!Number.isSafeInteger(limit) || limit <= 0) {
     throw new Error("Integration material bound must be a positive integer")
   }
@@ -209,7 +209,7 @@ async function verifyEvidence(context: Pick<ReviewContext, "files" | "signal">):
 }
 
 /** Strict receipt instructions are also used for the single verdict-format retry. */
-export function integrationReceiptInstructions(id: string): string {
+function integrationReceiptInstructions(id: string): string {
   return `Return exactly one JSON verdict with "review_id":${JSON.stringify(id)}, "verdict":"ACCEPT" or "REJECT", "findings":[], and "summary":"...". ACCEPT requires zero findings and a nonempty summary of cross-file interfaces, invariants, risks and checks (at most ${SUMMARY_BYTES} UTF-8 bytes as a JSON string); identify actual components, not just "looks good". A receipt for any other scope cannot count as acceptance.`
 }
 
@@ -553,7 +553,7 @@ async function rejectedScope(
 }
 
 /** Bound the complete architect fix request without dropping any finding, requirement or original diagnostic. */
-export async function boundedIntegrationFix(input: {
+async function boundedIntegrationFix(input: {
   packet: string
   evidenceRoot: string
   worktree: string
@@ -648,12 +648,12 @@ async function finishReview(options: FinishReviewOptions): Promise<Verdict | nul
 }
 
 /** Progress label of the single direct review a packet within the transport envelope receives. */
-export const DIRECT_REVIEW_LABEL = "complete review"
+const DIRECT_REVIEW_LABEL = "complete review"
 /**
  * Progress label of the first, lossless partition level of a large packet's
  * review; reporters name it for display without matching a bare literal.
  */
-export const BATCH_REVIEW_LABEL = "batch"
+const BATCH_REVIEW_LABEL = "batch"
 
 /**
  * The complete request one direct review sends for `packet`: the packet itself,
@@ -668,7 +668,7 @@ function directReviewPacket(packet: string, receiptId?: string): string | undefi
 }
 
 /** One pinned packet to review and the host resources its bounded review may use. */
-export interface BoundedIntegrationReviewInput {
+interface BoundedIntegrationReviewInput {
   packet: string
   base: string
   head: string
@@ -715,7 +715,7 @@ async function directReview(
  * request is framed by the scope's receipt instructions and judged under `label`
  * and that id, and the framed size, not the raw packet's, decides whether it fits.
  */
-export async function boundedIntegrationReview(
+async function boundedIntegrationReview(
   input: BoundedIntegrationReviewInput,
   judge: ReviewContext["judge"],
 ): Promise<Verdict | null> {
@@ -772,4 +772,24 @@ export async function boundedIntegrationReview(
     return leaves
   }
   return finishReview({ context, accepted: leaves, total: original.bytes, concurrency })
+}
+
+export {
+  MAX_INTEGRATION_PACKET_BYTES,
+  MAX_LEDGER_RECEIPTS,
+  parseIntegrationDecision,
+  assertIntegrationPacket,
+  splitIntegrationMaterial,
+  integrationReceiptInstructions,
+  boundedIntegrationFix,
+  DIRECT_REVIEW_LABEL,
+  BATCH_REVIEW_LABEL,
+  boundedIntegrationReview,
+}
+export type {
+  ReceiptLedger,
+  IntegrationDecision,
+  IntegrationReviewRequest,
+  IntegrationReviewProgress,
+  BoundedIntegrationReviewInput,
 }

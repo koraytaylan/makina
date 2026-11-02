@@ -12,12 +12,12 @@ import { gitCommonDir } from "./git.ts"
 const REPOSITORY_HASH_LENGTH = 8
 
 /** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */
-export function makinaStateHome(): string {
+function makinaStateHome(): string {
   return join(process.env.XDG_STATE_HOME || join(homedir(), ".local", "state"), "makina")
 }
 
 /** Per-repository staging key: a readable name plus a hash of the root path. */
-export function repoKey(root: string): string {
+function repoKey(root: string): string {
   const hash = createHash("sha1")
     .update(resolve(root))
     .digest("hex")
@@ -38,7 +38,7 @@ const MAIN_GIT_DIRECTORY = ".git"
  * A path Git cannot resolve (absent, or outside any repository) keeps the
  * per-checkout identity `root`.
  */
-export async function repositoryIdentity(root: string): Promise<string> {
+async function repositoryIdentity(root: string): Promise<string> {
   const common = await gitCommonDir(root).catch(() => "")
   if (!common) {
     return root
@@ -50,3 +50,5 @@ export async function repositoryIdentity(root: string): Promise<string> {
   const [checkout, owner] = await Promise.all([realpath(root), realpath(main)])
   return checkout === owner ? root : main
 }
+
+export { makinaStateHome, repoKey, repositoryIdentity }

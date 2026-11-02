@@ -14,16 +14,16 @@ import { createSerializer, forEachSequentially } from "./sequential.ts"
 const STATUS_PATH_OFFSET = 3
 const MAX_GIT_BUFFER_BYTES = 67_108_864
 /** Repository-relative directory holding Makina's local settings and runtime state. */
-export const MAKINA_DIR = ".makina"
+const MAKINA_DIR = ".makina"
 /** Repository-relative path of the gitignored, machine-local factory settings file. */
-export const LOCAL_FACTORY_SETTINGS = `${MAKINA_DIR}/factory.toml`
+const LOCAL_FACTORY_SETTINGS = `${MAKINA_DIR}/factory.toml`
 /**
  * Repository-relative directory of host-owned run state (locks, checkpoints,
  * activity, stop markers), as Git pathspecs and ignore rules spell it.
  */
-export const FACTORY_STATE_PATH = `${MAKINA_DIR}/factory`
+const FACTORY_STATE_PATH = `${MAKINA_DIR}/factory`
 /** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
-export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
+const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
 /**
  * Disables every repository hook for one host-owned Git command: a pre-commit,
  * prepare-commit-msg or commit-msg hook could otherwise rewrite reviewed content
@@ -31,18 +31,18 @@ export const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
  * on a host worktree registration could run repository-controlled code in or
  * write byproducts into the new checkout.
  */
-export const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"] as const
+const WITHOUT_HOOKS = ["-c", "core.hooksPath=/dev/null"] as const
 /** Abbreviated object id length used when naming commits in logs, reports and refusals. */
 const SHORT_OID_LENGTH = 10
 
 /** Abbreviate an object id to {@link SHORT_OID_LENGTH} characters for human-readable evidence. */
-export const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
+const shortOid = (oid: string): string => oid.slice(0, SHORT_OID_LENGTH)
 
 /**
  * Exit status of `git merge-base` when the revisions share no common ancestor (with
  * no output); every other non-zero exit is a genuine failure.
  */
-export const NO_MERGE_BASE_EXIT_CODE = 1
+const NO_MERGE_BASE_EXIT_CODE = 1
 
 /** Exit status of `git merge-tree --write-tree` when the merge completes with conflicts. */
 const MERGE_TREE_CONFLICT_EXIT_CODE = 1
@@ -79,7 +79,7 @@ const INHERITED_GIT_OVERRIDES = [
  * runs in a checkout (its own Git calls, gates and setup commands), so any Git it
  * starts operates on that checkout rather than an inherited repository or index.
  */
-export function withoutGitOverrides(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function withoutGitOverrides(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const environment = { ...env }
   for (const name of INHERITED_GIT_OVERRIDES) {
     delete environment[name]
@@ -123,11 +123,7 @@ interface GitOptions {
  * its output exceeds the buffer, it exceeds `options.timeoutMs`, or a successful
  * exit could not read its input; the original error is kept as `cause` where one exists.
  */
-export async function git(
-  cwd: string,
-  args: string[],
-  options: GitOptions = {},
-): Promise<RunResult> {
+async function git(cwd: string, args: string[], options: GitOptions = {}): Promise<RunResult> {
   const command = `git ${args.join(" ")}`
   const files = await acquireAll([outputFile(), outputFile()], (file) => file.close())
   try {
@@ -146,7 +142,7 @@ export async function git(
  * order, so a partial acquisition never leaks a resource until garbage collection.
  * @throws {unknown} The first rejected acquisition's reason, after releasing the rest.
  */
-export async function acquireAll<T>(
+async function acquireAll<T>(
   acquisitions: readonly Promise<T>[],
   release: (value: T) => Promise<unknown>,
 ): Promise<T[]> {
@@ -353,17 +349,13 @@ function exitStatus(outcome: {
  * Describe a completed Git invocation's failing exit by its arguments and directory,
  * with Git's stderr, else its stdout, else the exit code, so the reason is never blank.
  */
-export function exitFailure(args: string[], cwd: string, result: RunResult): Error {
+function exitFailure(args: string[], cwd: string, result: RunResult): Error {
   const reason = result.stderr.trim() || result.stdout.trim() || `exit ${result.code}`
   return new Error(`git ${args.join(" ")} failed in ${cwd}: ${reason}`)
 }
 
 /** Run Git and return stdout, throwing with captured diagnostics on a non-zero exit. */
-export async function gitOk(
-  cwd: string,
-  args: string[],
-  options: GitOptions = {},
-): Promise<string> {
+async function gitOk(cwd: string, args: string[], options: GitOptions = {}): Promise<string> {
   const result = await git(cwd, args, options)
   if (result.code !== 0) {
     throw exitFailure(args, cwd, result)
@@ -376,7 +368,7 @@ export async function gitOk(
  * @param parents Parent commits in order; the first is the first parent.
  * @returns The new commit's object ID.
  */
-export async function commitTree(
+async function commitTree(
   cwd: string,
   tree: string,
   parents: readonly string[],
@@ -391,7 +383,7 @@ export async function commitTree(
  * parsing NUL-separated output so conflicted paths stay verbatim.
  * @throws {Error} Git's diagnostics unless the merge completed with a valid tree ID.
  */
-export async function mergeTree(
+async function mergeTree(
   cwd: string,
   left: string,
   right: string,
@@ -415,16 +407,16 @@ const COMMON_DIR_QUERY = ["rev-parse", "--path-format=absolute", "--git-common-d
  * Resolve the absolute shared (common) Git directory of the repository containing `cwd`,
  * which every linked worktree of one repository reports identically; throws outside one.
  */
-export async function gitCommonDir(cwd: string): Promise<string> {
+async function gitCommonDir(cwd: string): Promise<string> {
   return (await gitOk(cwd, COMMON_DIR_QUERY)).trim()
 }
 
 /** Resolve a Git reference to its trimmed revision output, refusing unresolved references. */
-export const revParse = (cwd: string, ref: string) =>
+const revParse = (cwd: string, ref: string) =>
   gitOk(cwd, ["rev-parse", ref]).then((out) => out.trim())
 
 /** Read the checked-out branch name; detached HEAD yields an empty string. */
-export const currentBranch = (cwd: string) =>
+const currentBranch = (cwd: string) =>
   gitOk(cwd, ["branch", "--show-current"]).then((out) => out.trim())
 
 /**
@@ -432,7 +424,7 @@ export const currentBranch = (cwd: string) =>
  * inside a `.git` directory or a bare repository), in one Git invocation.
  * @throws {Error} When Git itself cannot run in `cwd`.
  */
-export async function tryRepositoryRoot(cwd: string): Promise<string | undefined> {
+async function tryRepositoryRoot(cwd: string): Promise<string | undefined> {
   const result = await git(cwd, ["rev-parse", "--show-toplevel"])
   const root = result.stdout.trim()
   return result.code === 0 && root !== "" ? root : undefined
@@ -442,7 +434,7 @@ export async function tryRepositoryRoot(cwd: string): Promise<string | undefined
  * Resolve an invoking directory to its checkout root, refusing non-repositories.
  * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree.
  */
-export async function repositoryRoot(cwd: string): Promise<string> {
+async function repositoryRoot(cwd: string): Promise<string> {
   const root = await tryRepositoryRoot(cwd)
   if (root === undefined) {
     throw new Error(`refused: ${cwd} is not a git repository`)
@@ -461,7 +453,7 @@ export async function repositoryRoot(cwd: string): Promise<string> {
  * run in `cwd`, including outside any repository; `refused: <cwd> is not a git repository`
  * when Git answers but the directory has no work tree (inside a `.git` directory or a bare repository).
  */
-export async function owningCheckoutRoot(cwd: string): Promise<string> {
+async function owningCheckoutRoot(cwd: string): Promise<string> {
   const result = await git(cwd, COMMON_DIR_QUERY)
   if (result.code !== 0) {
     throw exitFailure(COMMON_DIR_QUERY, cwd, result)
@@ -489,7 +481,7 @@ function ownerOfQuery(result: RunResult): string | undefined {
  * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics, including outside a work tree;
  * a refusal when the separate Git directory records no main working tree that shares it.
  */
-export async function commonDirectoryAndOwner(
+async function commonDirectoryAndOwner(
   cwd: string,
 ): Promise<{ readonly common: string; readonly owner: string }> {
   const result = await git(cwd, COMMON_DIR_QUERY)
@@ -544,11 +536,7 @@ const NOT_ANCESTOR_EXIT_CODE = 1
  * Git's diagnostics so callers still fail closed.
  * @throws {Error} When Git cannot decide ancestry.
  */
-export async function isAncestor(
-  cwd: string,
-  ancestor: string,
-  descendant: string,
-): Promise<boolean> {
+async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
   const args = ["merge-base", "--is-ancestor", ancestor, descendant]
   const result = await git(cwd, args)
   if (result.code === 0) {
@@ -569,7 +557,7 @@ const INPUT_REQUEST_TIMEOUT_MS = 10_000
  * stripping are exactly those of {@link git}.
  * @throws {Error} On a non-zero exit, timeout, unread input, oversized output or spawn failure.
  */
-export async function gitOkWithInput(
+async function gitOkWithInput(
   cwd: string,
   args: string[],
   input: string,
@@ -579,7 +567,7 @@ export async function gitOkWithInput(
 }
 
 /** Write `text` to the object database as a blob and return its object ID. */
-export function writeBlob(cwd: string, text: string): Promise<string> {
+function writeBlob(cwd: string, text: string): Promise<string> {
   return gitOkWithInput(cwd, ["hash-object", "-w", "--stdin"], text)
 }
 
@@ -589,11 +577,7 @@ export function writeBlob(cwd: string, text: string): Promise<string> {
  * `show`, so a bad revision, corrupt object or timeout still throws.
  * @throws {Error} When either Git command fails.
  */
-export async function showIfPresent(
-  cwd: string,
-  rev: string,
-  path: string,
-): Promise<string | undefined> {
+async function showIfPresent(cwd: string, rev: string, path: string): Promise<string | undefined> {
   if (!(await gitOk(cwd, ["ls-tree", rev, "--", path])).trim()) {
     return undefined
   }
@@ -601,10 +585,10 @@ export async function showIfPresent(
 }
 
 /** Tree entry modes of a tracked regular file, executable or not. */
-export const REGULAR_FILE_MODES: ReadonlySet<string> = new Set(["100644", "100755"])
+const REGULAR_FILE_MODES: ReadonlySet<string> = new Set(["100644", "100755"])
 
 /** One `git ls-tree` entry; `size` is the blob's byte size when listed with sizes. */
-export interface TreeEntry {
+interface TreeEntry {
   mode: string
   type: string
   oid: string
@@ -621,7 +605,7 @@ const TREE_ENTRY_FIELD_SEPARATOR = / +/u
  * blob's byte size.
  * @throws {Error} When Git fails or prints an entry that is not `mode type oid[ size]<TAB>path`.
  */
-export async function treeEntries(
+async function treeEntries(
   cwd: string,
   tree: string,
   options: { recursive?: boolean; sizes?: boolean; paths?: readonly string[] } = {},
@@ -693,7 +677,7 @@ function porcelainEntries(output: string): PorcelainEntry[] {
 }
 
 /** The destination path of every record in a `git status --porcelain=v1 -z` listing, in listing order. */
-export function porcelainPaths(output: string): string[] {
+function porcelainPaths(output: string): string[] {
   return porcelainEntries(output).flatMap(({ paths }) => paths.slice(0, 1))
 }
 
@@ -723,7 +707,7 @@ function hostLocalState({ code, paths }: PorcelainEntry): boolean {
  * Untracked files are listed individually, so an unignored settings file is not
  * hidden behind a collapsed `.makina/` directory entry.
  */
-export async function statusClean(cwd: string): Promise<boolean> {
+async function statusClean(cwd: string): Promise<boolean> {
   const out = await gitOk(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])
   return porcelainEntries(out).every(hostLocalState)
 }
@@ -733,7 +717,7 @@ export async function statusClean(cwd: string): Promise<boolean> {
  * when given, with a clean status ({@link statusClean}). The read-only queries
  * run in sequence and stop at the first mismatch; a failing query rejects.
  */
-export async function checkoutAt(
+async function checkoutAt(
   dir: string,
   expected: { branch: string; head?: string },
 ): Promise<boolean> {
@@ -747,13 +731,13 @@ export async function checkoutAt(
 }
 
 /** The object id `rev` names in `cwd`, or undefined when it names no object. */
-export async function resolveRevision(cwd: string, rev: string): Promise<string | undefined> {
+async function resolveRevision(cwd: string, rev: string): Promise<string | undefined> {
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", rev])
   return result.code === 0 ? result.stdout.trim() : undefined
 }
 
 /** Test a local branch reference, not a remote-tracking branch or tag. */
-export async function branchExists(cwd: string, branch: string): Promise<boolean> {
+async function branchExists(cwd: string, branch: string): Promise<boolean> {
   return (await resolveRevision(cwd, `refs/heads/${branch}`)) !== undefined
 }
 
@@ -763,7 +747,7 @@ export async function branchExists(cwd: string, branch: string): Promise<boolean
  * a tag could otherwise silently stand in for the branch.
  * @throws {Error} Naming the branch when it is missing or does not name a commit.
  */
-export async function branchHead(cwd: string, branch: string): Promise<string> {
+async function branchHead(cwd: string, branch: string): Promise<string> {
   const ref = `refs/heads/${branch}`
   const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
   const oid = result.stdout.trim()
@@ -785,12 +769,12 @@ const LOCKFILES: readonly string[] = [
 ]
 
 /** Whether a repository path names a lockfile the review diff omits. */
-export function isLockfile(path: string): boolean {
+function isLockfile(path: string): boolean {
   return LOCKFILES.includes(posix.basename(path))
 }
 
 /** Host-collected diff with tool lockfile hunks omitted. */
-export async function diffOmittingLockfiles(
+async function diffOmittingLockfiles(
   cwd: string,
   base: string,
   head: string,
@@ -818,11 +802,7 @@ interface MergeResult extends RunResult {
 }
 
 /** Merge without fast-forwarding; report conflicts without aborting or resolving the merge. */
-export async function mergeBranch(
-  cwd: string,
-  branch: string,
-  message?: string,
-): Promise<MergeResult> {
+async function mergeBranch(cwd: string, branch: string, message?: string): Promise<MergeResult> {
   const args = ["merge", "--no-ff", branch]
   if (message) {
     args.push("-m", message)
@@ -843,7 +823,7 @@ export async function mergeBranch(
  * plan's completion records after acceptance): a pre-commit, prepare-commit-msg
  * or commit-msg hook could otherwise rewrite that content after validation.
  */
-export async function commitAll(
+async function commitAll(
   cwd: string,
   message: string,
   options: { withoutHooks?: boolean } = {},
@@ -860,7 +840,7 @@ export async function commitAll(
  * NUL-delimited and untrimmed so quoted, whitespace-bearing or newline-bearing
  * filenames stay literal rather than in Git's display form.
  */
-export async function diffNameOnly(cwd: string, args: readonly string[]): Promise<string[]> {
+async function diffNameOnly(cwd: string, args: readonly string[]): Promise<string[]> {
   return (await gitOk(cwd, ["diff", "--name-only", "-z", ...args])).split("\0").filter(Boolean)
 }
 
@@ -868,7 +848,7 @@ export async function diffNameOnly(cwd: string, args: readonly string[]): Promis
  * Every path with an uncommitted change in the checkout, untracked files included,
  * read NUL-delimited so no path is quoted, split or renamed by Git's porcelain output.
  */
-export async function uncommittedPaths(cwd: string): Promise<string[]> {
+async function uncommittedPaths(cwd: string): Promise<string[]> {
   const status = await gitOk(cwd, [
     "status",
     "--porcelain=v1",
@@ -883,7 +863,7 @@ export async function uncommittedPaths(cwd: string): Promise<string[]> {
 }
 
 /** Whether the index holds any change under `path` relative to `HEAD`. */
-export async function hasStagedChanges(cwd: string, path: string): Promise<boolean> {
+async function hasStagedChanges(cwd: string, path: string): Promise<boolean> {
   return (await gitOk(cwd, ["diff", "--cached", "--name-only", "--", path])).trim() !== ""
 }
 
@@ -898,7 +878,7 @@ function unresolvedPaths(cwd: string): Promise<string[]> {
  * units so the listing, and any failure fingerprint built from it, is
  * locale-independent.
  */
-export async function changedPathListing(worktree: string): Promise<string[]> {
+async function changedPathListing(worktree: string): Promise<string[]> {
   const status = await gitOk(worktree, [
     "status",
     "--porcelain=v1",
@@ -915,7 +895,7 @@ const worktreeQueue = createSerializer()
  * Separates records of a `git worktree list --porcelain -z` stream: each field
  * ends in a NUL and each record in one more, and fields are never empty.
  */
-export const WORKTREE_RECORD_SEPARATOR = "\0\0"
+const WORKTREE_RECORD_SEPARATOR = "\0\0"
 const WORKTREE_FIELD_SEPARATOR = "\0"
 const WORKTREE_PATH_PREFIX = "worktree "
 const WORKTREE_BRANCH_PREFIX = "branch "
@@ -933,12 +913,12 @@ interface WorktreeRecord {
 }
 
 /** The NUL-separated porcelain worktree listing of the repository containing `cwd`. */
-export function listWorktrees(cwd: string): Promise<string> {
+function listWorktrees(cwd: string): Promise<string> {
   return gitOk(cwd, ["worktree", "list", "--porcelain", "-z"])
 }
 
 /** Parse one raw record of a {@link listWorktrees} stream; undefined when it names no worktree. */
-export function parseWorktreeRecord(record: string): WorktreeRecord | undefined {
+function parseWorktreeRecord(record: string): WorktreeRecord | undefined {
   let parsed: WorktreeRecord | undefined
   for (const field of record.split(WORKTREE_FIELD_SEPARATOR)) {
     if (field.startsWith(WORKTREE_PATH_PREFIX)) {
@@ -956,7 +936,7 @@ export function parseWorktreeRecord(record: string): WorktreeRecord | undefined 
 }
 
 /** Every worktree record of a {@link listWorktrees} stream, in listing order. */
-export function parseWorktreeListing(listing: string): WorktreeRecord[] {
+function parseWorktreeListing(listing: string): WorktreeRecord[] {
   return listing.split(WORKTREE_RECORD_SEPARATOR).flatMap((record) => {
     const parsed = parseWorktreeRecord(record)
     return parsed ? [parsed] : []
@@ -969,15 +949,15 @@ export function parseWorktreeListing(listing: string): WorktreeRecord[] {
  * factory, review, lifecycle and approval checkouts never race on it. A failed
  * step never blocks the queue.
  */
-export function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
+function serializedWorktree<T>(work: () => Promise<T>): Promise<T> {
   return worktreeQueue(work)
 }
 
 /** One named, independently failing cleanup step. */
-export type CleanupStep = [string, () => Promise<unknown>]
+type CleanupStep = [string, () => Promise<unknown>]
 
 /** Report one failed disposable-checkout cleanup step; cleanup never throws. */
-export type CleanupFailure = (step: string, error: unknown) => void
+type CleanupFailure = (step: string, error: unknown) => void
 
 /** Where a disposable checkout lives and how its cleanup failures are reported. */
 interface DisposableWorktree {
@@ -998,7 +978,7 @@ interface DisposableWorktree {
  * left a partial checkout or registration, and a failed step never replaces
  * the work's outcome.
  */
-export async function withDisposableWorktree<T>(
+async function withDisposableWorktree<T>(
   root: string,
   checkout: DisposableWorktree,
   work: (directory: string) => Promise<T>,
@@ -1045,7 +1025,7 @@ async function disposeWorktree(
  * step is reported to `onCleanupFailure` and never thrown, so it neither skips
  * the next step nor replaces the work's outcome.
  */
-export async function runCleanupSteps(
+async function runCleanupSteps(
   steps: readonly CleanupStep[],
   onCleanupFailure: CleanupFailure,
 ): Promise<void> {
@@ -1071,7 +1051,7 @@ interface DisposableScratchCheckout {
  * build output, which can never be resumed or reused; each failed step is
  * reported and never replaces the work's outcome.
  */
-export async function withDisposableScratchCheckout<T>(
+async function withDisposableScratchCheckout<T>(
   root: string,
   checkout: DisposableScratchCheckout,
   work: (directory: string) => Promise<T>,
@@ -1091,3 +1071,56 @@ export async function withDisposableScratchCheckout<T>(
     )
   }
 }
+
+export {
+  MAKINA_DIR,
+  LOCAL_FACTORY_SETTINGS,
+  FACTORY_STATE_PATH,
+  OBJECT_ID_PATTERN,
+  WITHOUT_HOOKS,
+  shortOid,
+  NO_MERGE_BASE_EXIT_CODE,
+  withoutGitOverrides,
+  git,
+  acquireAll,
+  exitFailure,
+  gitOk,
+  commitTree,
+  mergeTree,
+  gitCommonDir,
+  revParse,
+  currentBranch,
+  tryRepositoryRoot,
+  repositoryRoot,
+  owningCheckoutRoot,
+  commonDirectoryAndOwner,
+  isAncestor,
+  gitOkWithInput,
+  writeBlob,
+  showIfPresent,
+  REGULAR_FILE_MODES,
+  treeEntries,
+  porcelainPaths,
+  statusClean,
+  checkoutAt,
+  resolveRevision,
+  branchExists,
+  branchHead,
+  isLockfile,
+  diffOmittingLockfiles,
+  mergeBranch,
+  commitAll,
+  diffNameOnly,
+  uncommittedPaths,
+  hasStagedChanges,
+  changedPathListing,
+  WORKTREE_RECORD_SEPARATOR,
+  listWorktrees,
+  parseWorktreeRecord,
+  parseWorktreeListing,
+  serializedWorktree,
+  withDisposableWorktree,
+  runCleanupSteps,
+  withDisposableScratchCheckout,
+}
+export type { TreeEntry, CleanupStep, CleanupFailure }

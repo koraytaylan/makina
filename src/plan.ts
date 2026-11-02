@@ -44,13 +44,13 @@ class PlanError extends Error {}
  * Directory name of a run's integration checkout under `wt/`, beside the task
  * checkouts named by task id; a task may therefore never use this id.
  */
-export const INTEGRATION_CHECKOUT_NAME = "plan"
+const INTEGRATION_CHECKOUT_NAME = "plan"
 
 const MAX_TASK_STEPS = 6
 /** Most files one task may claim; a larger claim is several tasks. */
-export const MAX_TASK_TOUCHES = 6
+const MAX_TASK_TOUCHES = 6
 /** Longest task body a junior developer can hold in one pass, in UTF-16 code units. */
-export const MAX_TASK_BODY_CHARACTERS = 8000
+const MAX_TASK_BODY_CHARACTERS = 8000
 const MINIMUM_DONE_WHEN_LENGTH = 8
 /** Every frontmatter key the task packet contract defines; anything else is an authoring typo. */
 const TASK_KEYS = new Set([
@@ -108,18 +108,18 @@ const REQUIRED_ARCHITECTURE_SECTIONS = ["Invariants", "State", "Untrusted inputs
  * The task id a packet filename carries under the exact `WWSS-task-id.md`
  * contract the loader validates, or `undefined` for any other name.
  */
-export function packetFilenameId(name: string): string | undefined {
+function packetFilenameId(name: string): string | undefined {
   return legacyPacketFilenamePattern.exec(name)?.groups?.id
 }
 
 /** Normalize the common authoring synonym to the factory's canonical status. */
-export function normalizeTaskStatus(value: unknown): TaskStatus | undefined {
+function normalizeTaskStatus(value: unknown): TaskStatus | undefined {
   const status = value === "planned" ? "todo" : value
   return TASK_STATUSES.includes(status as TaskStatus) ? (status as TaskStatus) : undefined
 }
 
 /** Normalize the common authoring synonyms to the factory's canonical plan status. */
-export function normalizePlanStatus(value: unknown): PlanStatus | undefined {
+function normalizePlanStatus(value: unknown): PlanStatus | undefined {
   if (typeof value !== "string") {
     return undefined
   }
@@ -134,7 +134,7 @@ export function normalizePlanStatus(value: unknown): PlanStatus | undefined {
 }
 
 /** A document's opening YAML frontmatter mapping and the text after its closing delimiter. */
-export interface Frontmatter {
+interface Frontmatter {
   meta: Record<string, unknown>
   body: string
 }
@@ -146,7 +146,7 @@ export interface Frontmatter {
  * @returns `undefined` when the document has no opening block.
  * @throws When the block is not valid YAML or is not a mapping.
  */
-export function readFrontmatter(text: string): Frontmatter | undefined {
+function readFrontmatter(text: string): Frontmatter | undefined {
   const match = frontmatterHeaderPattern.exec(text)
   if (!match) {
     return undefined
@@ -162,7 +162,7 @@ export function readFrontmatter(text: string): Frontmatter | undefined {
  * reported as invalid YAML, while valid YAML that is not a mapping (an empty or
  * comment-only block, a list) keeps its own message.
  */
-export function frontmatterFailure(error: unknown): string {
+function frontmatterFailure(error: unknown): string {
   return error instanceof PlanError
     ? errorMessage(error)
     : `frontmatter is not valid YAML: ${errorMessage(error)}`
@@ -323,14 +323,14 @@ function proofEntryKeyIssues(meta: Record<string, unknown>, fields: readonly str
 }
 
 /** Validation result with a usable plan only when no independent authoring issues remain. */
-export interface PlanValidation {
+interface PlanValidation {
   plan?: Plan
   /** Every independent authoring issue, not just the first. */
   issues: string[]
 }
 
 /** How strictly `validatePlan` judges authoring heuristics. */
-export interface PlanValidationOptions {
+interface PlanValidationOptions {
   /**
    * Apply authoring-time checks (default `true`): a PLAN.md YAML frontmatter
    * block (`parsePlanText`) with a non-empty `objective` (`planAuthoringIssues`); no task may set
@@ -355,7 +355,7 @@ export interface PlanValidationOptions {
  * documents are reported as issues rather than thrown. The plan is returned
  * only when it would publish.
  */
-export async function validatePlan(
+async function validatePlan(
   planDir: string,
   options: PlanValidationOptions = {},
 ): Promise<PlanValidation> {
@@ -764,7 +764,7 @@ function taskGrainIssues(task: Task, authoring: boolean): string[] {
  * directory). Applied when authoring a plan and again before implementation
  * admission, so tasks that exceed them are split or repaired before any run.
  */
-export function juniorTaskIssues(tasks: readonly Task[]): string[] {
+function juniorTaskIssues(tasks: readonly Task[]): string[] {
   return tasks.flatMap((task) => {
     const issues: string[] = []
     if (task.touches.length > MAX_TASK_TOUCHES) {
@@ -841,7 +841,7 @@ function validateTouchClaims(tasks: Task[], authoring: boolean): string[] {
 }
 
 /** New authored plans must be unattended factory implementation, never external gates. */
-export function gatedTaskIssue(plan: Plan): string | undefined {
+function gatedTaskIssue(plan: Plan): string | undefined {
   const gated = plan.tasks.find((task) => task.gated)
   return gated ? gatedTaskMessage(gated) : undefined
 }
@@ -856,7 +856,7 @@ function gatedTaskMessage(task: Task): string {
  * not publish (with the count of the remaining issues). Authoring-only
  * heuristics are skipped so older approved contracts stay loadable.
  */
-export async function loadPlan(planDir: string): Promise<Plan> {
+async function loadPlan(planDir: string): Promise<Plan> {
   // Reading/recovering an older contract must not require that it is already implementation-ready.
   const { plan, issues } = await validatePlan(planDir, { authoring: false })
   if (!plan) {
@@ -1139,7 +1139,7 @@ function validateTaskBody(
  * is never part of it. The span starts at a line start and ends at a line end.
  * @param flags RegExp flags; they must include `m` so `^` and `$` anchor lines.
  */
-export function frontmatterKeyPattern(key: string, flags: string): RegExp {
+function frontmatterKeyPattern(key: string, flags: string): RegExp {
   const literal = RegExp.escape(key)
   return new RegExp(
     `^(?:"${literal}"|'${literal}'|${literal})[ \\t]*:.*(?:(?:\\r?\\n[ \\t]*)*\\r?\\n[ \\t]+\\S.*)*$`,
@@ -1153,7 +1153,7 @@ export function frontmatterKeyPattern(key: string, flags: string): RegExp {
  * keys (including `$` sequences in commands) is preserved and no file is written.
  * @throws {PlanError} When the text has no opening frontmatter block.
  */
-export function withFrontmatter(text: string, updates: Record<string, string>): string {
+function withFrontmatter(text: string, updates: Record<string, string>): string {
   const match = frontmatterHeaderPattern.exec(text)
   if (!match) {
     throw new PlanError("missing frontmatter")
@@ -1191,7 +1191,7 @@ export function withFrontmatter(text: string, updates: Record<string, string>): 
  *   delimiter to read it from, so the caller supplies it.
  * @returns The text unchanged when it has no block and there is nothing to add.
  */
-export function withFrontmatterBlock(
+function withFrontmatterBlock(
   text: string,
   updates: Record<string, string>,
   eol: "\r\n" | "\n",
@@ -1208,6 +1208,26 @@ export function withFrontmatterBlock(
  * The frontmatter updates recording a task as landed, for {@link withFrontmatter}:
  * `status: done` and its landing commit as a quoted `merged_as` scalar.
  */
-export function landedTaskUpdates(landingOid: string): Record<string, string> {
+function landedTaskUpdates(landingOid: string): Record<string, string> {
   return { status: "done", merged_as: JSON.stringify(landingOid) }
 }
+
+export {
+  INTEGRATION_CHECKOUT_NAME,
+  MAX_TASK_TOUCHES,
+  MAX_TASK_BODY_CHARACTERS,
+  packetFilenameId,
+  normalizeTaskStatus,
+  normalizePlanStatus,
+  readFrontmatter,
+  frontmatterFailure,
+  validatePlan,
+  juniorTaskIssues,
+  gatedTaskIssue,
+  loadPlan,
+  frontmatterKeyPattern,
+  withFrontmatter,
+  withFrontmatterBlock,
+  landedTaskUpdates,
+}
+export type { Frontmatter, PlanValidation, PlanValidationOptions }

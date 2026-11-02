@@ -12,17 +12,17 @@ import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import type { FactoryConfig, LandStrategy } from "./types.ts"
 
 /** Refusal to persist settings whose resulting configuration fails validation. */
-export class ConfigEditError extends Error {}
+class ConfigEditError extends Error {}
 
 /** Editor-owned top-level settings; omitted members preserve their current TOML values. */
-export interface ConfigValues {
+interface ConfigValues {
   base_branch?: string
   land_strategy?: LandStrategy
   concurrency?: number
 }
 
 /** The only top-level keys the editor may rewrite; all tables remain outside editor ownership. */
-export const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", "concurrency"] as const
+const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", "concurrency"] as const
 
 type ConfigEditKey = (typeof CONFIG_EDIT_KEYS)[number]
 
@@ -48,7 +48,7 @@ function validatedBaseBranch(value: unknown): string {
  * any value whose type could not be emitted as exactly one TOML scalar.
  * @throws {ConfigEditError} When the input is not an object of known, well-typed settings.
  */
-export function validatedConfigValues(input: unknown): ConfigValues {
+function validatedConfigValues(input: unknown): ConfigValues {
   if (!isPlainRecord(input)) {
     throw new ConfigEditError("settings must be an object")
   }
@@ -98,7 +98,7 @@ const tomlString = (value: string) => JSON.stringify(value)
  * The index of the first TOML table header at or after `from`, or
  * `lines.length` when none follows: the end of the table that precedes it.
  */
-export function tableBoundary(lines: readonly string[], from = 0): number {
+function tableBoundary(lines: readonly string[], from = 0): number {
   for (let i = from; i < lines.length; i += 1) {
     if (tomlTableHeaderPattern.test(lines[i])) {
       return i
@@ -113,7 +113,7 @@ export function tableBoundary(lines: readonly string[], from = 0): number {
  * TOML, so a `#` inside a quoted value is never mistaken for a comment.
  * @param declaration The declaration's lines; earlier lines hold a multiline value's start.
  */
-export function trailingComment(declaration: readonly string[]): string {
+function trailingComment(declaration: readonly string[]): string {
   const last = declaration.at(-1) ?? ""
   const head = declaration.slice(0, -1)
   for (let index = last.indexOf("#"); index !== -1; index = last.indexOf("#", index + 1)) {
@@ -140,7 +140,7 @@ function isCompleteToml(text: string): boolean {
  * A TOML text as lines plus the `\n` or `\r\n` ending after each of them; the
  * final line has no ending, so `endings` is always one shorter than `lines`.
  */
-export interface TomlLines {
+interface TomlLines {
   lines: string[]
   endings: string[]
   /** The ending inserted lines take: `\r\n` when the file uses it anywhere, else `\n`. */
@@ -148,7 +148,7 @@ export interface TomlLines {
 }
 
 /** Split text into lines without their endings, recording each ending to restore it. */
-export function splitTomlLines(text: string): TomlLines {
+function splitTomlLines(text: string): TomlLines {
   const parts = text.split(LINE_ENDING)
   return {
     lines: parts.filter((_, index) => index % 2 === 0),
@@ -158,7 +158,7 @@ export function splitTomlLines(text: string): TomlLines {
 }
 
 /** Rejoin split lines with the endings they carry. */
-export function joinTomlLines({ lines, endings }: TomlLines): string {
+function joinTomlLines({ lines, endings }: TomlLines): string {
   return lines.map((line, index) => `${line}${endings[index] ?? ""}`).join("")
 }
 
@@ -167,7 +167,7 @@ export function joinTomlLines({ lines, endings }: TomlLines): string {
  * the ending after its last line, a removed block takes its own endings with it,
  * and inserted lines take the file's `eol`, so no line's ending is changed.
  */
-export function spliceTomlLines(
+function spliceTomlLines(
   text: TomlLines,
   start: number,
   count: number,
@@ -195,7 +195,7 @@ export function spliceTomlLines(
  * literal-quoted spelling. Callers pass only fixed identifier keys, so the key
  * needs no regular-expression escaping.
  */
-export function keyDeclarationPattern(key: string): RegExp {
+function keyDeclarationPattern(key: string): RegExp {
   return new RegExp(`^\\s*(?:${key}|"${key}"|'${key}')\\s*=`, "u")
 }
 
@@ -222,7 +222,7 @@ function completeDeclarationLength(
  * @param label Names the declaration in the refusal, such as `architect model`.
  * @throws {ConfigEditError} When no prefix before the boundary is a complete declaration.
  */
-export function declarationLength(
+function declarationLength(
   lines: readonly string[],
   start: number,
   boundary: number,
@@ -239,7 +239,7 @@ export function declarationLength(
  * The index just past the last non-blank line before `end`, where an appended
  * declaration keeps a final newline final and an empty file gains no blank line.
  */
-export function insertionBeforeTrailingBlanks(lines: readonly string[], end: number): number {
+function insertionBeforeTrailingBlanks(lines: readonly string[], end: number): number {
   let insertAt = end
   while (insertAt > 0 && lines[insertAt - 1].trim() === "") {
     insertAt -= 1
@@ -277,7 +277,7 @@ function setTopLevelKey(text: string, key: string, value: string): string {
  * every section the editor does not own ([caps], [[gates]]).
  * @throws {ConfigEditError} When the values are not known, well-typed settings.
  */
-export function applyConfigValues(text: string, values: unknown): string {
+function applyConfigValues(text: string, values: unknown): string {
   const checked = validatedConfigValues(values)
   let next = text
   for (const key of CONFIG_EDIT_KEYS) {
@@ -308,10 +308,7 @@ function unownedSettings(text: string): Record<string, unknown> | undefined {
  * would change anything other than the editor-owned keys of valid TOML input.
  * @throws {ConfigEditError} When the input, the result, or its scope is invalid.
  */
-export function editedConfig(
-  text: string,
-  values: unknown,
-): { text: string; config: FactoryConfig } {
+function editedConfig(text: string, values: unknown): { text: string; config: FactoryConfig } {
   const next = applyConfigValues(text, values)
   let config: FactoryConfig
   try {
@@ -333,7 +330,7 @@ export function editedConfig(
  * The settings the config editor dialog changed relative to the current config: a base branch that
  * differs after trimming, a land strategy that differs, and a concurrency that differs.
  */
-export function changedSettings(
+function changedSettings(
   config: FactoryConfig,
   baseBranch: string,
   land: LandStrategy,
@@ -351,3 +348,21 @@ export function changedSettings(
   }
   return values
 }
+
+export {
+  ConfigEditError,
+  CONFIG_EDIT_KEYS,
+  validatedConfigValues,
+  tableBoundary,
+  trailingComment,
+  splitTomlLines,
+  joinTomlLines,
+  spliceTomlLines,
+  keyDeclarationPattern,
+  declarationLength,
+  insertionBeforeTrailingBlanks,
+  applyConfigValues,
+  editedConfig,
+  changedSettings,
+}
+export type { ConfigValues, TomlLines }

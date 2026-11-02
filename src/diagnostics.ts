@@ -10,10 +10,10 @@ import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { makinaStateHome } from "./stateHome.ts"
 
 /** Bytes after which the diagnostics file rotates; one previous generation is kept. */
-export const DIAGNOSTICS_ROTATE_BYTES = 1_048_576
+const DIAGNOSTICS_ROTATE_BYTES = 1_048_576
 
 /** Per-user diagnostics file under the makina state home, outside every repository. */
-export function diagnosticsPath(): string {
+function diagnosticsPath(): string {
   return join(makinaStateHome(), "diagnostics.log")
 }
 
@@ -34,7 +34,7 @@ function rotateIfLarge(path: string): void {
  * Append one timestamped line describing a plugin event. Diagnostics are best
  * effort: a failure to record one never reaches the run it describes.
  */
-export function appendDiagnostic(message: string, now: () => Date = () => new Date()): void {
+function appendDiagnostic(message: string, now: () => Date = () => new Date()): void {
   try {
     const path = diagnosticsPath()
     mkdirSync(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
@@ -45,3 +45,5 @@ export function appendDiagnostic(message: string, now: () => Date = () => new Da
     // Diagnostics stay best effort by design.
   }
 }
+
+export { DIAGNOSTICS_ROTATE_BYTES, diagnosticsPath, appendDiagnostic }

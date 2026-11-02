@@ -29,7 +29,7 @@ const MAX_GATE_OUTPUT_BYTES = 65_536
  * Gate evidence: `output` keeps the raw diagnostics, while a failure's `fingerprint`
  * hashes them with timestamps and durations normalized, so identity ignores timing.
  */
-export interface GateResult {
+interface GateResult {
   passed: boolean
   output: string
   fingerprint?: string
@@ -47,14 +47,14 @@ export interface GateResult {
 }
 
 /** One ordered gate about to run, exposed for bounded progress reporting. */
-export interface GateProgress {
+interface GateProgress {
   index: number
   total: number
   gate: Gate
 }
 
 /** Optional cancellation and observation for one ordered gate sweep. */
-export interface GateRunOptions {
+interface GateRunOptions {
   signal?: AbortSignal
   onProgress?: (progress: GateProgress) => void
   /**
@@ -74,7 +74,7 @@ export interface GateRunOptions {
 }
 
 /** Execute ordered gates until the first failure; later gates cannot accept a failed checkout. */
-export async function runGates(
+async function runGates(
   gates: Gate[],
   worktree: string,
   log: (message: string) => void,
@@ -333,7 +333,7 @@ function byteBounded(detail: string): string {
 }
 
 /** An unchanged failure after a corrective pass needs intervention, not another identical retry. */
-export function gateBlocker(results: GateResult[], previous?: string): string | undefined {
+function gateBlocker(results: GateResult[], previous?: string): string | undefined {
   const failure = results.find((result) => !result.passed)
   if (failure?.timedOut) {
     return `Gate execution deadline reached; investigate the command or explicitly configure a longer timeout_ms before resuming.\n${failure.output}`
@@ -343,3 +343,6 @@ export function gateBlocker(results: GateResult[], previous?: string): string | 
   }
   return undefined
 }
+
+export { runGates, gateBlocker }
+export type { GateResult, GateProgress, GateRunOptions }

@@ -33,16 +33,16 @@ const STOP_SUFFIX = ".stop"
  */
 const APPROVAL_LOCK_ATTEMPTS = 3
 /** Abort reason recorded when the kill switch stops an approval. */
-export const APPROVAL_STOP_REASON = "plan approval stopped by the Makina kill switch"
+const APPROVAL_STOP_REASON = "plan approval stopped by the Makina kill switch"
 
 /** A running approval the kill switch can stop; `lockError` marks an unverifiable lock. */
-export interface ApprovalStopTarget {
+interface ApprovalStopTarget {
   token: string
   lockError?: string
 }
 
 /** A registered approval's cancellation signal and its release. */
-export interface ApprovalControl {
+interface ApprovalControl {
   /** Aborted by the kill switch's stop marker or by the parent signal. */
   signal: AbortSignal
   /** Stop watching and remove this approval's lock and marker; idempotent. */
@@ -54,7 +54,7 @@ export interface ApprovalControl {
  * identified by `repository` (see {@link repositoryIdentity}), shared by all of
  * its checkouts.
  */
-export function approvalControlDir(repository: string): string {
+function approvalControlDir(repository: string): string {
   return join(makinaStateHome(), "approval", repoKey(repository))
 }
 
@@ -63,12 +63,12 @@ function lockPath(repository: string, token: string): string {
 }
 
 /** Stop marker for one approval in `repository`; its watcher aborts the approval once it appears. */
-export function approvalStopPath(repository: string, token: string): string {
+function approvalStopPath(repository: string, token: string): string {
   return join(approvalControlDir(repository), `${token}${STOP_SUFFIX}`)
 }
 
 /** Tuning and diagnostics for one approval's control. */
-export interface ApprovalControlOptions {
+interface ApprovalControlOptions {
   /** Interval between stop-marker probes. */
   pollIntervalMs?: number
   /** Receives each failed dispose step; dispose itself never rejects. */
@@ -82,7 +82,7 @@ export interface ApprovalControlOptions {
  * once the approval settles. Dispose always resolves, so a cleanup failure never
  * replaces the approval's own outcome; each failed step goes to `onCleanupFailure`.
  */
-export async function startApprovalControl(
+async function startApprovalControl(
   checkout: string,
   parent: AbortSignal,
   options: ApprovalControlOptions = {},
@@ -137,7 +137,7 @@ export async function startApprovalControl(
  * `afterDirectory` runs between the two steps and exists only so tests can force
  * that race deterministically.
  */
-export async function writeApprovalLock(
+async function writeApprovalLock(
   repository: string,
   token: string,
   afterDirectory: () => Promise<void> = noopAsync,
@@ -174,7 +174,7 @@ type ApprovalLockState = "live" | "vanished" | "dead"
  * approvals do not accumulate and a later reuse of their pid cannot resurrect them.
  * Approvals started from any checkout of `checkout`'s repository are listed.
  */
-export async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
+async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
   const repository = await repositoryIdentity(checkout)
   const entries = await unlessMissing(readdir(approvalControlDir(repository)), [])
   const tokens = entries
@@ -207,7 +207,7 @@ export async function liveApprovals(checkout: string): Promise<ApprovalStopTarge
  * @throws {Error} When the approval's lock is gone, so a finished approval is never reported
  * stopped, or with the real cause when the lock's presence cannot be determined.
  */
-export async function requestApprovalStop(checkout: string, token: string): Promise<void> {
+async function requestApprovalStop(checkout: string, token: string): Promise<void> {
   const repository = await repositoryIdentity(checkout)
   const finished = new Error("the plan approval already finished")
   const marker = approvalStopPath(repository, token)
@@ -276,3 +276,14 @@ async function approvalLockState(repository: string, token: string): Promise<App
   }
   return pidIsLive(owner.pid) ? "live" : "dead"
 }
+
+export {
+  APPROVAL_STOP_REASON,
+  approvalControlDir,
+  approvalStopPath,
+  startApprovalControl,
+  writeApprovalLock,
+  liveApprovals,
+  requestApprovalStop,
+}
+export type { ApprovalStopTarget, ApprovalControl, ApprovalControlOptions }

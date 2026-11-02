@@ -47,7 +47,7 @@ const TASK_PACKET_RELATIVE = new RegExp(`^${TASK_PACKETS_DIRECTORY}/[^/]+\\.md$`
 const NO_FRONTMATTER = "\u0000no-frontmatter\n"
 
 /** The latest authorized plan revision; runs without an amendment use the saved base. */
-export function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planApproved">): string {
+function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planApproved">): string {
   return checkpoint.planApproved ?? checkpoint.base
 }
 
@@ -62,11 +62,7 @@ export function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planAppro
  * rules cannot reach — may never leave it changed. Called before every host
  * commit that follows an agent turn, and before landing.
  */
-export async function restorePlanRecord(
-  cwd: string,
-  planRelPath: string,
-  ref = "HEAD",
-): Promise<void> {
+async function restorePlanRecord(cwd: string, planRelPath: string, ref = "HEAD"): Promise<void> {
   // Overlay checkout would keep index entries absent from `ref`; no-overlay mode removes them.
   await gitOk(cwd, ["checkout", "--no-overlay", ref, "--", planRelPath])
   // `-x`: plan records never hold legitimate ignored output, so ignored paths are removed as well.
@@ -74,13 +70,13 @@ export async function restorePlanRecord(
 }
 
 /** Git tree identity, including mode: ancillary plan artifacts need not be UTF-8 text. */
-export interface PlanRecordEntry {
+interface PlanRecordEntry {
   mode: string
   oid: string
 }
 
 /** Enumerate literal paths and blob identities without Git's display quoting or line splitting. */
-export async function planRecordEntries(
+async function planRecordEntries(
   repo: string,
   ref: string,
   planRelPath: string,
@@ -104,7 +100,7 @@ export async function planRecordEntries(
  * @throws {Error} When the plan directory is not inside the checkout, or a
  *   required document is not committed at HEAD.
  */
-export async function verifyPlanRecordReadiness(
+async function verifyPlanRecordReadiness(
   root: string,
   plan: Pick<Plan, "dir"> & { tasks: readonly Pick<Task, "file">[] },
 ): Promise<void> {
@@ -120,7 +116,7 @@ export async function verifyPlanRecordReadiness(
 }
 
 /** Only host-owned Markdown progress documents are decoded or have fields masked. */
-export function progressDocument(path: string, planRelPath: string): boolean {
+function progressDocument(path: string, planRelPath: string): boolean {
   return documentKind(path, planRelPath) !== "other"
 }
 
@@ -130,7 +126,7 @@ export function progressDocument(path: string, planRelPath: string): boolean {
  * whose own path contains a `tasks/` segment never has its PLAN.md or
  * STATUS.md mistaken for a packet.
  */
-export function taskPacketDocument(path: string, planRelPath: string): boolean {
+function taskPacketDocument(path: string, planRelPath: string): boolean {
   return documentKind(path, planRelPath) === "task"
 }
 
@@ -264,7 +260,7 @@ function progressUpdates(kind: DocumentKind, text: string): Record<string, strin
  * @param current The run's committed text, or `undefined` when it has none.
  * @param planRelPath The plan directory, which decides the document's role.
  */
-export function repairedPlanDocument(
+function repairedPlanDocument(
   path: string,
   approved: string,
   current: string | undefined,
@@ -308,7 +304,7 @@ export function repairedPlanDocument(
  * frontmatter boundary, a deleted or added packet — requires repair and fresh
  * verification before landing.
  */
-export async function planRecordIntegrityIssues(
+async function planRecordIntegrityIssues(
   repo: string,
   planRelPath: string,
   approvedRef: string,
@@ -360,3 +356,15 @@ export async function planRecordIntegrityIssues(
   })
   return issues
 }
+
+export {
+  approvedPlanRef,
+  restorePlanRecord,
+  planRecordEntries,
+  verifyPlanRecordReadiness,
+  progressDocument,
+  taskPacketDocument,
+  repairedPlanDocument,
+  planRecordIntegrityIssues,
+}
+export type { PlanRecordEntry }

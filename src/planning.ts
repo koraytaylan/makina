@@ -65,10 +65,10 @@ import { structuredReply } from "./structuredReply.ts"
 import type { PermissionRule, Plan, ToolCalling } from "./types.ts"
 
 /** The `makina_plan` actions, in schema order; the single source for the tool schema and dispatch. */
-export const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint"] as const
+const PLANNING_ACTIONS = ["discover", "author", "packet", "retire", "checkpoint"] as const
 
 /** One `makina_plan` action the tool schema accepts. */
-export type PlanningAction = (typeof PLANNING_ACTIONS)[number]
+type PlanningAction = (typeof PLANNING_ACTIONS)[number]
 
 // Checkpointable plan record paths, as listed to an architect: "A, B, C or D".
 const CHECKPOINT_PATHS = `${PLAN_DOCUMENTS.join(", ")} or ${EXECUTION_FIXTURE_DIRECTORY}`
@@ -103,7 +103,7 @@ const MAX_REPLY_EXCERPT_CHARACTERS = 2000
  * {@link MAX_REPLY_EXCERPT_CHARACTERS} are unchanged, longer ones keep their head and
  * tail (where the BLOCKED/COMPLETE status line usually is) around an explicit marker.
  */
-export function replyExcerpt(reply: string): string {
+function replyExcerpt(reply: string): string {
   return excerpt(reply, MAX_REPLY_EXCERPT_CHARACTERS)
 }
 
@@ -350,11 +350,7 @@ function blockingCount(findings: unknown): number {
  * severity labels or plan slugs, and a correction to zero blocking findings requires
  * an original that explicitly accepted. Ambiguous originals fail closed.
  */
-export function assertReviewEvidence(
-  original: string,
-  corrected: string,
-  plans: PlanBrief[],
-): void {
+function assertReviewEvidence(original: string, corrected: string, plans: PlanBrief[]): void {
   const before = structuredReply(original)
   const after = structuredReply(corrected)
   if (!before) {
@@ -437,7 +433,7 @@ function reviewFeedback(pass: PlanPass): string {
  * no non-acceptance signal, so a valid `{"decision":"REJECT","findings":[]}` goes to
  * format correction, whose evidence rules keep the rejection or fail closed.
  */
-export function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
+function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
   const parsed = structuredReply(text)
   if (!(parsed && Array.isArray(parsed.findings))) {
     throw new Error("review must return a findings array")
@@ -460,12 +456,12 @@ export function planningFindings(text: string, plans: PlanBrief[]): PlanningFind
 
 /** Host-managed planning lifecycle; the invoking chat remains the only orchestrator. */
 /** How a host builds a Planning: how it names the core tools, and where its sessions are tracked. */
-export interface PlanningOptions {
+interface PlanningOptions {
   readonly toolCalling: ToolCalling
   readonly tracking?: Omit<TrackedSessionDeps, "api">
 }
 
-export class Planning {
+class Planning {
   private readonly runs = new Map<string, PlanningRun>()
   private readonly bindings = new Map<string, PlanningBinding>()
   /**
@@ -1356,7 +1352,7 @@ function planningPermissions(root: string, paths: string[], delegate: boolean): 
  * bytes between entries; a tracked file deleted from the checkout is recorded
  * as missing.
  */
-export async function planningSnapshot(root: string, scope: string): Promise<string> {
+async function planningSnapshot(root: string, scope: string): Promise<string> {
   const hash = createHash("sha256")
   const listed = (
     await gitOk(root, ["ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", scope])
@@ -1406,3 +1402,13 @@ async function inspectPlanningTree(root: string, path: string): Promise<boolean>
     async (found, name) => Boolean(await inspectPlanningFile(root, `${path}/${name}`)) || found,
   )
 }
+
+export {
+  PLANNING_ACTIONS,
+  replyExcerpt,
+  assertReviewEvidence,
+  planningFindings,
+  Planning,
+  planningSnapshot,
+}
+export type { PlanningAction, PlanningOptions }

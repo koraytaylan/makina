@@ -18,9 +18,9 @@ import { asRefusal } from "./errorMessage.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 
 /** Owner read/write only, for host state that other local users must not read. */
-export const PRIVATE_FILE_MODE = 0o600
+const PRIVATE_FILE_MODE = 0o600
 /** Owner-only directory access, for host state directories other local users must not list. */
-export const PRIVATE_DIRECTORY_MODE = 0o700
+const PRIVATE_DIRECTORY_MODE = 0o700
 
 /** Directory fsync is unsupported on some platforms and filesystems; durability then rests on rename. */
 const UNSUPPORTED_DIRECTORY_SYNC_CODES: ReadonlySet<string> = new Set([
@@ -36,7 +36,7 @@ const ABSENT_PATH_CODES: ReadonlySet<string> = new Set(["ENOENT", "ENOTDIR"])
  * other failure, such as EACCES or EIO, is not proof of absence, so callers
  * that treat absence as a benign state fail closed on it.
  */
-export function isAbsentPathError(error: unknown): boolean {
+function isAbsentPathError(error: unknown): boolean {
   const code = (error as NodeJS.ErrnoException | undefined)?.code
   return code !== undefined && ABSENT_PATH_CODES.has(code)
 }
@@ -47,7 +47,7 @@ export function isAbsentPathError(error: unknown): boolean {
  * that is not a directory) is not treated as missing, so callers that read
  * host-owned state fail closed on that malformed layout.
  */
-export function isMissingFileError(error: unknown): boolean {
+function isMissingFileError(error: unknown): boolean {
   return (error as NodeJS.ErrnoException | undefined)?.code === "ENOENT"
 }
 
@@ -56,7 +56,7 @@ export function isMissingFileError(error: unknown): boolean {
  * it rejects with ENOENT ({@link isMissingFileError}); every other rejection,
  * such as EACCES, EIO or ENOTDIR, propagates unchanged.
  */
-export function unlessMissing<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
+function unlessMissing<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
   return work.catch((error: unknown) => {
     if (!isMissingFileError(error)) {
       throw error
@@ -71,7 +71,7 @@ export function unlessMissing<T, F = undefined>(work: Promise<T>, fallback?: F):
  * ENOENT or ENOTDIR); every other rejection, such as EACCES or EIO, propagates
  * unchanged.
  */
-export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
+function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): Promise<T | F> {
   return work.catch((error: unknown) => {
     if (!isAbsentPathError(error)) {
       throw error
@@ -83,13 +83,13 @@ export function unlessAbsent<T, F = undefined>(work: Promise<T>, fallback?: F): 
 /**
  * Open flags for reading an untrusted host file: a symbolic link is refused and a FIFO cannot block.
  */
-export const BOUNDED_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
+const BOUNDED_READ_FLAGS = constants.O_RDONLY + constants.O_NOFOLLOW + constants.O_NONBLOCK
 
 /**
  * Reads from the start of `handle` until the buffer is full or the file ends. A single read may return
  * fewer bytes than asked for without being the end, so one short read never truncates the file.
  */
-export function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): Promise<number> {
+function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): Promise<number> {
   let filled = 0
   return repeatSequentially(async () => {
     if (filled >= buffer.length) {
@@ -109,10 +109,7 @@ export function readToLimit(handle: Pick<FileHandle, "read">, buffer: Buffer): P
  * {@link unlessMissing}), and a refusal when the path is not a regular file or holds more than the
  * bound. Any other open or read failure propagates, and a symbolic link is never followed.
  */
-export async function readBoundedStateBytes(
-  path: string,
-  maxBytes: number,
-): Promise<Buffer | undefined> {
+async function readBoundedStateBytes(path: string, maxBytes: number): Promise<Buffer | undefined> {
   const handle = await unlessMissing(open(path, BOUNDED_READ_FLAGS))
   if (handle === undefined) {
     return undefined
@@ -138,16 +135,13 @@ export async function readBoundedStateBytes(
 /**
  * {@link readBoundedStateBytes} decoded as UTF-8 text, with the same missing, refusal and bound behavior.
  */
-export async function readBoundedStateFile(
-  path: string,
-  maxBytes: number,
-): Promise<string | undefined> {
+async function readBoundedStateFile(path: string, maxBytes: number): Promise<string | undefined> {
   const bytes = await readBoundedStateBytes(path, maxBytes)
   return bytes?.toString("utf8")
 }
 
 /** Symbolic links followed in one canonicalization before it fails closed (a dangling chain). */
-export const MAX_SYMLINK_HOPS = 40
+const MAX_SYMLINK_HOPS = 40
 
 /** One position of a canonical walk: the path to resolve, the segments still appended to it, and the links spent. */
 interface WalkStep {
@@ -191,7 +185,7 @@ function stepPastAbsent(step: WalkStep, symlinkTarget: string | undefined): Walk
  * @throws {Error} The failure of a non-absent path, or an `ELOOP` error once the chain exceeds
  * {@link MAX_SYMLINK_HOPS}.
  */
-export function canonicalPathSync(path: string): string {
+function canonicalPathSync(path: string): string {
   let step = startWalk(path)
   for (;;) {
     try {
@@ -214,7 +208,7 @@ export function canonicalPathSync(path: string): string {
  * {@link canonicalPathSync} as a promise: the same resolution and the same rejections, run on the
  * async filesystem APIs so the event loop is never blocked by a walk.
  */
-export function canonicalPath(path: string): Promise<string> {
+function canonicalPath(path: string): Promise<string> {
   let step = startWalk(path)
   return repeatSequentially(async () => {
     try {
@@ -259,7 +253,7 @@ function lstatSyncIfPresent(path: string): Stats | undefined {
  * error proves it absent (`ENOENT`, or `ENOTDIR` for a non-directory parent
  * component); every other failure, such as `EACCES` or `EIO`, is rethrown.
  */
-export function lstatIfPresent(path: string): Promise<Stats | undefined> {
+function lstatIfPresent(path: string): Promise<Stats | undefined> {
   return unlessAbsent(lstat(path))
 }
 
@@ -269,7 +263,7 @@ export function lstatIfPresent(path: string): Promise<Stats | undefined> {
  * "absent" branch on an unreadable path.
  * @throws {Error} Any other stat failure, such as EACCES or EIO.
  */
-export function pathPresent(path: string): Promise<boolean> {
+function pathPresent(path: string): Promise<boolean> {
   return unlessAbsent(
     stat(path).then(() => true),
     false,
@@ -291,7 +285,7 @@ export function pathPresent(path: string): Promise<boolean> {
  * @throws {Error} The write, chmod, flush or rename failure, or a directory
  * flush failure other than an unsupported-platform code.
  */
-export async function writeFileAtomic(
+async function writeFileAtomic(
   path: string,
   text: string,
   options: { mode?: number; durable?: boolean } = {},
@@ -348,4 +342,23 @@ async function syncDirectory(dir: string): Promise<void> {
   } finally {
     await handle?.close()
   }
+}
+
+export {
+  PRIVATE_FILE_MODE,
+  PRIVATE_DIRECTORY_MODE,
+  isAbsentPathError,
+  isMissingFileError,
+  unlessMissing,
+  unlessAbsent,
+  BOUNDED_READ_FLAGS,
+  readToLimit,
+  readBoundedStateBytes,
+  readBoundedStateFile,
+  MAX_SYMLINK_HOPS,
+  canonicalPathSync,
+  canonicalPath,
+  lstatIfPresent,
+  pathPresent,
+  writeFileAtomic,
 }

@@ -115,7 +115,7 @@ async function runIntegrationFixBatches(
  * rewrite fails closed uncommitted, never as a fix a later round would review
  * while landing merged a different branch tip.
  */
-export async function integrationFix(
+async function integrationFix(
   deps: FactoryDeps,
   options: {
     integrationWorktree: string
@@ -267,3 +267,5 @@ async function withEvidenceFailure(
     )
   }
 }
+
+export { integrationFix }

@@ -11,7 +11,7 @@ import { runTask } from "./taskRun.ts"
 import type { Checkpoint, Plan, Task, TaskStatus } from "./types.ts"
 
 /** Retry failed tasks but refuse a checkpoint claiming completion absent from the committed packets. */
-export function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
+function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
   const statuses = new Map(
     plan.tasks.map((task) => [task.id, task.status === "failed" ? "todo" : task.status]),
   )
@@ -27,12 +27,12 @@ export function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolStat
 }
 
 /** The plan's tasks the factory runs: every task that is not gated. */
-export function runnableTasks(plan: Pick<Plan, "tasks">): Task[] {
+function runnableTasks(plan: Pick<Plan, "tasks">): Task[] {
   return plan.tasks.filter((task) => !task.gated)
 }
 
 /** How many of the `runnable` tasks have landed, by the caller's notion of done. */
-export function landedCount(runnable: readonly Task[], isDone: (task: Task) => boolean): number {
+function landedCount(runnable: readonly Task[], isDone: (task: Task) => boolean): number {
   return runnable.filter(isDone).length
 }
 
@@ -41,7 +41,7 @@ export function landedCount(runnable: readonly Task[], isDone: (task: Task) => b
  * aggregate failures. The caller persists the failed (or stopped) phase with
  * its actual cause, so no causeless failed checkpoint is ever published here.
  */
-export async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
+async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { config } = deps
   const workers = Array.from(
     { length: Math.min(config.concurrency, context.pool.queue.length) },
@@ -140,3 +140,5 @@ async function executeQueuedTask(
   const landed = landedCount(pool.runnable, (item) => pool.statuses.get(item.id) === "done")
   log(`${landed}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)
 }
+
+export { createTaskPool, runnableTasks, landedCount, runTaskWorkers }

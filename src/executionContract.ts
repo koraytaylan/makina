@@ -14,19 +14,19 @@ import {
   type Task,
 } from "./types.ts"
 
-export const INTEGRATION_EXECUTION = "$integration"
+const INTEGRATION_EXECUTION = "$integration"
 
 /** Plan-record subdirectory holding approved execution fixture sources. */
-export const EXECUTION_DIRECTORY = "execution"
+const EXECUTION_DIRECTORY = "execution"
 
 /** Fixture sources are approved plan artifacts under this plan-record subdirectory. */
-export const EXECUTION_FIXTURE_DIRECTORY = `${EXECUTION_DIRECTORY}/`
+const EXECUTION_FIXTURE_DIRECTORY = `${EXECUTION_DIRECTORY}/`
 
 /**
  * Private harness scratch prefix: the only factory-state location a fixture may
  * target, and one exempt from task/prerequisite ownership.
  */
-export const EXECUTION_SCRATCH_DIRECTORY = ".makina/lifecycle/"
+const EXECUTION_SCRATCH_DIRECTORY = ".makina/lifecycle/"
 
 const CHECK_FIELDS = new Set<string>([
   ...GATE_KEYS,
@@ -51,7 +51,7 @@ type ParsedExecutionCheck = ExecutionCheck & { [UNDECLARED_FIELDS]?: string[] }
  * integration witness, otherwise only constraints of pending tasks the check
  * itself represents.
  */
-export function applicableConstraints(
+function applicableConstraints(
   check: ExecutionCheck,
   pendingIds: ReadonlySet<string>,
 ): ExecutionConstraint[] {
@@ -75,7 +75,7 @@ function defaultPlanRecordPrefix(plan: Pick<Plan, "slug">): string {
  * outside `docs/plans` are judged where they actually live.
  * @throws {Error} When the plan directory is not strictly inside the checkout.
  */
-export async function planRecordPrefix(root: string, plan: Pick<Plan, "dir">): Promise<string> {
+async function planRecordPrefix(root: string, plan: Pick<Plan, "dir">): Promise<string> {
   return `${await planRecordRelPath(root, plan)}/`
 }
 
@@ -83,7 +83,7 @@ export async function planRecordPrefix(root: string, plan: Pick<Plan, "dir">): P
  * A nonempty, checkout-relative, slash-separated path with no leading slash,
  * backslash, NUL, or empty, `.`, `..` or `.git` component.
  */
-export function executionPath(value: unknown): value is string {
+function executionPath(value: unknown): value is string {
   return (
     typeof value === "string" &&
     value !== "" &&
@@ -145,7 +145,7 @@ function checkUndeclaredFields(raw: Record<string, unknown>, where: string): str
 }
 
 /** Parse approved execution witnesses without allowing developer witnesses to acquire raw shell steps. */
-export function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefined {
+function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefined {
   if (value === undefined) {
     return undefined
   }
@@ -293,7 +293,7 @@ function parseFixture(value: unknown): { source: string; target: string } {
  * compatibility table. `recordPrefix` is the checkout-relative plan-record
  * prefix from {@link planRecordPrefix}; it defaults to the authoring location.
  */
-export function executionIssue(
+function executionIssue(
   plan: Plan,
   recordPrefix = defaultPlanRecordPrefix(plan),
 ): string | undefined {
@@ -477,4 +477,16 @@ function prerequisitePaths(plan: Plan, byId: Map<string, Task>, root: Task): str
   const allowed = dependencyAncestors(root, byId)
   allowed.add(root.id)
   return plan.tasks.filter((task) => allowed.has(task.id)).flatMap((task) => task.touches)
+}
+
+export {
+  INTEGRATION_EXECUTION,
+  EXECUTION_DIRECTORY,
+  EXECUTION_FIXTURE_DIRECTORY,
+  EXECUTION_SCRATCH_DIRECTORY,
+  applicableConstraints,
+  planRecordPrefix,
+  executionPath,
+  parseExecutionChecks,
+  executionIssue,
 }

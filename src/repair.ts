@@ -25,7 +25,7 @@ import { forEachSequentially } from "./sequential.ts"
 import type { Checkpoint, Plan, Task } from "./types.ts"
 
 /** A scoped factory repair; no completion roll-up is written before integration acceptance. */
-export interface RunPlanRepair {
+interface RunPlanRepair {
   changes: string[]
   commit?: string
 }
@@ -37,7 +37,7 @@ interface RepairDocument {
 }
 
 /** Read the same record preparation used at startup without creating a run or changing a checkout. */
-export async function inspectRunPlanRecord(
+async function inspectRunPlanRecord(
   worktree: string,
   plan: Pick<Plan, "relPath" | "slug">,
   checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">,
@@ -120,7 +120,7 @@ function taskClaim(text: string): { status?: string; mergedAs?: unknown } {
 }
 
 /** Which host operation is judging a committed landing, so its refusal names that operation. */
-export type LandingJudge = "repair" | "recover"
+type LandingJudge = "repair" | "recover"
 
 /**
  * Judge a committed `done` record that the checkpoint does not confirm, as in the
@@ -184,7 +184,7 @@ async function verifiedCommittedLanding(options: {
  * `head` or makes no new done claim.
  * @throws {Error} When the claimed landing cannot be verified.
  */
-export async function committedTaskLanding(
+async function committedTaskLanding(
   options: {
     worktree: string
     checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">
@@ -277,7 +277,7 @@ async function commitRunPlanRepair(
  * One deterministic attempt is verified immediately, never retried in a loop.
  * @throws {Error} When approved content or landing evidence is unavailable, or repair fails verification.
  */
-export async function repairRunPlanRecord(
+async function repairRunPlanRecord(
   worktree: string,
   plan: Pick<Plan, "relPath" | "slug">,
   checkpoint: Pick<Checkpoint, "base" | "planApproved" | "tasks">,
@@ -297,3 +297,6 @@ export async function repairRunPlanRecord(
   }
   return { changes, commit }
 }
+
+export { inspectRunPlanRecord, committedTaskLanding, repairRunPlanRecord }
+export type { RunPlanRepair, LandingJudge }

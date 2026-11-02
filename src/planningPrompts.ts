@@ -11,7 +11,7 @@ const VERIFY_TOOL = bareToolName(MAKINA_PERMISSIONS.verify)
 const VALIDATE_PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.validatePlan)
 
 /** Keep attachment identities, dropping mention offsets invalidated by role-prompt rewriting. */
-export function planningAttachments(input: PromptAttachments = {}): PromptAttachments {
+function planningAttachments(input: PromptAttachments = {}): PromptAttachments {
   return {
     files: input.files?.map((file) => ({ ...file, mention: undefined })),
     skills: input.skills?.map((skill) => ({ ...skill, mention: undefined })),
@@ -20,7 +20,7 @@ export function planningAttachments(input: PromptAttachments = {}): PromptAttach
 }
 
 /** The host-specific sentence on how the model calls the planning tool, in its tool description. */
-export function planToolCallingNote(toolCalling: ToolCalling): string {
+function planToolCallingNote(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call it directly with its arguments; a failed result is a planning failure."
   }
@@ -36,7 +36,7 @@ function planCallingRule(toolCalling: ToolCalling): string {
 }
 
 /** Persistent main-chat role contract, admitted with the original command and attachments. */
-export function planningCoordinator(objective: string, toolCalling: ToolCalling): string {
+function planningCoordinator(objective: string, toolCalling: ToolCalling): string {
   const plan = toolCallName(toolCalling, PLAN_TOOL)
   return `/makina-plan ${objective}
 
@@ -51,7 +51,7 @@ All plans from this invocation are incrementally committed on one plans/<slug> b
 }
 
 /** Scope-limited research request: decomposition, not repeated packet-level review. */
-export function discoveryPrompt(
+function discoveryPrompt(
   objective: string,
   pending: Array<{ branch: string; plans: PlanBrief[] }> = [],
 ): string {
@@ -77,7 +77,7 @@ PLAN.md MUST also declare execution_checks: [{name, tasks:[task ids], role: deve
 }
 
 /** Plan owner authors architecture and delegates packets, never duplicating their detailed review. */
-export function planAuthorPrompt(
+function planAuthorPrompt(
   record: PlanningRecord,
   brief: PlanBrief,
   feedback: string,
@@ -97,7 +97,7 @@ Feedback for this pass: ${feedback || "Initial authoring pass."}`
 }
 
 /** Separate reviewer-role worker fills one packet; architectural choices belong to its parent. */
-export function packetPrompt(
+function packetPrompt(
   plan: string,
   file: string,
   instructions: string,
@@ -115,7 +115,7 @@ Research only the relevant code/APIs needed to make this task executable; assume
  * non-empty prior findings (`feedback`) frame a corrective pass; host execution
  * `evidence` is always its own section and never turns a first review into one.
  */
-export function planningReviewPrompt(
+function planningReviewPrompt(
   record: PlanningRecord,
   toolCalling: ToolCalling,
   review: {
@@ -137,4 +137,14 @@ ${evidence ? `Host execution evidence (actual output of the approved witnesses, 
 ${plan ? "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, audit its baseline preflight witness against the host execution evidence above (actual command output) and the real sources without running anything yourself, and reject any witness whose output is missing, red or inconsistent with source, any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible." : ""}
 Report ONLY medium, high or critical correctness findings; omit cosmetic/low-severity nitpicks entirely. Never edit, commit, delegate, implement, or change requirements to obtain acceptance.
 Return exactly one JSON object, bare or in one JSON code fence: {"findings":[{"severity":"medium"|"high"|"critical","plan":"numbered-plan-slug","message":"specific evidence and required correction"}]}; findings:[] means ACCEPT with zero blocking findings. Every finding must name an assigned plan; empty, malformed or multiple payloads are not acceptance.`
+}
+
+export {
+  planningAttachments,
+  planToolCallingNote,
+  planningCoordinator,
+  discoveryPrompt,
+  planAuthorPrompt,
+  packetPrompt,
+  planningReviewPrompt,
 }

@@ -10,10 +10,10 @@ import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
 import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
 
 /** Refusal text naming every accepted `land_strategy`, shared by parsing and editing. */
-export const LAND_STRATEGY_REQUIREMENT = `land_strategy must be ${LAND_STRATEGIES.map((s) => `'${s}'`).join(" or ")}`
+const LAND_STRATEGY_REQUIREMENT = `land_strategy must be ${LAND_STRATEGIES.map((s) => `'${s}'`).join(" or ")}`
 
 /** Whether `value` names an accepted land strategy (exact members only, never inherited names). */
-export function isLandStrategy(value: unknown): value is LandStrategy {
+function isLandStrategy(value: unknown): value is LandStrategy {
   return typeof value === "string" && (LAND_STRATEGIES as readonly string[]).includes(value)
 }
 
@@ -21,7 +21,7 @@ export function isLandStrategy(value: unknown): value is LandStrategy {
  * One past the largest permission value (including setuid/setgid/sticky): the
  * remainder of a stat mode by it is the permission part preserved on replace.
  */
-export const PERMISSION_MODULUS = 0o1_0000
+const PERMISSION_MODULUS = 0o1_0000
 
 /**
  * Read the local factory settings and whether the file exists, so a present
@@ -30,13 +30,13 @@ export const PERMISSION_MODULUS = 0o1_0000
  * @throws {Error} Any read failure other than a missing file; an unreadable
  *   file is never treated as empty.
  */
-export async function readFactoryConfig(root: string): Promise<{ text: string; exists: boolean }> {
+async function readFactoryConfig(root: string): Promise<{ text: string; exists: boolean }> {
   const text = await unlessMissing(readFile(factoryConfigPath(root), "utf8"))
   return text === undefined ? { text: "", exists: false } : { text, exists: true }
 }
 
 /** Only a missing config uses defaults; unreadable files must never be treated as empty. */
-export async function readFactoryConfigText(root: string): Promise<string> {
+async function readFactoryConfigText(root: string): Promise<string> {
   return (await readFactoryConfig(root)).text
 }
 
@@ -44,12 +44,12 @@ export async function readFactoryConfigText(root: string): Promise<string> {
  * Read and parse the local factory settings; only a missing file uses defaults.
  * @throws {Error} A read failure other than a missing file, or invalid settings.
  */
-export async function loadFactoryConfig(root: string): Promise<FactoryConfig> {
+async function loadFactoryConfig(root: string): Promise<FactoryConfig> {
   return parseFactoryConfig(await readFactoryConfigText(root))
 }
 
 /** The local factory settings file every reader and editor uses. */
-export function factoryConfigPath(root: string): string {
+function factoryConfigPath(root: string): string {
   return join(root, LOCAL_FACTORY_SETTINGS)
 }
 
@@ -62,7 +62,7 @@ export function factoryConfigPath(root: string): string {
  * concurrent read-modify-write editors: the last rename wins.
  * @throws {Error} When the directory, temporary file or rename fails.
  */
-export async function writeFactoryConfigText(root: string, text: string): Promise<void> {
+async function writeFactoryConfigText(root: string, text: string): Promise<void> {
   const path = factoryConfigPath(root)
   await mkdir(dirname(path), { recursive: true })
   const target = await unlessMissing(realpath(path), path)
@@ -100,17 +100,17 @@ const LEGACY_CAP_KEYS: readonly string[] = ["gate_iterations", "reviewer_iterati
  * Roles that may carry a configured subagent model in `[models]`, in the
  * alphabetical order the TUI uses for its role model commands.
  */
-export const MODEL_ROLES = ["architect", "developer", "orchestrator", "reviewer"] as const
+const MODEL_ROLES = ["architect", "developer", "orchestrator", "reviewer"] as const
 
 /** One factory role whose model override can be configured independently. */
-export type ModelRole = (typeof MODEL_ROLES)[number]
+type ModelRole = (typeof MODEL_ROLES)[number]
 
 /**
  * Parse `.makina/factory.toml` text into a validated config. Unknown keys —
  * obsolete keys left over from an older schema — are ignored so existing
  * config files survive schema changes; known keys fail closed.
  */
-export function parseFactoryConfig(text: string): FactoryConfig {
+function parseFactoryConfig(text: string): FactoryConfig {
   const raw = parseToml(text)
   const config = initialConfig()
   applyBasicSettings(raw, config)
@@ -121,7 +121,7 @@ export function parseFactoryConfig(text: string): FactoryConfig {
 }
 
 /** Base branch the factory lands on by default and `/makina-init` prepares. */
-export const DEFAULT_BASE_BRANCH = "develop"
+const DEFAULT_BASE_BRANCH = "develop"
 
 function initialConfig(): FactoryConfig {
   return {
@@ -167,7 +167,7 @@ const CONTROL_CHARACTER = /\p{Cc}/u
  * checkout errors.
  * @returns The refusal reason, or `undefined` when the value is acceptable.
  */
-export function baseBranchProblem(value: unknown): string | undefined {
+function baseBranchProblem(value: unknown): string | undefined {
   if (typeof value !== "string") {
     return "base_branch must be a string"
   }
@@ -216,7 +216,7 @@ const CONCURRENCY_CEILING_REGISTRY = "factoryConcurrencyCeiling"
  * that runs roles as subagents (Claude Code's default is 20) sets it at load; an absent ceiling
  * imposes no limit, so a host with no such cap accepts any positive integer.
  */
-export function setHostConcurrencyCeiling(ceiling: number | undefined): void {
+function setHostConcurrencyCeiling(ceiling: number | undefined): void {
   reloadSafeRegistry<ConcurrencyCeilingRegistry>(CONCURRENCY_CEILING_REGISTRY, () => ({
     ceiling: undefined,
   })).ceiling = ceiling
@@ -282,10 +282,10 @@ function capValue(caps: Record<string, unknown>, tomlKey: string): number | unde
 }
 
 /** Every field {@link parseGate} reads from a gate entry; any other key is ignored by it. */
-export const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms"] as const
+const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms"] as const
 
 /** Validate a shell gate before binding it to host-owned execution. */
-export function parseGate(
+function parseGate(
   gate: unknown,
   index: number,
   where = "factory.toml: gates",
@@ -399,3 +399,22 @@ function applyModels(models: unknown, config: FactoryConfig): void {
     config.models[role] = model
   }
 }
+
+export {
+  LAND_STRATEGY_REQUIREMENT,
+  isLandStrategy,
+  PERMISSION_MODULUS,
+  readFactoryConfig,
+  readFactoryConfigText,
+  loadFactoryConfig,
+  factoryConfigPath,
+  writeFactoryConfigText,
+  MODEL_ROLES,
+  parseFactoryConfig,
+  DEFAULT_BASE_BRANCH,
+  baseBranchProblem,
+  setHostConcurrencyCeiling,
+  GATE_KEYS,
+  parseGate,
+}
+export type { ModelRole }

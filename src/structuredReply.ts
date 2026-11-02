@@ -7,7 +7,7 @@ const JSON_FENCE = /^```(?:json)?[^\S\n]*\r?\n([\s\S]*?)^```[^\S\n]*$/gmu
 const JSON_OBJECT_START = /\{\s*(?:"|\}|[\w$]+\s*:)/u
 
 /** One fenced block of a reply: the whole fence's bounds and its content's bounds, as offsets. */
-export interface JsonFence {
+interface JsonFence {
   start: number
   end: number
   contentStart: number
@@ -18,7 +18,7 @@ export interface JsonFence {
  * Every fence {@link structuredReply} counts, in order. The single fence
  * definition, so callers that strip fences see exactly the fences it judges.
  */
-export function jsonFences(text: string): JsonFence[] {
+function jsonFences(text: string): JsonFence[] {
   return [...text.matchAll(JSON_FENCE)].map((fence) => {
     const [whole, content = ""] = fence
     // The opening line holds no newline before its own, so the first one ends it.
@@ -63,7 +63,7 @@ function replyPayload(text: string): unknown {
 }
 
 /** Read exactly one complete JSON object in a reply, fenced or not; ambiguous decisions fail closed. */
-export function structuredReply(text: string): Record<string, unknown> | null {
+function structuredReply(text: string): Record<string, unknown> | null {
   try {
     const raw = replyPayload(text.trim())
     return isPlainRecord(raw) ? raw : null
@@ -71,3 +71,6 @@ export function structuredReply(text: string): Record<string, unknown> | null {
     return null
   }
 }
+
+export { jsonFences, structuredReply }
+export type { JsonFence }

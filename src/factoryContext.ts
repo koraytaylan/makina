@@ -61,7 +61,7 @@ import { architectVerificationRules } from "./verification.ts"
  * invocation: a successful round resets it, and so does each fresh invocation
  * (`initializeCheckpoint` in `factory.ts`).
  */
-export const MAX_ROLE_SESSION_RECOVERIES = 3
+const MAX_ROLE_SESSION_RECOVERIES = 3
 
 /**
  * Per-call bound on fresh-session replacements inside one sequential scope: an
@@ -75,7 +75,7 @@ export const MAX_ROLE_SESSION_RECOVERIES = 3
  * scope restarts locally only on no reply, and a lost review session falls
  * through to that round-level recovery.
  */
-export const MAX_SCOPE_SESSION_RESTARTS = 3
+const MAX_SCOPE_SESSION_RESTARTS = 3
 
 /**
  * Prompt retry policy for a role turn: the configured transient retries and
@@ -83,7 +83,7 @@ export const MAX_SCOPE_SESSION_RESTARTS = 3
  * source (task, run or scope signal) explicitly so stop semantics never change
  * implicitly; an absent signal stays absent.
  */
-export function roleTurnOptions(
+function roleTurnOptions(
   deps: Pick<FactoryDeps, "config" | "recordTokens">,
   signal: AbortSignal | undefined,
 ): PromptOptions {
@@ -96,13 +96,13 @@ export function roleTurnOptions(
 }
 
 /** A settled promise's value, or its rejection as data. */
-export type Settled<T> = { value: T } | { error: unknown }
+type Settled<T> = { value: T } | { error: unknown }
 
 /**
  * Capture a promise's rejection as data, so a rejected `undefined` still reads
  * as a failure and the caller decides cleanup ordering and error precedence.
  */
-export async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
+async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
   try {
     return { value: await work }
   } catch (error) {
@@ -115,13 +115,13 @@ export async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
  * transcript: a compacted note holds at most this many UTF-16 code units,
  * including its truncation marker.
  */
-export const PRIOR_FINDING_NOTE_LIMIT = 1000
+const PRIOR_FINDING_NOTE_LIMIT = 1000
 
 /** Appended to a prior-finding note that was cut to {@link PRIOR_FINDING_NOTE_LIMIT}. */
 const PRIOR_FINDING_TRUNCATION_MARKER = "…"
 
 /** Host states that require a fresh role conversation rather than another turn on the dead one. */
-export function isRecoverableRoleSession(error: unknown): boolean {
+function isRecoverableRoleSession(error: unknown): boolean {
   return error instanceof SessionLostError || error instanceof SessionNoReplyError
 }
 
@@ -130,7 +130,7 @@ export function isRecoverableRoleSession(error: unknown): boolean {
  * a session that answered without assistant text is distinguished from one the
  * host no longer has.
  */
-export function roleSessionLossLabel(error: unknown): string {
+function roleSessionLossLabel(error: unknown): string {
   return error instanceof SessionNoReplyError ? "produced no assistant reply" : "disappeared"
 }
 
@@ -169,7 +169,7 @@ function planRecordRules(plan: Plan): PermissionRule[] {
  * A developer of a known task edits only that task's exact touches: a junior task
  * is bounded to the files it names, so any other edit is refused by the host.
  */
-export function developerRules(plan: Plan, task?: Task): PermissionRule[] {
+function developerRules(plan: Plan, task?: Task): PermissionRule[] {
   return [
     { action: "*", resource: "*", effect: "deny" },
     ...["read", "grep", "glob", "execute", "external_directory"].map(
@@ -195,7 +195,7 @@ function taskEditRules(task: Task | undefined): PermissionRule[] {
 }
 
 /** Reviewers judge but never build: all edits denied, on top of the developer denials. */
-export function reviewerRules(plan: Plan): PermissionRule[] {
+function reviewerRules(plan: Plan): PermissionRule[] {
   return [...developerRules(plan), { action: "edit", resource: "*", effect: "deny" }]
 }
 
@@ -218,7 +218,7 @@ const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
  * repairDriver.ts) with only the makina_repair denial dropped, for the locked
  * recovery path the repair packet requires.
  */
-export function implementingArchitectRules(): PermissionRule[] {
+function implementingArchitectRules(): PermissionRule[] {
   return [
     ...architectVerificationRules(),
     ...IMPLEMENTING_ARCHITECT_DENIED_ACTIONS.map(
@@ -228,7 +228,7 @@ export function implementingArchitectRules(): PermissionRule[] {
 }
 
 /** Name a checkout's branch, or its detached HEAD (an empty branch name), for a refusal. */
-export function branchLabel(branch: string): string {
+function branchLabel(branch: string): string {
   return branch ? `branch ${branch}` : "a detached HEAD"
 }
 
@@ -243,7 +243,7 @@ export function branchLabel(branch: string): string {
  * @throws {Error} Naming the actual branch or detached HEAD, or the rewritten
  *   history, and the refused `action`; nothing is committed or restored.
  */
-export async function assertOwnedBranchCheckout(options: {
+async function assertOwnedBranchCheckout(options: {
   worktree: string
   branch: string
   /** What the checkout is, for example "integration checkout". */
@@ -277,7 +277,7 @@ export async function assertOwnedBranchCheckout(options: {
  * @throws Any prompt failure unchanged, including {@link SessionNoReplyError}
  *   and {@link SessionLostError}, so the caller keeps its session recovery.
  */
-export async function promptVerdictWithFormatRetry<T>(
+async function promptVerdictWithFormatRetry<T>(
   api: SessionApi,
   sessionId: string,
   turn: {
@@ -298,7 +298,7 @@ export async function promptVerdictWithFormatRetry<T>(
 }
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
-export interface FactoryDeps {
+interface FactoryDeps {
   api: SessionApi
   root: string
   plan: Plan
@@ -326,7 +326,7 @@ export interface FactoryDeps {
 }
 
 /** Task-level success or failure returned to the scheduler with a reportable explanation. */
-export interface TaskOutcome {
+interface TaskOutcome {
   task: Task
   ok: boolean
   detail: string
@@ -335,7 +335,7 @@ export interface TaskOutcome {
 }
 
 /** Shared worker state; tasks are removed from the queue synchronously before execution begins. */
-export interface TaskPoolState {
+interface TaskPoolState {
   statuses: Map<string, TaskStatus>
   runnable: Task[]
   skipped: string[]
@@ -346,19 +346,19 @@ export interface TaskPoolState {
 }
 
 /** Serialize host-owned plan-branch mutations behind one per-run landing chain. */
-export type LandingSerializer = <T>(fn: () => Promise<T>) => Promise<T>
+type LandingSerializer = <T>(fn: () => Promise<T>) => Promise<T>
 
 /**
  * The run's current approved plan, shared by every task worker: a task's plan
  * amendment replaces it, so tasks claimed later and the integration judge the
  * amended contract.
  */
-export interface PlanContract {
+interface PlanContract {
   plan: Plan
 }
 
 /** Shared worker-pool state each task worker claims from. */
-export interface TaskPoolContext {
+interface TaskPoolContext {
   pool: TaskPoolState
   checkpoint: Checkpoint
   serialized: LandingSerializer
@@ -366,7 +366,7 @@ export interface TaskPoolContext {
 }
 
 /** The checkpoint, task and landing chain one task landing or conflict replay mutates. */
-export interface TaskLandingOptions {
+interface TaskLandingOptions {
   checkpoint: Checkpoint
   task: Task
   serialized: LandingSerializer
@@ -377,13 +377,13 @@ export interface TaskLandingOptions {
  * and of its landing, whose conflict replay records outcomes in the same
  * pool-wide task statuses.
  */
-export interface TaskRunOptions extends TaskLandingOptions {
+interface TaskRunOptions extends TaskLandingOptions {
   statuses: Map<string, TaskStatus>
   contract: PlanContract
 }
 
 /** Completed worker-pool state and serialization hooks carried into integration and landing. */
-export interface FactoryExecutionState extends TaskPoolState {
+interface FactoryExecutionState extends TaskPoolState {
   checkpoint: Checkpoint
   serialized: LandingSerializer
   planBranch: string
@@ -391,7 +391,7 @@ export interface FactoryExecutionState extends TaskPoolState {
 }
 
 /** Mutable lifecycle context for one owned task worktree and its optional developer session. */
-export interface TaskRunContext {
+interface TaskRunContext {
   deps: FactoryDeps
   checkpoint: Checkpoint
   task: Task
@@ -408,7 +408,7 @@ export interface TaskRunContext {
 }
 
 /** Merge frontmatter fields into a task packet in `workdir`; the caller commits the change. */
-export async function writeTaskStatus(
+async function writeTaskStatus(
   workdir: string,
   plan: Plan,
   task: Task,
@@ -420,10 +420,10 @@ export async function writeTaskStatus(
 }
 
 /** The session API and stop-monitor registration that tracked role sessions need. */
-export type TrackedSessionDeps = Pick<FactoryDeps, "api" | "trackSession" | "untrackSession">
+type TrackedSessionDeps = Pick<FactoryDeps, "api" | "trackSession" | "untrackSession">
 
 /** Spawn a role session and register it for immediate host interruption on stop. */
-export async function spawnTrackedSession(
+async function spawnTrackedSession(
   deps: TrackedSessionDeps,
   options: SpawnOptions,
 ): Promise<string> {
@@ -437,7 +437,7 @@ export async function spawnTrackedSession(
  * once the finish is confirmed; an unconfirmed finish stays tracked so a later
  * stop still interrupts a session that may be running.
  */
-export async function finishTrackedSession(
+async function finishTrackedSession(
   deps: TrackedSessionDeps,
   parentId: string,
   sessionId: string,
@@ -455,7 +455,7 @@ export async function finishTrackedSession(
  * The aggregate deliberately carries no `cause`, so an unconfirmed finish is
  * never classified as a recoverable session loss through its turn error.
  */
-export async function finishAfterTurn(
+async function finishAfterTurn(
   deps: TrackedSessionDeps,
   parentId: string,
   sessionId: string,
@@ -483,7 +483,7 @@ export async function finishAfterTurn(
  * `onTerminal` mapping of the error that ends the scope, and an optional
  * `beforeRestart` step run before a replacement session is spawned.
  */
-export interface ArchitectScope<T, R> {
+interface ArchitectScope<T, R> {
   signal: AbortSignal | undefined
   title: string
   directory: string
@@ -507,10 +507,7 @@ export interface ArchitectScope<T, R> {
  * architect can no longer mutate the checkout while `onSuccess` inspects it; an
  * unconfirmed finish fails the scope, still naming the turn's own failure.
  */
-export function runArchitectScope<T, R>(
-  deps: FactoryDeps,
-  scope: ArchitectScope<T, R>,
-): Promise<R> {
+function runArchitectScope<T, R>(deps: FactoryDeps, scope: ArchitectScope<T, R>): Promise<R> {
   const { invokingSessionID } = deps
   return repeatSequentially(async (attempt) => {
     scope.signal?.throwIfAborted()
@@ -542,10 +539,10 @@ export function runArchitectScope<T, R>(
 }
 
 /** The caller-supplied fields of one activity snapshot; the clock fields are stamped on build. */
-export type ActivityInput = Omit<FactoryActivity, "updatedAt" | "lastProgressAt">
+type ActivityInput = Omit<FactoryActivity, "updatedAt" | "lastProgressAt">
 
 /** Build one activity snapshot with a consistent clock. */
-export function factoryActivity(input: ActivityInput): FactoryActivity {
+function factoryActivity(input: ActivityInput): FactoryActivity {
   const now = Date.now()
   return { ...input, updatedAt: now, lastProgressAt: now }
 }
@@ -568,7 +565,7 @@ function queueActivityUpdate(owner: ActivityOwner, update: () => Promise<void>):
 }
 
 /** Told each activity snapshot a run publishes, or undefined once it clears its activity. */
-export type RunActivityListener = (activity: FactoryActivity | undefined) => void
+type RunActivityListener = (activity: FactoryActivity | undefined) => void
 
 /** Process-wide observers of each plan's run activity, keyed by the plan's state directory. */
 function activityListeners(): Map<string, Set<RunActivityListener>> {
@@ -594,11 +591,7 @@ function announceActivity(owner: ActivityOwner, activity: FactoryActivity | unde
  * Observe the activity of plan `slug` in `root` as each snapshot is written,
  * in issue order; the returned function stops observing.
  */
-export function observeRunActivity(
-  root: string,
-  slug: string,
-  listener: RunActivityListener,
-): () => void {
+function observeRunActivity(root: string, slug: string, listener: RunActivityListener): () => void {
   const key = slugDir(root, slug)
   const listeners = activityListeners()
   const observers = listeners.get(key) ?? new Set<RunActivityListener>()
@@ -613,7 +606,7 @@ export function observeRunActivity(
 }
 
 /** Replace this plan's activity snapshot, in issue order with every other activity update. */
-export function writeRunActivity(owner: ActivityOwner, activity: FactoryActivity): Promise<void> {
+function writeRunActivity(owner: ActivityOwner, activity: FactoryActivity): Promise<void> {
   return queueActivityUpdate(owner, async () => {
     await writeFactoryActivity(owner.root, owner.plan.slug, activity)
     announceActivity(owner, activity)
@@ -621,7 +614,7 @@ export function writeRunActivity(owner: ActivityOwner, activity: FactoryActivity
 }
 
 /** Remove this plan's activity snapshot after every activity update issued before it. */
-export function clearRunActivity(owner: ActivityOwner): Promise<void> {
+function clearRunActivity(owner: ActivityOwner): Promise<void> {
   return queueActivityUpdate(owner, async () => {
     await clearFactoryActivity(owner.root, owner.plan.slug)
     announceActivity(owner, undefined)
@@ -634,7 +627,7 @@ export function clearRunActivity(owner: ActivityOwner): Promise<void> {
  * swallowed. The write stays awaited so this plan's activity queue keeps its
  * issue order.
  */
-export async function publishProgress(
+async function publishProgress(
   deps: FactoryDeps,
   input: ActivityInput,
   what = "activity",
@@ -647,7 +640,7 @@ export async function publishProgress(
 }
 
 /** Minor observations are recorded follow-ups; blockers and majors must be fixed. */
-export function blockingFindings(findings: Finding[]): Finding[] {
+function blockingFindings(findings: Finding[]): Finding[] {
   return findings.filter((finding) => finding.severity !== NON_BLOCKING_SEVERITY)
 }
 
@@ -657,7 +650,7 @@ export function blockingFindings(findings: Finding[]): Finding[] {
  * {@link PRIOR_FINDING_NOTE_LIMIT}, so no lone surrogate reaches the
  * checkpoint, the accepted follow-ups or the next review packet.
  */
-export function compactFindings(findings: Finding[]): Finding[] {
+function compactFindings(findings: Finding[]): Finding[] {
   return findings.map((finding) =>
     finding.note && finding.note.length > PRIOR_FINDING_NOTE_LIMIT
       ? { ...finding, note: compactNote(finding.note) }
@@ -675,7 +668,7 @@ function compactNote(note: string): string {
 }
 
 /** A run stops once its signal aborts or the plan's kill-switch marker is persisted. */
-export function runStopRequested(deps: FactoryDeps): Promise<boolean> {
+function runStopRequested(deps: FactoryDeps): Promise<boolean> {
   if (deps.signal?.aborted) {
     return Promise.resolve(true)
   }
@@ -689,12 +682,12 @@ const INTERRUPTED_CAUSE_PREFIX = "interrupted: "
  * The exact stop cause recorded for a host abort whose reason is not a stop
  * request; the single source for matching such a cause later.
  */
-export function interruptedCause(reason: string): string {
+function interruptedCause(reason: string): string {
   return `${INTERRUPTED_CAUSE_PREFIX}${reason}`
 }
 
 /** Name the actual stop source so a report never says only that the run stopped. */
-export function stopCause(deps: FactoryDeps): string {
+function stopCause(deps: FactoryDeps): string {
   if (deps.signal?.aborted) {
     const message = parentAbortCause(deps.signal.reason)
     return isStopRequestReason(message) ? message : interruptedCause(message)
@@ -711,7 +704,7 @@ export function stopCause(deps: FactoryDeps): string {
  * a concurrent failure), record it as the checkpoint's stop reason in the
  * stopped phase, and return that cause for the caller's report.
  */
-export async function persistStop(
+async function persistStop(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   suffix = "",
@@ -727,7 +720,7 @@ export async function persistStop(
  * Persist a failed run: record `cause` as the checkpoint's failure reason in the
  * failed phase, then save, and return that cause for the caller's report.
  */
-export async function persistFailure(
+async function persistFailure(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   cause: string,
@@ -744,7 +737,7 @@ export async function persistFailure(
  * that fails closed rather than letting the catalog default substitute one.
  * @throws {Error} When the role model was never resolved.
  */
-export function resolvedRoleModel(config: FactoryConfig, role: keyof FactoryModels): string {
+function resolvedRoleModel(config: FactoryConfig, role: keyof FactoryModels): string {
   const model = config.models[role]
   if (!model) {
     throw new Error(
@@ -755,7 +748,7 @@ export function resolvedRoleModel(config: FactoryConfig, role: keyof FactoryMode
 }
 
 /** Repair once at a verification boundary; changed documents invalidate earlier acceptance. */
-export async function repairFactoryPlanRecord(
+async function repairFactoryPlanRecord(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   worktree: string,
@@ -778,7 +771,7 @@ export async function repairFactoryPlanRecord(
 }
 
 /** One settled integration round, which the checkpointed review loop turns into progress or an outcome. */
-export type IntegrationRound =
+type IntegrationRound =
   | { kind: "accept"; detail?: string; followUps?: Finding[] }
   /**
    * A requested stop. `started` is false only when the round stopped before
@@ -812,16 +805,16 @@ export type IntegrationRound =
  * accepting review pinned (`head`), which landing must build on unchanged; a
  * refusal names its cause.
  */
-export type IntegrationOutcome =
+type IntegrationOutcome =
   | { ok: true; rounds: number; followUps: Finding[]; plan: Plan; head: string }
   /** `concurrent` names a real failure that coincided with a stop, for the persisted stop cause. */
   | { ok: false; detail: string; concurrent?: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
-export type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>
+type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>
 
 /** One integration round's inputs, carrying the loop's initialized progress record. */
-export interface IntegrationRoundOptions {
+interface IntegrationRoundOptions {
   deps: FactoryDeps
   checkpoint: Checkpoint
   integrationWorktree: string
@@ -831,7 +824,7 @@ export interface IntegrationRoundOptions {
 }
 
 /** A run stop observed during integration review or fix work; it names no concurrent failure. */
-export class IntegrationReviewStoppedError extends Error {
+class IntegrationReviewStoppedError extends Error {
   constructor(message = "integration work stopped: a run stop was requested") {
     super(message)
     this.name = "IntegrationReviewStoppedError"
@@ -872,15 +865,74 @@ function isStopFallout(
 }
 
 /** Separator the factory places between a stop cause and a concurrent-failure suffix. */
-export const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
+const STOP_CAUSE_SUFFIX_SEPARATOR = "; "
 
 /**
  * Suffix naming a real failure that coincided with a stop, or nothing when the
  * error is the stop's own fallout ({@link isStopFallout}); a single real
  * failure inside a mixed aggregate is still reported.
  */
-export function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
+function concurrentFailure(error: unknown, signal: AbortSignal | undefined): string {
   return isStopFallout(error, signal)
     ? ""
     : `${STOP_CAUSE_SUFFIX_SEPARATOR}concurrent failure: ${errorMessage(error)}`
+}
+
+export {
+  MAX_ROLE_SESSION_RECOVERIES,
+  MAX_SCOPE_SESSION_RESTARTS,
+  roleTurnOptions,
+  settled,
+  PRIOR_FINDING_NOTE_LIMIT,
+  isRecoverableRoleSession,
+  roleSessionLossLabel,
+  developerRules,
+  reviewerRules,
+  implementingArchitectRules,
+  branchLabel,
+  assertOwnedBranchCheckout,
+  promptVerdictWithFormatRetry,
+  writeTaskStatus,
+  spawnTrackedSession,
+  finishTrackedSession,
+  finishAfterTurn,
+  runArchitectScope,
+  factoryActivity,
+  observeRunActivity,
+  writeRunActivity,
+  clearRunActivity,
+  publishProgress,
+  blockingFindings,
+  compactFindings,
+  runStopRequested,
+  interruptedCause,
+  stopCause,
+  persistStop,
+  persistFailure,
+  resolvedRoleModel,
+  repairFactoryPlanRecord,
+  IntegrationReviewStoppedError,
+  STOP_CAUSE_SUFFIX_SEPARATOR,
+  concurrentFailure,
+}
+export type {
+  Settled,
+  FactoryDeps,
+  TaskOutcome,
+  TaskPoolState,
+  LandingSerializer,
+  PlanContract,
+  TaskPoolContext,
+  TaskLandingOptions,
+  TaskRunOptions,
+  FactoryExecutionState,
+  TaskRunContext,
+  TrackedSessionDeps,
+  ArchitectScope,
+  ActivityInput,
+  RunActivityListener,
+  IntegrationRound,
+  IntegrationOutcome,
+  IntegrationAcceptance,
+  IntegrationRoundOptions,
 }

@@ -40,20 +40,20 @@ import {
 } from "./types.ts"
 
 /** The checkpoint file name inside each plan's factory state directory. */
-export const CHECKPOINT_FILE = "state.json"
+const CHECKPOINT_FILE = "state.json"
 /** Refusal prefix of a checkpoint that cannot be read; no later load repairs it, so it never keeps a resume marker. */
-export const INVALID_CHECKPOINT_REFUSAL = "refused: invalid factory checkpoint"
+const INVALID_CHECKPOINT_REFUSAL = "refused: invalid factory checkpoint"
 /** Branch namespace of each plan's integration branch, `plan/<slug>`. */
-export const PLAN_BRANCH_PREFIX = "plan/"
+const PLAN_BRANCH_PREFIX = "plan/"
 /** Branch namespace for isolated planning branches, `plans/<slug>`. */
-export const PLANNING_BRANCH_PREFIX = "plans/"
+const PLANNING_BRANCH_PREFIX = "plans/"
 /** Branch namespace of the host's per-task branches, `makina/<slug>/<task id>`. */
-export const TASK_BRANCH_PREFIX = "makina/"
+const TASK_BRANCH_PREFIX = "makina/"
 /** Directory under a plan's state directory that holds the run's worktrees. */
 const WORKTREES_DIR = "wt"
 const LOCK_STALE_MINUTES = 30
 const MILLISECONDS_PER_MINUTE = 60_000
-export const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
+const LOCK_STALE_MS = LOCK_STALE_MINUTES * MILLISECONDS_PER_MINUTE
 const TRAILING_SLASH_PATTERN = /\/$/u
 /** A file name under the state directory; `git check-ignore` needs a path, not a directory. */
 const FACTORY_STATE_PROBE = `${FACTORY_STATE_PATH}/${CHECKPOINT_FILE}`
@@ -93,10 +93,10 @@ function optionalSessionId(value: unknown): boolean {
 }
 
 /** Signals an active lock owner or competing lock acquisition; callers must not start a run. */
-export class LockHeldError extends Error {}
+class LockHeldError extends Error {}
 
 /** Repository-local directory for gitignored run state and worktrees. */
-export function factoryDir(root: string): string {
+function factoryDir(root: string): string {
   return join(root, FACTORY_STATE_PATH)
 }
 
@@ -106,7 +106,7 @@ export function factoryDir(root: string): string {
  * repair scoping and record snapshots fail closed.
  * @throws {Error} When the state directory exists but cannot be listed.
  */
-export async function factoryStateSlugs(root: string): Promise<string[]> {
+async function factoryStateSlugs(root: string): Promise<string[]> {
   const entries = await unlessMissing(readdir(factoryDir(root), { withFileTypes: true }), [])
   return entries
     .filter((entry) => entry.isDirectory())
@@ -115,43 +115,43 @@ export async function factoryStateSlugs(root: string): Promise<string[]> {
 }
 
 /** State directory for a validated plan slug. */
-export function slugDir(root: string, slug: string): string {
+function slugDir(root: string, slug: string): string {
   return join(factoryDir(root), slug)
 }
 
 /** A host-owned checkout: its worktree path and the branch checked out there. */
-export interface OwnedCheckout {
+interface OwnedCheckout {
   path: string
   branch: string
 }
 
 /** The integration branch a run of a validated plan slug owns. */
-export function planBranchName(slug: string): string {
+function planBranchName(slug: string): string {
   return `${PLAN_BRANCH_PREFIX}${slug}`
 }
 
 /** The branch a run of a validated plan slug owns for one task. */
-export function taskBranchName(slug: string, id: string): string {
+function taskBranchName(slug: string, id: string): string {
   return `${TASK_BRANCH_PREFIX}${slug}/${id}`
 }
 
 /** The integration worktree a run of a validated plan slug owns. */
-export function integrationWorktreePath(root: string, slug: string): string {
+function integrationWorktreePath(root: string, slug: string): string {
   return join(slugDir(root, slug), WORKTREES_DIR, INTEGRATION_CHECKOUT_NAME)
 }
 
 /** The worktree a run of a validated plan slug owns for one task. */
-export function taskWorktreePath(root: string, slug: string, id: string): string {
+function taskWorktreePath(root: string, slug: string, id: string): string {
   return join(slugDir(root, slug), WORKTREES_DIR, id)
 }
 
 /** The integration checkout, worktree and branch, a run of a validated plan slug owns. */
-export function integrationCheckout(root: string, slug: string): OwnedCheckout {
+function integrationCheckout(root: string, slug: string): OwnedCheckout {
   return { path: integrationWorktreePath(root, slug), branch: planBranchName(slug) }
 }
 
 /** The checkout, worktree and branch, a run of a validated plan slug owns for one task. */
-export function taskCheckout(root: string, slug: string, id: string): OwnedCheckout {
+function taskCheckout(root: string, slug: string, id: string): OwnedCheckout {
   return { path: taskWorktreePath(root, slug, id), branch: taskBranchName(slug, id) }
 }
 
@@ -171,25 +171,25 @@ function selfRepairLockPath(root: string, slug: string): string {
  * scheduler checks of the same marker are only a secondary backstop, never the
  * point where a stop takes effect.
  */
-export function stopRequestPath(root: string, slug: string): string {
+function stopRequestPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "stop.requested")
 }
 
 /** The per-run directory holding integration review and fix evidence. */
-export function reviewEvidenceDir(root: string, slug: string): string {
+function reviewEvidenceDir(root: string, slug: string): string {
   return join(slugDir(root, slug), "reviews")
 }
 
 /** The run's ledger of accepted integration batch receipts, kept beside its review evidence. */
-export function reviewReceiptLedgerPath(root: string, slug: string): string {
+function reviewReceiptLedgerPath(root: string, slug: string): string {
   return join(reviewEvidenceDir(root, slug), "receipts.json")
 }
 
 /** Every route that can write a run's kill-switch marker. */
-export const STOP_SOURCES = ["dashboard", "chat", "kill-switch"] as const
+const STOP_SOURCES = ["dashboard", "chat", "kill-switch"] as const
 
 /** The route that requested a run stop; it is recorded so the run names its actual cause. */
-export type StopSource = (typeof STOP_SOURCES)[number]
+type StopSource = (typeof STOP_SOURCES)[number]
 
 const STOP_SOURCE_SET: ReadonlySet<string> = new Set(STOP_SOURCES)
 
@@ -218,7 +218,7 @@ const STOP_REASON_PREFIX = "stop requested from "
  * clears any leftover marker when it acquires the lock.
  * @throws {Error} When no live run or automatic repair owns the plan, including a crashed run's stale lock.
  */
-export async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
+async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
   if (!(await runIsStoppable(root, slug))) {
     const stale = await stat(runLockPath(root, slug)).then(
       () => ` (stale lock at ${runLockPath(root, slug)})`,
@@ -237,7 +237,7 @@ export async function requestStop(root: string, slug: string, source: StopSource
  * stop, while any other failure fails toward stopping, matching
  * {@link stopRequestReason}, so boundary checks and the stop monitor agree.
  */
-export function stopRequested(root: string, slug: string): Promise<boolean> {
+function stopRequested(root: string, slug: string): Promise<boolean> {
   return stat(stopRequestPath(root, slug)).then(
     () => true,
     (error: unknown) => !isMissingFileError(error),
@@ -249,7 +249,7 @@ export function stopRequested(root: string, slug: string): Promise<boolean> {
  * marker exists. A legacy or unreadable marker still counts as a stop and is
  * reported as unattributed rather than credited to a route that did not send it.
  */
-export async function stopRequestReason(root: string, slug: string): Promise<string | undefined> {
+async function stopRequestReason(root: string, slug: string): Promise<string | undefined> {
   let text: string
   try {
     text = await readFile(stopRequestPath(root, slug), "utf8")
@@ -263,7 +263,7 @@ export async function stopRequestReason(root: string, slug: string): Promise<str
  * Synchronous {@link stopRequestReason} for a cause that must be named without
  * awaiting; it reads one small marker file only when a run is already stopping.
  */
-export function stopRequestReasonSync(root: string, slug: string): string | undefined {
+function stopRequestReasonSync(root: string, slug: string): string | undefined {
   let text: string
   try {
     text = readFileSync(stopRequestPath(root, slug), "utf8")
@@ -274,7 +274,7 @@ export function stopRequestReasonSync(root: string, slug: string): string | unde
 }
 
 /** Whether an abort reason was produced from a kill-switch marker. */
-export function isStopRequestReason(reason: string): boolean {
+function isStopRequestReason(reason: string): boolean {
   return reason.startsWith(STOP_REASON_PREFIX)
 }
 
@@ -308,7 +308,7 @@ async function clearStopRequest(root: string, slug: string): Promise<void> {
  * Returns true when an ignore file changed (the caller commits it on the base
  * branch before the run branches off it).
  */
-export async function ensureGitignore(root: string): Promise<boolean> {
+async function ensureGitignore(root: string): Promise<boolean> {
   // Older scaffolds un-ignored the local settings; drop that exception first so
   // the coverage probe below sees the repaired rules.
   const nestedChanged = await dropLegacySettingsException(root)
@@ -404,7 +404,7 @@ async function trackedIgnoreCoverage(root: string): Promise<Set<string>> {
  * Read a resumable snapshot, returning undefined only when the file is missing.
  * Malformed state or a mismatched slug refuses the run rather than resetting it.
  */
-export async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
+async function loadCheckpoint(root: string, slug: string): Promise<Checkpoint | undefined> {
   const path = join(slugDir(root, slug), CHECKPOINT_FILE)
   const text = await unlessMissing(readFile(path, "utf8"))
   if (text === undefined) {
@@ -570,7 +570,7 @@ const checkpointWrites = createKeyedSerializer()
  * Refresh updatedAt and capture the snapshot before queuing an atomic, durable file replacement.
  * Writes to the same run are serialized; a rejected write does not block later saves.
  */
-export function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
+function saveCheckpoint(root: string, checkpoint: Checkpoint): Promise<void> {
   const dir = slugDir(root, checkpoint.slug)
   checkpoint.updatedAt = Date.now()
   const text = `${JSON.stringify(checkpoint, null, 2)}\n`
@@ -590,7 +590,7 @@ async function writeCheckpoint(dir: string, text: string): Promise<void> {
 }
 
 /** A newly registered task's state: no attempt spent and no checkout or branch assigned. */
-export function registeredTask(): TaskCheckpoint {
+function registeredTask(): TaskCheckpoint {
   return {
     stage: "registered",
     transientRetries: 0,
@@ -603,7 +603,7 @@ export function registeredTask(): TaskCheckpoint {
 }
 
 /** Return mutable task state, registering it in the checkpoint when first accessed. */
-export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
+function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
   const existing = checkpoint.tasks[taskId]
   if (existing) {
     return existing
@@ -618,7 +618,7 @@ export function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoin
  * The returned asynchronous release is idempotent and never removes another owner's lock.
  * @throws {LockHeldError} When a run or lock acquisition already appears active.
  */
-export async function acquireLock(root: string, slug: string): Promise<() => Promise<void>> {
+async function acquireLock(root: string, slug: string): Promise<() => Promise<void>> {
   const dir = slugDir(root, slug)
   await mkdir(dir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const lockPath = runLockPath(root, slug)
@@ -671,10 +671,10 @@ export async function acquireLock(root: string, slug: string): Promise<() => Pro
  * but names no positive safe-integer pid. Callers keep the parse/ownerless
  * difference to explain exactly why an owner cannot be determined.
  */
-export type LockOwner = { pid: number } | { parseError: unknown } | { ownerless: true }
+type LockOwner = { pid: number } | { parseError: unknown } | { ownerless: true }
 
 /** Parse a lock file's JSON owner record; the single owner-pid validation rule. */
-export function parseLockOwner(text: string): LockOwner {
+function parseLockOwner(text: string): LockOwner {
   let owner: unknown
   try {
     owner = JSON.parse(text)
@@ -697,12 +697,12 @@ export function parseLockOwner(text: string): LockOwner {
  * @throws {LockHeldError} Always for a lock at or past the stale age with no parsable owner
  *   pid, naming whether its JSON failed to parse or it names no valid pid, so callers fail closed.
  */
-export function runLockIsLive(root: string, slug: string): Promise<boolean> {
+function runLockIsLive(root: string, slug: string): Promise<boolean> {
   return lockIsLive(runLockPath(root, slug))
 }
 
 /** Whether a failed run's automatic repair holds its lock, judged as {@link runLockIsLive} judges a run lock. */
-export function selfRepairIsLive(root: string, slug: string): Promise<boolean> {
+function selfRepairIsLive(root: string, slug: string): Promise<boolean> {
   return lockIsLive(selfRepairLockPath(root, slug))
 }
 
@@ -711,7 +711,7 @@ export function selfRepairIsLive(root: string, slug: string): Promise<boolean> {
  * A lock whose liveness cannot be decided may still belong to either, so it
  * counts as stoppable.
  */
-export async function runIsStoppable(root: string, slug: string): Promise<boolean> {
+async function runIsStoppable(root: string, slug: string): Promise<boolean> {
   const live = await Promise.all([
     runLockIsLive(root, slug).catch(() => true),
     selfRepairIsLive(root, slug).catch(() => true),
@@ -724,10 +724,7 @@ export async function runIsStoppable(root: string, slug: string): Promise<boolea
  * the release removes only this holder's lock.
  * @throws {LockHeldError} When another automatic repair of the plan is live.
  */
-export async function acquireSelfRepairLock(
-  root: string,
-  slug: string,
-): Promise<() => Promise<void>> {
+async function acquireSelfRepairLock(root: string, slug: string): Promise<() => Promise<void>> {
   const path = selfRepairLockPath(root, slug)
   if (await selfRepairIsLive(root, slug)) {
     throw new LockHeldError(
@@ -777,7 +774,7 @@ async function lockIsLive(path: string): Promise<boolean> {
  * Whether a process with this pid exists: `EPERM` (another user's process) counts as
  * live, `ESRCH` as dead, and any other probe error is rethrown so callers fail closed.
  */
-export function pidIsLive(pid: number): boolean {
+function pidIsLive(pid: number): boolean {
   try {
     process.kill(pid, 0)
     return true
@@ -792,3 +789,44 @@ export function pidIsLive(pid: number): boolean {
     throw error
   }
 }
+
+export {
+  CHECKPOINT_FILE,
+  INVALID_CHECKPOINT_REFUSAL,
+  PLAN_BRANCH_PREFIX,
+  PLANNING_BRANCH_PREFIX,
+  TASK_BRANCH_PREFIX,
+  LOCK_STALE_MS,
+  LockHeldError,
+  factoryDir,
+  factoryStateSlugs,
+  slugDir,
+  planBranchName,
+  taskBranchName,
+  integrationWorktreePath,
+  taskWorktreePath,
+  integrationCheckout,
+  taskCheckout,
+  stopRequestPath,
+  reviewEvidenceDir,
+  reviewReceiptLedgerPath,
+  STOP_SOURCES,
+  requestStop,
+  stopRequested,
+  stopRequestReason,
+  stopRequestReasonSync,
+  isStopRequestReason,
+  ensureGitignore,
+  loadCheckpoint,
+  saveCheckpoint,
+  registeredTask,
+  taskState,
+  acquireLock,
+  parseLockOwner,
+  runLockIsLive,
+  selfRepairIsLive,
+  runIsStoppable,
+  acquireSelfRepairLock,
+  pidIsLive,
+}
+export type { OwnedCheckout, StopSource, LockOwner }

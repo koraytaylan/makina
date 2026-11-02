@@ -95,7 +95,7 @@ function integrationAmendmentLimit(config: FactoryConfig): number {
  * Escalate every protected-record finding of one review, together, to one
  * authorized plan amendment architect.
  */
-export async function protectedRecordBlock(options: {
+async function protectedRecordBlock(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
   integrationWorktree: string
@@ -160,7 +160,7 @@ function noAmendmentReason(report: string): string {
 }
 
 /** The outcome of a task's plan-amendment escalation: the amended contract, or why none applies. */
-export type TaskPlanAmendment = { plan: Plan } | { blocked: string }
+type TaskPlanAmendment = { plan: Plan } | { blocked: string }
 
 /**
  * Escalate a task's plan-contract blocker, once per task, to a fresh
@@ -170,7 +170,7 @@ export type TaskPlanAmendment = { plan: Plan } | { blocked: string }
  * the amendment exactly as an integration amendment, commits it on the plan
  * branch inside the landing chain and moves the approved plan revision to it.
  */
-export async function amendPlanForTask(options: {
+async function amendPlanForTask(options: {
   deps: FactoryDeps
   checkpoint: Checkpoint
   taskId: string
@@ -338,7 +338,7 @@ async function refundInterruptedEscalation(
  * counted and listed by title. The amendment packet itself carries the full
  * findings, so this label never stands in for them.
  */
-export function protectedFindingsTitle(findings: Finding[]): string {
+function protectedFindingsTitle(findings: Finding[]): string {
   const [only] = findings
   if (only && findings.length === 1) {
     return only.title
@@ -883,7 +883,7 @@ async function commitPlanAmendment(
  * non-converging pass fails closed. An absolute path inside the integration
  * checkout is judged relative to it.
  */
-export function findingTouchesPlanRecord(
+function findingTouchesPlanRecord(
   finding: Finding,
   planRelPath: string,
   integrationWorktree?: string,
@@ -897,3 +897,6 @@ export function findingTouchesPlanRecord(
     checkout && path.startsWith(`${checkout}/`) ? path.slice(checkout.length + 1) : path
   return inPathTree(relative, planRelPath)
 }
+
+export { protectedRecordBlock, amendPlanForTask, protectedFindingsTitle, findingTouchesPlanRecord }
+export type { TaskPlanAmendment }

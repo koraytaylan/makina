@@ -8,7 +8,7 @@ import { isFiniteNumber, isNonNegativeSafeInteger, isPlainRecord } from "./recor
 const ACTIVITY_STAGES = ["gates", "review", "fix", "landing"] as const
 
 /** Host-owned activity shown in the TUI footer while a run is doing long work. */
-export interface FactoryActivity {
+interface FactoryActivity {
   stage: (typeof ACTIVITY_STAGES)[number]
   label: string
   completed: number
@@ -39,7 +39,7 @@ function factoryActivityPath(root: string, slug: string): string {
 }
 
 /** Replace the activity snapshot atomically so the TUI never reads half a write. */
-export async function writeFactoryActivity(
+async function writeFactoryActivity(
   root: string,
   slug: string,
   activity: FactoryActivity,
@@ -50,12 +50,12 @@ export async function writeFactoryActivity(
 }
 
 /** Remove stale activity when a run ends or a new invocation starts. */
-export async function clearFactoryActivity(root: string, slug: string): Promise<void> {
+async function clearFactoryActivity(root: string, slug: string): Promise<void> {
   await rm(factoryActivityPath(root, slug), { force: true })
 }
 
 /** Read a valid activity snapshot; malformed or missing state is simply unavailable. */
-export async function readFactoryActivity(
+async function readFactoryActivity(
   root: string,
   slug: string,
 ): Promise<FactoryActivity | undefined> {
@@ -88,10 +88,7 @@ function validActivity(record: unknown): record is FactoryActivity {
  * observation window. Only finished work reports zero; unknown, overdue or
  * unreasonably long estimates for pending work are unbounded.
  */
-export function estimateRemainingMs(
-  activity: FactoryActivity,
-  now = Date.now(),
-): number | undefined {
+function estimateRemainingMs(activity: FactoryActivity, now = Date.now()): number | undefined {
   if (activity.completed >= activity.total && activity.total > 0) {
     return 0
   }
@@ -119,7 +116,7 @@ export function estimateRemainingMs(
  * Compact duration for a progress line: whole seconds below a minute, then
  * `Xm Ys` below an hour, then `Xh Ym` at an hour or more.
  */
-export function formatDuration(durationMs: number): string {
+function formatDuration(durationMs: number): string {
   const seconds = Math.max(0, Math.round(durationMs / MILLISECONDS_PER_SECOND))
   if (seconds < SECONDS_PER_MINUTE) {
     return `${seconds}s`
@@ -137,7 +134,7 @@ export function formatDuration(durationMs: number): string {
  * unavailable or unreasonably large, and `estimating remaining` while a known
  * total has no completed unit yet to extrapolate from.
  */
-export function formatRemaining(activity: FactoryActivity, now = Date.now()): string {
+function formatRemaining(activity: FactoryActivity, now = Date.now()): string {
   if (activity.total <= 0) {
     return "remaining ∞"
   }
@@ -162,7 +159,7 @@ function activityProgress(activity: FactoryActivity, now: number): string {
 }
 
 /** One step a sweep reported: its label, position and wall-clock span. */
-export interface SweepStep {
+interface SweepStep {
   label: string
   position: number
   total: number
@@ -171,11 +168,7 @@ export interface SweepStep {
 }
 
 /** The run status title: the plan, the current host stage and its progress. */
-export function runStatusTitle(
-  slug: string,
-  activity: FactoryActivity | undefined,
-  now: number,
-): string {
+function runStatusTitle(slug: string, activity: FactoryActivity | undefined, now: number): string {
   if (!activity) {
     return `Makina run ${slug} · working`
   }
@@ -183,12 +176,12 @@ export function runStatusTitle(
 }
 
 /** A sweep's title: its stage, step position, current step, elapsed time and ETA. */
-export function sweepTitle(slug: string, activity: FactoryActivity, now: number): string {
+function sweepTitle(slug: string, activity: FactoryActivity, now: number): string {
   return `Makina ${slug} · ${activityProgress(activity, now)}`
 }
 
 /** The step log posted into a finished sweep's transcript. */
-export function sweepLog(
+function sweepLog(
   slug: string,
   sweep: { stage: FactoryActivity["stage"]; steps: SweepStep[] },
   now: number,
@@ -199,3 +192,16 @@ export function sweepLog(
   )
   return `Makina ${slug} · ${sweep.stage} finished; steps in order, each with its wall-clock time (the run's next milestone in the invoking chat names its outcome):\n${lines.join("\n")}`
 }
+
+export {
+  writeFactoryActivity,
+  clearFactoryActivity,
+  readFactoryActivity,
+  estimateRemainingMs,
+  formatDuration,
+  formatRemaining,
+  runStatusTitle,
+  sweepTitle,
+  sweepLog,
+}
+export type { FactoryActivity, SweepStep }

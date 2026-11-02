@@ -570,12 +570,8 @@ describe("timelineView", () => {
 describe("timelineView", () => {
   test("uses one whole-plan layout call before partitioning", async () => {
     const source = await readFile(new URL("../src/dashboardWaves.ts", import.meta.url), "utf8")
-    const signature = [
-      "export function timelineView<T extends WaveTask>(",
-      "  tasks: readonly T[],",
-      "  width: number,",
-      "): TimelineView<T> {",
-    ].join("\n")
+    const signature =
+      "function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): TimelineView<T> {"
     const DECLARATION_PARTS = 2
     expect(source.split(signature)).toHaveLength(DECLARATION_PARTS)
     const body = source.slice(source.indexOf(signature) + signature.length)

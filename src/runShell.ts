@@ -23,10 +23,10 @@ const SIGNAL_EXIT_CODE_BASE = 128
 const INTERRUPTED_EXIT_CODE = 130
 const DEFAULT_GATE_TIMEOUT_MS = 3_600_000
 const MAX_GATE_TIMEOUT_MS = 2_147_483_647
-export const GATE_TIMEOUT_RULE = `must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS} milliseconds`
+const GATE_TIMEOUT_RULE = `must be an integer from 1 to ${MAX_GATE_TIMEOUT_MS} milliseconds`
 
 /** True for a gate timeout {@link GATE_TIMEOUT_RULE} states: at most the largest timer delay. */
-export function isGateTimeout(value: unknown): value is number {
+function isGateTimeout(value: unknown): value is number {
   return (
     typeof value === "number" &&
     Number.isSafeInteger(value) &&
@@ -72,7 +72,7 @@ const ESCAPED_DESCENDANT_DIAGNOSTIC =
  * removed, so Git inside the gate acts on `workdir`. Scratch space is always
  * cleaned up.
  */
-export async function runShell(
+async function runShell(
   workdir: string,
   command: string,
   signal?: AbortSignal,
@@ -106,7 +106,7 @@ export async function runShell(
  * inherited Git repository overrides are still removed. The caller owns the protocol, the group
  * reaping and the exit, and a synchronous spawn refusal throws to that caller.
  */
-export function spawnRoleProcess(
+function spawnRoleProcess(
   executable: string,
   args: readonly string[],
   options: { cwd: string; env: Readonly<Record<string, string>> },
@@ -120,7 +120,7 @@ export function spawnRoleProcess(
 }
 
 /** The `PATH` overlay for gates and role shells; see {@link loginPathVariables}. */
-export function executionPathVariables(): Promise<Record<string, string>> {
+function executionPathVariables(): Promise<Record<string, string>> {
   return loginPathVariables(hostEnvironment(), (command, timeoutMs) =>
     executeShell(homedir(), command, { variables: {}, timeoutMs }).then(({ output }) => output),
   )
@@ -383,7 +383,7 @@ class BoundedOutput {
  * Delivers `signal` to a process group; an already-empty group is success. Never throws, because
  * it runs from timer, abort and exit callbacks; returns the failure message instead.
  */
-export function signalProcessGroup(pid: number, signal: NodeJS.Signals): string | undefined {
+function signalProcessGroup(pid: number, signal: NodeJS.Signals): string | undefined {
   try {
     process.kill(-pid, signal)
   } catch (error) {
@@ -392,4 +392,13 @@ export function signalProcessGroup(pid: number, signal: NodeJS.Signals): string 
     }
   }
   return undefined
+}
+
+export {
+  GATE_TIMEOUT_RULE,
+  isGateTimeout,
+  runShell,
+  spawnRoleProcess,
+  executionPathVariables,
+  signalProcessGroup,
 }

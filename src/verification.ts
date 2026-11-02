@@ -22,7 +22,7 @@ import { sha256Hex } from "./sha256.ts"
 import { makinaStateHome } from "./stateHome.ts"
 import type { Gate, PermissionRule } from "./types.ts"
 
-export interface VerificationPolicy {
+interface VerificationPolicy {
   directory: string
   gates: Gate[]
   allowShell: boolean
@@ -35,17 +35,17 @@ interface VerificationRegistry {
 }
 
 /** Bound on cached successful proofs; the least recently used proof is evicted first. */
-export const MAX_CACHED_PROOFS = 256
+const MAX_CACHED_PROOFS = 256
 
 /** Bound on successful proofs kept in the state home; the oldest written proof is removed first. */
-export const MAX_PERSISTED_PROOFS = 1024
+const MAX_PERSISTED_PROOFS = 1024
 
 /**
  * Proof cache options. `checked` marks a proof sweep that rejects any change to
  * project files or checkout Git state: a checked proof also satisfies an unchecked
  * request, but an unchecked proof can never satisfy a checked one.
  */
-export interface ProofOptions {
+interface ProofOptions {
   signal?: AbortSignal
   checked?: boolean
 }
@@ -56,7 +56,7 @@ export interface ProofOptions {
  * checkout since; it replaces only the first cache lookup, while every later
  * lookup and the post-execution change check recompute the digest.
  */
-export interface VerifiedGateOptions extends ProofOptions {
+interface VerifiedGateOptions extends ProofOptions {
   precomputedDigest?: string
 }
 
@@ -69,7 +69,7 @@ export interface VerifiedGateOptions extends ProofOptions {
  * failure this layer adds is fingerprinted like the gate's own. `basis` is never
  * published or cached; only `result` is.
  */
-export interface GateExecution {
+interface GateExecution {
   result: GateResult
   basis: string
 }
@@ -78,10 +78,7 @@ export interface GateExecution {
  * Fail `execution` with `violations` appended to its output, fingerprinting the
  * failure from the extended basis exactly like the gate's own.
  */
-export function failedExecution(
-  { result, basis }: GateExecution,
-  ...violations: string[]
-): GateExecution {
+function failedExecution({ result, basis }: GateExecution, ...violations: string[]): GateExecution {
   const nextBasis = [basis, ...violations].join("\n")
   return {
     result: {
@@ -100,7 +97,7 @@ const INPUTS_CHANGED_MESSAGE =
   "Declared verification inputs changed during execution; this proof cannot accept the checkout."
 
 /** A {@link reusableProof} lookup: the reusable proof, if any, and the digest it was keyed by. */
-export interface ProofLookup {
+interface ProofLookup {
   proof?: GateResult
   /** Absent when the gate declares no inputs or its inputs could not be keyed yet. */
   digest?: string
@@ -129,7 +126,7 @@ function registry(): VerificationRegistry {
  * gate's scope, decides which gates a role may request. `allowShell` is the
  * explicit host-authorized architect exemption from the raw-shell restriction.
  */
-export function bindVerification(
+function bindVerification(
   sessionId: string,
   directory: string,
   gates: Gate[],
@@ -143,23 +140,23 @@ export function bindVerification(
 }
 
 /** Remove authority only after the child has stopped. */
-export function clearVerification(sessionId: string): void {
+function clearVerification(sessionId: string): void {
   registry().sessions.delete(sessionId)
 }
 
 /** Whether a session has host-bound verification authority; a test seam for binding cleanup. */
-export function verificationBound(sessionId: string): boolean {
+function verificationBound(sessionId: string): boolean {
   return registry().sessions.has(sessionId)
 }
 
 /** Architects are exempt from the worker shell restriction. */
-export function verificationShellRestricted(sessionId: string): boolean {
+function verificationShellRestricted(sessionId: string): boolean {
   const policy = registry().sessions.get(sessionId)
   return policy !== undefined && !policy.allowShell
 }
 
 /** Architects have no plugin-imposed tool restrictions; host acceptance remains independent. */
-export function architectVerificationRules(): PermissionRule[] {
+function architectVerificationRules(): PermissionRule[] {
   return [{ action: "*", resource: "*", effect: "allow" }]
 }
 
@@ -170,7 +167,7 @@ export function architectVerificationRules(): PermissionRule[] {
  * plan-record or lifecycle mutation that a read-only snapshot comparison of the
  * reviewed checkout cannot observe, so it is denied up front.
  */
-export const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
+const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
   "edit",
   "subagent",
   MAKINA_PERMISSIONS.implement,
@@ -187,7 +184,7 @@ export const READ_ONLY_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
  * {@link READ_ONLY_ARCHITECT_DENIED_ACTIONS} is denied after the allow rule,
  * so read-only scope is enforced rather than only detected afterwards.
  */
-export function readOnlyArchitectRules(): PermissionRule[] {
+function readOnlyArchitectRules(): PermissionRule[] {
   return [
     ...architectVerificationRules(),
     ...READ_ONLY_ARCHITECT_DENIED_ACTIONS.map(
@@ -197,24 +194,24 @@ export function readOnlyArchitectRules(): PermissionRule[] {
 }
 
 /** Why a session no factory role is bound to cannot verify. */
-export const UNBOUND_VERIFICATION_ERROR = "verification is available only to active factory roles"
+const UNBOUND_VERIFICATION_ERROR = "verification is available only to active factory roles"
 
 /** The `makina_verify` refusal for a check name that is not a string. */
-export const NON_STRING_CHECK_NAME_ERROR = "name must be a string"
+const NON_STRING_CHECK_NAME_ERROR = "name must be a string"
 
 /** The `makina_verify` refusal for an `all` flag that is not a boolean. */
-export const NON_BOOLEAN_ALL_ERROR = "all must be a boolean"
+const NON_BOOLEAN_ALL_ERROR = "all must be a boolean"
 
 /** The `makina_verify` refusal for a request naming one check and all checks at once. */
-export const CHECK_SELECTION_ERROR = "request either one check by name or all checks, not both"
+const CHECK_SELECTION_ERROR = "request either one check by name or all checks, not both"
 
 /** Why a role cannot run the named gate. */
-export function unapprovedGateError(name: string): string {
+function unapprovedGateError(name: string): string {
   return `gate '${name}' is not an approved check for this role`
 }
 
 /** Resolve the bound catalog, or the one named gate in it. */
-export function roleVerification(sessionId: string, name?: string): VerificationPolicy {
+function roleVerification(sessionId: string, name?: string): VerificationPolicy {
   const policy = registry().sessions.get(sessionId)
   if (!policy) {
     throw new Error(UNBOUND_VERIFICATION_ERROR)
@@ -249,7 +246,7 @@ const DURATION_PATTERN = /\b\d+(?:\.\d+)? ?(?:ns|µs|μs|us|ms|min|s|m)\b/gu
  * output with ANSI escapes removed and only timestamps and durations replaced, so an
  * unchanged failure repeats its fingerprint while different assertions stay distinct.
  */
-export function failureFingerprint(output: string): string {
+function failureFingerprint(output: string): string {
   const normalized = output
     .replace(ANSI_ESCAPE_PATTERN, "")
     .replace(ISO_TIMESTAMP_PATTERN, "<timestamp>")
@@ -290,7 +287,7 @@ async function cachedProof(keys: string[]): Promise<GateResult | undefined> {
 }
 
 /** Where successful proofs outlive the process, so a plugin reload or restart reuses them. */
-export function persistedProofDirectory(): string {
+function persistedProofDirectory(): string {
   return join(makinaStateHome(), "proofs")
 }
 
@@ -373,7 +370,7 @@ async function persistProof(key: string, result: GateResult): Promise<void> {
  * pass it on instead of reading and hashing the whole input closure again.
  * @throws When `signal` aborts.
  */
-export async function reusableProof(
+async function reusableProof(
   gate: Gate,
   directory: string,
   options: ProofOptions = {},
@@ -408,7 +405,7 @@ export async function reusableProof(
  * checkout that cannot be snapshotted runs the gate without reuse.
  * @throws When `signal` aborts.
  */
-export async function verifiedGate(
+async function verifiedGate(
   gate: Gate,
   directory: string,
   execute: () => Promise<GateExecution>,
@@ -753,3 +750,27 @@ async function fileHash(
     })
   }
 }
+
+export {
+  MAX_CACHED_PROOFS,
+  MAX_PERSISTED_PROOFS,
+  failedExecution,
+  bindVerification,
+  clearVerification,
+  verificationBound,
+  verificationShellRestricted,
+  architectVerificationRules,
+  READ_ONLY_ARCHITECT_DENIED_ACTIONS,
+  readOnlyArchitectRules,
+  UNBOUND_VERIFICATION_ERROR,
+  NON_STRING_CHECK_NAME_ERROR,
+  NON_BOOLEAN_ALL_ERROR,
+  CHECK_SELECTION_ERROR,
+  unapprovedGateError,
+  roleVerification,
+  failureFingerprint,
+  persistedProofDirectory,
+  reusableProof,
+  verifiedGate,
+}
+export type { VerificationPolicy, ProofOptions, VerifiedGateOptions, GateExecution, ProofLookup }

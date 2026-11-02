@@ -30,7 +30,7 @@ const PLAN_SLUG_OFFSET = PLAN_NUMBER_WIDTH + "-".length
 const PLAN_NAME_BOUNDARY = "[A-Za-z0-9_-]"
 
 /** Host capabilities and objective for the main-chat planning handoff. */
-export interface AuthorDeps {
+interface AuthorDeps {
   api: SessionApi
   root: string
   invokingSessionID: string
@@ -46,7 +46,7 @@ export interface AuthorDeps {
  * Admit the planning role into the invoking chat, preserving its request and
  * attachments; no child, branch or model work is started by the command itself.
  */
-export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
+async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   const { root, invokingSessionID, objective } = deps
   const api = deps.api
   if ((await tryRepositoryRoot(root)) === undefined) {
@@ -63,7 +63,7 @@ export async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
 }
 
 /** Repository and draft selection for the explicit publish-and-commit approval step. */
-export interface ApproveDeps {
+interface ApproveDeps {
   root: string
   /** Draft number, name, or path; empty → the only staged draft. */
   arg: string
@@ -76,7 +76,7 @@ export interface ApproveDeps {
  * Replace whole-token occurrences of `from` in `text`, leaving longer names that merely
  * share it as a prefix or suffix (such as a published `0002-auth-core`) untouched.
  */
-export function replacePlanName(text: string, from: string, to: string): string {
+function replacePlanName(text: string, from: string, to: string): string {
   if (!text.includes(from)) {
     return text
   }
@@ -128,7 +128,7 @@ async function rewritePlanName(dir: string, from: string, to: string): Promise<v
  * are staged and `arg` is empty, several drafts share the number `arg` names, or
  * no staged draft matches `arg`.
  */
-export async function preselectLegacyDraft(root: string, arg: string): Promise<string> {
+async function preselectLegacyDraft(root: string, arg: string): Promise<string> {
   return selectDraft(await listDrafts(root), arg, draftsDir(root))
 }
 
@@ -144,7 +144,7 @@ export async function preselectLegacyDraft(root: string, arg: string): Promise<s
  * away from what the proofs ran on; nothing is committed then. A commit a user hook
  * changed is undone when it sits directly on the baseline, and reported otherwise.
  */
-export async function approvePlan(deps: ApproveDeps): Promise<string> {
+async function approvePlan(deps: ApproveDeps): Promise<string> {
   const { root, arg, log, signal } = deps
   signal?.throwIfAborted()
   if ((await tryRepositoryRoot(root)) === undefined) {
@@ -519,3 +519,6 @@ async function publicationName(
   log(`draft ${name}'s number is taken by ${by} (${holder.name}) — publishing as ${publishAs}`)
   return publishAs
 }
+
+export { startPlanAuthor, replacePlanName, preselectLegacyDraft, approvePlan }
+export type { AuthorDeps, ApproveDeps }

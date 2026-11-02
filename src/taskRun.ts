@@ -166,7 +166,7 @@ const GATE_MUTATION_RESULT: GateResult = {
 }
 
 /** One task through develop → gates → review → land within its retry and merge budgets. */
-export async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<TaskOutcome> {
+async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<TaskOutcome> {
   const context = await prepareTask(deps, options)
   let outcome: TaskOutcome = {
     task: context.task,
@@ -528,7 +528,7 @@ function implementationBrief(context: TaskRunContext): string {
  * Where a failed implementation turn goes: a structural blocker escalates to
  * one architect owner, an ordinary failure spends a retry.
  */
-export interface WorkerReroute {
+interface WorkerReroute {
   route: "escalate" | "retry"
   evidence: string
   /** Set when the worker reported the approved plan contract itself as the blocker. */
@@ -544,7 +544,7 @@ export interface WorkerReroute {
  * @param missingReportEvidence Evidence recorded when the reply has no valid report.
  * @returns The reroute, or undefined when the report claims success.
  */
-export function classifyWorkerReply(
+function classifyWorkerReply(
   reply: string,
   missingReportEvidence: string,
 ): WorkerReroute | undefined {
@@ -569,7 +569,7 @@ export function classifyWorkerReply(
  * @param error The non-recoverable error the worker turn threw.
  * @param prefix The caller's evidence prefix naming the failed worker.
  */
-export function classifyWorkerError(error: unknown, prefix: string): WorkerReroute {
+function classifyWorkerError(error: unknown, prefix: string): WorkerReroute {
   return {
     route: error instanceof SessionTurnError ? "escalate" : "retry",
     evidence: `${prefix}: ${errorMessage(error)}`,
@@ -696,7 +696,7 @@ const FAILURE_SUMMARY_CHARACTERS = 400
  * A header line such as "Architect takeover failed at review:" names no cause on
  * its own, so the summary carries the evidence that follows it.
  */
-export function failureSummary(detail: string): string {
+function failureSummary(detail: string): string {
   return excerpt(detail.replace(/\s+/gu, " ").trim(), FAILURE_SUMMARY_CHARACTERS)
 }
 
@@ -1868,7 +1868,7 @@ async function finishTaskLanding(
  * resume runs it for a landing it adopts from the crash window before the
  * landing's checkpoint save.
  */
-export async function cleanUpLandedTask(
+async function cleanUpLandedTask(
   deps: FactoryDeps,
   options: Pick<TaskLandingOptions, "checkpoint" | "task">,
 ): Promise<void> {
@@ -2070,3 +2070,5 @@ async function verifyReplayRounds(state: TaskDriveState): Promise<void> {
 }
 
 export { MAX_TAKEOVER_CORRECTIONS }
+export { runTask, classifyWorkerReply, classifyWorkerError, failureSummary, cleanUpLandedTask }
+export type { WorkerReroute }

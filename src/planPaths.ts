@@ -10,33 +10,33 @@ import { planDirectoryPattern } from "./patterns.ts"
 import type { Plan } from "./types.ts"
 
 /** Repository-relative directory of every approved plan record; roles never write it during execution. */
-export const PLAN_RECORDS_ROOT = "docs/plans"
+const PLAN_RECORDS_ROOT = "docs/plans"
 /**
  * File name of a plan's own status record inside its record directory; the
  * cross-plan roll-up board inside {@link PLAN_RECORDS_ROOT} shares the name.
  */
-export const PLAN_STATUS_DOCUMENT = "STATUS.md"
+const PLAN_STATUS_DOCUMENT = "STATUS.md"
 /**
  * File name of a plan's scope document inside its record directory: the
  * frontmatter (status, dependencies, proofs) and the scope every role reads.
  */
-export const PLAN_SCOPE_DOCUMENT = "PLAN.md"
+const PLAN_SCOPE_DOCUMENT = "PLAN.md"
 /**
  * File name of a plan's architecture document inside its record directory,
  * which declares the invariants and interfaces task packets cite.
  */
-export const PLAN_ARCHITECTURE_DOCUMENT = "ARCHITECTURE.md"
+const PLAN_ARCHITECTURE_DOCUMENT = "ARCHITECTURE.md"
 /**
  * Documents every plan record directory must hold, in the canonical review
  * order; task packets under {@link TASK_PACKETS_DIRECTORY} follow them.
  */
-export const PLAN_DOCUMENTS: readonly string[] = [
+const PLAN_DOCUMENTS: readonly string[] = [
   PLAN_SCOPE_DOCUMENT,
   PLAN_ARCHITECTURE_DOCUMENT,
   PLAN_STATUS_DOCUMENT,
 ]
 /** Directory, relative to a plan's record directory, that holds its task packets. */
-export const TASK_PACKETS_DIRECTORY = "tasks"
+const TASK_PACKETS_DIRECTORY = "tasks"
 /** Review rank of a task packet, after every {@link PLAN_DOCUMENTS} entry. */
 const TASK_PACKET_SORT_ORDER = 10
 /** Review rank of any other file, after every task packet. */
@@ -47,7 +47,7 @@ const OTHER_FILE_SORT_ORDER = 20
  * uses the exact relative path, so a nested fixture named like a plan document
  * or a file under some other `tasks/` directory is not promoted.
  */
-export function planDocOrder(paths: string[]): string[] {
+function planDocOrder(paths: string[]): string[] {
   const packetPrefix = `${TASK_PACKETS_DIRECTORY}/`
   const rank = (path: string): number => {
     const doc = PLAN_DOCUMENTS.indexOf(path)
@@ -61,11 +61,11 @@ export function planDocOrder(paths: string[]): string[] {
   return [...paths].sort((a, b) => rank(a) - rank(b) || compareCodeUnits(a, b))
 }
 /** File name of one task packet, from the extension-free `file` a task carries. */
-export function taskPacketName(file: string): string {
+function taskPacketName(file: string): string {
   return `${file}.md`
 }
 /** One task packet's path relative to its plan's record directory, with `/` separators. */
-export function taskPacketRelPath(file: string): string {
+function taskPacketRelPath(file: string): string {
   return `${TASK_PACKETS_DIRECTORY}/${taskPacketName(file)}`
 }
 /**
@@ -73,39 +73,39 @@ export function taskPacketRelPath(file: string): string {
  * record directory. The single definition every packet and the host check share,
  * so roles are always pointed at the exact record the host honors.
  */
-export const PLAN_AUTHORIZATION_RECORD = "AUTHORIZATION.md"
+const PLAN_AUTHORIZATION_RECORD = "AUTHORIZATION.md"
 /** File name of the cross-plan completion roll-up board inside {@link PLAN_RECORDS_ROOT}. */
 const ROLLUP_FILE = PLAN_STATUS_DOCUMENT
 /** Repository-relative path of the cross-plan completion roll-up board. */
-export const PLAN_ROLLUP_RECORD = `${PLAN_RECORDS_ROOT}/${ROLLUP_FILE}`
+const PLAN_ROLLUP_RECORD = `${PLAN_RECORDS_ROOT}/${ROLLUP_FILE}`
 
 /** Repository-relative directory of one plan's records, as Git pathspecs spell it. */
-export function planRecordDir(slug: string): string {
+function planRecordDir(slug: string): string {
   return `${PLAN_RECORDS_ROOT}/${slug}`
 }
 
 /** Absolute directory holding every plan record of a checkout. */
-export function plansDirPath(root: string): string {
+function plansDirPath(root: string): string {
   return join(root, PLAN_RECORDS_ROOT)
 }
 
 /** Absolute record directory of one plan in a checkout. */
-export function planDirPath(root: string, slug: string): string {
+function planDirPath(root: string, slug: string): string {
   return join(plansDirPath(root), slug)
 }
 
 /** Path of one plan's own status record inside its record directory `planDir`. */
-export function planStatusPath(planDir: string): string {
+function planStatusPath(planDir: string): string {
   return join(planDir, PLAN_STATUS_DOCUMENT)
 }
 
 /** Repository-relative path of one plan's amendment authorization record, with `/` separators. */
-export function planAuthorizationRelPath(relPath: string): string {
+function planAuthorizationRelPath(relPath: string): string {
   return `${relPath}/${PLAN_AUTHORIZATION_RECORD}`
 }
 
 /** Absolute path of one plan's amendment authorization record, from its repository-relative directory. */
-export function planAuthorizationPath(root: string, relPath: string): string {
+function planAuthorizationPath(root: string, relPath: string): string {
   return join(root, relPath, PLAN_AUTHORIZATION_RECORD)
 }
 
@@ -117,17 +117,17 @@ const TRAILING_SLASH = /\/?$/u
  * comparing whole path segments: `docs/plans/a-b` is not inside `docs/plans/a`.
  * A root that already ends in `/` (the filesystem root `/`) is a prefix as written.
  */
-export function inPathTree(path: string, root: string): boolean {
+function inPathTree(path: string, root: string): boolean {
   return path === root || path.startsWith(root.replace(TRAILING_SLASH, "/"))
 }
 
 /** Absolute path of a checkout's cross-plan completion roll-up board. */
-export function rollupPath(root: string): string {
+function rollupPath(root: string): string {
   return join(plansDirPath(root), ROLLUP_FILE)
 }
 
 /** A path's canonical form and its `/`-joined position inside a canonical checkout. */
-export interface CanonicalCheckoutChild {
+interface CanonicalCheckoutChild {
   canonicalPath: string
   rel: string
 }
@@ -138,7 +138,7 @@ export interface CanonicalCheckoutChild {
  * step or a different drive). The single containment rule: it resolves no
  * links, so callers needing canonical containment pass canonical paths.
  */
-export function relativeInside(root: string, path: string): string | undefined {
+function relativeInside(root: string, path: string): string | undefined {
   const rel = relative(root, path)
   if (rel === "" || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
     return undefined
@@ -153,7 +153,7 @@ export function relativeInside(root: string, path: string): string | undefined {
  * @returns `undefined` for the checkout itself or any path outside it.
  * @throws {Error} When either path cannot be canonicalized (for example, it is missing).
  */
-export async function canonicalCheckoutChild(
+async function canonicalCheckoutChild(
   root: string,
   path: string,
 ): Promise<CanonicalCheckoutChild | undefined> {
@@ -171,7 +171,7 @@ export async function canonicalCheckoutChild(
  * so plans resolved outside `docs/plans` are judged where they actually live.
  * @throws {Error} When the plan directory is not strictly inside the checkout.
  */
-export async function planRecordRelPath(root: string, plan: Pick<Plan, "dir">): Promise<string> {
+async function planRecordRelPath(root: string, plan: Pick<Plan, "dir">): Promise<string> {
   const child = await canonicalCheckoutChild(root, plan.dir)
   if (child === undefined) {
     throw new Error(`plan record must be inside the checkout: ${plan.dir}`)
@@ -207,7 +207,7 @@ async function isPublishedPlan(
  * @throws {Error} A `refused:` error when the directory is not a published plan
  *   under {@link PLAN_RECORDS_ROOT}.
  */
-export async function requirePublishedPlan(
+async function requirePublishedPlan(
   root: string,
   directory: string,
   purpose: "implementation" | "recovery",
@@ -216,3 +216,30 @@ export async function requirePublishedPlan(
     throw new Error(`refused: ${purpose} requires the published plan under ${PLAN_RECORDS_ROOT}`)
   }
 }
+
+export {
+  PLAN_RECORDS_ROOT,
+  PLAN_STATUS_DOCUMENT,
+  PLAN_SCOPE_DOCUMENT,
+  PLAN_ARCHITECTURE_DOCUMENT,
+  PLAN_DOCUMENTS,
+  TASK_PACKETS_DIRECTORY,
+  planDocOrder,
+  taskPacketName,
+  taskPacketRelPath,
+  PLAN_AUTHORIZATION_RECORD,
+  PLAN_ROLLUP_RECORD,
+  planRecordDir,
+  plansDirPath,
+  planDirPath,
+  planStatusPath,
+  planAuthorizationRelPath,
+  planAuthorizationPath,
+  inPathTree,
+  rollupPath,
+  relativeInside,
+  canonicalCheckoutChild,
+  planRecordRelPath,
+  requirePublishedPlan,
+}
+export type { CanonicalCheckoutChild }

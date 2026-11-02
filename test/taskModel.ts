@@ -3,7 +3,7 @@ import { executeTaskAction, type TaskProgress } from "../src/taskOrchestrator.ts
 const INITIAL_STAGE = /# Initial stage\n(\S+)/u
 
 /** Deterministic model loop that calls the real scoped task tool, never drives the factory itself. */
-export interface TaskModelInput {
+interface TaskModelInput {
   sessionId: string
   prompt: string
   signal: AbortSignal
@@ -12,7 +12,7 @@ export interface TaskModelInput {
   observe?: (action: string, stage: string) => void
 }
 
-export function runTaskModel(input: TaskModelInput): Promise<string> {
+function runTaskModel(input: TaskModelInput): Promise<string> {
   return modelStep(input, INITIAL_STAGE.exec(input.prompt)?.[1] ?? "develop")
 }
 
@@ -61,3 +61,6 @@ function afterAction(
     progress.evidence,
   )
 }
+
+export { runTaskModel }
+export type { TaskModelInput }

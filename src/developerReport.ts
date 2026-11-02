@@ -90,7 +90,7 @@ function reportReply(text: string): Record<string, unknown> | null {
 }
 
 /** A worker's own account of its attempt; COMPLETE still requires host gates and independent review. */
-export interface DeveloperReport {
+interface DeveloperReport {
   status: "COMPLETE" | "FAILED"
   summary: string
   attempted: string[]
@@ -107,7 +107,7 @@ function stringList(value: unknown): value is string[] {
 }
 
 /** Parse only a complete report, refusing missing diagnostics and contradictory success claims. */
-export function parseDeveloperReport(text: string): DeveloperReport | null {
+function parseDeveloperReport(text: string): DeveloperReport | null {
   const raw = reportReply(text)
   if (!raw) {
     return null
@@ -149,3 +149,6 @@ function withoutNullBlocker(report: DeveloperReport): DeveloperReport {
   const { blocker, ...fields } = report
   return blocker === "plan" ? { ...fields, blocker } : fields
 }
+
+export { parseDeveloperReport }
+export type { DeveloperReport }

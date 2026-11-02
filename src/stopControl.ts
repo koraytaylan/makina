@@ -23,7 +23,7 @@ const MAX_LISTED_SESSIONS = 20
  * rejected request's target was re-probed afterwards and proven to be no
  * longer running.
  */
-export interface StopOperation {
+interface StopOperation {
   label: string
   result: PromiseSettledResult<unknown>
   ended?: boolean
@@ -35,7 +35,7 @@ export interface StopOperation {
  * counts, so an indeterminate probe, a probe failure or a fulfilled request
  * never hides a failed stop.
  */
-export async function markerTargetEnded(
+async function markerTargetEnded(
   marker: StopMarker,
   result: PromiseSettledResult<unknown>,
 ): Promise<boolean> {
@@ -46,7 +46,7 @@ export async function markerTargetEnded(
 }
 
 /** A live run whose owning session family could not be resolved, so its sessions were not interrupted. */
-export interface UnresolvedFamily {
+interface UnresolvedFamily {
   label: string
   cause: string
 }
@@ -60,7 +60,7 @@ export interface UnresolvedFamily {
  * nothing is left running. Every unresolved run family counts as a failure
  * because its role sessions could not be identified and interrupted.
  */
-export function stopOutcome(
+function stopOutcome(
   markers: readonly StopOperation[],
   interrupts: readonly StopOperation[],
   unresolved: readonly UnresolvedFamily[] = [],
@@ -116,12 +116,12 @@ function rejectedOperations(
   )
 }
 
-export function sessionLabel(session: { id: string; title?: string }): string {
+function sessionLabel(session: { id: string; title?: string }): string {
   const title = session.title?.trim()
   return title ? `${title} (${session.id})` : session.id
 }
 
-export function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
+function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
   return plans.flatMap((plan) =>
     plan.familyError === undefined ? [] : [{ label: plan.slug, cause: plan.familyError }],
   )
@@ -134,7 +134,7 @@ export function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily
  * unreadable approval registry), so no stopped category is hidden behind
  * another's count.
  */
-export function stopTitle(counts: { sessions: number; runs: number; approvals: number }): string {
+function stopTitle(counts: { sessions: number; runs: number; approvals: number }): string {
   const parts = [
     counts.sessions > 0 ? `${counts.sessions} relevant running session(s)` : undefined,
     counts.runs > 0 ? `${counts.runs} Makina run(s)` : undefined,
@@ -144,7 +144,7 @@ export function stopTitle(counts: { sessions: number; runs: number; approvals: n
   return parts.length === 0 ? `Stop ${last}?` : `Stop ${parts.join(", ")} and ${last}?`
 }
 
-export function stopMessage(
+function stopMessage(
   sessions: readonly { id: string; title?: string }[],
   markers: readonly StopMarker[],
 ): string {
@@ -170,7 +170,7 @@ export function stopMessage(
  * detail and write, plus an optional re-probe resolving true only when the
  * target is proven to be no longer running.
  */
-export interface StopMarker {
+interface StopMarker {
   label: string
   detail: string
   request: () => Promise<void>
@@ -181,7 +181,7 @@ export interface StopMarker {
  * The stop marker for one live run; its detail names an unverified lock and an
  * unreadable checkpoint or unexpandable session family, if any.
  */
-export function runMarker(
+function runMarker(
   root: string,
   plan: StopPlan,
   unexpanded: readonly UnresolvedFamily[],
@@ -203,7 +203,7 @@ export function runMarker(
  * that cannot be listed becomes one marker whose write fails with that cause,
  * so the failure is named in the outcome instead of silently skipped.
  */
-export async function approvalMarkers(root: string): Promise<StopMarker[]> {
+async function approvalMarkers(root: string): Promise<StopMarker[]> {
   try {
     return (await liveApprovals(root)).map((approval) => {
       const label = `plan approval ${approval.token}`
@@ -234,7 +234,7 @@ function familyDetail(detail: string, familyError: string): string {
  * fails with that condition and cause, so the outcome names what the kill
  * switch could not stop and never counts it as stopped or as nothing running.
  */
-export function failedMarker(label: string, condition: string, cause: string): StopMarker {
+function failedMarker(label: string, condition: string, cause: string): StopMarker {
   return {
     label,
     detail: `${label} (${condition}: ${cause})`,
@@ -249,7 +249,7 @@ export function failedMarker(label: string, condition: string, cause: string): S
  * `familyError` records why its checkpoint could not be read, in which case
  * the run's role sessions cannot be identified for interruption.
  */
-export interface StopPlan {
+interface StopPlan {
   slug: string
   lockError?: string
   invokingSessionID?: string
@@ -265,7 +265,7 @@ export interface StopPlan {
  * with that cause, so possibly live runs are named in the outcome instead of
  * the kill switch reporting that nothing is running.
  */
-export async function liveFactoryPlans(
+async function liveFactoryPlans(
   root: string,
 ): Promise<{ plans: StopPlan[]; markers: StopMarker[] }> {
   let slugs: string[]
@@ -306,3 +306,17 @@ async function withRunFamily(root: string, plan: StopPlan): Promise<StopPlan> {
     return { ...plan, familyError: errorMessage(error) }
   }
 }
+
+export {
+  markerTargetEnded,
+  stopOutcome,
+  sessionLabel,
+  unresolvedFamilies,
+  stopTitle,
+  stopMessage,
+  runMarker,
+  approvalMarkers,
+  failedMarker,
+  liveFactoryPlans,
+}
+export type { StopOperation, UnresolvedFamily, StopMarker, StopPlan }

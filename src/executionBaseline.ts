@@ -15,7 +15,7 @@ const OUTPUT_SEPARATOR = /\s+/u
 const INSPECTION_CONCURRENCY = 8
 
 /** Options for the cheap pre-execution source and fixture audit. */
-export interface ExecutionBaselineOptions {
+interface ExecutionBaselineOptions {
   baselineRef?: string
   integrationBaselineRef?: string
   signal?: AbortSignal
@@ -40,7 +40,7 @@ const inspectionKey = (ref: string, path: string) => `${ref}\0${path}`
  * Each distinct path is inspected once, with bounded concurrency, and an
  * uninspectable baseline is reported once rather than per path.
  */
-export async function executionBaselineIssues(
+async function executionBaselineIssues(
   root: string,
   plan: Plan,
   options: ExecutionBaselineOptions = {},
@@ -142,3 +142,6 @@ async function baselinePathIssue(
   }
   return undefined
 }
+
+export { executionBaselineIssues }
+export type { ExecutionBaselineOptions }

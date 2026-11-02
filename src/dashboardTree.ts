@@ -6,12 +6,12 @@ const TREE_MARKER_EXPANDED = "▾"
 const TREE_MARKER_COLLAPSED = "▸"
 
 /** Disclosure marker shared by every expandable sidebar row and timeline group header. */
-export function treeMarker(expanded: boolean): string {
+function treeMarker(expanded: boolean): string {
   return expanded ? TREE_MARKER_EXPANDED : TREE_MARKER_COLLAPSED
 }
 
 /** Sidebar hierarchy; packet identity is its source file, never its potentially duplicated ID. */
-export type TreeItem =
+type TreeItem =
   | { kind: "plan" | "timeline" | "tasks"; planIndex: number }
   | { kind: "file"; planIndex: number; fileIndex: number }
   | { kind: "workstream"; planIndex: number; groupIndex: number; groupKey: string }
@@ -22,7 +22,7 @@ export type TreeItem =
  * {@link planIdentity} (never the bare slug, which a published plan and a staged
  * copy can share) and independent of the timeline's collapse state.
  */
-export function treeBranchKey(owner: string, item: TreeItem): string | undefined {
+function treeBranchKey(owner: string, item: TreeItem): string | undefined {
   if (item.kind === "tasks") {
     return JSON.stringify([owner, "tasks"])
   }
@@ -36,7 +36,7 @@ export function treeBranchKey(owner: string, item: TreeItem): string | undefined
  * Position-independent identity of a plan entry: published, staged and pending
  * batch copies of one slug stay distinct.
  */
-export function planIdentity(plan: DashboardPlan): string {
+function planIdentity(plan: DashboardPlan): string {
   return JSON.stringify([plan.slug, plan.staged, plan.planningBranch ?? null])
 }
 
@@ -45,7 +45,7 @@ export function planIdentity(plan: DashboardPlan): string {
  * reloads that insert, remove or reorder rows. Files and task packets are keyed
  * by their source path, workstreams by their group key.
  */
-export function treeItemKey(plans: DashboardPlan[], item: TreeItem): string | undefined {
+function treeItemKey(plans: DashboardPlan[], item: TreeItem): string | undefined {
   const plan = plans[item.planIndex]
   if (!plan) {
     return undefined
@@ -61,13 +61,13 @@ export function treeItemKey(plans: DashboardPlan[], item: TreeItem): string | un
 }
 
 /** A selected row's identity captured before a reload. */
-export interface TreeSelectionKey {
+interface TreeSelectionKey {
   item: string
   plan: string
 }
 
 /** Capture the identity of the row at `index`, or undefined when nothing is selected. */
-export function treeSelectionKey(
+function treeSelectionKey(
   plans: DashboardPlan[],
   items: TreeItem[],
   index: number,
@@ -83,7 +83,7 @@ export function treeSelectionKey(
  * still visible (`exact`), otherwise its plan's row; undefined when the plan
  * itself is gone, so the caller can never land on a different plan by position.
  */
-export function relocateTreeSelection(
+function relocateTreeSelection(
   plans: DashboardPlan[],
   items: TreeItem[],
   key: TreeSelectionKey,
@@ -103,7 +103,7 @@ export function relocateTreeSelection(
  * Flatten only visible children while keeping task packets out of the document
  * list; `expanded` holds the {@link planIdentity} of each expanded plan entry.
  */
-export function flattenTree(options: {
+function flattenTree(options: {
   plans: DashboardPlan[]
   expanded: string[]
   branches: string[]
@@ -159,7 +159,7 @@ function taskTree(
 }
 
 /** Return a visible parent, excluding unrelated plans and same-named workstreams. */
-export function treeParentIndex(items: TreeItem[], item: TreeItem): number {
+function treeParentIndex(items: TreeItem[], item: TreeItem): number {
   return items.findIndex((row) => {
     if (row.planIndex !== item.planIndex) {
       return false
@@ -183,7 +183,7 @@ const TASK_INDENT = `${WORKSTREAM_INDENT}${SECTION_INDENT}`
  * Present every row below a plan entry, with explicit monochrome status labels
  * for task roots, workstreams and leaves; undefined only for the plan row itself.
  */
-export function planChildTreeOption(options: {
+function planChildTreeOption(options: {
   item: TreeItem
   plan: DashboardPlan
   view: TimelineView<DashboardTask> | undefined
@@ -229,3 +229,16 @@ export function planChildTreeOption(options: {
     description: dashboardTaskStatus(task),
   }
 }
+
+export {
+  treeMarker,
+  treeBranchKey,
+  planIdentity,
+  treeItemKey,
+  treeSelectionKey,
+  relocateTreeSelection,
+  flattenTree,
+  treeParentIndex,
+  planChildTreeOption,
+}
+export type { TreeItem, TreeSelectionKey }

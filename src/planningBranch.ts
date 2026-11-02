@@ -47,7 +47,7 @@ const MAX_SLUG_WORDS = 3
 const PUBLISHED_PLANS_PREFIX = `${PLAN_RECORDS_ROOT}/`
 const slugPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u
 /** Extension of a host-owned planning record beside its planning worktree. */
-export const PLANNING_RECORD_EXTENSION = ".json"
+const PLANNING_RECORD_EXTENSION = ".json"
 /** The `git ls-tree` entry prefix of a directory (a tree object). */
 const TREE_ENTRY_PREFIX = "040000 tree "
 
@@ -60,12 +60,12 @@ function planningHome(): string {
  * Persistent planning worktrees and records of the repository identified by
  * `repository` (see {@link repositoryIdentity}); legacy external drafts are never consumed.
  */
-export function planningDirectory(repository: string): string {
+function planningDirectory(repository: string): string {
   return join(planningHome(), repoKey(repository))
 }
 
 /** Refuse unsafe names before creating Git refs, directories, or model sessions. */
-export function validatePlanningSlug(slug: string): void {
+function validatePlanningSlug(slug: string): void {
   if (!slugPattern.test(slug) || slug.split("-").length > MAX_SLUG_WORDS) {
     throw new Error("planning slug must contain one to three lowercase hyphen-separated words")
   }
@@ -96,7 +96,7 @@ function planBrief(raw: unknown, index: number): PlanBrief {
 }
 
 /** A plan name a planning batch reserves, with the batch's branch and approval state. */
-export interface ReservedPlanName {
+interface ReservedPlanName {
   name: string
   branch: string
   approved: boolean
@@ -107,7 +107,7 @@ export interface ReservedPlanName {
  * retained branches stay listed after approval, so their numbers stay reserved even
  * where the checkout being numbered is not the base branch that received them.
  */
-export function reservedPlanNames(records: readonly PlanningRecord[]): ReservedPlanName[] {
+function reservedPlanNames(records: readonly PlanningRecord[]): ReservedPlanName[] {
   return records.flatMap((record) =>
     record.plans.map(
       (plan): ReservedPlanName => ({
@@ -124,7 +124,7 @@ export function reservedPlanNames(records: readonly PlanningRecord[]): ReservedP
  * @param reserved Plan names already holding their numbers (published or reserved
  * by a planning batch); dependencies on them resolve without a brief.
  */
-export function numberPlanBriefs(input: unknown, reserved: string[]): PlanBrief[] {
+function numberPlanBriefs(input: unknown, reserved: string[]): PlanBrief[] {
   if (!Array.isArray(input)) {
     throw new Error("plans must be an array of plan briefs")
   }
@@ -176,7 +176,7 @@ export function numberPlanBriefs(input: unknown, reserved: string[]): PlanBrief[
 }
 
 /** Create a dedicated branch without switching or writing into the user's checkout. */
-export async function createPlanningBranch(
+async function createPlanningBranch(
   root: string,
   slug: string,
   baseBranch: string,
@@ -228,7 +228,7 @@ export async function createPlanningBranch(
  * the snapshot is never overwritten: the claim moves on to the next suffix. Any
  * other failure propagates. The returned branch was created by this call alone.
  */
-export async function claimPlanningBranch(
+async function claimPlanningBranch(
   root: string,
   slug: string,
   baseOid: string,
@@ -354,12 +354,12 @@ async function validateBaseTree(root: string, oid: string): Promise<void> {
 }
 
 /** Atomically publish host state outside the branch, never as a model-authored readiness marker. */
-export async function savePlanningRecord(record: PlanningRecord): Promise<void> {
+async function savePlanningRecord(record: PlanningRecord): Promise<void> {
   await writeFileAtomic(`${record.directory}${PLANNING_RECORD_EXTENSION}`, JSON.stringify(record))
 }
 
 /** Reject symlink ancestors before giving workers write access to exact plan paths. */
-export async function safePlanningParents(root: string, path: string): Promise<void> {
+async function safePlanningParents(root: string, path: string): Promise<void> {
   let current = root
   const parents = path.split("/").map((component) => {
     current = join(current, component)
@@ -382,7 +382,7 @@ export async function safePlanningParents(root: string, path: string): Promise<v
  * were keyed by repository), the worktree beside the record file and the
  * `plans/<name>` branch that file name implies.
  */
-export function planningRecordAtLocation(
+function planningRecordAtLocation(
   repository: string,
   base: string,
   file: string,
@@ -440,7 +440,7 @@ function recordShapeIssue(record: Record<string, unknown>): string | undefined {
  * @throws {Error} `invalid planning record <file>: <cause>` for unreadable JSON, a
  * malformed shape, or a record that does not belong at its location.
  */
-export async function readPlanningRecord(
+async function readPlanningRecord(
   repository: string | undefined,
   base: string,
   file: string,
@@ -470,7 +470,7 @@ export async function readPlanningRecord(
 }
 
 /** A directory that may hold this repository's planning records, with its expected identity. */
-export interface PlanningRecordBase {
+interface PlanningRecordBase {
   base: string
   /** Identity every record there must name; undefined for a discovered legacy directory. */
   repository?: string
@@ -482,7 +482,7 @@ export interface PlanningRecordBase {
  * saved in before that, both for every registered checkout and for every
  * registered planning worktree (whose authoring checkout may already be gone).
  */
-export async function planningRecordBases(root: string): Promise<PlanningRecordBase[]> {
+async function planningRecordBases(root: string): Promise<PlanningRecordBase[]> {
   const repository = await repositoryIdentity(root)
   const worktrees = parseWorktreeListing(await listWorktrees(root)).map((record) => record.path)
   const home = planningHome()
@@ -517,7 +517,7 @@ async function planningRecordFiles(base: string): Promise<string[]> {
  * Read only host-owned records at the expected paths of every checkout of this
  * repository, cross-checking Git ownership; any invalid record fails closed.
  */
-export async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
+async function listPlanningRecords(root: string): Promise<PlanningRecord[]> {
   const bases = await planningRecordBases(root)
   const records = await Promise.all(
     bases.map(async ({ base, repository }) =>
@@ -548,7 +548,7 @@ export async function listPlanningRecords(root: string): Promise<PlanningRecord[
  * candidates, otherwise naming the unmatched argument and every batch, or the
  * ambiguous argument and only the batches it matches.
  */
-export function selectPlanningRecord(records: PlanningRecord[], arg: string): PlanningRecord {
+function selectPlanningRecord(records: PlanningRecord[], arg: string): PlanningRecord {
   if (!arg) {
     const pending = records.filter((record) => !record.approvedOid)
     const candidates = pending.length === 0 ? records : pending
@@ -580,7 +580,7 @@ function branchList(records: readonly PlanningRecord[]): string {
 }
 
 /** Order-insensitive equality of two plan dependency lists. */
-export function sameDependencies(left: readonly string[], right: readonly string[]): boolean {
+function sameDependencies(left: readonly string[], right: readonly string[]): boolean {
   return JSON.stringify([...left].sort()) === JSON.stringify([...right].sort())
 }
 
@@ -592,10 +592,7 @@ export function sameDependencies(left: readonly string[], right: readonly string
  * fixture ownership and executionBaselineIssues are not judged against an
  * uncommitted index; approvalPreflight revalidates them against the committed HEAD.
  */
-export async function validatePlanningRecord(
-  record: PlanningRecord,
-  stagedSquash = false,
-): Promise<void> {
+async function validatePlanningRecord(record: PlanningRecord, stagedSquash = false): Promise<void> {
   const config = await loadFactoryConfig(record.root)
   await Promise.all(
     record.plans.map(async (brief) => {
@@ -633,7 +630,7 @@ export async function validatePlanningRecord(
  * sources and fixtures that do not exist at the baseline they claim to prove,
  * returning every static issue in one pass instead of one per authoring round.
  */
-export async function initialPlanningIssues(
+async function initialPlanningIssues(
   plan: Plan,
   config?: FactoryConfig,
   root?: string,
@@ -681,7 +678,7 @@ export async function initialPlanningIssues(
 }
 
 /** Progress and cancellation for a long approval proof run. */
-export interface ApprovalOptions {
+interface ApprovalOptions {
   /** Milestones and proof evidence; cleanup failures are reported here, never thrown over the outcome. */
   log?: (message: string) => void
   /** Cancels preflight and execution witnesses; nothing lands once it is aborted. */
@@ -694,7 +691,7 @@ function approvalSubject(record: PlanningRecord): string {
 }
 
 /** Squash a reviewed batch on the configured base, preserving its branch and all worker commits. */
-export async function approvePlanningBranch(
+async function approvePlanningBranch(
   root: string,
   arg: string,
   options: ApprovalOptions = {},
@@ -912,7 +909,7 @@ async function isRecordedLanding(
  * the worktree, deletes its directory, prunes registration and deletes its unique
  * build directory; a cleanup failure is logged and never replaces the outcome.
  */
-export async function withApprovalCheckout<T>(
+async function withApprovalCheckout<T>(
   root: string,
   ref: string,
   log: (message: string) => void,
@@ -931,7 +928,7 @@ export async function withApprovalCheckout<T>(
  * without execution checks remain publishable, so the planning path requires them
  * explicitly.
  */
-export async function proveApprovalReadiness(
+async function proveApprovalReadiness(
   directory: string,
   plan: Plan,
   log: (message: string) => void,
@@ -1012,3 +1009,27 @@ async function approvalPreflight(
     await proveApprovalReadiness(directory, plan, log, { requireExecutionChecks: true, signal })
   })
 }
+
+export {
+  PLANNING_RECORD_EXTENSION,
+  planningDirectory,
+  validatePlanningSlug,
+  reservedPlanNames,
+  numberPlanBriefs,
+  createPlanningBranch,
+  claimPlanningBranch,
+  savePlanningRecord,
+  safePlanningParents,
+  planningRecordAtLocation,
+  readPlanningRecord,
+  planningRecordBases,
+  listPlanningRecords,
+  selectPlanningRecord,
+  sameDependencies,
+  validatePlanningRecord,
+  initialPlanningIssues,
+  approvePlanningBranch,
+  withApprovalCheckout,
+  proveApprovalReadiness,
+}
+export type { ReservedPlanName, PlanningRecordBase, ApprovalOptions }

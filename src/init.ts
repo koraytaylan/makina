@@ -15,7 +15,7 @@ const SCAFFOLD_COMMIT_SUBJECT = "chore(makina): initialize plan scaffold"
 const PLAN_GUIDE_FILE = "README.md"
 
 /** Expand the current user's home prefix without invoking a shell or expanding other shell syntax. */
-export function expandInitializationPath(path: string): string {
+function expandInitializationPath(path: string): string {
   if (path === "~") {
     return homedir()
   }
@@ -29,7 +29,7 @@ export function expandInitializationPath(path: string): string {
 }
 
 /** Initialize the current checkout or an explicit path, returning its canonical directory for session movement. */
-export async function initializeMakina(
+async function initializeMakina(
   directory: string,
   folder = "",
   toolCalling: ToolCalling,
@@ -148,3 +148,5 @@ async function createFile(path: string, text: string): Promise<string> {
     return "preserved (already exists)"
   }
 }
+
+export { expandInitializationPath, initializeMakina }

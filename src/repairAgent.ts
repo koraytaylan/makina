@@ -66,7 +66,7 @@ function admitted(run: RepairRun | undefined): run is AdmittedRun {
 const ROLES = ["orchestrator", "architect"] as const satisfies readonly RepairModelRole[]
 
 /** Visible repair orchestrators, with host-owned nested roles and independent acceptance. */
-export class RepairAgents {
+class RepairAgents {
   private readonly runs = new Map<string, RepairRun>()
   private readonly api: SessionApi
   private readonly modelExists: ReadinessModelLookup
@@ -440,3 +440,5 @@ ${targetsNotice}
 # Worker repair protocol (reference only; delegate this checklist, do not execute it yourself)
 ${packet}`
 }
+
+export { RepairAgents }

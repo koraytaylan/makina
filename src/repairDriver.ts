@@ -47,17 +47,17 @@ import type { FactoryConfig, PermissionRule, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "./verification.ts"
 
-export type RepairRole = "orchestrator" | "reviewer" | "architect"
+type RepairRole = "orchestrator" | "reviewer" | "architect"
 
 /**
  * Roles with their own pinned model: the orchestrator, and the architect that
  * runs both repair passes and independent review passes. The factory's
  * developer and reviewer overrides never apply to repair workers.
  */
-export type RepairModelRole = "orchestrator" | "architect"
+type RepairModelRole = "orchestrator" | "architect"
 
 /** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */
-export interface RepairDriverOptions {
+interface RepairDriverOptions {
   api: SessionApi
   root: string
   parentId: string
@@ -98,7 +98,7 @@ async function hostRepairSnapshot(root: string): Promise<string> {
 }
 
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
-export class RepairDriver implements TaskDriver {
+class RepairDriver implements TaskDriver {
   readonly initial: TaskProgress = {
     stage: "architect",
     done: false,
@@ -446,7 +446,7 @@ export class RepairDriver implements TaskDriver {
  * settings changes are denied up front, so read-only review is enforced rather than only
  * detected afterwards by the snapshot.
  */
-export function repairPermissions(role: RepairRole): PermissionRule[] {
+function repairPermissions(role: RepairRole): PermissionRule[] {
   if (role === "architect") {
     return implementingArchitectRules().filter(
       (rule) => !(rule.action === MAKINA_PERMISSIONS.repair && rule.effect === "deny"),
@@ -662,7 +662,7 @@ const TRAILING_REFERENCE_PUNCTUATION = /[.!?/]+$/u
  * paths. An all-numeric slug-shaped word such as a date is never bound from free
  * text, though an explicit `docs/plans/<slug>` record path still binds it.
  */
-export function namedRepairPlans(instructions: string): string[] {
+function namedRepairPlans(instructions: string): string[] {
   const slugs = instructions.split(PLAN_REFERENCE_SEPARATORS).flatMap((word) => {
     const token = word.replace(TRAILING_REFERENCE_PUNCTUATION, "")
     const record = PLAN_RECORD_REFERENCE.exec(token)?.[1]
@@ -676,7 +676,7 @@ export function namedRepairPlans(instructions: string): string[] {
 }
 
 /** An inclusive span of plan numbers; a span without `to` runs to the highest published plan. */
-export interface PlanNumberSpan {
+interface PlanNumberSpan {
   from: number
   to?: number
 }
@@ -695,7 +695,7 @@ const SINGLE_PLAN_NUMBER = /\bplans?\s+(\d{1,4})\b/gu
  * The numeric plan spans a free-text repair request names. Dates, slugs and
  * bare numbers without a plan keyword are not spans, so they never bind plans.
  */
-export function numericRepairSpans(instructions: string): PlanNumberSpan[] {
+function numericRepairSpans(instructions: string): PlanNumberSpan[] {
   const spans: PlanNumberSpan[] = []
   for (const [, from, to] of instructions.matchAll(BOUNDED_PLAN_NUMBERS)) {
     spans.push({ from: Number(from), to: Number(to) })
@@ -735,7 +735,7 @@ function describeSpan(span: PlanNumberSpan): string {
  * ambiguous to bind and are not targets.
  * @throws {Error} When the request names a plan that does not exist under docs/plans.
  */
-export async function repairRequiredTargets(root: string, instructions: string): Promise<string[]> {
+async function repairRequiredTargets(root: string, instructions: string): Promise<string[]> {
   const named = namedRepairPlans(instructions)
   const spans = numericRepairSpans(instructions)
   if (named.length === 0 && spans.length === 0) {
@@ -808,7 +808,7 @@ async function interruptedPlans(root: string): Promise<string[]> {
  * one running hash in sorted order, diffs never run configured diff programs,
  * and a missing protected record is framed as missing rather than refused.
  */
-export async function repairSnapshot(root: string): Promise<string> {
+async function repairSnapshot(root: string): Promise<string> {
   const hash = createHash("sha256")
   const [refs, worktrees, control] = await Promise.all([
     gitOk(root, ["for-each-ref", "--format=%(refname) %(objectname)"]),
@@ -897,3 +897,13 @@ async function protectedRecordPaths(root: string): Promise<string[]> {
     ...[...slugs].sort().map((slug) => `${FACTORY_STATE_PATH}/${slug}/${CHECKPOINT_FILE}`),
   ]
 }
+
+export {
+  RepairDriver,
+  repairPermissions,
+  namedRepairPlans,
+  numericRepairSpans,
+  repairRequiredTargets,
+  repairSnapshot,
+}
+export type { RepairRole, RepairModelRole, RepairDriverOptions, PlanNumberSpan }

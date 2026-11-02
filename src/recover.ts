@@ -148,7 +148,7 @@ const EXECUTABLE_BLOB_MODE = "100755"
  * published completion; `log` receives each failed cleanup step of the
  * checkout that reads committed integration records.
  */
-export async function verifiedExecutionBaseline(
+async function verifiedExecutionBaseline(
   root: string,
   plan: Plan,
   config: FactoryConfig,
@@ -345,7 +345,7 @@ async function assertBaselineCheckout(
  * @returns What admission loaded, so the same admission pass need not reload it; callers must
  * re-verify before acting on it.
  */
-export async function verifyFactoryRunAdmission(
+async function verifyFactoryRunAdmission(
   root: string,
   plan: Plan,
   config: FactoryConfig,
@@ -402,7 +402,7 @@ function resumableIntegrationEdits(
  * Under the factory run lock, commit interrupted integration edits as UNACCEPTED
  * Git history before fresh gates/review; the saved checkpoint is not changed.
  */
-export async function preserveIntegrationEdits(
+async function preserveIntegrationEdits(
   root: string,
   plan: Plan,
   config: FactoryConfig,
@@ -483,7 +483,7 @@ async function preserveIntegrationIndex(checkout: CheckoutPath, snapshot: string
 }
 
 /** Read-only acceptance proof: a saved interrupted run must be ready to resume, not merely documented. */
-export async function verifyFactoryRunRecovery(root: string, slug: string): Promise<void> {
+async function verifyFactoryRunRecovery(root: string, slug: string): Promise<void> {
   if (!planDirectoryPattern.test(slug)) {
     throw new Error("refused: invalid repair target plan slug")
   }
@@ -556,7 +556,7 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
 }
 
 /** Recover stale run baselines without starting workers or discarding preserved implementation. */
-export async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
+async function recoverFactoryRun(directory: string, requested: string): Promise<string> {
   const root = await repositoryRoot(directory)
   const dir = await resolvePlanDir(root, requested)
   // Publication is checked before the plan is parsed, as implementation admission does.
@@ -1156,4 +1156,12 @@ async function advanceCheckout(checkout: RecoveryCheckout, base: string): Promis
   ) {
     throw new Error(`recovery verification failed: ${checkout.path}`)
   }
+}
+
+export {
+  verifiedExecutionBaseline,
+  verifyFactoryRunAdmission,
+  preserveIntegrationEdits,
+  verifyFactoryRunRecovery,
+  recoverFactoryRun,
 }

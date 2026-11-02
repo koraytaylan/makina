@@ -62,15 +62,15 @@ const STOPPED_UNLANDED = "the plan is not landed and every task stays landed"
  * strips this exact text when it schedules an automatic resume, so reports and
  * that notice must share this one wording.
  */
-export function manualResumeAdvice(slug: string): string {
+function manualResumeAdvice(slug: string): string {
   return `resume with /makina-implement ${slug}`
 }
 
 /** Separator between the parts of a stopped-run report, including its trailing resume advice. */
-export const STOPPED_REPORT_SEPARATOR = "; "
+const STOPPED_REPORT_SEPARATOR = "; "
 
 /** The facts one stopped-run report states around its shared skeleton. */
-export interface StoppedReportFacts {
+interface StoppedReportFacts {
   /** Text right after "stopped safely": a phase (" before integration review") or progress (": 1/2 task(s) landed"). */
   situation: string
   /** The actual stop cause the checkpoint records. */
@@ -85,7 +85,7 @@ export interface StoppedReportFacts {
  * was kept, the preserved plan branch and the {@link manualResumeAdvice}, each
  * joined by {@link STOPPED_REPORT_SEPARATOR} so the plugin strips the advice exactly.
  */
-export function stoppedReport(slug: string, facts: StoppedReportFacts): string {
+function stoppedReport(slug: string, facts: StoppedReportFacts): string {
   return [
     `stopped safely${facts.situation}`,
     `reason: ${facts.cause}`,
@@ -114,7 +114,7 @@ async function untrackFactorySettings(root: string): Promise<boolean> {
  * @returns Whether the settings are migrated; `false` when deferred by a dirty checkout.
  * @throws {Error} When the index gained a path the migration did not stage.
  */
-export async function migrateLocalSettings(root: string): Promise<boolean> {
+async function migrateLocalSettings(root: string): Promise<boolean> {
   if (!(await statusClean(root))) {
     return false
   }
@@ -143,13 +143,13 @@ export async function migrateLocalSettings(root: string): Promise<boolean> {
  * integration never acted or the reported `detail` already names that action,
  * so a failure that is its own last action is never repeated in full.
  */
-export function lastIntegrationAction(checkpoint: Checkpoint, detail = ""): string {
+function lastIntegrationAction(checkpoint: Checkpoint, detail = ""): string {
   const last = checkpoint.integration?.lastDetail
   return last && !detail.includes(last) ? `; last action: ${last}` : ""
 }
 
 /** Settle a finished worker pool: report a stop or task failure, otherwise integrate and land. */
-export async function finalizeFactoryRun(
+async function finalizeFactoryRun(
   deps: FactoryDeps,
   state: FactoryExecutionState,
 ): Promise<string> {
@@ -663,3 +663,13 @@ async function assertLandedTree(root: string, head: string): Promise<void> {
     )
   }
 }
+
+export {
+  manualResumeAdvice,
+  STOPPED_REPORT_SEPARATOR,
+  stoppedReport,
+  migrateLocalSettings,
+  lastIntegrationAction,
+  finalizeFactoryRun,
+}
+export type { StoppedReportFacts }

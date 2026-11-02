@@ -155,7 +155,7 @@ function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number)
  * Returns null for an invalid or ambiguous authoritative verdict or when no
  * valid verdict is present.
  */
-export function parseVerdict(text: string): Verdict | null {
+function parseVerdict(text: string): Verdict | null {
   return parseVerdictRecord(text)?.verdict ?? null
 }
 
@@ -164,7 +164,7 @@ export function parseVerdict(text: string): Verdict | null {
  * also return its already-parsed JSON object, so callers validating extra
  * receipt fields need not rescan or re-parse the reply.
  */
-export function parseVerdictRecord(
+function parseVerdictRecord(
   text: string,
 ): { verdict: Verdict; raw: Record<string, unknown> } | null {
   const spans = jsonSpans(text)
@@ -214,8 +214,10 @@ function ambiguous(text: string, spans: JsonSpan[], index: number, verdict: Verd
  * (including as a protected plan record), under a single spelling. A missing
  * or empty file stays `""`; a trailing separator is preserved.
  */
-export function findingPath(finding: Finding): string {
+function findingPath(finding: Finding): string {
   const raw = (finding.file ?? "").trim().replace(FINDING_LOCATOR_PATTERN, "").replaceAll("\\", "/")
   const path = posix.normalize(raw).replace(LEADING_CURRENT_DIRECTORY_PATTERN, "")
   return path === EMPTY_NORMALIZED_PATH ? "" : path
 }
+
+export { parseVerdict, parseVerdictRecord, findingPath }

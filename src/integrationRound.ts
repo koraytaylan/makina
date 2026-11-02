@@ -360,9 +360,7 @@ function withGateMutation(results: GateResult[], mutation: GateResult): GateResu
  * Run one integration round on the plan checkout: repair the plan record, sweep
  * the integration gates, then review, fix, amend or accept on the outcome.
  */
-export async function integrationReviewRound(
-  options: IntegrationRoundOptions,
-): Promise<IntegrationRound> {
+async function integrationReviewRound(options: IntegrationRoundOptions): Promise<IntegrationRound> {
   const { deps, checkpoint, integrationWorktree, round, progress } = options
   if (await runStopRequested(deps)) {
     return { kind: "stop", started: false }
@@ -1104,3 +1102,5 @@ async function announceIntegrationVerdict(
   )
   return decision
 }
+
+export { integrationReviewRound }

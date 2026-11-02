@@ -2,7 +2,7 @@ import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import type { TranscriptMessage } from "./sessionShapes.ts"
 
 /** Provider-reported token counts of role turns, summed; cache reads and writes are kept apart. */
-export interface TokenTotals {
+interface TokenTotals {
   input: number
   output: number
   reasoning: number
@@ -16,12 +16,12 @@ const TOKENS_PER_THOUSAND = 1000
 const TOKENS_PER_MILLION = TOKENS_PER_THOUSAND * TOKENS_PER_THOUSAND
 const COMPACT_DIGITS = 1
 
-export function emptyTokens(): TokenTotals {
+function emptyTokens(): TokenTotals {
   return { input: 0, output: 0, reasoning: 0, cacheRead: 0, cacheWrite: 0 }
 }
 
 /** Every counter of `tokens` is a non-negative integer. */
-export function validTokenTotals(tokens: unknown): tokens is TokenTotals {
+function validTokenTotals(tokens: unknown): tokens is TokenTotals {
   return (
     isPlainRecord(tokens) &&
     TOKEN_KEYS.every((key) => isNonNegativeSafeInteger(tokens[key])) &&
@@ -30,19 +30,19 @@ export function validTokenTotals(tokens: unknown): tokens is TokenTotals {
 }
 
 /** Sum of every counter, matching the host's own total for a message's token usage. */
-export function totalTokens(tokens: TokenTotals): number {
+function totalTokens(tokens: TokenTotals): number {
   return TOKEN_KEYS.reduce((sum, key) => sum + tokens[key], 0)
 }
 
 /** Add `delta` into `target` in place. */
-export function addTokens(target: TokenTotals, delta: TokenTotals): void {
+function addTokens(target: TokenTotals, delta: TokenTotals): void {
   for (const key of TOKEN_KEYS) {
     target[key] += delta[key]
   }
 }
 
 /** The sum of `parts`, skipping absent entries. */
-export function sumTokens(parts: Iterable<TokenTotals | undefined>): TokenTotals {
+function sumTokens(parts: Iterable<TokenTotals | undefined>): TokenTotals {
   const sum = emptyTokens()
   for (const part of parts) {
     if (part) {
@@ -53,7 +53,7 @@ export function sumTokens(parts: Iterable<TokenTotals | undefined>): TokenTotals
 }
 
 /** A callback adding each reported delta to `holder[key]`, creating the tally on first use. */
-export function tokenRecorder<K extends string>(
+function tokenRecorder<K extends string>(
   holder: { [key in K]?: TokenTotals },
   key: K,
 ): (delta: TokenTotals) => void {
@@ -69,10 +69,7 @@ export function tokenRecorder<K extends string>(
  * twice. Only assistant and compaction messages carry `tokens`; any other message
  * contributes nothing.
  */
-export function newMessageTokens(
-  messages: readonly TranscriptMessage[],
-  skip: Set<string>,
-): TokenTotals {
+function newMessageTokens(messages: readonly TranscriptMessage[], skip: Set<string>): TokenTotals {
   const total = emptyTokens()
   // Rows come from host transcripts, so each one is checked as an unknown record before it is read.
   for (const message of messages as readonly unknown[]) {
@@ -89,7 +86,7 @@ export function newMessageTokens(
 }
 
 /** `842`, `12.3k` or `4.5M` tokens for a compact table cell. */
-export function formatTokenCount(count: number): string {
+function formatTokenCount(count: number): string {
   if (count < TOKENS_PER_THOUSAND) {
     return `${count}`
   }
@@ -100,12 +97,12 @@ export function formatTokenCount(count: number): string {
 }
 
 /** `12.3k tok`, the compact total shown beside a task or run. */
-export function formatTokenTotal(tokens: TokenTotals): string {
+function formatTokenTotal(tokens: TokenTotals): string {
   return `${formatTokenCount(totalTokens(tokens))} tok`
 }
 
 /** `in 10.0k · out 2.0k · reasoning 0 · cache read 1.0M · cache write 5.0k`, for detail views. */
-export function formatTokenBreakdown(tokens: TokenTotals): string {
+function formatTokenBreakdown(tokens: TokenTotals): string {
   return [
     `in ${formatTokenCount(tokens.input)}`,
     `out ${formatTokenCount(tokens.output)}`,
@@ -114,3 +111,17 @@ export function formatTokenBreakdown(tokens: TokenTotals): string {
     `cache write ${formatTokenCount(tokens.cacheWrite)}`,
   ].join(" · ")
 }
+
+export {
+  emptyTokens,
+  validTokenTotals,
+  totalTokens,
+  addTokens,
+  sumTokens,
+  tokenRecorder,
+  newMessageTokens,
+  formatTokenCount,
+  formatTokenTotal,
+  formatTokenBreakdown,
+}
+export type { TokenTotals }

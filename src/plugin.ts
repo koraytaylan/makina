@@ -121,7 +121,7 @@ interface MakinaToolResult {
 }
 
 /** One model-facing tool; the host adds its namespace and permission wiring. */
-export interface MakinaTool {
+interface MakinaTool {
   readonly name: string
   readonly description: string
   /** JSON Schema of the tool's input. */
@@ -138,14 +138,14 @@ type ToolExecution = Pick<CommandRequest, "sessionID"> & {
 }
 
 /** One slash command. */
-export interface MakinaCommand {
+interface MakinaCommand {
   readonly name: string
   readonly description: string
   readonly execute: (request: CommandRequest) => Promise<void>
 }
 
 /** What one host instance gives the core. */
-export interface MakinaHost {
+interface MakinaHost {
   /** How the model calls plugin tools, which shapes the tool and prompt wording; undefined means Code Mode. */
   readonly toolCalling?: ToolCalling
   /** Session adapter, disposed last on unload, after every background run drained. */
@@ -183,7 +183,7 @@ export interface MakinaHost {
 const FAILED_REPORT_PREFIX = "failed: "
 
 /** Host-reload auto-resume attempts per run; at this count the next instance reports manual resume instead. */
-export const MAX_AUTO_RESUME_ATTEMPTS = 3
+const MAX_AUTO_RESUME_ATTEMPTS = 3
 /** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
 const AUTO_RESUME_LOCK_RETRIES = 24
 /** First lock retry delay; each later retry doubles it up to the cap. */
@@ -198,7 +198,7 @@ const UNLOAD_STOP_CAUSE = interruptedCause(UNLOAD_REASON)
 /** Implementation tool answer when this plugin instance is unloading and admits no run. */
 const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
 /** `/makina-init` refuses with this before any scaffold when the host cannot move the session. */
-export const INIT_MOVE_UNAVAILABLE_REFUSAL =
+const INIT_MOVE_UNAVAILABLE_REFUSAL =
   "refused: host cannot move this session to the initialized directory"
 /** Owner named in the aggregated failure of plugin unload cleanup. */
 const PLUGIN_CLEANUP_LABEL = "makina plugin"
@@ -301,7 +301,7 @@ function interruptLiveSessions(api: SessionApi, sessions: Set<string>, log: Log)
  * Install Makina's tools and commands on `host`, then auto-resume its
  * interrupted runs; the returned unload aborts and drains this instance's work.
  */
-export async function startMakina(
+async function startMakina(
   host: MakinaHost,
   options: MakinaSetupOptions = {},
 ): Promise<() => Promise<void>> {
@@ -420,7 +420,7 @@ const DEFAULT_LOCK_WAIT: LockWaitBudget = {
 }
 
 /** Internal setup options; the host entrypoint passes none, so production uses the defaults. */
-export interface MakinaSetupOptions {
+interface MakinaSetupOptions {
   /** Test seam replacing the auto-resume lock-wait budget. */
   autoResumeLockWait?: LockWaitBudget
   /** Test seam observing plugin log lines; the host offers plugins no log API, so it defaults to a no-op. */
@@ -1295,7 +1295,7 @@ async function awaitsAutoResume(input: {
  * off first, at whichever of the two starts earliest, so the advice is still
  * found and removed, and are kept after the auto-resume sentence.
  */
-export function autoResumePendingNotice(planPath: string, slug: string, text: string): string {
+function autoResumePendingNotice(planPath: string, slug: string, text: string): string {
   const notesAt = Math.min(
     ...[ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX]
       .map((prefix) => text.indexOf(prefix))
@@ -2458,3 +2458,11 @@ async function reportApprovalFailure(
   log(`plan approval failed: ${errorMessage(error)}`)
   await notifier(api, sessionId).notice(`Makina plan approval failed: ${errorMessage(error)}`)
 }
+
+export {
+  MAX_AUTO_RESUME_ATTEMPTS,
+  INIT_MOVE_UNAVAILABLE_REFUSAL,
+  startMakina,
+  autoResumePendingNotice,
+}
+export type { MakinaTool, MakinaCommand, MakinaHost, MakinaSetupOptions }

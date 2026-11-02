@@ -7,7 +7,7 @@ import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./
  * Interrupts one tracked session through the host within `timeoutMs`. A failed or late interrupt is
  * reported to `log` and never throws, so one hung session cannot defer the rest of a stop.
  */
-export function interruptSession(
+function interruptSession(
   api: SessionApi,
   sessionId: string,
   timeoutMs: number,
@@ -33,7 +33,7 @@ const STOP_POLL_INTERVAL_MS = 500
 /** Stop cause recorded when the caller's signal aborts without a usable reason. */
 const PARENT_ABORT_FALLBACK = "parent signal aborted"
 
-export interface StopMonitor {
+interface StopMonitor {
   /** Run cancellation signal observed by prompts, reviews, and gates. */
   controller: AbortController
   /** Clear polling and listener state after the run settles. */
@@ -45,7 +45,7 @@ export interface StopMonitor {
  * non-empty string reason, a `DOMException` name, or a descriptive fallback,
  * so a stopped run never records an empty cause.
  */
-export function parentAbortCause(reason: unknown): string {
+function parentAbortCause(reason: unknown): string {
   if (reason instanceof Error && reason.message.trim() !== "") {
     return reason.message
   }
@@ -65,7 +65,7 @@ export function parentAbortCause(reason: unknown): string {
  * sends every snapshotted session a bounded host interrupt; a hung or failed
  * interrupt can therefore never defer the stop.
  */
-export function startStopMonitor(options: {
+function startStopMonitor(options: {
   root: string
   slug: string
   api: SessionApi
@@ -127,3 +127,6 @@ export function startStopMonitor(options: {
     },
   }
 }
+
+export { interruptSession, parentAbortCause, startStopMonitor }
+export type { StopMonitor }

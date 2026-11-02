@@ -32,7 +32,7 @@ import type { ExecutionCheck, ExecutionConstraint, FactoryConfig, Gate, Plan } f
  * Options of {@link runExecutionChecks}; execution witnesses never accept
  * plan-owned working-tree files as sources.
  */
-export type ExecutionCheckOptions = Omit<ExecutionBaselineOptions, "allowPlanWorkingTree"> & {
+type ExecutionCheckOptions = Omit<ExecutionBaselineOptions, "allowPlanWorkingTree"> & {
   /**
    * Receives each failed witness checkout cleanup step; defaults to reporting
    * it to `log` (see {@link logCheckoutCleanup}), so a caller that silences
@@ -42,7 +42,7 @@ export type ExecutionCheckOptions = Omit<ExecutionBaselineOptions, "allowPlanWor
 }
 
 /** Exercise pending task routes on accepted prerequisites and integration feasibility on its approved baseline, not product acceptance. */
-export async function runExecutionChecks(
+async function runExecutionChecks(
   root: string,
   plan: Plan,
   log: (message: string) => void,
@@ -96,7 +96,7 @@ export async function runExecutionChecks(
 }
 
 /** Disposable checkout scope of execution witnesses and replayed plan blockers. */
-export const WITNESS_SCOPE = "execution witness"
+const WITNESS_SCOPE = "execution witness"
 
 /** One execution check resolved to what its fresh witness checkout must run. */
 interface WitnessRoute {
@@ -149,7 +149,7 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
 }
 
 /** Cancellation and cleanup reporting of {@link replayPlanBlockers}. */
-export interface ReplayOptions {
+interface ReplayOptions {
   signal?: AbortSignal
   /** Receives each failed replay checkout cleanup step; see {@link logCheckoutCleanup}. */
   onCleanupFailure: CleanupFailure
@@ -161,7 +161,7 @@ export interface ReplayOptions {
  * failed cleanup step of a replay checkout reaches `onCleanupFailure` (see
  * {@link logCheckoutCleanup}) without changing the proof's outcome.
  */
-export async function replayPlanBlockers(
+async function replayPlanBlockers(
   root: string,
   plan: Plan,
   config: FactoryConfig,
@@ -242,7 +242,7 @@ function integrationPreparation(plan: Plan): Gate[] {
 const LIFECYCLE_PROOF_FAILURE = "Execution lifecycle proof failed"
 
 /** Options of {@link prove}. */
-export interface ProveOptions {
+interface ProveOptions {
   signal?: AbortSignal
   /** Fail a gate that changes project files or Git state; set only for real proof gates. */
   rejectCheckoutChanges?: boolean
@@ -257,7 +257,7 @@ export interface ProveOptions {
  * files. This is the single place lifecycle and feasibility sweeps bypass the
  * proof cache.
  */
-export async function prove(
+async function prove(
   gates: Gate[],
   directory: string,
   log: (message: string) => void,
@@ -397,7 +397,7 @@ async function changedTrackedPaths(directory: string, paths: string[] = []): Pro
  * {@link sharedHostScratchRoot}) are never attributed to `work`, and the
  * options' `scope` names who ran it in a violation.
  */
-export function guardedCheckout<T>(
+function guardedCheckout<T>(
   root: string,
   ref: string,
   work: (directory: string) => Promise<T>,
@@ -454,12 +454,12 @@ const DETACHED_HEAD = 1
  * the checkout's `scope`, so a leaked checkout is observable; cleanup failures
  * are never thrown and never replace the checkout work's outcome.
  */
-export function logCheckoutCleanup(scope: string, log: (message: string) => void): CleanupFailure {
+function logCheckoutCleanup(scope: string, log: (message: string) => void): CleanupFailure {
   return (step, error) => log(`${scope} checkout cleanup could not ${step}: ${errorMessage(error)}`)
 }
 
 /** Reporting options of {@link isolatedCheckout}. */
-export interface IsolatedCheckoutOptions {
+interface IsolatedCheckoutOptions {
   /** Receives each failed cleanup step; see {@link logCheckoutCleanup}. */
   onCleanupFailure: CleanupFailure
   /** Who used the checkout, naming the cause of a history or branch violation. */
@@ -476,7 +476,7 @@ export interface IsolatedCheckoutOptions {
  * `onCleanupFailure` (see {@link logCheckoutCleanup}) instead of replacing the
  * work's result or error.
  */
-export async function isolatedCheckout<T>(
+async function isolatedCheckout<T>(
   root: string,
   ref: string,
   work: (directory: string) => Promise<T>,
@@ -537,3 +537,14 @@ async function checkoutViolations(
   }
   return issues
 }
+
+export {
+  runExecutionChecks,
+  WITNESS_SCOPE,
+  replayPlanBlockers,
+  prove,
+  guardedCheckout,
+  logCheckoutCleanup,
+  isolatedCheckout,
+}
+export type { ExecutionCheckOptions, ReplayOptions, ProveOptions, IsolatedCheckoutOptions }

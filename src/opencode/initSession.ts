@@ -3,7 +3,7 @@ import { errorMessage } from "../errorMessage.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "../sessions.ts"
 
 /** The host session API with its `move` capability, bound and known present. */
-export interface InitHost {
+interface InitHost {
   api: SessionApi
   move: NonNullable<SessionApi["move"]>
 }
@@ -13,7 +13,7 @@ export interface InitHost {
  * invoking conversation to become idle. The caller supplies the host's bound
  * `move` capability, having refused already when the host lacks one.
  */
-export async function moveInitializedSession(
+async function moveInitializedSession(
   host: InitHost,
   events: PluginContext["event"],
   target: { sessionId: string; directory: string },
@@ -81,3 +81,6 @@ async function observeMove(
   }
   throw new Error("session move event stream ended before confirmation")
 }
+
+export { moveInitializedSession }
+export type { InitHost }

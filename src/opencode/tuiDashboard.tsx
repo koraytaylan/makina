@@ -372,7 +372,7 @@ function selectedModelRef(context: TuiContext): ModelRef | undefined {
 }
 
 /** Repository and owning session context for a full-screen dashboard panel. */
-export interface MakinaDashboardProps {
+interface MakinaDashboardProps {
   root: string
   sessionID: string
   panelWidth: number
@@ -381,7 +381,7 @@ export interface MakinaDashboardProps {
 }
 
 /** Render periodically refreshed plan state with run/resume and confirmed immediate-stop actions. */
-export function MakinaDashboard(props: MakinaDashboardProps) {
+function MakinaDashboard(props: MakinaDashboardProps) {
   const renderer = useRenderer()
   const state = createDashboardSignals()
   const views = createMemo(() =>
@@ -1327,7 +1327,7 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
  * that calls `makina_implement` and takes the run lock. Two minutes covers a
  * queued turn behind an active one without blocking a genuine retry for long.
  */
-export const RUN_ADMISSION_GRACE_MS = 120_000
+const RUN_ADMISSION_GRACE_MS = 120_000
 
 /** The checkpoint identity a run request was sent against, to tell a new checkpoint from it. */
 interface CheckpointIdentity {
@@ -1599,7 +1599,7 @@ function DashboardPanel(props: Omit<MakinaDashboardProps, "root">) {
 }
 
 /** Register the dashboard panel and command; return panel-slot cleanup, not session deletion. */
-export function registerMakinaDashboard(context: TuiContext): () => void {
+function registerMakinaDashboard(context: TuiContext): () => void {
   const panelName = "makina-dashboard"
   const [dashboardSessions, saveDashboardSessions] = context.storage.store<{
     byRoot: Record<string, string>
@@ -1743,3 +1743,6 @@ function showDashboardPanel(context: TuiContext, panelName: string, sessionId: s
     })
   }
 }
+
+export { MakinaDashboard, RUN_ADMISSION_GRACE_MS, registerMakinaDashboard }
+export type { MakinaDashboardProps }

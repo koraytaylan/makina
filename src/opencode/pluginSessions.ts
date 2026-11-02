@@ -31,7 +31,7 @@ import {
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "./modelGrammar.ts"
 
 /** Add one core tool under the makina namespace, with its permission when it has one. */
-export function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
+function addMakinaTool(editor: ToolEditor, tool: MakinaTool): void {
   const { name, description, input, permission, execute } = tool
   const options: { namespace: string; permission?: string } = {
     namespace: MAKINA_TOOL_NAMESPACE.name,
@@ -90,7 +90,7 @@ function environmentRegistry(): EnvironmentRegistry {
 }
 
 /** Adapt native sessions using supported tool/shell hooks; native SessionDomain has no environment setter. */
-export async function pluginSessions(context: PluginContext): Promise<{
+async function pluginSessions(context: PluginContext): Promise<{
   api: OpenCodeSessionApi
   dispose: () => Promise<void>
 }> {
@@ -360,7 +360,7 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
  * The host-neutral members core reads, mapped onto OpenCode's native session records: a create
  * binds its checkout through the native location, and reads return the neutral session and transcript shapes.
  */
-export function neutralSessionMembers(native: PluginContext["session"]) {
+function neutralSessionMembers(native: PluginContext["session"]) {
   return {
     modelGrammar: OPENCODE_MODEL_GRAMMAR,
     create: async (spec: SessionSpec, options?: { signal?: AbortSignal }) => {
@@ -600,3 +600,5 @@ function counter(value: unknown): number {
   }
   return Math.round(value)
 }
+
+export { addMakinaTool, pluginSessions, neutralSessionMembers }

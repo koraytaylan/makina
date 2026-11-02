@@ -49,10 +49,10 @@ interface BackgroundRun {
  * Abort reason for a host plugin unload. The plugin derives the auto-resumable
  * checkpoint stop cause from it, so every unload abort must use this exact text.
  */
-export const UNLOAD_REASON = "plugin unloaded"
+const UNLOAD_REASON = "plugin unloaded"
 
 /** Marker reason for a failed run whose automatic repair a host unload interrupted. */
-export const SELF_REPAIR_REASON = "automatic repair interrupted by a plugin unload"
+const SELF_REPAIR_REASON = "automatic repair interrupted by a plugin unload"
 
 /**
  * Run time after which an unload no longer counts toward the previous reloads'
@@ -62,10 +62,10 @@ export const SELF_REPAIR_REASON = "automatic repair interrupted by a plugin unlo
  * unload records its first attempt again rather than spending a long run's
  * whole budget across hours of independent reloads.
  */
-export const STABLE_RUN_MS = 600_000
+const STABLE_RUN_MS = 600_000
 
 /** Persisted proof that a host unload interrupted an active run. */
-export interface AutoResumeMarker {
+interface AutoResumeMarker {
   at: number
   attempts: number
   reason: string
@@ -94,7 +94,7 @@ function backgroundRunRegistry(): BackgroundRunRegistry {
 const { active, outcomes } = backgroundRunRegistry()
 
 /** Stable key for one repository plan, independent of the invoking session. */
-export function backgroundRunKey(root: string, slug: string): string {
+function backgroundRunKey(root: string, slug: string): string {
   return `${root}\u0000${slug}`
 }
 
@@ -108,7 +108,7 @@ function autoResumePath(root: string, slug: string): string {
  * Only a missing file or unparsable content reads as absent; any other read
  * failure (such as EACCES) throws so an interrupted run is never skipped silently.
  */
-export function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | undefined {
+function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | undefined {
   let text: string
   try {
     text = readFileSync(autoResumePath(root, slug), "utf8")
@@ -142,11 +142,7 @@ export function readAutoResumeMarker(root: string, slug: string): AutoResumeMark
  * temporary file and renamed into place, so a reader never sees a partial
  * marker. Returns false, leaving no temporary file, when the write fails.
  */
-export function writeAutoResumeMarker(
-  root: string,
-  slug: string,
-  marker: AutoResumeMarker,
-): boolean {
+function writeAutoResumeMarker(root: string, slug: string, marker: AutoResumeMarker): boolean {
   const path = autoResumePath(root, slug)
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
@@ -170,7 +166,7 @@ function discardTemporary(path: string): void {
 }
 
 /** Remove a marker after a resumed run is admitted or a manual run takes ownership. */
-export function clearAutoResumeMarker(root: string, slug: string): void {
+function clearAutoResumeMarker(root: string, slug: string): void {
   rmSync(autoResumePath(root, slug), { force: true })
 }
 
@@ -180,7 +176,7 @@ export function clearAutoResumeMarker(root: string, slug: string): void {
  * attempts its marker already recorded so the reload budget accumulates; a
  * manual start leaves it at zero and therefore resets the budget.
  */
-export function trackBackgroundRun(
+function trackBackgroundRun(
   plan: { root: string; slug: string },
   controller: AbortController,
   outcome: Promise<string>,
@@ -211,7 +207,7 @@ export function trackBackgroundRun(
 }
 
 /** Last started outcome for a plan, retained after settlement for deterministic observation. */
-export function backgroundRunOutcome(key: string): Promise<string> | undefined {
+function backgroundRunOutcome(key: string): Promise<string> | undefined {
   return outcomes.get(key)?.outcome
 }
 
@@ -221,16 +217,13 @@ export function backgroundRunOutcome(key: string): Promise<string> | undefined {
  * it, its marker write failed, or the plan's latest run is another one. Read it
  * synchronously when the outcome settles, before its owner drains the entry.
  */
-export function backgroundRunResumeAttempts(
-  key: string,
-  outcome: Promise<string>,
-): number | undefined {
+function backgroundRunResumeAttempts(key: string, outcome: Promise<string>): number | undefined {
   const run = outcomes.get(key)
   return run?.outcome === outcome ? run.resumeAttempts : undefined
 }
 
 /** Prevent a second setup pass from starting the same plan while its resumed run is active. */
-export function backgroundRunActive(key: string): boolean {
+function backgroundRunActive(key: string): boolean {
   return active.has(key)
 }
 
@@ -245,7 +238,7 @@ function ownedRuns(registry: Map<string, BackgroundRun>, owner: object): [string
  * untouched. A run already aborted for an unload is skipped, so repeated calls
  * before it settles record one reload attempt rather than inflating the budget.
  */
-export function abortBackgroundRuns(owner: object): void {
+function abortBackgroundRuns(owner: object): void {
   for (const [key] of ownedRuns(active, owner)) {
     abortBackgroundRun(key)
   }
@@ -260,7 +253,7 @@ export function abortBackgroundRuns(owner: object): void {
  * already aborted, so its settlement keeps the marker. The reason is always
  * {@link UNLOAD_REASON}, which the next instance's auto-resume recognises.
  */
-export function abortBackgroundRun(key: string): void {
+function abortBackgroundRun(key: string): void {
   const run = active.get(key)
   if (!run || run.reloadAborted) {
     return
@@ -288,7 +281,7 @@ export function abortBackgroundRun(key: string): void {
  * then forgotten, and only while they still map to the drained run, so a newer
  * run another instance admitted for the same plan stays tracked.
  */
-export async function drainBackgroundRuns(owner: object): Promise<void> {
+async function drainBackgroundRuns(owner: object): Promise<void> {
   // Every active run is also its plan's latest recorded run.
   const drained = ownedRuns(outcomes, owner)
   await Promise.allSettled(drained.map(([, run]) => run.outcome))
@@ -301,3 +294,21 @@ export async function drainBackgroundRuns(owner: object): Promise<void> {
     }
   }
 }
+
+export {
+  UNLOAD_REASON,
+  SELF_REPAIR_REASON,
+  STABLE_RUN_MS,
+  backgroundRunKey,
+  readAutoResumeMarker,
+  writeAutoResumeMarker,
+  clearAutoResumeMarker,
+  trackBackgroundRun,
+  backgroundRunOutcome,
+  backgroundRunResumeAttempts,
+  backgroundRunActive,
+  abortBackgroundRuns,
+  abortBackgroundRun,
+  drainBackgroundRuns,
+}
+export type { AutoResumeMarker }

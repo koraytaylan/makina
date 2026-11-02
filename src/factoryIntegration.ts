@@ -52,7 +52,7 @@ function integrationBudgetFailure(
  * stalled round and leave any pending fix unjudged; the round ceiling still
  * bounds a fix no complete review ever judges.
  */
-export function settleFixProgress(
+function settleFixProgress(
   progress: IntegrationProgress,
   result: Extract<IntegrationRound, { kind: "fix" }>,
 ): void {
@@ -181,7 +181,7 @@ async function settleAcceptedRound(
  * the amended plan, never the caller's superseded copy, and an acceptance
  * returns the plan it was accepted against for completion and landing.
  */
-export function runIntegrationRounds(
+function runIntegrationRounds(
   runDeps: FactoryDeps,
   checkpoint: Checkpoint,
   integrationWorktree: string,
@@ -277,3 +277,5 @@ async function recoverLostIntegrationSession(options: {
     detail: `role sessions disappeared ${recoveries} consecutive times at round ${round} after all tasks were accepted; the host keeps deleting the run's session family, so a fresh invocation or a durable host session is required`,
   }
 }
+
+export { settleFixProgress, runIntegrationRounds }

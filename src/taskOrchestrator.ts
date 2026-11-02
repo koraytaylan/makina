@@ -32,14 +32,14 @@ import type { Gate, TaskCheckpoint } from "./types.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
 
 /** Bound supplemental coordinator instructions independently of task duration. */
-export const TASK_INSTRUCTIONS_LIMIT = 4000
+const TASK_INSTRUCTIONS_LIMIT = 4000
 
 /**
  * How long the coordinator's model may keep its turn open after the task reached a verified
  * terminal outcome. The outcome is already authoritative, so the turn is only owed a final
  * report; past this bound the host interrupts it instead of waiting for a model that never ends.
  */
-export const TERMINAL_SUMMARY_GRACE_MS = 120_000
+const TERMINAL_SUMMARY_GRACE_MS = 120_000
 
 /**
  * How long a non-terminal coordinator may go without any `makina_task` action in flight
@@ -47,13 +47,13 @@ export const TERMINAL_SUMMARY_GRACE_MS = 120_000
  * continuously; one that waits or polls on its own (for example a busy loop in a code tool
  * running inside the host) only burns host resources.
  */
-export const TASK_IDLE_LIMIT_MS = 600_000
+const TASK_IDLE_LIMIT_MS = 600_000
 
 /** Idle interruptions tolerated per coordinator before the task fails rather than re-prompt again. */
-export const MAX_IDLE_RESTARTS = 2
+const MAX_IDLE_RESTARTS = 2
 
 /** An active task conversation that drives its own scoped tools and owns its role children. */
-export interface TaskOrchestrator {
+interface TaskOrchestrator {
   api: SessionApi
   id: string
   parentId: string
@@ -84,7 +84,7 @@ export interface TaskOrchestrator {
 }
 
 /** Host-verified state returned after one task-orchestrator tool call. */
-export interface TaskProgress {
+interface TaskProgress {
   stage: Exclude<TaskCheckpoint["stage"], "registered">
   done: boolean
   evidence: string
@@ -92,7 +92,7 @@ export interface TaskProgress {
 }
 
 /** The task's host-owned state machine; only its bound orchestrator may advance it. */
-export interface TaskDriver {
+interface TaskDriver {
   initial: TaskProgress
   advance: (instructions: string, signal: AbortSignal) => Promise<TaskProgress>
   /** Optional repair takeover; ordinary implementation tasks retain their read-only consultation. */
@@ -130,7 +130,7 @@ function activeTasks(): Map<string, ActiveTask> {
  * run signal (`turns.signal`), so a run stop cancels in-flight prompts and gates even when the
  * host cannot interrupt the coordinator's tool call.
  */
-export async function executeTaskAction(
+async function executeTaskAction(
   sessionId: string,
   input: unknown,
   signal: AbortSignal,
@@ -261,7 +261,7 @@ async function performTaskAction(
  * `cleanupError` holds the finish failure and the message names both, the
  * driver failure first, so the caller can retry the finish.
  */
-export class TaskOrchestratorFailure extends Error {
+class TaskOrchestratorFailure extends Error {
   readonly coordinatorFinished: boolean
   readonly cleanupError?: unknown
 
@@ -280,7 +280,7 @@ export class TaskOrchestratorFailure extends Error {
 }
 
 /** A driven task's verified terminal result. */
-export interface TaskDriveResult {
+interface TaskDriveResult {
   outcome: { ok: boolean; detail: string }
   summary: string
   /**
@@ -297,7 +297,7 @@ export interface TaskDriveResult {
  * @returns The verified outcome, including one an in-flight action recorded after the coordinator drive failed, carrying any coordinator finish failure as {@link TaskDriveResult.cleanupError}.
  * @throws {TaskOrchestratorFailure} When the driver failed before the task reached a verified terminal outcome, recording whether the coordinator finish was confirmed.
  */
-export async function driveTaskOrchestrator(
+async function driveTaskOrchestrator(
   task: TaskOrchestrator,
   driver: TaskDriver,
 ): Promise<TaskDriveResult> {
@@ -439,7 +439,7 @@ function coordinatorTurn(
 }
 
 /** Advertise the current task stage both in the subagent list and to the main coordinator. */
-export async function orchestratorStage(task: TaskOrchestrator, stage: string): Promise<void> {
+async function orchestratorStage(task: TaskOrchestrator, stage: string): Promise<void> {
   await taskSessionTitle(
     task.api,
     task.parentId,
@@ -580,7 +580,7 @@ function outcomeStage(outcome: { ok: boolean; stopped?: boolean }): "done" | "fa
 }
 
 /** Report the actual task outcome and the active orchestrator's own final reply, not a new relay turn. */
-export async function finishTaskOrchestrator(
+async function finishTaskOrchestrator(
   task: TaskOrchestrator,
   outcome: { ok: boolean; detail: string; stopped?: boolean },
   summary: string,
@@ -595,3 +595,16 @@ export async function finishTaskOrchestrator(
     { childSessionID: task.id, task: task.slug, role: "orchestrator", stage },
   )
 }
+
+export {
+  TASK_INSTRUCTIONS_LIMIT,
+  TERMINAL_SUMMARY_GRACE_MS,
+  TASK_IDLE_LIMIT_MS,
+  MAX_IDLE_RESTARTS,
+  executeTaskAction,
+  TaskOrchestratorFailure,
+  driveTaskOrchestrator,
+  orchestratorStage,
+  finishTaskOrchestrator,
+}
+export type { TaskOrchestrator, TaskProgress, TaskDriver, TaskDriveResult }

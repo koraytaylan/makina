@@ -25,7 +25,7 @@ import { invokingLocation, registerMakinaCommands } from "./tuiCommand.ts"
  * and of any plan approval proving in the background. Unrelated sessions are
  * never interrupted.
  */
-export function registerStopCommand(context: TuiContext): void {
+function registerStopCommand(context: TuiContext): void {
   registerMakinaCommands(context, [
     {
       id: "makina.stop",
@@ -162,3 +162,5 @@ async function stopRoot(context: TuiContext): Promise<{ root?: string; probeErro
     return { probeError: errorMessage(error) }
   }
 }
+
+export { registerStopCommand }

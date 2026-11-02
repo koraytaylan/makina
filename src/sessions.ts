@@ -28,7 +28,7 @@ import type { Gate, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
 
 /** Host session capabilities used by commands and factory roles; no transport is assumed. */
-export interface SessionApi {
+interface SessionApi {
   /**
    * Create a session bound to `spec.directory` with its parent, rules and model. A host
    * without `move` must set `bindsCheckoutAtCreate`, so the create itself places the session.
@@ -104,24 +104,22 @@ export interface SessionApi {
 }
 
 /** Host attachments core forwards from a command to the same host's prompt. */
-export type PromptAttachments = Partial<
-  Readonly<Record<"files" | "skills" | "agents", readonly object[]>>
->
+type PromptAttachments = Partial<Readonly<Record<"files" | "skills" | "agents", readonly object[]>>>
 
 /** One prompt admission's input. */
-export type PromptInput = Parameters<SessionApi["prompt"]>[0]
+type PromptInput = Parameters<SessionApi["prompt"]>[0]
 
 /** A slash-command invocation as core reads it: its session, delivery and prompt. */
-export type CommandRequest = Readonly<Pick<PromptInput, "sessionID" | "delivery">> & {
+type CommandRequest = Readonly<Pick<PromptInput, "sessionID" | "delivery">> & {
   readonly prompt: Readonly<Pick<PromptInput, "text">> & PromptAttachments
 }
 
 /** Frame stamped on final reports the invoking agent relays to the user. */
-export const REPORT_FRAME =
+const REPORT_FRAME =
   "[makina final report — relay the report below to the user. Nothing further is requested: do not research, implement, or write anything in response.]"
 
 /** Frame stamped on command notices that are displayed without requesting model work. */
-export const NOTICE_FRAME = "[makina notice — informational only; no action is requested.]"
+const NOTICE_FRAME = "[makina notice — informational only; no action is requested.]"
 
 /** Frame stamped on role progress milestones published into the invoking turn. */
 const ACTIVITY_FRAME = "[makina activity — informational only; the host owns execution]"
@@ -176,7 +174,7 @@ interface Notifier {
 }
 
 /** Bind framed report delivery to one session; delivery defaults to steering its conversation. */
-export function notifier(
+function notifier(
   api: Pick<SessionApi, "prompt" | "synthetic">,
   sessionId: string,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
@@ -210,7 +208,7 @@ export function notifier(
 }
 
 /** Bound prompt admission without waiting for the model or its long-running tools to finish. */
-export async function admitSessionPrompt(
+async function admitSessionPrompt(
   api: Pick<SessionApi, "prompt">,
   input: PromptInput,
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
@@ -224,17 +222,17 @@ export async function admitSessionPrompt(
  * failed-turn, lost-session, no-reply and interrupted subclasses that
  * distinguish terminal from fresh-session-recoverable outcomes.
  */
-export class TransientError extends Error {}
+class TransientError extends Error {}
 
 /** An explicit failed host/model turn: preserve its diagnostic without re-observing or resubmitting it. */
-export class SessionTurnError extends TransientError {}
+class SessionTurnError extends TransientError {}
 
 /**
  * A bound role session no longer exists (the host deleted or replaced it).
  * Retrying the same conversation cannot recover it; the owning stage must
  * retry with a fresh role session instead.
  */
-export class SessionLostError extends TransientError {}
+class SessionLostError extends TransientError {}
 
 /**
  * A bound session stayed alive but never delivered a terminal assistant reply
@@ -242,17 +240,17 @@ export class SessionLostError extends TransientError {}
  * mid-tool-call, so the owning stage retries in a fresh session instead of
  * failing the whole run.
  */
-export class SessionNoReplyError extends TransientError {}
+class SessionNoReplyError extends TransientError {}
 
 /** A session turn the host cancellation interrupted: fallout of a stop, not a role failure. */
-export class SessionInterruptedError extends TransientError {}
+class SessionInterruptedError extends TransientError {}
 
 /**
  * Host diagnostic shapes that mean the session itself is gone, never a generic 404.
  * The `cause` chain is walked iteratively with a visited set, so a cyclic chain
  * terminates instead of replacing the real diagnostic with a stack overflow.
  */
-export function isSessionLostError(value: unknown): boolean {
+function isSessionLostError(value: unknown): boolean {
   const visited = new Set<object>()
   let node = value
   while (node && typeof node === "object" && !visited.has(node)) {
@@ -314,10 +312,10 @@ function throwIfSessionLost(error: unknown, sessionId: string): void {
 }
 
 /** The one report-recovery request for a turn whose admitted request a compaction hid. */
-export const COMPACTED_REPORT_REQUEST =
+const COMPACTED_REPORT_REQUEST =
   "This conversation was compacted while your previous turn ran, so the host cannot match that turn's final reply to its request. Do not start new work. Reply now with only the final report your previous turn ended with, in exactly the format its request required."
 /** Bound for one host session request (lookup, move, admission); it never bounds role work itself. */
-export const HOST_REQUEST_TIMEOUT_MS = 30_000
+const HOST_REQUEST_TIMEOUT_MS = 30_000
 const HOST_REQUEST_TIMEOUT_MESSAGE = "host request timed out"
 const LOST_SESSION_TAG_PATTERN = /^Session\.?NotFound(?:Error)?$/u
 // A message may lead with the host tag ("Session.NotFoundError: ses_1"), but a
@@ -336,7 +334,7 @@ const MOVE_UNAVAILABLE_REFUSAL = "refused: host cannot move role children into t
 /** Refusal raised when the host cannot give a role child an isolated build environment. */
 const ENVIRONMENT_UNAVAILABLE_REFUSAL = "refused: host cannot isolate role child build environments"
 /** Message of every {@link SessionInterruptedError} raised for a cancelled turn. */
-export const TURN_INTERRUPTED_MESSAGE = "session turn interrupted"
+const TURN_INTERRUPTED_MESSAGE = "session turn interrupted"
 /** Lowest HTTP status in the client-error (4xx) class. */
 const HTTP_CLIENT_ERROR_MIN = 400
 /** Lowest HTTP status in the server-error (5xx) class. */
@@ -349,7 +347,7 @@ const activityWarnings = new WeakMap<SessionApi, Map<string, Set<string>>>()
 const roleEnvironments = new WeakMap<SessionApi, Map<string, () => Promise<void>>>()
 
 /** Consume bounded, deduplicated delivery diagnostics without changing execution outcomes. */
-export function takeActivityWarnings(api: SessionApi, parentId: string): string[] {
+function takeActivityWarnings(api: SessionApi, parentId: string): string[] {
   const sessions = activityWarnings.get(api)
   const warnings = [...(sessions?.get(parentId) ?? [])]
   sessions?.delete(parentId)
@@ -357,11 +355,7 @@ export function takeActivityWarnings(api: SessionApi, parentId: string): string[
 }
 
 /** Fold nested-task diagnostics into the main coordinator's final report. */
-export function forwardActivityWarnings(
-  api: SessionApi,
-  childId: string,
-  parentId: string,
-): string[] {
+function forwardActivityWarnings(api: SessionApi, childId: string, parentId: string): string[] {
   const warnings = takeActivityWarnings(api, childId)
   for (const warning of warnings) {
     recordActivityWarning(api, parentId, warning)
@@ -392,7 +386,7 @@ function describeHostError(error: unknown): string {
 }
 
 /** Read the selected parent model without ever falling back to a catalog default. */
-export async function selectedSessionModel(api: SessionApi, sessionId: string): Promise<string> {
+async function selectedSessionModel(api: SessionApi, sessionId: string): Promise<string> {
   const info = await boundedHostRequest(
     (signal) => api.get({ sessionID: sessionId }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
@@ -418,7 +412,7 @@ export async function selectedSessionModel(api: SessionApi, sessionId: string): 
  * @throws {Error} A `refused:` error for a missing selection or an unavailable model;
  * an unavailable configured override names its factory.toml entry.
  */
-export async function resolveRoleModels<Role extends ModelRole>(options: {
+async function resolveRoleModels<Role extends ModelRole>(options: {
   api: SessionApi
   sessionId: string
   roles: readonly Role[]
@@ -450,7 +444,7 @@ export async function resolveRoleModels<Role extends ModelRole>(options: {
 }
 
 /** Publish visible progress into the existing turn, never as separate queued model turns. */
-export async function roleMilestone(
+async function roleMilestone(
   api: SessionApi,
   parentId: string,
   text: string,
@@ -477,14 +471,14 @@ const ACTIVITY_HEARTBEAT_MINUTES = 10
 const ACTIVITY_HEARTBEAT_MS =
   ACTIVITY_HEARTBEAT_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
 /** Host progress for the tool call an activity belongs to. */
-export type ProgressUpdate = (update: Record<string, unknown>) => Promise<void>
+type ProgressUpdate = (update: Record<string, unknown>) => Promise<void>
 /**
  * Keep a long host-owned tool call observable. Progress is reported
  * immediately; with `notify`, a visible milestone follows at each interval tick.
  * Location liveness needs no help here: a running tool call is execution, which
  * keeps its host location loaded.
  */
-export function startActivityHeartbeat(
+function startActivityHeartbeat(
   api: SessionApi,
   sessionId: string,
   text: string,
@@ -527,7 +521,7 @@ export function startActivityHeartbeat(
 }
 
 /** Role results return through the active task tool; self-queued synthetic inputs would break its loop. */
-export function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
+function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
   const scoped = new Proxy(api, {
     get(target, key) {
       if (key === "synthetic") {
@@ -552,7 +546,7 @@ export function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi
 }
 
 /** Rename a task child without allowing an activity-delivery failure to change its outcome. */
-export async function taskSessionTitle(
+async function taskSessionTitle(
   api: SessionApi,
   parentId: string,
   sessionId: string,
@@ -588,7 +582,7 @@ function messageText(message: Message): string {
 }
 
 /** An assistant reply selected for one prompt, with the provider's finish reason when reported. */
-export interface AssistantReply {
+interface AssistantReply {
   id: string
   text: string
   finish?: string
@@ -633,7 +627,7 @@ function extractAssistantText(messages: readonly TranscriptMessage[]): Assistant
  * the context (hosts that reshape injected text); with an admission ID that is not
  * found it returns undefined rather than guess.
  */
-export function extractReplyAfter(
+function extractReplyAfter(
   messages: readonly TranscriptMessage[],
   promptText: string,
   promptId?: string,
@@ -668,7 +662,7 @@ function turnWindow(
 }
 
 /** Explicit model, worktree location, and permissions for a host-created child role session. */
-export interface SpawnOptions {
+interface SpawnOptions {
   parentID: string
   title: string
   directory: string
@@ -690,7 +684,7 @@ export interface SpawnOptions {
 }
 
 /** Spawn a role subagent session on the configured model. */
-export async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<string> {
+async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<string> {
   if (typeof options.model !== "string" || options.model.trim() === "") {
     throw new Error(
       "refused: spawning a model-less child session — pass the role's configured model (a model-less session runs on an arbitrary catalog default)",
@@ -878,7 +872,7 @@ async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promi
  * the command with a timeout instead of blocking it forever.
  * @throws {Error} When the lookup times out, is cancelled, or reports no directory.
  */
-export async function sessionLocation(
+async function sessionLocation(
   api: Pick<SessionApi, "get">,
   sessionId: string,
   signal?: AbortSignal,
@@ -902,7 +896,7 @@ export async function sessionLocation(
  * bounded host lookup at once instead of waiting out its timeout.
  * @throws {Error} When the lookup fails, times out or is cancelled, or the location is not in Git.
  */
-export async function sessionCheckoutRoot(
+async function sessionCheckoutRoot(
   api: Pick<SessionApi, "get">,
   sessionId: string,
   signal?: AbortSignal,
@@ -933,7 +927,7 @@ async function moveSessionToDirectory(
  * child bound at create, so neither is admitted into a checkout the host did not confirm.
  * @throws {Error} A `refused:` error naming the session when the host reports another directory.
  */
-export async function verifySessionDirectory(
+async function verifySessionDirectory(
   api: Pick<SessionApi, "get">,
   sessionId: string,
   directory: string,
@@ -946,7 +940,7 @@ export async function verifySessionDirectory(
 }
 
 /** Stop a child and retain its inspectable transcript before announcing its completion. */
-export async function finishRoleSession(
+async function finishRoleSession(
   api: SessionApi,
   parentId: string,
   sessionId: string,
@@ -991,7 +985,7 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
 }
 
 /** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */
-export interface PromptOptions {
+interface PromptOptions {
   /** Forward original request attachments without changing their text offsets. */
   attachments?: PromptAttachments
   /** Transient (model/network) retries; these never consume the developer retry or merge budget. */
@@ -1018,7 +1012,7 @@ export interface PromptOptions {
  * Bound one host request or long-poll slice (or a short composite of them),
  * clearing its timer on every outcome; never role work itself.
  */
-export async function boundedHostRequest<T>(
+async function boundedHostRequest<T>(
   work: (signal: AbortSignal) => Promise<T>,
   timeoutMs: number,
   message = HOST_REQUEST_TIMEOUT_MESSAGE,
@@ -1057,7 +1051,7 @@ export async function boundedHostRequest<T>(
 }
 
 /** Default bound on one role prompt: a model still looping after this long is not converging. */
-export const ROLE_TURN_LIMIT_MS = 14_400_000
+const ROLE_TURN_LIMIT_MS = 14_400_000
 
 /**
  * Submit a prompt to a session, wait for the turn to end, and return the
@@ -1069,7 +1063,7 @@ export const ROLE_TURN_LIMIT_MS = 14_400_000
  * @throws {TransientError} When the initial attempt and all retries fail.
  * @throws {SessionTurnError} When the host reports a terminal turn failure or rejects a permanent request.
  */
-export async function promptAndExtract(
+async function promptAndExtract(
   api: SessionApi,
   sessionId: string,
   text: string,
@@ -1449,4 +1443,47 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return delay(ms, undefined, { signal }).catch(() => {
     throw new SessionInterruptedError(TURN_INTERRUPTED_MESSAGE)
   })
+}
+
+export {
+  REPORT_FRAME,
+  NOTICE_FRAME,
+  notifier,
+  admitSessionPrompt,
+  TransientError,
+  SessionTurnError,
+  SessionLostError,
+  SessionNoReplyError,
+  SessionInterruptedError,
+  isSessionLostError,
+  COMPACTED_REPORT_REQUEST,
+  HOST_REQUEST_TIMEOUT_MS,
+  TURN_INTERRUPTED_MESSAGE,
+  takeActivityWarnings,
+  forwardActivityWarnings,
+  selectedSessionModel,
+  resolveRoleModels,
+  roleMilestone,
+  startActivityHeartbeat,
+  taskRoleApi,
+  taskSessionTitle,
+  extractReplyAfter,
+  spawnSession,
+  sessionLocation,
+  sessionCheckoutRoot,
+  verifySessionDirectory,
+  finishRoleSession,
+  boundedHostRequest,
+  ROLE_TURN_LIMIT_MS,
+  promptAndExtract,
+}
+export type {
+  SessionApi,
+  PromptAttachments,
+  PromptInput,
+  CommandRequest,
+  ProgressUpdate,
+  AssistantReply,
+  SpawnOptions,
+  PromptOptions,
 }

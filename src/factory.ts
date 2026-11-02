@@ -60,8 +60,7 @@ import { tokenRecorder } from "./tokenUsage.ts"
 import type { Checkpoint, Plan } from "./types.ts"
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */
-export const INTERRUPTED_BEFORE_START =
-  "stopped safely before starting: implementation was interrupted"
+const INTERRUPTED_BEFORE_START = "stopped safely before starting: implementation was interrupted"
 
 /**
  * Separator placed before the activity delivery warnings appended to a settled
@@ -69,20 +68,20 @@ export const INTERRUPTED_BEFORE_START =
  * the warnings, so a consumer splitting off trailing notes must split at
  * whichever of the two prefixes comes first.
  */
-export const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
+const ACTIVITY_WARNINGS_PREFIX = "\nActivity delivery warning(s): "
 
 /**
  * A run refused before admission; `repairable` when the refusal names a defect
  * of the plan that the repair workflow may correct (see {@link AdmissionOutcome}).
  */
-export interface AdmissionRefusal {
+interface AdmissionRefusal {
   kind: "refused"
   message: string
   repairable: boolean
 }
 
 /** Either a refusal returned before admission or a started run whose promise settles with its report. */
-export type FactoryStart = AdmissionRefusal | { kind: "started"; outcome: Promise<string> }
+type FactoryStart = AdmissionRefusal | { kind: "started"; outcome: Promise<string> }
 
 /** A refusal no plan repair can correct. */
 function unrepairable(message: string): AdmissionRefusal {
@@ -173,7 +172,7 @@ async function refusalOf(
  * @throws {LockHeldError} When the plan's run lock is live or contested.
  * @throws {Error} When model resolution or post-lock setup fails.
  */
-export async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
+async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
   if (deps.signal?.aborted) {
     return unrepairable(INTERRUPTED_BEFORE_START)
   }
@@ -243,7 +242,7 @@ const ACTIVE_RUN_PHASES: ReadonlySet<Checkpoint["phase"]> = new Set([
 ])
 
 /** The stop cause recorded for a run whose host process ended before it settled. */
-export const ABANDONED_RUN_CAUSE = "interrupted: the host process ended before the run settled"
+const ABANDONED_RUN_CAUSE = "interrupted: the host process ended before the run settled"
 
 /**
  * Under a freshly acquired run lock no live run owns the plan, so a checkpoint
@@ -267,7 +266,7 @@ async function settleAbandonedRun(deps: FactoryDeps): Promise<void> {
 }
 
 /** Separator placed before the note that a settled run could not release its lock. */
-export const LOCK_RELEASE_FAILED_PREFIX = "\nRun lock release failed: "
+const LOCK_RELEASE_FAILED_PREFIX = "\nRun lock release failed: "
 
 /**
  * Release a settled run's lock without letting a release failure replace the
@@ -405,7 +404,7 @@ async function admitLockedRun(
  * {@link startFactory} before this resolves.
  * @throws {Error} When lock acquisition or host lifecycle operations fail.
  */
-export async function runFactory(deps: FactoryDeps): Promise<string> {
+async function runFactory(deps: FactoryDeps): Promise<string> {
   const start = await startFactory(deps)
   return start.kind === "refused" ? start.message : start.outcome
 }
@@ -767,3 +766,12 @@ async function registerIntegrationWorktree(
 }
 
 export type { FactoryDeps } from "./factoryContext.ts"
+export {
+  INTERRUPTED_BEFORE_START,
+  ACTIVITY_WARNINGS_PREFIX,
+  startFactory,
+  ABANDONED_RUN_CAUSE,
+  LOCK_RELEASE_FAILED_PREFIX,
+  runFactory,
+}
+export type { AdmissionRefusal, FactoryStart }

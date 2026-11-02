@@ -10,7 +10,7 @@ const FACTORY_CONFIGURATION = "factory configuration"
  * Parse approval-bound commands; packet location, never a worker, assigns their scope.
  * @param field The authored key being parsed, so every error names the key the author wrote.
  */
-export function parsePlanChecks(
+function parsePlanChecks(
   value: unknown,
   scope: "task" | "integration",
   field = "checks",
@@ -56,7 +56,7 @@ function repeatedNames(gates: readonly Gate[]): string[] {
 }
 
 /** Merge approved packet and configured task checks without replacing conflicting commands. */
-export function taskChecks(task: Task, config: FactoryConfig): Gate[] {
+function taskChecks(task: Task, config: FactoryConfig): Gate[] {
   return withSetup(
     mergeChecks(
       config.gates.filter((gate) => gate.scope === "task"),
@@ -73,7 +73,7 @@ export function taskChecks(task: Task, config: FactoryConfig): Gate[] {
  * a task's `touches` are mutation hints, not a dependency closure, so a proof
  * without a declared closure is never cached and reruns every round.
  */
-export function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
+function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
   // Task-local names may repeat with different commands; keep each command rather than aliasing it.
   const packetChecks = plan.tasks
     .filter((task) => !task.gated)
@@ -121,7 +121,7 @@ function withTaskChecks(base: Gate[], task: Task, config: FactoryConfig): Gate[]
  * already name. A task is accepted against them as well, so an implementer
  * sees integration's verdict before its work leaves the task.
  */
-export function planWideTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
+function planWideTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
   const own = new Set(taskChecks(task, config).map((gate) => gate.name))
   const planWide = withSetup(
     mergeChecks(config.gates, plan.checks ?? [], FACTORY_CONFIGURATION),
@@ -132,12 +132,12 @@ export function planWideTaskChecks(plan: Plan, task: Task, config: FactoryConfig
 }
 
 /** Every gate a task is accepted against: its own checks first, then the plan-wide gates. */
-export function acceptanceChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
+function acceptanceChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
   return [...taskChecks(task, config), ...planWideTaskChecks(plan, task, config)]
 }
 
 /** Takeover architects retain the current packet's advertised names as well as broader proofs. */
-export function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
+function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
   return withTaskChecks(architectBaseChecks(plan, config), task, config)
 }
 
@@ -169,12 +169,12 @@ function mergeChecks(base: Gate[], approved: Gate[], baseSource: string): Gate[]
 }
 
 /** Runnable work not yet accepted: the scope of every execution-readiness witness. */
-export function pendingTasks(plan: Pick<Plan, "tasks">): Task[] {
+function pendingTasks(plan: Pick<Plan, "tasks">): Task[] {
   return plan.tasks.filter((task) => !task.gated && task.status !== "done")
 }
 
 /** Reject missing executable authority before spending workers or mutating repository state. */
-export function verificationIssue(plan: Plan, config: FactoryConfig): string | undefined {
+function verificationIssue(plan: Plan, config: FactoryConfig): string | undefined {
   try {
     // Built once, after the first missing-proof check, so that refusal keeps precedence over conflicts.
     let base: Gate[] | undefined
@@ -192,4 +192,15 @@ export function verificationIssue(plan: Plan, config: FactoryConfig): string | u
     return errorMessage(error)
   }
   return undefined
+}
+
+export {
+  parsePlanChecks,
+  taskChecks,
+  integrationChecks,
+  planWideTaskChecks,
+  acceptanceChecks,
+  architectTaskChecks,
+  pendingTasks,
+  verificationIssue,
 }

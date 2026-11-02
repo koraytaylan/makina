@@ -162,7 +162,7 @@ function nativeAdmissions(native: PluginContext["session"]) {
  * whose tool and command editors capture every registration by name and record each
  * declared tool namespace in order; wrap it in {@link withPluginHooks} before setup.
  */
-export function pluginRegistry<T extends { name: string } = Info>(base: Record<string, unknown>) {
+function pluginRegistry<T extends { name: string } = Info>(base: Record<string, unknown>) {
   const tools = new Map<string, T>()
   const commands = new Map<string, CommandDefinition>()
   const namespaces: unknown[] = []
@@ -191,7 +191,7 @@ export function pluginRegistry<T extends { name: string } = Info>(base: Record<s
  * A minimal core host over `api` that can neither move a session nor keep a
  * location loaded; it records every tool and command registration in order.
  */
-export function makinaHost(api: SessionApi, directory: string) {
+function makinaHost(api: SessionApi, directory: string) {
   const registrations: string[] = []
   const tools = new Map<string, MakinaTool>()
   const commands = new Map<string, MakinaCommand>()
@@ -287,7 +287,7 @@ function nativeToolDomain(tool: PluginContext["tool"], natives: Record<string, M
 }
 
 /** A native-shaped plugin host: environment changes must flow through public hooks and a real shell. */
-export function withPluginHooks(context: PluginContext) {
+function withPluginHooks(context: PluginContext) {
   const callbacks = new Set<ShellCallback>()
   const { session, admit } = nativeAdmissions(context.session)
   const environments: ShellEnvironment[] = []
@@ -347,3 +347,5 @@ function executeShell(event: ShellCreateBefore): Promise<string> {
     )
   })
 }
+
+export { pluginRegistry, makinaHost, withPluginHooks }

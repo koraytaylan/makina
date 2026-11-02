@@ -27,7 +27,7 @@ import { sha256Hex } from "./sha256.ts"
  * `.gitattributes` clean filters (`filter.<driver>.clean` runs a program) and
  * eol/autocrlf normalization, so this is not by itself a byte-exact proof.
  */
-export const SNAPSHOT_DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary"]
+const SNAPSHOT_DIFF = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "--binary"]
 
 const READ_CHUNK_BYTES = 65_536
 const MAX_NESTED_REPOSITORY_DEPTH = 8
@@ -36,7 +36,7 @@ const MAX_NESTED_REPOSITORY_DEPTH = 8
  * tree against HEAD and the index against HEAD. Callers frame each stream so
  * staged and unstaged state cannot collide.
  */
-export const DIRTY_STREAMS = [
+const DIRTY_STREAMS = [
   ["status", "--porcelain", "--untracked-files=all", "-z"],
   [...SNAPSHOT_DIFF, "HEAD"],
   [...SNAPSHOT_DIFF, "--cached", "HEAD"],
@@ -57,7 +57,7 @@ const UNBORN_STREAMS = [
 ]
 
 /** Content-free description of one checkout entry; `digest` covers regular-file bytes or a link target. */
-export interface SnapshotEntry {
+interface SnapshotEntry {
   path: string
   kind: "missing" | "file" | "symlink" | "directory" | "special"
   mode?: number
@@ -66,7 +66,7 @@ export interface SnapshotEntry {
 }
 
 /** Feed one length-prefixed record so adjacent streams or files can never alias one another. */
-export function frameRecord(hash: Hash, value: string | Uint8Array): void {
+function frameRecord(hash: Hash, value: string | Uint8Array): void {
   const bytes = typeof value === "string" ? Buffer.from(value) : value
   hash.update(`${bytes.byteLength}:`)
   hash.update(bytes)
@@ -78,7 +78,7 @@ export function frameRecord(hash: Hash, value: string | Uint8Array): void {
  * memory, links record their target, and vanished entries are recorded as
  * missing rather than refused.
  */
-export async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry> {
+async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry> {
   const file = join(root, path)
   // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
   const info = await lstatIfPresent(file)
@@ -114,7 +114,7 @@ async function regularFileEntry(file: string, path: string): Promise<SnapshotEnt
 }
 
 /** The opened path no longer names a regular file, or not the expected one. */
-export class RegularFileMismatchError extends Error {
+class RegularFileMismatchError extends Error {
   /** Status of the handle that was actually opened. */
   readonly info: Stats
 
@@ -125,7 +125,7 @@ export class RegularFileMismatchError extends Error {
 }
 
 /** Status, length and SHA-256 digest of one regular file read through a single handle. */
-export interface RegularFileHash {
+interface RegularFileHash {
   info: Stats
   bytes: number
   digest: Buffer
@@ -142,7 +142,7 @@ export interface RegularFileHash {
  * @throws The open error (for example `ENOENT`, or `ELOOP` for a link), or the
  *   abort reason when `signal` aborts.
  */
-export async function hashRegularFile(
+async function hashRegularFile(
   path: string,
   options: { expected?: Stats; signal?: AbortSignal } = {},
 ): Promise<RegularFileHash> {
@@ -177,7 +177,7 @@ export async function hashRegularFile(
  * untracked nested repositories; ignored dependency/build output is
  * intentionally excluded. Every stream and entry is length-framed.
  */
-export async function checkoutSnapshot(directory: string): Promise<string> {
+async function checkoutSnapshot(directory: string): Promise<string> {
   const hash = createHash("sha256")
   await snapshotRepository(hash, directory, 0)
   return hash.digest("hex")
@@ -190,7 +190,7 @@ export async function checkoutSnapshot(directory: string): Promise<string> {
  * record and from each entry's kind.
  * @throws When the checkout has no HEAD commit or a nested repository is refused.
  */
-export function frameRepository(hash: Hash, directory: string): Promise<void> {
+function frameRepository(hash: Hash, directory: string): Promise<void> {
   return snapshotRepository(hash, directory, 0)
 }
 
@@ -223,7 +223,7 @@ type UntrackedEntryVisitor = (path: string, entry: SnapshotEntry) => Promise<voi
  * top level. `visit` sees each entry after its record is framed and may throw to
  * refuse it, which aborts the fingerprint.
  */
-export async function frameUntrackedEntries(
+async function frameUntrackedEntries(
   hash: Hash,
   directory: string,
   visit: UntrackedEntryVisitor,
@@ -293,15 +293,14 @@ const SHARED_CONTROL_PATHS = [
  */
 const GENERATED_INFO_PATHS = new Set([join("info", "refs")])
 /** Change label for any difference in {@link SHARED_CONTROL_PATHS}. */
-export const SHARED_CONTROL_CHANGE =
-  "repository config, hooks, info, object alternates or shallow state"
+const SHARED_CONTROL_CHANGE = "repository config, hooks, info, object alternates or shallow state"
 /** Ref names cannot contain spaces, so `oid name` lines split unambiguously. */
 const REF_FIELD_SEPARATOR = " "
 const REF_FIELDS = ["objectname", "refname"]
 const REF_FORMAT = `--format=${REF_FIELDS.map((field) => `%(${field})`).join(REF_FIELD_SEPARATOR)}`
 
 /** One registered worktree as a shared-state read observed it. */
-export interface RegisteredWorktree {
+interface RegisteredWorktree {
   /** The checked-out branch ref, or undefined when HEAD is detached (or unborn bare). */
   branch?: string
   /** Git already listed it prunable, or its path no longer existed. */
@@ -314,7 +313,7 @@ export interface RegisteredWorktree {
  * config, hooks, info, object alternates and shallow files. Checkout snapshots cannot see it, because a
  * linked worktree writes it into the common Git directory.
  */
-export interface SharedGitState {
+interface SharedGitState {
   /** Ref name to object ID, including refs/stash and tags. */
   refs: Map<string, string>
   /** Real path (literal when missing) of every registered worktree, detached ones included. */
@@ -328,7 +327,7 @@ export interface SharedGitState {
  * Only entries the host owns concurrently are later excluded, by
  * {@link sharedGitStateChanges}; the read itself records everything.
  */
-export async function sharedGitState(directory: string): Promise<SharedGitState> {
+async function sharedGitState(directory: string): Promise<SharedGitState> {
   const [refsOutput, worktrees, control] = await Promise.all([
     gitOk(directory, ["for-each-ref", REF_FORMAT]),
     listWorktrees(directory),
@@ -349,7 +348,7 @@ export async function sharedGitState(directory: string): Promise<SharedGitState>
  * repository containing `directory`, without listing refs or worktrees; it equals
  * the `control` field {@link sharedGitState} reports for the same state.
  */
-export async function sharedControlDigest(directory: string): Promise<string> {
+async function sharedControlDigest(directory: string): Promise<string> {
   return controlDigest(await gitCommonDir(directory))
 }
 
@@ -377,7 +376,7 @@ async function registeredWorktrees(listing: string): Promise<Map<string, Registe
 }
 
 /** Resolve `path` through links, keeping it literal when it no longer exists. */
-export async function realOrListedPath(path: string): Promise<string> {
+async function realOrListedPath(path: string): Promise<string> {
   return (await resolvedPath(path)).path
 }
 
@@ -395,7 +394,7 @@ function resolvedPath(path: string): Promise<{ path: string; missing: boolean }>
  * witnesses, review batches). It is {@link buildRoot} itself, so the two
  * layouts cannot drift; it stays literal until it first exists.
  */
-export function sharedHostScratchRoot(): Promise<string> {
+function sharedHostScratchRoot(): Promise<string> {
   return realOrListedPath(buildRoot())
 }
 
@@ -471,7 +470,7 @@ async function controlDigest(commonDir: string): Promise<string> {
  * already saw the registration stale, since concurrent host disposals prune
  * those.
  */
-export function sharedGitStateChanges(
+function sharedGitStateChanges(
   before: SharedGitState,
   after: SharedGitState,
   guarded: string,
@@ -516,7 +515,7 @@ export function sharedGitStateChanges(
 }
 
 /** Host-observed checkout identity that a read-only role or a gate sweep must leave untouched. */
-export interface CheckoutState {
+interface CheckoutState {
   head: string
   /** The checked-out branch, or empty when HEAD is detached. */
   branch: string
@@ -525,7 +524,7 @@ export interface CheckoutState {
 }
 
 /** Read a checkout's HEAD, branch, cleanliness and content snapshot, one after another. */
-export async function checkoutState(worktree: string): Promise<CheckoutState> {
+async function checkoutState(worktree: string): Promise<CheckoutState> {
   const head = await revParse(worktree, "HEAD")
   const branch = await currentBranch(worktree)
   const clean = await statusClean(worktree)
@@ -534,7 +533,7 @@ export async function checkoutState(worktree: string): Promise<CheckoutState> {
 }
 
 /** Whether two reads name the same HEAD, branch and checkout content. */
-export function sameCheckout(left: CheckoutState, right: CheckoutState): boolean {
+function sameCheckout(left: CheckoutState, right: CheckoutState): boolean {
   return (
     left.head === right.head && left.branch === right.branch && left.snapshot === right.snapshot
   )
@@ -549,7 +548,7 @@ export function sameCheckout(left: CheckoutState, right: CheckoutState): boolean
  *   false for a dirty `before`, a detached checkout that may not be restored,
  *   or any failure.
  */
-export async function restoreCheckout(
+async function restoreCheckout(
   worktree: string,
   before: CheckoutState,
   options: { allowDetached: boolean },
@@ -571,7 +570,7 @@ export async function restoreCheckout(
  * tracked and non-ignored untracked changes. Callers verify the result.
  * @throws {Error} When any Git step fails.
  */
-export async function forceRestore(worktree: string, branch: string, head: string): Promise<void> {
+async function forceRestore(worktree: string, branch: string, head: string): Promise<void> {
   await gitOk(
     worktree,
     branch ? ["checkout", "--force", branch] : ["checkout", "--force", "--detach", head],
@@ -580,3 +579,26 @@ export async function forceRestore(worktree: string, branch: string, head: strin
   // Without -x, ignored dependency and build output survives.
   await gitOk(worktree, ["clean", "-fd"])
 }
+
+export {
+  SNAPSHOT_DIFF,
+  DIRTY_STREAMS,
+  frameRecord,
+  snapshotEntry,
+  RegularFileMismatchError,
+  hashRegularFile,
+  checkoutSnapshot,
+  frameRepository,
+  frameUntrackedEntries,
+  SHARED_CONTROL_CHANGE,
+  sharedGitState,
+  sharedControlDigest,
+  realOrListedPath,
+  sharedHostScratchRoot,
+  sharedGitStateChanges,
+  checkoutState,
+  sameCheckout,
+  restoreCheckout,
+  forceRestore,
+}
+export type { SnapshotEntry, RegularFileHash, RegisteredWorktree, SharedGitState, CheckoutState }

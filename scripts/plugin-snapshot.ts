@@ -30,13 +30,13 @@ import { runShell } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 
 /** Entry files the host loads: each re-exports one module of the plugin source. */
-export const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
+const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
 /** Directory prefix of a snapshot being assembled; never pointed at by an entry. */
 const STAGING_PREFIX = ".staging-"
 /** Name of the Git archive a snapshot is extracted from. */
 const ARCHIVE_NAME = "snapshot.tar"
 
-export interface SnapshotPaths {
+interface SnapshotPaths {
   /** This checkout, whose committed tree the snapshot exports and whose `node_modules` it links. */
   repository: string
   /** Directory holding one snapshot directory per deployed commit. */
@@ -45,7 +45,7 @@ export interface SnapshotPaths {
   entryDir: string
 }
 
-export function defaultPaths(): SnapshotPaths {
+function defaultPaths(): SnapshotPaths {
   return {
     repository: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
     snapshotHome:
@@ -68,7 +68,7 @@ function entrySource(modulePath: string, comment: string): string {
  * snapshot; an existing snapshot of the same commit is reused. `node_modules` is
  * linked, never copied. Returns the snapshot directory.
  */
-export async function snapshotCommit(paths: SnapshotPaths): Promise<string> {
+async function snapshotCommit(paths: SnapshotPaths): Promise<string> {
   const commit = await revParse(paths.repository, "HEAD")
   const target = join(paths.snapshotHome, commit)
   if (await unlessMissing(readdir(target))) {
@@ -133,7 +133,7 @@ async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Pr
 }
 
 /** Snapshot `HEAD`, pin the entries to it and prune older snapshots. */
-export async function installSnapshot(paths: SnapshotPaths): Promise<string> {
+async function installSnapshot(paths: SnapshotPaths): Promise<string> {
   const previous = await pointedSnapshot(paths)
   const snapshot = await snapshotCommit(paths)
   await pointEntries(
@@ -147,7 +147,7 @@ export async function installSnapshot(paths: SnapshotPaths): Promise<string> {
 }
 
 /** Point the entries back at the checkout, restoring the live-reload behavior. */
-export async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
+async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
   await pointEntries(
     paths,
     join(paths.repository, "src"),
@@ -175,3 +175,6 @@ async function main(argv: readonly string[]): Promise<void> {
 if (import.meta.main) {
   await main(process.argv.slice(2))
 }
+
+export { ENTRY_MODULES, defaultPaths, snapshotCommit, installSnapshot, pointEntriesLive }
+export type { SnapshotPaths }

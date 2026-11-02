@@ -3,10 +3,10 @@ import type { TokenTotals } from "./tokenUsage.ts"
 import type { TaskStatus } from "./types.ts"
 
 /** Canonical task statuses plus the loader's visible fallback for malformed status. */
-export type WaveStatus = TaskStatus | "unknown"
+type WaveStatus = TaskStatus | "unknown"
 
 /** Stable public ordering for all co-occurring unresolved reason codes. */
-export const UNRESOLVED_REASONS = [
+const UNRESOLVED_REASONS = [
   "duplicate-id",
   "unknown-dependency",
   "ambiguous-dependency",
@@ -15,10 +15,10 @@ export const UNRESOLVED_REASONS = [
 ] as const
 
 /** A reason a row cannot be assigned a logical dependency wave. */
-export type UnresolvedReason = (typeof UNRESOLVED_REASONS)[number]
+type UnresolvedReason = (typeof UNRESOLVED_REASONS)[number]
 
 /** Distinct monochrome glyphs; status never influences dependency ordering. */
-export const WAVE_STATUS_GLYPHS: Record<WaveStatus, string> = {
+const WAVE_STATUS_GLYPHS: Record<WaveStatus, string> = {
   todo: "░",
   in_progress: "▓",
   in_review: "▒",
@@ -28,7 +28,7 @@ export const WAVE_STATUS_GLYPHS: Record<WaveStatus, string> = {
 }
 
 /** Structural display input, independent of the dashboard loader. */
-export interface WaveTask {
+interface WaveTask {
   /** Opaque identifier, including empty strings and duplicate occurrences. */
   id: string
   /** Human-readable task title. */
@@ -50,7 +50,7 @@ export interface WaveTask {
 }
 
 /** One input occurrence with complete mode-specific display strings. */
-export interface WaveRow<T extends WaveTask = WaveTask> {
+interface WaveRow<T extends WaveTask = WaveTask> {
   /** Exact input object, never a copy or a duplicate-id replacement. */
   task: T
   /** Zero-based longest-chain depth, present exactly when reasons is empty. */
@@ -68,7 +68,7 @@ export interface WaveRow<T extends WaveTask = WaveTask> {
 }
 
 /** Ready-to-render dependency grouping and width-dependent presentation. */
-export interface TaskWaveView<T extends WaveTask = WaveTask> {
+interface TaskWaveView<T extends WaveTask = WaveTask> {
   /** Chart only when at least one wave and all minimum columns fit. */
   mode: "chart" | "compact"
   /** Aligned W1..Wn labels including trailing column spaces, or empty. */
@@ -94,10 +94,10 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" })
 
 const TIMELINE_SUBTITLE = "Timeline — logical order, not elapsed time"
 /** Heading of the fallback group holding tasks that declare no workstream. */
-export const TIMELINE_UNGROUPED_LABEL = "No workstream"
+const TIMELINE_UNGROUPED_LABEL = "No workstream"
 
 /** One presentation partition of the whole-plan resolved rows. */
-export interface TimelineGroup<T extends WaveTask = WaveTask> {
+interface TimelineGroup<T extends WaveTask = WaveTask> {
   /** Collision-free per-plan collapse-state identity; never displayed. */
   key: string
   /** Truncated heading; exactly "No workstream" for the fallback group. */
@@ -107,7 +107,7 @@ export interface TimelineGroup<T extends WaveTask = WaveTask> {
 }
 
 /** Stateless workstream presentation of a complete plan's dependency layout. */
-export interface TimelineView<T extends WaveTask = WaveTask> {
+interface TimelineView<T extends WaveTask = WaveTask> {
   /** Whole-plan geometry mode, identical to layoutTaskWaves at the same width. */
   mode: "chart" | "compact"
   /** Timeline logical-order explanation for nonempty input, otherwise empty. */
@@ -292,7 +292,7 @@ function resolveNodes(nodes: Node[]): number {
 }
 
 /** Terminal display columns of `value`: wide (CJK, emoji) graphemes count two, combining marks zero. */
-export function displayWidth(value: string): number {
+function displayWidth(value: string): number {
   return Bun.stringWidth(value)
 }
 
@@ -304,7 +304,7 @@ const ELLIPSIS_WIDTH = displayWidth(ELLIPSIS)
  * boundary, so wide characters never overflow the column and no grapheme is
  * split; a nonpositive limit yields the empty string.
  */
-export function truncateLabel(value: string, limit: number): string {
+function truncateLabel(value: string, limit: number): string {
   const budget = Math.max(0, Math.floor(limit))
   if (displayWidth(value) <= budget) {
     return value
@@ -336,7 +336,7 @@ function padLabel(value: string, width: number): string {
  * the label's actual display width, then the glyph run, so the bar starts at
  * its absolute column whatever characters the label contains.
  */
-export function chartBarTail(row: Pick<WaveRow, "label" | "barOffset" | "glyphs">): string {
+function chartBarTail(row: Pick<WaveRow, "label" | "barOffset" | "glyphs">): string {
   if (!row.glyphs) {
     return ""
   }
@@ -344,7 +344,7 @@ export function chartBarTail(row: Pick<WaveRow, "label" | "barOffset" | "glyphs"
 }
 
 /** Shorten a stop or failure cause identically on every TUI surface. */
-export function truncateReason(reason: string): string {
+function truncateReason(reason: string): string {
   return truncateLabel(reason, REASON_LABEL_LIMIT)
 }
 
@@ -417,10 +417,7 @@ function displayRow<T extends WaveTask>(node: Node<T>, layout: Geometry): WaveRo
 }
 
 /** Resolve every input occurrence, then lay out logical waves without I/O or mutation. */
-export function layoutTaskWaves<T extends WaveTask>(
-  tasks: readonly T[],
-  width: number,
-): TaskWaveView<T> {
+function layoutTaskWaves<T extends WaveTask>(tasks: readonly T[], width: number): TaskWaveView<T> {
   const nodes = indexNodes(tasks)
   const waveCount = resolveNodes(nodes)
   const layout = geometry(width, waveCount)
@@ -444,10 +441,7 @@ export function layoutTaskWaves<T extends WaveTask>(
 }
 
 /** Resolve the complete plan once, then partition existing rows without mutation or I/O. */
-export function timelineView<T extends WaveTask>(
-  tasks: readonly T[],
-  width: number,
-): TimelineView<T> {
+function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): TimelineView<T> {
   const view = layoutTaskWaves(tasks, width)
   const named = new Map<string, TimelineGroup<T>>()
   const fallback: TimelineGroup<T> = {
@@ -486,4 +480,25 @@ export function timelineView<T extends WaveTask>(
     grouped: named.size > 0,
     groups,
   }
+}
+
+export {
+  UNRESOLVED_REASONS,
+  WAVE_STATUS_GLYPHS,
+  TIMELINE_UNGROUPED_LABEL,
+  displayWidth,
+  truncateLabel,
+  chartBarTail,
+  truncateReason,
+  layoutTaskWaves,
+  timelineView,
+}
+export type {
+  WaveStatus,
+  UnresolvedReason,
+  WaveTask,
+  WaveRow,
+  TaskWaveView,
+  TimelineGroup,
+  TimelineView,
 }

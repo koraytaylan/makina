@@ -45,21 +45,13 @@ const PREFLIGHT_SCOPE = "preflight"
  * Host catalog lookup for a model reference in `root`; an optional `signal`
  * bounds the request. It never selects a replacement model.
  */
-export type ReadinessModelLookup = (
-  model: string,
-  root: string,
-  signal?: AbortSignal,
-) => Promise<boolean>
+type ReadinessModelLookup = (model: string, root: string, signal?: AbortSignal) => Promise<boolean>
 
 /**
  * Refusal for a factory.toml role model the host catalog lacks; every admission
  * path names the entry with this wording and never substitutes another model.
  */
-export function configuredModelRefusal(
-  role: ModelRole,
-  value: string,
-  grammar: ModelGrammar,
-): string {
+function configuredModelRefusal(role: ModelRole, value: string, grammar: ModelGrammar): string {
   return grammar.unavailable(role, value)
 }
 
@@ -76,7 +68,7 @@ interface ModelIssueOptions {
  * lookup means no refusal. `signal` reaches every catalog lookup, so a stop
  * cancels in-flight requests and rejects with the abort reason, never a refusal.
  */
-export async function configuredModelIssue(
+async function configuredModelIssue(
   root: string,
   config: FactoryConfig,
   { grammar, modelExists, signal }: ModelIssueOptions,
@@ -101,7 +93,7 @@ export async function configuredModelIssue(
 }
 
 /** Every runnable packet needs a source-backed compatibility witness, not an escape hatch. */
-export function feasibilityIssue(plan: Plan): string | undefined {
+function feasibilityIssue(plan: Plan): string | undefined {
   if (!plan.preflightChecks?.length) {
     return `plan ${plan.slug} must declare baseline-only preflight_checks before it can be called implementation-ready`
   }
@@ -168,7 +160,7 @@ function tableCells(line: string): string[] {
  * Legacy manifests without preflight checks are left to their existing task-gate policy.
  * @returns The host evidence block (header plus each command's output), or none for legacy plans.
  */
-export function runPlanPreflight(
+function runPlanPreflight(
   plan: Plan,
   directory: string,
   log: (message: string) => void,
@@ -310,13 +302,13 @@ async function assertRecordPinned(directory: string, recordPrefix: string, ref: 
  * repair workflow may correct, rather than of the repository, its other plans
  * or the user's settings.
  */
-export type AdmissionOutcome =
+type AdmissionOutcome =
   | { kind: "ready"; evidence: string[] }
   | { kind: "nothing"; reason: string }
   | { kind: "refused"; reason: string; repairable: boolean }
 
 /** Options shared by both admission entry points. */
-export interface AdmissionOptions {
+interface AdmissionOptions {
   log: (message: string) => void
   /**
    * Receives every failed proof checkout cleanup message, named by scope;
@@ -340,7 +332,7 @@ export interface AdmissionOptions {
  * Outcome of the cheap structural admission checks: a refusal, "nothing to
  * run", or the saved checkpoint (if any) the witness proof continues from.
  */
-export type AdmissionPrecheck =
+type AdmissionPrecheck =
   | Exclude<AdmissionOutcome, { kind: "ready" }>
   | { kind: "proceed"; saved: Checkpoint | undefined }
 
@@ -351,7 +343,7 @@ export type AdmissionPrecheck =
  * model resolution and the multi-minute witness proof, which
  * {@link implementationAdmission} always reruns from here.
  */
-export async function implementationPrecheck(
+async function implementationPrecheck(
   root: string,
   plan: Plan,
   config: FactoryConfig,
@@ -424,7 +416,7 @@ async function existingDirectoryIssue(
 }
 
 /** Host inputs of a repair feasibility check: cancellation, the catalog lookup and the grammar. */
-export interface RepairFeasibilityOptions {
+interface RepairFeasibilityOptions {
   readonly signal?: AbortSignal
   readonly modelExists?: ReadinessModelLookup
   readonly modelGrammar: ModelGrammar
@@ -435,7 +427,7 @@ export interface RepairFeasibilityOptions {
  * weaker copy. Cheap structural checks run first, then the configured role
  * models, then the plan records, saved baseline and execution witnesses.
  */
-export async function implementationAdmission(
+async function implementationAdmission(
   root: string,
   plan: Plan,
   config: FactoryConfig,
@@ -515,7 +507,7 @@ async function witnessAdmission(
  * cannot be proved against the baseline yet, so its proof is deferred to its own
  * admission and reported as evidence instead of a failed repair.
  */
-export async function verifyRepairFeasibility(
+async function verifyRepairFeasibility(
   root: string,
   slug: string,
   { signal, modelExists, modelGrammar }: RepairFeasibilityOptions,
@@ -582,7 +574,7 @@ async function withCleanupEvidence(
  * uncommitted authoring cannot affect the fresh-checkout proof, and the
  * planning run still requires the whole checkout clean before approval.
  */
-export async function verifyPlanningExecution(
+async function verifyPlanningExecution(
   root: string,
   plan: Plan,
   signal?: AbortSignal,
@@ -614,4 +606,22 @@ export async function verifyPlanningExecution(
     )
     return evidence
   })
+}
+
+export {
+  configuredModelRefusal,
+  configuredModelIssue,
+  feasibilityIssue,
+  runPlanPreflight,
+  implementationPrecheck,
+  implementationAdmission,
+  verifyRepairFeasibility,
+  verifyPlanningExecution,
+}
+export type {
+  ReadinessModelLookup,
+  AdmissionOutcome,
+  AdmissionOptions,
+  AdmissionPrecheck,
+  RepairFeasibilityOptions,
 }
