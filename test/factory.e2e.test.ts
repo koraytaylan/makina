@@ -227,6 +227,21 @@ const READ_ONLY_ARCHITECT_RULES = [
     "makina_config",
   ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
 ]
+
+/** Saved tool outputs, the one tree OpenCode lets a checkout-only role read outside its checkout. */
+const TOOL_OUTPUT_GLOB = /\/opencode\/tool-output\/\*$/u
+
+/** Integration reviewers: read-only architects that reach nothing outside their checkout but saved tool outputs. */
+const INTEGRATION_REVIEWER_RULES = [
+  ...READ_ONLY_ARCHITECT_RULES,
+  CHECKOUT_ONLY_RULE,
+  {
+    action: "external_directory",
+    resource: expect.stringMatching(TOOL_OUTPUT_GLOB),
+    effect: "allow",
+  },
+]
+
 /** Implementing architects keep edit and verification authority but never start nested lifecycle runs. */
 const IMPLEMENTING_ARCHITECT_RULES = [
   { action: "*", resource: "*", effect: "allow" },
@@ -2897,15 +2912,7 @@ test(
       if (title.startsWith("Architect: integration review")) {
         // Integration reviewers verify like architects but may never edit, delegate or start
         // lifecycle runs, and reach nothing outside their checkout but OpenCode's saved tool outputs.
-        expect(role.permissions).toEqual([
-          ...READ_ONLY_ARCHITECT_RULES,
-          CHECKOUT_ONLY_RULE,
-          {
-            action: "external_directory",
-            resource: expect.stringMatching(/\/opencode\/tool-output\/\*$/u),
-            effect: "allow",
-          },
-        ])
+        expect(role.permissions).toEqual(INTEGRATION_REVIEWER_RULES)
       } else if (title.startsWith("Architect:")) {
         expect(role.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
       } else {

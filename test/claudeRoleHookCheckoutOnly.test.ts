@@ -1,0 +1,41 @@
+import { afterEach, expect, test } from "bun:test"
+import { join } from "node:path"
+import { CHECKOUT_ONLY_RULE } from "../src/roleConfinement.ts"
+import type { PermissionRule } from "../src/types.ts"
+import { readOnlyArchitectRules } from "../src/verification.ts"
+import { ask, FILE_PATH, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
+
+afterEach(removeRoleHookFixtures)
+
+/** A read-only reviewer confined to its checkout, as integration reviewers are. */
+const CHECKOUT_ONLY_REVIEWER: PermissionRule[] = [...readOnlyArchitectRules(), CHECKOUT_ONLY_RULE]
+
+test("a checkout-only role's file tools reach nothing outside its checkout, the main working tree included", async () => {
+  const f = await fixture(CHECKOUT_ONLY_REVIEWER)
+  const outside = join(f.root, "README.md")
+  const refused = await ask(f, "Read", { [FILE_PATH]: outside })
+  expect(refused.reason).toBe(
+    `refused: ${outside} is outside your checkout ${f.confinement.checkout}; this role reads, searches and writes only its own checkout, so work from your packet and the files in it`,
+  )
+  expect((await ask(f, "Grep", { pattern: "x", path: "/etc" })).decision).toBe("deny")
+  expect((await ask(f, "Glob", { pattern: "../**" })).decision).toBe("deny")
+  expect((await ask(f, "Read", { [FILE_PATH]: "README.md" })).decision).toBe("allow")
+  // Without the rule the same reviewer still reads the main working tree.
+  const open = await fixture(readOnlyArchitectRules())
+  expect((await ask(open, "Read", { [FILE_PATH]: join(open.root, "README.md") })).decision).toBe(
+    "allow",
+  )
+})
+
+test("a checkout-only role's Bash hides the home and private roots, then binds back only its own trees", async () => {
+  const f = await fixture(CHECKOUT_ONLY_REVIEWER)
+  const verdict = await ask(f, "Bash", { command: "git status" })
+  expect(verdict.decision).toBe("allow")
+  const command = String(verdict.input?.command)
+  expect(command.startsWith("exec bwrap --dev-bind / / '--unshare-pid' '--proc' '/proc' ")).toBe(
+    true,
+  )
+  expect(command).toContain(`'--tmpfs' '/home'`)
+  expect(command).toContain(`'--bind' '${f.confinement.checkout}' '${f.confinement.checkout}'`)
+  expect(command).not.toContain(`'--ro-bind' '${f.confinement.repository}'`)
+})

@@ -591,7 +591,7 @@ async function recoverFactoryRun(
  * record the repair changed supersedes the run's in-run amendment. Returns the
  * recovery report, or undefined when the plan has no recoverable saved run.
  */
-export async function recoverRepairedRun(root: string, slug: string): Promise<string | undefined> {
+async function recoverRepairedRun(root: string, slug: string): Promise<string | undefined> {
   const checkpoint = await loadCheckpoint(root, slug)
   if (!(checkpoint && recoverablePhase(checkpoint))) {
     return undefined
@@ -1220,9 +1220,10 @@ async function advanceCheckout(checkout: RecoveryCheckout, base: string): Promis
 }
 
 export {
+  preserveIntegrationEdits,
+  recoverFactoryRun,
+  recoverRepairedRun,
   verifiedExecutionBaseline,
   verifyFactoryRunAdmission,
-  preserveIntegrationEdits,
   verifyFactoryRunRecovery,
-  recoverFactoryRun,
 }

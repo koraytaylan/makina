@@ -67,7 +67,7 @@ interface IntegrationReviewRequest {
  * rejections only, and the material of the scopes without a verdict was not
  * reviewed, so the caller must review that range again.
  */
-export interface IntegrationReviewVerdict extends Verdict {
+interface IntegrationReviewVerdict extends Verdict {
   incomplete?: true
 }
 
@@ -223,7 +223,7 @@ function endsContentBatch(section: string, bytes: number): boolean {
  * content boundary) while every other batch stays byte-identical, and its
  * remembered receipt can be re-issued. An oversized section is split exactly.
  */
-export function partitionIntegrationMaterial(text: string, limit = MATERIAL_BYTES): string[] {
+function partitionIntegrationMaterial(text: string, limit = MATERIAL_BYTES): string[] {
   const batches: string[] = []
   let batch = ""
   let batchBytes = 0
@@ -879,23 +879,25 @@ async function boundedIntegrationReview(
   return finishReview({ context, accepted: leaves, total: original.bytes, concurrency })
 }
 
+export type {
+  BoundedIntegrationReviewInput,
+  IntegrationDecision,
+  IntegrationReviewProgress,
+  IntegrationReviewRequest,
+  IntegrationReviewVerdict,
+  ReceiptLedger,
+}
 export {
+  assertIntegrationPacket,
+  BATCH_REVIEW_LABEL,
+  boundedIntegrationFix,
+  boundedIntegrationReview,
+  DIRECT_REVIEW_LABEL,
+  integrationReceiptInstructions,
   MAX_INTEGRATION_PACKET_BYTES,
   MAX_LEDGER_RECEIPTS,
-  RECEIPT_SUMMARY_BYTES,
   parseIntegrationDecision,
-  assertIntegrationPacket,
+  partitionIntegrationMaterial,
+  RECEIPT_SUMMARY_BYTES,
   splitIntegrationMaterial,
-  integrationReceiptInstructions,
-  boundedIntegrationFix,
-  DIRECT_REVIEW_LABEL,
-  BATCH_REVIEW_LABEL,
-  boundedIntegrationReview,
-}
-export type {
-  ReceiptLedger,
-  IntegrationDecision,
-  IntegrationReviewRequest,
-  IntegrationReviewProgress,
-  BoundedIntegrationReviewInput,
 }

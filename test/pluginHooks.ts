@@ -58,6 +58,11 @@ function nativeWrite(): MutableTool {
   }
 }
 
+/** The tool context a native file tool receives for a call by the role session `sessionId`. */
+function roleToolContext(sessionId: string): ToolContext {
+  return { sessionID: sessionId } as ToolContext
+}
+
 function nativeRead(): MutableTool {
   return {
     name: "read",
@@ -340,10 +345,10 @@ function withPluginHooks(context: PluginContext) {
     shell: nativeShellRunner(shellTool),
     /** Write through the native file tool as the role session `sessionId` would. */
     write: (sessionId: string, path: string, content: string) =>
-      writeTool.execute({ path, content }, { sessionID: sessionId } as ToolContext),
+      writeTool.execute({ path, content }, roleToolContext(sessionId)),
     /** Read through the native file tool as the role session `sessionId` would. */
     read: (sessionId: string, path: string) =>
-      readTool.execute({ path }, { sessionID: sessionId } as ToolContext),
+      readTool.execute({ path }, roleToolContext(sessionId)),
   }
 }
 
@@ -364,4 +369,4 @@ function executeShell(event: ShellCreateBefore): Promise<string> {
   })
 }
 
-export { pluginRegistry, makinaHost, withPluginHooks }
+export { makinaHost, pluginRegistry, withPluginHooks }

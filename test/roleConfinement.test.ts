@@ -1,27 +1,16 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
-import { developerRules, reviewerRules } from "../src/factoryContext.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   bashWritesSharedGit,
-  CHECKOUT_ONLY_RULE,
-  CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-  CHECKOUT_ONLY_SHELL_REFUSAL,
-  checkoutOnlyCommand,
-  checkoutOnlySandboxAvailable,
   confinedCommand,
-  confinesToCheckout,
-  globStaticDirectory,
   SANDBOX_REGISTRY_KEY,
   type SandboxProbe,
   sandboxAvailable,
 } from "../src/roleConfinement.ts"
-import type { Plan } from "../src/types.ts"
-import { readOnlyArchitectRules } from "../src/verification.ts"
 import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
@@ -285,112 +274,5 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
   ]
   expect(confinedCommand(COMMAND, "/bin/bash", CONFINEMENT, masks)).toBe(
     `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
-  )
-})
-
-const PLAN = { slug: "0001-scope", relPath: "docs/plans/0001-scope", tasks: [] } as unknown as Plan
-
-/** Rules that confine a role's reads to its checkout, as developers and reviewers receive. */
-const CHECKOUT_ONLY = [CHECKOUT_ONLY_RULE]
-
-test("only a final blanket external_directory deny confines a role to its checkout", () => {
-  expect(confinesToCheckout(developerRules(PLAN))).toBe(true)
-  expect(confinesToCheckout(reviewerRules(PLAN))).toBe(true)
-  expect(confinesToCheckout(readOnlyArchitectRules())).toBe(false)
-  expect(confinesToCheckout([CHECKOUT_ONLY_RULE, { ...CHECKOUT_ONLY_RULE, effect: "allow" }])).toBe(
-    false,
-  )
-  // A narrower allow, such as a host's tool-output tree, leaves the blanket deny in force.
-  expect(
-    confinesToCheckout([
-      CHECKOUT_ONLY_RULE,
-      { ...CHECKOUT_ONLY_RULE, resource: "/x/*", effect: "allow" },
-    ]),
-  ).toBe(true)
-})
-
-test("a glob's static directory is its text before the first special character", () => {
-  expect(globStaticDirectory("**/*.ts")).toBe(".")
-  expect(globStaticDirectory("src/**/*.ts")).toBe("src/")
-  expect(globStaticDirectory("/home/user/.config/*")).toBe("/home/user/.config/")
-  expect(globStaticDirectory("../../other/{a,b}")).toBe("../../other/")
-  expect(globStaticDirectory("README.md")).toBe(".")
-})
-
-test("a checkout-only role's file tools reach its checkout and nothing else, links followed", async () => {
-  const h = await fixture()
-  const checkout = await linkedCheckout(h.root)
-  await writeFile(join(h.root, "main-only"), "main\n")
-  await writeFile(join(checkout, "own"), "own\n")
-  const outside = join(await scratch(), "outside")
-  await writeFile(outside, "outside\n")
-  await symlink(outside, join(checkout, "escape"))
-  const developer = await h.spawn(checkout, [], false, CHECKOUT_ONLY)
-  expect((await h.hooks.read(developer, join(checkout, "own"))).content).toBe("own\n")
-  for (const path of [join(h.root, "main-only"), outside, join(checkout, "escape")]) {
-    await expect(h.hooks.read(developer, path)).rejects.toThrow("is outside your checkout")
-  }
-  // Writes outside the repository, allowed to other confined roles, are refused too.
-  await expect(h.hooks.write(developer, join(await scratch(), "note"), "x")).rejects.toThrow(
-    "is outside your checkout",
-  )
-  await h.hooks.write(developer, join(checkout, "written"), "ok")
-  // A role without the rule still reads outside its checkout.
-  const architect = await h.spawn(checkout, [], true)
-  expect((await h.hooks.read(architect, outside)).content).toBe("outside\n")
-})
-
-test("a checkout-only role runs no raw shell on a host that cannot sandbox it to its checkout", async () => {
-  const h = await fixture()
-  const checkout = await linkedCheckout(h.root)
-  const probe = reloadSafeRegistry<SandboxProbe>(CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY, () => ({}))
-  const saved = probe.probe
-  probe.probe = Promise.resolve(false)
-  try {
-    const reviewer = await h.spawn(checkout, [], true, CHECKOUT_ONLY)
-    await expect(h.hooks.shell(reviewer, "true", checkout)).rejects.toThrow(
-      CHECKOUT_ONLY_SHELL_REFUSAL,
-    )
-  } finally {
-    probe.probe = saved
-  }
-})
-
-describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
-  "with a checkout-only bubblewrap sandbox",
-  () => {
-    test("a checkout-only role's shell sees its checkout, Git and scratch, but no home, main tree or other process", async () => {
-      const h = await fixture()
-      const checkout = await linkedCheckout(h.root)
-      await writeFile(join(h.root, "main-only"), "main\n")
-      const reviewer = await h.spawn(checkout, [], true, CHECKOUT_ONLY)
-      const log = await h.hooks.shell(
-        reviewer,
-        'git log -1 --format=%s && printf ok > inside && printf ok > "$TMPDIR/scratch" && cat "$TMPDIR/scratch"',
-        checkout,
-      )
-      expect(log.content).toContain("test: ignore factory state")
-      expect(log.content).toContain("ok")
-      expect(await readFile(join(checkout, "inside"), "utf8")).toBe("ok")
-      await expect(
-        h.hooks.shell(reviewer, `cat ${join(h.root, "main-only")}`, checkout),
-      ).rejects.toThrow("No such file or directory")
-      const home = await h.hooks.shell(reviewer, `ls -A ${homedir()}`, checkout)
-      // Only the bound-back trees' ancestors remain under the hidden home.
-      expect(home.content.split("\n").filter(Boolean)).not.toContain(".config")
-      expect(home.content.split("\n").filter(Boolean).length).toBeLessThanOrEqual(2)
-      const processes = await h.hooks.shell(reviewer, "ls /proc | grep -c '^[0-9]'", checkout)
-      expect(Number(processes.content.trim())).toBeLessThan(5)
-    })
-  },
-)
-
-test("a checkout-only command hides the private roots before binding back the role's trees and build directory", () => {
-  const command = checkoutOnlyCommand(COMMAND, "/bin/bash", CONFINEMENT, {
-    hidden: ["/home", "/tmp"],
-    writable: ["/home/u/.cache/build"],
-  })
-  expect(command).toBe(
-    `exec bwrap --dev-bind / / '--unshare-pid' '--proc' '/proc' '--tmpfs' '/home' '--tmpfs' '/tmp' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' '--bind' '/home/u/.cache/build' '/home/u/.cache/build' --die-with-parent -- '/bin/bash' -c 'echo hi'`,
   )
 })

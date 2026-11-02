@@ -258,7 +258,7 @@ class SessionNoReplyError extends TransientError {}
  * a fresh role session within the bounded session-recovery budget instead of
  * charging the role's attempt.
  */
-export class SessionTransportError extends SessionTurnError {}
+class SessionTransportError extends SessionTurnError {}
 
 /** The host error type of a provider connection failure. */
 const PROVIDER_TRANSPORT_ERROR_TYPE = "provider.transport"
@@ -1489,45 +1489,46 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
-export {
-  REPORT_FRAME,
-  NOTICE_FRAME,
-  notifier,
-  admitSessionPrompt,
-  TransientError,
-  SessionTurnError,
-  SessionLostError,
-  SessionNoReplyError,
-  SessionInterruptedError,
-  isSessionLostError,
-  COMPACTED_REPORT_REQUEST,
-  HOST_REQUEST_TIMEOUT_MS,
-  TURN_INTERRUPTED_MESSAGE,
-  takeActivityWarnings,
-  forwardActivityWarnings,
-  selectedSessionModel,
-  resolveRoleModels,
-  roleMilestone,
-  startActivityHeartbeat,
-  taskRoleApi,
-  taskSessionTitle,
-  extractReplyAfter,
-  spawnSession,
-  sessionLocation,
-  sessionCheckoutRoot,
-  verifySessionDirectory,
-  finishRoleSession,
-  boundedHostRequest,
-  ROLE_TURN_LIMIT_MS,
-  promptAndExtract,
-}
 export type {
-  SessionApi,
-  PromptAttachments,
-  PromptInput,
+  AssistantReply,
   CommandRequest,
   ProgressUpdate,
-  AssistantReply,
-  SpawnOptions,
+  PromptAttachments,
+  PromptInput,
   PromptOptions,
+  SessionApi,
+  SpawnOptions,
+}
+export {
+  admitSessionPrompt,
+  boundedHostRequest,
+  COMPACTED_REPORT_REQUEST,
+  extractReplyAfter,
+  finishRoleSession,
+  forwardActivityWarnings,
+  HOST_REQUEST_TIMEOUT_MS,
+  isSessionLostError,
+  NOTICE_FRAME,
+  notifier,
+  promptAndExtract,
+  REPORT_FRAME,
+  ROLE_TURN_LIMIT_MS,
+  resolveRoleModels,
+  roleMilestone,
+  SessionInterruptedError,
+  SessionLostError,
+  SessionNoReplyError,
+  SessionTransportError,
+  SessionTurnError,
+  selectedSessionModel,
+  sessionCheckoutRoot,
+  sessionLocation,
+  spawnSession,
+  startActivityHeartbeat,
+  TransientError,
+  TURN_INTERRUPTED_MESSAGE,
+  takeActivityWarnings,
+  taskRoleApi,
+  taskSessionTitle,
+  verifySessionDirectory,
 }
