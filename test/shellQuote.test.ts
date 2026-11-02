@@ -11,6 +11,11 @@ test("shellQuote yields one POSIX single-quoted word that a shell reads back unc
   const directory = await quoteFixture()
   const value = 'it\'s $HOME `id` "x"'
   expect(shellQuote(value)).toBe(`'it'\\''s $HOME \`id\` "x"'`)
-  const { output } = await runShell(directory, `printf %s ${shellQuote(value)}`, undefined, READ_BACK_TIMEOUT_MS)
+  const { output } = await runShell(
+    directory,
+    `printf %s ${shellQuote(value)}`,
+    undefined,
+    READ_BACK_TIMEOUT_MS,
+  )
   expect(output).toBe(value)
 })
