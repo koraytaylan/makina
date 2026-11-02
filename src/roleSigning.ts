@@ -12,14 +12,25 @@ import type { Confinement } from "./roleConfinement.ts"
 /** A leading `~/` of a configured key path, which Git expands to the home directory. */
 const LEADING_TILDE = /^~(?=\/)/u
 
-/** One Git setting in `checkout`, or empty when it is unset or Git cannot read it there. */
+/** The exit status `git config --get` gives for a key that is not set: the one absence it reports. */
+const GIT_CONFIG_UNSET = 1
+
+/**
+ * One Git setting in `checkout`, or empty when it is unset. Any other failure, such as an unreadable or
+ * malformed configuration file, is thrown: it is never taken for an unset setting, which would drop the
+ * key material a signing checkout needs.
+ */
 async function gitSetting(checkout: string, args: string[]): Promise<string> {
-  try {
-    const result = await git(checkout, ["config", ...args])
-    return result.stdout.trim()
-  } catch {
+  const result = await git(checkout, ["config", ...args])
+  if (result.code === GIT_CONFIG_UNSET) {
     return ""
   }
+  if (result.code !== 0) {
+    throw new Error(
+      `could not read Git setting ${args.join(" ")} in ${checkout}: ${result.stderr.trim()}`,
+    )
+  }
+  return result.stdout.trim()
 }
 
 /** Whether Git in `checkout` signs the commits or tags it makes. */

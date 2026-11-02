@@ -14,11 +14,11 @@ import {
   confinesToCheckout,
   globStaticDirectory,
 } from "../src/roleCheckoutOnly.ts"
-import { checkoutOnlyCommand, type SandboxProbe } from "../src/roleConfinement.ts"
+import { checkoutOnlyCommand, roleConfinement, type SandboxProbe } from "../src/roleConfinement.ts"
 import type { Plan } from "../src/types.ts"
 import { readOnlyArchitectRules } from "../src/verification.ts"
 import { CHECKOUT, CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
-import { scratchDirectories } from "./execution.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
 
 const scratch = scratchDirectories("makina-role-checkout-only-")
@@ -220,7 +220,9 @@ test("a checkout-only shell keeps home toolchains and Git configuration, never a
     ["PATH", path],
     ["TMPDIR", "/build/scratch-1"],
   ])
-  const scope = await checkoutOnlyShellScope(CONFINEMENT, variables)
+  const repository = await realpath(await scratch())
+  await initTestRepository(repository)
+  const scope = await checkoutOnlyShellScope(await roleConfinement(repository), variables)
   // The home is hidden, itself or through a root that holds it.
   expect(scope.hidden.some((root) => home === root || home.startsWith(`${root}/`))).toBe(true)
   expect(scope.writable).toEqual([

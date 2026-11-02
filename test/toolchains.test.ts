@@ -1,9 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
-import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
+import { appendFile, chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { checkoutOnlyShellScope, checkoutOnlyVariables } from "../src/roleCheckoutOnly.ts"
-import { roleConfinement } from "../src/roleConfinement.ts"
+import { type Confinement, roleConfinement } from "../src/roleConfinement.ts"
 import {
   commandPrograms,
   parseToolchains,
@@ -12,7 +12,7 @@ import {
   toolchainIssues,
 } from "../src/toolchains.ts"
 import type { Plan } from "../src/types.ts"
-import { CONFINEMENT, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
+import { removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-toolchains-")
@@ -41,6 +41,13 @@ function homeVariables(home: string, path: string): Record<string, string> {
     ["HOME", home],
     ["PATH", path],
   ])
+}
+
+/** The confinement of a checkout that is a real repository, so Git can read the signing settings it names. */
+async function repositoryConfinement(): Promise<Confinement> {
+  const root = await realpath(await scratch())
+  await initTestRepository(root)
+  return roleConfinement(root)
 }
 
 /** A plan with `toolchains` and one integration check running `command`. */
@@ -158,11 +165,11 @@ test("a declared toolchain keeps only its own trees, its link target's and its d
     ...checkoutOnlyVariables({ toolchains: ["cargo", "tool"] }),
   }
   expect(roleToolchains(declared)).toEqual(["cargo", "tool"])
-  const scope = await checkoutOnlyShellScope(CONFINEMENT, declared)
+  const scope = await checkoutOnlyShellScope(await repositoryConfinement(), declared)
   // The rustup proxy keeps RUSTUP_HOME; bun was not declared; ~/.local stays a container.
   expect(scope.writable).toEqual([join(home, ".cargo"), localBin, join(home, ".rustup")])
   // Without a declaration every home toolchain on the PATH is kept.
-  const legacy = await checkoutOnlyShellScope(CONFINEMENT, base)
+  const legacy = await checkoutOnlyShellScope(await repositoryConfinement(), base)
   expect(legacy.writable).toContain(join(home, ".bun"))
   expect(declared[ROLE_TOOLCHAINS_VARIABLE]).toBe("cargo:tool")
 })
@@ -170,7 +177,7 @@ test("a declared toolchain keeps only its own trees, its link target's and its d
 test("a spawn's readable trees are bound read-only, after the hidden roots", async () => {
   const tree = await realpath(await scratch())
   const variables = { ...homeVariables(tree, ""), ...checkoutOnlyVariables({ readable: [tree] }) }
-  const scope = await checkoutOnlyShellScope(CONFINEMENT, variables)
+  const scope = await checkoutOnlyShellScope(await repositoryConfinement(), variables)
   expect(scope.readable).toContain(tree)
   expect(scope.writable).not.toContain(tree)
   expect(checkoutOnlyVariables({ readable: [] })).toEqual({})
@@ -197,4 +204,16 @@ test("a signing checkout keeps exactly what signing needs, and a non-signing one
   })
   expect(ssh.readable).toContain(socket)
   expect(ssh.writable).not.toContain(gnupg)
+})
+
+test("a signing checkout whose Git configuration cannot be read is refused, not taken as unsigned", async () => {
+  const root = await realpath(await scratch())
+  await initTestRepository(root)
+  const confinement = await roleConfinement(root)
+  const variables = homeVariables(root, "")
+  await gitOk(root, ["config", "commit.gpgsign", "true"])
+  await appendFile(join(root, ".git", "config"), "[broken\n")
+  await expect(checkoutOnlyShellScope(confinement, variables)).rejects.toThrow(
+    "could not read Git setting",
+  )
 })
