@@ -496,9 +496,10 @@ the run's live status (see [Watching a background run](#watching-a-background-ru
 hold the location, the invoking conversation is told that the run may be
 interrupted and resumed. Only the invoking conversation's location is anchored,
 so instances loaded for other locations (such as a task worktree, removed once
-its task lands) never adopt the run; when the invoking session cannot be read,
-the checkout root's work tree resumes it, from the repository root or any of its
-subdirectories.
+its task lands) never adopt the run; when the invoking session was deleted, the
+checkout root's work tree resumes it, from the repository root or any of its
+subdirectories. Any other failure to read the invoking session keeps the marker
+for the next load instead.
 
 #### Watching a background run
 
@@ -533,8 +534,9 @@ is reported as final with the manual `/makina-implement` command. When the
 saved run is not resumed — its preflight refuses, resumption fails, or the
 reload cap is reached — the invoking session receives a report naming the
 actual cause and the manual `/makina-implement` command; when that session
-can no longer be read (ended, or from an earlier Claude Code session) the
-report goes to the conversation the run was reloaded into; a malformed saved
+was deleted (ended, or from an earlier Claude Code session) the report goes to the
+conversation the run was reloaded into, and a session lookup that fails for any
+other reason keeps the saved run and its marker for the next load; a malformed saved
 checkpoint clears its marker instead of being retried on every load. A user
 or dashboard stop never auto-resumes, even when an unload also leaves a marker:
 only a checkpoint whose stop cause is exactly `interrupted: plugin unloaded`, optionally followed by a `; concurrent failure: …` suffix, qualifies; repeated host reloads are capped at three

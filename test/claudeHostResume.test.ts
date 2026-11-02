@@ -14,6 +14,7 @@ import type { CreateClaudeHost } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { RoleSupervisor } from "../src/claude/roleProcesses.ts"
+import { notThisSession } from "../src/claude/sessionErrors.ts"
 import { interruptedCause } from "../src/factoryContext.ts"
 import { gitOk } from "../src/git.ts"
 import { planDirPath } from "../src/planPaths.ts"
@@ -21,6 +22,7 @@ import { MAX_AUTO_RESUME_ATTEMPTS, startMakina } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { engineConfig, serveUntilAborted, WAIT_LABEL } from "./claudeLifecycleFixtures.ts"
+import { locatingRecordingHost } from "./claudeLocatingHost.ts"
 import { framedInput, SESSION_ID } from "./claudeMcpHarness.ts"
 import {
   eventQueue,
@@ -79,19 +81,18 @@ function liveSessionApi(
   prompts: string[],
   refused: string[],
 ): SessionApi {
-  const notThis = (sessionId: string): Promise<never> =>
-    Promise.reject(new Error(`session ${sessionId} is not this session`))
+  const notThis = (): Promise<never> => Promise.reject(notThisSession())
   return {
     get: (input: Parameters<SessionApi["get"]>[0]) => {
       if (input.sessionID !== live) {
-        return notThis(input.sessionID)
+        return notThis()
       }
       return Promise.resolve({ id: live, directory })
     },
     prompt: (input: Parameters<SessionApi["prompt"]>[0]) => {
       if (input.sessionID !== live) {
         refused.push(input.sessionID)
-        return notThis(input.sessionID)
+        return notThis()
       }
       prompts.push(input.text)
       return Promise.resolve(undefined)
@@ -107,16 +108,16 @@ function roleDriver(enabled: boolean): RoleSupervisor | undefined {
   return supervisorOver(fakeRoles().create)
 }
 
-/** A load over `root` with a recording host, stopped once `ready` holds or after its budget. */
+/** A load over `root` with the given host, stopped once `ready` holds or after its budget. */
 async function loadedOver(
   root: string,
-  calls: string[],
+  createHost: CreateClaudeHost,
   roles: boolean,
   ready: () => boolean,
 ): Promise<void> {
   const lifecycle = await within(
     startClaudeServer(engineConfig(root, SESSION_ID), eventQueue([]), {
-      createHost: recordingHost(calls),
+      createHost,
       serve: serveUntilAborted(),
       roles: roleDriver(roles),
     }),
@@ -134,7 +135,7 @@ test("a failed run this session owns is adopted on load when the engine has a ro
   await savedRun(root, "0001-adopted", "failed", SESSION_ID)
   const adopted: string[] = []
   await withStateHome("claude-host-adoption-", () =>
-    loadedOver(root, adopted, true, () => adopted.length > 0),
+    loadedOver(root, recordingHost(adopted), true, () => adopted.length > 0),
   )
   expect(adopted.length).toBeGreaterThan(0)
 })
@@ -144,7 +145,7 @@ test("a failed run is not adopted on load when the engine has no role driver", a
   await savedRun(root, "0001-unadopted", "failed", SESSION_ID)
   const unadopted: string[] = []
   await withStateHome("claude-host-no-adoption-", () =>
-    loadedOver(root, unadopted, false, () => false),
+    loadedOver(root, recordingHost(unadopted), false, () => false),
   )
   expect(unadopted).toEqual([])
 })
@@ -158,7 +159,7 @@ test("the auto-resume marker of an unloaded run is read on load and cleared once
   await withStateHome("claude-host-marker-", () =>
     loadedOver(
       root,
-      calls,
+      locatingRecordingHost(calls, SESSION_ID, root),
       true,
       () => calls.length > 0 && readAutoResumeMarker(root, slug) === undefined,
     ),

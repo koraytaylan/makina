@@ -40,7 +40,7 @@ import {
 import { editedConfig } from "./configEdit.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
-import { asRefusal, errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal, refusalOf, refusalReason } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import {
   ACTIVITY_WARNINGS_PREFIX,
@@ -98,6 +98,7 @@ import {
   admitSessionPrompt,
   type CommandRequest,
   HOST_REQUEST_TIMEOUT_MS,
+  isSessionLostError,
   notifier,
   type ProgressUpdate,
   type SessionApi,
@@ -587,10 +588,10 @@ async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
  * instance location, so an instance for any other location (such as a task
  * worktree, removed once its task lands) would host the run only until its own
  * location is unloaded and unload it again. Only the invoking session's
- * location adopts the run; when that session cannot be read (deleted, or the
- * lookup failed), the checkout root's work tree does, from its root or any
- * subdirectory of it. A malformed checkpoint is likewise judged there; any
- * other failure to read the checkpoint rejects, so the marker is kept.
+ * location adopts the run; when that session was deleted, the checkout root's
+ * work tree does, from its root or any subdirectory of it. A malformed checkpoint
+ * is likewise judged there; any other failure to read the checkpoint or the
+ * session's location rejects, so the marker is kept.
  */
 async function hostsResume(input: ResumeInput): Promise<boolean> {
   const { api, log, root, slug } = input
@@ -612,6 +613,9 @@ async function hostsResume(input: ResumeInput): Promise<boolean> {
     const location = await sessionLocation(api, invoking, input.lifetime.signal)
     return directory === (await canonicalDirectory(location))
   } catch (error) {
+    if (!isSessionLostError(error)) {
+      throw error
+    }
     log(
       `makina auto-resume for ${slug} could not read its invoking session: ${errorMessage(error)}`,
     )
@@ -633,8 +637,11 @@ async function isRootWorkTreeLocation(directory: string, root: string): Promise<
 
 /**
  * The checkpoint with its invoking session replaced by this instance's conversation when the saved
- * one can no longer be read. A saved session that ended, or that belongs to an earlier Claude Code
- * session, refuses every notice, so the run's report and notices would never reach the chat.
+ * one was deleted. A saved session that ended, or that belongs to an earlier Claude Code session,
+ * refuses every notice, so the run's report and notices would never reach the chat. Any other
+ * lookup failure is not evidence of a deleted session: it refuses the resume, which keeps the
+ * saved session and its marker.
+ * @throws {Error} A `refused:` error when the saved session's lookup fails for another reason.
  */
 async function reportingCheckpoint(
   input: ResumeInput,
@@ -649,6 +656,10 @@ async function reportingCheckpoint(
     await sessionLocation(api, saved, lifetime.signal)
     return checkpoint
   } catch (error) {
+    if (!isSessionLostError(error)) {
+      const reason = `cannot read the invoking session ${saved}: ${errorMessage(error)}`
+      throw new Error(refusalOf(reason), { cause: error })
+    }
     log(
       `makina auto-resume for ${slug} reports to this conversation; its invoking session is unreadable: ${errorMessage(error)}`,
     )

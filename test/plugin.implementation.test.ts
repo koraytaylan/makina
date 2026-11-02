@@ -204,6 +204,8 @@ class CommandSessions {
   hangParentLookup?: () => void
   /** When set, the parent's session lookup fails, as a host outage would. */
   failParentLookup = false
+  /** When set, the parent's session lookup reports the session deleted (a classified absence). */
+  parentDeleted = false
   onDevelop?: () => void | Promise<void>
   /** When set, the parent's informational activity milestones fail, as during a host unload. */
   failActivity = false
@@ -257,6 +259,9 @@ class CommandSessions {
   ): Promise<Record<string, unknown>> {
     if (input.sessionID === "parent" && this.failParentLookup) {
       return Promise.reject(new Error("host session lookup unavailable"))
+    }
+    if (input.sessionID === "parent" && this.parentDeleted) {
+      return Promise.reject(new Error("Session.NotFoundError: parent"))
     }
     let hang: (() => void) | undefined
     if (input.sessionID === "parent") {
@@ -1758,15 +1763,40 @@ test("a factory worktree does not adopt an interrupted run whose invoking sessio
   expect(resumeNotice(api)).toBeUndefined()
 })
 
-test("a subdirectory of the checkout root adopts an interrupted run whose invoking session cannot be read", async () => {
+test("a subdirectory of the checkout root adopts an interrupted run whose invoking session was deleted and names that loss", async () => {
   await repository()
   const api = new CommandSessions()
   await interruptedRun(api)
-  api.failParentLookup = true
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  api.parentDeleted = true
   await command(api, true, undefined, { directory: join(root, "src") })
-  // The unreadable session fails the admission, so the run's notice names the lookup, not a skipped instance.
+  // The deleted session is adopted here, then the resumed run's own lookup fails and its notice names the loss.
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
-  expect(resumeNotice(api)).toContain("host session lookup unavailable")
+  expect(resumeNotice(api)).toContain("Session.NotFoundError: parent")
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+})
+
+test("a subdirectory of the checkout root does not adopt an interrupted run when the invoking session lookup fails for another reason", async () => {
+  await repository()
+  const api = new CommandSessions()
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  api.failParentLookup = true
+  const lines: string[] = []
+  await command(api, true, undefined, {
+    directory: join(root, "src"),
+    setup: { log: (line) => lines.push(line) },
+  })
+  const failure = `makina auto-resume for ${RESULT_SLUG} failed`
+  expect(await eventually(() => lines.some((line) => line.startsWith(failure)))).toBe(true)
+  expect(lines.find((line) => line.startsWith(failure))).toContain(
+    "host session lookup unavailable",
+  )
+  await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
+  // A lookup failure is not a deleted session: the subdirectory instance leaves the run and its marker alone.
+  expect(backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))).toBe(interruptedOutcome)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
+  expect(resumeNotice(api)).toBeUndefined()
 })
 
 /** Reload the plugin, let it auto-resume the run, and return that run's report and the next marker count. */

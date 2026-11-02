@@ -38,7 +38,7 @@ interface FakeRole {
 }
 
 /** Session adapter whose every call is recorded in `calls` and refused, so no model is prompted. */
-function recordingSessionApi(calls: string[]): SessionApi {
+export function recordingSessionApi(calls: string[]): SessionApi {
   const refuse = (name: string) => (): Promise<never> => {
     calls.push(name)
     return Promise.reject(new Error(`recorded ${name}`))

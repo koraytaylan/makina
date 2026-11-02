@@ -3,6 +3,7 @@
  */
 
 import { asRefusal } from "../errorMessage.ts"
+import { SESSION_NOT_FOUND_CODE } from "../sessions.ts"
 
 /**
  * The text every not-this-session rejection carries: notThisSession() builds its error from it, so
@@ -14,8 +15,9 @@ export function refusal(message: string): Error {
   return new Error(asRefusal(message))
 }
 
+/** A session this engine does not own: carries the not-found code that classifies it as lost. */
 export function notThisSession(): Error {
-  return new Error(NOT_THIS_SESSION_REFUSAL)
+  return Object.assign(new Error(NOT_THIS_SESSION_REFUSAL), { code: SESSION_NOT_FOUND_CODE })
 }
 
 /** Runs `work` so that a synchronous throw settles as a rejection, like every SessionApi call. */

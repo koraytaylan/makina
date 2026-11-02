@@ -306,6 +306,9 @@ function isSessionLostError(value: unknown): boolean {
 
 const LOST_SESSION_FIELDS = ["name", "_tag", "type", "code", "message"] as const
 
+/** The structured `code` a host or engine sets on an error that proves its session absent. */
+const SESSION_NOT_FOUND_CODE = "session.not-found"
+
 /**
  * Whether one diagnostic field names session loss. Structured tag fields must
  * equal a known tag exactly; the free-text `message` matches only a sentence
@@ -315,7 +318,7 @@ const LOST_SESSION_FIELDS = ["name", "_tag", "type", "code", "message"] as const
 function lostSessionField(key: (typeof LOST_SESSION_FIELDS)[number], field: string): boolean {
   if (key !== "message") {
     return (
-      field === "session.not-found" ||
+      field === SESSION_NOT_FOUND_CODE ||
       field === "session.not_found" ||
       LOST_SESSION_TAG_PATTERN.test(field)
     )
@@ -1565,6 +1568,7 @@ export {
   REPORT_FRAME,
   resolveRoleModels,
   roleMilestone,
+  SESSION_NOT_FOUND_CODE,
   SessionInterruptedError,
   SessionLostError,
   SessionNoReplyError,
