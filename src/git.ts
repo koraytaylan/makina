@@ -307,9 +307,7 @@ function killAfter(
 ): { expired: () => boolean; cancel: () => void } {
   let expired = false
   let timer: NodeJS.Timeout | undefined
-  if (timeoutMs === undefined) {
-    timer = undefined
-  } else {
+  if (timeoutMs !== undefined) {
     timer = setTimeout(() => {
       expired = true
       child.kill()
@@ -854,20 +852,16 @@ async function commitAll(
   options: { withoutHooks?: boolean } = {},
 ): Promise<string> {
   await gitOk(cwd, ["add", "-A"])
-  let choice2: never[] | readonly ["-c", "core.hooksPath=/dev/null"]
+  let hookOptions: readonly string[] = []
   if (options.withoutHooks) {
-    choice2 = WITHOUT_HOOKS
-  } else {
-    choice2 = []
+    hookOptions = WITHOUT_HOOKS
   }
-  let choice3: string
+  let commitMessage = `${message}\n`
   if (message.endsWith("\n")) {
-    choice3 = message
-  } else {
-    choice3 = `${message}\n`
+    commitMessage = message
   }
-  await gitOk(cwd, [...choice2, "commit", "-F", "-"], {
-    input: choice3,
+  await gitOk(cwd, [...hookOptions, "commit", "-F", "-"], {
+    input: commitMessage,
   })
   return revParse(cwd, "HEAD")
 }
