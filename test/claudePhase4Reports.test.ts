@@ -202,7 +202,7 @@ test("a report sent after the bridge closed is refused, and nothing is queued or
   } catch (error) {
     refusal = errorMessage(error)
   }
-  expect(refusal).toContain("the bridge is closed")
+  expect(refusal).toContain("the connection to Claude Code is closed")
   expect(queuedCount(queue)).toBe(0)
   const mod = recordingMod()
   expect((await deliverAll(queue, mod)).exit).toBe("closed")
