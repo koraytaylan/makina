@@ -1,7 +1,8 @@
 /**
  * The headless /makina summary (D4): the dashboard's plan data as text, for a session with no pane.
  * It reads only the host-neutral dashboard data, so the summary shows the same plans and runs the
- * TUI dashboard shows, one line per plan under a header that says whether a run is live.
+ * TUI dashboard shows, one line per plan under a header that says whether a run is live. A summary
+ * too long for one command reply is paged in whole plan lines, so no plan is dropped.
  */
 
 import {
@@ -16,6 +17,7 @@ import { refusalReason } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
+import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 
 /** The text of a checkout with no published, staged or legacy plans. */
 const NO_PLANS_TEXT = "No Makina plans in this checkout yet."
@@ -31,6 +33,15 @@ const SUMMARY_SEPARATOR = "; "
 /** Most characters of a plan's title its summary line keeps, so one long heading cannot push other plans out of the reply. */
 const MAX_PLAN_TITLE_CHARACTERS = 120
 
+/**
+ * Most characters one plan's whole summary line keeps. Far below a page's text bound, so a page always
+ * holds at least one line and paging always advances.
+ */
+const MAX_PLAN_LINE_CHARACTERS = 600
+
+/** Characters a page keeps free for its footer, which names the plans it shows and the next page. */
+const PAGE_FOOTER_RESERVE_CHARACTERS = 120
+
 /** A count with its noun, pluralized unless the count is one: "1 plan", "2 plans". */
 function countOf(count: number, noun: string): string {
   if (count === 1) {
@@ -44,6 +55,11 @@ function countOf(count: number, noun: string): string {
  * once known, the cause of an ended run, and any unreadable state it carries.
  */
 function planLine(plan: DashboardPlan): string {
+  return excerpt(planParts(plan).join(SUMMARY_SEPARATOR), MAX_PLAN_LINE_CHARACTERS)
+}
+
+/** The separated parts of one plan's summary line, before the line is bounded. */
+function planParts(plan: DashboardPlan): string[] {
   const parts = [
     `${plan.slug} (${excerpt(plan.title, MAX_PLAN_TITLE_CHARACTERS)}): ${plan.status}`,
     `run ${plan.execution}`,
@@ -65,7 +81,7 @@ function planLine(plan: DashboardPlan): string {
   if (plan.readError !== undefined) {
     parts.push(`unreadable: ${truncateReason(plan.readError)}`)
   }
-  return parts.join(SUMMARY_SEPARATOR)
+  return parts
 }
 
 /** The first summary line: whether a run is live (or possibly live) and how many plans the checkout has. */
@@ -77,12 +93,55 @@ function summaryHeader(plans: readonly DashboardPlan[]): string {
   return `Makina: ${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
 }
 
-/** The summary text of a checkout's plans: a header line, then one line per plan. */
-function dashboardSummaryText(plans: readonly DashboardPlan[]): string {
-  if (plans.length === 0) {
-    return NO_PLANS_TEXT
+/** The footer of one page: the plans it shows, and the page that shows the next ones when there is one. */
+function pageFooter(
+  [first, last]: readonly [number, number],
+  total: number,
+  page: number,
+  pages: number,
+): string {
+  const shown = `Plans ${first}-${last} of ${total} shown`
+  if (page === pages) {
+    return `${shown}.`
   }
-  return [summaryHeader(plans), ...plans.map(planLine)].join("\n")
+  return `${shown}; run /makina ${page + 1} for the next page.`
 }
 
-export { dashboardSummaryText, MAX_PLAN_TITLE_CHARACTERS }
+/**
+ * The summary pages of a checkout's plans, each within the command reply bound. A checkout that fits
+ * one reply is a single page with no footer; otherwise each page holds a header, whole plan lines and a
+ * footer, and every plan line appears on exactly one page.
+ */
+function dashboardSummaryPages(plans: readonly DashboardPlan[]): string[] {
+  if (plans.length === 0) {
+    return [NO_PLANS_TEXT]
+  }
+  const header = summaryHeader(plans)
+  const lines = plans.map(planLine)
+  const whole = [header, ...lines].join("\n")
+  if (whole.length <= MAX_COMMAND_TEXT_CHARS) {
+    return [whole]
+  }
+  const pageLimit = MAX_COMMAND_TEXT_CHARS - PAGE_FOOTER_RESERVE_CHARACTERS
+  const ranges: Array<readonly [number, number]> = []
+  let start = 0
+  while (start < lines.length) {
+    let end = start + 1
+    let length = header.length + 1 + lines[start].length
+    while (end < lines.length && length + 1 + lines[end].length <= pageLimit) {
+      length += 1 + lines[end].length
+      end += 1
+    }
+    ranges.push([start, end])
+    start = end
+  }
+  return ranges.map(([first, end], index) =>
+    [
+      header,
+      ...lines.slice(first, end),
+      pageFooter([first + 1, end], plans.length, index + 1, ranges.length),
+    ].join("\n"),
+  )
+}
+
+export { dashboardSummaryPages, MAX_PLAN_TITLE_CHARACTERS }

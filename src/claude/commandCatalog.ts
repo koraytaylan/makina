@@ -50,6 +50,7 @@ const CLAUDE_COMMAND_CATALOG = [
   {
     name: "makina",
     description: "Summarize the Makina plans and runs in this checkout as text.",
+    argumentHint: "[page]",
   },
 ] as const satisfies readonly ClaudeCommandSpec[]
 

@@ -21,7 +21,7 @@ import {
 } from "./bridgeProtocol.ts"
 import { CLAUDE_COMMAND_CATALOG, type ClaudeCommandName } from "./commandCatalog.ts"
 import { type CommandContext, parseConfirmation, requireNoArguments } from "./commandSupport.ts"
-import { dashboardSummaryText } from "./dashboardSummary.ts"
+import { dashboardSummaryPages } from "./dashboardSummary.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
@@ -133,11 +133,30 @@ async function runStopPlan(args: string, context: CommandContext): Promise<strin
   return `Stop requested for ${slug}: role sessions honor the stop marker and landed work is preserved.`
 }
 
-/** The /makina summary: the checkout's plans as text, one header line and one line per plan. */
+/** The page number /makina takes: a positive whole number, with no argument meaning the first page. */
+const SUMMARY_PAGE_PATTERN = /^[1-9]\d*$/u
+
+/**
+ * The /makina summary: the checkout's plans as text, one header line and one line per plan. A summary
+ * too long for one reply is paged, and /makina <page> shows the page its footer names.
+ */
 async function runSummary(args: string, context: CommandContext): Promise<string> {
-  requireNoArguments(args.trim(), "/makina")
+  const raw = args.trim()
+  if (raw !== "" && !SUMMARY_PAGE_PATTERN.test(raw)) {
+    throw new Error(
+      `unexpected argument "${excerpt(raw, MAX_COMMAND_TEXT_CHARS)}"; usage: /makina [page]`,
+    )
+  }
   const root = await checkoutRoot(context.projectDir)
-  return dashboardSummaryText(await loadDashboardPlans(root))
+  const pages = dashboardSummaryPages(await loadDashboardPlans(root))
+  if (raw === "") {
+    return pages[0]
+  }
+  const page = Number(raw)
+  if (page > pages.length) {
+    throw new Error(`no page ${page}; the last page is ${pages.length}`)
+  }
+  return pages[page - 1]
 }
 
 /** The run of each mod command, keyed by its catalog name, so a name without a run fails to compile. */

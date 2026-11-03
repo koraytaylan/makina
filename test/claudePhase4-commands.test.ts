@@ -83,9 +83,18 @@ test("/makina reports that a checkout without plans has none yet", async () => {
   expect(textOf(await command(root, "makina"))).toBe("No Makina plans in this checkout yet.")
 })
 
-test("/makina refuses arguments it does not take", async () => {
+test("/makina refuses arguments other than a page number, and a page it does not have", async () => {
   const root = await repository(scratch)
   expect(reasonOf(await command(root, "makina", "--json"))).toBe("command-failed")
+  const zero = await command(root, "makina", "0")
+  expect(reasonOf(zero)).toBe("command-failed")
+  expect(zero).toMatchObject({ message: expect.stringContaining('unexpected argument "0"') })
+  const missing = await command(root, "makina", "2")
+  expect(reasonOf(missing)).toBe("command-failed")
+  expect(missing).toMatchObject({
+    message: expect.stringContaining("no page 2; the last page is 1"),
+  })
+  expect(textOf(await command(root, "makina", "1"))).toBe("No Makina plans in this checkout yet.")
 })
 
 test("/makina-config shows the factory settings when the checkout has no config file", async () => {
