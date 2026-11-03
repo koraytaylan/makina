@@ -9,6 +9,7 @@ import { basename } from "node:path"
 import { requestStop } from "../checkpoint.ts"
 import {
   CONFIG_COMMAND_NAME,
+  CONFIRM_FLAG,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
@@ -31,7 +32,6 @@ import {
 import {
   CLAUDE_COMMAND_CATALOG,
   type ClaudeCommandName,
-  CONFIRM_FLAG,
   commandLabel,
   commandUsage,
   MODEL_COMMAND_NAME,

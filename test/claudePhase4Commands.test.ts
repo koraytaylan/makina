@@ -2,9 +2,10 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
-import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
+import { CONFIRM_FLAG } from "../src/commandText.ts"
 import { REPEAT, repeatSequentially } from "../src/sequential.ts"
 import {
   captureMod,

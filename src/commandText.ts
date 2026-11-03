@@ -50,6 +50,9 @@ const INIT_COMMAND_TEXT = {
     "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and say where to open the session.",
 } as const
 
+/** The flag a destructive command needs before it acts; the mod API exposes no confirmation dialog. */
+const CONFIRM_FLAG = "--yes"
+
 /** The argument hint of `/makina-stop-plan`: its plan is required, so a bare command stops nothing. */
 const STOP_PLAN_ARGUMENT_HINT = "<plan>"
 
@@ -65,7 +68,7 @@ const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina i
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
   opencodeDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
-  claudeDescription: `${STOP_PLAN_DESCRIPTION} with --yes on Claude Code.`,
+  claudeDescription: `${STOP_PLAN_DESCRIPTION} with ${CONFIRM_FLAG} on Claude Code.`,
 } as const
 
 export {
@@ -73,6 +76,7 @@ export {
   CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
   CONFIG_EDIT_KEYS,
+  CONFIRM_FLAG,
   configKeyList,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,

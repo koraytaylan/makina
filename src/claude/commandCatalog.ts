@@ -7,6 +7,7 @@
 
 import {
   CONFIG_COMMAND_NAME,
+  CONFIRM_FLAG,
   configKeyList,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
@@ -25,9 +26,6 @@ interface ClaudeCommandSpec {
 
 /** The name of the role model command, which its usage line names. */
 const MODEL_COMMAND_NAME = "makina-model"
-
-/** The flag a destructive command needs before it acts; the mod API exposes no confirmation dialog. */
-const CONFIRM_FLAG = "--yes"
 
 /** The catalog, in registration order; the literal types keep each name checkable by its handler table. */
 const CLAUDE_COMMAND_CATALOG = [
@@ -106,7 +104,6 @@ export type { ClaudeCommandName, ClaudeCommandSpec }
 export {
   argumentWords,
   CLAUDE_COMMAND_CATALOG,
-  CONFIRM_FLAG,
   commandLabel,
   commandUsage,
   MODEL_COMMAND_NAME,

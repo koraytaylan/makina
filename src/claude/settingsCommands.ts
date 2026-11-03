@@ -8,6 +8,7 @@ import {
   CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
   CONFIG_EDIT_KEYS,
+  CONFIRM_FLAG,
   MODEL_RESET_COMMAND_NAME,
 } from "../commandText.ts"
 import {
@@ -23,7 +24,6 @@ import { checkoutRoot } from "../dashboard.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
 import {
   argumentWords,
-  CONFIRM_FLAG,
   commandUsage,
   MODEL_COMMAND_NAME,
   parseConfirmation,

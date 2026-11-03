@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test"
-import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG } from "../src/claude/commandCatalog.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import {
   CONFIG_COMMAND_NAME,
+  CONFIRM_FLAG,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,

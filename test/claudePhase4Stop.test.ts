@@ -3,8 +3,8 @@ import { mkdir, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { stopRequestPath } from "../src/checkpoint.ts"
-import { CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
 import { NOTHING_LIVE_TEXT } from "../src/claude/commands.ts"
+import { CONFIRM_FLAG } from "../src/commandText.ts"
 import { repositoryRoot } from "../src/git.ts"
 import {
   captureMod,
