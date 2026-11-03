@@ -6,11 +6,13 @@
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {
+  BRIDGE_COMMAND_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_REFUSAL_REASONS,
   BRIDGE_REPLY_TOOL,
   type BridgeRefusal,
   bridgeRefusal,
+  type HostCommandResult,
   type HostPollResult,
   type HostReplyResult,
   type HostRequest,
@@ -88,6 +90,19 @@ function parseHostReplyResult(value: unknown): HostReplyResult {
   throw new TypeError("malformed host_reply result")
 }
 
+/** Validates host_command's raw result; throws on any shape it does not recognize. */
+function parseHostCommandResult(value: unknown): HostCommandResult {
+  const envelope = parseBridgeEnvelope(value, BRIDGE_COMMAND_TOOL)
+  if ("refusal" in envelope) {
+    return envelope.refusal
+  }
+  const { success } = envelope
+  if (typeof success.text !== "string") {
+    throw new TypeError("malformed host_command result")
+  }
+  return { ok: true, text: success.text }
+}
+
 /** Extracts the JSON payload from an MCP tool result's first text content block. */
 function parseToolPayload(result: unknown): unknown {
   if (!(isPlainRecord(result) && Array.isArray(result.content))) {
@@ -104,4 +119,4 @@ function parseToolPayload(result: unknown): unknown {
   return payload
 }
 
-export { parseHostPollResult, parseHostReplyResult, parseToolPayload }
+export { parseHostCommandResult, parseHostPollResult, parseHostReplyResult, parseToolPayload }

@@ -159,6 +159,8 @@ export function hookContext(
         return Promise.resolve(credentialFile)
       },
     },
+    command: { register: () => Promise.resolve(undefined) },
+    turn: { abort: () => Promise.resolve(undefined) },
   }
   return { $: $ as unknown as ModHookContext, calls, replies, logs, timers, reads, toasts }
 }

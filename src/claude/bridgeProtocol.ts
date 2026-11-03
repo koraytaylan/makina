@@ -67,6 +67,8 @@ const BRIDGE_REFUSAL_REASONS = [
   "unknown-id",
   "closed",
   "lane-full",
+  "unknown-command",
+  "command-failed",
 ] as const
 type BridgeRefusalReason = (typeof BRIDGE_REFUSAL_REASONS)[number]
 
@@ -123,6 +125,19 @@ type HostReplyResult =
   | { readonly ok: true; readonly id: string; readonly status: "acked" | "already-acked" }
   | BridgeRefusal
 
+/** Arguments of the host_command MCP tool, which runs one mod command in the engine. */
+interface HostCommandArguments {
+  /** A command name from the engine's Claude command table. */
+  readonly name: string
+  /** The raw argument text the person typed after the command name, possibly empty. */
+  readonly args: string
+  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
+  readonly token: string
+}
+
+/** Result of host_command: the text the mod shows as the command's output, or the refusal. */
+type HostCommandResult = { readonly ok: true; readonly text: string } | BridgeRefusal
+
 /** Command registered by the core and held for Phase 4; never silently dropped. */
 interface HostCommandEntry {
   readonly name: string
@@ -147,13 +162,23 @@ const BRIDGE_REPLY_TOOL = "host_reply"
 const BRIDGE_STATUS_TOOL = "host_status"
 /** Name of the facts bridge tool through which the mod posts the main session's model and effort. */
 const BRIDGE_FACTS_TOOL = "host_facts"
+/** Name of the command bridge tool that runs one mod command in the engine and returns its text. */
+const BRIDGE_COMMAND_TOOL = "host_command"
 /** Names of the bridge MCP tools, which the model must never call. */
 const BRIDGE_TOOL_NAMES = [
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
   BRIDGE_STATUS_TOOL,
   BRIDGE_FACTS_TOOL,
+  BRIDGE_COMMAND_TOOL,
 ] as const
+/** Longest argument text a mod command accepts; a longer one is refused as invalid-arguments. */
+const MAX_COMMAND_ARGS_LENGTH = 1024
+/**
+ * Longest command output text the engine returns. Its JSON form stays under the MCP result limit even
+ * when every character is a control character escaped to six bytes.
+ */
+const MAX_COMMAND_TEXT_CHARS = 4096
 type BridgeToolName = (typeof BRIDGE_TOOL_NAMES)[number]
 
 /** Whether a value names one of the bridge MCP tools. */
@@ -259,7 +284,9 @@ export type {
   BridgeRefusal,
   BridgeRefusalReason,
   BridgeToolName,
+  HostCommandArguments,
   HostCommandEntry,
+  HostCommandResult,
   HostPollArguments,
   HostPollResult,
   HostReplyArguments,
@@ -275,6 +302,7 @@ export const BEARER_SCHEME = "Bearer"
 export const AUTHORIZATION_HEADER = "Authorization"
 
 export {
+  BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
@@ -296,6 +324,8 @@ export {
   LOOPBACK_HOST,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_BRIDGE_TOKEN_LENGTH,
+  MAX_COMMAND_ARGS_LENGTH,
+  MAX_COMMAND_TEXT_CHARS,
   MAX_LOOP_ID_LENGTH,
   MAX_PAYLOAD_BYTES,
   MAX_POLL_BYTES,

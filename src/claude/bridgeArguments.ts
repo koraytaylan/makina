@@ -8,15 +8,18 @@
 import { hasExactKeys, isPlainJsonObject } from "../record.ts"
 import {
   type BridgeRefusalReason,
+  type HostCommandArguments,
   isBoundedNonEmptyString,
   isBridgeJson,
   isQueueId,
   isValidPollWaitMs,
   isWithinPayloadBound,
+  MAX_COMMAND_ARGS_LENGTH,
   MAX_LOOP_ID_LENGTH,
   type PollRequest,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
+import { MAX_COMMAND_NAME_LENGTH } from "./commandRegistry.ts"
 
 /** Parses untrusted host_poll arguments; returns a refusal instead of throwing. */
 function parseHostPollArguments(
@@ -55,4 +58,24 @@ function parseHostReplyArguments(
   return { id, payload }
 }
 
-export { parseHostPollArguments, parseHostReplyArguments }
+/**
+ * Parses untrusted host_command arguments; returns a refusal instead of throwing. The name is only
+ * shape-checked here: the router refuses a name outside the command table as unknown-command.
+ */
+function parseHostCommandArguments(
+  input: unknown,
+): HostCommandArguments | { readonly refusal: BridgeRefusalReason } {
+  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["name", "args", "token"]))) {
+    return { refusal: "invalid-arguments" }
+  }
+  const { name, args } = input
+  if (!isBoundedNonEmptyString(name, MAX_COMMAND_NAME_LENGTH)) {
+    return { refusal: "invalid-arguments" }
+  }
+  if (typeof args !== "string" || args.length > MAX_COMMAND_ARGS_LENGTH) {
+    return { refusal: "invalid-arguments" }
+  }
+  return { name, args }
+}
+
+export { parseHostCommandArguments, parseHostPollArguments, parseHostReplyArguments }

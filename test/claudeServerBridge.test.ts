@@ -46,6 +46,7 @@ function bridgeCall(
     queue,
     commands,
     facts: createMainSessionFacts(),
+    command: { projectDir: "/unused-by-this-test" },
   }
   return routeCall(
     context,

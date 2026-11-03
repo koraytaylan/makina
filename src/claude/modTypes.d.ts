@@ -11,7 +11,9 @@ interface ModEvents {
   readonly "session.start": ModSessionStart
   readonly "session.end": ModSessionEnd
   readonly "tool.call": ModToolCall
+  readonly "turn.start": ModTurnStart
   readonly "turn.step": ModTurnStep
+  readonly "command.run": ModCommandRun
 }
 
 /** session.start input: the session's launch directory and interactivity. */
@@ -28,6 +30,16 @@ interface ModSessionEnd {
 /** tool.call input: the tool's full MCP name, as Claude Code reports it. */
 interface ModToolCall {
   readonly tool: string
+}
+
+/** turn.start input: the id of the model turn that starts. */
+interface ModTurnStart {
+  readonly turnId: string
+}
+
+/** command.run input: the raw argument text typed after the command name. */
+interface ModCommandRun {
+  readonly args: string
 }
 
 /** turn.step input: the effort the step runs at, as Claude reports it. */
@@ -70,6 +82,23 @@ interface ModPrompt {
   submit: (input: { readonly text: string }) => Promise<ModSubmitResult>
 }
 
+/** A slash command the plugin registers: its name and help text, and an optional argument hint. */
+interface ModCommandSpec {
+  readonly name: string
+  readonly description: string
+  readonly argumentHint?: string
+}
+
+/** Command services: `register` lists a slash command with Claude Code. */
+interface ModCommand {
+  readonly register: (spec: ModCommandSpec) => Promise<unknown>
+}
+
+/** Turn services: `abort` cancels one model turn by its id. */
+interface ModTurn {
+  readonly abort: (input: { readonly turnId: string }) => Promise<unknown>
+}
+
 /** Session services: `model` reads the main session's model reference in the host grammar. */
 interface ModSession {
   model: () => string | Promise<string>
@@ -95,6 +124,8 @@ interface ModHookContext {
   readonly prompt: ModPrompt
   readonly session: ModSession
   readonly env: ModEnv
+  readonly command: ModCommand
+  readonly turn: ModTurn
 }
 
 /** Who issued a tool call: the plugin that owns the tool, or the core engine for model calls. */
@@ -128,6 +159,12 @@ interface ModOn {
     handler: ModHandler<ModEvents[K]>,
   ): void
   <K extends ModStreamEvent>(event: K, handler: ModStreamHandler<ModEvents[K]>): void
+  /** A command.run handler for one named command: it fires only for that command's invocations. */
+  (
+    event: "command.run",
+    filter: { readonly command: string },
+    handler: ModHandler<ModEvents["command.run"]>,
+  ): void
 }
 
 /** The module's exported `register` function, called once per mod load. */

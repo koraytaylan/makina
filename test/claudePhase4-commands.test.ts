@@ -1,0 +1,293 @@
+import { expect, test } from "bun:test"
+import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
+import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
+import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
+import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
+import { routeCall } from "../src/claude/toolRouter.ts"
+import { loadFactoryConfig } from "../src/config.ts"
+import {
+  bridgeCommand,
+  captureMod,
+  command,
+  commandRunHandler,
+  configFile,
+  engineBridge,
+  engineFor,
+  modContext,
+  passThrough,
+  reasonOf,
+  repository,
+  type SessionStartHandler,
+  type ToolCallHandler,
+  type TurnStartHandler,
+  textOf,
+} from "./claudeCommandHarness.ts"
+import { BRIDGE_TEST_TOKEN, signal } from "./claudeMcpHarness.ts"
+import { withStateHome } from "./env.ts"
+import { scratchDirectories, sh } from "./execution.ts"
+import { within } from "./timing.ts"
+
+const scratch = scratchDirectories("claude-phase4-commands-")
+
+/** A concurrency the config tests set and read back. */
+const CONCURRENCY = 3
+
+/** The setting lines /makina-config prints, one per line. */
+const BASE_BRANCH_LINE = /^base_branch = \S+$/mu
+const LAND_STRATEGY_LINE = /^land_strategy = \S+$/mu
+const CONCURRENCY_LINE = /^concurrency = \d+$/mu
+/** The usage line /makina-stop-plan prints without a plan. */
+const STOP_PLAN_USAGE = /^Usage: \/makina-stop-plan <plan>/u
+/** The usage line /makina-model prints without its arguments. */
+const MODEL_USAGE = /^Usage: /u
+/** The text /makina-stop prints when no run or approval is live. */
+const NOTHING_LIVE = "Nothing relevant is running; no Makina runs or plan approvals were stopped."
+
+test("the catalog names exactly the Phase 4 mod commands, and the confirmation flag is --yes", () => {
+  expect(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name)).toEqual([
+    "makina-init",
+    "makina-stop",
+    "makina-stop-plan",
+    "makina-config",
+    "makina-model",
+    "makina-model-reset",
+    "makina",
+  ])
+  expect(CONFIRM_FLAG).toBe("--yes")
+})
+
+test("an unknown command name is refused as unknown-command and runs nothing", async () => {
+  const root = await repository(scratch)
+  expect(reasonOf(await command(root, "makina-approve"))).toBe("unknown-command")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina reports that a checkout without plans has none yet", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina"))).toBe("No Makina plans in this checkout yet.")
+})
+
+test("/makina refuses arguments it does not take", async () => {
+  const root = await repository(scratch)
+  expect(reasonOf(await command(root, "makina", "--json"))).toBe("command-failed")
+})
+
+test("/makina-config shows the factory settings when the checkout has no config file", async () => {
+  const root = await repository(scratch)
+  const text = textOf(await command(root, "makina-config"))
+  expect(text).toMatch(BASE_BRANCH_LINE)
+  expect(text).toMatch(LAND_STRATEGY_LINE)
+  expect(text).toMatch(CONCURRENCY_LINE)
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-config sets concurrency, and repeating the same value changes nothing", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina-config", `concurrency ${CONCURRENCY}`))).toBe(
+    `concurrency set to ${CONCURRENCY}.`,
+  )
+  expect((await loadFactoryConfig(root)).concurrency).toBe(CONCURRENCY)
+  expect(textOf(await command(root, "makina-config", `concurrency ${CONCURRENCY}`))).toBe(
+    `concurrency is already ${CONCURRENCY}; nothing changed.`,
+  )
+})
+
+test("/makina-config refuses an unknown setting and leaves the checkout without a config file", async () => {
+  const root = await repository(scratch)
+  const refused = await command(root, "makina-config", "reviewers 2")
+  expect(reasonOf(refused)).toBe("command-failed")
+  expect(refused.ok === false && refused.message).toContain("unknown setting")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-model sets a role override, and inherit removes it", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina-model", "architect sonnet#high"))).toBe(
+    "Architect model set to sonnet#high; the chat model is unchanged.",
+  )
+  expect((await loadFactoryConfig(root)).models.architect).toBe("sonnet#high")
+  expect(textOf(await command(root, "makina-model", "architect inherit"))).toBe(
+    "Architect model set to the main chat model; the chat model is unchanged.",
+  )
+  expect((await loadFactoryConfig(root)).models.architect).toBeUndefined()
+})
+
+test("/makina-model refuses a reference outside the Claude grammar and writes nothing", async () => {
+  const root = await repository(scratch)
+  const refused = await command(root, "makina-model", "developer gpt-4")
+  expect(reasonOf(refused)).toBe("command-failed")
+  expect(refused.ok === false && refused.message).toContain("not a Claude Code model reference")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-model refuses an unknown role and prints usage for a missing reference", async () => {
+  const root = await repository(scratch)
+  expect(reasonOf(await command(root, "makina-model", "tester sonnet#high"))).toBe("command-failed")
+  expect(textOf(await command(root, "makina-model", "architect"))).toMatch(MODEL_USAGE)
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-model-reset without --yes names the reset and keeps every override", async () => {
+  const root = await repository(scratch)
+  await command(root, "makina-model", "reviewer haiku#low")
+  expect(textOf(await command(root, "makina-model-reset"))).toContain("--yes")
+  expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
+})
+
+test("/makina-model-reset --yes removes every role override, and a second reset finds none", async () => {
+  const root = await repository(scratch)
+  await command(root, "makina-model", "reviewer haiku#low")
+  await command(root, "makina-model", "developer sonnet#max")
+  expect(textOf(await command(root, "makina-model-reset", "--yes"))).toBe(
+    "All roles use the main chat model now; the chat model is unchanged.",
+  )
+  expect((await loadFactoryConfig(root)).models).toEqual({})
+  expect(textOf(await command(root, "makina-model-reset", "--yes"))).toBe(
+    "No role model preferences to remove; every role already inherits the main chat model.",
+  )
+})
+
+test("/makina-stop with nothing live says so, with or without --yes, and writes no stop marker", async () => {
+  const root = await repository(scratch)
+  await withStateHome("phase4-stop-empty-", async () => {
+    expect(textOf(await command(root, "makina-stop"))).toBe(NOTHING_LIVE)
+    expect(textOf(await command(root, "makina-stop", "--yes"))).toBe(NOTHING_LIVE)
+  })
+})
+
+test("/makina-stop refuses extra arguments before it looks at any run", async () => {
+  const root = await repository(scratch)
+  await withStateHome("phase4-stop-args-", async () => {
+    const refused = await command(root, "makina-stop", "--now --yes")
+    expect(reasonOf(refused)).toBe("command-failed")
+    expect(refused.ok === false && refused.message).toContain("unexpected argument")
+  })
+})
+
+test("/makina-stop-plan without a plan prints its usage and stops nothing", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina-stop-plan"))).toMatch(STOP_PLAN_USAGE)
+})
+
+test("/makina-stop-plan for a plan that does not exist is refused and writes no stop marker", async () => {
+  const root = await repository(scratch)
+  await withStateHome("phase4-stop-plan-", async () => {
+    const refused = await command(root, "makina-stop-plan", "no-such-plan")
+    expect(reasonOf(refused)).toBe("command-failed")
+    expect(refused.ok === false && refused.message).toContain("/makina-stop-plan did not run")
+  })
+})
+
+test("/makina-init initializes a new folder on develop and says where to restart", async () => {
+  const root = await scratch()
+  const text = textOf(await command(root, "makina-init", "fresh"))
+  expect(text).toContain("Claude Code cannot move this session; restart it in ")
+  expect(text).toContain("fresh")
+  const branch = await sh(`${root}/fresh`, "git rev-parse --abbrev-ref HEAD")
+  expect(branch.output.trim()).toBe("develop")
+})
+
+test("host_command runs a command through the bridge and returns its text", async () => {
+  const root = await repository(scratch)
+  const bridge = engineBridge(root)
+  expect(textOf(await bridgeCommand(bridge, "makina", ""))).toBe(
+    "No Makina plans in this checkout yet.",
+  )
+  expect(textOf(await bridgeCommand(bridge, "makina-config", "concurrency 2"))).toBe(
+    "concurrency set to 2.",
+  )
+  expect((await loadFactoryConfig(root)).concurrency).toBe(2)
+})
+
+test("host_command with a wrong bridge token is unauthorized and runs nothing", async () => {
+  const root = await repository(scratch)
+  const refused = await bridgeCommand(
+    engineBridge(root),
+    "makina-config",
+    "concurrency 5",
+    "not-the-token",
+  )
+  expect(reasonOf(refused)).toBe("unauthorized")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("host_command arguments whose text is not a string are invalid-arguments", async () => {
+  const root = await repository(scratch)
+  const malformed = await routeCall(
+    engineBridge(root),
+    { tools: () => [], sessionId: undefined, signal: signal() },
+    {
+      name: BRIDGE_COMMAND_TOOL,
+      args: { name: "makina", args: 5, token: BRIDGE_TEST_TOKEN },
+      cancel: signal(),
+    },
+  )
+  expect(malformed.isError).toBe(true)
+  expect(parseHostCommandResult(parseToolPayload(malformed))).toMatchObject({
+    ok: false,
+    reason: "invalid-arguments",
+  })
+})
+
+test("host_command for a name outside the catalog is refused as unknown-command", async () => {
+  const root = await repository(scratch)
+  expect(reasonOf(await bridgeCommand(engineBridge(root), "makina-approve", ""))).toBe(
+    "unknown-command",
+  )
+})
+
+test("the mod registers every catalog command with Claude Code when the main session starts", async () => {
+  const root = await repository(scratch)
+  const { ctx, registered } = modContext(root, engineFor(engineBridge(root)))
+  const start = captureMod().get("session.start") as SessionStartHandler
+  await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
+  expect(registered).toEqual(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name))
+})
+
+test("a mod command runs in the engine over the bridge and shows the engine's text", async () => {
+  const root = await repository(scratch)
+  const { ctx, calls } = modContext(root, engineFor(engineBridge(root)))
+  expect(await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })).toEqual({
+    text: "No Makina plans in this checkout yet.",
+  })
+  expect(calls).toEqual([BRIDGE_COMMAND_TOOL])
+})
+
+test("a mod command shows the engine's refusal, or a failure to reach it, as its text", async () => {
+  const root = await repository(scratch)
+  const hooks = captureMod()
+  const refusing = modContext(root, engineFor(engineBridge(root, "wrong-token")))
+  const refused = await commandRunHandler(hooks, "makina-config")(refusing.ctx, {
+    args: "concurrency 4",
+  })
+  expect(refused.text).toBe(UNAUTHORIZED_MESSAGE)
+  const unreachable = modContext(root, () => Promise.reject(new Error("engine is gone")))
+  const failed = await commandRunHandler(hooks, "makina")(unreachable.ctx, { args: "" })
+  expect(failed.text).toContain("/makina did not reach the engine: engine is gone")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("a confirmed /makina-stop aborts the latest turn, and an unconfirmed one does not", async () => {
+  const root = await repository(scratch)
+  const hooks = captureMod()
+  const modFake = modContext(root, engineFor(engineBridge(root)))
+  const turnStart = hooks.get("turn.start") as TurnStartHandler
+  await turnStart(modFake.ctx, { turnId: "turn-7" }, passThrough)
+  const stop = commandRunHandler(hooks, "makina-stop")
+  await withStateHome("phase4-mod-stop-", async () => {
+    await stop(modFake.ctx, { args: "" })
+    expect(modFake.aborts).toEqual([])
+    expect(await stop(modFake.ctx, { args: CONFIRM_FLAG })).toEqual({ text: NOTHING_LIVE })
+  })
+  expect(modFake.aborts).toEqual(["turn-7"])
+})
+
+test("the mod denies a model-origin call to host_command, which no model turn may reach", async () => {
+  const root = await repository(scratch)
+  const { ctx } = modContext(root, engineFor(engineBridge(root)))
+  const toolCall = captureMod().get("tool.call") as ToolCallHandler
+  expect(
+    await toolCall(ctx, { tool: pluginMcpToolName("makina", BRIDGE_COMMAND_TOOL) }, passThrough),
+  ).toEqual({ deny: BRIDGE_DENY_MESSAGE })
+})

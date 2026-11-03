@@ -143,6 +143,27 @@ async function drainRoles(roles: RoleSupervisor | undefined): Promise<void> {
   await roles?.drain()
 }
 
+/** The router's state for one engine: its config, host parts, bridge credential, queue, facts and call lanes. */
+function routerContext(
+  config: ClaudeEngineConfig,
+  parts: ClaudeHostParts,
+  queue: BridgeProducer,
+  facts: MainSessionFacts,
+): RouterContext {
+  return {
+    config,
+    parts,
+    bridge: {
+      token: config.bridgeToken,
+      queue,
+      commands: parts.commands,
+      facts,
+      command: { projectDir: config.projectDir },
+    },
+    admission: createCallAdmission(),
+  }
+}
+
 /**
  * Load Makina for one Claude Code session and return its lifecycle. Each session runs its own engine
  * process, so a successor waits on the run lock, not on a predecessor's drain. A failed startup
@@ -187,12 +208,7 @@ async function startClaudeServer(
       SERVER_CLEANUP_LABEL,
     )
   }
-  const context: RouterContext = {
-    config,
-    parts,
-    bridge: { token: config.bridgeToken, queue, commands: parts.commands, facts },
-    admission: createCallAdmission(),
-  }
+  const context = routerContext(config, parts, queue, facts)
   // Unload order mirrors plugin.ts: lifetime end, abort, settle, planning, repairs, and the sessions
   // (which end their roles) inside unloadMakina. Then the runtime is unbound, the roles drain while
   // the bridge still serves them, the bridge closes, and the queue closes last, after the drain's reports.

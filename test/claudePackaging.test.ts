@@ -13,6 +13,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/bridgeProtocol.ts",
   "src/claude/bridgeReplies.ts",
   "src/claude/bridgeRequests.ts",
+  "src/claude/commandCatalog.ts",
   "src/claude/mcpToolNames.ts",
   "src/claude/modLoop.ts",
   "src/claude/register.ts",

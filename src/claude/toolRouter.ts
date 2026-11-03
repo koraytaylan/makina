@@ -8,8 +8,13 @@ import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
-import { parseHostPollArguments, parseHostReplyArguments } from "./bridgeArguments.ts"
 import {
+  parseHostCommandArguments,
+  parseHostPollArguments,
+  parseHostReplyArguments,
+} from "./bridgeArguments.ts"
+import {
+  BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
@@ -18,12 +23,14 @@ import {
   type BridgeRefusalReason,
   type BridgeToolName,
   bridgeRefusal,
+  type HostCommandResult,
   type HostPollResult,
   type HostReplyResult,
   type HostStatusResult,
   isBridgeToolName,
 } from "./bridgeProtocol.ts"
 import type { CallAdmission } from "./callAdmission.ts"
+import { type CommandContext, runHostCommand } from "./commands.ts"
 import {
   type BridgeQueue,
   type ClaudeEngineConfig,
@@ -55,6 +62,8 @@ interface BridgeContext {
   readonly commands: CommandRegistry
   /** The main session's facts the mod posts through host_facts. */
   readonly facts: MainSessionFactsStore
+  /** Where a host_command runs: the directory the engine was launched in. */
+  readonly command: CommandContext
 }
 
 /** The state a core tool call reads: the installed tools and this session's id and signal. */
@@ -100,11 +109,25 @@ const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     { model: { type: "string" }, effort: { type: "string" }, token: { type: "string" } },
     ["model", "effort", "token"],
   ),
+  bridgeTool(BRIDGE_COMMAND_TOOL, { name: { type: "string" }, args: { type: "string" } }, [
+    "name",
+    "args",
+  ]),
 ]
 
 /** The refusal of a bridge call whose arguments did not parse, named for the tool it reached. */
 function parsedRefusal(name: BridgeToolName, reason: BridgeRefusalReason): HostPollResult {
   return bridgeRefusal(reason, asRefusal(`${name} arguments ${reason}`))
+}
+
+/** Runs one host_command: its arguments are parsed, then the named command runs in the engine. */
+function commandResult(context: BridgeContext, args: unknown): Promise<HostCommandResult> {
+  const parsed = parseHostCommandArguments(args)
+  if ("refusal" in parsed) {
+    const message = asRefusal(`${BRIDGE_COMMAND_TOOL} arguments ${parsed.refusal}`)
+    return Promise.resolve(bridgeRefusal(parsed.refusal, message))
+  }
+  return runHostCommand(context.command, parsed.name, parsed.args)
 }
 
 /** Runs one bridge call; the token is checked before any argument is parsed or state read. */
@@ -113,7 +136,13 @@ function bridgeResult(
   name: BridgeToolName,
   args: unknown,
   cancel: AbortSignal,
-): HostPollResult | HostReplyResult | HostStatusResult | HostFactsResult | Promise<HostPollResult> {
+):
+  | HostPollResult
+  | HostReplyResult
+  | HostStatusResult
+  | HostFactsResult
+  | Promise<HostPollResult>
+  | Promise<HostCommandResult> {
   if (!tokenMatches(args, context.token)) {
     return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
   }
@@ -122,6 +151,9 @@ function bridgeResult(
   }
   if (name === BRIDGE_FACTS_TOOL) {
     return context.facts.record(args, context.token)
+  }
+  if (name === BRIDGE_COMMAND_TOOL) {
+    return commandResult(context, args)
   }
   if (name === BRIDGE_POLL_TOOL) {
     const parsed = parseHostPollArguments(args)

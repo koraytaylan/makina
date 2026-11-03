@@ -1,7 +1,8 @@
 /**
  * Makina's Claude Code mod. It starts the bridge loop on session.start, aborts it and settles its
- * held poll on session.end, denies model-origin calls to the bridge tools, and posts the main
- * session's model and effort to the engine on each turn step. It delivers queued requests on
+ * held poll on session.end, denies model-origin calls to the bridge tools, posts the main
+ * session's model and effort to the engine on each turn step, and runs the makina slash commands
+ * in the engine through host_command. It delivers queued requests on
  * Claude's surface: reports are submitted as prompts, notices and activity are shown on the
  * transcript (notices also as a toast), and every decision stays in the engine. This module is
  * loaded by Claude's own loader, so it imports only relative modules and type declarations.
@@ -14,6 +15,7 @@ import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { isPlainRecord } from "../record.ts"
 import {
+  BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
@@ -24,8 +26,14 @@ import {
   type HostRequest,
   MAX_BRIDGE_TOKEN_LENGTH,
 } from "./bridgeProtocol.ts"
-import { parseToolPayload } from "./bridgeReplies.ts"
+import { parseHostCommandResult, parseToolPayload } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
+import {
+  argumentWords,
+  CLAUDE_COMMAND_CATALOG,
+  CONFIRM_FLAG,
+  STOP_COMMAND_NAME,
+} from "./commandCatalog.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
@@ -60,6 +68,42 @@ interface PostedFacts {
 /** The namespaced MCP server key the mod calls the engine by. */
 function serverName($: ModHookContext): string {
   return `plugin:${$.plugin.name}:${MAKINA_MCP_SERVER}`
+}
+
+/** What a mod command shows the person: the engine's text, which says whether the command succeeded. */
+interface CommandOutcome {
+  readonly ok: boolean
+  readonly text: string
+}
+
+/**
+ * Runs one mod command in the engine through the host_command bridge tool and returns the text it
+ * answers with. A failure to reach the engine is the command's text too, so nothing escapes as a throw.
+ */
+async function runCommandInEngine(
+  $: ModHookContext,
+  name: string,
+  args: string,
+): Promise<CommandOutcome> {
+  try {
+    const token = await readBridgeToken($)
+    const result = parseHostCommandResult(
+      parseToolPayload(await $.mcp.call(serverName($), BRIDGE_COMMAND_TOOL, { name, args, token })),
+    )
+    if (result.ok) {
+      return { ok: true, text: result.text }
+    }
+    return { ok: false, text: result.message }
+  } catch (error) {
+    return { ok: false, text: `makina /${name} did not reach the engine: ${errorMessage(error)}` }
+  }
+}
+
+/** Lists every mod command with Claude Code. The listing is best-effort: a refusal is ignored, and the command runs stay registered. */
+function registerCommands($: ModHookContext): void {
+  for (const spec of CLAUDE_COMMAND_CATALOG) {
+    ignoreRejection($.command.register({ ...spec }))
+  }
 }
 
 /** Shows one line on the transcript, the only surface the mod writes to, with the mod's prefix. */
@@ -280,15 +324,38 @@ async function isMainChatSession($: ModHookContext): Promise<boolean> {
 export const register: Register = (on) => {
   const unload = new AbortController()
   let started = false
+  // The id of the latest model turn; /makina-stop aborts it. Commands start no turn of their own.
+  let currentTurnId: string | undefined
   on("session.start", async ($, e, next) => {
     if (!started) {
       started = true
       if (await isMainChatSession($)) {
         startLoop($, unload.signal)
+        registerCommands($)
       }
     }
     return next(e)
   })
+  on("turn.start", (_context, e, next) => {
+    currentTurnId = e.turnId
+    return next(e)
+  })
+  for (const spec of CLAUDE_COMMAND_CATALOG) {
+    on("command.run", { command: spec.name }, async ($, e) => {
+      const outcome = await runCommandInEngine($, spec.name, e.args)
+      // Only a confirmed stop aborts the turn, so an unconfirmed /makina-stop never interrupts work.
+      const confirmed = argumentWords(e.args).includes(CONFIRM_FLAG)
+      if (
+        spec.name === STOP_COMMAND_NAME &&
+        confirmed &&
+        outcome.ok &&
+        currentTurnId !== undefined
+      ) {
+        ignoreRejection($.turn.abort({ turnId: currentTurnId }))
+      }
+      return { text: outcome.text }
+    })
+  }
   on("session.end", async ($, e, next) => {
     unload.abort()
     if (await isMainChatSession($)) {
