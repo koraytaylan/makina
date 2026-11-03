@@ -90,6 +90,15 @@ test("a failed run's long cause is cut so the status line stays within the bridg
   expect(line.startsWith(`makina: failed · ${BAR} · `)).toBe(true)
 })
 
+test("a status line whose cause is zero-width marks is still bounded to the bridge limit", async () => {
+  // truncateReason measures display width, so combining marks pass its cap; the line bound must hold by length.
+  const readError = `a${"\u0301".repeat(LONG_CAUSE_CHARACTERS)}`
+  const line = statusLineText(snapshot("running", { readError }))
+  expect(line.length).toBeLessThanOrEqual(MAX_STATUS_LINE_CHARACTERS)
+  const statuses = await pinnedAtStart(() => Promise.resolve(line))
+  expect(statuses.at(-1)).toBe(line)
+})
+
 test("a live run shows no cause even when a stale one is recorded", () => {
   expect(statusLineText(snapshot("running", { reason: "stale" }))).toBe(`makina: running · ${BAR}`)
 })

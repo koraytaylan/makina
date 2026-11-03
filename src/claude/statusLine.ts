@@ -6,11 +6,13 @@
 
 import { checkoutRoot, REASON_RUN_STATES, RUN_STATE_LABELS } from "../dashboard.ts"
 import { truncateReason } from "../dashboardWaves.ts"
+import { excerpt } from "../excerpt.ts"
 import {
   type FactoryProgressSnapshot,
   loadFactoryProgress,
   renderProgress,
 } from "../factoryProgress.ts"
+import { MAX_STATUS_LINE_CHARACTERS } from "./bridgeProtocol.ts"
 
 /** Status line of a session with no run to show. */
 const IDLE_STATUS_LINE = "makina: idle"
@@ -21,7 +23,9 @@ const STATUS_SEPARATOR = " · "
 /**
  * The status line for one session's latest run, or the idle line when it has none. A run in a
  * reason state (stopped, failed, interrupted, unverified) names its cause after its progress.
- * Counts from an unreadable plan record are qualified in every phase, never pinned as healthy.
+ * Counts from an unreadable plan record are qualified in every phase, never pinned as healthy. The
+ * line is bounded by length, since the bridge refuses a longer one and display-width caps let
+ * zero-width marks through.
  */
 function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress === undefined) {
@@ -34,7 +38,7 @@ function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress.readError !== undefined) {
     parts.push(`unreadable: ${truncateReason(progress.readError)}`)
   }
-  return parts.join(STATUS_SEPARATOR)
+  return excerpt(parts.join(STATUS_SEPARATOR), MAX_STATUS_LINE_CHARACTERS)
 }
 
 /**
