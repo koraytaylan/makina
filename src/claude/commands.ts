@@ -7,7 +7,13 @@
 
 import { basename } from "node:path"
 import { requestStop } from "../checkpoint.ts"
-import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
+import {
+  CONFIG_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  MODEL_RESET_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines } from "../excerpt.ts"
@@ -26,6 +32,7 @@ import {
   CONFIRM_FLAG,
   commandLabel,
   commandUsage,
+  MODEL_COMMAND_NAME,
   parseConfirmation,
   SUMMARY_COMMAND_NAME,
 } from "./commandCatalog.ts"
@@ -172,13 +179,13 @@ async function runSummary(args: string, context: CommandContext): Promise<string
 
 /** The run of each mod command, keyed by its catalog name, so a name without a run fails to compile. */
 const COMMAND_RUNS: Record<ClaudeCommandName, CommandRun> = {
-  "makina-init": runInit,
-  "makina-stop": runStop,
-  "makina-stop-plan": runStopPlan,
-  "makina-config": runConfig,
-  "makina-model": runModel,
-  "makina-model-reset": runModelReset,
-  makina: runSummary,
+  [INIT_COMMAND_TEXT.name]: runInit,
+  [STOP_COMMAND_NAME]: runStop,
+  [STOP_PLAN_COMMAND_TEXT.name]: runStopPlan,
+  [CONFIG_COMMAND_NAME]: runConfig,
+  [MODEL_COMMAND_NAME]: runModel,
+  [MODEL_RESET_COMMAND_NAME]: runModelReset,
+  [SUMMARY_COMMAND_NAME]: runSummary,
 }
 
 /** Whether a name is one the catalog registers, so the engine serves it. */
