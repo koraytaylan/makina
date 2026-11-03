@@ -93,6 +93,18 @@ function parseHostReplyResult(value: unknown): HostReplyResult {
   throw new TypeError(MALFORMED_REPLY_TEXT)
 }
 
+/** Validates host_facts' raw result; throws on any shape it does not recognize. */
+function parseHostFactsResult(value: unknown): { readonly ok: true } | BridgeRefusal {
+  const envelope = parseBridgeEnvelope(value)
+  if ("refusal" in envelope) {
+    return envelope.refusal
+  }
+  if (typeof envelope.success.changed !== "boolean") {
+    throw new TypeError(MALFORMED_REPLY_TEXT)
+  }
+  return { ok: true }
+}
+
 /** Validates host_command's raw result; throws on any shape it does not recognize. */
 function parseHostCommandResult(value: unknown): HostCommandResult {
   const envelope = parseBridgeEnvelope(value)
@@ -140,6 +152,7 @@ function parseToolPayload(result: unknown): unknown {
 
 export {
   parseHostCommandResult,
+  parseHostFactsResult,
   parseHostPollResult,
   parseHostReplyResult,
   parseHostStatusLine,

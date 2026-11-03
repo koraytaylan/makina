@@ -333,4 +333,10 @@ async function recoverFromFailure(
 }
 
 export type { ModLoopExit, ModLoopPorts }
-export { MAX_REPORTED_ERROR_CHARACTERS, newDeliveryState, reportedText, runModLoop }
+export {
+  MAX_REPORTED_ERROR_CHARACTERS,
+  newDeliveryState,
+  REFUSED_REPLY_CAUSES,
+  reportedText,
+  runModLoop,
+}

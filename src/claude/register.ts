@@ -34,6 +34,7 @@ import {
 } from "./bridgeProtocol.ts"
 import {
   parseHostCommandResult,
+  parseHostFactsResult,
   parseHostPollResult,
   parseHostStatusLine,
   parseToolPayload,
@@ -48,7 +49,13 @@ import {
 import { confirmedArguments } from "./commandConfirm.ts"
 import { dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { mcpToolName } from "./mcpToolNames.ts"
-import { type ModLoopPorts, newDeliveryState, reportedText, runModLoop } from "./modLoop.ts"
+import {
+  type ModLoopPorts,
+  newDeliveryState,
+  REFUSED_REPLY_CAUSES,
+  reportedText,
+  runModLoop,
+} from "./modLoop.ts"
 import type { ModHookContext, ModOn, Register } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 import { refreshProgressBand, registerProgressBand } from "./progressBandHook.ts"
@@ -557,11 +564,13 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
     return
   }
   const token = await readBridgeToken($)
-  const payload = parseToolPayload(
-    await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token }),
+  const reply = parseHostFactsResult(
+    parseToolPayload(await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token })),
   )
-  if (!(isPlainRecord(payload) && payload.ok === true)) {
-    throw new Error("Makina did not record the model and effort")
+  if (!reply.ok) {
+    throw new Error(
+      `Makina did not record the model and effort: ${REFUSED_REPLY_CAUSES[reply.reason]}`,
+    )
   }
   posted.key = key
 }

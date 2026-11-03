@@ -10,6 +10,7 @@ import {
   isWithinPayloadBound,
   MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
+import { REFUSED_REPLY_CAUSES } from "../src/claude/modLoop.ts"
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import {
   applyRequest,
@@ -321,7 +322,7 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
     refused.calls.push({ server, tool, args })
     return Promise.resolve(refusal)
   }
-  const refusedMessage = "Makina did not record the model and effort"
+  const refusedMessage = `Makina did not record the model and effort: ${REFUSED_REPLY_CAUSES.unauthorized}`
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   expect(refused.calls).toHaveLength(2)
