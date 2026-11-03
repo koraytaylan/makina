@@ -32,10 +32,10 @@ afterEach(unbindHarnessRuntime)
 test("the main session's turn and transcript are refused, since only role sessions are read", async () => {
   const { api } = await boundSession(scratch)
   expect(await failureTextOf(api.wait({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
-    "refused: the main session's turn is not readable by the Claude Code engine; only role sessions are prompted and read",
+    "refused: the main session's turn is not readable by Claude Code; only role sessions are prompted and read",
   )
   expect(await failureTextOf(api.context({ [SESSION_ID_FIELD]: MAIN_SESSION }))).toBe(
-    "refused: the main session's transcript is not readable by the Claude Code engine; only role sessions are prompted and read",
+    "refused: the main session's transcript is not readable by Claude Code; only role sessions are prompted and read",
   )
 })
 
