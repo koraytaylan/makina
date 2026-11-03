@@ -70,10 +70,10 @@ function parseHostPollResult(value: unknown): HostPollResult {
   }
   const { success } = envelope
   if (!Array.isArray(success.items) || typeof success.closed !== "boolean") {
-    throw new TypeError("malformed host_poll result")
+    throw new TypeError(`malformed ${BRIDGE_POLL_TOOL} result`)
   }
   if (success.superseded !== undefined && success.superseded !== true) {
-    throw new TypeError("malformed host_poll result")
+    throw new TypeError(`malformed ${BRIDGE_POLL_TOOL} result`)
   }
   const items = success.items.map(parseRequest)
   return pollAnswer(items, success.closed, success.superseded === true)
@@ -87,12 +87,12 @@ function parseHostReplyResult(value: unknown): HostReplyResult {
   }
   const { success } = envelope
   if (typeof success.id !== "string") {
-    throw new TypeError("malformed host_reply result")
+    throw new TypeError(`malformed ${BRIDGE_REPLY_TOOL} result`)
   }
   if (success.status === "acked" || success.status === "already-acked") {
     return { ok: true, id: success.id, status: success.status }
   }
-  throw new TypeError("malformed host_reply result")
+  throw new TypeError(`malformed ${BRIDGE_REPLY_TOOL} result`)
 }
 
 /** Validates host_command's raw result; throws on any shape it does not recognize. */
