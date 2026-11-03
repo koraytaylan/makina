@@ -1,6 +1,7 @@
 import { directApprovalSentence } from "./approvalWording.ts"
 import {
   bareToolName,
+  implementInvocation,
   implementToolCallName,
   MAKINA_PERMISSIONS,
   toolCallName,
@@ -32,8 +33,8 @@ function workflowPhrases(toolCalling: ToolCalling) {
   return {
     plan: "Run /makina-plan",
     review: `Inspect the planning batch in the /makina dashboard, then explicitly run /makina-approve <branch or number> to validate and squash-merge ${APPROVAL_LANDING}. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.`,
-    implement: "Run /makina-implement",
-    resume: "Rerun /makina-implement",
+    implement: `Run ${implementInvocation(toolCalling)}`,
+    resume: `Rerun ${implementInvocation(toolCalling)}`,
     repair: "/makina-repair",
   }
 }
