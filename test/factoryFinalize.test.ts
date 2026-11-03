@@ -56,14 +56,19 @@ test("a stop at task-pool settlement keeps only landed tasks in the shared stopp
     failed: [],
   } as unknown as FactoryExecutionState
   expect(await finalizeFactoryRun(deps, state)).toBe(
-    `stopped safely: 1/2 task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept; the plan branch ${planBranch} is preserved; ${manualResumeAdvice(SLUG)}`,
+    `stopped safely: 1/2 task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept; the plan branch ${planBranch} is preserved; ${manualResumeAdvice("code-mode", SLUG)}`,
   )
   expect(checkpoint).toMatchObject({ phase: "stopped", stopReason: cause })
 })
 
 test("failed tasks save the chat report's cause, blocked dependents and reasons in the checkpoint", async () => {
   const root = await scratch()
-  const deps = { root, plan: { slug: SLUG } as Plan, log: noop } as unknown as FactoryDeps
+  const deps = {
+    root,
+    plan: { slug: SLUG } as Plan,
+    log: noop,
+    toolCalling: "code-mode",
+  } as unknown as FactoryDeps
   const checkpoint = {
     slug: SLUG,
     phase: "running",
@@ -135,7 +140,7 @@ test("a stop observed after every task landed stops before integration and persi
   } as unknown as FactoryExecutionState
   const report = await finalizeFactoryRun(deps, state)
   expect(report).toBe(
-    `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed; the plan branch ${planBranch} is preserved; ${manualResumeAdvice(SLUG)}`,
+    `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed; the plan branch ${planBranch} is preserved; ${manualResumeAdvice("code-mode", SLUG)}`,
   )
   expect(checkpoint.phase).toBe("stopped")
   expect(checkpoint.stopReason).toBe(cause)
@@ -159,8 +164,11 @@ test("the last integration action is omitted only when the reported detail alrea
   expect(lastIntegrationAction({ tasks: {} } as unknown as Checkpoint, "anything")).toBe("")
 })
 
-test("manual resume advice names the exact implement command the plugin strips", () => {
-  expect(manualResumeAdvice("0001-add-math-module")).toBe(
+test("manual resume advice names the implement step each host calls", () => {
+  expect(manualResumeAdvice("code-mode", "0001-add-math-module")).toBe(
     "resume with /makina-implement 0001-add-math-module",
+  )
+  expect(manualResumeAdvice("direct", "0001-add-math-module")).toBe(
+    "resume with the implement tool with plan 0001-add-math-module",
   )
 })

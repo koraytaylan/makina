@@ -49,6 +49,7 @@ import {
   type Task,
   type TaskCheckpoint,
   type TaskStatus,
+  type ToolCalling,
 } from "./types.ts"
 import { architectVerificationRules } from "./verification.ts"
 
@@ -332,6 +333,8 @@ interface FactoryDeps {
   plan: Plan
   config: FactoryConfig
   invokingSessionID: string
+  /** How the host's model calls the core tools, which shapes the resume advice a stopped run reports. */
+  toolCalling: ToolCalling
   /** Present only in the host-owned execution context of one task. */
   taskOrchestrator?: TaskOrchestrator
   /** Cancellation of the currently executing task-orchestrator tool. */

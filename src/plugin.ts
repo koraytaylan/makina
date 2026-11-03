@@ -75,6 +75,7 @@ import {
 } from "./patterns.ts"
 import {
   bareToolName,
+  implementInvocation,
   MAKINA_PERMISSIONS,
   type MakinaPermissionName,
   toolCallName,
@@ -334,6 +335,7 @@ async function startMakina(
     planning: chat.planning,
     lifetime,
     keepRunLocationLoaded: host.keepRunLocationLoaded,
+    toolCalling: toolCallingOf(host),
   }
   let tools: Awaited<ReturnType<MakinaHost["registerTools"]>>
   try {
@@ -414,6 +416,8 @@ interface PluginWorkflows {
   lifetime: PluginLifetime
   /** The host's location keeper for background runs, required so no supervision path drops it. */
   keepRunLocationLoaded: MakinaHost["keepRunLocationLoaded"]
+  /** How the host's model calls the core tools, which shapes the advice the run notices give. */
+  toolCalling: ToolCalling
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -442,7 +446,7 @@ interface MakinaSetupOptions {
 
 type AutoResumeScope = Pick<
   PluginWorkflows,
-  "api" | "modelExists" | "log" | "lifetime" | "repairs" | "keepRunLocationLoaded"
+  "api" | "modelExists" | "log" | "lifetime" | "repairs" | "keepRunLocationLoaded" | "toolCalling"
 > & {
   /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
   directory: string | undefined
@@ -725,7 +729,7 @@ async function noticeResumeHeld(input: ResumeInput, message: string): Promise<vo
   await noticeResumeNotStarted(
     { ...input, checkpoint },
     cause,
-    heldResumeAdvice(checkpoint.planDir),
+    heldResumeAdvice(input.toolCalling, checkpoint.planDir),
   )
 }
 
@@ -735,8 +739,8 @@ async function noticeResumeHeld(input: ResumeInput, message: string): Promise<vo
  * was only observed held during the bounded wait, so the manual route is
  * offered conditionally on the lock's release rather than as an instruction now.
  */
-function heldResumeAdvice(planDir: string): string {
-  return `The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /makina-implement ${planDir}.`
+function heldResumeAdvice(toolCalling: ToolCalling, planDir: string): string {
+  return `The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with ${implementInvocation(toolCalling, planDir)}.`
 }
 
 /**
@@ -754,19 +758,23 @@ function retainRefusedMarker(root: string, slug: string): void {
 }
 
 /** Advice for a refused resume whose marker is kept: the next load retries it, or the user can start it now. */
-function retainedResumeAdvice(planDir: string, attempts: number | undefined): string {
+function retainedResumeAdvice(
+  toolCalling: ToolCalling,
+  planDir: string,
+  attempts: number | undefined,
+): string {
   let spent: string
   if (attempts === undefined) {
     spent = ""
   } else {
     spent = ` (${attempts} of ${MAX_AUTO_RESUME_ATTEMPTS} reload attempts used)`
   }
-  return `The saved run and its resume marker are kept${spent}: the next makina load of this repository retries it once the cause above is fixed; to start it now, run /makina-implement ${planDir}.`
+  return `The saved run and its resume marker are kept${spent}: the next makina load of this repository retries it once the cause above is fixed; to start it now, run ${implementInvocation(toolCalling, planDir)}.`
 }
 
 /** Advice for an auto-resume that cleared its marker: only a manual start resumes the run. */
-function clearedResumeAdvice(planDir: string): string {
-  return `The saved run is preserved; resume it manually with /makina-implement ${planDir}.`
+function clearedResumeAdvice(toolCalling: ToolCalling, planDir: string): string {
+  return `The saved run is preserved; resume it manually with ${implementInvocation(toolCalling, planDir)}.`
 }
 
 /** How one auto-resume attempt settled once no live run lock blocked it. */
@@ -891,12 +899,12 @@ type RunDependencies = Omit<FactoryDeps, "signal" | "modelExists">
  * @throws {Error} A `refused:` error for every {@link loadRunTarget} failure.
  */
 async function runDependencies(
-  context: Pick<RunDependencies, "api" | "log" | "root" | "invokingSessionID">,
+  context: Pick<RunDependencies, "api" | "log" | "root" | "invokingSessionID" | "toolCalling">,
   planArg: string,
 ): Promise<RunDependencies> {
-  const { api, log, root, invokingSessionID } = context
+  const { api, log, root, invokingSessionID, toolCalling } = context
   const { plan, config } = await loadRunTarget(root, planArg)
-  return { api, root, plan, config, invokingSessionID, log }
+  return { api, root, plan, config, invokingSessionID, log, toolCalling }
 }
 
 /**
@@ -922,10 +930,10 @@ async function startResumedRun(
   checkpoint: ResumableCheckpoint,
   priorAttempts: number,
 ): Promise<Extract<ResumeOutcome, "started" | "refused" | "abandoned">> {
-  const { api, log, root, slug } = input
+  const { api, log, root, slug, toolCalling } = input
   const { invokingSessionID } = checkpoint
   const dependencies = await runDependencies(
-    { api, log, root, invokingSessionID },
+    { api, log, root, invokingSessionID, toolCalling },
     checkpoint.planDir,
   )
   if (checkpoint.phase === "failed") {
@@ -971,11 +979,11 @@ async function startResumedRun(
     const attempts = readAutoResumeMarker(root, slug)?.attempts
     let choice: string
     if (refused) {
-      choice = retainedResumeAdvice(checkpoint.planDir, attempts)
+      choice = retainedResumeAdvice(toolCalling, checkpoint.planDir, attempts)
     } else {
-      choice = clearedResumeAdvice(checkpoint.planDir)
+      choice = clearedResumeAdvice(toolCalling, checkpoint.planDir)
     }
-    await noticeResumeNotStarted({ api, log, checkpoint, slug }, cause, choice)
+    await noticeResumeNotStarted({ api, log, checkpoint, slug, toolCalling }, cause, choice)
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
@@ -1028,7 +1036,9 @@ function deliverRunReport(
     }
     const { attempts } = settlement
     if (await awaitsAutoResume({ root, slug, attempts, log })) {
-      await notify.notice(autoResumePendingNotice(planPath, slug, settlement.text))
+      await notify.notice(
+        autoResumePendingNotice(deps.toolCalling, planPath, slug, settlement.text),
+      )
       return
     }
     await notify.report(`Makina factory report for ${planPath}:\n\n${settlement.text}${stopped}`)
@@ -1252,7 +1262,7 @@ function repairRefusedAdmission(
       }
       const notify = notifier(api, deps.invokingSessionID)
       if (repaired.kind === "unloaded" && priorAttempts === undefined) {
-        await notify.notice(admissionRepairUnloadedNotice(planPath))
+        await notify.notice(admissionRepairUnloadedNotice(deps.toolCalling, planPath))
         return
       }
       if (repaired.kind === "unloaded") {
@@ -1276,8 +1286,8 @@ function repairRefusedAdmission(
 }
 
 /** The notice for a refused plan whose automatic repair a host unload interrupted before any run was saved. */
-function admissionRepairUnloadedNotice(planPath: string): string {
-  return `Makina's automatic repair of ${planPath} was interrupted by a host plugin reload before the run started; run /makina-implement ${planPath} to repair and start it again.`
+function admissionRepairUnloadedNotice(toolCalling: ToolCalling, planPath: string): string {
+  return `Makina's automatic repair of ${planPath} was interrupted by a host plugin reload before the run started; run ${implementInvocation(toolCalling, planPath)} to repair and start it again.`
 }
 
 /** Admit a repaired run again with its plan and settings reloaded, since the repair may have amended them. */
@@ -1353,7 +1363,12 @@ async function awaitsAutoResume(input: {
  * off first, at whichever of the two starts earliest, so the advice is still
  * found and removed, and are kept after the auto-resume sentence.
  */
-function autoResumePendingNotice(planPath: string, slug: string, text: string): string {
+function autoResumePendingNotice(
+  toolCalling: ToolCalling,
+  planPath: string,
+  slug: string,
+  text: string,
+): string {
   const notesAt = Math.min(
     ...[ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX]
       .map((prefix) => text.indexOf(prefix))
@@ -1362,14 +1377,14 @@ function autoResumePendingNotice(planPath: string, slug: string, text: string): 
   )
   const report = text.slice(0, notesAt)
   const warnings = text.slice(notesAt)
-  const manualResume = `${STOPPED_REPORT_SEPARATOR}${manualResumeAdvice(slug)}`
+  const manualResume = `${STOPPED_REPORT_SEPARATOR}${manualResumeAdvice(toolCalling, slug)}`
   let body: string
   if (report.endsWith(manualResume)) {
     body = report.slice(0, -manualResume.length)
   } else {
     body = report
   }
-  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; makina keeps a resume marker. If no makina load of this repository follows, run /makina-implement ${planPath} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
+  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; makina keeps a resume marker. If no makina load of this repository follows, run ${implementInvocation(toolCalling, planPath)} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
 }
 
 /** Why a pending admission was cancelled before the run was admitted. */
@@ -1472,9 +1487,15 @@ function admitBackgroundRun(options: {
  * caller cleared the resume marker.
  */
 async function noticeResumeNotStarted(
-  target: { api: SessionApi; log: Log; checkpoint: ResumableCheckpoint; slug: string },
+  target: {
+    api: SessionApi
+    log: Log
+    checkpoint: ResumableCheckpoint
+    slug: string
+    toolCalling: ToolCalling
+  },
   cause: string,
-  advice = clearedResumeAdvice(target.checkpoint.planDir),
+  advice = clearedResumeAdvice(target.toolCalling, target.checkpoint.planDir),
 ): Promise<void> {
   const { api, log, checkpoint, slug } = target
   log(`makina auto-resume for ${slug} ${cause}`)
@@ -2057,7 +2078,7 @@ const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_ST
 /** Host capabilities the implementation tool binds to each run. */
 type ImplementDependencies = Pick<
   PluginWorkflows,
-  "modelExists" | "log" | "api" | "lifetime" | "repairs" | "keepRunLocationLoaded"
+  "modelExists" | "log" | "api" | "lifetime" | "repairs" | "keepRunLocationLoaded" | "toolCalling"
 >
 
 /**
@@ -2088,7 +2109,13 @@ async function implementTool(
     // The tool signal abandons the bounded host session lookup at once.
     const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
     const deps = await runDependencies(
-      { api, log, root, invokingSessionID: execution.sessionID },
+      {
+        api,
+        log,
+        root,
+        invokingSessionID: execution.sessionID,
+        toolCalling: dependencies.toolCalling,
+      },
       input.plan.trim(),
     )
     const planPath = deps.plan.relPath

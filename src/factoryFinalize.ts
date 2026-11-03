@@ -15,6 +15,7 @@ import {
 } from "./factoryContext.ts"
 import { runIntegrationRounds } from "./factoryIntegration.ts"
 import { pathPresent } from "./fsPath.ts"
+import { implementInvocation } from "./permissions.ts"
 import {
   branchHead,
   type CleanupStep,
@@ -51,6 +52,7 @@ import {
   NON_BLOCKING_SEVERITY,
   type Plan,
   type Task,
+  type ToolCalling,
 } from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu
@@ -58,12 +60,12 @@ const WHITESPACE_RUN_PATTERN = /\s+/gu
 const STOPPED_UNLANDED = "the plan is not landed and every task stays landed"
 
 /**
- * The manual resume advice every stopped-run report ends with. The plugin
- * strips this exact text when it schedules an automatic resume, so reports and
- * that notice must share this one wording.
+ * The manual resume advice every stopped-run report ends with, worded for the
+ * host's tool calling. The plugin strips this exact text when it schedules an
+ * automatic resume on the same host, so reports and that notice share this one wording.
  */
-function manualResumeAdvice(slug: string): string {
-  return `resume with /makina-implement ${slug}`
+function manualResumeAdvice(toolCalling: ToolCalling, slug: string): string {
+  return `resume with ${implementInvocation(toolCalling, slug)}`
 }
 
 /** Separator between the parts of a stopped-run report, including its trailing resume advice. */
@@ -85,13 +87,13 @@ interface StoppedReportFacts {
  * was kept, the preserved plan branch and the {@link manualResumeAdvice}, each
  * joined by {@link STOPPED_REPORT_SEPARATOR} so the plugin strips the advice exactly.
  */
-function stoppedReport(slug: string, facts: StoppedReportFacts): string {
+function stoppedReport(toolCalling: ToolCalling, slug: string, facts: StoppedReportFacts): string {
   return [
     `stopped safely${facts.situation}`,
     `reason: ${facts.cause}`,
     facts.kept,
     `the plan branch ${facts.planBranch} is preserved`,
-    manualResumeAdvice(slug),
+    manualResumeAdvice(toolCalling, slug),
   ].join(STOPPED_REPORT_SEPARATOR)
 }
 
@@ -176,7 +178,7 @@ async function taskPoolResult(
     log(
       `stopped before integration (${landed}/${runnable.length} landed); in-flight role work was interrupted; reason: ${cause}`,
     )
-    return stoppedReport(plan.slug, {
+    return stoppedReport(deps.toolCalling, plan.slug, {
       situation: `: ${landed}/${runnable.length} task(s) landed`,
       cause,
       kept: "in-flight role work was interrupted and only landed tasks are kept",
@@ -213,7 +215,7 @@ async function taskPoolResult(
     checkpoint,
     `task(s) ${failed.join(", ")} did not complete${(blocked.length > 0 && `; task(s) ${blocked.join(", ")} were blocked by them`) || ""}${(reasons.length > 0 && `; ${reasons.join("; ")}`) || ""}`,
   )
-  return `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones`
+  return `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning ${implementInvocation(deps.toolCalling)} to retry the failed ones`
 }
 
 /**
@@ -248,7 +250,7 @@ async function integrateAndLand(
       checkpoint,
       `${integration.detail}${lastIntegrationAction(checkpoint, integration.detail)}`,
     )
-    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning /makina-implement to retry only this stage`
+    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling)} to retry only this stage`
   }
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps
@@ -311,7 +313,7 @@ async function stopBeforeIntegration(
     deps.log("all runnable tasks landed; starting integration gates and review.")
     return undefined
   }
-  return stoppedReport(plan.slug, {
+  return stoppedReport(deps.toolCalling, plan.slug, {
     situation: " before integration review",
     cause: await persistStop(deps, checkpoint),
     kept: STOPPED_UNLANDED,
@@ -332,7 +334,7 @@ async function stopAfterIntegration(
   }
   const cause = await persistStop(deps, checkpoint, concurrent)
   const attempted = `${checkpoint.integration?.rounds ?? 0} round(s) attempted`
-  return stoppedReport(plan.slug, {
+  return stoppedReport(deps.toolCalling, plan.slug, {
     situation: ` after integration review (${attempted}${lastIntegrationAction(checkpoint)})`,
     cause,
     kept: STOPPED_UNLANDED,

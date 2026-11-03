@@ -655,6 +655,7 @@ test.each([
     config,
     api: h.api,
     invokingSessionID: "coordinator",
+    toolCalling: "code-mode",
     log: () => undefined,
   })
   expect(refusal).toContain(message)
@@ -710,6 +711,7 @@ test(
       config,
       api: h.api,
       invokingSessionID: "coordinator",
+      toolCalling: "code-mode",
       log: () => undefined,
     })
     // The lock is held before preflight, so the kill switch can target the run mid-witness.

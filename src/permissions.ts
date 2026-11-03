@@ -52,6 +52,18 @@ export function toolCallName(toolCalling: ToolCalling, bareName: string): string
   return `tools.${MAKINA_TOOL_NAMESPACE.name}.${bareName}`
 }
 
+/**
+ * How a message names the implementation step, optionally for one plan: the slash command on a Code
+ * Mode host, and the core tool on a direct host, which registers no such command.
+ */
+export function implementInvocation(toolCalling: ToolCalling, plan?: string): string {
+  if (toolCalling === "direct") {
+    const tool = `the ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))} tool`
+    return plan === undefined ? tool : `${tool} with plan ${plan}`
+  }
+  return plan === undefined ? "/makina-implement" : `/makina-implement ${plan}`
+}
+
 /** Frame a Makina tool's result value as the JSON text every host returns to the model. */
 export function toolResult(value: unknown): { content: string } {
   return { content: JSON.stringify(value) }

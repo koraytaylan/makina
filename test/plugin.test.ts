@@ -679,17 +679,35 @@ test("a failed setup cleanup keeps both the registration and the cleanup failure
 
 test("an auto-resume notice drops the manual resume before trailing activity warnings and lock release notes", () => {
   const slug = "0001-notice"
-  const report = `stopped safely: reason interrupted: plugin unloaded; ${manualResumeAdvice(slug)}`
   const warnings = `${ACTIVITY_WARNINGS_PREFIX}activity delivery unavailable`
   const lockNote = `${LOCK_RELEASE_FAILED_PREFIX}EACCES; remove the stuck lock`
   const autoResume = "deliver its final report to this conversation."
-  for (const notes of ["", warnings, lockNote, `${warnings}${lockNote}`]) {
-    const notice = autoResumePendingNotice("docs/plans/0001-notice", slug, `${report}${notes}`)
-    expect({ notes, manual: notice.includes(manualResumeAdvice(slug)) }).toEqual({
-      notes,
-      manual: false,
-    })
-    expect(notice).toContain("stopped safely: reason interrupted: plugin unloaded;")
-    expect(notice).toEndWith(`${autoResume}${notes}`)
+  for (const toolCalling of ["code-mode", "direct"] as const) {
+    const report = `stopped safely: reason interrupted: plugin unloaded; ${manualResumeAdvice(toolCalling, slug)}`
+    for (const notes of ["", warnings, lockNote, `${warnings}${lockNote}`]) {
+      const notice = autoResumePendingNotice(
+        toolCalling,
+        "docs/plans/0001-notice",
+        slug,
+        `${report}${notes}`,
+      )
+      expect({
+        toolCalling,
+        notes,
+        manual: notice.includes(manualResumeAdvice(toolCalling, slug)),
+      }).toEqual({ toolCalling, notes, manual: false })
+      expect(notice).toContain("stopped safely: reason interrupted: plugin unloaded;")
+      expect(notice).toEndWith(`${autoResume}${notes}`)
+    }
   }
+})
+
+test("an auto-resume notice names the implement step of the host that made it", () => {
+  const planPath = "docs/plans/0001-notice"
+  const report = "stopped safely: reason x"
+  const codeMode = autoResumePendingNotice("code-mode", planPath, "0001-notice", report)
+  const direct = autoResumePendingNotice("direct", planPath, "0001-notice", report)
+  expect(codeMode).toContain(`run /makina-implement ${planPath} to continue it`)
+  expect(direct).toContain(`run the implement tool with plan ${planPath} to continue it`)
+  expect(direct).not.toContain("/makina-implement")
 })

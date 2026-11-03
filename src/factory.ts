@@ -588,7 +588,7 @@ function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint, caus
   } else {
     attempted = ""
   }
-  return stoppedReport(deps.plan.slug, {
+  return stoppedReport(deps.toolCalling, deps.plan.slug, {
     situation: `: ${landed}/${runnable.length} task(s) landed${attempted}`,
     cause,
     kept: "the plan is not landed",

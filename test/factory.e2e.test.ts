@@ -831,6 +831,7 @@ async function harness(
         plan,
         config,
         invokingSessionID: "fake-parent",
+        toolCalling: "code-mode",
         log: (text) => logs.push(text),
         modelExists: options.modelExists,
         signal: options.signal,
@@ -2342,6 +2343,7 @@ test(
       plan,
       config: parseFactoryConfig('base_branch="main"'),
       invokingSessionID: "fake-parent",
+      toolCalling: "code-mode",
       log: noop,
     })
     expect(report).toContain("landed")
@@ -2968,6 +2970,7 @@ test("failed baseline feasibility refuses before dispatch or repository mutation
     plan,
     config: parseFactoryConfig('base_branch="main"'),
     invokingSessionID: "fake-parent",
+    toolCalling: "code-mode",
     log: noop,
   })
   expect(result).toContain("refused: Plan feasibility failed")
@@ -6947,6 +6950,7 @@ async function dependencyHarness(name: string, dependency: string | undefined): 
         plan,
         config,
         invokingSessionID: "fake-parent",
+        toolCalling: "code-mode",
         log: noop,
       }),
   }

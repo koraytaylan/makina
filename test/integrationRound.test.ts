@@ -105,6 +105,7 @@ async function unchangedPlanBranch(configText = BASE_CONFIG): Promise<{
     plan,
     config: parseFactoryConfig(configText),
     invokingSessionID: "fake-parent",
+    toolCalling: "code-mode",
     log: (message) => logs.push(message),
   }
   const progress = checkpoint.integration ?? { rounds: 0, stalled: 0 }

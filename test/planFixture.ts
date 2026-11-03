@@ -146,6 +146,7 @@ export function architectScopeDeps(options: {
     plan: { slug, relPath, tasks: [] } as unknown as Plan,
     config,
     invokingSessionID: "main",
+    toolCalling: "code-mode",
     log: (line) => logs.push(line),
     ...(signal && { signal }),
   }

@@ -98,6 +98,7 @@ describe("non-repository refusals", () => {
       plan: emptyPlan(root),
       config: parseFactoryConfig(""),
       invokingSessionID: "parent",
+      toolCalling: "code-mode",
       log: noop,
     })
     expect(report).toStartWith(`refused: ${root} is not a git repository`)
