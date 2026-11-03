@@ -190,7 +190,7 @@ ${toolEconomyRule()}
 - Before editing, establish that the repair paths have no pre-existing user edits (including staged or untracked files); unrelated dirty paths may remain untouched, but overlapping changes require user guidance, and commit only your verified repair paths on the current branch with a Conventional Commit, never git add -A or unrelated staged files.
 
 # Verification and outcome
-- Run bounded, appropriately scoped proofs with actual exit codes and output; check memory before expensive jobs, avoid concurrent memory-heavy work, and use a dedicated scratch directory under ~/.cache with TMPDIR set, removing it when finished, never /tmp.
+- Run bounded, appropriately scoped proofs with actual exit codes and output; check ${MEMORY_BEFORE_JOBS_CLAUSE}, and use a dedicated scratch directory under ~/.cache with TMPDIR set, removing it when finished, never /tmp.
 - After the related repairs are complete, re-read every affected record and check the exact completion rules above, task/plan dependency consistency, reachable landing evidence, progress counts, and scoped Git diff; use ${validatePlan} for an executable-format plan whose metadata you repaired, resolving findings without weakening approved requirements or silently converting legacy plans.
 - Audit all pending tasks, not only the last failure: ARCHITECTURE.md must have ## Feasibility with task | constraints and sources | compatibility witness | preflight check, covering every runnable task exactly once; PLAN.md must declare nonempty preflight_checks using the named gate schema, executable against existing baseline code before future product code exists. Verify these lightweight baseline proofs with real output; the host independently reruns them before accepting a saved-run repair. An unchanged baseline, an empty findings list, historical green suites, or lifecycle recovery alone cannot certify implementation readiness.
 - Verify the COMPLETE execution contract of every pending task and integration, not merely baseline compatibility: assigned implementation role, prerequisite ownership, first install/lockfile generation, fresh-worktree dependency provisioning, named proof authority, full acceptance constraints and independent review. Assign role: architect directly to tasks requiring raw shell/install/bootstrap authority; do not spend developer retries to obtain necessary privileges. Declare approved task setup_checks and PLAN.md integration setup_checks for read-only dependency/build preparation, and execution_checks covering every pending task once plus a separate architect tasks:["$integration"] witness. Fresh-checkout witnesses use static approved plan execution/ fixtures and actual task/integration setup; only architect witnesses may declare shell actions, never integration. No warmed node_modules, unrelated temporary installation, or dispatch-only smoke test can substitute for that route. Host acceptance executes all witnesses and replays any saved Plan contract blocker against its actual preserved implementation/gates in isolation; a green surrogate with the original failure still red is a rejection. Preserve product requirements and all verified progress; prototypes and fixture output are feasibility evidence, never completed implementation.
@@ -478,6 +478,24 @@ For rejection:
 \`\`\``
 }
 
+/** The host's build and scratch directory fact, which every role that runs checks is told once. */
+const HOST_BUILD_AND_SCRATCH_FACT =
+  "The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space for its own check execution"
+
+/** The soak-test clause of the bounded-command rule, shared by every role that runs commands. */
+const SOAK_TIMEOUT_CLAUSE = "including hours for approved soak tests"
+
+/** The polling clause: checks are awaited, never slept on or deferred to a later report. */
+const SLEEP_POLLING_CLAUSE =
+  "never use sleep-based polling, and never end your turn with a promise to report later"
+
+/** The named-test clause: a zero-test run is never accepted as proof. */
+const ZERO_TEST_SUCCESS_CLAUSE =
+  "the expected named tests actually ran rather than accepting a zero-test success"
+
+/** The memory clause: check before expensive jobs and never run memory-heavy work concurrently. */
+const MEMORY_BEFORE_JOBS_CLAUSE = "memory before expensive jobs, avoid concurrent memory-heavy work"
+
 /**
  * Host-owned execution rules shared by shell-free developer and reviewer roles:
  * verification may be expensive, but must prove the named tests ran against
@@ -485,14 +503,14 @@ For rejection:
  */
 function sharedExecutionRules(toolCalling: ToolCalling): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
-  return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space for its own check execution; never request a check that unsets them, switches to a shared target directory, or hardlinks sibling build artifacts.
+  return `- ${HOST_BUILD_AND_SCRATCH_FACT}; never request a check that unsets them, switches to a shared target directory, or hardlinks sibling build artifacts.
 - Raw shell execution is denied for non-architect factory roles; use ${verify} for host-approved checks only, never another tool or interpreter to bypass this boundary.
-- The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; run a heavy check once after related edits are finished, not after each edit.
+- The host owns every bounded, observable foreground command and configured timeout, ${SOAK_TIMEOUT_CLAUSE}; run a heavy check once after related edits are finished, not after each edit.
 - ${verify} accepts only a host-approved check's name (or all=true), not arbitrary command text; when your packet does not already name your checks, list them once with ${verify} and never again, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
 - Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it.
 - Use host-recorded actual output; identical inputs (declared, or else the whole checkout) reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
-- All checks are awaited by the host; never use sleep-based polling, and never end your turn with a promise to report later.
-- Verify the expected named tests actually ran rather than accepting a zero-test success.`
+- All checks are awaited by the host; ${SLEEP_POLLING_CLAUSE}.
+- Verify ${ZERO_TEST_SUCCESS_CLAUSE}.`
 }
 
 /**
@@ -521,7 +539,7 @@ function developerExecutionRules(toolCalling: ToolCalling): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
 ${checkoutScopeRule()}
 ${toolEconomyRule()}
-- Run every command in the foreground to completion within its timeout. Never start a background process, poll it, sleep, or wait on a job; a check you did not wait for is not evidence, and a report that a check is still running is a failure.
+- Run every command in the foreground to completion within its timeout. Never start a background process, poll it, or wait on a job; a check you did not wait for is not evidence, and a report that a check is still running is a failure.
 ${sharedExecutionRules(toolCalling)}`
 }
 
@@ -540,13 +558,13 @@ function architectExecutionRules(toolCalling: ToolCalling): string {
   return `${toolEconomyRule()}
 - Your shell keeps the plan's declared toolchains (PLAN.md toolchains) and system tools only. When a program your work needs is missing (command not found), run the proof through ${verify}, whose gates run in the host, or report a plan blocker naming the program so an amendment adds it to PLAN.md toolchains; never hunt for it elsewhere.
 - Architect exemption: no plugin-imposed tool-permission restrictions apply within your checkout; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
-- The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
+- ${HOST_BUILD_AND_SCRATCH_FACT}; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 ${checkoutScopeRule()}
 - Run a configured gate through ${verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
-- Run each other proof with a bounded, observable foreground command and an explicit timeout, including hours for approved soak tests; never start a check in the background and poll it with sleep. Check memory before expensive jobs and avoid concurrent memory-heavy work.
+- Run each other proof with a bounded, observable foreground command and an explicit timeout, ${SOAK_TIMEOUT_CLAUSE}; never start a check in the background. Check ${MEMORY_BEFORE_JOBS_CLAUSE}.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
-- Report real command output and exit codes; verify expected named tests actually ran rather than accepting a zero-test success.
-- Await all commands before reporting; never use sleep-based polling, and never end your turn with a promise to report later.
+- Report real command output and exit codes; verify ${ZERO_TEST_SUCCESS_CLAUSE}.
+- Await all commands before reporting; ${SLEEP_POLLING_CLAUSE}.
 - Follow the assigned repair or review scope; tool access does not mark your work accepted or landed, and the host independently validates protected records and review snapshots.`
 }
 

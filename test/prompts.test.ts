@@ -359,7 +359,8 @@ test("developers report actionable failures and architects take over without red
   expect(architect).toContain("heavy/full suites")
   // Configured gates run through the host, which awaits and reuses them, never as shell copies.
   expect(architect).toContain("never by retyping its command in shell")
-  expect(architect).toContain("never start a check in the background and poll it with sleep")
+  expect(architect).toContain("never start a check in the background")
+  expect(architect).toContain("never use sleep-based polling")
   expect(architect).not.toContain("Raw shell execution is denied")
   // Both ownership variants continue into one sentence naming the worktree.
   expect(architect).toContain("developer retries, running in the task worktree: /repo/task")
