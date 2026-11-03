@@ -21,7 +21,9 @@ import {
   STOP_PLAN_COMMAND_TEXT,
   SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
+import { INHERIT_MODEL } from "../src/modelPicker.ts"
 import { REPEAT, repeatSequentially } from "../src/sequential.ts"
+import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
 import {
   captureMod,
   command,
@@ -171,7 +173,7 @@ test("each mod command's usage line names its arguments as the catalog spells th
     `Usage: /${CONFIG_COMMAND_NAME} <${CONFIG_EDIT_KEYS.join("|")}> <value>`,
   )
   expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect"))).toBe(
-    `Usage: /${MODEL_COMMAND_NAME} <role> <model-and-effort or inherit>`,
+    `Usage: /${MODEL_COMMAND_NAME} <role> <model-and-effort or ${INHERIT_MODEL}>`,
   )
   expect(textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name, ""))).toBe(
     `Usage: /${STOP_PLAN_COMMAND_TEXT.name} <plan>, for example /${STOP_PLAN_COMMAND_TEXT.name} 1`,
@@ -197,13 +199,13 @@ test(`/${SUMMARY_COMMAND_NAME} names a page number too large for a number as the
   })
 })
 
-test(`/${INIT_COMMAND_TEXT.name} initializes a new folder on develop and says where to restart`, async () => {
+test(`/${INIT_COMMAND_TEXT.name} initializes a new folder on ${DEFAULT_BASE_BRANCH} and says where to restart`, async () => {
   const root = await scratch()
   const text = textOf(await command(root, INIT_COMMAND_TEXT.name, "fresh"))
   expect(text).toContain("Claude Code cannot move this session; restart it in ")
   expect(text).toContain("fresh")
   const branch = await sh(`${root}/fresh`, "git rev-parse --abbrev-ref HEAD")
-  expect(branch.output.trim()).toBe("develop")
+  expect(branch.output.trim()).toBe(DEFAULT_BASE_BRANCH)
 })
 
 test("the mod registers every catalog command with Claude Code when the main session starts", async () => {

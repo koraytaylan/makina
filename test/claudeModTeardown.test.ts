@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL, BRIDGE_RETRY_BACKOFF_MS } from "../src/claude/bridgeProtocol.ts"
 import { REFUSED_CAUSES } from "../src/claude/modLoop.ts"
+import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -55,7 +56,7 @@ test("a failed session-end settle is reported on the transcript", async () => {
     intervalMs: POLL_INTERVAL_MS,
   })
   expect(ctx.logs).toEqual([
-    "makina: could not close the connection to Claude Code as the session closed: transport gone",
+    `${PRODUCT_NAME}: could not close the connection to Claude Code as the session closed: transport gone`,
   ])
 })
 
@@ -79,7 +80,7 @@ test("a refused session-end settle is reported on the transcript with its plain 
   })
   expect(ctx.calls).toHaveLength(2)
   expect(ctx.logs).toEqual([
-    `makina: could not close the connection to Claude Code as the session closed: ${REFUSED_CAUSES["invalid-arguments"]}`,
+    `${PRODUCT_NAME}: could not close the connection to Claude Code as the session closed: ${REFUSED_CAUSES["invalid-arguments"]}`,
   ])
 })
 

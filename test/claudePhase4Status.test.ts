@@ -8,7 +8,12 @@ import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
-import { CONFIRM_FLAG, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import {
+  CONFIRM_FLAG,
+  PRODUCT_NAME,
+  STOP_COMMAND_NAME,
+  SUMMARY_COMMAND_NAME,
+} from "../src/commandText.ts"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
@@ -78,23 +83,23 @@ test("the status line shows an idle session when it has no run", () => {
 })
 
 test("the status line shows a running run's label and progress", () => {
-  expect(statusLineText(snapshot("running"))).toBe(`makina: running · ${BAR}`)
+  expect(statusLineText(snapshot("running"))).toBe(`${PRODUCT_NAME}: running · ${BAR}`)
 })
 
 test("the status line shows a run that is stopping as stop requested", () => {
-  expect(statusLineText(snapshot("stopping"))).toBe(`makina: stop requested · ${BAR}`)
+  expect(statusLineText(snapshot("stopping"))).toBe(`${PRODUCT_NAME}: stop requested · ${BAR}`)
 })
 
 test("the status line shows a failed run with its cause after its progress", () => {
   expect(statusLineText(snapshot("failed", { reason: "gate failed: tests" }))).toBe(
-    `makina: failed · ${BAR} · gate failed: tests`,
+    `${PRODUCT_NAME}: failed · ${BAR} · gate failed: tests`,
   )
 })
 
 test("a failed run's long cause is cut so the status line stays within the bridge bound", () => {
   const line = statusLineText(snapshot("failed", { reason: "x".repeat(LONG_CAUSE_CHARACTERS) }))
   expect(line.length).toBeLessThanOrEqual(MAX_STATUS_LINE_CHARACTERS)
-  expect(line.startsWith(`makina: failed · ${BAR} · `)).toBe(true)
+  expect(line.startsWith(`${PRODUCT_NAME}: failed · ${BAR} · `)).toBe(true)
 })
 
 test("a status line whose cause is zero-width marks is still bounded to the bridge limit", async () => {
@@ -107,16 +112,18 @@ test("a status line whose cause is zero-width marks is still bounded to the brid
 })
 
 test("a live run shows no cause even when a stale one is recorded", () => {
-  expect(statusLineText(snapshot("running", { reason: "stale" }))).toBe(`makina: running · ${BAR}`)
+  expect(statusLineText(snapshot("running", { reason: "stale" }))).toBe(
+    `${PRODUCT_NAME}: running · ${BAR}`,
+  )
 })
 
 test("a run with an unreadable plan record is never pinned as healthy, in any phase", () => {
   const readError = "plan files unreadable: tasks/0101-first.md: EACCES"
   expect(statusLineText(snapshot("running", { readError }))).toBe(
-    `makina: running · ${BAR} · unreadable: ${readError}`,
+    `${PRODUCT_NAME}: running · ${BAR} · unreadable: ${readError}`,
   )
   expect(statusLineText(snapshot("failed", { reason: "gate failed", readError }))).toBe(
-    `makina: failed · ${BAR} · gate failed · unreadable: ${readError}`,
+    `${PRODUCT_NAME}: failed · ${BAR} · gate failed · unreadable: ${readError}`,
   )
 })
 
@@ -139,18 +146,18 @@ test("the mod pins the idle line the engine reports at session start", async () 
 
 test("the mod pins the running line the engine reports", async () => {
   const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(snapshot("running"))))
-  expect(statuses.at(-1)).toBe(`makina: running · ${BAR}`)
+  expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: running · ${BAR}`)
 })
 
 test("the mod pins the stop-requested line the engine reports", async () => {
   const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(snapshot("stopping"))))
-  expect(statuses.at(-1)).toBe(`makina: stop requested · ${BAR}`)
+  expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: stop requested · ${BAR}`)
 })
 
 test("the mod pins the failed line the engine reports, with its cause", async () => {
   const failed = snapshot("failed", { reason: "gate failed" })
   const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(failed)))
-  expect(statuses.at(-1)).toBe(`makina: failed · ${BAR} · gate failed`)
+  expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: failed · ${BAR} · gate failed`)
 })
 
 test("a status change reaches the prompt on the mod's next refresh", async () => {
@@ -165,12 +172,12 @@ test("a status change reaches the prompt on the mod's next refresh", async () =>
   current = statusLineText(snapshot("running"))
   periodic[0]?.fire()
   await waitForStatuses(statuses, 2)
-  expect(statuses.at(-1)).toBe(`makina: running · ${BAR}`)
+  expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: running · ${BAR}`)
 })
 
 test("a status the engine cannot read is pinned as unavailable with its cause", async () => {
   const statuses = await pinnedAtStart(() => Promise.reject(new Error("checkpoint is unreadable")))
-  expect(statuses.at(-1)).toBe("makina: status unavailable: checkpoint is unreadable")
+  expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: status unavailable: checkpoint is unreadable`)
 })
 
 test("a host_status reply without a status line is pinned as unavailable, never as a stale line", async () => {
@@ -185,7 +192,7 @@ test("a host_status reply without a status line is pinned as unavailable, never 
   const start = captureMod().get("session.start") as SessionStartHandler
   await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
   await waitForStatuses(statuses, 1)
-  expect(statuses.at(-1)).toStartWith("makina: status unavailable: ")
+  expect(statuses.at(-1)).toStartWith(`${PRODUCT_NAME}: status unavailable: `)
   expect(statuses.at(-1)).not.toContain(BRIDGE_STATUS_TOOL)
 })
 

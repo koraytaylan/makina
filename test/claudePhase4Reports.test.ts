@@ -11,6 +11,7 @@ import {
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { applyRequest, TOAST_CHARACTERS } from "../src/claude/register.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
+import { PRODUCT_NAME } from "../src/commandText.ts"
 import { asRefusal, errorMessage } from "../src/errorMessage.ts"
 import { notifier, REPORT_FRAME } from "../src/sessions.ts"
 import { okOrThrow } from "./claudeBridgeHarness.ts"
@@ -151,7 +152,7 @@ test("a notice reaches the transcript and a toast, and starts no prompt", async 
   const { exit } = await deliverAll(queue, mod)
   expect(exit).toBe("closed")
   expect(mod.prompts).toEqual([])
-  expect(mod.logs).toEqual(["makina: Makina plan approval failed: no plan"])
+  expect(mod.logs).toEqual([`${PRODUCT_NAME}: Makina plan approval failed: no plan`])
   expect(mod.toasts).toEqual(["Makina plan approval failed: no plan"])
 })
 

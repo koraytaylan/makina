@@ -47,7 +47,7 @@ type TurnStepHandler = (
 ) => AsyncGenerator<unknown, unknown, undefined>
 
 /** The status line host_status answers with in these tests, which a status tick must pin. */
-const STATUS_LINE = "makina: 1 plan, idle"
+const STATUS_LINE = `${PRODUCT_NAME}: 1 plan, idle`
 
 /** A signal that stays live for the whole test, as the loop passes its session signal to applyRequest. */
 const LIVE_SIGNAL = new AbortController().signal

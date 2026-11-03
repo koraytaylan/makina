@@ -6,6 +6,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { CONFIG_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
+import { INHERIT_MODEL } from "../src/modelPicker.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
 import { registerRoleModelPickers } from "../src/opencode/tuiModel.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -164,7 +165,7 @@ test("searches enabled models by name/provider/id, selects a variant, and change
   const [picker] = h.dialogs
   expect(picker?.current).toBe("openai/team/large")
   expect(picker?.options.map((option) => option.value)).toEqual([
-    "inherit",
+    INHERIT_MODEL,
     "example/small",
     "openai/team/large",
   ])
@@ -235,7 +236,7 @@ test("orders picker options by code unit regardless of the host locale", async (
   expect(await run(h)).toMatchObject({ message: "Cancelled — nothing written" })
   // Locale collation would put "alpha" first and fold the case of "beta"/"Beta".
   expect(h.dialogs[0]?.options.map((option) => option.value)).toEqual([
-    "inherit",
+    INHERIT_MODEL,
     "Zeta/a",
     "Zeta/c",
     "Zeta/b",
@@ -256,12 +257,12 @@ test("cancelling the variant selector leaves existing configuration untouched", 
 })
 
 test("inheritance removes only the architect override even with an empty catalog", async () => {
-  const h = await fixture({ text: WITH_MODELS, catalog: [], answers: ["inherit"] })
+  const h = await fixture({ text: WITH_MODELS, catalog: [], answers: [INHERIT_MODEL] })
   expect(await run(h)).toMatchObject({ message: "Use main chat model · chat model unchanged" })
   const config = parseFactoryConfig(await readFile(h.path, "utf8"))
   expect(config.models.architect).toBeUndefined()
   expect(config.models.developer).toBe("example/developer")
-  expect(h.dialogs[0]?.options.map((option) => option.value)).toEqual(["inherit"])
+  expect(h.dialogs[0]?.options.map((option) => option.value)).toEqual([INHERIT_MODEL])
 })
 
 test("choosing the existing override does not rewrite configuration", async () => {
@@ -271,7 +272,7 @@ test("choosing the existing override does not rewrite configuration", async () =
 })
 
 test("choosing inheritance without an override creates no file", async () => {
-  const h = await fixture({ answers: ["inherit"] })
+  const h = await fixture({ answers: [INHERIT_MODEL] })
   expect(await run(h)).toMatchObject({ message: "Architect model unchanged" })
   expect(await Bun.file(h.path).exists()).toBe(false)
 })
@@ -422,7 +423,7 @@ test.each(MODEL_ROLES)(
 )
 
 test.each(MODEL_ROLES)("%s restores inheritance without removing another role", async (role) => {
-  const h = await fixture({ text: WITH_ALL_MODELS, answers: ["inherit"] })
+  const h = await fixture({ text: WITH_ALL_MODELS, answers: [INHERIT_MODEL] })
   expect(await run(h, role)).toMatchObject({ variant: "success" })
   expect(await readFile(h.path, "utf8")).toBe(
     WITH_ALL_MODELS.replace(`${role} = "openai/team/large#low"\n`, ""),

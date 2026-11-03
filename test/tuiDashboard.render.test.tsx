@@ -31,7 +31,7 @@ import {
   RUN_ADMISSION_GRACE_MS,
   registerMakinaDashboard,
 } from "../src/opencode/tuiDashboard.tsx"
-import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
+import { type Checkpoint, DEFAULT_BASE_BRANCH, type TaskCheckpoint } from "../src/types.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
@@ -621,7 +621,7 @@ test("captured dashboard poll updates a rewritten checkpoint stage", async () =>
       slug: SLUG,
       phase: "running",
       planDir: join(root, "docs/plans", SLUG),
-      baseBranch: "develop",
+      baseBranch: DEFAULT_BASE_BRANCH,
       base: FIXTURE_BASE_OID,
       planBranch: "plan/widget",
       integrationWorktree: root,
@@ -995,7 +995,7 @@ test("run and stop availability follows the owner from every tree row kind", asy
       phase: "running",
       invokingSessionID: "running-session",
       planDir: join(root, "docs/plans", SLUG),
-      baseBranch: "develop",
+      baseBranch: DEFAULT_BASE_BRANCH,
       base: FIXTURE_BASE_OID,
       planBranch: "plan/widget",
       integrationWorktree: root,
@@ -1070,7 +1070,7 @@ test("a live run names every in-flight task, not only the first", async () => {
       slug: SLUG,
       phase: "running",
       planDir: join(root, "docs/plans", SLUG),
-      baseBranch: "develop",
+      baseBranch: DEFAULT_BASE_BRANCH,
       base: FIXTURE_BASE_OID,
       planBranch: "plan/widget",
       integrationWorktree: root,
@@ -1102,7 +1102,7 @@ test("a live run keeps a checkpoint phase that differs from its execution label"
       slug: SLUG,
       phase: "integrating",
       planDir: join(root, "docs/plans", SLUG),
-      baseBranch: "develop",
+      baseBranch: DEFAULT_BASE_BRANCH,
       base: FIXTURE_BASE_OID,
       planBranch: "plan/widget",
       integrationWorktree: root,
@@ -1130,7 +1130,7 @@ test("a stopping run does not repeat its stop phase after the stop label", async
       slug: SLUG,
       phase: "stopping",
       planDir: join(root, "docs/plans", SLUG),
-      baseBranch: "develop",
+      baseBranch: DEFAULT_BASE_BRANCH,
       base: FIXTURE_BASE_OID,
       planBranch: "plan/widget",
       integrationWorktree: root,
@@ -1625,7 +1625,7 @@ function ownedCheckpoint(invokingSessionId: string): Checkpoint {
     phase: "stopped",
     invokingSessionID: invokingSessionId,
     planDir: join(root, "docs/plans", SLUG),
-    baseBranch: "develop",
+    baseBranch: DEFAULT_BASE_BRANCH,
     base: FIXTURE_BASE_OID,
     planBranch: "plan/widget",
     integrationWorktree: root,
