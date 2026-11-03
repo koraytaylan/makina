@@ -69,6 +69,14 @@ const QUOTED_PLAN_COUNT = 12
 const RUN_ROW_PATTERN = /^0001-add-widget; run running; progress 0\/1 tasks; elapsed 1m \d+s$/u
 /** A row count the reply tests send as a non-string row. */
 const NOT_A_ROW = 7
+/** What the pane draws for one plan with no live run: the header, the plan section and its row, the run section and its no-run line. */
+const DRAWN_ONE_PLAN_TEXT = [
+  "Makina: idle; no run is live; 1 plan.",
+  "Plans",
+  "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
+  "Runs",
+  NO_LIVE_RUN_TEXT,
+]
 
 /** A numbered plan fixture, so several plans keep distinct slugs. */
 function numberedPlan(index: number, overrides: Partial<DashboardPlan> = {}): DashboardPlan {
@@ -358,9 +366,11 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
   const hooks = captureMod()
   const { ctx } = paneContext()
   ctx.mcp.call = () =>
-    Promise.resolve(mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) }))
+    Promise.resolve(
+      mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([planFixture()])) }),
+    )
   await refreshOpenPane(ctx, new AbortController().signal)
-  expect(drawnText(await drawPane(hooks, ctx))).not.toEqual([PANE_UNREADABLE_TEXT])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
