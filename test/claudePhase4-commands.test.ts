@@ -30,7 +30,10 @@ import {
 import { BRIDGE_TEST_TOKEN, signal } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories, sh } from "./execution.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
 import { within } from "./timing.ts"
+
+pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-phase4-commands-")
 
