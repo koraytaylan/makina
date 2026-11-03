@@ -225,7 +225,7 @@ test("the engine's plan tool and planning prompt name direct MCP calls, never th
   )
   expect(planningCoordinator("ship it", "direct")).not.toContain("Code Mode")
   expect(planningCoordinator("ship it", "code-mode")).toContain("Code Mode rule")
-  expect(planningCoordinator("ship it", "code-mode")).toContain("tools.makina.plan(")
+  expect(planningCoordinator("ship it", "code-mode")).toContain("makina_plan(")
 })
 
 test("the Claude host declares its role-process cap as the concurrent subagent ceiling", () => {

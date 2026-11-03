@@ -7,10 +7,9 @@ test("the plan guide names verify and validate_plan as the calling host names th
   expect(direct).toContain("Validate drafts with validate_plan and resolve every issue")
   expect(direct).not.toContain("makina_verify")
   const codeMode = planGuide("code-mode")
-  expect(codeMode).toContain("request configured lightweight checks through tools.makina.verify,")
-  expect(codeMode).toContain(
-    "Validate drafts with tools.makina.validate_plan and resolve every issue",
-  )
+  expect(codeMode).toContain("request configured lightweight checks through makina_verify,")
+  expect(codeMode).toContain("Validate drafts with makina_validate_plan and resolve every issue")
+  expect(codeMode).not.toContain("tools.makina.")
 })
 
 test("the plan guide names the workflow commands and dashboard only on the code-mode host, and calls the core tools on the direct host", () => {

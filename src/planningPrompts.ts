@@ -44,7 +44,7 @@ function planCallingRule(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call the planning tool directly with its arguments; a failed tool result is a blocker, not success or a reason for blind retries."
   }
-  return "Code Mode rule: call the planning tool as `return await tools.makina.plan({...})`. A `null` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure."
+  return `Code Mode rule: call the planning tool as \`return await ${toolCallName(toolCalling, PLAN_TOOL)}({...})\`. A \`null\` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure.`
 }
 
 /** Persistent main-chat role contract, admitted with the original command and attachments. */

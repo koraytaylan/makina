@@ -53,14 +53,14 @@ export function permissionCallName(toolCalling: ToolCalling, permission: string)
 }
 
 /**
- * How a prompt names one core tool by its bare name: the bare MCP name on a direct host, the Code Mode
- * member otherwise.
+ * How a prompt names one core tool by its bare name: the bare MCP name on a direct host, and the
+ * permission name (the callable name Code Mode registers) otherwise.
  */
 export function toolCallName(toolCalling: ToolCalling, bareName: string): string {
   if (toolCalling === "direct") {
     return bareName
   }
-  return `tools.${MAKINA_TOOL_NAMESPACE.name}.${bareName}`
+  return `${MAKINA_PERMISSION_PREFIX}${bareName}`
 }
 
 /** How a prompt names the implementation tool on the host that calls it, from the permission registry. */

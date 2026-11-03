@@ -976,7 +976,7 @@ test("a coordinator idle through every restart fails the task naming the idle bo
 
 test.each([
   ["direct", 'Call task with action="advance"', "makina_task"],
-  ["code-mode", 'Call makina_task with action="advance"', "tools.makina.task"],
+  ["code-mode", 'Call makina_task with action="advance"', "tools.makina."],
 ] as const)(
   "a %s host's task coordinator is told to call the task tool by its name on that host",
   async (toolCalling, call, otherHostName) => {

@@ -10,8 +10,6 @@ import type { PlanningRecord } from "../src/planningTypes.ts"
 
 /** Names a direct-host prompt may never carry: the permission name or the Code Mode wrapper. */
 const NAMESPACED_TOOL_NAME = /makina_|tools\.makina\./u
-/** The permission-namespaced name alone, which no Code Mode prompt carries either. */
-const PERMISSION_NAME = /makina_/u
 
 /** The plan brief the author and review prompts read. */
 const PROMPT_BRIEF = { slug: "one", objective: "x", dependsOn: [] }
@@ -56,11 +54,11 @@ test("the coordinator's relay step names /makina-approve and the dashboard only 
   )
 })
 
-test("the code-mode prompts name the Code Mode member of each tool, never a makina_ name", () => {
+test("the code-mode prompts name each tool by its permission name, never a tools.makina member", () => {
   const coordinator = planningCoordinator("ship it", "code-mode")
   const packet = packetPrompt("one", "WWSS-x.md", "brief", "code-mode")
-  expect(coordinator).toContain("tools.makina.plan(")
-  expect(packet).toContain("tools.makina.verify")
-  expect(coordinator).not.toMatch(PERMISSION_NAME)
-  expect(packet).not.toMatch(PERMISSION_NAME)
+  expect(coordinator).toContain("makina_plan(")
+  expect(packet).toContain("makina_verify")
+  expect(coordinator).not.toContain("tools.makina.")
+  expect(packet).not.toContain("tools.makina.")
 })
