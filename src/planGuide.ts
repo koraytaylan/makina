@@ -28,11 +28,11 @@ function workflowPhrases(toolCalling: ToolCalling) {
   if (toolCalling === "direct") {
     const implementTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)
     return {
-      plan: `Call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)} with`,
+      plan: `Call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)} with action=discover and objective`,
       review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING_WITH_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} again`,
-      repair: `the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with`,
+      repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan (this host offers no independent repair review)`,
     }
   }
   return {
@@ -40,7 +40,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     review: `Inspect the planning batch in the /${SUMMARY_COMMAND_NAME} dashboard, then explicitly run /${APPROVE_COMMAND_NAME} <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}. Legacy external drafts are preserved; use ${LEGACY_APPROVAL_PREFIX}<number> explicitly to approve one.`,
     implement: `Run ${implementInvocation(toolCalling)}`,
     resume: `Rerun ${implementInvocation(toolCalling)}`,
-    repair: `/${REPAIR_COMMAND_NAME}`,
+    repair: `use /${REPAIR_COMMAND_NAME} [what to check] for independently reviewed record or continuation\nrepairs`,
   }
 }
 
@@ -225,8 +225,7 @@ landing justify completed; the plan's STATUS.md and roll-up must agree, or depen
 plans fail closed instead of guessing.
 
 ${phrases.resume} to resume a stopped run using preserved host state;
-use ${phrases.repair} [what to check] for independently reviewed record or continuation
-repairs, never fabricate completion or hand-edit checkpoints to release dependencies.
+${phrases.repair}, never fabricate completion or hand-edit checkpoints to release dependencies.
 Keep approved plans and their durable progress records tracked in Git; .makina/.gitignore
 ignores all local .makina runtime state and settings, including factory.toml, and a run
 adds those ignore rules and untracks a previously committed factory.toml without
