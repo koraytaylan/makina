@@ -37,12 +37,8 @@ import {
   parseToolPayload,
 } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
-import {
-  argumentWords,
-  CLAUDE_COMMAND_CATALOG,
-  CONFIRM_FLAG,
-  STOP_COMMAND_NAME,
-} from "./commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, STOP_COMMAND_NAME } from "./commandCatalog.ts"
+import { parseConfirmation } from "./commandSupport.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
@@ -436,7 +432,7 @@ export const register: Register = (on) => {
       $.ui.toast(excerpt(outcome.text, TOAST_CHARACTERS))
       // Only a confirmed stop that wrote a marker aborts the turn: the engine answers ok only for
       // such a stop, so an unconfirmed, refused or fully failed /makina-stop never interrupts work.
-      const confirmed = argumentWords(e.args).includes(CONFIRM_FLAG)
+      const { confirmed } = parseConfirmation(e.args)
       if (
         spec.name === STOP_COMMAND_NAME &&
         confirmed &&
