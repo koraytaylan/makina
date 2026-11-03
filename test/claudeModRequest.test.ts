@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
 import { BAND_REQUEST_ARGUMENT, parseBandReading } from "../src/claude/bandModel.ts"
-import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import {
+  commandLabel,
+  commandUsage,
+  MOD_REQUEST_COMMAND_NAME,
+} from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { PANE_REQUEST_ARGUMENT, parsePaneModel } from "../src/claude/paneModel.ts"
 import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
@@ -27,7 +31,7 @@ test("a typed /makina --pane or --band refuses with its usage and never answers 
       typed.map((argument) => ({
         ok: false,
         reason: "command-failed",
-        message: `${commandLabel(SUMMARY_COMMAND_NAME)} did not run: unexpected argument "${argument}"; usage: /${SUMMARY_COMMAND_NAME} [page]`,
+        message: `${commandLabel(SUMMARY_COMMAND_NAME)} did not run: unexpected argument "${argument}"; usage: ${commandUsage(SUMMARY_COMMAND_NAME)}`,
       })),
     )
   }))

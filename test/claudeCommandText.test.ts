@@ -24,8 +24,7 @@ test("the shared kill-switch and settings command names keep the spelling both h
   expect(MODEL_RESET_COMMAND_NAME).toBe("makina-model-reset")
 })
 
-const STOP_PLAN_DESCRIPTION_LEAD =
-  "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every run in the checkout, confirmed "
+const STOP_PLAN_DESCRIPTION_LEAD = `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed `
 
 test("each host's stop-plan description names its own /makina-stop confirmation: a dialog on OpenCode, a dialog or --yes on Claude Code", () => {
   expect(STOP_PLAN_COMMAND_TEXT.opencodeDescription).toBe(

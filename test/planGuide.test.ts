@@ -1,4 +1,11 @@
 import { expect, test } from "bun:test"
+import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
+  SUMMARY_COMMAND_NAME,
+} from "../src/commandText.ts"
 import { planGuide } from "../src/planGuide.ts"
 
 test("the plan guide names verify and validate_plan as the calling host names them", () => {
@@ -23,26 +30,28 @@ test("the plan guide names the workflow commands and dashboard only on the code-
     "use the repair tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan (it runs no independent review); a plan refused at admission is repaired automatically, with an independent review",
   )
   expect(direct).not.toContain("[what to check]")
-  expect(direct).not.toContain("/makina dashboard")
-  expect(direct).not.toContain("/makina-plan")
-  expect(direct).not.toContain("/makina-implement")
-  expect(direct).not.toContain("/makina-repair")
+  expect(direct).not.toContain(`/${SUMMARY_COMMAND_NAME} dashboard`)
+  expect(direct).not.toContain(`/${PLAN_COMMAND_NAME}`)
+  expect(direct).not.toContain(`/${IMPLEMENT_COMMAND_NAME}`)
+  expect(direct).not.toContain(`/${REPAIR_COMMAND_NAME}`)
   const codeMode = planGuide("code-mode")
-  expect(codeMode).toContain("1. Run /makina-plan <objective>: this main chat becomes")
+  expect(codeMode).toContain(`1. Run /${PLAN_COMMAND_NAME} <objective>: this main chat becomes`)
   expect(codeMode).toContain(
-    "Inspect the planning batch in the /makina dashboard, then explicitly run",
+    `Inspect the planning batch in the /${SUMMARY_COMMAND_NAME} dashboard, then explicitly run`,
   )
-  expect(codeMode).toContain("Run /makina-implement <number or docs/plans/NNNN-slug> explicitly")
-  expect(codeMode).toContain("Rerun /makina-implement <plan> to resume a stopped run")
-  expect(codeMode).toContain("use /makina-repair [what to check] for independently")
+  expect(codeMode).toContain(
+    `Run /${IMPLEMENT_COMMAND_NAME} <number or docs/plans/NNNN-slug> explicitly`,
+  )
+  expect(codeMode).toContain(`Rerun /${IMPLEMENT_COMMAND_NAME} <plan> to resume a stopped run`)
+  expect(codeMode).toContain(`use /${REPAIR_COMMAND_NAME} [what to check] for independently`)
 })
 
 test("the direct host guide names no /makina slash command and no OpenCode-only step, since that host has neither the approve command nor the TUI", () => {
   const direct = planGuide("direct")
-  expect(direct).not.toContain("/makina")
+  expect(direct).not.toContain(`/${SUMMARY_COMMAND_NAME}`)
   expect(direct).not.toContain("OpenCode")
   expect(direct).toContain(
     "This host has no approval command, so approve it on a host that offers one",
   )
-  expect(planGuide("code-mode")).toContain("/makina-approve <branch or number>")
+  expect(planGuide("code-mode")).toContain(`/${APPROVE_COMMAND_NAME} <branch or number>`)
 })
