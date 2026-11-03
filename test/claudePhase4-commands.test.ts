@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
@@ -6,6 +9,7 @@ import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.t
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
 import { loadFactoryConfig } from "../src/config.ts"
+import { repositoryRoot } from "../src/git.ts"
 import {
   bridgeCommand,
   captureMod,
@@ -43,6 +47,14 @@ const STOP_PLAN_USAGE = /^Usage: \/makina-stop-plan <plan>/u
 const MODEL_USAGE = /^Usage: /u
 /** The text /makina-stop prints when no run or approval is live. */
 const NOTHING_LIVE = "Nothing relevant is running; no Makina runs or plan approvals were stopped."
+/** The failed-target line /makina-stop prints when the run listing cannot be read. */
+const UNREADABLE_RUNS_LINE = "stop failed for Makina runs: state unreadable"
+
+/** Makes the run state listing fail: a file where the factory state directory belongs gives ENOTDIR. */
+async function unreadableRunState(root: string): Promise<void> {
+  await mkdir(join(root, ".makina"), { recursive: true })
+  await writeFile(join(root, ".makina", "factory"), "not a directory\n")
+}
 
 test("the catalog names exactly the Phase 4 mod commands, and the confirmation flag is --yes", () => {
   expect(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name)).toEqual([
@@ -148,11 +160,48 @@ test("/makina-model-reset --yes removes every role override, and a second reset 
   )
 })
 
-test("/makina-stop with nothing live says so, with or without --yes, and writes no stop marker", async () => {
+test("/makina-stop with nothing live is refused as nothing-to-stop, with or without --yes", async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-empty-", async () => {
-    expect(textOf(await command(root, "makina-stop"))).toBe(NOTHING_LIVE)
-    expect(textOf(await command(root, "makina-stop", "--yes"))).toBe(NOTHING_LIVE)
+    const [plain, confirmed] = await Promise.all([
+      command(root, "makina-stop"),
+      command(root, "makina-stop", CONFIRM_FLAG),
+    ])
+    for (const refused of [plain, confirmed]) {
+      expect(reasonOf(refused)).toBe("nothing-to-stop")
+      expect(refused.ok === false && refused.message).toBe(NOTHING_LIVE)
+    }
+  })
+})
+
+test("a confirmed /makina-stop whose every marker fails is refused with the failure text", async () => {
+  const root = await repository(scratch)
+  await unreadableRunState(root)
+  await withStateHome("phase4-stop-failed-", async () => {
+    const refused = await command(root, "makina-stop", CONFIRM_FLAG)
+    expect(reasonOf(refused)).toBe("command-failed")
+    expect(refused.ok === false && refused.message).toContain(UNREADABLE_RUNS_LINE)
+    expect(refused.ok === false && refused.message).not.toContain("Role sessions honor")
+  })
+})
+
+test("a confirmed /makina-stop that stops one target and fails another succeeds and names both", async () => {
+  const root = await repository(scratch)
+  await unreadableRunState(root)
+  await withStateHome("phase4-stop-partial-", async () => {
+    const checkout = await repositoryRoot(root)
+    const control = await startApprovalControl(checkout, new AbortController().signal)
+    try {
+      const [approval] = await liveApprovals(checkout)
+      if (!approval) {
+        throw new Error("approval is not registered")
+      }
+      const text = textOf(await command(root, "makina-stop", CONFIRM_FLAG))
+      expect(text).toContain(`stop requested for plan approval ${approval.token}`)
+      expect(text).toContain(UNREADABLE_RUNS_LINE)
+    } finally {
+      await control.dispose()
+    }
   })
 })
 
@@ -268,7 +317,7 @@ test("a mod command shows the engine's refusal, or a failure to reach it, as its
   expect(await configFile(root)).toBeUndefined()
 })
 
-test("a confirmed /makina-stop aborts the latest turn, and an unconfirmed one does not", async () => {
+test("a confirmed /makina-stop that writes a marker aborts the latest turn, and an unconfirmed one does not", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const modFake = modContext(root, engineFor(engineBridge(root)))
@@ -276,11 +325,49 @@ test("a confirmed /makina-stop aborts the latest turn, and an unconfirmed one do
   await turnStart(modFake.ctx, { turnId: "turn-7" }, passThrough)
   const stop = commandRunHandler(hooks, "makina-stop")
   await withStateHome("phase4-mod-stop-", async () => {
-    await stop(modFake.ctx, { args: "" })
-    expect(modFake.aborts).toEqual([])
-    expect(await stop(modFake.ctx, { args: CONFIRM_FLAG })).toEqual({ text: NOTHING_LIVE })
+    const control = await startApprovalControl(
+      await repositoryRoot(root),
+      new AbortController().signal,
+    )
+    try {
+      expect((await stop(modFake.ctx, { args: "" })).text).toContain("plan approval")
+      expect(modFake.aborts).toEqual([])
+      expect((await stop(modFake.ctx, { args: CONFIRM_FLAG })).text).toContain(
+        "stop requested for plan approval",
+      )
+    } finally {
+      await control.dispose()
+    }
   })
   expect(modFake.aborts).toEqual(["turn-7"])
+})
+
+test("a confirmed /makina-stop with nothing live aborts no turn", async () => {
+  const root = await repository(scratch)
+  const hooks = captureMod()
+  const modFake = modContext(root, engineFor(engineBridge(root)))
+  const turnStart = hooks.get("turn.start") as TurnStartHandler
+  await turnStart(modFake.ctx, { turnId: "turn-8" }, passThrough)
+  const stop = commandRunHandler(hooks, "makina-stop")
+  await withStateHome("phase4-mod-stop-empty-", async () => {
+    expect(await stop(modFake.ctx, { args: CONFIRM_FLAG })).toEqual({ text: NOTHING_LIVE })
+  })
+  expect(modFake.aborts).toEqual([])
+})
+
+test("a confirmed /makina-stop whose every marker fails shows the failure and aborts no turn", async () => {
+  const root = await repository(scratch)
+  await unreadableRunState(root)
+  const hooks = captureMod()
+  const modFake = modContext(root, engineFor(engineBridge(root)))
+  const turnStart = hooks.get("turn.start") as TurnStartHandler
+  await turnStart(modFake.ctx, { turnId: "turn-9" }, passThrough)
+  const stop = commandRunHandler(hooks, "makina-stop")
+  await withStateHome("phase4-mod-stop-failed-", async () => {
+    const shown = await stop(modFake.ctx, { args: CONFIRM_FLAG })
+    expect(shown.text).toContain(UNREADABLE_RUNS_LINE)
+  })
+  expect(modFake.aborts).toEqual([])
 })
 
 test("the mod denies a model-origin call to host_command, which no model turn may reach", async () => {

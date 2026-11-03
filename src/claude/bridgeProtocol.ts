@@ -70,6 +70,7 @@ const BRIDGE_REFUSAL_REASONS = [
   "lane-full",
   "unknown-command",
   "command-failed",
+  "nothing-to-stop",
 ] as const
 type BridgeRefusalReason = (typeof BRIDGE_REFUSAL_REASONS)[number]
 

@@ -397,7 +397,8 @@ export const register: Register = (on) => {
     on("command.run", { command: spec.name }, async ($, e) => {
       const outcome = await runCommandInEngine($, spec.name, e.args)
       $.ui.toast(excerpt(outcome.text, TOAST_CHARACTERS))
-      // Only a confirmed stop aborts the turn, so an unconfirmed /makina-stop never interrupts work.
+      // Only a confirmed stop that wrote a marker aborts the turn: the engine answers ok only for
+      // such a stop, so an unconfirmed, refused or fully failed /makina-stop never interrupts work.
       const confirmed = argumentWords(e.args).includes(CONFIRM_FLAG)
       if (
         spec.name === STOP_COMMAND_NAME &&

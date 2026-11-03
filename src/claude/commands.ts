@@ -23,7 +23,12 @@ import { initializeMakina } from "../init.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
 import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopControl.ts"
-import { bridgeRefusal, type HostCommandResult, MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
+import {
+  type BridgeRefusalReason,
+  bridgeRefusal,
+  type HostCommandResult,
+  MAX_COMMAND_TEXT_CHARS,
+} from "./bridgeProtocol.ts"
 import {
   argumentWords,
   CLAUDE_COMMAND_CATALOG,
@@ -40,6 +45,20 @@ interface CommandContext {
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
 type CommandRun = (args: string, context: CommandContext) => Promise<string>
+
+/**
+ * A command that ran but must be reported as a refusal: its reason and the text the person sees,
+ * returned verbatim (not prefixed as a thrown failure). Thrown only where nothing was achieved.
+ */
+class CommandRefusal extends Error {
+  readonly reason: BridgeRefusalReason
+
+  constructor(reason: BridgeRefusalReason, message: string) {
+    super(message)
+    this.name = "CommandRefusal"
+    this.reason = reason
+  }
+}
 
 /** Splits the argument text and separates the --yes confirmation from the rest. */
 function parseConfirmation(args: string): { readonly confirmed: boolean; readonly rest: string } {
@@ -83,7 +102,18 @@ async function runInit(args: string, context: CommandContext): Promise<string> {
   return `${report}\nClaude Code cannot move this session; restart it in ${directory} to continue there.`
 }
 
-/** Requests a stop for every live run and plan approval; without --yes it only names them. */
+/** One marker's report line, and whether its stop marker was written or its request failed. */
+interface StopLine {
+  readonly text: string
+  readonly written: boolean
+  readonly failed: boolean
+}
+
+/**
+ * Requests a stop for every live run and plan approval; without --yes it only names them. A stop
+ * that wrote no marker is a refusal (nothing stopped, or every request failed), and a partial stop
+ * succeeds while naming each target whose marker failed.
+ */
 async function runStop(args: string, context: CommandContext): Promise<string> {
   const { confirmed, rest } = parseConfirmation(args)
   requireNoArguments(rest, "/makina-stop [--yes]")
@@ -95,28 +125,42 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
     ...(await approvalMarkers(root)),
   ]
   if (markers.length === 0) {
-    return "Nothing relevant is running; no Makina runs or plan approvals were stopped."
+    throw new CommandRefusal(
+      "nothing-to-stop",
+      "Nothing relevant is running; no Makina runs or plan approvals were stopped.",
+    )
   }
   const labels = markers.map((marker) => marker.label).join(", ")
   if (!confirmed) {
     return `Stopping would request a stop for: ${labels}. Run /makina-stop --yes to stop them.`
   }
-  const lines = await Promise.all(
-    markers.map(async (marker) => {
+  const outcomes = await Promise.all(
+    markers.map(async (marker): Promise<StopLine> => {
       const result = await marker.request().then(
         (): PromiseSettledResult<unknown> => ({ status: "fulfilled", value: undefined }),
         (reason: unknown): PromiseSettledResult<unknown> => ({ status: "rejected", reason }),
       )
       if (result.status === "fulfilled") {
-        return `stop requested for ${marker.label}`
+        return { text: `stop requested for ${marker.label}`, written: true, failed: false }
       }
       if (await markerTargetEnded(marker, result)) {
-        return `already finished: ${marker.label}`
+        return { text: `already finished: ${marker.label}`, written: false, failed: false }
       }
-      return `stop failed for ${marker.label}: ${errorMessage(result.reason)}`
+      return {
+        text: `stop failed for ${marker.label}: ${errorMessage(result.reason)}`,
+        written: false,
+        failed: true,
+      }
     }),
   )
-  return `${lines.join("\n")}\nRole sessions honor the stop markers; landed work is preserved.`
+  const lines = outcomes.map((outcome) => outcome.text).join("\n")
+  if (!outcomes.some((outcome) => outcome.written)) {
+    if (outcomes.some((outcome) => outcome.failed)) {
+      throw new CommandRefusal("command-failed", lines)
+    }
+    throw new CommandRefusal("nothing-to-stop", lines)
+  }
+  return `${lines}\nRole sessions honor the stop markers; landed work is preserved.`
 }
 
 /** Requests a stop for one named run; the plan argument is required, so a bare command never stops anything. */
@@ -259,6 +303,9 @@ async function runHostCommand(
     const text = await COMMAND_RUNS[name](args, context)
     return { ok: true, text: excerpt(text, MAX_COMMAND_TEXT_CHARS) }
   } catch (error) {
+    if (error instanceof CommandRefusal) {
+      return bridgeRefusal(error.reason, excerpt(error.message, MAX_COMMAND_TEXT_CHARS))
+    }
     return bridgeRefusal(
       "command-failed",
       `/${name} did not run: ${refusalReason(errorMessage(error))}`,
