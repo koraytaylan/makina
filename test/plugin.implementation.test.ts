@@ -46,6 +46,7 @@ import {
   MAX_AUTO_RESUME_ATTEMPTS,
   type MakinaSetupOptions,
   type MakinaTool,
+  startedRunText,
   startMakina,
 } from "../src/plugin.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
@@ -608,6 +609,18 @@ async function executeFactory(
   }
   return outcome.catch((error) => `Makina factory failed: ${errorMessage(error)}`)
 }
+
+test("the admission notice names the host's own progress view and stop command", () => {
+  const started = "Makina implementation started in the background for docs/plans/0001-result; "
+  const finished =
+    " The verified final report will arrive in this conversation when the run settles."
+  expect(startedRunText("docs/plans/0001-result", "code-mode")).toBe(
+    `${started}progress stays visible in the Makina dashboard, where the run can be stopped immediately.${finished}`,
+  )
+  expect(startedRunText("docs/plans/0001-result", "direct")).toBe(
+    `${started}progress stays visible in the /makina text summary, where /makina-stop-plan docs/plans/0001-result stops the run immediately.${finished}`,
+  )
+})
 
 test("implementation command is recorded before returning and never waits for factory work", async () => {
   await repository()

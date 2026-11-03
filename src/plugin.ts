@@ -2173,9 +2173,20 @@ function startAdmittedRun(
       break
   }
   deliverRunReport(deps, admission.outcome, dependencies, 0)
-  return {
-    content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
-  }
+  return { content: startedRunText(planPath, dependencies.toolCalling) }
+}
+
+/**
+ * The notice of a run admitted to the background. It names where progress shows and how the run
+ * stops at once there: the dashboard pane, or on the direct host the /makina text summary and
+ * /makina-stop-plan, since that host has no pane.
+ */
+export function startedRunText(planPath: string, toolCalling: ToolCalling): string {
+  const progress =
+    toolCalling === "direct"
+      ? `progress stays visible in the /makina text summary, where /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} stops the run immediately`
+      : "progress stays visible in the Makina dashboard, where the run can be stopped immediately"
+  return `Makina implementation started in the background for ${planPath}; ${progress}. The verified final report will arrive in this conversation when the run settles.`
 }
 
 /** Frames a result under the plan's report heading. */
