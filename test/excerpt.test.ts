@@ -7,9 +7,13 @@ import {
   printableLines,
 } from "../src/excerpt.ts"
 
-/** A bell and a line separator, the control characters printableLines must print as spaces. */
+/** Control and separator characters, each of which printableLines must print as a space. */
 const BELL = "\u0007"
 const SEPARATOR = "\u2028"
+const ESCAPE = "\u001B"
+const CARRIAGE_RETURN = "\r"
+const NEXT_LINE = "\u0085"
+const PARAGRAPH_SEPARATOR = "\u2029"
 
 /** A small bound that still holds the omission marker and some kept text on each side. */
 const SMALL_LIMIT = 40
@@ -64,9 +68,9 @@ test("a pair wholly inside the kept head and tail is preserved", () => {
 })
 
 test("printableLines keeps each line break and makes every other control or separator character a space", () => {
-  const text = `a${BELL}b\ncd${SEPARATOR}e`
+  const text = `a${BELL}b\ncd${SEPARATOR}e${ESCAPE}f${CARRIAGE_RETURN}g${NEXT_LINE}h${PARAGRAPH_SEPARATOR}i\nj`
   const printed = printableLines(text)
-  expect(printed).toBe("a b\ncd e")
+  expect(printed).toBe("a b\ncd e f g h i\nj")
   expect(printed.length).toBe(text.length)
 })
 
