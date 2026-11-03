@@ -52,9 +52,10 @@ interface ModTimer {
   cancel: () => void
 }
 
-/** Clock services: `after` schedules a callback. */
+/** Clock services: `after` schedules a callback once; `every` calls it each period until its timer is cancelled. */
 interface ModClock {
   after: (ms: number, fn: () => void) => ModTimer
+  every: (ms: number, fn: () => void) => ModTimer
 }
 
 /** Plugin identity: the manifest name and the plugin's own folder. */
@@ -68,10 +69,11 @@ interface ModMcp {
   call: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
 }
 
-/** UI services: `log` writes a line without starting a model turn; `toast` shows a transient notice. */
+/** UI services: `log` writes a line without starting a model turn; `toast` shows a transient notice; `status` pins the one-line status under the prompt, and `undefined` clears it. */
 interface ModUi {
   log: (text: string, options: { readonly to: "transcript" }) => void
   toast: (text: string) => void
+  status: (text: string | undefined) => void
 }
 
 /** Result of `prompt.submit`: the prompt it submitted, or the reason a hook dropped it. */

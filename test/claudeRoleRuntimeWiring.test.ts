@@ -8,6 +8,7 @@ import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
+import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { type BridgeContext, routeCall } from "../src/claude/toolRouter.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import {
@@ -130,6 +131,7 @@ test("host_facts stores the main session's model and effort, and refuses a wrong
     commands: createCommandRegistry(),
     facts,
     command: { projectDir: "/unused-by-this-test" },
+    readStatus: () => Promise.resolve(IDLE_STATUS_LINE),
   }
   const session = { tools: () => [], sessionId: undefined, signal: signal() }
   const recorded = await routeCall(bridge, session, {

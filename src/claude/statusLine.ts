@@ -1,0 +1,48 @@
+/**
+ * The one-line status the Claude Code mod pins under the prompt (D5). The engine derives it from
+ * the same run snapshot the OpenCode footer reads, and the mod only shows the text it receives, so
+ * the mod never decides a run's state.
+ */
+
+import { checkoutRoot, REASON_RUN_STATES, RUN_STATE_LABELS } from "../dashboard.ts"
+import { truncateReason } from "../dashboardWaves.ts"
+import {
+  type FactoryProgressSnapshot,
+  loadFactoryProgress,
+  renderProgress,
+} from "../factoryProgress.ts"
+
+/** Status line of a session with no run to show. */
+const IDLE_STATUS_LINE = "makina: idle"
+
+/** Separator between the parts of a status line. */
+const STATUS_SEPARATOR = " · "
+
+/**
+ * The status line for one session's latest run, or the idle line when it has none. A run in a
+ * reason state (stopped, failed, interrupted, unverified) names its cause after its progress.
+ */
+function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
+  if (progress === undefined) {
+    return IDLE_STATUS_LINE
+  }
+  const parts = [`makina: ${RUN_STATE_LABELS[progress.phase]}`, renderProgress(progress)]
+  if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
+    parts.push(truncateReason(progress.reason))
+  }
+  return parts.join(STATUS_SEPARATOR)
+}
+
+/**
+ * Reads the status line for the session's checkout. A session id is required to find its run, so
+ * without one the read rejects rather than reporting idle.
+ */
+async function readStatusLine(projectDir: string, sessionId: string | undefined): Promise<string> {
+  if (sessionId === undefined) {
+    throw new Error("no Claude Code session id to find this session's run")
+  }
+  const root = await checkoutRoot(projectDir)
+  return statusLineText(await loadFactoryProgress(root, sessionId))
+}
+
+export { IDLE_STATUS_LINE, readStatusLine, statusLineText }

@@ -7,8 +7,8 @@ import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
 import type {
   HostCommandEntry,
   HostPollResult,
+  HostQueueStatus,
   HostReplyResult,
-  HostStatusResult,
   PollRequest,
   ReplyRequest,
 } from "./bridgeProtocol.ts"
@@ -113,7 +113,7 @@ interface BridgeQueue {
   /** Acks one queued id; refuses a closed queue or an unknown id. The router validates the arguments first. */
   reply: (args: ReplyRequest) => HostReplyResult
   /** Snapshot for host_status. */
-  status: (commands: readonly HostCommandEntry[]) => HostStatusResult
+  status: (commands: readonly HostCommandEntry[]) => HostQueueStatus
   /** Unload: resolves the held poll with closed:true and discards the queue. */
   close: () => Promise<void>
 }

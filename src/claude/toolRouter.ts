@@ -28,6 +28,7 @@ import {
   type HostReplyResult,
   type HostStatusResult,
   isBridgeToolName,
+  statusUnavailableLine,
 } from "./bridgeProtocol.ts"
 import type { CallAdmission } from "./callAdmission.ts"
 import { type CommandContext, runHostCommand } from "./commands.ts"
@@ -64,6 +65,8 @@ interface BridgeContext {
   readonly facts: MainSessionFactsStore
   /** Where a host_command runs: the directory the engine was launched in. */
   readonly command: CommandContext
+  /** Reads the one-line status the mod pins under the prompt; a rejection is shown as unavailable. */
+  readonly readStatus: () => Promise<string>
 }
 
 /** The state a core tool call reads: the installed tools and this session's id and signal. */
@@ -130,6 +133,19 @@ function commandResult(context: BridgeContext, args: unknown): Promise<HostComma
   return runHostCommand(context.command, parsed.name, parsed.args)
 }
 
+/**
+ * host_status: the queue's depth and the commands the core holds, plus the status line. A status
+ * read that fails is answered as the unavailable line with its reason, never as a refusal, so the
+ * mod still shows what the engine could not read.
+ */
+async function statusResult(context: BridgeContext): Promise<HostStatusResult> {
+  const queued = context.queue.status(context.commands.list())
+  const statusLine = await context
+    .readStatus()
+    .catch((error: unknown) => statusUnavailableLine(errorMessage(error)))
+  return { ...queued, statusLine }
+}
+
 /** Runs one bridge call; the token is checked before any argument is parsed or state read. */
 function bridgeResult(
   context: BridgeContext,
@@ -139,15 +155,15 @@ function bridgeResult(
 ):
   | HostPollResult
   | HostReplyResult
-  | HostStatusResult
   | HostFactsResult
   | Promise<HostPollResult>
-  | Promise<HostCommandResult> {
+  | Promise<HostCommandResult>
+  | Promise<HostStatusResult> {
   if (!tokenMatches(args, context.token)) {
     return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
   }
   if (name === BRIDGE_STATUS_TOOL) {
-    return context.queue.status(context.commands.list())
+    return statusResult(context)
   }
   if (name === BRIDGE_FACTS_TOOL) {
     return context.facts.record(args, context.token)

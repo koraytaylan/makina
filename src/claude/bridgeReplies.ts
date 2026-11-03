@@ -10,6 +10,7 @@ import {
   BRIDGE_POLL_TOOL,
   BRIDGE_REFUSAL_REASONS,
   BRIDGE_REPLY_TOOL,
+  BRIDGE_STATUS_TOOL,
   type BridgeRefusal,
   bridgeRefusal,
   type HostCommandResult,
@@ -17,8 +18,12 @@ import {
   type HostReplyResult,
   type HostRequest,
   isBridgeJson,
+  MAX_STATUS_LINE_CHARACTERS,
   pollAnswer,
 } from "./bridgeProtocol.ts"
+
+/** The status line host_status answers with, or the refusal that replaced it. */
+type HostStatusLine = { readonly ok: true; readonly statusLine: string } | BridgeRefusal
 
 /** Validates one queued request as host_poll delivers it. */
 function parseRequest(value: unknown): HostRequest {
@@ -103,6 +108,22 @@ function parseHostCommandResult(value: unknown): HostCommandResult {
   return { ok: true, text: success.text }
 }
 
+/** Validates host_status's raw result down to the status line the mod pins; throws on any other shape. */
+function parseHostStatusLine(value: unknown): HostStatusLine {
+  const envelope = parseBridgeEnvelope(value, BRIDGE_STATUS_TOOL)
+  if ("refusal" in envelope) {
+    return envelope.refusal
+  }
+  const { success } = envelope
+  if (
+    typeof success.statusLine !== "string" ||
+    success.statusLine.length > MAX_STATUS_LINE_CHARACTERS
+  ) {
+    throw new TypeError("malformed host_status result")
+  }
+  return { ok: true, statusLine: success.statusLine }
+}
+
 /** Extracts the JSON payload from an MCP tool result's first text content block. */
 function parseToolPayload(result: unknown): unknown {
   if (!(isPlainRecord(result) && Array.isArray(result.content))) {
@@ -119,4 +140,10 @@ function parseToolPayload(result: unknown): unknown {
   return payload
 }
 
-export { parseHostCommandResult, parseHostPollResult, parseHostReplyResult, parseToolPayload }
+export {
+  parseHostCommandResult,
+  parseHostPollResult,
+  parseHostReplyResult,
+  parseHostStatusLine,
+  parseToolPayload,
+}

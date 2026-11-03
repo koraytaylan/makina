@@ -12,6 +12,7 @@ import { runHostCommand } from "../src/claude/commands.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
+import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { type BridgeContext, routeCall } from "../src/claude/toolRouter.ts"
 import { factoryConfigPath } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
@@ -39,6 +40,7 @@ export function engineBridge(projectDir: string, token = BRIDGE_TEST_TOKEN): Bri
     commands: createCommandRegistry(),
     facts: createMainSessionFacts(),
     command: { projectDir },
+    readStatus: () => Promise.resolve(IDLE_STATUS_LINE),
   }
 }
 
@@ -133,16 +135,33 @@ export function modContext(
   const registered: string[] = []
   const aborts: string[] = []
   const calls: string[] = []
+  const statuses: (string | undefined)[] = []
+  const toasts: string[] = []
+  const periodic: { readonly ms: number; readonly fire: () => void }[] = []
   const ctx = {
     plugin: { name: "makina", root },
-    clock: { after: () => ({ cancel: () => undefined }) },
+    clock: {
+      after: () => ({ cancel: () => undefined }),
+      every: (ms: number, fire: () => void) => {
+        periodic.push({ ms, fire })
+        return { cancel: () => undefined }
+      },
+    },
     mcp: {
       call: (_server: string, tool: string, args: Record<string, unknown>) => {
         calls.push(tool)
         return engine(tool, args)
       },
     },
-    ui: { log: () => undefined, toast: () => undefined },
+    ui: {
+      log: () => undefined,
+      toast: (text: string) => {
+        toasts.push(text)
+      },
+      status: (text: string | undefined) => {
+        statuses.push(text)
+      },
+    },
     fs: { read: () => Promise.resolve(`${BRIDGE_TEST_TOKEN}\n`) },
     prompt: { submit: () => Promise.resolve({ text: "" }) },
     session: { model: () => "sonnet" },
@@ -160,7 +179,7 @@ export function modContext(
       },
     },
   } as unknown as ModHookContext
-  return { ctx, registered, aborts, calls }
+  return { ctx, registered, aborts, calls, statuses, toasts, periodic }
 }
 
 /** The engine a mod reaches over the bridge: host_poll is answered closed, every other call runs through the router. */

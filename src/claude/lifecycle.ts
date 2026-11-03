@@ -32,6 +32,7 @@ import type { RoleSupervisor } from "./roleProcesses.ts"
 import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
 import { createMainSessionFacts } from "./roleRegistry.ts"
 import { bindClaudeRoleRuntime } from "./sessionApi.ts"
+import { readStatusLine } from "./statusLine.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 import { callCoreTool, type RouterContext, serverRouter } from "./toolRouter.ts"
@@ -159,6 +160,7 @@ function routerContext(
       commands: parts.commands,
       facts,
       command: { projectDir: config.projectDir },
+      readStatus: () => readStatusLine(config.projectDir, config.sessionId),
     },
     admission: createCallAdmission(),
   }

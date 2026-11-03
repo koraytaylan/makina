@@ -4,6 +4,7 @@
  * import is the pure record guards, so the mod can load it inside Claude's hook loader.
  */
 
+import { excerpt } from "../excerpt.ts"
 import { isPlainJsonObject } from "../record.ts"
 
 /** Whether a value is a non-empty string of at most `max` characters: the bound every bridge text field names. */
@@ -144,15 +145,27 @@ interface HostCommandEntry {
   readonly description: string
 }
 
-/** Result of host_status. */
-type HostStatusResult =
-  | {
-      readonly ok: true
-      readonly queued: number
-      readonly closed: boolean
-      readonly commands: readonly HostCommandEntry[]
-    }
-  | BridgeRefusal
+/** The queue's share of host_status: its depth, whether it is closed, and the commands the core holds. */
+interface HostQueueStatus {
+  readonly ok: true
+  readonly queued: number
+  readonly closed: boolean
+  readonly commands: readonly HostCommandEntry[]
+}
+
+/** Result of host_status: the queue's share plus the one-line status the mod pins under the prompt. */
+type HostStatusResult = (HostQueueStatus & { readonly statusLine: string }) | BridgeRefusal
+
+/** Most characters a status line carries over the bridge; the engine bounds it before it is sent. */
+const MAX_STATUS_LINE_CHARACTERS = 300
+
+/**
+ * The status line that says the engine could not read the run's state, with the cause after a colon;
+ * bounded to the status line size, so the mod and the engine both pin the same text.
+ */
+function statusUnavailableLine(cause: string): string {
+  return excerpt(`makina: status unavailable: ${cause}`, MAX_STATUS_LINE_CHARACTERS)
+}
 
 /** Name of the held-poll bridge tool; its calls get their own admission lane. */
 const BRIDGE_POLL_TOOL = "host_poll"
@@ -289,6 +302,7 @@ export type {
   HostCommandResult,
   HostPollArguments,
   HostPollResult,
+  HostQueueStatus,
   HostReplyArguments,
   HostReplyResult,
   HostRequest,
@@ -331,7 +345,9 @@ export {
   MAX_POLL_BYTES,
   MAX_POLL_ITEMS,
   MAX_SETTLED_IDS,
+  MAX_STATUS_LINE_CHARACTERS,
   POLL_REPLY_ENVELOPE_BYTES,
   pollAnswer,
   ROLE_SESSION_HEADER,
+  statusUnavailableLine,
 }

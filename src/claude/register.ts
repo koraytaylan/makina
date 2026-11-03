@@ -4,12 +4,14 @@
  * session's model and effort to the engine on each turn step, and runs the makina slash commands
  * in the engine through host_command. It delivers queued requests on
  * Claude's surface: reports are submitted as prompts, notices and activity are shown on the
- * transcript (notices also as a toast), and every decision stays in the engine. This module is
+ * transcript (notices also as a toast), command results are toasted, the engine's status line is
+ * pinned under the prompt, and every decision stays in the engine. This module is
  * loaded by Claude's own loader, so it imports only relative modules and type declarations.
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
+import { excerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
@@ -20,13 +22,15 @@ import {
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
+  BRIDGE_STATUS_TOOL,
   BRIDGE_TOKEN_RELATIVE_PATH,
   BRIDGE_TOOL_NAMES,
   type BridgeJson,
   type HostRequest,
   MAX_BRIDGE_TOKEN_LENGTH,
+  statusUnavailableLine,
 } from "./bridgeProtocol.ts"
-import { parseHostCommandResult, parseToolPayload } from "./bridgeReplies.ts"
+import { parseHostCommandResult, parseHostStatusLine, parseToolPayload } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
 import {
   argumentWords,
@@ -47,6 +51,12 @@ const SUPERSEDED_LOOP_TEXT = "bridge loop superseded by another poll; restarting
 /** Radix of the random loop id, and the offset that drops the leading "0." of the random fraction. */
 const LOOP_ID_RADIX = 36
 const LOOP_ID_RANDOM_OFFSET = 2
+
+/** How often the mod asks the engine for the status line the prompt shows; a run's progress stays current at this pace. */
+const STATUS_REFRESH_MS = 1000
+
+/** Most characters of a command result the toast shows; the transcript keeps the whole text. */
+const TOAST_CHARACTERS = 200
 
 /** Transcript line prefix for everything the mod shows the person. */
 const MOD_LOG_PREFIX = "makina"
@@ -97,6 +107,48 @@ async function runCommandInEngine(
   } catch (error) {
     return { ok: false, text: `makina /${name} did not reach the engine: ${errorMessage(error)}` }
   }
+}
+
+/**
+ * Asks the engine for its status line and pins it under the prompt. A reply that cannot be read or
+ * is refused pins the unavailable line instead, so a stale line is never shown as current.
+ */
+async function refreshStatus($: ModHookContext): Promise<void> {
+  try {
+    const token = await readBridgeToken($)
+    const reply = parseHostStatusLine(
+      parseToolPayload(await $.mcp.call(serverName($), BRIDGE_STATUS_TOOL, { token })),
+    )
+    if (reply.ok) {
+      $.ui.status(reply.statusLine)
+      return
+    }
+    $.ui.status(statusUnavailableLine(refusalReason(reply.message)))
+  } catch (error) {
+    $.ui.status(statusUnavailableLine(errorMessage(error)))
+  }
+}
+
+/**
+ * Starts the status refresh of the main chat: one refresh now and then one per period, with at most
+ * one request in flight, until the session's unload aborts `signal`.
+ */
+function startStatusRefresh($: ModHookContext, signal: AbortSignal): void {
+  let inFlight = false
+  const tick = (): void => {
+    if (signal.aborted || inFlight) {
+      return
+    }
+    inFlight = true
+    ignoreRejection(
+      refreshStatus($).finally(() => {
+        inFlight = false
+      }),
+    )
+  }
+  tick()
+  const timer = $.clock.every(STATUS_REFRESH_MS, tick)
+  signal.addEventListener("abort", () => timer.cancel(), { once: true })
 }
 
 /** Lists every mod command with Claude Code. The listing is best-effort: a refusal is ignored, and the command runs stay registered. */
@@ -332,6 +384,7 @@ export const register: Register = (on) => {
       if (await isMainChatSession($)) {
         startLoop($, unload.signal)
         registerCommands($)
+        startStatusRefresh($, unload.signal)
       }
     }
     return next(e)
@@ -343,6 +396,7 @@ export const register: Register = (on) => {
   for (const spec of CLAUDE_COMMAND_CATALOG) {
     on("command.run", { command: spec.name }, async ($, e) => {
       const outcome = await runCommandInEngine($, spec.name, e.args)
+      $.ui.toast(excerpt(outcome.text, TOAST_CHARACTERS))
       // Only a confirmed stop aborts the turn, so an unconfirmed /makina-stop never interrupts work.
       const confirmed = argumentWords(e.args).includes(CONFIRM_FLAG)
       if (
@@ -359,6 +413,7 @@ export const register: Register = (on) => {
   on("session.end", async ($, e, next) => {
     unload.abort()
     if (await isMainChatSession($)) {
+      $.ui.status(undefined)
       settleHeldPoll($)
     }
     return next(e)
