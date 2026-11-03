@@ -259,7 +259,7 @@ function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
     token: undefined,
     delivery: options.delivery,
   }
-  const failures: FailureCount = { consecutive: 0, malformed: 0 }
+  const failures: FailureCount = { consecutive: 0, malformed: 0, reported: undefined }
   return repeatSequentially<ModLoopExit>(async () => {
     if (options.signal.aborted) {
       return "aborted"
@@ -268,6 +268,7 @@ function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
       const exit = await pollCycle(options, session)
       failures.consecutive = 0
       failures.malformed = 0
+      failures.reported = undefined
       return exit ?? REPEAT
     } catch (error) {
       return recoverFromFailure(options, failures, error)
@@ -275,10 +276,23 @@ function runModLoop(options: ModLoopOptions): Promise<ModLoopExit> {
   })
 }
 
-/** Failed cycles since the last successful poll: all failures, and the malformed replies among them. */
+/**
+ * Failed cycles since the last successful cycle: all failures, and the malformed replies among them. `reported`
+ * is the last failure line written, so a repeat of it within one run of failures is not written again.
+ */
 interface FailureCount {
   consecutive: number
   malformed: number
+  reported: string | undefined
+}
+
+/** Writes a failure line unless it repeats the previous line of the same run of failures. */
+function reportFailure(options: ModLoopOptions, failures: FailureCount, text: string): void {
+  if (text === failures.reported) {
+    return
+  }
+  failures.reported = text
+  options.ports.report(text)
 }
 
 /**
@@ -306,9 +320,11 @@ async function recoverFromFailure(
   const delay = retryDelayMs(failures.consecutive)
   if (error instanceof ReplyRefused) {
     // The poll answered, so the connection is up; only the refused reply waits for its backoff.
-    options.ports.report(errorMessage(error))
+    reportFailure(options, failures, errorMessage(error))
   } else {
-    options.ports.report(
+    reportFailure(
+      options,
+      failures,
       `lost the connection to Claude Code and is reconnecting in ${delay} ms: ${reportedText(errorMessage(error))}`,
     )
   }

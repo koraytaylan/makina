@@ -101,6 +101,57 @@ test("a successful poll resets the failure count", async () => {
   ])
 })
 
+/** The backoff delay after each of `count` consecutive failures, doubling from the base and capped. */
+function backoffSeriesMs(count: number): number[] {
+  return Array.from({ length: count }, (_, index) =>
+    Math.min(BRIDGE_RETRY_BACKOFF_MS * DOUBLING ** index, RETRY_BACKOFF_CEILING_MS),
+  )
+}
+
+test("a long outage writes one failure line per distinct text, while every failure still backs off", async () => {
+  const OutageFailures = 20
+  const h = scriptedPorts({
+    polls: [...Array.from({ length: OutageFailures }, () => new Error("transport down")), CLOSED],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  const delays = backoffSeriesMs(OutageFailures)
+  expect(h.log.sleeps).toEqual(delays)
+  expect(h.log.reports).toEqual(
+    [...new Set(delays)].map(
+      (delay) =>
+        `lost the connection to Claude Code and is reconnecting in ${delay} ms: transport down`,
+    ),
+  )
+})
+
+test("a refused reply that repeats across its backoff is written once", async () => {
+  const RefusalRun = 3
+  const refused = toolResult({
+    ok: false,
+    reason: "unknown-id",
+    message: "no queued request has this id",
+  })
+  const h = scriptedPorts({
+    polls: [...Array.from({ length: RefusalRun }, () => pollResult([NOTICE])), CLOSED],
+    replies: [...Array.from({ length: RefusalRun }, () => refused), replyResult(NOTICE.id)],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.sleeps).toEqual(backoffSeriesMs(RefusalRun))
+  expect(h.log.reports).toEqual([
+    "a reply to Makina was not accepted: no request is waiting for this reply any more",
+  ])
+})
+
+test("a successful cycle starts a new run of failure lines, so a repeat after it is written again", async () => {
+  const h = scriptedPorts({
+    polls: [new Error("down"), new Error("down"), pollResult([]), new Error("down"), CLOSED],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  const first = `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: down`
+  const second = `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS * DOUBLING} ms: down`
+  expect(h.log.reports).toEqual([first, second, first])
+})
+
 test("a superseded poll ends the loop without delivering its items", async () => {
   const superseded = toolResult({ ok: true, items: [NOTICE], closed: false, superseded: true })
   const h = scriptedPorts({ polls: [superseded] })
