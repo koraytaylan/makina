@@ -1,5 +1,6 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME } from "./commandText.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -512,7 +513,7 @@ function selectDraft(drafts: string[], arg: string, staging: string): string {
   if (arg === "") {
     if (drafts.length > 1) {
       throw new Error(
-        `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /${APPROVE_COMMAND_NAME} legacy/<N | name>`,
+        `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /${APPROVE_COMMAND_NAME} ${LEGACY_APPROVAL_PREFIX}<N | name>`,
       )
     }
     return drafts[0]
@@ -520,7 +521,7 @@ function selectDraft(drafts: string[], arg: string, staging: string): string {
   const matches = matchDraftNames(drafts, arg, staging)
   if (matches.length > 1) {
     throw new Error(
-      `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /${APPROVE_COMMAND_NAME} legacy/<N | name>`,
+      `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /${APPROVE_COMMAND_NAME} ${LEGACY_APPROVAL_PREFIX}<N | name>`,
     )
   }
   if (matches[0] === undefined) {

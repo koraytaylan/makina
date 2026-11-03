@@ -1,6 +1,7 @@
 import type { Dirent } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
+import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import {
   loadCheckpoint,
   PLANNING_BRANCH_PREFIX,
@@ -1039,7 +1040,7 @@ function proposalRefusal(plan: DashboardPlan): string {
   if (plan.checkpointError) {
     return `Not runnable: ${truncateReason(plan.checkpointError)}`
   }
-  return `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} legacy/${plan.slug}`
+  return `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} ${LEGACY_APPROVAL_PREFIX}${plan.slug}`
 }
 
 export type { DashboardPlan, DashboardTask, RunState, TaskCompletionCounts }

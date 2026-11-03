@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises"
 import { basename, isAbsolute, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
-import { APPROVAL_LANDING } from "./approvalWording.ts"
+import { APPROVAL_LANDING, LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { approvePlan, preselectLegacyDraft, startPlanAuthor } from "./author.ts"
 import {
   abortBackgroundRun,
@@ -2587,9 +2587,6 @@ async function approvalCommand(
   )
   await started
 }
-
-/** Explicit selection prefix for publishing a legacy external draft instead of a planning branch. */
-const LEGACY_APPROVAL_PREFIX = "legacy/"
 
 /** One admitted approval: its selected target, report destination and kill-switch control. */
 interface ApprovalRequest {

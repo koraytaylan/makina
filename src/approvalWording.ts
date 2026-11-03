@@ -1,6 +1,9 @@
 import { BASE_BRANCH_CONFIG_KEY } from "./commandText.ts"
 import type { ToolCalling } from "./types.ts"
 
+/** Explicit selection prefix for publishing a legacy external draft instead of a planning branch. */
+export const LEGACY_APPROVAL_PREFIX = "legacy/"
+
 /**
  * Whether the host registers `/makina-approve`. The direct host (Claude Code) has no approval
  * command, so every approval step on it names a host that offers one instead.

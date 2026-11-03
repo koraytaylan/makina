@@ -1,4 +1,8 @@
-import { APPROVAL_LANDING, directApprovalSentence } from "./approvalWording.ts"
+import {
+  APPROVAL_LANDING,
+  directApprovalSentence,
+  LEGACY_APPROVAL_PREFIX,
+} from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import {
   APPROVE_COMMAND_NAME,
@@ -33,7 +37,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
   }
   return {
     plan: `Run /${PLAN_COMMAND_NAME}`,
-    review: `Inspect the planning batch in the /${SUMMARY_COMMAND_NAME} dashboard, then explicitly run /${APPROVE_COMMAND_NAME} <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.`,
+    review: `Inspect the planning batch in the /${SUMMARY_COMMAND_NAME} dashboard, then explicitly run /${APPROVE_COMMAND_NAME} <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}. Legacy external drafts are preserved; use ${LEGACY_APPROVAL_PREFIX}<number> explicitly to approve one.`,
     implement: `Run ${implementInvocation(toolCalling)}`,
     resume: `Rerun ${implementInvocation(toolCalling)}`,
     repair: `/${REPAIR_COMMAND_NAME}`,
