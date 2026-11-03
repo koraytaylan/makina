@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { PLANNING_BRANCH_PREFIX } from "../src/checkpoint.ts"
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import {
   packetPrompt,
   planAuthorPrompt,
@@ -59,8 +60,8 @@ test(`the coordinator's relay step names /${APPROVE_COMMAND_NAME} and the dashbo
 test("the code-mode prompts name each tool by its permission name, never a tools.makina member", () => {
   const coordinator = planningCoordinator("ship it", "code-mode")
   const packet = packetPrompt("one", "WWSS-x.md", "brief", "code-mode")
-  expect(coordinator).toContain("makina_plan(")
-  expect(packet).toContain("makina_verify")
+  expect(coordinator).toContain(`${MAKINA_PERMISSIONS.plan}(`)
+  expect(packet).toContain(MAKINA_PERMISSIONS.verify)
   expect(coordinator).not.toContain("tools.makina.")
   expect(packet).not.toContain("tools.makina.")
 })
@@ -69,10 +70,10 @@ test("the code-mode planning rules share one return-await call and one null-is-n
   const nullSentence =
     "A `null` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure."
   expect(planToolCallingNote("code-mode")).toBe(
-    `Call it as \`return await makina_plan(...)\` in Code Mode. ${nullSentence}`,
+    `Call it as \`return await ${MAKINA_PERMISSIONS.plan}(...)\` in Code Mode. ${nullSentence}`,
   )
   expect(planningCoordinator("ship it", "code-mode")).toContain(
-    `Code Mode rule: call the planning tool as \`return await makina_plan({...})\`. ${nullSentence}`,
+    `Code Mode rule: call the planning tool as \`return await ${MAKINA_PERMISSIONS.plan}({...})\`. ${nullSentence}`,
   )
   expect(planToolCallingNote("direct")).toBe(
     "Call it directly with its arguments; a failed result is a planning failure.",

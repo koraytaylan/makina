@@ -92,7 +92,7 @@ test("an over-long host_command with a malformed name refuses without echoing th
   expect(await bridgeCommand(engineBridge(root), "Bad Name!", overLong)).toEqual({
     ok: false,
     reason: "invalid-arguments",
-    message: `refused: makina command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+    message: `refused: ${PRODUCT_NAME} command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
   })
 })
 
@@ -118,7 +118,7 @@ test("an over-long host_command text is named as too long even with an extra key
   expect(parseHostCommandResult(parseToolPayload(emptyName))).toEqual({
     ok: false,
     reason: "invalid-arguments",
-    message: `refused: makina command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+    message: `refused: ${PRODUCT_NAME} command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
   })
   expect(await configFile(root)).toBeUndefined()
 })
