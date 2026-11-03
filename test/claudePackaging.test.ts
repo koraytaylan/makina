@@ -22,10 +22,12 @@ const MOD_GRAPH_FILES = [
   "src/excerpt.ts",
   "src/hostRegistry.ts",
   "src/jsonSpans.ts",
+  "src/modelPicker.ts",
   "src/noop.ts",
   "src/permissions.ts",
   "src/record.ts",
   "src/sequential.ts",
+  "src/types.ts",
 ]
 const PLUGIN_ROOT_VARIABLE = ["$", "{CLAUDE_PLUGIN_ROOT}"].join("")
 
@@ -95,7 +97,7 @@ test("no packaging JSON carries a version key at any depth", async () => {
   expect(documents.flatMap(keysDeep)).not.toContain("version")
 })
 
-test("the mod's module graph reaches only the mod, the wire contract, the permission names and the pure text helpers, with no package imports", async () => {
+test("the mod's module graph reaches only the mod, the wire contract, the permission names, the pure text helpers and the model picker constants, with no package imports", async () => {
   const graph = await modGraph()
   expect(graph.external).toEqual([])
   expect(graph.files).toEqual([...MOD_GRAPH_FILES].sort(compareCodeUnits))

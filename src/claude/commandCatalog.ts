@@ -2,7 +2,8 @@
  * The names, help text and argument hints of the Phase 4 mod commands. The mod registers these with
  * Claude Code and the engine serves each one, so both read this catalog. Commands the core also
  * defines take their name and description from commandText.ts, the one definition both hosts share.
- * The module imports only that pure text module, so the mod can load it inside Claude's loader.
+ * The module imports only pure modules (the text module and the model picker's constants), so the
+ * mod can load it inside Claude's loader.
  */
 
 import {
@@ -16,6 +17,7 @@ import {
   STOP_PLAN_COMMAND_TEXT,
   SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
+import { INHERIT_MODEL } from "../modelPicker.ts"
 
 /** One mod command as the mod registers it with Claude Code. */
 interface ClaudeCommandSpec {
@@ -51,8 +53,8 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: MODEL_COMMAND_NAME,
-    description: "Set one role's model as <model>#<effort>, or inherit the main chat model.",
-    argumentHint: "<role> <model-and-effort or inherit>",
+    description: `Set one role's model as <model>#<effort>, or ${INHERIT_MODEL} the main chat model.`,
+    argumentHint: `<role> <model-and-effort or ${INHERIT_MODEL}>`,
   },
   {
     name: MODEL_RESET_COMMAND_NAME,
