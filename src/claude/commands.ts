@@ -19,9 +19,14 @@ import {
   type HostCommandResult,
   MAX_COMMAND_TEXT_CHARS,
 } from "./bridgeProtocol.ts"
-import { CLAUDE_COMMAND_CATALOG, type ClaudeCommandName, commandUsage } from "./commandCatalog.ts"
+import {
+  CLAUDE_COMMAND_CATALOG,
+  type ClaudeCommandName,
+  commandUsage,
+  parseConfirmation,
+} from "./commandCatalog.ts"
 import { isCommandName } from "./commandRegistry.ts"
-import { type CommandContext, parseConfirmation, requireNoArguments } from "./commandSupport.ts"
+import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 

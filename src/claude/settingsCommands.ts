@@ -15,8 +15,8 @@ import { CONCURRENCY_CONFIG_KEY, CONFIG_EDIT_KEYS, editedConfig } from "../confi
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
-import { argumentWords, commandUsage } from "./commandCatalog.ts"
-import { type CommandContext, parseConfirmation, requireNoArguments } from "./commandSupport.ts"
+import { argumentWords, commandUsage, parseConfirmation } from "./commandCatalog.ts"
+import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
 
 /** Shows the factory settings, or sets one of them as `<key> <value>`. */

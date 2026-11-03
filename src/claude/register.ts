@@ -37,8 +37,7 @@ import {
   parseToolPayload,
 } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
-import { CLAUDE_COMMAND_CATALOG, STOP_COMMAND_NAME } from "./commandCatalog.ts"
-import { parseConfirmation } from "./commandSupport.ts"
+import { CLAUDE_COMMAND_CATALOG, parseConfirmation, STOP_COMMAND_NAME } from "./commandCatalog.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"

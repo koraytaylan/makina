@@ -80,5 +80,21 @@ function commandUsage(name: ClaudeCommandName): string {
   return `/${name} ${hint ?? ""}`.trimEnd()
 }
 
+/** Splits the argument text and separates the --yes confirmation from the rest. */
+function parseConfirmation(args: string): { readonly confirmed: boolean; readonly rest: string } {
+  const words = argumentWords(args)
+  return {
+    confirmed: words.includes(CONFIRM_FLAG),
+    rest: words.filter((word) => word !== CONFIRM_FLAG).join(" "),
+  }
+}
+
 export type { ClaudeCommandName, ClaudeCommandSpec }
-export { argumentWords, CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG, commandUsage, STOP_COMMAND_NAME }
+export {
+  argumentWords,
+  CLAUDE_COMMAND_CATALOG,
+  CONFIRM_FLAG,
+  commandUsage,
+  parseConfirmation,
+  STOP_COMMAND_NAME,
+}
