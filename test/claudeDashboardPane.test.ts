@@ -217,9 +217,13 @@ test("an interactive /makina draws the dashboard pane and answers with its open 
       { surface: "terminal", component: "Pane", requestId: PANE_ID },
       passThrough,
     )
-    expect(drawnText(drawn)).toContain("Makina: idle; no run is live; 1 plan.")
-    expect(drawnText(drawn)).toEqual(expect.arrayContaining(["Plans", "Runs", NO_LIVE_RUN_TEXT]))
-    expect(drawnText(drawn)).toContainEqual(expect.stringContaining(`(${PANE_PLAN_TITLE})`))
+    expect(drawnText(drawn)).toEqual([
+      "Makina: idle; no run is live; 1 plan.",
+      "Plans",
+      `${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
+      "Runs",
+      NO_LIVE_RUN_TEXT,
+    ])
     const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }
     expect(await draw(fake.ctx, other, passThrough)).toBe(other)
     await (
