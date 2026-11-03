@@ -209,6 +209,7 @@ export type { FactoryActivity, SweepStep }
 export {
   clearFactoryActivity,
   estimateRemainingMs,
+  factoryActivityPath,
   formatDuration,
   formatRemaining,
   readFactoryActivity,

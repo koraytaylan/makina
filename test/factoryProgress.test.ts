@@ -1,15 +1,16 @@
-import { describe, expect, test } from "bun:test"
-import { chmod, mkdir, rm, utimes, writeFile } from "node:fs/promises"
+import { describe, expect, spyOn, test } from "bun:test"
+import { chmod, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { registeredTask } from "../src/checkpoint.ts"
-import { taskCompletionCounts } from "../src/dashboard.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-progress-")
+// The module namespace is imported dynamically so its exports can be spied on.
+const dashboardModule = await import("../src/dashboard.ts")
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
@@ -92,7 +93,35 @@ describe("factory task progress", () => {
   registerNewestCheckpointTest()
   registerTolerantTaskTest()
   registerUnreadablePacketTests()
+  registerIdentityMemoTests()
 })
+
+/** Lets the coarse kernel clock advance, so a rewrite in the same tick still gets a later change time. */
+const CLOCK_TICK_MS = 20
+
+function registerIdentityMemoTests(): void {
+  test("a poll re-reads packets only when their identity changes, and re-reads a same-size rewrite", async () => {
+    const root = await scratch()
+    await writeProgressFixture(root, "0001-memo")
+    await writeCheckpoint(root, "0001-memo", { phase: "stopped" })
+    const reads = spyOn(dashboardModule, "readPlanTasks")
+    try {
+      const first = await loadFactoryProgress(root, "session-1")
+      expect(await loadFactoryProgress(root, "session-1")).toEqual(first)
+      expect(reads).toHaveBeenCalledTimes(1)
+      const packet = join(root, "docs", "plans", "0001-memo", "tasks", "0101-first.md")
+      const { mtime } = await stat(packet)
+      const text = await readFile(packet, "utf8")
+      await Bun.sleep(CLOCK_TICK_MS)
+      await writeFile(packet, text.replace("Build first.", "Build FIRST."))
+      await utimes(packet, mtime, mtime)
+      await loadFactoryProgress(root, "session-1")
+      expect(reads).toHaveBeenCalledTimes(2)
+    } finally {
+      reads.mockRestore()
+    }
+  })
+}
 
 function registerUnreadablePacketTests(): void {
   // Root bypasses permission bits, so the EACCES fixture only runs as a regular user.
@@ -159,7 +188,7 @@ function registerTolerantTaskTest(): void {
 
 function registerCountingTests(): void {
   test("counts runnable tasks completed in the checkpoint and plan", () => {
-    const progress = taskCompletionCounts(
+    const progress = dashboardModule.taskCompletionCounts(
       [
         { id: "first", gated: false, status: "todo" },
         { id: "second", gated: false, status: "done" },
