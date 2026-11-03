@@ -28,12 +28,15 @@ function planToolCallingNote(toolCalling: ToolCalling): string {
   return `Call it as \`return await ${toolCallName(toolCalling, PLAN_TOOL)}(...)\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
 }
 
+/** The results both hosts' relay steps hand back to the user, in the order the relay names them. */
+const RELAYED_ITEMS = "the verified branch, plan summaries, review outcome"
+
 /** The host-specific relay step: the dashboard and approval commands exist only where the host registers them. */
 function relayStep(toolCalling: ToolCalling): string {
   if (!hasApprovalCommand(toolCalling)) {
-    return `Relay the verified branch, plan summaries and review outcome here. ${directApprovalSentence("the batch")}.`
+    return `Relay ${RELAYED_ITEMS} here. ${directApprovalSentence("the batch")}.`
   }
-  return "Relay the verified branch, plan summaries, review outcome, and /makina dashboard and /makina-approve commands here."
+  return `Relay ${RELAYED_ITEMS}, and /makina dashboard and /makina-approve commands here.`
 }
 
 /** The host-specific rule on calling the planning tool, given to the main-chat orchestrator. */

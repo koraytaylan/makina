@@ -22,7 +22,7 @@ test("the direct host's guide and relay step compose the shared sentence literal
     "Inspect the planning batch. This host has no approval command, so approve it on a host that offers one. Approval validates the exact independently reviewed batch",
   )
   expect(planningCoordinator("ship it", "direct")).toContain(
-    "Relay the verified branch, plan summaries and review outcome here. This host has no approval command, so approve the batch on a host that offers one.",
+    "Relay the verified branch, plan summaries, review outcome here. This host has no approval command, so approve the batch on a host that offers one.",
   )
 })
 
