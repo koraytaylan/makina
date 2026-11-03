@@ -21,8 +21,9 @@ const APPROVAL_GUARANTEES =
 const APPROVAL_LANDING_WITH_GUARANTEES = `${APPROVAL_LANDING}; ${APPROVAL_GUARANTEES}`
 
 /**
- * The wording of each workflow step on the host that calls it. Claude Code (direct calls) has none
- * of the workflow commands or the dashboard pane, so its steps name the core tools instead.
+ * The wording of each workflow step on the host that calls it. Claude Code (direct calls) states each
+ * step as a core tool call, since the model drives the workflow through those tools; its /makina
+ * commands and dashboard pane are the second host's own surface, which these steps do not name.
  */
 function workflowPhrases(toolCalling: ToolCalling) {
   if (toolCalling === "direct") {
