@@ -1,6 +1,7 @@
 import { mkdir, readFile, realpath, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
+import { BASE_BRANCH_CONFIG_KEY, LAND_STRATEGY_CONFIG_KEY } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
@@ -15,7 +16,7 @@ import {
 } from "./types.ts"
 
 /** Refusal text naming every accepted `land_strategy`, shared by parsing and editing. */
-const LAND_STRATEGY_REQUIREMENT = `land_strategy must be ${LAND_STRATEGIES.map((s) => `'${s}'`).join(" or ")}`
+const LAND_STRATEGY_REQUIREMENT = `${LAND_STRATEGY_CONFIG_KEY} must be ${LAND_STRATEGIES.map((s) => `'${s}'`).join(" or ")}`
 
 /** Whether `value` names an accepted land strategy (exact members only, never inherited names). */
 function isLandStrategy(value: unknown): value is LandStrategy {
@@ -180,16 +181,16 @@ const CONTROL_CHARACTER = /\p{Cc}/u
  */
 function baseBranchProblem(value: unknown): string | undefined {
   if (typeof value !== "string") {
-    return "base_branch must be a string"
+    return `${BASE_BRANCH_CONFIG_KEY} must be a string`
   }
   if (value === "") {
-    return "base_branch must not be empty"
+    return `${BASE_BRANCH_CONFIG_KEY} must not be empty`
   }
   if (CONTROL_CHARACTER.test(value)) {
-    return "base_branch must not contain control characters"
+    return `${BASE_BRANCH_CONFIG_KEY} must not contain control characters`
   }
   if (value !== value.trim()) {
-    return "base_branch must not have leading or trailing whitespace"
+    return `${BASE_BRANCH_CONFIG_KEY} must not have leading or trailing whitespace`
   }
   return undefined
 }

@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
-import { CONFIG_EDIT_KEYS } from "./commandText.ts"
+import { CONCURRENCY_CONFIG_KEY, CONFIG_EDIT_KEYS } from "./commandText.ts"
 import {
   baseBranchProblem,
   isLandStrategy,
@@ -69,7 +69,7 @@ function validatedConfigValues(input: unknown): ConfigValues {
   }
   if (concurrency !== undefined) {
     if (!isPositiveSafeInteger(concurrency)) {
-      throw new ConfigEditError("concurrency must be an integer >= 1")
+      throw new ConfigEditError(`${CONCURRENCY_CONFIG_KEY} must be an integer >= 1`)
     }
     result.concurrency = concurrency
   }

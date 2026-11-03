@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
+import { BASE_BRANCH_CONFIG_KEY } from "./commandText.ts"
 import { loadFactoryConfig, MODEL_ROLES, type ModelRole } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
@@ -370,7 +371,7 @@ async function implementationPrecheck(
   const branch = await currentBranch(root)
   if (branch !== config.baseBranch) {
     return refused(
-      `refused: the repository is on '${branch}' but base_branch is '${config.baseBranch}' — check out the base branch first`,
+      `refused: the repository is on '${branch}' but ${BASE_BRANCH_CONFIG_KEY} is '${config.baseBranch}' — check out the base branch first`,
     )
   }
   if (!(await statusClean(root))) {
