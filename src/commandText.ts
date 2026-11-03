@@ -15,7 +15,7 @@ const INIT_COMMAND_TEXT = {
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
   description:
-    "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; interactive /makina-stop without a plan is the TUI kill switch.",
+    "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /makina-stop for the interactive kill switch.",
 } as const
 
 export { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT }
