@@ -32,7 +32,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
       review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING_WITH_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} with plan=<plan> again`,
-      repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan; this host has no independently reviewed repair route`,
+      repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan (it runs no independent review); a plan refused at admission is repaired automatically, with an independent review`,
     }
   }
   return {

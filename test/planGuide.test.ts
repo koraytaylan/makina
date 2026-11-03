@@ -20,7 +20,7 @@ test("the plan guide names the workflow commands and dashboard only on the code-
   expect(direct).toContain("Call implement with <number or docs/plans/NNNN-slug> explicitly")
   expect(direct).toContain("Call implement with plan=<plan> again to resume a stopped run")
   expect(direct).toContain(
-    "use the repair tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan; this host has no independently reviewed repair route",
+    "use the repair tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan (it runs no independent review); a plan refused at admission is repaired automatically, with an independent review",
   )
   expect(direct).not.toContain("[what to check]")
   expect(direct).not.toContain("/makina dashboard")
