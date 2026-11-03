@@ -618,7 +618,7 @@ test("the admission notice names the host's own progress view and stop command",
     `${started}progress stays visible in the Makina dashboard, where the run can be stopped immediately.${finished}`,
   )
   expect(startedRunText("docs/plans/0001-result", "direct")).toBe(
-    `${started}progress stays visible in the /makina text summary, where /makina-stop-plan docs/plans/0001-result stops the run immediately.${finished}`,
+    `${started}progress stays visible in the Makina dashboard pane of an interactive session and in the /makina text summary, where /makina-stop-plan docs/plans/0001-result stops the run immediately.${finished}`,
   )
 })
 
