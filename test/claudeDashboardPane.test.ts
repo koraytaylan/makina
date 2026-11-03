@@ -139,7 +139,7 @@ test("every row is one bounded line, however long or multi-line its title is", (
   }
 })
 
-test("the encoded model fits the bridge reply cap even when every character is a quote JSON escapes", () => {
+test("the encoded model fits the bridge reply cap when the plan title is all quote characters JSON escapes", () => {
   const quotes = '"'.repeat(LONG_TEXT_LENGTH)
   const plans = Array.from({ length: QUOTED_PLAN_COUNT }, (_, index) =>
     numberedPlan(index + 1, { title: quotes, execution: "running", elapsedMs: 1000 }),

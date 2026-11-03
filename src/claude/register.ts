@@ -776,6 +776,7 @@ export {
   pluginMcpToolName,
   postFacts,
   refreshOpenPane,
+  refreshStatus,
   SUPERSEDED_LOOP_TEXT,
   TOAST_CHARACTERS,
 }

@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
+import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import {
+  BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
   type BridgeJson,
@@ -14,6 +16,7 @@ import {
   MAX_TRANSCRIPT_LINE_CHARACTERS,
   MOD_HANDLER,
   postFacts,
+  refreshStatus,
   register,
 } from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
@@ -51,6 +54,8 @@ function deliveryHarness(
   const logs: string[] = []
   const toasts: string[] = []
   const prompts: string[] = []
+  const requests: string[] = []
+  let invalidations = 0
   const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
   const $ = {
     plugin: { name: "makina", root: "/plugin/root" },
@@ -62,6 +67,9 @@ function deliveryHarness(
     mcp: {
       call: (server: string, tool: string, args: Json) => {
         calls.push({ server, tool, args })
+        if (tool === BRIDGE_COMMAND_TOOL) {
+          requests.push(String(args.args))
+        }
         return Promise.resolve(toolResult({ ok: true, changed: true }))
       },
     },
@@ -76,7 +84,9 @@ function deliveryHarness(
       status: () => undefined,
       open: () => Promise.resolve({ isPlaced: false }),
       panes: () => Promise.resolve([]),
-      invalidate: () => undefined,
+      invalidate: () => {
+        invalidations += 1
+      },
       resolve: () => {
         throw new Error("no render hook drew in this test")
       },
@@ -94,7 +104,7 @@ function deliveryHarness(
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
   }
-  return { $, logs, toasts, prompts, calls }
+  return { $, logs, toasts, prompts, calls, requests, invalidations: () => invalidations }
 }
 
 /** A request as the loop delivers it, carrying a payload of the given shape. */
@@ -218,7 +228,7 @@ test("a notice toast and its transcript line are printable on one line, and the 
   expect(h.toasts).toEqual([line])
 })
 
-test("an activity is shown on the transcript only, and a ui.refresh is acknowledged after the redraw", async () => {
+test("an activity is shown on the transcript only and redraws once, and a ui.refresh is acknowledged after its redraw", async () => {
   const h = deliveryHarness()
   expect(
     await applyRequest(h.$, delivered({ kind: "activity", text: "step 2" }), LIVE_SIGNAL),
@@ -226,13 +236,38 @@ test("an activity is shown on the transcript only, and a ui.refresh is acknowled
     handledBy: MOD_HANDLER,
     outcome: "logged",
   })
+  expect(h.invalidations()).toBe(1)
   expect(await applyRequest(h.$, delivered({ kind: "ui.refresh" }), LIVE_SIGNAL)).toEqual({
     handledBy: MOD_HANDLER,
     outcome: "refresh-acknowledged",
   })
+  expect(h.invalidations()).toBe(2)
+  expect(h.requests).toEqual([BAND_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
   expect(h.logs).toEqual([`${PRODUCT_NAME}: step 2`])
   expect(h.toasts).toEqual([])
   expect(h.prompts).toEqual([])
+})
+
+test.each([
+  ["report", { kind: "report", text: "final" }],
+  ["notice", { kind: "notice", text: "heads up" }],
+  ["activity", { kind: "activity", text: "step 2" }],
+  ["ui.refresh", { kind: "ui.refresh" }],
+])(
+  "a delivered %s re-reads the progress band and invalidates the render hook once",
+  async (_kind, payload) => {
+    const h = deliveryHarness()
+    await applyRequest(h.$, delivered(payload), LIVE_SIGNAL)
+    expect(h.requests).toEqual([BAND_REQUEST_ARGUMENT])
+    expect(h.invalidations()).toBe(1)
+  },
+)
+
+test("a status tick pins its line, re-reads the progress band and invalidates the render hook once", async () => {
+  const h = deliveryHarness()
+  await refreshStatus(h.$, LIVE_SIGNAL)
+  expect(h.requests).toEqual([BAND_REQUEST_ARGUMENT])
+  expect(h.invalidations()).toBe(1)
 })
 
 test("a payload of no known kind is acknowledged as unrecognized, with nothing applied", async () => {
