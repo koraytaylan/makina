@@ -1,7 +1,11 @@
 import { mkdir, readFile, realpath, stat } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
-import { BASE_BRANCH_CONFIG_KEY, LAND_STRATEGY_CONFIG_KEY } from "./commandText.ts"
+import {
+  BASE_BRANCH_CONFIG_KEY,
+  CONCURRENCY_CONFIG_KEY,
+  LAND_STRATEGY_CONFIG_KEY,
+} from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
@@ -239,7 +243,7 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
     return
   }
   if (!isPositiveSafeInteger(value)) {
-    throw new Error("factory.toml: concurrency must be an integer >= 1")
+    throw new Error(`factory.toml: ${CONCURRENCY_CONFIG_KEY} must be an integer >= 1`)
   }
   const { ceiling } = reloadSafeRegistry<ConcurrencyCeilingRegistry>(
     CONCURRENCY_CEILING_REGISTRY,
@@ -247,7 +251,7 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
   )
   if (ceiling !== undefined && value > ceiling) {
     throw new Error(
-      `factory.toml: concurrency ${value} is above the host's ${ceiling} concurrent subagent ceiling`,
+      `factory.toml: ${CONCURRENCY_CONFIG_KEY} ${value} is above the host's ${ceiling} concurrent subagent ceiling`,
     )
   }
   config.concurrency = value
