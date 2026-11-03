@@ -1,5 +1,5 @@
 import { APPROVAL_LANDING, directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
-import { APPROVE_COMMAND_NAME } from "./commandText.ts"
+import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
@@ -45,7 +45,7 @@ function relayStep(toolCalling: ToolCalling): string {
   if (!hasApprovalCommand(toolCalling)) {
     return `Relay ${RELAYED_ITEMS} here. ${directApprovalSentence("the batch")}.`
   }
-  return `Relay ${RELAYED_ITEMS}, and /makina dashboard and /${APPROVE_COMMAND_NAME} commands here.`
+  return `Relay ${RELAYED_ITEMS}, and /${SUMMARY_COMMAND_NAME} dashboard and /${APPROVE_COMMAND_NAME} commands here.`
 }
 
 /** The sentence that makes a failed planning result a blocker; stated once per coordinator. */
@@ -74,7 +74,7 @@ function planCallingRule(toolCalling: ToolCalling): string {
 /** Persistent main-chat role contract, admitted with the original command and attachments. */
 function planningCoordinator(objective: string, toolCalling: ToolCalling): string {
   const plan = permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)
-  return `/makina-plan ${objective}
+  return `/${PLAN_COMMAND_NAME} ${objective}
 
 You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an orchestrator child or author plan/task details yourself.
 1. Acknowledge the goal here, then perform preflight YOURSELF: read applicable repository guidance, inspect relevant implementation and existing/pending plans, check duplication, feasibility, scope clarity, dependencies, and whether this merits a plan rather than a small direct change; explain a rejection here and stop without creating a branch.

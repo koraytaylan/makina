@@ -5,6 +5,7 @@
  * too long for one command reply is paged in whole plan lines, so no plan is dropped.
  */
 
+import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import {
   type DashboardPlan,
   executionMayBeLive,
@@ -18,7 +19,6 @@ import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
-import { SUMMARY_COMMAND_NAME } from "./commandCatalog.ts"
 
 /** The text of a checkout with no published, staged or legacy plans. */
 const NO_PLANS_TEXT = "No Makina plans in this checkout yet."

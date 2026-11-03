@@ -1,5 +1,6 @@
 import { cp, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
+import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME } from "./commandText.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -51,7 +52,7 @@ async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   const { api } = deps
   if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
-      `refused: ${root} is not a git repository — /makina-plan authors plans that /makina-approve publishes and /makina-implement lands inside git; run it inside a git repository`,
+      `refused: ${root} is not a git repository — /${PLAN_COMMAND_NAME} authors plans that /${APPROVE_COMMAND_NAME} publishes and /${IMPLEMENT_COMMAND_NAME} lands inside git; run it inside a git repository`,
     )
   }
   await admitSessionPrompt(api, {
@@ -149,7 +150,7 @@ async function approvePlan(deps: ApproveDeps): Promise<string> {
   signal?.throwIfAborted()
   if ((await tryRepositoryRoot(root)) === undefined) {
     throw new Error(
-      `refused: ${root} is not a git repository — /makina-approve publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
+      `refused: ${root} is not a git repository — /${APPROVE_COMMAND_NAME} publishes drafts into docs/plans/ and commits them; run it inside a git repository`,
     )
   }
   // Selection only reads; a listed draft proves staging exists before its location is checked.
@@ -505,13 +506,13 @@ async function copyDraft(
 function selectDraft(drafts: string[], arg: string, staging: string): string {
   if (drafts.length === 0) {
     throw new Error(
-      `nothing to approve: no legacy plan drafts are staged for this repository (${staging}) — approve a planning batch with /makina-approve <branch | N>`,
+      `nothing to approve: no legacy plan drafts are staged for this repository (${staging}) — approve a planning batch with /${APPROVE_COMMAND_NAME} <branch | N>`,
     )
   }
   if (arg === "") {
     if (drafts.length > 1) {
       throw new Error(
-        `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-approve legacy/<N | name>`,
+        `several drafts are staged — approve one by number or name:\n${drafts.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /${APPROVE_COMMAND_NAME} legacy/<N | name>`,
       )
     }
     return drafts[0]
@@ -519,7 +520,7 @@ function selectDraft(drafts: string[], arg: string, staging: string): string {
   const matches = matchDraftNames(drafts, arg, staging)
   if (matches.length > 1) {
     throw new Error(
-      `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /makina-approve legacy/<N | name>`,
+      `several staged drafts match '${arg}' — approve one by name:\n${matches.map((draft) => `- ${draft}`).join("\n")}\n\nUsage: /${APPROVE_COMMAND_NAME} legacy/<N | name>`,
     )
   }
   if (matches[0] === undefined) {

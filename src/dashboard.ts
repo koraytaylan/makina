@@ -8,6 +8,7 @@ import {
   selfRepairIsLive,
   stopRequested,
 } from "./checkpoint.ts"
+import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import type { WaveTask } from "./dashboardWaves.ts"
 import { truncateReason } from "./dashboardWaves.ts"
@@ -1033,12 +1034,12 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */
 function proposalRefusal(plan: DashboardPlan): string {
   if (plan.planningBranch) {
-    return `Pending approval: run /makina-approve ${plan.planningBranch}`
+    return `Pending approval: run /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`
   }
   if (plan.checkpointError) {
     return `Not runnable: ${truncateReason(plan.checkpointError)}`
   }
-  return `Legacy draft pending approval: run /makina-approve legacy/${plan.slug}`
+  return `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} legacy/${plan.slug}`
 }
 
 export type { DashboardPlan, DashboardTask, RunState, TaskCompletionCounts }

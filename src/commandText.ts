@@ -23,6 +23,9 @@ const APPROVE_COMMAND_NAME = "makina-approve"
 /** `/makina-repair`, the OpenCode repair command; its prefix is parsed from this name. */
 const REPAIR_COMMAND_NAME = "makina-repair"
 
+/** `/makina`, the summary and dashboard command both hosts show; its paging footer names it. */
+const SUMMARY_COMMAND_NAME = "makina"
+
 /** `/makina-config`, the factory settings editor. */
 const CONFIG_COMMAND_NAME = "makina-config"
 
@@ -80,4 +83,5 @@ export {
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
+  SUMMARY_COMMAND_NAME,
 }

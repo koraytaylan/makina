@@ -13,6 +13,12 @@ import {
 } from "solid-js"
 import { requestStop, runLockIsLive } from "../checkpoint.ts"
 import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  SUMMARY_COMMAND_NAME,
+} from "../commandText.ts"
+import {
   canRequestStop,
   checkoutRoot,
   type DashboardPlan,
@@ -794,7 +800,7 @@ function dashboardDetail(options: {
     if (loading) {
       return "Loading Makina plans…"
     }
-    return error || "No plans found. Use /makina-plan to draft a proposal."
+    return error || `No plans found. Use /${PLAN_COMMAND_NAME} to draft a proposal.`
   }
   if (file) {
     return fileMarkdown(file)
@@ -814,7 +820,7 @@ function planDetailLines(plan: DashboardPlan): string[] {
     `# ${plan.title}`,
     `**Plan:** ${plan.slug}`,
     (plan.planningBranch && `**Planning branch:** ${plan.planningBranch}`) || "",
-    (plan.planningBranch && `**Approve:** /makina-approve ${plan.planningBranch}`) || "",
+    (plan.planningBranch && `**Approve:** /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`) || "",
     `**Status:** ${plan.status}`,
     `**Execution:** ${executionLabel(plan)}`,
     `**Progress:** ${plan.progress}`,
@@ -1543,7 +1549,7 @@ async function requestDashboardRun(
     }
     await props.context.client.session.command({
       sessionID: sessionId,
-      name: "makina-implement",
+      name: IMPLEMENT_COMMAND_NAME,
       text: plan.slug,
       delivery,
     })
@@ -1559,7 +1565,7 @@ async function requestDashboardRun(
     }
     props.context.ui.toast.show({
       title: "Makina run requested",
-      message: `${choice8} /makina-implement ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
+      message: `${choice8} /${IMPLEMENT_COMMAND_NAME} ${plan.slug} in its session; the run's report confirms admission and the dashboard updates as checkpoints change.`,
       variant: "info",
     })
     await reload()
@@ -1717,7 +1723,7 @@ function registerMakinaDashboard(context: TuiContext): () => void {
     {
       id: "makina.dashboard.open",
       title: "Open Makina dashboard",
-      slash: "makina",
+      slash: SUMMARY_COMMAND_NAME,
       failureTitle: "Could not open Makina",
       run: (current) =>
         openDashboardTab(current, panelName, dashboardSessions, saveDashboardSessions),

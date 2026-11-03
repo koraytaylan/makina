@@ -14,6 +14,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
+  SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
@@ -35,7 +36,6 @@ import {
   commandUsage,
   MODEL_COMMAND_NAME,
   parseConfirmation,
-  SUMMARY_COMMAND_NAME,
 } from "./commandCatalog.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"

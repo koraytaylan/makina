@@ -13,6 +13,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
+  SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
 
 /** One mod command as the mod registers it with Claude Code. */
@@ -21,9 +22,6 @@ interface ClaudeCommandSpec {
   readonly description: string
   readonly argumentHint?: string
 }
-
-/** The name of the summary command, which its paging footer names. */
-const SUMMARY_COMMAND_NAME = "makina"
 
 /** The name of the role model command, which its usage line names. */
 const MODEL_COMMAND_NAME = "makina-model"
@@ -113,5 +111,4 @@ export {
   commandUsage,
   MODEL_COMMAND_NAME,
   parseConfirmation,
-  SUMMARY_COMMAND_NAME,
 }

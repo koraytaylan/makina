@@ -41,6 +41,7 @@ import {
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
+  SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
 import {
   factoryConfigPath,
@@ -2193,7 +2194,7 @@ function startAdmittedRun(
 export function startedRunText(planPath: string, toolCalling: ToolCalling): string {
   const progress =
     toolCalling === "direct"
-      ? `progress stays visible in the /makina text summary, where /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} stops the run immediately`
+      ? `progress stays visible in the /${SUMMARY_COMMAND_NAME} text summary, where /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} stops the run immediately`
       : "progress stays visible in the Makina dashboard, where the run can be stopped immediately"
   return `Makina implementation started in the background for ${planPath}; ${progress}. The verified final report will arrive in this conversation when the run settles.`
 }
@@ -2413,7 +2414,7 @@ async function implementCommand(
   const notify = notifier(api, input.sessionID)
   if (raw === "") {
     await notify.notice(
-      "Usage: /makina-implement <plan-dir> — e.g. /makina-implement docs/plans/0001-add-math-module, or /makina-implement 1",
+      `Usage: /${IMPLEMENT_COMMAND_NAME} <plan-dir> — e.g. /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-add-math-module, or /${IMPLEMENT_COMMAND_NAME} 1`,
     )
     return
   }
@@ -2431,7 +2432,7 @@ async function implementCommand(
       ...input.prompt,
       sessionID: input.sessionID,
       delivery: mode,
-      text: `/makina-implement ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call ${implementCallName} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
+      text: `/${IMPLEMENT_COMMAND_NAME} ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call ${implementCallName} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
     })
   } catch (error) {
     // Like plan and repair, a failed handoff is a notice, never a rejection to the host.
@@ -2460,7 +2461,7 @@ async function planCommand(dependencies: PlanDependencies, input: CommandRequest
   const objective = commandArgument(input.prompt.text, planCommandPrefixPattern)
   if (objective === "") {
     await notifier(api, input.sessionID).notice(
-      "Usage: /makina-plan <objective> — e.g. /makina-plan add a retry budget to the HTTP client",
+      `Usage: /${PLAN_COMMAND_NAME} <objective> — e.g. /${PLAN_COMMAND_NAME} add a retry budget to the HTTP client`,
     )
     return
   }
