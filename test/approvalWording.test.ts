@@ -19,7 +19,7 @@ test("only the direct host lacks the approval command", () => {
 
 test("the direct host's guide and relay step compose the shared sentence literally", () => {
   expect(planGuide("direct")).toContain(
-    "Inspect the planning batch. This host has no approval command, so approve it on a host that offers one. Approval validates the exact independently reviewed batch",
+    "Inspect the planning batch. This host has no approval command, so approve it on a host that offers one. Approval validates and squash-merges the exact independently reviewed batch into configured base_branch; the invoking checkout must be clean and on that branch;",
   )
   expect(planningCoordinator("ship it", "direct")).toContain(
     "Relay the verified branch, plan summaries, review outcome here. This host has no approval command, so approve the batch on a host that offers one.",
