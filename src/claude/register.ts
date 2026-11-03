@@ -212,8 +212,12 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
       return outcome.text.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)
     }
     const model = parsePaneModel(outcome.text)
-    paneHolder().state = model ?? PANE_UNREADABLE_TEXT
-    return model === undefined ? "the engine's reply is not a pane model" : undefined
+    if (model === undefined) {
+      paneHolder().state = PANE_UNREADABLE_TEXT
+      return "the engine's reply is not a pane model"
+    }
+    paneHolder().state = model
+    return undefined
   } catch (error) {
     paneHolder().state = PANE_UNREADABLE_TEXT
     return errorMessage(error)
@@ -255,6 +259,7 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
       $.ui.invalidate("ui.render")
     }
   } catch (error) {
+    paneHolder().state = PANE_UNREADABLE_TEXT
     logPaneFailure($, errorMessage(error))
   }
 }

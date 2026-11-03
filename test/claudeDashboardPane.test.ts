@@ -354,8 +354,20 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
   expect(logs.join("\n")).not.toContain(MOD_REQUEST_COMMAND_NAME)
 })
 
+test("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
+  const hooks = captureMod()
+  const { ctx } = paneContext()
+  ctx.mcp.call = () =>
+    Promise.resolve(mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) }))
+  await refreshOpenPane(ctx, new AbortController().signal)
+  expect(drawnText(await drawPane(hooks, ctx))).not.toEqual([PANE_UNREADABLE_TEXT])
+  ctx.ui.panes = () => Promise.reject(new Error("panes down"))
+  await refreshOpenPane(ctx, new AbortController().signal)
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+})
+
 test("a persistent pane failure over many status ticks writes one transcript line, and a success re-arms it", async () => {
-  const signal = new AbortController().signal
+  const { signal } = new AbortController()
   const { ctx, logs } = paneContext()
   const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
   ctx.mcp.call = () => Promise.resolve(healthy)
