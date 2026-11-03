@@ -18,6 +18,7 @@ import { excerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
+import { SUMMARY_COMMAND_NAME } from "./commandCatalog.ts"
 
 /** The text of a checkout with no published, staged or legacy plans. */
 const NO_PLANS_TEXT = "No Makina plans in this checkout yet."
@@ -104,7 +105,7 @@ function pageFooter(
   if (page === pages) {
     return `${shown}.`
   }
-  return `${shown}; run /makina ${page + 1} for the next page.`
+  return `${shown}; run /${SUMMARY_COMMAND_NAME} ${page + 1} for the next page.`
 }
 
 /**

@@ -15,7 +15,13 @@ import { CONCURRENCY_CONFIG_KEY, CONFIG_EDIT_KEYS, editedConfig } from "../confi
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
-import { argumentWords, commandUsage, parseConfirmation } from "./commandCatalog.ts"
+import {
+  argumentWords,
+  CONFIRM_FLAG,
+  commandUsage,
+  MODEL_RESET_COMMAND_NAME,
+  parseConfirmation,
+} from "./commandCatalog.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
 
@@ -107,7 +113,7 @@ async function runModelReset(args: string, context: CommandContext): Promise<str
     return "No role model preferences to remove; every role already inherits the main chat model."
   }
   if (!confirmed) {
-    return "Resetting removes every role model override, so each role would inherit the main chat model. Run /makina-model-reset --yes to reset."
+    return `Resetting removes every role model override, so each role would inherit the main chat model. Run /${MODEL_RESET_COMMAND_NAME} ${CONFIRM_FLAG} to reset.`
   }
   await writeFactoryConfigText(root, next)
   return "All roles use the main chat model now; the chat model is unchanged."

@@ -14,6 +14,18 @@ interface ClaudeCommandSpec {
   readonly argumentHint?: string
 }
 
+/** The name of the stop command, which the mod also aborts the session's turn for. */
+const STOP_COMMAND_NAME = "makina-stop"
+
+/** The name of the model reset command. */
+const MODEL_RESET_COMMAND_NAME = "makina-model-reset"
+
+/** The name of the summary command, which its paging footer names. */
+const SUMMARY_COMMAND_NAME = "makina"
+
+/** The flag a destructive command needs before it acts; the mod API exposes no confirmation dialog. */
+const CONFIRM_FLAG = "--yes"
+
 /** The catalog, in registration order; the literal types keep each name checkable by its handler table. */
 const CLAUDE_COMMAND_CATALOG = [
   {
@@ -21,10 +33,10 @@ const CLAUDE_COMMAND_CATALOG = [
     argumentHint: "[folder]",
   },
   {
-    name: "makina-stop",
+    name: STOP_COMMAND_NAME,
     description:
       "Stop every live Makina run and plan approval in this checkout, and abort this session's turn.",
-    argumentHint: "[--yes]",
+    argumentHint: `[${CONFIRM_FLAG}]`,
   },
   {
     ...STOP_PLAN_COMMAND_TEXT,
@@ -42,12 +54,12 @@ const CLAUDE_COMMAND_CATALOG = [
     argumentHint: "<role> <model-and-effort or inherit>",
   },
   {
-    name: "makina-model-reset",
+    name: MODEL_RESET_COMMAND_NAME,
     description: "Remove every role model override so all roles inherit the main chat model.",
-    argumentHint: "[--yes]",
+    argumentHint: `[${CONFIRM_FLAG}]`,
   },
   {
-    name: "makina",
+    name: SUMMARY_COMMAND_NAME,
     description: "Summarize the Makina plans and runs in this checkout as text.",
     argumentHint: "[page]",
   },
@@ -55,12 +67,6 @@ const CLAUDE_COMMAND_CATALOG = [
 
 /** The name of every mod command. */
 type ClaudeCommandName = (typeof CLAUDE_COMMAND_CATALOG)[number]["name"]
-
-/** The stop command the mod also aborts the session's turn for. */
-const STOP_COMMAND_NAME = "makina-stop"
-
-/** The flag a destructive command needs before it acts; the mod API exposes no confirmation dialog. */
-const CONFIRM_FLAG = "--yes"
 
 /** Separates the words of a command's argument text: any run of whitespace. */
 const ARGUMENT_SEPARATOR = /\s+/u
@@ -94,6 +100,8 @@ export {
   CLAUDE_COMMAND_CATALOG,
   CONFIRM_FLAG,
   commandUsage,
+  MODEL_RESET_COMMAND_NAME,
   parseConfirmation,
   STOP_COMMAND_NAME,
+  SUMMARY_COMMAND_NAME,
 }

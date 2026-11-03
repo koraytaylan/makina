@@ -22,8 +22,10 @@ import {
 import {
   CLAUDE_COMMAND_CATALOG,
   type ClaudeCommandName,
+  CONFIRM_FLAG,
   commandUsage,
   parseConfirmation,
+  STOP_COMMAND_NAME,
 } from "./commandCatalog.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
@@ -96,7 +98,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
   }
   const labels = markers.map((marker) => marker.label).join(", ")
   if (!confirmed) {
-    return `Stopping would request a stop for: ${labels}. Run /makina-stop --yes to stop them.`
+    return `Stopping would request a stop for: ${labels}. Run /${STOP_COMMAND_NAME} ${CONFIRM_FLAG} to stop them.`
   }
   const outcomes = await Promise.all(
     markers.map(async (marker): Promise<StopLine> => {
