@@ -254,7 +254,8 @@ function bridgePorts($: ModHookContext, pollCompleted: () => void): ModLoopPorts
 
 /**
  * Delivers one queued request on Claude's surface and resolves the payload the engine acks. A
- * report is submitted as a prompt (a hook drop is its own outcome), a notice is shown on the
+ * report is submitted as a prompt (a hook drop is its own outcome, and is written to the transcript
+ * with its reason so it never vanishes silently), a notice is shown on the
  * transcript and as a toast, and an activity is shown on the transcript; none of them starts a
  * turn except a submitted report. A ui.refresh has no surface in this mod yet, so it is
  * acknowledged without effect. A payload of no known kind is acknowledged as unrecognized, after a
@@ -269,6 +270,7 @@ async function applyRequest($: ModHookContext, request: HostRequest): Promise<Br
   if (payload.kind === "report") {
     const submitted = await $.prompt.submit({ text: payload.text })
     if ("drop" in submitted) {
+      logTranscript($, `report ${request.id} was not submitted: ${submitted.drop}`)
       return { handledBy: MOD_HANDLER, outcome: "dropped", reason: submitted.drop }
     }
     return { handledBy: MOD_HANDLER, outcome: "submitted" }

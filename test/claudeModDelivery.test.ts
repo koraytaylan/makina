@@ -125,7 +125,7 @@ test("the payload an async apply resolves to is the one acknowledged", async () 
   expect(h.log.replies).toEqual([{ id: NOTICE.id, payload: outcome, token: BRIDGE_TEST_TOKEN }])
 })
 
-test("a report is submitted as a prompt, and a hook drop is its own outcome", async () => {
+test("a report is submitted as a prompt, and a hook drop is its own outcome with a visible transcript notice", async () => {
   const submitted = deliveryHarness()
   expect(await applyRequest(submitted.$, delivered({ kind: "report", text: "final" }))).toEqual({
     handledBy: MOD_HANDLER,
@@ -140,6 +140,10 @@ test("a report is submitted as a prompt, and a hook drop is its own outcome", as
     reason: "blocked by a hook",
   })
   expect(dropped.prompts).toEqual(["held"])
+  expect(dropped.logs).toEqual([
+    `${MOD_LOG_PREFIX}: report req-7 was not submitted: blocked by a hook`,
+  ])
+  expect(dropped.toasts).toEqual([])
 })
 
 test("a notice is shown on the transcript and as a toast, and starts no prompt", async () => {
