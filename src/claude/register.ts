@@ -12,7 +12,7 @@
 import { doublingBackoffMs } from "../backoff.ts"
 import { STOP_COMMAND_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { excerpt, printableExcerpt } from "../excerpt.ts"
+import { excerpt, printableExcerpt, printableText } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
@@ -195,9 +195,12 @@ function registerCommands($: ModHookContext): void {
   }
 }
 
-/** Shows one line on the transcript, the only surface the mod writes to, with the mod's prefix. */
+/**
+ * Shows one printable line on the transcript, the only surface the mod writes to, with the mod's
+ * prefix. Every control and line break becomes a space, so the whole text stays on the line.
+ */
 function logTranscript($: ModHookContext, text: string): void {
-  $.ui.log(`${MOD_LOG_PREFIX}: ${text}`, { to: "transcript" })
+  $.ui.log(`${MOD_LOG_PREFIX}: ${printableText(text)}`, { to: "transcript" })
 }
 
 /**

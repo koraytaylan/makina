@@ -175,11 +175,14 @@ test("a notice is shown on the transcript and as a toast, and starts no prompt",
   expect(h.prompts).toEqual([])
 })
 
-test("a notice toast is printable on one line, while the transcript keeps the notice text", async () => {
+test("a notice toast and its transcript line are printable on one line, and the transcript keeps every word", async () => {
   const h = deliveryHarness()
-  await applyRequest(h.$, delivered({ kind: "notice", text: "one\ntwo three" }))
-  expect(h.logs).toEqual([`${MOD_LOG_PREFIX}: one\ntwo three`])
-  expect(h.toasts).toEqual(["one two three"])
+  const discovery =
+    "Planning discovery completed. Host-published outcome:\n1. plan alpha\n2. plan beta"
+  await applyRequest(h.$, delivered({ kind: "notice", text: discovery }))
+  const line = "Planning discovery completed. Host-published outcome: 1. plan alpha 2. plan beta"
+  expect(h.logs).toEqual([`${MOD_LOG_PREFIX}: ${line}`])
+  expect(h.toasts).toEqual([line])
 })
 
 test("an activity is shown on the transcript only, and a ui.refresh has no visible effect yet", async () => {
