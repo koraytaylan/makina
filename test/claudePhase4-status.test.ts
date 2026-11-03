@@ -252,3 +252,47 @@ test("a status refresh still in flight when the session ends never pins its line
   await within(new Promise<void>((resolve) => setTimeout(resolve, 0)), "in-flight refresh settles")
   expect(statuses.at(-1)).toBeUndefined()
 })
+
+test("a status timer started after the session ended is cancelled at once", async () => {
+  const root = await repository(scratch)
+  const hooks = captureMod()
+  const { ctx } = modContext(root, engineFor(engineBridge(root)))
+  let created = 0
+  let cancelled = 0
+  let releaseRoles: (value: string | undefined) => void = () => undefined
+  const roleRules = new Promise<string | undefined>((resolve) => {
+    releaseRoles = resolve
+  })
+  // Only the first read, the start's, waits; the session end's read answers at once.
+  let reads = 0
+  const gated = {
+    ...ctx,
+    env: {
+      get: () => {
+        reads += 1
+        if (reads === 1) {
+          return roleRules
+        }
+        return Promise.resolve(undefined)
+      },
+    },
+    clock: {
+      ...ctx.clock,
+      every: () => {
+        created += 1
+        return {
+          cancel: () => {
+            cancelled += 1
+          },
+        }
+      },
+    },
+  }
+  const start = hooks.get("session.start") as SessionStartHandler
+  const end = hooks.get("session.end") as SessionEndHandler
+  const started = start(gated, { cwd: root, isInteractive: false }, passThrough)
+  await within(end(gated, { reason: "exit" }, passThrough), "session end")
+  releaseRoles(undefined)
+  await within(started, "session start")
+  expect({ created, cancelled }).toEqual({ created: 1, cancelled: 1 })
+})

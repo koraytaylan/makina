@@ -162,9 +162,14 @@ function startStatusRefresh($: ModHookContext, signal: AbortSignal): void {
       }),
     )
   }
-  tick()
   const timer = $.clock.every(STATUS_REFRESH_MS, tick)
+  // An already-aborted signal never fires its listener, so cancel the timer here instead.
+  if (signal.aborted) {
+    timer.cancel()
+    return
+  }
   signal.addEventListener("abort", () => timer.cancel(), { once: true })
+  tick()
 }
 
 /** Lists every mod command with Claude Code. The listing is best-effort: a refusal is ignored, and the command runs stay registered. */
