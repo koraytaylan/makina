@@ -42,7 +42,7 @@ test("interrupt reaches the live process and is a no-op for a role that has no p
     await failureTextOf(
       api.interrupt?.({ [SESSION_ID_FIELD]: MAIN_SESSION, resume: false }) ?? Promise.resolve(),
     ),
-  ).toBe("refused: the main session's turn is interrupted through the mod, not the engine")
+  ).toBe("refused: the main session's turn is interrupted through the mod, not Claude Code")
 })
 
 test("interrupt is a no-op for a role whose start failed before its process was started", async () => {
