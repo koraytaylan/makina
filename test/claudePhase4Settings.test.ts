@@ -34,9 +34,11 @@ test("/makina-config sets concurrency, and repeating the same value changes noth
     `concurrency set to ${CONCURRENCY}.`,
   )
   expect((await loadFactoryConfig(root)).concurrency).toBe(CONCURRENCY)
+  const before = await configFile(root)
   expect(textOf(await command(root, "makina-config", `concurrency ${CONCURRENCY}`))).toBe(
     `concurrency is already ${CONCURRENCY}; nothing changed.`,
   )
+  expect(await configFile(root)).toBe(before)
 })
 
 test("/makina-config refuses an unknown setting and leaves the checkout without a config file", async () => {
