@@ -404,6 +404,10 @@ export const register: Register = (on) => {
   })
   for (const spec of CLAUDE_COMMAND_CATALOG) {
     on("command.run", { command: spec.name }, async ($, e) => {
+      // A factory role process holds no main credential, so a makina command it receives is refused here.
+      if (!(await isMainChatSession($))) {
+        return { text: `makina /${spec.name} runs only in the main chat, not in a factory role` }
+      }
       const outcome = await runCommandInEngine($, spec.name, e.args)
       $.ui.toast(excerpt(outcome.text, TOAST_CHARACTERS))
       // Only a confirmed stop that wrote a marker aborts the turn: the engine answers ok only for

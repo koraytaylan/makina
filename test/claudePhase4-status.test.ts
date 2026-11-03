@@ -210,3 +210,24 @@ test("a refused command is toasted with its refusal text", async () => {
   expect(refused.text).toContain("unexpected argument")
   expect(toasts).toEqual([refused.text])
 })
+
+test("a makina command in a factory role process is refused without reaching the engine", async () => {
+  const root = await repository(scratch)
+  const hooks = captureMod()
+  const { ctx, calls, aborts } = modContext(root, engineFor(engineBridge(root)))
+  const roleCtx = {
+    ...ctx,
+    env: {
+      get: (name: string) => {
+        if (name === "MAKINA_ROLE_RULES") {
+          return Promise.resolve("sealed")
+        }
+        return Promise.resolve(undefined)
+      },
+    },
+  }
+  const refused = await commandRunHandler(hooks, "makina-stop")(roleCtx, { args: "--yes" })
+  expect(refused.text).toBe("makina /makina-stop runs only in the main chat, not in a factory role")
+  expect(calls).toEqual([])
+  expect(aborts).toEqual([])
+})
