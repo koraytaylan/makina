@@ -3,6 +3,7 @@ import { RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_RETRY_BACKOFF_MS,
+  BRIDGE_TOOL_NAMES,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import {
@@ -141,6 +142,11 @@ test("malformed poll results are retried, and a malformed request delivers nothi
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS, BRIDGE_RETRY_BACKOFF_MS * DOUBLING])
 })
 
+/** The internal bridge tool names a transcript line spells, which the person never calls. */
+function bridgeToolNamesIn(text: string | undefined): string[] {
+  return BRIDGE_TOOL_NAMES.filter((name) => (text ?? "").includes(name))
+}
+
 test("a refused reply is reported, and the item is not applied or acked again", async () => {
   const refused = toolResult({
     ok: false,
@@ -152,6 +158,8 @@ test("a refused reply is reported, and the item is not applied or acked again", 
   expect(h.log.applied).toHaveLength(1)
   expect(h.log.replies).toHaveLength(1)
   expect(h.log.reports[0]).toContain("unknown-id")
+  expect(h.log.reports[0]).toContain("engine refused the reply")
+  expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 
 test("a refused reply fails its cycle into backoff, so the redelivered item waits before its next poll", async () => {
@@ -233,6 +241,8 @@ test("an unauthorized poll makes the loop read the credential file again before 
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.polls.map((args) => args.token)).toEqual(["stale-token", "rotated-token"])
   expect(h.log.tokenReads).toBe(2)
+  expect(h.log.reports[0]).toContain("engine refused the poll (unauthorized)")
+  expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 
 test("a run of unreadable host_poll replies stops the loop with one report, not an endless retry", async () => {
@@ -247,6 +257,7 @@ test("a run of unreadable host_poll replies stops the loop with one report, not 
   expect(h.log.polls).toHaveLength(MALFORMED_RUN)
   expect(h.log.sleeps).toEqual(BACKOFF_SERIES_MS.slice(0, MALFORMED_RUN - 1))
   expect(h.log.reports.at(-1)).toContain("reload the plugin to restart the bridge")
+  expect(bridgeToolNamesIn(h.log.reports.at(-1))).toEqual([])
 })
 
 test("a loop under a new bridge credential clears the dedupe state, so a restarted server's ids are applied afresh", async () => {

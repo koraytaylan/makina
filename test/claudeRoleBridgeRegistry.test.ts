@@ -1,5 +1,9 @@
 import { afterEach, expect, test } from "bun:test"
-import { BRIDGE_FACTS_TOOL, BRIDGE_POLL_TOOL } from "../src/claude/bridgeProtocol.ts"
+import {
+  BRIDGE_FACTS_TOOL,
+  BRIDGE_POLL_TOOL,
+  BRIDGE_TOOL_NAMES,
+} from "../src/claude/bridgeProtocol.ts"
 import { createRoleBridge, ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
 import {
   CONTEXT_WINDOW_SUFFIX,
@@ -161,10 +165,11 @@ test("a host_facts call without the bridge token is unauthorized, and the store 
   expect(store.current()).toEqual({ model: FACTS_MODEL, effort: "high" })
 })
 
-test("the host_facts invalid-arguments refusal names the three exact fields the check requires", () => {
+test("the facts invalid-arguments refusal names the three exact fields and no internal bridge tool", () => {
   expect(FACTS_INVALID_MESSAGE).toBe(
-    `host_facts arguments must be exactly model, effort and token, with model and effort text of 1 to ${MAX_FACT_LENGTH} characters`,
+    `facts request must be exactly model, effort and token, with model and effort text of 1 to ${MAX_FACT_LENGTH} characters`,
   )
+  expect(BRIDGE_TOOL_NAMES.filter((name) => FACTS_INVALID_MESSAGE.includes(name))).toEqual([])
 })
 
 test("host_facts arguments that are not exactly the two bounded facts are invalid, and the store keeps its facts", () => {

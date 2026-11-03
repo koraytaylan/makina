@@ -16,9 +16,7 @@ import { errorMessage } from "../errorMessage.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import { findSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
 import {
-  BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
-  BRIDGE_REPLY_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
   type BridgeJson,
   type BridgeRefusal,
@@ -115,7 +113,7 @@ async function pollCycle(
       // The credential changed under this loop; the next cycle reads the file again.
       session.token = undefined
     }
-    throw new Error(`${BRIDGE_POLL_TOOL} refused (${polled.reason}): ${polled.message}`)
+    throw new Error(`engine refused the poll (${polled.reason}): ${polled.message}`)
   }
   if (polled.superseded) {
     return "superseded"
@@ -159,7 +157,7 @@ async function deliverFrom(
     session.token = undefined
   }
   throw new Error(
-    `${BRIDGE_REPLY_TOOL} refused for ${outcome.id} (${outcome.refusal.reason}): ${outcome.refusal.message}`,
+    `engine refused the reply for ${outcome.id} (${outcome.refusal.reason}): ${outcome.refusal.message}`,
   )
 }
 
@@ -289,7 +287,7 @@ async function recoverFromFailure(
     failures.malformed += 1
     if (failures.malformed === MAX_MALFORMED_POLL_REPLIES) {
       options.ports.report(
-        `${BRIDGE_POLL_TOOL} reply is unreadable (${reportedText(errorMessage(error))}); reload the plugin to restart the bridge`,
+        `engine poll reply is unreadable (${reportedText(errorMessage(error))}); reload the plugin to restart the bridge`,
       )
       return "malformed"
     }
