@@ -13,12 +13,20 @@ function planningAttachments(input: PromptAttachments = {}): PromptAttachments {
   }
 }
 
+/**
+ * The Code Mode call of the planning tool both rules show, with its arguments as the prompt writes
+ * them: the explicit return is what makes the call's value, not an unreturned one, the outcome.
+ */
+function returnedPlanCall(toolCalling: ToolCalling, args: string): string {
+  return `return await ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)}(${args})`
+}
+
 /** The host-specific sentence on how the model calls the planning tool, in its tool description. */
 function planToolCallingNote(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call it directly with its arguments; a failed result is a planning failure."
   }
-  return `Call it as \`return await ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)}(...)\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
+  return `Call it as \`${returnedPlanCall(toolCalling, "...")}\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
 }
 
 /** The results both hosts' relay steps hand back to the user, in the order the relay names them. */
@@ -37,7 +45,7 @@ function planCallingRule(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call the planning tool directly with its arguments; a failed tool result is a blocker, not success or a reason for blind retries."
   }
-  return `Code Mode rule: call the planning tool as \`return await ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)}({...})\`. A \`null\` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure.`
+  return `Code Mode rule: call the planning tool as \`${returnedPlanCall(toolCalling, "{...}")}\`. A \`null\` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure.`
 }
 
 /** Persistent main-chat role contract, admitted with the original command and attachments. */

@@ -5,6 +5,7 @@ import {
   planAuthorPrompt,
   planningCoordinator,
   planningReviewPrompt,
+  planToolCallingNote,
 } from "../src/planningPrompts.ts"
 import type { PlanningRecord } from "../src/planningTypes.ts"
 
@@ -61,4 +62,17 @@ test("the code-mode prompts name each tool by its permission name, never a tools
   expect(packet).toContain("makina_verify")
   expect(coordinator).not.toContain("tools.makina.")
   expect(packet).not.toContain("tools.makina.")
+})
+
+test("the code-mode planning rules share one return-await call and keep their null-is-not-failure wording", () => {
+  expect(planToolCallingNote("code-mode")).toBe(
+    "Call it as `return await makina_plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure.",
+  )
+  expect(planningCoordinator("ship it", "code-mode")).toContain(
+    "Code Mode rule: call the planning tool as `return await makina_plan({...})`. A `null` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return",
+  )
+  expect(planToolCallingNote("direct")).toBe(
+    "Call it directly with its arguments; a failed result is a planning failure.",
+  )
+  expect(planningCoordinator("ship it", "direct")).not.toContain("Code Mode rule")
 })
