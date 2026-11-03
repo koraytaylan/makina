@@ -232,7 +232,7 @@ test("config picker writes only the confirmed changes and summarizes each settin
   h.commands.get("makina.config")?.run()
   expect(await h.completion).toEqual({
     title: "Factory settings written",
-    message: "base_branch: develop → release · land_strategy: squash · concurrency: 1 → 5",
+    message: `base_branch: ${defaults.baseBranch} → release · land_strategy: ${defaults.landStrategy} · concurrency: ${defaults.concurrency} → ${EDITED_CONCURRENCY}`,
     variant: "success",
     duration: 6000,
   })
