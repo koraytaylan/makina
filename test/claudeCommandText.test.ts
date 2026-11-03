@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { CLAUDE_COMMAND_CATALOG } from "../src/claude/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
@@ -10,6 +10,13 @@ import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-command-text-")
+
+test("the shared stop-plan description names how /makina-stop confirms on each host, never an interactive kill switch", () => {
+  const { description } = STOP_PLAN_COMMAND_TEXT
+  expect(description).toContain("confirmed in a dialog on OpenCode")
+  expect(description).toContain(`with ${CONFIRM_FLAG} on Claude Code`)
+  expect(description).not.toContain("interactive")
+})
 
 test("each command name and description is defined once across the core and the mod catalog, and the mod catalog matches the core text", async () => {
   const root = await scratch()
