@@ -67,6 +67,20 @@ test("a bare interactive /makina-model asks for the role, the model and the effo
     })
   }))
 
+test("a typed answer with line breaks or control characters shows as one printable line in the next question", () =>
+  withStateHome("claude-settings-picker-printable-", async () => {
+    const root = await repository(scratch)
+    await inSession(root, true, async ({ hooks, fake }) => {
+      const asked = answerDialog(fake.ctx, ["Arch\nitect", "opus\u0007"])
+      await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
+      expect(asked.map((step) => step.question)).toEqual([
+        "Which role's model?",
+        "Model for Arch itect? Type fable or a full model id under Other.",
+        "Effort for opus ? Type max under Other.",
+      ])
+    })
+  }))
+
 test("picking inherit for a role takes no effort step and restores the main chat model", () =>
   withStateHome("claude-settings-picker-inherit-", async () => {
     const root = await repository(scratch)

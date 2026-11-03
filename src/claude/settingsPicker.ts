@@ -13,7 +13,7 @@ import {
   CONFIG_EDIT_KEYS,
   LAND_STRATEGY_CONFIG_KEY,
 } from "../commandText.ts"
-import { excerpt } from "../excerpt.ts"
+import { printableExcerpt } from "../excerpt.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
 import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../types.ts"
 import { MODEL_COMMAND_NAME } from "./commandCatalog.ts"
@@ -104,7 +104,7 @@ async function modelRun($: ModHookContext): Promise<PickedRun> {
   if (roleAnswer === undefined) {
     return undefined
   }
-  const label = excerpt(roleAnswer, SETTINGS_QUESTION_CHARACTERS)
+  const label = printableExcerpt(roleAnswer, SETTINGS_QUESTION_CHARACTERS)
   const typedModels = TYPED_MODEL_ALIASES.join(" or ")
   const model = await askStep(
     $,
@@ -121,7 +121,7 @@ async function modelRun($: ModHookContext): Promise<PickedRun> {
   const typedEfforts = TYPED_EFFORT_LEVELS.join(" or ")
   const effort = await askStep(
     $,
-    `Effort for ${excerpt(model, SETTINGS_QUESTION_CHARACTERS)}? Type ${typedEfforts} under Other.`,
+    `Effort for ${printableExcerpt(model, SETTINGS_QUESTION_CHARACTERS)}? Type ${typedEfforts} under Other.`,
     EFFORT_STEP_LEVELS,
   )
   if (effort === undefined) {
@@ -153,7 +153,10 @@ async function settingRun(
   if (!current.ok) {
     return { reply: current.text }
   }
-  const settings = excerpt(current.text.replaceAll("\n", "; "), SETTINGS_QUESTION_CHARACTERS)
+  const settings = printableExcerpt(
+    current.text.replaceAll("\n", "; "),
+    SETTINGS_QUESTION_CHARACTERS,
+  )
   const key = await askStep($, `Which setting? Now: ${settings}`, CONFIG_EDIT_KEYS)
   if (key === undefined) {
     return undefined
