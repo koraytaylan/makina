@@ -23,6 +23,7 @@ import {
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardPlan } from "../src/dashboard.ts"
 import { planDirPath } from "../src/planPaths.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import {
   captureMod,
   command,
@@ -295,6 +296,10 @@ test("a /makina outside an interactive session, or with an argument, never opens
 /** Status ticks a persistent pane failure runs through before the test checks its transcript lines. */
 const PERSISTENT_FAILURE_TICKS = 10
 
+/** Transcript lines after a changed failure, and after a success re-arms the next failure. */
+const LINES_AFTER_CHANGED_FAILURE = 2
+const LINES_AFTER_REARMED_FAILURE = 3
+
 /** The MCP result an engine answer travels as: its JSON as the one text block. */
 function mcpText(value: unknown): unknown {
   return { content: [{ type: "text", text: JSON.stringify(value) }] }
@@ -313,7 +318,7 @@ function paneContext() {
 }
 
 /** Draws the dashboard pane through its registered render hook. */
-async function drawPane(hooks: Map<string, unknown>, ctx: ModHookContext): Promise<unknown> {
+function drawPane(hooks: Map<string, unknown>, ctx: ModHookContext): Promise<unknown> {
   const draw = hooks.get("ui.render:Pane") as (
     ctx: ModHookContext,
     e: { readonly surface: string; readonly component: string; readonly requestId: string },
@@ -352,17 +357,17 @@ test("a persistent pane failure over many status ticks writes one transcript lin
   ctx.mcp.call = () => Promise.resolve(healthy)
   await refreshOpenPane(ctx, signal)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
-  for (let tick = 0; tick < PERSISTENT_FAILURE_TICKS; tick++) {
-    await refreshOpenPane(ctx, signal)
-  }
+  await forEachSequentially(Array.from({ length: PERSISTENT_FAILURE_TICKS }), () =>
+    refreshOpenPane(ctx, signal),
+  )
   expect(logs).toEqual([`${PRODUCT_NAME}: dashboard pane not refreshed: panes down`])
   ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
   await refreshOpenPane(ctx, signal)
-  expect(logs).toHaveLength(2)
+  expect(logs).toHaveLength(LINES_AFTER_CHANGED_FAILURE)
   ctx.ui.panes = () => Promise.resolve([{ id: PANE_ID, isPlaced: true }])
   await refreshOpenPane(ctx, signal)
   ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
   await refreshOpenPane(ctx, signal)
-  expect(logs).toHaveLength(3)
-  expect(logs[2]).toBe(`${PRODUCT_NAME}: dashboard pane not refreshed: panes gone`)
+  expect(logs).toHaveLength(LINES_AFTER_REARMED_FAILURE)
+  expect(logs.at(-1)).toBe(`${PRODUCT_NAME}: dashboard pane not refreshed: panes gone`)
 })
