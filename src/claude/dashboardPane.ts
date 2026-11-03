@@ -7,12 +7,11 @@
 import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { type DashboardPlan, executionMayBeLive } from "../dashboard.ts"
 import { printableExcerpt } from "../excerpt.ts"
-import { formatDuration } from "../progress.ts"
-import { formatTokenTotal } from "../tokenUsage.ts"
 import {
   countOf,
   NO_PLANS_TEXT,
   planParts,
+  runParts,
   SUMMARY_SEPARATOR,
   summaryHeader,
 } from "./dashboardSummary.ts"
@@ -52,19 +51,16 @@ function wellFormedRow(text: string): string {
 
 /** A plan's row: the summary's own plan line parts, bounded to one pane line. */
 function planRow(plan: DashboardPlan): string {
-  return wellFormedRow(printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS))
+  return wellFormedRow(
+    printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS),
+  )
 }
 
-/** A live run's row: its slug, run state, progress, and run time and spend once known. */
+/** A live run's row: its slug, then the run parts the text summary shows for the same run. */
 function runRow(plan: DashboardPlan): string {
-  const parts = [plan.slug, `run ${plan.execution}`, `progress ${plan.progress}`]
-  if (plan.elapsedMs !== undefined) {
-    parts.push(`elapsed ${formatDuration(plan.elapsedMs)}`)
-  }
-  if (plan.tokens !== undefined) {
-    parts.push(formatTokenTotal(plan.tokens))
-  }
-  return wellFormedRow(printableExcerpt(parts.join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS))
+  return wellFormedRow(
+    printableExcerpt([plan.slug, ...runParts(plan)].join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS),
+  )
 }
 
 /** The pane model of a checkout's loaded plans: the header, the plan rows and the live run rows. */

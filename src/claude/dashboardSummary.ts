@@ -60,19 +60,27 @@ function planLine(plan: DashboardPlan): string {
   return printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), MAX_PLAN_LINE_CHARACTERS)
 }
 
-/** The separated parts of one plan's summary line, before the line is bounded. */
-function planParts(plan: DashboardPlan): string[] {
-  const parts = [
-    `${plan.slug} (${excerpt(plan.title, MAX_PLAN_TITLE_CHARACTERS)}): ${plan.status}`,
-    `run ${plan.execution}`,
-    `progress ${plan.progress}`,
-  ]
+/**
+ * A plan's run parts: its run state and progress, then its run time and spend once known. The text
+ * summary and the dashboard pane's run row both spell their run labels here, so one rename reaches both.
+ */
+function runParts(plan: DashboardPlan): string[] {
+  const parts = [`run ${plan.execution}`, `progress ${plan.progress}`]
   if (plan.elapsedMs !== undefined) {
     parts.push(`elapsed ${formatDuration(plan.elapsedMs)}`)
   }
   if (plan.tokens !== undefined) {
     parts.push(formatTokenTotal(plan.tokens))
   }
+  return parts
+}
+
+/** The separated parts of one plan's summary line, before the line is bounded. */
+function planParts(plan: DashboardPlan): string[] {
+  const parts = [
+    `${plan.slug} (${excerpt(plan.title, MAX_PLAN_TITLE_CHARACTERS)}): ${plan.status}`,
+    ...runParts(plan),
+  ]
   const cause = runReason(plan.lockError, plan.checkpoint)
   if (cause !== undefined && CAUSE_LABELS.has(plan.execution)) {
     parts.push(truncateReason(cause))
@@ -152,6 +160,7 @@ export {
   MAX_PLAN_TITLE_CHARACTERS,
   NO_PLANS_TEXT,
   planParts,
+  runParts,
   SUMMARY_SEPARATOR,
   summaryHeader,
 }
