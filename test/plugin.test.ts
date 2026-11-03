@@ -8,6 +8,7 @@ import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/fac
 import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
+import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import {
   admissionRepairUnloadedNotice,
@@ -734,5 +735,19 @@ test("held, retained, cleared and repair-unloaded resume notices name each host'
   for (const text of notices("direct")) {
     expect(text).toContain(`the implement tool with plan ${planDir}`)
     expect(text).not.toContain("/makina-implement")
+  }
+})
+
+test("the OpenCode host registers the stop-plan command with its dialog confirmation text", async () => {
+  const { context, commands } = pluginRegistry({
+    session: { get: () => Promise.resolve({ location: { directory: process.cwd() } }) },
+  })
+  const unload = await setupMakina(withPluginHooks(context).context)
+  try {
+    expect(commands.get(STOP_PLAN_COMMAND_TEXT.name)?.description).toBe(
+      STOP_PLAN_COMMAND_TEXT.opencodeDescription,
+    )
+  } finally {
+    await unload()
   }
 })

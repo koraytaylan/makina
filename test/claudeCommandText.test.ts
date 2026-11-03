@@ -21,14 +21,25 @@ test("the shared kill-switch and settings command names keep the spelling both h
   expect(STOP_COMMAND_NAME).toBe("makina-stop")
   expect(CONFIG_COMMAND_NAME).toBe("makina-config")
   expect(MODEL_RESET_COMMAND_NAME).toBe("makina-model-reset")
-  expect(STOP_PLAN_COMMAND_TEXT.description).toContain("use /makina-stop to stop every run")
 })
 
-test("the shared stop-plan description names how /makina-stop confirms on each host, never an interactive kill switch", () => {
-  const { description } = STOP_PLAN_COMMAND_TEXT
-  expect(description).toContain("confirmed in a dialog on OpenCode")
-  expect(description).toContain(`with ${CONFIRM_FLAG} on Claude Code`)
-  expect(description).not.toContain("interactive")
+const STOP_PLAN_DESCRIPTION_LEAD =
+  "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every run in the checkout, confirmed "
+
+test("each host's stop-plan description names only its own /makina-stop confirmation, never an interactive kill switch", () => {
+  expect(STOP_PLAN_COMMAND_TEXT.opencodeDescription).toBe(
+    `${STOP_PLAN_DESCRIPTION_LEAD}in a dialog on OpenCode.`,
+  )
+  expect(STOP_PLAN_COMMAND_TEXT.claudeDescription).toBe(
+    `${STOP_PLAN_DESCRIPTION_LEAD}with ${CONFIRM_FLAG} on Claude Code.`,
+  )
+  expect(CONFIRM_FLAG).toBe("--yes")
+  for (const description of [
+    STOP_PLAN_COMMAND_TEXT.opencodeDescription,
+    STOP_PLAN_COMMAND_TEXT.claudeDescription,
+  ]) {
+    expect(description).not.toContain("interactive")
+  }
 })
 
 test("each command name and description is defined once across the core and the mod catalog, and the mod catalog matches the core text", async () => {
@@ -64,7 +75,7 @@ test("each command name and description is defined once across the core and the 
       [INIT_COMMAND_TEXT.name, STOP_PLAN_COMMAND_TEXT.name].sort(compareCodeUnits),
     )
     expect(core.get(INIT_COMMAND_TEXT.name)).toBe(INIT_COMMAND_TEXT.description)
-    expect(core.get(STOP_PLAN_COMMAND_TEXT.name)).toBe(STOP_PLAN_COMMAND_TEXT.description)
+    expect(core.get(STOP_PLAN_COMMAND_TEXT.name)).toBe(STOP_PLAN_COMMAND_TEXT.claudeDescription)
     for (const name of shared) {
       expect([name, mod.get(name)]).toEqual([name, core.get(name)])
     }

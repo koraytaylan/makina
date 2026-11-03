@@ -2278,7 +2278,7 @@ function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCom
     planCommandDefinition({ ...workflows, toolCalling: toolCallingOf(host) }),
     approvalCommandDefinition(workflows),
     repairCommandDefinition(api, repairs),
-    stopPlanCommandDefinition(api),
+    stopPlanCommandDefinition(api, toolCallingOf(host)),
   ]
 }
 
@@ -2346,11 +2346,23 @@ async function repairCommand(
   }
 }
 
-function stopPlanCommandDefinition(api: SessionApi): MakinaCommand {
+/**
+ * The stop-plan command on this host, described with the confirmation this host's `/makina-stop` uses.
+ * The direct host is the Claude Code one, which confirms with `--yes`.
+ */
+function stopPlanCommandDefinition(api: SessionApi, toolCalling: ToolCalling): MakinaCommand {
   return {
-    ...STOP_PLAN_COMMAND_TEXT,
+    name: STOP_PLAN_COMMAND_TEXT.name,
+    description: stopPlanDescription(toolCalling),
     execute: (input) => stopPlanCommand(api, input),
   }
+}
+
+function stopPlanDescription(toolCalling: ToolCalling): string {
+  if (toolCalling === "direct") {
+    return STOP_PLAN_COMMAND_TEXT.claudeDescription
+  }
+  return STOP_PLAN_COMMAND_TEXT.opencodeDescription
 }
 
 /** Resolve the active plan and write the stop marker observed by the run's kill switch. */

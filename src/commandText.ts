@@ -1,9 +1,9 @@
 /**
  * The slash command names both hosts define (`/makina-stop`, `/makina-config` and `/makina-model-reset`),
- * and the name and help text of the two commands whose text both hosts show (`/makina-init` and
- * `/makina-stop-plan`). The core registration in plugin.ts, the OpenCode TUI and the Claude mod catalog
- * (claude/commandCatalog.ts) read these, so each name and text is defined once. Pure constants with no
- * imports, so the mod can load them inside Claude's loader.
+ * and the name and help text of the commands both hosts show (`/makina-init`, with one text, and
+ * `/makina-stop-plan`, with one text per host confirmation). The core registration in plugin.ts, the
+ * OpenCode TUI and the Claude mod catalog (claude/commandCatalog.ts) read these, so each name and text
+ * is defined once. Pure constants with no imports, so the mod can load them inside Claude's loader.
  */
 
 /** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode, `--yes` on Claude Code. */
@@ -28,10 +28,14 @@ const STOP_PLAN_ARGUMENT_HINT = "<plan>"
 /** The plan a `/makina-stop-plan` usage line gives as its example. */
 const STOP_PLAN_EXAMPLE_ARGUMENT = "1"
 
-/** `/makina-stop-plan`, which the core registers and the mod catalog lists. */
+/**
+ * `/makina-stop-plan`, which the core registers and the mod catalog lists. Each host shows only its own
+ * `/makina-stop` confirmation: a dialog on OpenCode, `--yes` on Claude Code.
+ */
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
-  description: `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed in a dialog on OpenCode or with --yes on Claude Code.`,
+  opencodeDescription: `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed in a dialog on OpenCode.`,
+  claudeDescription: `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed with --yes on Claude Code.`,
 } as const
 
 export {

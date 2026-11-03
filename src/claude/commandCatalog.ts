@@ -43,7 +43,8 @@ const CLAUDE_COMMAND_CATALOG = [
     argumentHint: `[${CONFIRM_FLAG}]`,
   },
   {
-    ...STOP_PLAN_COMMAND_TEXT,
+    name: STOP_PLAN_COMMAND_TEXT.name,
+    description: STOP_PLAN_COMMAND_TEXT.claudeDescription,
     argumentHint: STOP_PLAN_ARGUMENT_HINT,
   },
   {
