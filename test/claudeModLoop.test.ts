@@ -325,6 +325,32 @@ test("a host_poll refused for its arguments reports its plain cause, never the t
   expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 
+test("an answered poll that is refused or unreadable is reported as its cause, never as a lost connection", async () => {
+  const refused = toolResult({
+    ok: false,
+    reason: "invalid-arguments",
+    message: "refused: host_poll arguments invalid-arguments",
+  })
+  const unreadable = {
+    content: [
+      { type: "text", text: "Error: result (64496 characters) exceeds maximum allowed tokens." },
+    ],
+    isError: true,
+  }
+  const h = scriptedPorts({ polls: [refused, unreadable, CLOSED] })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.reports).toHaveLength(2)
+  expect(h.log.reports[0]).toBe(
+    `Claude Code refused the connection check: ${REFUSED_CAUSES["invalid-arguments"]}`,
+  )
+  expect(
+    h.log.reports[1]?.startsWith("Claude Code sent a connection result that could not be read: "),
+  ).toBe(true)
+  for (const report of h.log.reports) {
+    expect(report).not.toContain("lost the connection")
+  }
+})
+
 test("a run of unreadable host_poll replies stops the loop with one report, not an endless retry", async () => {
   const overLimit = {
     content: [

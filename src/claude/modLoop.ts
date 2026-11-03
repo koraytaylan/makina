@@ -88,7 +88,10 @@ function reportedText(text: string): string {
  */
 class MalformedPollReply extends Error {}
 
-/** A host reply the bridge refused; the cycle fails on it, and its message names the cause in plain words. */
+/**
+ * A host reply or poll the bridge refused. The connection is up when it is thrown, so the cycle reports
+ * its message, which names the cause in plain words, rather than a lost connection.
+ */
 class ReplyRefused extends Error {}
 
 /**
@@ -134,7 +137,9 @@ async function pollCycle(
       // The credential changed under this loop; the next cycle reads the file again.
       session.token = undefined
     }
-    throw new Error(`Claude Code refused the connection check: ${REFUSED_CAUSES[polled.reason]}`)
+    throw new ReplyRefused(
+      `Claude Code refused the connection check: ${REFUSED_CAUSES[polled.reason]}`,
+    )
   }
   if (polled.superseded) {
     return "superseded"
@@ -322,6 +327,13 @@ async function recoverFromFailure(
   if (error instanceof ReplyRefused) {
     // The poll answered, so the connection is up; only the refused reply waits for its backoff.
     reportFailure(options, failures, errorMessage(error))
+  } else if (error instanceof MalformedPollReply) {
+    // An answered poll whose body could not be read also means the connection is up.
+    reportFailure(
+      options,
+      failures,
+      `Claude Code sent a connection result that could not be read: ${reportedText(errorMessage(error))}`,
+    )
   } else {
     reportFailure(
       options,
