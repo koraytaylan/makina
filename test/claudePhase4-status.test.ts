@@ -94,6 +94,16 @@ test("a live run shows no cause even when a stale one is recorded", () => {
   expect(statusLineText(snapshot("running", { reason: "stale" }))).toBe(`makina: running · ${BAR}`)
 })
 
+test("a run with an unreadable plan record is never pinned as healthy, in any phase", () => {
+  const readError = "plan files unreadable: tasks/0101-first.md: EACCES"
+  expect(statusLineText(snapshot("running", { readError }))).toBe(
+    `makina: running · ${BAR} · unreadable: ${readError}`,
+  )
+  expect(statusLineText(snapshot("failed", { reason: "gate failed", readError }))).toBe(
+    `makina: failed · ${BAR} · gate failed · unreadable: ${readError}`,
+  )
+})
+
 test("a status read without a session id rejects rather than reporting idle", async () => {
   const root = await scratch()
   await expect(readStatusLine(root, undefined)).rejects.toThrow("no Claude Code session id")

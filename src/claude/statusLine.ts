@@ -21,6 +21,7 @@ const STATUS_SEPARATOR = " · "
 /**
  * The status line for one session's latest run, or the idle line when it has none. A run in a
  * reason state (stopped, failed, interrupted, unverified) names its cause after its progress.
+ * Counts from an unreadable plan record are qualified in every phase, never pinned as healthy.
  */
 function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress === undefined) {
@@ -29,6 +30,9 @@ function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   const parts = [`makina: ${RUN_STATE_LABELS[progress.phase]}`, renderProgress(progress)]
   if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
     parts.push(truncateReason(progress.reason))
+  }
+  if (progress.readError !== undefined) {
+    parts.push(`unreadable: ${truncateReason(progress.readError)}`)
   }
   return parts.join(STATUS_SEPARATOR)
 }
