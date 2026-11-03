@@ -267,7 +267,7 @@ function abortBackgroundRun(key: string): void {
     run.resumeAttempts = attempts
   } else {
     appendDiagnostic(
-      `could not record the resume marker for ${run.slug}; its run stops without automatic resume`,
+      `could not record the automatic resume for ${run.slug}; its run stops and will not resume on its own`,
     )
   }
   run.reloadAborted = true

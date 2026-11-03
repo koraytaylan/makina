@@ -757,7 +757,7 @@ async function noticeResumeHeld(input: ResumeInput, message: string): Promise<vo
  * offered conditionally on the lock's release rather than as an instruction now.
  */
 function heldResumeAdvice(toolCalling: ToolCalling, planDir: string): string {
-  return `The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with ${implementInvocation(toolCalling, planDir)}.`
+  return `The saved run and its automatic resume are preserved; the next host reload retries it, or once the lock is released you can resume it manually with ${implementInvocation(toolCalling, planDir)}.`
 }
 
 /**
@@ -786,7 +786,7 @@ function retainedResumeAdvice(
   } else {
     spent = ` (${attempts} of ${MAX_AUTO_RESUME_ATTEMPTS} reload attempts used)`
   }
-  return `The saved run and its resume marker are kept${spent}: the next makina load of this repository retries it once the cause above is fixed; to start it now, run ${implementInvocation(toolCalling, planDir)}.`
+  return `The saved run and its automatic resume are kept${spent}: the next makina load of this repository retries it once the cause above is fixed; to start it now, run ${implementInvocation(toolCalling, planDir)}.`
 }
 
 /** Advice for an auto-resume that cleared its marker: only a manual start resumes the run. */
@@ -1236,7 +1236,7 @@ async function repairFailedRun(
       }
       const marker = { at: Date.now(), attempts: priorAttempts + 1, reason: SELF_REPAIR_REASON }
       if (!writeAutoResumeMarker(root, slug, marker)) {
-        log(`makina could not record the self-repair resume marker for ${slug}`)
+        log(`makina could not record the self-repair automatic resume for ${slug}`)
       }
       return { kind: "unloaded" }
     }
@@ -1401,7 +1401,7 @@ function autoResumePendingNotice(
   } else {
     body = report
   }
-  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; makina keeps a resume marker. If no makina load of this repository follows, run ${implementInvocation(toolCalling, planPath)} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
+  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; makina keeps an automatic resume pending. If no makina load of this repository follows, run ${implementInvocation(toolCalling, planPath)} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
 }
 
 /** Why a pending admission was cancelled before the run was admitted. */

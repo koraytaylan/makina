@@ -49,7 +49,7 @@ import {
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 /** Reason a legacy timestamp-only or unparsable stop marker yields. */
-const UNATTRIBUTED_STOP_REASON = "stop requested from an unattributed stop marker"
+const UNATTRIBUTED_STOP_REASON = "stop requested from an unrecorded route"
 
 const OLD_LOCK_TIME = new Date(0)
 const NONEXISTENT_PID = 2_147_483_647

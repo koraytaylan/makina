@@ -36,12 +36,12 @@ const STOP_COMMAND = "the stop command"
 const TUI_STOP_STATE_PREFIX = "makina-tui-stop-state-"
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
 const STALE_LOCK_AGE_MS = 86_400_000
-const FAILED_MARKER_PATTERN = /stop marker failed for 0002-b: .*EISDIR/u
+const FAILED_MARKER_PATTERN = /stop request failed for 0002-b: .*EISDIR/u
 const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: .*ENOTDIR/u
-const UNREADABLE_STATE_OUTCOME = /stop marker failed for Makina runs: .*ENOTDIR/u
+const UNREADABLE_STATE_OUTCOME = /stop request failed for Makina runs: .*ENOTDIR/u
 const UNREADABLE_REGISTRY_DETAIL = /plan approvals \(registry unreadable: .*ENOTDIR/u
 const UNREADABLE_REGISTRY_OUTCOME =
-  /stop marker failed for plan approvals: registry unreadable: .*ENOTDIR/u
+  /stop request failed for plan approvals: registry unreadable: .*ENOTDIR/u
 
 const scratch = scratchDirectories("makina-tui-stop-")
 
@@ -213,7 +213,7 @@ test("writes a stop marker for a live factory run before interrupting sessions",
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.title).toBe("Stop 1 relevant running session(s) and 1 Makina run(s)?")
-  expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
+  expect(h.dialogs[0]?.message).toContain("Makina will request stops for: 0001-a")
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
     `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
   )
@@ -228,7 +228,7 @@ test("writes a stop marker for a failed run under automatic repair, which holds 
   await writeFile(join(slugDir, "self-repair.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
-  expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
+  expect(h.dialogs[0]?.message).toContain("Makina will request stops for: 0001-a")
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
     `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
   )
@@ -518,7 +518,7 @@ test("outside a git repository the relevant sessions are still interrupted", asy
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.interrupts).toEqual(["ses-a"])
-  expect(h.dialogs[0]?.message).not.toContain("Makina stop markers")
+  expect(h.dialogs[0]?.message).not.toContain("Makina will request stops")
   expect(toast.title).toBe("Makina stopped")
   expect(toast.message).toBe("1 session(s) interrupted immediately")
 })
@@ -541,8 +541,8 @@ test("a rejected repository probe still interrupts the relevant sessions and nam
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
   expect(toast.message).toContain("1 session(s) interrupted immediately")
-  expect(toast.message).toContain("stop marker failed for Makina runs: repository unresolved: ")
-  expect(toast.message).toContain("stop marker failed for plan approvals: repository unresolved: ")
+  expect(toast.message).toContain("stop request failed for Makina runs: repository unresolved: ")
+  expect(toast.message).toContain("stop request failed for plan approvals: repository unresolved: ")
 })
 
 test("a rejected interrupt is named with its cause while the other sessions still stop", async () => {
@@ -578,7 +578,7 @@ test("the stop outcome reports total failure with every rejected operation's cau
   expect(outcome).toEqual({
     title: "Makina stop failed",
     message:
-      "0 session(s) interrupted immediately; stop marker failed for 0001-a: EACCES; stop marker failed for 0002-b: EISDIR; interrupt failed for ses-a: gone",
+      "0 session(s) interrupted immediately; stop request failed for 0001-a: EACCES; stop request failed for 0002-b: EISDIR; interrupt failed for ses-a: gone",
     variant: "error",
   })
 })
@@ -646,7 +646,7 @@ test("an already-finished target counts as neither success nor failure in the st
   ).toEqual({
     title: "Makina stop failed",
     message:
-      "0 session(s) interrupted immediately; already finished: 0001-a; stop marker failed for 0002-b: EACCES",
+      "0 session(s) interrupted immediately; already finished: 0001-a; stop request failed for 0002-b: EACCES",
     variant: "error",
   })
   // A fulfilled request is never reclassified, even when flagged.

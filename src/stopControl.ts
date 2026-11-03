@@ -80,7 +80,7 @@ function stopOutcome(
     parts.push(`already finished: ${finished.map((marker) => marker.label).join(", ")}`)
   }
   for (const marker of failedMarkers) {
-    parts.push(`stop marker failed for ${marker.label}: ${marker.reason}`)
+    parts.push(`stop request failed for ${marker.label}: ${marker.reason}`)
   }
   for (const session of failedInterrupts) {
     parts.push(`interrupt failed for ${session.label}: ${session.reason}`)
@@ -174,7 +174,7 @@ function stopMessage(
   sessions: readonly { id: string; title?: string }[],
   markers: readonly StopMarker[],
 ): string {
-  const markerLine = `Makina stop markers will be written for: ${markers.map((marker) => marker.detail).join(", ")}`
+  const markerLine = `Makina will request stops for: ${markers.map((marker) => marker.detail).join(", ")}`
   if (sessions.length === 0) {
     return markerLine
   }

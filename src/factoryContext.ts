@@ -743,7 +743,7 @@ function stopCause(deps: FactoryDeps): string {
   // The marker was seen before the stop monitor's next poll aborted the signal.
   return (
     stopRequestReasonSync(deps.root, deps.plan.slug) ??
-    "stop requested by a kill-switch marker that was removed before its source was read"
+    "stop requested by the kill switch, whose request was removed before its source was read"
   )
 }
 

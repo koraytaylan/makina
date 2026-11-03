@@ -1606,7 +1606,7 @@ test("an auto-resume whose lock stays held past its budget keeps the marker and 
     expect(resumeNotice(api)).toContain("deferred because the run lock is still held")
     // The kept marker means the next reload retries; manual resume is conditional on release.
     expect(resumeNotice(api)).toContain(
-      `The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result.`,
+      `The saved run and its automatic resume are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result.`,
     )
     expect(resumeNotice(api)).not.toContain("preserved; resume it manually")
     expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()

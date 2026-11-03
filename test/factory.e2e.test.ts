@@ -7862,12 +7862,12 @@ test(
     h.config.integrationReviewIterations = 2
     const report = await h.run()
     expect(report).toContain("stopped safely after integration review")
-    expect(report).toContain("reason: stop requested from an unattributed stop marker")
+    expect(report).toContain("reason: stop requested from an unrecorded route")
     expect(report).toContain("last action: round 1: review rejected 1 blocking finding(s)")
     expect(report).toContain("the plan is not landed")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     expect(checkpoint?.phase).toBe("stopped")
-    expect(checkpoint?.stopReason).toBe("stop requested from an unattributed stop marker")
+    expect(checkpoint?.stopReason).toBe("stop requested from an unrecorded route")
     expect(checkpoint?.integration?.lastDetail).toContain("review rejected 1 blocking finding(s)")
   },
   FACTORY_TEST_TIMEOUT_MS,

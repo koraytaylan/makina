@@ -279,7 +279,7 @@ test("a resume marker that cannot be written leaves a durable diagnostic", async
     abortBackgroundRun(backgroundRunKey(blockedRoot, SLUG))
     expect(controller.signal.aborted).toBe(true)
     const log = await readFile(join(state, "makina", "diagnostics.log"), "utf8")
-    expect(log).toContain(`could not record the resume marker for ${SLUG}`)
+    expect(log).toContain(`could not record the automatic resume for ${SLUG}`)
     settle("stopped")
     await outcome
   })

@@ -143,7 +143,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
     }
     throw new CommandRefusal("nothing-to-stop", lines)
   }
-  return `${lines}\nRole sessions honor the stop markers; landed work is preserved.`
+  return `${lines}\nRole sessions honor the stop requests; landed work is preserved.`
 }
 
 /** Requests a stop for one named run; the plan argument is required, so a bare command never stops anything. */
@@ -155,7 +155,7 @@ async function runStopPlan(args: string, context: CommandContext): Promise<strin
   const root = await checkoutRoot(context.projectDir)
   const slug = basename(await resolvePlanDir(root, raw))
   await requestStop(root, slug, "chat")
-  return `Stop requested for ${slug}: role sessions honor the stop marker and landed work is preserved.`
+  return `Stop requested for ${slug}: role sessions honor the stop request and landed work is preserved.`
 }
 
 /** The page number /makina takes: a positive whole number, with no argument meaning the first page. */

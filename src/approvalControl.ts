@@ -108,7 +108,7 @@ async function startApprovalControl(
       },
       (error: unknown) =>
         controller.abort(
-          new Error(`${APPROVAL_STOP_REASON} (stop marker unverifiable: ${errorMessage(error)})`, {
+          new Error(`${APPROVAL_STOP_REASON} (stop request unverifiable: ${errorMessage(error)})`, {
             cause: error,
           }),
         ),

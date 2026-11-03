@@ -202,8 +202,8 @@ const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
   "kill-switch": `the /${STOP_COMMAND_NAME} kill switch`,
 }
 
-/** Description for a legacy timestamp-only or unreadable marker; it still stops the run. */
-const UNATTRIBUTED_STOP_SOURCE = "an unattributed stop marker"
+/** Description for a legacy timestamp-only or unreadable stop request; it still stops the run. */
+const UNATTRIBUTED_STOP_SOURCE = "an unrecorded route"
 
 /** Prefix shared by every marker-driven stop reason, so the factory recognizes them all. */
 const STOP_REASON_PREFIX = "stop requested from "

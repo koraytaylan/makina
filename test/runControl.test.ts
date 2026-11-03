@@ -90,7 +90,7 @@ test("a legacy timestamp-only marker still stops the run without crediting the d
   await writeFile(stopRequestPath(root, SLUG), "now\n")
   await within(stopped, "stop")
   expect((controller.signal.reason as Error).message).toBe(
-    "stop requested from an unattributed stop marker",
+    "stop requested from an unrecorded route",
   )
 })
 
