@@ -37,29 +37,42 @@ test("blocked unfinished tasks report the same cause in the checkpoint and the r
   expect(saved).toMatchObject({ phase: "failed", failureReason: cause })
 })
 
-test("a stop at task-pool settlement keeps only landed tasks in the shared stopped-report wording", async () => {
-  const root = await scratch()
-  const cause = "stop requested from /makina-stop-plan"
-  const signal = { aborted: true, reason: new Error(cause) } as unknown as AbortSignal
-  const deps = { root, plan: { slug: SLUG } as Plan, log: noop, signal } as unknown as FactoryDeps
-  const checkpoint = { slug: SLUG, phase: "running", tasks: {} } as unknown as Checkpoint
-  const [landed, pending] = [{ id: "add-math" } as Task, { id: "add-sum" } as Task]
-  const planBranch = `plan/${SLUG}`
-  const state = {
-    checkpoint,
-    planBranch,
-    runnable: [landed, pending],
-    statuses: new Map([
-      [landed.id, "done"],
-      [pending.id, "todo"],
-    ]),
-    failed: [],
-  } as unknown as FactoryExecutionState
-  expect(await finalizeFactoryRun(deps, state)).toBe(
-    `stopped safely: 1/2 task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept; the plan branch ${planBranch} is preserved; ${manualResumeAdvice("code-mode", SLUG)}`,
-  )
-  expect(checkpoint).toMatchObject({ phase: "stopped", stopReason: cause })
-})
+const MANUAL_RESUME_ADVICE = {
+  "code-mode": `resume with /makina-implement ${SLUG}`,
+  direct: `resume with the implement tool with plan ${SLUG}`,
+} as const
+
+for (const toolCalling of ["code-mode", "direct"] as const) {
+  test(`a stop at task-pool settlement keeps only landed tasks in the shared stopped-report wording on ${toolCalling}`, async () => {
+    const root = await scratch()
+    const cause = "stop requested from /makina-stop-plan"
+    const signal = { aborted: true, reason: new Error(cause) } as unknown as AbortSignal
+    const deps = {
+      root,
+      plan: { slug: SLUG } as Plan,
+      log: noop,
+      signal,
+      toolCalling,
+    } as unknown as FactoryDeps
+    const checkpoint = { slug: SLUG, phase: "running", tasks: {} } as unknown as Checkpoint
+    const [landed, pending] = [{ id: "add-math" } as Task, { id: "add-sum" } as Task]
+    const planBranch = `plan/${SLUG}`
+    const state = {
+      checkpoint,
+      planBranch,
+      runnable: [landed, pending],
+      statuses: new Map([
+        [landed.id, "done"],
+        [pending.id, "todo"],
+      ]),
+      failed: [],
+    } as unknown as FactoryExecutionState
+    expect(await finalizeFactoryRun(deps, state)).toBe(
+      `stopped safely: 1/2 task(s) landed; reason: ${cause}; in-flight role work was interrupted and only landed tasks are kept; the plan branch ${planBranch} is preserved; ${MANUAL_RESUME_ADVICE[toolCalling]}`,
+    )
+    expect(checkpoint).toMatchObject({ phase: "stopped", stopReason: cause })
+  })
+}
 
 for (const toolCalling of ["code-mode", "direct"] as const) {
   test(`failed tasks save the chat report's cause, blocked dependents and reasons in the checkpoint on ${toolCalling}`, async () => {
@@ -111,48 +124,51 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
   })
 }
 
-test("a stop observed after every task landed stops before integration and persists its cause", async () => {
-  const root = await scratch()
-  const cause = "stop requested from the dashboard"
-  // The task-pool settlement sees no stop; it arrives just before integration starts.
-  let reads = 0
-  const signal = {
-    get aborted() {
-      reads += 1
-      return reads > 1
-    },
-    reason: new Error(cause),
-  } as unknown as AbortSignal
-  // No session API: starting integration would announce through it and throw.
-  const deps = {
-    root,
-    plan: { slug: SLUG } as Plan,
-    log: noop,
-    signal,
-  } as unknown as FactoryDeps
-  const checkpoint = {
-    slug: SLUG,
-    phase: "running",
-    tasks: { "add-math": { stage: "done" } },
-  } as unknown as Checkpoint
-  const landed = { id: "add-math" } as Task
-  const planBranch = `plan/${SLUG}`
-  const state = {
-    checkpoint,
-    planBranch,
-    runnable: [landed],
-    statuses: new Map([[landed.id, "done"]]),
-    failed: [],
-  } as unknown as FactoryExecutionState
-  const report = await finalizeFactoryRun(deps, state)
-  expect(report).toBe(
-    `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed; the plan branch ${planBranch} is preserved; ${manualResumeAdvice("code-mode", SLUG)}`,
-  )
-  expect(checkpoint.phase).toBe("stopped")
-  expect(checkpoint.stopReason).toBe(cause)
-  const saved = JSON.parse(await readFile(join(slugDir(root, SLUG), CHECKPOINT_FILE), "utf8"))
-  expect(saved).toMatchObject({ phase: "stopped", stopReason: cause })
-})
+for (const toolCalling of ["code-mode", "direct"] as const) {
+  test(`a stop observed after every task landed stops before integration and persists its cause on ${toolCalling}`, async () => {
+    const root = await scratch()
+    const cause = "stop requested from the dashboard"
+    // The task-pool settlement sees no stop; it arrives just before integration starts.
+    let reads = 0
+    const signal = {
+      get aborted() {
+        reads += 1
+        return reads > 1
+      },
+      reason: new Error(cause),
+    } as unknown as AbortSignal
+    // No session API: starting integration would announce through it and throw.
+    const deps = {
+      root,
+      plan: { slug: SLUG } as Plan,
+      log: noop,
+      signal,
+      toolCalling,
+    } as unknown as FactoryDeps
+    const checkpoint = {
+      slug: SLUG,
+      phase: "running",
+      tasks: { "add-math": { stage: "done" } },
+    } as unknown as Checkpoint
+    const landed = { id: "add-math" } as Task
+    const planBranch = `plan/${SLUG}`
+    const state = {
+      checkpoint,
+      planBranch,
+      runnable: [landed],
+      statuses: new Map([[landed.id, "done"]]),
+      failed: [],
+    } as unknown as FactoryExecutionState
+    const report = await finalizeFactoryRun(deps, state)
+    expect(report).toBe(
+      `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed; the plan branch ${planBranch} is preserved; ${MANUAL_RESUME_ADVICE[toolCalling]}`,
+    )
+    expect(checkpoint.phase).toBe("stopped")
+    expect(checkpoint.stopReason).toBe(cause)
+    const saved = JSON.parse(await readFile(join(slugDir(root, SLUG), CHECKPOINT_FILE), "utf8"))
+    expect(saved).toMatchObject({ phase: "stopped", stopReason: cause })
+  })
+}
 
 test("the last integration action is omitted only when the reported detail already names it", () => {
   const checkpoint = {
