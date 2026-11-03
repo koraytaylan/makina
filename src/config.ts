@@ -261,9 +261,13 @@ function applyConcurrency(value: unknown, config: FactoryConfig): void {
  * `task_grain` is an authoring concern this plugin does not enforce; it is
  * accepted for compatibility and still validated so a typo fails closed.
  */
+const TASK_GRAINS = ["intern", "standard", "coarse"] as const
+
 function validateTaskGrainSetting(value: unknown): void {
-  if (value !== undefined && value !== "intern" && value !== "standard" && value !== "coarse") {
-    throw new Error("factory.toml: task_grain must be 'intern', 'standard', or 'coarse'")
+  if (value !== undefined && !(TASK_GRAINS as readonly unknown[]).includes(value)) {
+    const quoted = TASK_GRAINS.map((grain) => `'${grain}'`)
+    const listed = `${quoted.slice(0, -1).join(", ")}, or ${quoted[quoted.length - 1]}`
+    throw new Error(`factory.toml: task_grain must be ${listed}`)
   }
 }
 
