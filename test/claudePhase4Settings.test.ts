@@ -77,7 +77,9 @@ test("/makina-model refuses an unknown role and prints usage for a missing refer
 test("/makina-model-reset without --yes names the reset and keeps every override", async () => {
   const root = await repository(scratch)
   await command(root, "makina-model", "reviewer haiku#low")
-  expect(textOf(await command(root, "makina-model-reset"))).toContain("--yes")
+  expect(textOf(await command(root, "makina-model-reset"))).toBe(
+    "Resetting removes every role model override, so each role would inherit the main chat model. Run /makina-model-reset --yes to reset.",
+  )
   expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
 })
 
