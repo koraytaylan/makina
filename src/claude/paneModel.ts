@@ -24,7 +24,9 @@ const MAX_PANE_ROWS = 8
 
 /**
  * Most characters one line of the pane keeps, the header included. With the row count it bounds the
- * encoded model under the bridge reply cap even when every character is a quote that JSON escapes.
+ * model's text but not its encoded JSON: a quote or backslash takes two characters and a lone
+ * surrogate six, so an escape-heavy model can pass the command text cap, which cuts it, and then
+ * parsePaneModel refuses the cut text.
  */
 const PANE_TEXT_CHARACTERS = 100
 
