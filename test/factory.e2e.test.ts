@@ -4814,6 +4814,9 @@ test("a protected review finding the amendment architect declines blocks for aut
   expect(report).toStartWith("failed: integration review did not close")
   expect(report).toContain("protected plan-record change")
   expect(report).toContain(
+    "rerunning /makina-implement 0001-add-math-module to retry only this stage",
+  )
+  expect(report).toContain(
     "the architect made no authorized plan-record change: The frozen policy is correct",
   )
   expect(fixes).toBe(0)

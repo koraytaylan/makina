@@ -97,9 +97,10 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
     const report = await finalizeFactoryRun(deps, state)
     const cause =
       "task(s) add-math, add-sum did not complete; task(s) add-negate were blocked by them; add-math: gate 'unit' failed twice"
-    const retryStep = { "code-mode": "/makina-implement", direct: "the implement tool" }[
-      toolCalling
-    ]
+    const retryStep = {
+      "code-mode": `/makina-implement ${SLUG}`,
+      direct: `the implement tool with plan ${SLUG}`,
+    }[toolCalling]
     expect(report).toBe(
       `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning ${retryStep} to retry the failed ones`,
     )

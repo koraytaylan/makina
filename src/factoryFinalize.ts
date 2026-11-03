@@ -215,7 +215,7 @@ async function taskPoolResult(
     checkpoint,
     `task(s) ${failed.join(", ")} did not complete${(blocked.length > 0 && `; task(s) ${blocked.join(", ")} were blocked by them`) || ""}${(reasons.length > 0 && `; ${reasons.join("; ")}`) || ""}`,
   )
-  return `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning ${implementInvocation(deps.toolCalling)} to retry the failed ones`
+  return `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning ${implementInvocation(deps.toolCalling, plan.slug)} to retry the failed ones`
 }
 
 /**
@@ -250,7 +250,7 @@ async function integrateAndLand(
       checkpoint,
       `${integration.detail}${lastIntegrationAction(checkpoint, integration.detail)}`,
     )
-    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling)} to retry only this stage`
+    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling, runDeps.plan.slug)} to retry only this stage`
   }
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps
