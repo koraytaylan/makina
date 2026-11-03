@@ -97,6 +97,8 @@ test("/makina-stop-plan without a plan prints its usage and stops nothing", asyn
   await withStateHome("phase4-stop-plan-usage-", async (stateHome) => {
     expect(textOf(await command(root, "makina-stop-plan"))).toMatch(STOP_PLAN_USAGE)
     expect(await readdir(stateHome)).toEqual([])
+    const checkoutState = await readdir(join(root, ".makina"), { recursive: true }).catch(() => [])
+    expect(checkoutState.filter((entry) => entry.endsWith("stop.requested"))).toEqual([])
   })
 })
 
