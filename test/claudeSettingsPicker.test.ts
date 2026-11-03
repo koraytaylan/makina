@@ -165,11 +165,14 @@ test(`dismissing the effort step of /${MODEL_COMMAND_NAME} writes nothing`, () =
 test("a model the picker passes on that the grammar refuses is refused by the engine, and nothing is written", () =>
   withStateHome("claude-settings-picker-refused-", async () => {
     const root = await repository(scratch)
+    textOf(await command(root, MODEL_COMMAND_NAME, "architect opus#high"))
+    const seeded = await configFile(root)
+    expect(await roleModel(root, "architect")).toBe("opus#high")
     await inSession(root, true, async ({ hooks, fake }) => {
       answerDialog(fake.ctx, [ROLE_LABELS.architect, "bogus", "high"])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toContain("is not a Claude Code model reference")
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
@@ -192,12 +195,14 @@ test(`the typed /${MODEL_COMMAND_NAME} form runs the engine unchanged and asks n
 test(`a bare /${MODEL_COMMAND_NAME} outside an interactive session prints its usage and asks nothing`, () =>
   withStateHome("claude-settings-picker-quiet-model-", async () => {
     const root = await repository(scratch)
+    textOf(await command(root, MODEL_COMMAND_NAME, "architect opus#high"))
+    const seeded = await configFile(root)
     await inSession(root, false, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toStartWith(`Usage: /${MODEL_COMMAND_NAME}`)
       expect(asked).toHaveLength(0)
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
@@ -281,11 +286,15 @@ test(`dismissing the value step of /${CONFIG_COMMAND_NAME} writes nothing`, () =
 test("a value the editor refuses is refused by the engine, and nothing is written", () =>
   withStateHome("claude-settings-picker-refused-config-", async () => {
     const root = await repository(scratch)
+    textOf(
+      await command(root, CONFIG_COMMAND_NAME, `${CONCURRENCY_CONFIG_KEY} ${PICKED_CONCURRENCY}`),
+    )
+    const seeded = await configFile(root)
     await inSession(root, true, async ({ hooks, fake }) => {
       answerDialog(fake.ctx, [CONCURRENCY_CONFIG_KEY, "0"])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toContain(`${CONCURRENCY_CONFIG_KEY} must be an integer >= 1`)
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
