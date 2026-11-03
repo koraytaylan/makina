@@ -1,5 +1,5 @@
 /**
- * Doubling retry delays with one ceiling, shared by the role prompt retries and the Claude mod's
+ * Doubling retry delays with one ceiling, shared by the role prompt retries and the mod's
  * poll retries. Pure, so the mod's loader can import it.
  */
 

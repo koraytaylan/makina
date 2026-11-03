@@ -40,7 +40,7 @@ const TRAILING_BIN = /\/bin\/?$/u
 const GIT_CONFIGURATION: readonly string[][] = [[".gitconfig"], [".config", "git"]]
 
 /**
- * This plugin's own source tree, which no role reaches. The Claude hook program and the modules it imports
+ * This plugin's own source tree, which no role reaches. The second host's hook program and the modules it imports
  * live here, so a role may neither read nor write it: a rewritten hook would decide every later call.
  */
 const PLUGIN_CODE_ROOT = resolve(import.meta.dir, "..")
@@ -68,7 +68,7 @@ const PRIVATE_ROOTS: readonly string[] = [
 /**
  * The host programs a checkout-only shell must never rewrite, each as its link on the role's `PATH` (or
  * as given) and at its canonical location: the interpreter that runs every PreToolUse hook, and each
- * `claude` launcher the `PATH` names. A rewritten one would decide the role's later calls or the host's
+ * direct-host launcher the `PATH` names. A rewritten one would decide the role's later calls or the host's
  * next launch. Only the ones that exist are pinned: `links` are the names on the `PATH` (symbolic links
  * counted as themselves) and `programs` the canonical files they resolve to.
  */

@@ -158,7 +158,7 @@ export interface PermissionRule {
 
 /**
  * Per-role subagent models from `.makina/factory.toml [models]`. Each host's grammar
- * (`provider/model[#variant]` on OpenCode, `model#effort` on Claude Code) is checked where the
+ * (`provider/model[#variant]` on OpenCode, `model#effort` on the direct host) is checked where the
  * reference is used, never here. Unset roles inherit the invoking session's selected model, but
  * still execute in isolated child sessions.
  */

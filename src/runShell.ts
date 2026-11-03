@@ -106,7 +106,7 @@ async function runShell(
 }
 
 /**
- * Start a role's headless Claude process in its own process group, with piped stdin and stdout
+ * Start a role's headless process in its own process group, with piped stdin and stdout
  * for a caller that drives its stream protocol. `env` is the caller's complete role environment;
  * inherited Git repository overrides are still removed. The caller owns the protocol, the group
  * reaping and the exit, and a synchronous spawn refusal throws to that caller.

@@ -665,7 +665,7 @@ async function isRootWorkTreeLocation(directory: string, root: string): Promise<
 
 /**
  * The checkpoint with its invoking session replaced by this instance's conversation when the saved
- * one was deleted. A saved session that ended, or that belongs to an earlier Claude Code session,
+ * one was deleted. A saved session that ended, or that belongs to an earlier host session,
  * refuses every notice, so the run's report and notices would never reach the chat. Any other
  * lookup failure is not evidence of a deleted session: it refuses the resume, which keeps the
  * saved session and its marker.

@@ -229,7 +229,7 @@ const CONCURRENCY_CEILING_REGISTRY = "factoryConcurrencyCeiling"
 
 /**
  * Sets the concurrent subagent ceiling `concurrency` may not exceed for the running host. The host
- * that runs roles as subagents (Claude Code's default is 20) sets it at load; an absent ceiling
+ * that runs roles as subagents (the direct host's default is 20) sets it at load; an absent ceiling
  * imposes no limit, so a host with no such cap accepts any positive integer.
  */
 function setHostConcurrencyCeiling(ceiling: number | undefined): void {
