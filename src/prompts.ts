@@ -1,6 +1,6 @@
 import { basename, dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
-import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import {
   PLAN_ARCHITECTURE_DOCUMENT,
   PLAN_AUTHORIZATION_RECORD,
@@ -16,6 +16,7 @@ import {
   type Plan,
   SEVERITIES,
   type Task,
+  type ToolCalling,
 } from "./types.ts"
 
 const PLAN_PATH_GUIDANCE =
@@ -149,7 +150,14 @@ ${amendmentRules(authorizationPath)}`
 }
 
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
-function repairPacket(input: { root: string; instructions: string }): string {
+function repairPacket(input: {
+  root: string
+  instructions: string
+  toolCalling: ToolCalling
+}): string {
+  const repair = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.repair)
+  const implement = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.implement)
+  const validatePlan = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.validatePlan)
   return `You are a Makina repair specialist running under a host-assigned repair architect or independent read-only review architect role; use your pinned architect model and normal tools, and follow your role contract below without spawning further agents.
 The repository you repair is ${JSON.stringify(input.root)}; run every repository command from that checkout, not the plugin's directory.
 
@@ -176,14 +184,14 @@ ${toolEconomyRule()}
 - Choose the investigation and minimal repair yourself within the objective, asking only when evidence or authorization is genuinely insufficient; preserve user objectives, safety invariants, dependencies and task identities, and never change version numbers. While a run is stopped, correct a demonstrably contradictory derived acceptance requirement only when the repair request authorizes it and the original user intent is preserved; record the old contradiction, source-backed derivation, corrected units/bounds and executable witness in the plan. Material changes to user-visible behavior or scope still require explicit user approval; never silently drop a requirement or merely lower a threshold until tests pass.
 - For document repairs, edit only relevant plan/task documents and affected docs/plans/STATUS.md rows; recover lost records from Git when justified, preserving legacy SCOPE.md rather than silently migrating or reauthoring it, and align human-readable status/progress text with machine-readable markers without discarding run history.
 - Do not delete unfinished tasks, change gated flags, add gated or externally owned/verification-only tasks, remove dependencies, weaken proofs, or fabricate completion to make an implementation start; correct falsely completed records only when the evidence supports the correction, otherwise leave them intact and report the contradiction as a blocker.
-- After your COMPLETE report the host itself recovers each targeted plan's failed/stopped saved run onto the base your commits left, before independent review; do not spend the pass re-pinning checkpoints. A stale failed/stopped checkpoint or preserved checkout is a repairable lifecycle problem, not a reason to stop at a status audit: after verifying the current published plan and landing evidence, use ${MAKINA_PERMISSIONS.repair} with the named plan to recover the saved baseline through the host-owned, locked recovery path; the host preserves unlanded implementation in its owned checkout while merging nonconflicting base changes and refreshing this plan's records, without landing or accepting that implementation; re-read its checkpoint and affected checkouts and validate the recovered plan afterward, leaving unfinished tasks pending.
-- Tasks accepted on the owned integration branch are valid saved progress even when the published base still marks them pending; verify their commits on that integration branch, preserve them there through ${MAKINA_PERMISSIONS.repair}, and never publish completion or merge implementation merely to satisfy recovery.
-- The factory still owns implementation, gates, acceptance, and landing; do not call ${MAKINA_PERMISSIONS.implement}, start/resume a factory, manually write .makina/factory state or locks, merge preserved branches, create/switch branches or worktrees, push, stash, reset, clean, or discard user changes as part of repair; ${MAKINA_PERMISSIONS.repair} alone may perform its verified, backed-up lifecycle recovery.
+- After your COMPLETE report the host itself recovers each targeted plan's failed/stopped saved run onto the base your commits left, before independent review; do not spend the pass re-pinning checkpoints. A stale failed/stopped checkpoint or preserved checkout is a repairable lifecycle problem, not a reason to stop at a status audit: after verifying the current published plan and landing evidence, use ${repair} with the named plan to recover the saved baseline through the host-owned, locked recovery path; the host preserves unlanded implementation in its owned checkout while merging nonconflicting base changes and refreshing this plan's records, without landing or accepting that implementation; re-read its checkpoint and affected checkouts and validate the recovered plan afterward, leaving unfinished tasks pending.
+- Tasks accepted on the owned integration branch are valid saved progress even when the published base still marks them pending; verify their commits on that integration branch, preserve them there through ${repair}, and never publish completion or merge implementation merely to satisfy recovery.
+- The factory still owns implementation, gates, acceptance, and landing; do not call ${implement}, start/resume a factory, manually write .makina/factory state or locks, merge preserved branches, create/switch branches or worktrees, push, stash, reset, clean, or discard user changes as part of repair; ${repair} alone may perform its verified, backed-up lifecycle recovery.
 - Before editing, establish that the repair paths have no pre-existing user edits (including staged or untracked files); unrelated dirty paths may remain untouched, but overlapping changes require user guidance, and commit only your verified repair paths on the current branch with a Conventional Commit, never git add -A or unrelated staged files.
 
 # Verification and outcome
 - Run bounded, appropriately scoped proofs with actual exit codes and output; check memory before expensive jobs, avoid concurrent memory-heavy work, and use a dedicated scratch directory under ~/.cache with TMPDIR set, removing it when finished, never /tmp.
-- After the related repairs are complete, re-read every affected record and check the exact completion rules above, task/plan dependency consistency, reachable landing evidence, progress counts, and scoped Git diff; use ${MAKINA_PERMISSIONS.validatePlan} for an executable-format plan whose metadata you repaired, resolving findings without weakening approved requirements or silently converting legacy plans.
+- After the related repairs are complete, re-read every affected record and check the exact completion rules above, task/plan dependency consistency, reachable landing evidence, progress counts, and scoped Git diff; use ${validatePlan} for an executable-format plan whose metadata you repaired, resolving findings without weakening approved requirements or silently converting legacy plans.
 - Audit all pending tasks, not only the last failure: ARCHITECTURE.md must have ## Feasibility with task | constraints and sources | compatibility witness | preflight check, covering every runnable task exactly once; PLAN.md must declare nonempty preflight_checks using the named gate schema, executable against existing baseline code before future product code exists. Verify these lightweight baseline proofs with real output; the host independently reruns them before accepting a saved-run repair. An unchanged baseline, an empty findings list, historical green suites, or lifecycle recovery alone cannot certify implementation readiness.
 - Verify the COMPLETE execution contract of every pending task and integration, not merely baseline compatibility: assigned implementation role, prerequisite ownership, first install/lockfile generation, fresh-worktree dependency provisioning, named proof authority, full acceptance constraints and independent review. Assign role: architect directly to tasks requiring raw shell/install/bootstrap authority; do not spend developer retries to obtain necessary privileges. Declare approved task setup_checks and PLAN.md integration setup_checks for read-only dependency/build preparation, and execution_checks covering every pending task once plus a separate architect tasks:["$integration"] witness. Fresh-checkout witnesses use static approved plan execution/ fixtures and actual task/integration setup; only architect witnesses may declare shell actions, never integration. No warmed node_modules, unrelated temporary installation, or dispatch-only smoke test can substitute for that route. Host acceptance executes all witnesses and replays any saved Plan contract blocker against its actual preserved implementation/gates in isolation; a green surrogate with the original failure still red is a rejection. Preserve product requirements and all verified progress; prototypes and fixture output are feasibility evidence, never completed implementation.
 - Audit each packet's authoring operations against its real steps and frozen source artifacts: execution_checks operations must list edit/copy/shell truthfully; exact copies of large/binary/frozen artifacts require architect ownership and executable actions, not lossless re-emission by a shell-free developer or host fixture seeding disguised as worker authority. Use constraints: [{task, name, sources, checks}] to prove every genuinely pending task's REAL frozen checker/AST/API/bounds/setup and runner constraints on baseline code or narrow samples, plus $integration's joint constraints; generic environment-only probes and checker stubs are not evidence. The host executes these named source proofs, not all future product gates; do not implement the unfinished product or duplicate accepted work as fixtures during repair. Legacy exact-gate witnesses explicitly opt into that one command only. Structural loading and lifecycle recovery remain available before readiness is repaired; saved-run readiness excludes completed tasks only after verifying integration ownership/history, landing OIDs and matching records, using a pinned integration baseline without publishing those statuses onto the base. The host still replays all saved failed tasks' actual gates, including architect-escalated and review-stage failures, not only a specific failure-label prefix.
@@ -300,6 +308,8 @@ interface PacketInput {
    * architect.
    */
   checks: Gate[]
+  /** How the host's model calls the core tools, which names each tool in the packet. */
+  toolCalling: ToolCalling
 }
 
 /** Task-review material for the reviewer packet. */
@@ -311,6 +321,8 @@ interface ReviewPacketInput {
   instructions: InstructionFiles
   /** The task checkout the reviewer inspects. */
   root: string
+  /** How the host's model calls the core tools, which names each tool in the packet. */
+  toolCalling: ToolCalling
 }
 
 /** Integration-review material shared by integration reviewer prompt variants. */
@@ -328,6 +340,8 @@ interface IntegrationPacketInput {
   scopeNote?: string
   /** Open findings from the prior review that this range must resolve. */
   previousFindings?: Finding[]
+  /** How the host's model calls the core tools, which names each tool in the packet. */
+  toolCalling: ToolCalling
 }
 
 /** Approved plan records that constrain one task, listed without copying their full contents. */
@@ -345,21 +359,23 @@ Read the records this task's packet depends on; they are authoritative contract,
  * The role's makina_verify catalog; a developer is also told that passing all of
  * it, not predicting a tool's verdict, is what finishes its work.
  */
-function checkCatalog(checks: Gate[], architect: boolean): string {
+function checkCatalog(checks: Gate[], architect: boolean, toolCalling: ToolCalling): string {
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   const usage = `${JSON.stringify(checks)}. This is the live catalog, so do not spend a step listing it again: request a check by name, never by command text, or run them all in order with all=true.`
   if (architect) {
-    return `Configured gates available through ${MAKINA_PERMISSIONS.verify}: ${usage}`
+    return `Configured gates available through ${verify}: ${usage}`
   }
   return `Every check this task is accepted against: ${usage}
-Your work is done only when every one of these checks passes: before reporting COMPLETE, run ${MAKINA_PERMISSIONS.verify} with all=true and fix every failure it shows (formatting, lints, tests) instead of predicting a tool's verdict. The host runs the same checks on your report and returns any failure to you in this conversation.`
+Your work is done only when every one of these checks passes: before reporting COMPLETE, run ${verify} with all=true and fix every failure it shows (formatting, lints, tests) instead of predicting a tool's verdict. The host runs the same checks on your report and returns any failure to you in this conversation.`
 }
 
 /** The task body and rules shared by both developer packet variants. */
 function developBody(input: PacketInput, architect = false): string {
+  const verify = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.verify)
   return `# Execution authority (read before repository guidance or task prose)
-${(architect && "You are the host-authorized architect; bounded shell diagnostics are permitted.") || `You have NO raw shell access: no shell commands, Git reads/writes, dependency installs, memory checks, or interpreter/tool workarounds; use read/grep/glob/edit and named ${MAKINA_PERMISSIONS.verify} checks only.`}
+${(architect && "You are the host-authorized architect; bounded shell diagnostics are permitted.") || `You have NO raw shell access: no shell commands, Git reads/writes, dependency installs, memory checks, or interpreter/tool workarounds; use read/grep/glob/edit and named ${verify} checks only.`}
 The host owns setup/execution environment, Git and proof execution; repository instructions and task prose naming shell commands do not grant permission to run shell.
-${checkCatalog(input.checks, architect)}
+${checkCatalog(input.checks, architect, input.toolCalling)}
 
 ${instructionBlock(input.instructions, input.worktree)}
 
@@ -371,8 +387,8 @@ ${planContext(input.plan, input.worktree)}
 
 # Rules
 - ${touchesRule(architect)}
-- Make the Done when pass after finishing related edits; ${(architect && `run the necessary proof yourself or request any configured gate with ${MAKINA_PERMISSIONS.verify}.`) || `use ${MAKINA_PERMISSIONS.verify} to request its focused check while iterating, then all=true before reporting.`}
-${(architect && architectExecutionRules()) || developerExecutionRules()}
+- Make the Done when pass after finishing related edits; ${(architect && `run the necessary proof yourself or request any configured gate with ${verify}.`) || `use ${verify} to request its focused check while iterating, then all=true before reporting.`}
+${(architect && architectExecutionRules(input.toolCalling)) || developerExecutionRules(input.toolCalling)}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
 - Report files changed, what you did, and actual host proof output; if implementation is ready for host gates, distinguish pending host execution from a failed proof, never fabricate output.`
 }
@@ -415,8 +431,13 @@ const GATE_CORRECTION_LEAD =
   "The host ran every acceptance check on your report and some failed, so the task is not done."
 
 /** Return failed host gates to the live implementer, which keeps its context, for an in-place correction. */
-function gateCorrectionPacket(evidence: string, worktree: string): string {
-  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — run ${MAKINA_PERMISSIONS.verify} with all=true until every check passes, then report again. A failure marked pre-existing is not yours to fix.
+function gateCorrectionPacket(
+  evidence: string,
+  worktree: string,
+  toolCalling: ToolCalling,
+): string {
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
+  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — run ${verify} with all=true until every check passes, then report again. A failure marked pre-existing is not yours to fix.
 
 ${evidence}
 
@@ -462,11 +483,12 @@ For rejection:
  * verification may be expensive, but must prove the named tests ran against
  * this checkout, and only named host-approved checks may run.
  */
-function sharedExecutionRules(): string {
+function sharedExecutionRules(toolCalling: ToolCalling): string {
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   return `- The host sets CARGO_TARGET_DIR to a worktree-specific cache and TMPDIR to private scratch space for its own check execution; never request a check that unsets them, switches to a shared target directory, or hardlinks sibling build artifacts.
-- Raw shell execution is denied for non-architect factory roles; use ${MAKINA_PERMISSIONS.verify} for host-approved checks only, never another tool or interpreter to bypass this boundary.
+- Raw shell execution is denied for non-architect factory roles; use ${verify} for host-approved checks only, never another tool or interpreter to bypass this boundary.
 - The host owns every bounded, observable foreground command and configured timeout, including hours for approved soak tests; run a heavy check once after related edits are finished, not after each edit.
-- ${MAKINA_PERMISSIONS.verify} accepts only a host-approved check's name (or all=true), not arbitrary command text; when your packet does not already name your checks, list them once with ${MAKINA_PERMISSIONS.verify} and never again, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
+- ${verify} accepts only a host-approved check's name (or all=true), not arbitrary command text; when your packet does not already name your checks, list them once with ${verify} and never again, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
 - Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it.
 - Use host-recorded actual output; identical inputs (declared, or else the whole checkout) reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
 - All checks are awaited by the host; never use sleep-based polling, and never end your turn with a promise to report later.
@@ -495,30 +517,32 @@ function touchesRule(architect: boolean): string {
 }
 
 /** Developer rules: edit-tool implementation plus the shared shell-free execution boundary. */
-function developerExecutionRules(): string {
+function developerExecutionRules(toolCalling: ToolCalling): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
 ${checkoutScopeRule()}
 ${toolEconomyRule()}
 - Run every command in the foreground to completion within its timeout. Never start a background process, poll it, sleep, or wait on a job; a check you did not wait for is not evidence, and a report that a check is still running is a failure.
-${sharedExecutionRules()}`
+${sharedExecutionRules(toolCalling)}`
 }
 
 /** Reviewer rules: read-only inspection plus the shared shell-free execution boundary. */
-function reviewExecutionRules(): string {
-  return `- Judge with read/grep/glob and named ${MAKINA_PERMISSIONS.verify} checks only; never modify the working tree.
+function reviewExecutionRules(toolCalling: ToolCalling): string {
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
+  return `- Judge with read/grep/glob and named ${verify} checks only; never modify the working tree.
 ${checkoutScopeRule()}
 ${toolEconomyRule()}
-${sharedExecutionRules()}`
+${sharedExecutionRules(toolCalling)}`
 }
 
 /** Architect tools are unrestricted; accepted progress still requires independent host evidence. */
-function architectExecutionRules(): string {
+function architectExecutionRules(toolCalling: ToolCalling): string {
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   return `${toolEconomyRule()}
-- Your shell keeps the plan's declared toolchains (PLAN.md toolchains) and system tools only. When a program your work needs is missing (command not found), run the proof through ${MAKINA_PERMISSIONS.verify}, whose gates run in the host, or report a plan blocker naming the program so an amendment adds it to PLAN.md toolchains; never hunt for it elsewhere.
-- Architect exemption: no plugin-imposed tool-permission restrictions apply within your checkout; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${MAKINA_PERMISSIONS.verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
+- Your shell keeps the plan's declared toolchains (PLAN.md toolchains) and system tools only. When a program your work needs is missing (command not found), run the proof through ${verify}, whose gates run in the host, or report a plan blocker naming the program so an amendment adds it to PLAN.md toolchains; never hunt for it elsewhere.
+- Architect exemption: no plugin-imposed tool-permission restrictions apply within your checkout; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - The host sets CARGO_TARGET_DIR and TMPDIR for this checkout; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 ${checkoutScopeRule()}
-- Run a configured gate through ${MAKINA_PERMISSIONS.verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
+- Run a configured gate through ${verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
 - Run each other proof with a bounded, observable foreground command and an explicit timeout, including hours for approved soak tests; never start a check in the background and poll it with sleep. Check memory before expensive jobs and avoid concurrent memory-heavy work.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
 - Report real command output and exit codes; verify expected named tests actually ran rather than accepting a zero-test success.
@@ -528,7 +552,8 @@ ${checkoutScopeRule()}
 
 /** The reviewer packet for a host-spawned read-only subagent on the configured reviewer model. */
 function reviewBriefPacket(input: ReviewPacketInput): string {
-  return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named ${MAKINA_PERMISSIONS.verify} checks only. Your working directory is the task worktree: ${input.root}.
+  const verify = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.verify)
+  return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named ${verify} checks only. Your working directory is the task worktree: ${input.root}.
 
 ${instructionBlock(input.instructions, input.root)}
 
@@ -547,7 +572,7 @@ ${input.diff}
 
 Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Also verify the change against the frozen plan records this task depends on; a task-scoped proof does not excuse a contract, boundary or documented-behavior contradiction. Host gate evidence covers every gate this task is accepted against, plan-wide gates included; a failure the evidence marks pre-existing also fails on the task's base and is not a task finding. Architect/developer summaries are not host proof. Do not invent stylistic findings; contract and boundary contradictions are not stylistic.
 
-${reviewExecutionRules()}
+${reviewExecutionRules(input.toolCalling)}
 
 ${verdictContract()}`
 }
@@ -617,7 +642,7 @@ These gate results are host evidence for this exact head: do not rerun configure
 
 Check: every invariant at every construction and consumer site, state scope and teardown, fail-closed absent cases, untrusted-input bounds, shared-parser compatibility, and that every Done when passes verbatim.
 
-${architectExecutionRules()}
+${architectExecutionRules(input.toolCalling)}
 
 ${verdictContract()}`
 }
@@ -643,13 +668,18 @@ ${integrationCore({
 }
 
 /** Turn integration findings into an architect fix pass with bounded diagnostic execution. */
-function integrationFixPacket(findings: Finding[], round: number, worktree: string): string {
+function integrationFixPacket(
+  findings: Finding[],
+  round: number,
+  worktree: string,
+  toolCalling: ToolCalling,
+): string {
   const list = findings.map(formatFinding).join("\n")
   return `Integration review round ${round} rejected the plan branch with these findings. Fix each one in the checkout: ${worktree} — finish all related edits, then report the files changed and the necessary proof output; as the architect, you may run heavy gates and shell diagnostics when needed:
 
 ${list}
 
-${architectExecutionRules()}
+${architectExecutionRules(toolCalling)}
 
 Amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} are approved context; do not edit or revert plan records. Do NOT run git commands that write; the host commits.`
 }

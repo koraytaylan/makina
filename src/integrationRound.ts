@@ -967,6 +967,7 @@ async function integrationReviewPacket(options: {
     diff: await diffOmittingLockfiles(worktree, base, head),
     previousFindings,
     scopeNote,
+    toolCalling: deps.toolCalling,
   })
   return { packet }
 }
@@ -1007,6 +1008,7 @@ async function finalIntegrationVerdict(input: {
     instructions,
     gatesOutput,
     previousFindings: progress.openFindings,
+    toolCalling: deps.toolCalling,
   })
   const id = sha256Hex(packet)
   const started = Date.now()

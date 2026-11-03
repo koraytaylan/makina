@@ -513,7 +513,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
 /**
  * The implementation brief for the task's current owner: the architect
  * takeover packet once the architect owns implementation, otherwise the
- * developer brief, both naming the owner's own makina_verify check catalog.
+ * developer brief, both naming the owner's own verification check catalog on its host.
  * Ordinary implementation and conflict resolution share this one choice.
  */
 function implementationBrief(context: TaskRunContext): string {
@@ -525,6 +525,7 @@ function implementationBrief(context: TaskRunContext): string {
     worktree,
     instructions,
     checks: implementationChecks(context, role),
+    toolCalling: deps.toolCalling,
   }
   if (role === "architect") {
     return architectTakeoverPacket(input)
@@ -1392,7 +1393,7 @@ async function correctGatesInSession(
   )
   const turn = await implementationTurn(
     state,
-    gateCorrectionPacket(evidence, context.worktree),
+    gateCorrectionPacket(evidence, context.worktree, deps.toolCalling),
     tstate.implementation?.instructions ?? "",
   )
   if ("progress" in turn) {
@@ -1716,6 +1717,7 @@ function taskReviewPacket(context: TaskRunContext, diff: string, instructions: s
     diff,
     instructions: context.instructions,
     root: context.worktree,
+    toolCalling: context.deps.toolCalling,
   })
   const evidence =
     context.gatesOutput ||

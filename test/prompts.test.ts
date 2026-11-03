@@ -7,6 +7,7 @@ import {
   collectInstructionFiles,
   developBriefPacket,
   developerFailurePacket,
+  gateCorrectionPacket,
   integrationBriefPacket,
   integrationFinalReviewPacket,
   integrationFixPacket,
@@ -47,9 +48,23 @@ const plan: Plan = {
   tasks: [task],
 }
 const instructions = { agreements: [], readmes: [] }
-const input = { plan, task, instructions, worktree: "/repo/task", checks: [] }
+const input = {
+  plan,
+  task,
+  instructions,
+  worktree: "/repo/task",
+  checks: [],
+  toolCalling: "code-mode" as const,
+}
 const packets = {
-  task: reviewBriefPacket({ plan, task, diff: "", instructions, root: "/repo" }),
+  task: reviewBriefPacket({
+    plan,
+    task,
+    diff: "",
+    instructions,
+    root: "/repo",
+    toolCalling: "code-mode",
+  }),
   integration: integrationBriefPacket({
     plan,
     worktree: "/repo",
@@ -57,6 +72,7 @@ const packets = {
     head: "head",
     instructions,
     gatesOutput: "gate 'proof' -> exit 0",
+    toolCalling: "code-mode",
   }),
   retry: verdictRetryPacket(),
 }
@@ -184,7 +200,7 @@ test("plan amendment packets refuse an empty escalation", () => {
 test("integration fix passes and re-reviews render every finding field losslessly", () => {
   const bullet =
     "- [blocker] Criterion contradicts the frozen contract (docs/plans/0001-add-proof/ARCHITECTURE.md) — fix: Lower the INV-1 bound to the inner width — note: INV-1 bound exceeds the frame"
-  expect(integrationFixPacket([finding], 1, "/repo")).toContain(bullet)
+  expect(integrationFixPacket([finding], 1, "/repo", "code-mode")).toContain(bullet)
   const review = integrationBriefPacket({
     plan,
     worktree: "/repo",
@@ -192,6 +208,7 @@ test("integration fix passes and re-reviews render every finding field losslessl
     head: "head",
     instructions,
     gatesOutput: "",
+    toolCalling: "code-mode",
     previousFindings: [finding, { title: "Untitled severity" }],
   })
   expect(review).toContain(bullet)
@@ -206,6 +223,7 @@ test("integration reviews show a supplied diff and never an empty diff fence", (
     head: "head",
     instructions,
     gatesOutput: "",
+    toolCalling: "code-mode",
     diff: "+added line",
   })
   expect(withDiff).toContain("```diff\n+added line\n```")
@@ -217,6 +235,7 @@ test("integration reviews show a supplied diff and never an empty diff fence", (
     head: "head",
     instructions,
     gatesOutput: "",
+    toolCalling: "code-mode",
   })
   expect(final).not.toMatch(EMPTY_DIFF_FENCE)
   expect(final).not.toContain("supplied diff")
@@ -232,6 +251,7 @@ test("the final integration review names minor findings as its only follow-up ch
     head: "head",
     instructions,
     gatesOutput: "",
+    toolCalling: "code-mode",
   })
   expect(final).toContain(
     'Report an unrelated pre-existing observation as a REJECT finding with severity "minor"',
@@ -250,7 +270,7 @@ test("integration review treats a recorded amendment as approved plan context", 
   expect(packets.integration).toContain(
     "every amendment is recorded in AUTHORIZATION.md and committed by the host",
   )
-  expect(integrationFixPacket([], 1, "/repo")).toContain(
+  expect(integrationFixPacket([], 1, "/repo", "code-mode")).toContain(
     "Amendments recorded in the plan's AUTHORIZATION.md are approved context",
   )
   expect(packets.integration).toContain("supersedes the earlier criterion")
@@ -261,7 +281,7 @@ test("integration review treats a recorded amendment as approved plan context", 
 })
 
 test("repair agents keep local usernames out of document paths", () => {
-  const packet = repairPacket({ root: "/repo", instructions: "" })
+  const packet = repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })
   expect(packet).toContain("prefer repository-relative paths")
   expect(packet).toContain("abbreviate the home directory as ~")
   expect(packet).toContain("keep actual filesystem/tool paths unchanged")
@@ -475,12 +495,12 @@ test("every factory role packet asks for batched independent lookups, and repair
     architectTakeoverPacket(input),
     packets.task,
     packets.integration,
-    repairPacket({ root: "/repo", instructions: "" }),
+    repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" }),
   ]
   for (const packet of roles) {
     expect(packet).toContain("parallel tool calls in one step")
   }
-  expect(repairPacket({ root: "/repo", instructions: "" })).toContain(
+  expect(repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })).toContain(
     "do not read the Makina plugin's or the host application's own source",
   )
 })
@@ -492,7 +512,7 @@ test("every factory role packet states its checkout-only scope once", () => {
     architectTakeoverPacket(input),
     packets.task,
     packets.integration,
-    repairPacket({ root: "/repo", instructions: "" }),
+    repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" }),
   ]
   for (const packet of roles) {
     expect(packet.split(scope)).toHaveLength(2)
@@ -505,4 +525,45 @@ test("a developer packet names its live check catalog, so it never asks for a li
   expect(developer).toContain("This is the live catalog, so do not spend a step listing it again")
   expect(developer).not.toContain("List the live catalog")
   expect(packets.task).toContain("list them once with")
+})
+
+test("code-mode packets name each core tool by its permission, as that host registers it", () => {
+  expect(developBriefPacket(input)).toContain("run makina_verify with all=true")
+  expect(gateCorrectionPacket("proof -> exit 1", "/repo/task", "code-mode")).toContain(
+    "run makina_verify with all=true until every check passes",
+  )
+  expect(repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })).toContain(
+    "use makina_validate_plan for an executable-format plan",
+  )
+})
+
+test("direct-host packets name every core tool by its bare MCP name and never by its permission name", () => {
+  const direct = { ...input, toolCalling: "direct" as const }
+  const developer = developBriefPacket(direct)
+  expect(developer).toContain("run verify with all=true and fix every failure")
+  expect(developer).toContain("use verify to request its focused check while iterating")
+  const architect = architectTakeoverPacket(direct)
+  expect(architect).toContain("request any configured gate with verify")
+  expect(gateCorrectionPacket("proof -> exit 1", "/repo/task", "direct")).toContain(
+    "run verify with all=true until every check passes",
+  )
+  const review = reviewBriefPacket({
+    plan,
+    task,
+    diff: "",
+    instructions,
+    root: "/repo",
+    toolCalling: "direct",
+  })
+  expect(review).toContain("request named verify checks only")
+  expect(integrationFixPacket([finding], 1, "/repo", "direct")).toContain(
+    "run the proof through verify",
+  )
+  const repair = repairPacket({ root: "/repo", instructions: "", toolCalling: "direct" })
+  expect(repair).toContain("use repair with the named plan to recover the saved baseline")
+  expect(repair).toContain("use validate_plan for an executable-format plan")
+  expect(repair).toContain("do not call implement,")
+  for (const packet of [developer, architect, review, repair]) {
+    expect(packet).not.toContain("makina_")
+  }
 })

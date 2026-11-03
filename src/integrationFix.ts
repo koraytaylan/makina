@@ -100,7 +100,7 @@ async function runIntegrationFixBatches(
   )
   // Batches edit the same checkout and must finish in order.
   await forEachSequentially(batches, async (batch, index) => {
-    const packet = integrationFixPacket(batch, round, integrationWorktree)
+    const packet = integrationFixPacket(batch, round, integrationWorktree, deps.toolCalling)
     const request = await boundedIntegrationFix({
       packet: `${packet}\n\n${scope}`,
       worktree: integrationWorktree,

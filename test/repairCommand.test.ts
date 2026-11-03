@@ -1111,7 +1111,11 @@ test.each(["cancellation", "plugin unload"])(
 )
 
 test("the repair contract retains evidence, completion, lifecycle, and user-work boundaries", () => {
-  const packet = repairPacket({ root: "/repo", instructions: "check 18 against 17" })
+  const packet = repairPacket({
+    root: "/repo",
+    instructions: "check 18 against 17",
+    toolCalling: "code-mode",
+  })
   for (const rule of [
     "PLAN.md (or legacy SCOPE.md)",
     "missing or malformed records as findings",
