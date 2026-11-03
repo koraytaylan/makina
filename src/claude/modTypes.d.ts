@@ -6,6 +6,8 @@
  * spikes confirmed on Claude Code 2.1.312.
  */
 
+import type { ClaudeCommandSpec } from "./commandCatalog.ts"
+
 /** Events the mod hooks, keyed by name. */
 interface ModEvents {
   readonly "session.start": ModSessionStart
@@ -84,16 +86,9 @@ interface ModPrompt {
   submit: (input: { readonly text: string }) => Promise<ModSubmitResult>
 }
 
-/** A slash command the plugin registers: its name and help text, and an optional argument hint. */
-interface ModCommandSpec {
-  readonly name: string
-  readonly description: string
-  readonly argumentHint?: string
-}
-
 /** Command services: `register` lists a slash command with Claude Code. */
 interface ModCommand {
-  readonly register: (spec: ModCommandSpec) => Promise<unknown>
+  readonly register: (spec: ClaudeCommandSpec) => Promise<unknown>
 }
 
 /** Turn services: `abort` cancels one model turn by its id. */
