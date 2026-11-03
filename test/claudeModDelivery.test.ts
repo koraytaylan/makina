@@ -4,6 +4,7 @@ import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
+  BRIDGE_STATUS_TOOL,
   type BridgeJson,
   type HostRequest,
   isWithinPayloadBound,
@@ -44,6 +45,9 @@ type TurnStepHandler = (
   next: (event: { readonly effort: string }) => AsyncGenerator<unknown, unknown, undefined>,
 ) => AsyncGenerator<unknown, unknown, undefined>
 
+/** The status line host_status answers with in these tests, which a status tick must pin. */
+const STATUS_LINE = "makina: 1 plan, idle"
+
 /** A signal that stays live for the whole test, as the loop passes its session signal to applyRequest. */
 const LIVE_SIGNAL = new AbortController().signal
 
@@ -55,6 +59,7 @@ function deliveryHarness(
   const toasts: string[] = []
   const prompts: string[] = []
   const requests: string[] = []
+  const statuses: (string | undefined)[] = []
   let invalidations = 0
   const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
   const $ = {
@@ -70,6 +75,9 @@ function deliveryHarness(
         if (tool === BRIDGE_COMMAND_TOOL) {
           requests.push(String(args.args))
         }
+        if (tool === BRIDGE_STATUS_TOOL) {
+          return Promise.resolve(toolResult({ ok: true, statusLine: STATUS_LINE }))
+        }
         return Promise.resolve(toolResult({ ok: true, changed: true }))
       },
     },
@@ -81,7 +89,9 @@ function deliveryHarness(
       toast: (text: string) => {
         toasts.push(text)
       },
-      status: () => undefined,
+      status: (text: string | undefined) => {
+        statuses.push(text)
+      },
       open: () => Promise.resolve({ isPlaced: false }),
       panes: () => Promise.resolve([]),
       invalidate: () => {
@@ -104,7 +114,7 @@ function deliveryHarness(
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
   }
-  return { $, logs, toasts, prompts, calls, requests, invalidations: () => invalidations }
+  return { $, logs, toasts, prompts, calls, requests, statuses, invalidations: () => invalidations }
 }
 
 /** A request as the loop delivers it, carrying a payload of the given shape. */
@@ -266,6 +276,7 @@ test.each([
 test("a status tick pins its line, re-reads the progress band and invalidates the render hook once", async () => {
   const h = deliveryHarness()
   await refreshStatus(h.$, LIVE_SIGNAL)
+  expect(h.statuses).toEqual([STATUS_LINE])
   expect(h.requests).toEqual([BAND_REQUEST_ARGUMENT])
   expect(h.invalidations()).toBe(1)
 })
