@@ -147,7 +147,16 @@ test("the engine serves the core tools, including verify, and lists every core c
   )
   try {
     const served = parts.tools().map((definition) => toMcpTool(definition).name)
-    expect([...served].sort(compareCodeUnits)).toEqual([...CORE_TOOL_NAMES])
+    // repair_feedback is left out: its only admission path is the /makina-repair command, which this host does not register.
+    expect([...served].sort(compareCodeUnits)).toEqual([
+      "config",
+      "implement",
+      "plan",
+      "repair",
+      "task",
+      "validate_plan",
+      "verify",
+    ])
     for (const definition of parts.tools()) {
       const permission: string | undefined = definition.permission
       if (permission !== undefined) {

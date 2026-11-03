@@ -1582,15 +1582,19 @@ async function loadRunTarget(
 /** Every model-facing tool, in registration order. */
 function makinaTools(workflows: PluginWorkflows, toolCalling: ToolCalling): MakinaTool[] {
   const { api, log, planning, repairs } = workflows
-  return [
+  const tools = [
     validatePlanToolDefinition(api),
     planningToolDefinition(api, planning, toolCalling),
     configToolDefinition(api, log),
     implementToolDefinition(workflows),
     taskToolDefinition(api),
     repairToolDefinition(api),
-    repairFeedbackToolDefinition(api, repairs),
   ]
+  // repair_feedback is admitted only by the /makina-repair spawn, a command the direct host does not register.
+  if (toolCalling === "direct") {
+    return tools
+  }
+  return [...tools, repairFeedbackToolDefinition(api, repairs)]
 }
 
 /** Keep a long tool call observable without changing its result or host authority. */
