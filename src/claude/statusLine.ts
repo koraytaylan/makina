@@ -4,6 +4,7 @@
  * the mod never decides a run's state.
  */
 
+import { PRODUCT_NAME } from "../commandText.ts"
 import { checkoutRoot, REASON_RUN_STATES, RUN_STATE_LABELS } from "../dashboard.ts"
 import { truncateReason } from "../dashboardWaves.ts"
 import { printableExcerpt } from "../excerpt.ts"
@@ -15,7 +16,7 @@ import {
 import { MAX_STATUS_LINE_CHARACTERS } from "./bridgeProtocol.ts"
 
 /** Status line of a session with no run to show. */
-const IDLE_STATUS_LINE = "makina: idle"
+const IDLE_STATUS_LINE = `${PRODUCT_NAME}: idle`
 
 /** Separator between the parts of a status line. */
 const STATUS_SEPARATOR = " · "
@@ -32,7 +33,7 @@ function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress === undefined) {
     return IDLE_STATUS_LINE
   }
-  const parts = [`makina: ${RUN_STATE_LABELS[progress.phase]}`, renderProgress(progress)]
+  const parts = [`${PRODUCT_NAME}: ${RUN_STATE_LABELS[progress.phase]}`, renderProgress(progress)]
   if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
     parts.push(truncateReason(progress.reason))
   }

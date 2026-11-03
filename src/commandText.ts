@@ -26,6 +26,9 @@ const APPROVE_COMMAND_NAME = "makina-approve"
 const REPAIR_COMMAND_NAME = "makina-repair"
 
 /** `/makina`, the summary and dashboard command both hosts show; its paging footer names it. */
+/** The product's name as a person reads it at the start of a line: the status, band and transcript prefixes. */
+const PRODUCT_NAME = "makina"
+
 const SUMMARY_COMMAND_NAME = "makina"
 
 /** `/makina-config`, the factory settings editor. */
@@ -95,6 +98,7 @@ export {
   LAND_STRATEGY_CONFIG_KEY,
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
+  PRODUCT_NAME,
   REPAIR_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,

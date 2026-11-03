@@ -5,6 +5,7 @@
  * mod can load it inside Claude's hook loader.
  */
 
+import { PRODUCT_NAME } from "../commandText.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import { isPlainJsonObject } from "../record.ts"
 
@@ -168,7 +169,10 @@ const MAX_STATUS_LINE_CHARACTERS = 300
  * bounded to the status line size, so the mod and the engine both pin the same text.
  */
 function statusUnavailableLine(cause: string): string {
-  return printableExcerpt(`makina: status unavailable: ${cause}`, MAX_STATUS_LINE_CHARACTERS)
+  return printableExcerpt(
+    `${PRODUCT_NAME}: status unavailable: ${cause}`,
+    MAX_STATUS_LINE_CHARACTERS,
+  )
 }
 
 /** Name of the held-poll bridge tool; its calls get their own admission lane. */

@@ -10,7 +10,7 @@
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
-import { STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
+import { PRODUCT_NAME, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableText } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
@@ -84,9 +84,6 @@ const TOAST_CHARACTERS = 200
  */
 const MAX_DROP_REASON_CHARACTERS = 512
 
-/** Transcript line prefix for everything the mod shows the person. */
-const MOD_LOG_PREFIX = "makina"
-
 /** Name of the handler the mod records on every applied request, so the engine can attribute its ack. */
 const MOD_HANDLER = "makina-mod"
 
@@ -103,7 +100,7 @@ const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPane"
 const DASHBOARD_PANE_OPENED_TEXT = "Makina dashboard pane is open."
 
 /** The line the pane shows when the engine's pane model cannot be read. */
-const PANE_UNREADABLE_TEXT = "makina: dashboard data could not be read"
+const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
 
 /** The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane. */
 interface PaneHolder {
@@ -285,7 +282,7 @@ function registerCommands($: ModHookContext): void {
  * prefix. Every control and line break becomes a space, so the whole text stays on the line.
  */
 function logTranscript($: ModHookContext, text: string): void {
-  $.ui.log(`${MOD_LOG_PREFIX}: ${printableText(text)}`, { to: "transcript" })
+  $.ui.log(`${PRODUCT_NAME}: ${printableText(text)}`, { to: "transcript" })
 }
 
 /**
@@ -673,7 +670,6 @@ export {
   DASHBOARD_PANE_OPENED_TEXT,
   MAX_DROP_REASON_CHARACTERS,
   MOD_HANDLER,
-  MOD_LOG_PREFIX,
   pluginMcpToolName,
   postFacts,
   SUPERSEDED_LOOP_TEXT,

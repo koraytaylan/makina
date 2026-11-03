@@ -9,11 +9,12 @@
  * An active run shows its bounded line and, when its plan state is unreadable, a line naming that.
  */
 
+import { PRODUCT_NAME } from "../commandText.ts"
 import type { BandReading } from "./bandModel.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
 
 /** The line the band shows when the engine's band reply cannot be read, so no stale band is drawn as current. */
-const UNAVAILABLE_TEXT = "makina: run progress could not be read"
+const UNAVAILABLE_TEXT = `${PRODUCT_NAME}: run progress could not be read`
 
 /** The band's tree for one reading, or undefined when the band draws nothing (no reading yet, or no active run). */
 function progressBandTree(
