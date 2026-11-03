@@ -63,7 +63,8 @@ function mainChatOnlyRefusal(name: string): string {
 }
 
 /** Transcript text of a loop that another poll superseded; the mod restarts it under a new id. */
-const SUPERSEDED_LOOP_TEXT = "bridge loop superseded by another poll; restarting"
+const SUPERSEDED_LOOP_TEXT =
+  "the connection to Claude Code was taken over by a newer one and is reconnecting"
 
 /** Radix of the random loop id, and the offset that drops the leading "0." of the random fraction. */
 const LOOP_ID_RADIX = 36
@@ -403,7 +404,10 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
       }
     },
     (error: unknown) => {
-      logTranscript($, `bridge loop stopped: ${reportedText(errorMessage(error))}`)
+      logTranscript(
+        $,
+        `lost the connection to Claude Code and stopped: ${reportedText(errorMessage(error))}; reload the plugin to reconnect`,
+      )
     },
   )
 }
@@ -430,7 +434,7 @@ async function settleHeldPoll($: ModHookContext, signal: AbortSignal): Promise<v
     failure = reportedText(errorMessage(error))
   }
   if (failure !== undefined) {
-    logTranscript($, `session end could not settle the held poll: ${failure}`)
+    logTranscript($, `could not close the connection to Claude Code at session end: ${failure}`)
   }
 }
 
@@ -584,10 +588,12 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
 async function readBridgeToken($: ModHookContext): Promise<string> {
   const token = (await $.fs.read(`${$.plugin.root}/${BRIDGE_TOKEN_RELATIVE_PATH}`)).trim()
   if (token === "") {
-    throw new Error("bridge credential file is empty")
+    throw new Error("the Claude Code connection credential file is empty")
   }
   if (token.length > MAX_BRIDGE_TOKEN_LENGTH) {
-    throw new Error(`bridge credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`)
+    throw new Error(
+      `the Claude Code connection credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+    )
   }
   return token
 }

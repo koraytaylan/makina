@@ -148,7 +148,7 @@ test("an apply that rejects is never acked, and the redelivered request is appli
   expect(attempts).toBe(2)
   expect(h.log.replies).toEqual([{ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN }])
   expect(h.log.reports).toEqual([
-    `bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: prompt not accepted`,
+    `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: prompt not accepted`,
   ])
 })
 

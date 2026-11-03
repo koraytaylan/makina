@@ -65,7 +65,7 @@ test("an empty credential file is reported as a retry, and the loop sends no pol
   })
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
-    `${PRODUCT_NAME}: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is empty`,
+    `${PRODUCT_NAME}: lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: the Claude Code connection credential file is empty`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])
@@ -82,7 +82,7 @@ test("an over-long credential file is refused as a retry, and the loop sends no 
   })
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
-    `${PRODUCT_NAME}: bridge loop retrying in ${BRIDGE_RETRY_BACKOFF_MS} ms: bridge credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+    `${PRODUCT_NAME}: lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: the Claude Code connection credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])

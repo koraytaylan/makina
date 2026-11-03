@@ -256,7 +256,7 @@ test("a run of unreadable host_poll replies stops the loop with one report, not 
   expect(await run(h.ports)).toBe("malformed")
   expect(h.log.polls).toHaveLength(MALFORMED_RUN)
   expect(h.log.sleeps).toEqual(BACKOFF_SERIES_MS.slice(0, MALFORMED_RUN - 1))
-  expect(h.log.reports.at(-1)).toContain("reload the plugin to restart the bridge")
+  expect(h.log.reports.at(-1)).toContain("reload the plugin to reconnect")
   expect(bridgeToolNamesIn(h.log.reports.at(-1))).toEqual([])
 })
 
@@ -296,7 +296,7 @@ test("a retry report bounds the failed error's text, so one long error never bec
   const h = scriptedPorts({ polls: [new Error(longError), CLOSED] })
   expect(await run(h.ports)).toBe("closed")
   const report = h.log.reports[0] ?? ""
-  expect(report.startsWith("bridge loop retrying in ")).toBe(true)
+  expect(report.startsWith("lost the connection to Claude Code and is reconnecting in ")).toBe(true)
   const detail = report.slice(report.indexOf(": ") + 2)
   expect(detail.length).toBeLessThanOrEqual(MAX_REPORTED_ERROR_CHARACTERS)
   expect(detail).toContain("characters omitted")

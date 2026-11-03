@@ -287,14 +287,16 @@ async function recoverFromFailure(
     failures.malformed += 1
     if (failures.malformed === MAX_MALFORMED_POLL_REPLIES) {
       options.ports.report(
-        `engine poll reply is unreadable (${reportedText(errorMessage(error))}); reload the plugin to restart the bridge`,
+        `received unreadable replies too many times in a row (${reportedText(errorMessage(error))}); reload the plugin to reconnect`,
       )
       return "malformed"
     }
   }
   failures.consecutive += 1
   const delay = retryDelayMs(failures.consecutive)
-  options.ports.report(`bridge loop retrying in ${delay} ms: ${reportedText(errorMessage(error))}`)
+  options.ports.report(
+    `lost the connection to Claude Code and is reconnecting in ${delay} ms: ${reportedText(errorMessage(error))}`,
+  )
   await options.ports.sleep(delay, options.signal)
   return REPEAT
 }

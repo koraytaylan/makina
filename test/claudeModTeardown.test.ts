@@ -53,7 +53,9 @@ test("a failed session-end settle is reported on the transcript", async () => {
     attempts: POLL_ATTEMPTS,
     intervalMs: POLL_INTERVAL_MS,
   })
-  expect(ctx.logs).toEqual(["makina: session end could not settle the held poll: transport gone"])
+  expect(ctx.logs).toEqual([
+    "makina: could not close the connection to Claude Code at session end: transport gone",
+  ])
 })
 
 test("a refused session-end settle is reported on the transcript with its reason", async () => {
@@ -76,7 +78,7 @@ test("a refused session-end settle is reported on the transcript with its reason
   })
   expect(ctx.calls).toHaveLength(2)
   expect(ctx.logs).toEqual([
-    "makina: session end could not settle the held poll: bridge credential rejected",
+    "makina: could not close the connection to Claude Code at session end: bridge credential rejected",
   ])
 })
 
@@ -121,5 +123,7 @@ test("session.end cancels a pending backoff timer and stops the loop silently", 
   expect(ctx.timers[0]).toMatchObject({ ms: BRIDGE_RETRY_BACKOFF_MS, cancelled: false })
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
   expect(ctx.timers[0].cancelled).toBe(true)
-  expect(ctx.logs.some((line) => line.includes("bridge loop stopped"))).toBe(false)
+  expect(
+    ctx.logs.some((line) => line.includes("lost the connection to Claude Code and stopped")),
+  ).toBe(false)
 })
