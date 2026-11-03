@@ -8,6 +8,7 @@ import {
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_DESCRIPTION,
 } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { startMakina } from "../src/plugin.ts"
@@ -24,17 +25,11 @@ test("the shared kill-switch and settings command names keep the spelling both h
   expect(MODEL_RESET_COMMAND_NAME).toBe("makina-model-reset")
 })
 
-const STOP_PLAN_DESCRIPTION_LEAD = `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed `
-
-test(`each host's stop-plan description names its own /${STOP_COMMAND_NAME} confirmation: a dialog on OpenCode, a dialog or --yes on Claude Code`, () => {
-  expect(STOP_PLAN_COMMAND_TEXT.opencodeDescription).toBe(
-    `${STOP_PLAN_DESCRIPTION_LEAD}in a dialog on OpenCode.`,
-  )
+test(`the stop-plan description names the /${STOP_COMMAND_NAME} confirmation of the second host: a dialog first in an interactive session, --yes otherwise`, () => {
   expect(STOP_PLAN_COMMAND_TEXT.claudeDescription).toBe(
-    `${STOP_PLAN_DESCRIPTION_LEAD}with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
+    `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
   )
   expect(CONFIRM_FLAG).toBe("--yes")
-  expect(STOP_PLAN_COMMAND_TEXT.opencodeDescription).not.toContain("interactive")
 })
 
 test("each command name and description is defined once across the core and the mod catalog, and the mod catalog matches the core text", async () => {

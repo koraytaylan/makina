@@ -8,6 +8,7 @@ import {
   INIT_COMMAND_TEXT,
   PLAN_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_DESCRIPTION,
 } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
@@ -758,7 +759,7 @@ test("the OpenCode host registers the stop-plan command with its dialog confirma
   const disposePlugin = await setupMakina(withPluginHooks(context).context)
   try {
     expect(commands.get(STOP_PLAN_COMMAND_TEXT.name)?.description).toBe(
-      STOP_PLAN_COMMAND_TEXT.opencodeDescription,
+      `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
     )
   } finally {
     await disposePlugin()

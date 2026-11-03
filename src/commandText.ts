@@ -1,28 +1,27 @@
 /**
  * The slash command names both hosts define (`/makina-stop`, `/makina-config` and `/makina-model-reset`),
  * and the name and help text of the commands both hosts show (`/makina-init`, with one text, and
- * `/makina-stop-plan`, with one text per host confirmation). The core registration in plugin.ts, the
- * OpenCode TUI and the Claude mod catalog (claude/commandCatalog.ts) read these, so each name and text
- * is defined once. The factory settings `/makina-config` edits are defined here too, with the config
- * tool's description. Pure constants and one pure text helper, importing only the pure types module, so
- * the mod can load them inside Claude's loader.
+ * `/makina-stop-plan`, with one text per host confirmation). The core registration in plugin.ts and
+ * each host's adapter read these, so each name and text is defined once. The factory settings
+ * `/makina-config` edits are defined here too, with the config tool's description. Pure constants and
+ * one pure text helper, importing only the pure types module, so the mod's host loader can load them.
  */
 
 import { DEFAULT_BASE_BRANCH } from "./types.ts"
 
-/** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode and in an interactive Claude Code session, `--yes` otherwise. */
+/** `/makina-stop`, the kill switch: confirmed by a dialog where the host offers one, `--yes` otherwise. */
 const STOP_COMMAND_NAME = "makina-stop"
 
-/** `/makina-implement`, the OpenCode implementation command; its prefix is parsed from this name. */
+/** `/makina-implement`, the implementation command; its prefix is parsed from this name. */
 const IMPLEMENT_COMMAND_NAME = "makina-implement"
 
-/** `/makina-plan`, the OpenCode planning command; its prefix is parsed from this name. */
+/** `/makina-plan`, the planning command; its prefix is parsed from this name. */
 const PLAN_COMMAND_NAME = "makina-plan"
 
-/** `/makina-approve`, the OpenCode approval command; its prefix is parsed from this name. */
+/** `/makina-approve`, the approval command; its prefix is parsed from this name. */
 const APPROVE_COMMAND_NAME = "makina-approve"
 
-/** `/makina-repair`, the OpenCode repair command; its prefix is parsed from this name. */
+/** `/makina-repair`, the repair command; its prefix is parsed from this name. */
 const REPAIR_COMMAND_NAME = "makina-repair"
 
 /** The product's name as a person reads it at the start of a line: the status, band and transcript prefixes. */
@@ -64,7 +63,7 @@ const INIT_COMMAND_TEXT = {
   description: `Initialize this folder or a relative/absolute path, commit the scaffold on ${DEFAULT_BASE_BRANCH}, and say where to open the session.`,
 } as const
 
-/** The flag a destructive command needs before it acts when no dialog confirms it (a non-interactive Claude Code session). */
+/** The flag a destructive command needs before it acts when no dialog confirms it (a session with no dialog). */
 const CONFIRM_FLAG = "--yes"
 
 /** The argument hint of `/makina-stop-plan`: its plan is required, so a bare command stops nothing. */
@@ -75,13 +74,12 @@ const STOP_PLAN_EXAMPLE_ARGUMENT = "1"
 
 /**
  * `/makina-stop-plan`, which the core registers and the mod catalog lists. Each host shows only its own
- * `/makina-stop` confirmation: a dialog on OpenCode, a dialog first in an interactive Claude Code session and `--yes` otherwise.
+ * `/makina-stop` confirmation clause, which each host appends.
  */
 const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed`
 
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
-  opencodeDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
   claudeDescription: `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
 } as const
 
@@ -103,6 +101,7 @@ export {
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_DESCRIPTION,
   STOP_PLAN_EXAMPLE_ARGUMENT,
   SUMMARY_COMMAND_NAME,
 }
