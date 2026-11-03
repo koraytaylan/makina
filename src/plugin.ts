@@ -44,6 +44,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_DESCRIPTION,
   STOP_PLAN_EXAMPLE_ARGUMENT,
   SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
@@ -2384,7 +2385,7 @@ function stopPlanDescription(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return STOP_PLAN_COMMAND_TEXT.claudeDescription
   }
-  return STOP_PLAN_COMMAND_TEXT.openCodeDescription
+  return `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`
 }
 
 /** Resolve the active plan and write the stop marker observed by the run's kill switch. */

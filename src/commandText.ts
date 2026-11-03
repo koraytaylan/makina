@@ -87,7 +87,6 @@ const STOP_SCOPE_TEXT = "every live Makina run and plan approval in this checkou
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
   claudeDescription: `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
-  openCodeDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
 } as const
 
 export {
