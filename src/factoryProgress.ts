@@ -38,16 +38,18 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
 /**
  * Select the newest session-owned checkpoint deterministically and verify local
  * run liveness. Tasks are read tolerantly for display, so a plan that stops
- * validating mid-run still reports progress instead of hiding the footer.
+ * validating mid-run still reports progress instead of hiding the footer. A
+ * checkpoint that cannot be read rejects the read, since only a missing one is
+ * absent.
  */
 export async function loadFactoryProgress(
   root: string,
   sessionId: string,
 ): Promise<FactoryProgressSnapshot | undefined> {
+  // Every checkpoint is read, and an unreadable one rejects the whole read: its owner is unknown, so
+  // an older run must never be shown in its place.
   const checkpoints = await Promise.all(
-    (await factoryStateSlugs(root).catch(() => [])).map((slug) =>
-      loadCheckpoint(root, slug).catch(() => undefined),
-    ),
+    (await factoryStateSlugs(root)).map((slug) => loadCheckpoint(root, slug)),
   )
   const [checkpoint] = checkpoints
     .filter((value): value is Checkpoint => value?.invokingSessionID === sessionId)

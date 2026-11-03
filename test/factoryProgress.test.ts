@@ -345,9 +345,9 @@ function registerLockProgressTests(): void {
 }
 
 function registerNewestCheckpointTest(): void {
-  test("selects newest matching run deterministically and isolates malformed checkpoints", async () => {
+  test("selects newest matching run deterministically", async () => {
     const root = await scratch()
-    const slugs = ["0001-old", "0002-new", "0003-tie", "0004-other", "0005-invalid"]
+    const slugs = ["0001-old", "0002-new", "0003-tie", "0004-other"]
     await Promise.all(
       slugs.map(async (slug) => {
         await writeProgressFixture(root, slug)
@@ -358,7 +358,6 @@ function registerNewestCheckpointTest(): void {
     await writeCheckpoint(root, "0002-new", { startedAt: NEWER_RUN_TIME, phase: "landed" })
     await writeCheckpoint(root, "0003-tie", { startedAt: NEWER_RUN_TIME, phase: "failed" })
     await writeCheckpoint(root, "0004-other", { invokingSessionID: "another-session" })
-    await writeFile(join(root, ".makina", "factory", "0005-invalid", "state.json"), "{bad")
     expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
       slug: "0003-tie",
       phase: "failed",
@@ -369,5 +368,18 @@ function registerNewestCheckpointTest(): void {
       phase: "landed",
     })
     expect((await loadFactoryProgress(root, "session-1"))?.slug).toBe("0002-new")
+  })
+
+  test("an unreadable checkpoint rejects the progress read instead of showing an older run", async () => {
+    const root = await scratch()
+    await writeProgressFixture(root, "0001-older")
+    await writeCheckpoint(root, "0001-older", { phase: "stopped" })
+    await mkdir(join(root, ".makina", "factory", "0002-newer"), { recursive: true })
+    await writeFile(join(root, ".makina", "factory", "0002-newer", "state.json"), "{truncated")
+    await expect(loadFactoryProgress(root, "session-1")).rejects.toThrow(
+      "invalid factory checkpoint",
+    )
+    await rm(join(root, ".makina", "factory", "0002-newer"), { recursive: true, force: true })
+    expect((await loadFactoryProgress(root, "session-1"))?.slug).toBe("0001-older")
   })
 }
