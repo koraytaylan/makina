@@ -25,6 +25,7 @@ import {
   type HostPollArguments,
   type HostPollResult,
   type HostReplyArguments,
+  type HostReplyResult,
   type HostRequest,
 } from "./bridgeProtocol.ts"
 import { parseHostPollResult, parseHostReplyResult, parseToolPayload } from "./bridgeReplies.ts"
@@ -93,6 +94,13 @@ class MalformedPollReply extends Error {}
  * its message, which names the cause in plain words, rather than a lost connection.
  */
 class ReplyRefused extends Error {}
+
+/**
+ * A request the mod could not apply on Claude's surface, or an answered host_reply it could not read.
+ * Both happen after the connection is up, so the cycle reports them as what they are.
+ */
+class ApplyFailure extends Error {}
+class UnreadableReply extends Error {}
 
 /**
  * The plain-words cause of each refused reply, the only text a refusal puts in the transcript: the
@@ -184,6 +192,36 @@ async function deliverFrom(
 }
 
 /**
+ * Applies one request on Claude's surface. A rejection is an ApplyFailure: the connection is up, so
+ * the cycle reports the apply failure rather than a lost connection, and nothing is cached.
+ */
+async function applyOnce(
+  ports: ModLoopPorts,
+  item: HostRequest,
+): Promise<{ readonly payload: BridgeJson }> {
+  try {
+    return { payload: await ports.apply(item) }
+  } catch (error) {
+    throw new ApplyFailure(
+      `${PANE_TITLE} could not apply a request from Claude Code: ${reportedText(errorMessage(error))}`,
+      { cause: error },
+    )
+  }
+}
+
+/** Parses one host_reply MCP result; a result of an unknown shape is an UnreadableReply. */
+function parseReply(raw: unknown): HostReplyResult {
+  try {
+    return parseHostReplyResult(parseToolPayload(raw))
+  } catch (error) {
+    throw new UnreadableReply(
+      `${PANE_TITLE} could not read a reply from Claude Code: ${reportedText(errorMessage(error))}`,
+      { cause: error },
+    )
+  }
+}
+
+/**
  * Applies one request once and acks it only when the server accepts the reply. A refused reply
  * keeps its effect cached for redelivery and is returned for the cycle to fail on.
  */
@@ -196,11 +234,9 @@ async function deliver(
   if (state.acked.has(item.id)) {
     return undefined
   }
-  const effect = state.applied.get(item.id) ?? { payload: await ports.apply(item) }
+  const effect = state.applied.get(item.id) ?? (await applyOnce(ports, item))
   state.applied.set(item.id, effect)
-  const reply = parseHostReplyResult(
-    parseToolPayload(await ports.reply({ id: item.id, payload: effect.payload, token })),
-  )
+  const reply = parseReply(await ports.reply({ id: item.id, payload: effect.payload, token }))
   if (!reply.ok) {
     return reply
   }
@@ -324,8 +360,12 @@ async function recoverFromFailure(
   }
   failures.consecutive += 1
   const delay = retryDelayMs(failures.consecutive)
-  if (error instanceof ReplyRefused) {
-    // The poll answered, so the connection is up; only the refused reply waits for its backoff.
+  if (
+    error instanceof ReplyRefused ||
+    error instanceof ApplyFailure ||
+    error instanceof UnreadableReply
+  ) {
+    // The poll answered, so the connection is up; only the failed item waits for its backoff.
     reportFailure(options, failures, errorMessage(error))
   } else if (error instanceof MalformedPollReply) {
     // An answered poll whose body could not be read also means the connection is up.

@@ -238,6 +238,37 @@ test("a refused reply fails its cycle into backoff, so the redelivered item wait
   expect(h.log.reports[0]).not.toContain("lost the connection")
 })
 
+test("a request that fails to apply after an answered poll is reported as an apply failure, never a lost connection", async () => {
+  const h = scriptedPorts({
+    polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
+    applyFailures: 1,
+  })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.reports).toEqual([
+    "Makina could not apply a request from Claude Code: effect failed",
+  ])
+  expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
+  expect(h.log.applied).toEqual([NOTICE])
+  expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT])
+})
+
+test("an answered host_reply that cannot be read is reported as an unreadable reply, never a lost connection", async () => {
+  const unreadable = toolResult({ ok: true, id: NOTICE.id, status: "queued" })
+  const h = scriptedPorts({
+    polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED],
+    replies: [unreadable, replyResult(NOTICE.id)],
+  })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
+  expect(h.log.applied).toEqual([NOTICE])
+  expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT, EFFECT])
+  expect(h.log.reports).toHaveLength(1)
+  expect(h.log.reports[0]?.startsWith("Makina could not read a reply from Claude Code: ")).toBe(
+    true,
+  )
+  expect(h.log.reports[0]).not.toContain("lost the connection")
+})
+
 test("an unauthorized reply backs off and makina reads the credential file again before redelivering", async () => {
   const unauthorized = toolResult({ ok: false, reason: "unauthorized", message: "bad token" })
   const h = scriptedPorts({
