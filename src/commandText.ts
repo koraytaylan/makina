@@ -8,7 +8,7 @@
 const INIT_COMMAND_TEXT = {
   name: "makina-init",
   description:
-    "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and move this session there.",
+    "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and say where to open the session.",
 } as const
 
 /** `/makina-stop-plan`, which the core registers and the mod catalog lists. */
