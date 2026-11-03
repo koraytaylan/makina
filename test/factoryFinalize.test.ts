@@ -22,7 +22,7 @@ test("blocked unfinished tasks report the same cause in the checkpoint and the r
   const blocked = { id: "add-negate" } as Task
   const state = {
     checkpoint,
-    planBranch: `makina/${SLUG}`,
+    planBranch: planBranchName(SLUG),
     runnable: [blocked],
     statuses: new Map([[blocked.id, "todo"]]),
     failed: [],
@@ -94,7 +94,7 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
     const [math, sum, negate, landed] = ["add-math", "add-sum", "add-negate", "add-docs"].map(
       (id) => ({ id }) as Task,
     )
-    const planBranch = `makina/${SLUG}`
+    const planBranch = planBranchName(SLUG)
     const state = {
       checkpoint,
       planBranch,
