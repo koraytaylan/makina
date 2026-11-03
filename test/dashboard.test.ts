@@ -3,6 +3,7 @@ import { chmod, mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
 import { registeredTask, requestStop } from "../src/checkpoint.ts"
+import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
 import {
   canRequestStop,
   checkoutRoot,
@@ -1176,7 +1177,7 @@ test("a staged proposal names the exact approval command, or why its record cann
     runRefusal(refusalPlan("not started", { staged: true, ...overrides }))
   expect(staged({ planningBranch: "plans/math" })).toEqual({
     title: "Proposal not runnable",
-    message: "Pending approval: run /makina-approve plans/math",
+    message: `Pending approval: run /${APPROVE_COMMAND_NAME} plans/math`,
   })
   expect(staged({ checkpointError: "checkpoint is malformed" })).toEqual({
     title: "Proposal not runnable",
@@ -1184,7 +1185,7 @@ test("a staged proposal names the exact approval command, or why its record cann
   })
   expect(staged({})).toEqual({
     title: "Proposal not runnable",
-    message: "Legacy draft pending approval: run /makina-approve legacy/refusal-plan",
+    message: `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} legacy/refusal-plan`,
   })
 })
 

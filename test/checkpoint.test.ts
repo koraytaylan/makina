@@ -34,6 +34,7 @@ import {
   taskState,
   taskWorktreePath,
 } from "../src/checkpoint.ts"
+import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { commitAll, statusClean } from "../src/git.ts"
@@ -556,7 +557,7 @@ test.each([
     await expect(runLockIsLive(root, "0001-a")).rejects.toThrow("refused: cannot")
     await requestStop(root, "0001-a", "kill-switch")
     expect(await stopRequestReason(root, "0001-a")).toBe(
-      "stop requested from the /makina-stop kill switch",
+      `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
     )
     // Acquisition still fails closed on the indeterminate lock rather than replacing it.
     await expect(acquireLock(root, "0001-a")).rejects.toThrow("refused: cannot")
@@ -624,8 +625,8 @@ test("a stop marker names the route that wrote it, and a legacy marker stays a s
   try {
     const expected: Record<StopSource, string> = {
       dashboard: "stop requested from the dashboard",
-      chat: "stop requested from /makina-stop-plan",
-      "kill-switch": "stop requested from the /makina-stop kill switch",
+      chat: `stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`,
+      "kill-switch": `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
     }
     await forEachSequentially(STOP_SOURCES, async (source) => {
       await requestStop(root, "0001-a", source)
@@ -655,7 +656,9 @@ test("stopRequested and stopRequestReason agree on missing, present and unreadab
   try {
     await requestStop(root, "0001-a", "chat")
     expect(await stopRequested(root, "0001-a")).toBe(true)
-    expect(await stopRequestReason(root, "0001-a")).toBe("stop requested from /makina-stop-plan")
+    expect(await stopRequestReason(root, "0001-a")).toBe(
+      `stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`,
+    )
   } finally {
     await release()
   }

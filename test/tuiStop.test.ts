@@ -15,6 +15,7 @@ import {
   startApprovalControl,
 } from "../src/approvalControl.ts"
 import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
+import { STOP_COMMAND_NAME } from "../src/commandText.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand } from "../src/opencode/tuiStop.ts"
@@ -214,7 +215,7 @@ test("writes a stop marker for a live factory run before interrupting sessions",
   expect(h.dialogs[0]?.title).toBe("Stop 1 relevant running session(s) and 1 Makina run(s)?")
   expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
-    "stop requested from the /makina-stop kill switch",
+    `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
   )
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a")
@@ -229,7 +230,7 @@ test("writes a stop marker for a failed run under automatic repair, which holds 
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("Makina stop markers will be written for: 0001-a")
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
-    "stop requested from the /makina-stop kill switch",
+    `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
   )
   expect(toast.message).toContain("stop requested for 0001-a")
 })
@@ -365,7 +366,7 @@ test("an unreadable checkpoint of a live run is named in the confirmation and ou
   )
   // The marker still fails toward stopping even though the run's sessions are unknown.
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
-    "stop requested from the /makina-stop kill switch",
+    `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
   )
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a")
@@ -472,7 +473,7 @@ test("a live run and a background plan approval are both named in the confirmati
       const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 Makina run(s) and 1 plan approval(s)?")
       expect(await stopRequestReason(root, "0001-a")).toBe(
-        "stop requested from the /makina-stop kill switch",
+        `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
       )
       expect(toast.variant).toBe("success")
     } finally {
@@ -500,7 +501,7 @@ test("a corrupt stale run lock still receives a stop marker and never blocks int
   expect(await Bun.file(stopRequestPath(h.root, "0001-a")).exists()).toBe(true)
   // An indeterminate lock fails toward stopping: its run may still be live.
   expect(await stopRequestReason(h.root, "0002-corrupt")).toBe(
-    "stop requested from the /makina-stop kill switch",
+    `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
   )
   expect(toast.message).toBe(
     "1 session(s) interrupted immediately; stop requested for 0001-a, 0002-corrupt",

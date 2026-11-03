@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { CONFIG_COMMAND_NAME } from "../src/commandText.ts"
 import { MODEL_ROLES, parseFactoryConfig, readFactoryConfigText } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -163,7 +164,7 @@ test("config picker refuses an invalid factory.toml before any dialog opens", as
   h.commands.get("makina.config")?.run()
   expect(await h.alerted).toMatchObject({
     title: "factory.toml is invalid",
-    message: expect.stringContaining("Fix the file and run /makina-config again."),
+    message: expect.stringContaining(`Fix the file and run /${CONFIG_COMMAND_NAME} again.`),
   })
   expect(h.alerts).toHaveLength(1)
   expect(h.selects).toEqual([])

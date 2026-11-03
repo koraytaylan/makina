@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequestPath } from "../src/checkpoint.ts"
+import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import {
   interruptSession,
@@ -77,7 +78,9 @@ test("a chat stop marker interrupts every tracked session immediately and names 
   )
   await within(stopped, "stop")
   expect(interrupts.toSorted(compareCodeUnits)).toEqual(["child-a", "child-b"])
-  expect((controller.signal.reason as Error).message).toBe("stop requested from /makina-stop-plan")
+  expect((controller.signal.reason as Error).message).toBe(
+    `stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`,
+  )
 })
 
 test("a legacy timestamp-only marker still stops the run without crediting the dashboard", async () => {

@@ -2,6 +2,15 @@ import { describe, expect, spyOn, test } from "bun:test"
 import { chmod, mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../src/commandText.ts"
+import {
   approveCommandPrefixPattern,
   commandArgument,
   frontmatterHeaderPattern,
@@ -492,20 +501,24 @@ describe("plan-level frontmatter (PLAN.md)", () => {
 
 describe("command prefixes", () => {
   test.each([
-    [implementCommandPrefixPattern, "/makina-implement", ""],
-    [implementCommandPrefixPattern, "makina-implement 12", "12"],
-    [planCommandPrefixPattern, "/makina-plan", ""],
-    [planCommandPrefixPattern, "/makina-plan add retries", "add retries"],
-    [approveCommandPrefixPattern, "/makina-approve", ""],
-    [approveCommandPrefixPattern, "/makina-approve plans/x", "plans/x"],
+    [implementCommandPrefixPattern, `/${IMPLEMENT_COMMAND_NAME}`, ""],
+    [implementCommandPrefixPattern, `${IMPLEMENT_COMMAND_NAME} 12`, "12"],
+    [planCommandPrefixPattern, `/${PLAN_COMMAND_NAME}`, ""],
+    [planCommandPrefixPattern, `/${PLAN_COMMAND_NAME} add retries`, "add retries"],
+    [approveCommandPrefixPattern, `/${APPROVE_COMMAND_NAME}`, ""],
+    [approveCommandPrefixPattern, `/${APPROVE_COMMAND_NAME} plans/x`, "plans/x"],
     [approveCommandPrefixPattern, "/makina-approvefoo", "/makina-approvefoo"],
-    [planCommandPrefixPattern, "/makina-approve plans/x", "/makina-approve plans/x"],
+    [
+      planCommandPrefixPattern,
+      `/${APPROVE_COMMAND_NAME} plans/x`,
+      `/${APPROVE_COMMAND_NAME} plans/x`,
+    ],
     [implementCommandPrefixPattern, "/makina-implementx", "/makina-implementx"],
-    [initCommandPrefixPattern, "/makina-init fresh", "fresh"],
+    [initCommandPrefixPattern, `/${INIT_COMMAND_TEXT.name} fresh`, "fresh"],
     [initCommandPrefixPattern, "/makina-initfoo", "/makina-initfoo"],
-    [stopPlanCommandPrefixPattern, "/makina-stop-plan 1", "1"],
+    [stopPlanCommandPrefixPattern, `/${STOP_PLAN_COMMAND_TEXT.name} 1`, "1"],
     [stopPlanCommandPrefixPattern, "/MAKINA-STOP-PLAN 1", "1"],
-    [stopPlanCommandPrefixPattern, "/makina-stop 1", "/makina-stop 1"],
+    [stopPlanCommandPrefixPattern, `/${STOP_COMMAND_NAME} 1`, `/${STOP_COMMAND_NAME} 1`],
   ])("%p strips %p to %p", (pattern, text, argument) => {
     expect(commandArgument(text, pattern)).toBe(argument)
   })
@@ -514,8 +527,8 @@ describe("command prefixes", () => {
     [undefined, ""],
     ["", ""],
     ["   ", ""],
-    ["  /makina-repair   fix plan x \n", "fix plan x"],
-    ["/makina-repair\tfix x\n\nkeep y", "fix x\n\nkeep y"],
+    [`  /${REPAIR_COMMAND_NAME}   fix plan x \n`, "fix plan x"],
+    [`/${REPAIR_COMMAND_NAME}\tfix x\n\nkeep y`, "fix x\n\nkeep y"],
     ["  unrelated text  ", "unrelated text"],
   ])("the repair argument of %p is %p", (text, argument) => {
     expect(commandArgument(text, repairCommandPrefixPattern)).toBe(argument)

@@ -2,6 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { doublingBackoffMs, RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
+import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import { isRecoverableRoleSession } from "../src/factoryContext.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
@@ -216,13 +217,13 @@ describe("invoking-chat notices", () => {
         return Promise.resolve()
       },
     }
-    await notifier(api, "session-1").notice("Usage: /makina-implement <plan>")
+    await notifier(api, "session-1").notice(`Usage: /${IMPLEMENT_COMMAND_NAME} <plan>`)
     expect(prompted).toBe(false)
     expect(synthetic).toEqual([
       {
         sessionID: "session-1",
-        text: `${NOTICE_FRAME}\nUsage: /makina-implement <plan>`,
-        description: "Usage: /makina-implement <plan>",
+        text: `${NOTICE_FRAME}\nUsage: /${IMPLEMENT_COMMAND_NAME} <plan>`,
+        description: `Usage: /${IMPLEMENT_COMMAND_NAME} <plan>`,
         metadata: { source: "makina" },
         delivery: "steer",
         resume: false,

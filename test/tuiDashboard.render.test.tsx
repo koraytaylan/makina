@@ -14,7 +14,7 @@ import {
   stopRequestPath,
   stopRequestReason,
 } from "../src/checkpoint.ts"
-import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
+import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -1373,7 +1373,7 @@ test("two quick run presses create exactly one run session", async () => {
     expect.objectContaining({ name: IMPLEMENT_COMMAND_NAME, text: SLUG }),
   ])
   expect(services.toasts.at(-1)?.title).toBe("Makina run requested")
-  expect(services.toasts.at(-1)?.message).toStartWith(`Sent /makina-implement ${SLUG}`)
+  expect(services.toasts.at(-1)?.message).toStartWith(`Sent /${IMPLEMENT_COMMAND_NAME} ${SLUG}`)
   // The sent command is still being admitted, so the plan does not show the run yet.
   services.created.mockImplementation(() => Promise.resolve({ id: "run-session" }))
   harness.run("run")
@@ -1546,8 +1546,8 @@ test("a staged copy sharing a published slug expands separately and names its ap
   await settle()
   expect(services.created).not.toHaveBeenCalled()
   expect(services.toasts.map((toast) => toast.message)).toEqual([
-    `Legacy draft pending approval: run /makina-approve legacy/${SLUG}`,
-    "Pending approval: run /makina-approve plans/widget",
+    `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} legacy/${SLUG}`,
+    `Pending approval: run /${APPROVE_COMMAND_NAME} plans/widget`,
   ])
 })
 
@@ -1685,7 +1685,7 @@ test("a resumed run reuses the checkpoint's session and queues behind its runnin
   expect(services.sent).toEqual([
     { sessionID: "running-session", name: IMPLEMENT_COMMAND_NAME, text: SLUG, delivery: "queue" },
   ])
-  expect(services.toasts.at(-1)?.message).toStartWith(`Queued /makina-implement ${SLUG}`)
+  expect(services.toasts.at(-1)?.message).toStartWith(`Queued /${IMPLEMENT_COMMAND_NAME} ${SLUG}`)
 })
 
 test("a resumed plan's existing checkpoint does not release the admission guard", async () => {

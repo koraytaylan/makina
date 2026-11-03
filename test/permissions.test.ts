@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import {
   bareToolName,
@@ -52,9 +53,9 @@ test("every core tool is named by its bare name on a direct host and its permiss
 })
 
 test("the implementation step is the slash command on Code Mode and the core tool on a direct host", () => {
-  expect(implementInvocation("code-mode")).toBe("/makina-implement")
+  expect(implementInvocation("code-mode")).toBe(`/${IMPLEMENT_COMMAND_NAME}`)
   expect(implementInvocation("code-mode", "0001-add-math-module")).toBe(
-    "/makina-implement 0001-add-math-module",
+    `/${IMPLEMENT_COMMAND_NAME} 0001-add-math-module`,
   )
   expect(implementInvocation("direct")).toBe("the implement tool")
   expect(implementInvocation("direct", "0001-add-math-module")).toBe(

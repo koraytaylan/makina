@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
+import { CONFIG_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
@@ -455,7 +455,7 @@ test.each(MODEL_ROLES)("%s reports errors with the corresponding role label", as
 })
 
 test.each(MODEL_ROLES)(
-  "%s refuses a non-repository location like /makina-config, before any read or write",
+  `%s refuses a non-repository location like /${CONFIG_COMMAND_NAME}, before any read or write`,
   async (role) => {
     const h = await fixture({ git: false })
     expect(await run(h, role)).toEqual({
