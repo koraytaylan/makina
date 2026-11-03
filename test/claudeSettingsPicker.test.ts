@@ -3,7 +3,12 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { commandLabel, MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_ALIASES } from "../src/claude/roleContract.ts"
-import { ALTERNATE_BASE_BRANCH, CONCURRENCY_CHOICES } from "../src/claude/settingsPicker.ts"
+import {
+  ALTERNATE_BASE_BRANCH,
+  CONCURRENCY_CHOICES,
+  TYPED_EFFORT_LEVELS,
+  TYPED_MODEL_ALIASES,
+} from "../src/claude/settingsPicker.ts"
 import {
   BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
@@ -14,7 +19,7 @@ import {
 import { parseFactoryConfig } from "../src/config.ts"
 import { LOCAL_FACTORY_SETTINGS } from "../src/git.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../src/modelPicker.ts"
-import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
+import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../src/types.ts"
 import {
   answerDialog,
   command,
@@ -64,8 +69,8 @@ test(`a bare interactive /${MODEL_COMMAND_NAME} asks for the role, the model and
       ])
       expect(asked.map((step) => step.question)).toEqual([
         "Which role's model?",
-        `Model for ${ROLE_LABELS.architect}? Type fable or a full model id under Other.`,
-        "Effort for opus? Type max under Other.",
+        `Model for ${ROLE_LABELS.architect}? Type ${TYPED_MODEL_ALIASES.join(" or ")} or a full model id under Other.`,
+        `Effort for opus? Type ${TYPED_EFFORT_LEVELS.join(" or ")} under Other.`,
       ])
       expect(await roleModel(root, "architect")).toBe("opus#high")
     })
@@ -79,8 +84,8 @@ test("a typed answer with line breaks or control characters shows as one printab
       await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(asked.map((step) => step.question)).toEqual([
         "Which role's model?",
-        "Model for Arch itect? Type fable or a full model id under Other.",
-        "Effort for opus ? Type max under Other.",
+        `Model for Arch itect? Type ${TYPED_MODEL_ALIASES.join(" or ")} or a full model id under Other.`,
+        `Effort for opus ? Type ${TYPED_EFFORT_LEVELS.join(" or ")} under Other.`,
       ])
     })
   }))
@@ -211,7 +216,7 @@ test("a picked land strategy is written with the two strategies as its choices",
       const asked = answerDialog(fake.ctx, [LAND_STRATEGY_CONFIG_KEY, "merge"])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${LAND_STRATEGY_CONFIG_KEY} set to merge.`)
-      expect(asked[1]?.options).toEqual(["squash", "merge"])
+      expect(asked[1]?.options).toEqual([...LAND_STRATEGIES])
     })
   }))
 

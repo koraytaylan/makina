@@ -37,13 +37,13 @@ const CONCURRENCY_CHOICES = ["1", "2", "3", "4"] as const
 const MODEL_STEP_ALIASES = CLAUDE_MODEL_ALIASES.slice(0, PICKER_OPTION_LIMIT - 1)
 
 /** The model aliases a model step leaves out, which the person types under Other. */
-const TYPED_MODEL_ALIASES = CLAUDE_MODEL_ALIASES.slice(PICKER_OPTION_LIMIT - 1)
+export const TYPED_MODEL_ALIASES = CLAUDE_MODEL_ALIASES.slice(PICKER_OPTION_LIMIT - 1)
 
 /** The effort levels an effort step offers; the levels it leaves out are typed under Other. */
 const EFFORT_STEP_LEVELS = CLAUDE_EFFORT_LEVELS.slice(0, PICKER_OPTION_LIMIT)
 
 /** The effort levels an effort step leaves out, which the person types under Other. */
-const TYPED_EFFORT_LEVELS = CLAUDE_EFFORT_LEVELS.slice(PICKER_OPTION_LIMIT)
+export const TYPED_EFFORT_LEVELS = CLAUDE_EFFORT_LEVELS.slice(PICKER_OPTION_LIMIT)
 
 /** The engine's answer to one typed run: whether it succeeded and the text it shows. */
 interface EngineReply {
