@@ -24,6 +24,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/progressBandView.tsx",
   "src/claude/register.ts",
   "src/claude/roleContract.ts",
+  "src/claude/sessionModel.ts",
   "src/claude/settingsPicker.ts",
   "src/commandText.ts",
   "src/errorMessage.ts",

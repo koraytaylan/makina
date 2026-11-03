@@ -19,15 +19,13 @@ import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../types.ts"
 import { MODEL_COMMAND_NAME } from "./commandCatalog.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_ALIASES } from "./roleContract.ts"
+import { MODEL_EFFORT_SEPARATOR } from "./sessionModel.ts"
 
 /** Most labels one dialog step offers: the dialog takes two to four options. */
 const PICKER_OPTION_LIMIT = 4
 
 /** Most characters of the current settings the first config step quotes in its question. */
 const SETTINGS_QUESTION_CHARACTERS = 300
-
-/** The separator of a `<model>#<effort>` reference. */
-const EFFORT_SEPARATOR = "#"
 
 /** The base branch a value step suggests beside the default, so the step always has two choices. */
 const ALTERNATE_BASE_BRANCH = "main"
@@ -115,7 +113,7 @@ async function modelRun($: ModHookContext): Promise<PickedRun> {
     return undefined
   }
   const role = roleOf(roleAnswer)
-  if (model === INHERIT_MODEL || model.includes(EFFORT_SEPARATOR)) {
+  if (model === INHERIT_MODEL || model.includes(MODEL_EFFORT_SEPARATOR)) {
     return { args: `${role} ${model}` }
   }
   const typedEfforts = TYPED_EFFORT_LEVELS.join(" or ")
@@ -127,7 +125,7 @@ async function modelRun($: ModHookContext): Promise<PickedRun> {
   if (effort === undefined) {
     return undefined
   }
-  return { args: `${role} ${model}${EFFORT_SEPARATOR}${effort}` }
+  return { args: `${role} ${model}${MODEL_EFFORT_SEPARATOR}${effort}` }
 }
 
 /** The choices a value step offers for one setting; free text is always available under Other. */

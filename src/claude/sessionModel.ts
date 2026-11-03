@@ -29,12 +29,15 @@ function isEffortLevel(value: string): value is ClaudeEffort {
 /** Longest `<model>#<effort>` reference the grammar accepts or echoes in a refusal. */
 export const CLAUDE_MODEL_REFERENCE_MAX_CHARS = 96
 
+/** The separator of a `<model>#<effort>` reference: the one spelling the grammar parses and the picker composes. */
+export const MODEL_EFFORT_SEPARATOR = "#"
+
 /** Parses a `<model>#<effort>` reference, or undefined when the grammar rejects it. */
 export function parseClaudeModelReference(value: string): ClaudePin | undefined {
   if (value.length > CLAUDE_MODEL_REFERENCE_MAX_CHARS) {
     return undefined
   }
-  const parts = value.split("#")
+  const parts = value.split(MODEL_EFFORT_SEPARATOR)
   if (parts.length !== 2) {
     return undefined
   }
@@ -66,5 +69,5 @@ export const CLAUDE_MODEL_GRAMMAR: ModelGrammar = {
 }
 
 export function formatModel(pin: ClaudePin): string {
-  return `${pin.model}#${pin.effort}`
+  return `${pin.model}${MODEL_EFFORT_SEPARATOR}${pin.effort}`
 }
