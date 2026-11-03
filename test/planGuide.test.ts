@@ -32,3 +32,11 @@ test("the plan guide names the workflow commands and dashboard only on the code-
   expect(codeMode).toContain("Rerun /makina-implement to resume a stopped run")
   expect(codeMode).toContain("use /makina-repair [what to check] for independently")
 })
+
+test("the direct host guide names no /makina slash command and no OpenCode-only step, since that host has neither the approve command nor the TUI", () => {
+  const direct = planGuide("direct")
+  expect(direct).not.toContain("/makina")
+  expect(direct).not.toContain("OpenCode")
+  expect(direct).toContain("this host has no approval command")
+  expect(planGuide("code-mode")).toContain("/makina-approve <branch or number>")
+})

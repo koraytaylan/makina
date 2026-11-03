@@ -11,7 +11,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     return {
       plan: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.plan))} with`,
       review:
-        "Inspect the planning batch, then explicitly approve it in an OpenCode session by running",
+        "Inspect the planning batch; this host has no approval command, so approve it on a host that offers one. Approval validates the exact independently reviewed batch and squash-merges it into configured base_branch; the invoking checkout must be clean and on that branch; approval never implements or deletes the planning branch, and unapproved branches may remain idle indefinitely without rejection.",
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} again`,
       repair: `the ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.repair))} tool with`,
@@ -19,7 +19,8 @@ function workflowPhrases(toolCalling: ToolCalling) {
   }
   return {
     plan: "Run /makina-plan",
-    review: "Inspect the planning batch in the /makina dashboard, then explicitly run",
+    review:
+      "Inspect the planning batch in the /makina dashboard, then explicitly run /makina-approve <branch or number> to validate and squash-merge the exact independently reviewed batch into configured base_branch; the invoking checkout must be clean and on that branch; approval never implements or deletes the planning branch, and unapproved branches may remain idle indefinitely without rejection. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.",
     implement: "Run /makina-implement",
     resume: "Rerun /makina-implement",
     repair: "/makina-repair",
@@ -55,11 +56,6 @@ task packets, and durable progress records; it is not a monolithic checklist.
    plans live under docs/plans/NNNN-slug/ and reserve numbers across pending batches.
    The invoking checkout and configured base branch stay unchanged while authoring.
 4. ${phrases.review}
-   /makina-approve <branch or number> to validate and squash-merge the exact
-   independently reviewed batch into configured base_branch; the invoking checkout
-   must be clean and on that branch; approval never implements or deletes the planning
-   branch, and unapproved branches may remain idle indefinitely without rejection.
-   Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.
 
 ## Required layout and authoring rules
 
