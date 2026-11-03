@@ -4,7 +4,7 @@
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { CONFIG_COMMAND_NAME } from "../commandText.ts"
+import { CONCURRENCY_CONFIG_KEY, CONFIG_COMMAND_NAME } from "../commandText.ts"
 import {
   isLandStrategy,
   parseFactoryConfig,
@@ -204,7 +204,7 @@ function showWrittenToast(context: TuiContext, before: FactoryConfig, after: Fac
   const summary = [
     `base: ${editedSummary(before.baseBranch, after.baseBranch)}`,
     `land: ${editedSummary(before.landStrategy, after.landStrategy)}`,
-    `concurrency: ${editedSummary(String(before.concurrency), String(after.concurrency))}`,
+    `${CONCURRENCY_CONFIG_KEY}: ${editedSummary(String(before.concurrency), String(after.concurrency))}`,
   ].join(" · ")
   context.ui.toast.show({
     title: "Factory settings written",
