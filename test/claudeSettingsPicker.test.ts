@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { commandLabel, MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_ALIASES } from "../src/claude/roleContract.ts"
 import { ALTERNATE_BASE_BRANCH, CONCURRENCY_CHOICES } from "../src/claude/settingsPicker.ts"
 import {
   BASE_BRANCH_CONFIG_KEY,
@@ -58,8 +59,8 @@ test(`a bare interactive /${MODEL_COMMAND_NAME} asks for the role, the model and
       )
       expect(asked.map((step) => step.options)).toEqual([
         Object.values(ROLE_LABELS),
-        [INHERIT_MODEL, "opus", "sonnet", "haiku"],
-        ["low", "medium", "high", "xhigh"],
+        [INHERIT_MODEL, ...CLAUDE_MODEL_ALIASES.slice(0, -1)],
+        CLAUDE_EFFORT_LEVELS.slice(0, -1),
       ])
       expect(asked.map((step) => step.question)).toEqual([
         "Which role's model?",

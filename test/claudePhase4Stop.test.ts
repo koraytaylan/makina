@@ -5,7 +5,12 @@ import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { stopRequestPath } from "../src/checkpoint.ts"
 import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { NOTHING_LIVE_TEXT } from "../src/claude/commands.ts"
-import { CONFIRM_FLAG, STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
+import {
+  CONFIRM_FLAG,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_ARGUMENT_HINT,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../src/commandText.ts"
 import { repositoryRoot } from "../src/git.ts"
 import {
   captureMod,
@@ -29,7 +34,7 @@ pinHermeticGitIdentity()
 const scratch = scratchDirectories("claude-phase4-stop-")
 
 /** The usage line /makina-stop-plan prints without a plan. */
-const STOP_PLAN_USAGE = /^Usage: \/makina-stop-plan <plan>/u
+const STOP_PLAN_USAGE = `Usage: /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_ARGUMENT_HINT}`
 /** The failed-target line /makina-stop prints when the run listing cannot be read. */
 const UNREADABLE_RUNS_LINE = "stop failed for Makina runs: state unreadable"
 
@@ -96,7 +101,7 @@ test(`/${STOP_COMMAND_NAME} refuses extra arguments before it looks at any run`,
 test(`/${STOP_PLAN_COMMAND_TEXT.name} without a plan prints its usage and stops nothing`, async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-plan-usage-", async (stateHome) => {
-    expect(textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name))).toMatch(STOP_PLAN_USAGE)
+    expect(textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name))).toStartWith(STOP_PLAN_USAGE)
     expect(await readdir(stateHome)).toEqual([])
     const checkoutState = await readdir(join(root, ".makina"), { recursive: true }).catch(() => [])
     expect(checkoutState.filter((entry) => entry.endsWith("stop.requested"))).toEqual([])

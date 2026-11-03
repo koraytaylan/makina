@@ -56,7 +56,10 @@ const PAGED_TITLE_WIDTH = 100
 /** A summary line's slug, a page's shown range, and the pointer a page gives to the next one. */
 const SUMMARY_SLUG_LINE = /^(\d{4}-plan) \(/u
 const SHOWN_RANGE = new RegExp(`Plans (\\d+)-(\\d+) of ${PAGED_PLAN_COUNT} shown`, "u")
-const NEXT_PAGE_POINTER = /run \/makina (\d+) for the next page\.$/mu
+const NEXT_PAGE_POINTER = new RegExp(
+  `run /${SUMMARY_COMMAND_NAME} (\\d+) for the next page\\.$`,
+  "mu",
+)
 
 /** Publishes `count` plans under docs/plans, each with one task and a title long enough to page the summary. */
 async function publishPlans(root: string, count: number): Promise<void> {
