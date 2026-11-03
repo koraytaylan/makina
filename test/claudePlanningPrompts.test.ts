@@ -78,3 +78,10 @@ test("the code-mode planning rules share one return-await call and one null-is-n
   )
   expect(planningCoordinator("ship it", "direct")).not.toContain("Code Mode rule")
 })
+
+test("the direct coordinator states the failed-result blocker rule exactly once", () => {
+  const blockerRule = "a failed tool result is a blocker, not success or a reason for blind retries"
+  const direct = planningCoordinator("ship it", "direct")
+  expect(direct.split(blockerRule).length - 1).toBe(1)
+  expect(planningCoordinator("ship it", "code-mode").split(blockerRule).length - 1).toBe(1)
+})

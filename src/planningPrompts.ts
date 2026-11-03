@@ -47,10 +47,25 @@ function relayStep(toolCalling: ToolCalling): string {
   return `Relay ${RELAYED_ITEMS}, and /makina dashboard and /makina-approve commands here.`
 }
 
+/** The sentence that makes a failed planning result a blocker; stated once per coordinator. */
+const FAILED_RESULT_BLOCKER_RULE =
+  "a failed tool result is a blocker, not success or a reason for blind retries"
+
+/**
+ * The end of relay step five: the direct host states the blocker rule in its calling rule instead,
+ * so the coordinator never carries it twice.
+ */
+function relayFailureClause(toolCalling: ToolCalling): string {
+  if (toolCalling === "direct") {
+    return "."
+  }
+  return `; ${FAILED_RESULT_BLOCKER_RULE}.`
+}
+
 /** The host-specific rule on calling the planning tool, given to the main-chat orchestrator. */
 function planCallingRule(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
-    return "Call the planning tool directly with its arguments; a failed tool result is a blocker, not success or a reason for blind retries."
+    return `Call the planning tool directly with its arguments; ${FAILED_RESULT_BLOCKER_RULE}.`
   }
   return `Code Mode rule: call the planning tool as \`${returnedPlanCall(toolCalling, "{...}")}\`. ${CODE_MODE_NULL_RULE}`
 }
@@ -65,7 +80,7 @@ You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an
 2. If warranted, call ${plan}(action="discover", objective=<the complete goal plus your preflight evidence>). The discovery architect proposes the highest-level approach, number of plans, scope boundaries, interfaces, dependencies, and meaningful alternatives, NOT detailed task packets.
 3. Ask the user ONLY when alternatives, tradeoffs, or unresolved scope would materially change the plans; offer concrete choices with a recommendation, and wait for their answer; otherwise proceed automatically.
 4. Call ${plan}(action="author", slug=<one-to-three lowercase hyphen-separated words>, plans=[{slug, objective, dependsOn:[other proposed slug or existing numbered plan name]}]) with the agreed decomposition; include all relevant user constraints in each objective. This tool runs per-plan architects, nested task-packet reviewer-role authors, independent scoped architect review, and high-level integration review under ONE total concurrency budget; never spawn alternative workers or bypass it.
-5. ${relayStep(toolCalling)} Do not approve or implement automatically; a failed tool result is a blocker, not success or a reason for blind retries.
+5. ${relayStep(toolCalling)} Do not approve or implement automatically${relayFailureClause(toolCalling)}
 ${planCallingRule(toolCalling)}
 All plans from this invocation are incrementally committed on one plans/<slug> branch in an isolated checkout; approval squash-merges the reviewed batch to the configured base branch and retains the planning branch. Existing external drafts remain untouched.`
 }
