@@ -30,6 +30,9 @@ const PRODUCT_NAME = "makina"
 /** `/makina`, the summary and dashboard command both hosts show; its paging footer names it. */
 const SUMMARY_COMMAND_NAME = "makina"
 
+/** The page argument of `/makina`, which is optional: the first page when none is given. */
+const SUMMARY_ARGUMENT_HINT = "[page]"
+
 /** `/makina-config`, the factory settings editor. */
 const CONFIG_COMMAND_NAME = "makina-config"
 
@@ -103,5 +106,6 @@ export {
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_DESCRIPTION,
   STOP_PLAN_EXAMPLE_ARGUMENT,
+  SUMMARY_ARGUMENT_HINT,
   SUMMARY_COMMAND_NAME,
 }

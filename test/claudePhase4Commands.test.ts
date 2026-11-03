@@ -116,7 +116,7 @@ test(`/${SUMMARY_COMMAND_NAME} refuses arguments other than a page number, and a
   expect(textOf(await command(root, SUMMARY_COMMAND_NAME, "1"))).toBe(NO_PLANS_TEXT)
 })
 
-test(`/${SUMMARY_COMMAND_NAME} <page> shows each page of a checkout too large for one reply, and every plan appears once`, async () => {
+test(`/${SUMMARY_COMMAND_NAME} [page] shows each page of a checkout too large for one reply, and every plan appears once`, async () => {
   const root = await repository(scratch)
   await publishPlans(root, PAGED_PLAN_COUNT)
   const pages: string[] = []

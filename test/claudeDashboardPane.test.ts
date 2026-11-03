@@ -23,7 +23,7 @@ import {
   PANE_UNREADABLE_TEXT,
   refreshOpenPane,
 } from "../src/claude/register.ts"
-import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import { PRODUCT_NAME, SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardPlan } from "../src/dashboard.ts"
 import { planDirPath } from "../src/planPaths.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -124,7 +124,7 @@ test("rows past the row cap are counted in the overflow line, not drawn", () => 
   const model = dashboardPaneModel(plans)
   expect(model.plans.rows).toHaveLength(MAX_PANE_ROWS)
   expect(model.plans.overflow).toBe(
-    `1 plan not shown; /${SUMMARY_COMMAND_NAME} <page> lists them as text.`,
+    `1 plan not shown; /${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`,
   )
 })
 

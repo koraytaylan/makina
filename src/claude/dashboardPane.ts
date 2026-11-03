@@ -4,7 +4,7 @@
  * builder is pure over the loaded plans; the command loads them and sends the encoded model back.
  */
 
-import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
+import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { type DashboardPlan, executionMayBeLive } from "../dashboard.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import {
@@ -27,7 +27,7 @@ const NO_LIVE_RUN_TEXT = "No run is live."
 
 /** The line that counts the rows a section leaves out, pointing at the text summary that lists them. */
 function overflowText(hidden: number, noun: string): string {
-  return `${countOf(hidden, noun)} not shown; /${SUMMARY_COMMAND_NAME} <page> lists them as text.`
+  return `${countOf(hidden, noun)} not shown; /${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`
 }
 
 /** One section: at most MAX_PANE_ROWS rows, the empty text when there are none, and the count of the rest. */

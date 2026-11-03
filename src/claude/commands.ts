@@ -164,7 +164,7 @@ const SUMMARY_PAGE_PATTERN = /^[1-9]\d*$/u
 
 /**
  * The /makina summary: the checkout's plans as text, one header line and one line per plan. A summary
- * too long for one reply is paged, and /makina <page> shows the page its footer names. Any other
+ * too long for one reply is paged, and /makina [page] shows the page its footer names. Any other
  * argument is refused with the usage line.
  */
 async function runSummary(args: string, context: CommandContext): Promise<string> {
