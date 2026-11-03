@@ -203,11 +203,13 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    - `/makina-plan`, `/makina-implement` and `/makina-repair` are plugin
      commands (markdown) that record the request in the main chat; the model
      then calls the MCP tool, as today.
-   - `/makina-init`, `/makina-approve`, `/makina-stop`, `/makina-stop-plan`,
-     `/makina-config`, the model pickers, `/makina-model-reset` and `/makina`
-     are mod commands (`$.command.register` with `command.run` returning
-     `{ text }`), so no model turn is spent. This keeps the zero-model-spend
-     guarantee of the TUI-only commands.
+   - `/makina-init`, `/makina-stop`, `/makina-stop-plan`, `/makina-config`,
+     the model pickers, `/makina-model-reset` and `/makina` are mod commands
+     (`$.command.register` with `command.run` returning `{ text }`), so no
+     model turn is spent. This keeps the zero-model-spend guarantee of the
+     TUI-only commands. `/makina-approve` is not a Claude Code mod command: the
+     catalog does not register it, so Claude Code refuses it as an unknown
+     command, and plan approval remains an OpenCode command.
 9. **Model refs become Claude ids with effort.** In `.makina/factory.toml`,
    `provider/model#variant` becomes `model#effort`, where `model` is an alias
    (`opus`, `sonnet`, `haiku`, `fable`) or a full id (`claude-opus-5-5`) and
