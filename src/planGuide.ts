@@ -1,6 +1,10 @@
 import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
+/** The approval guarantees both hosts state, identical wherever the review step names approval. */
+const APPROVAL_GUARANTEES =
+  "the invoking checkout must be clean and on that branch; approval never implements or deletes the planning branch, and unapproved branches may remain idle indefinitely without rejection"
+
 /**
  * The wording of each workflow step on the host that calls it. Claude Code (direct calls) has none
  * of the workflow commands or the dashboard pane, so its steps name the core tools instead.
@@ -10,8 +14,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     const implementTool = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
     return {
       plan: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.plan))} with`,
-      review:
-        "Inspect the planning batch; this host has no approval command, so approve it on a host that offers one. Approval validates the exact independently reviewed batch and squash-merges it into configured base_branch; the invoking checkout must be clean and on that branch; approval never implements or deletes the planning branch, and unapproved branches may remain idle indefinitely without rejection.",
+      review: `Inspect the planning batch; this host has no approval command, so approve it on a host that offers one. Approval validates the exact independently reviewed batch and squash-merges it into configured base_branch; ${APPROVAL_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} again`,
       repair: `the ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.repair))} tool with`,
@@ -19,8 +22,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
   }
   return {
     plan: "Run /makina-plan",
-    review:
-      "Inspect the planning batch in the /makina dashboard, then explicitly run /makina-approve <branch or number> to validate and squash-merge the exact independently reviewed batch into configured base_branch; the invoking checkout must be clean and on that branch; approval never implements or deletes the planning branch, and unapproved branches may remain idle indefinitely without rejection. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.",
+    review: `Inspect the planning batch in the /makina dashboard, then explicitly run /makina-approve <branch or number> to validate and squash-merge the exact independently reviewed batch into configured base_branch; ${APPROVAL_GUARANTEES}. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.`,
     implement: "Run /makina-implement",
     resume: "Rerun /makina-implement",
     repair: "/makina-repair",
