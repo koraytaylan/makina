@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { loadCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { loadCheckpoint, planBranchName, slugDir } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import {
   clearRunActivity,
@@ -168,7 +168,7 @@ test("a plan-record repair failure names its cause and the preserved plan branch
   } as unknown as FactoryDeps
   const checkpoint = {
     base: missing,
-    planBranch: "plan/record-repair",
+    planBranch: planBranchName("record-repair"),
     tasks: {},
   } as unknown as Checkpoint
   const failure = await repairFactoryPlanRecord(deps, checkpoint, root).then(

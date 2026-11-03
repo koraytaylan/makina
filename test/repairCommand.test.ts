@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { attemptRecordDirectory } from "../src/attemptRecord.ts"
-import { loadCheckpoint, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { loadCheckpoint, planBranchName, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
 import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
@@ -813,7 +813,7 @@ test("a host baseline recovery failure after a repair rejects it before any revi
     baseBranch: "main",
     base: rewritten,
     phase: "stopped",
-    planBranch: "plan/0004-target",
+    planBranch: planBranchName("0004-target"),
     integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
     startedAt: Date.now(),
     updatedAt: Date.now(),
@@ -841,7 +841,7 @@ test("the host re-pins a repaired run's saved base itself, and ACCEPT still cann
     baseBranch: "main",
     base,
     phase: "stopped",
-    planBranch: "plan/0004-target",
+    planBranch: planBranchName("0004-target"),
     integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
     startedAt: Date.now(),
     updatedAt: Date.now(),
@@ -1304,7 +1304,7 @@ test.each(["interrupted run", "named plan"])(
         baseBranch: "main",
         base: (await gitOk(h.root, ["rev-parse", "HEAD"])).trim(),
         phase: "failed",
-        planBranch: "plan/0004-target",
+        planBranch: planBranchName("0004-target"),
         integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
         startedAt: Date.now(),
         updatedAt: Date.now(),
@@ -1438,14 +1438,19 @@ test.each(["branch ref", "owned worktree commit", "owned worktree untracked byte
     const h = await fixture()
     await h.configure(FAST_RETRIES)
     const owned = join(h.root, ".makina/factory/0004-target/wt/plan")
-    await gitOk(h.root, ["worktree", "add", "-q", "-b", "plan/0004-target", owned])
+    await gitOk(h.root, ["worktree", "add", "-q", "-b", planBranchName("0004-target"), owned])
     await writeFile(join(owned, "scratch.txt"), "before\n")
     h.setWorker(async (role) => {
       if (role !== "reviewer") {
         return completeReport("Claimed repair complete")
       }
       if (kind === "branch ref") {
-        await gitOk(h.root, ["branch", "-f", "makina/0004-target/proof", "plan/0004-target"])
+        await gitOk(h.root, [
+          "branch",
+          "-f",
+          "makina/0004-target/proof",
+          planBranchName("0004-target"),
+        ])
       }
       if (kind === "owned worktree commit") {
         await writeFile(join(owned, "fix.txt"), "self-repaired\n")

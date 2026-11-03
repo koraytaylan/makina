@@ -8,7 +8,13 @@ import {
   sharedGitStateChanges,
   sharedHostScratchRoot,
 } from "../src/checkoutSnapshot.ts"
-import { loadCheckpoint, registeredTask, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import {
+  loadCheckpoint,
+  planBranchName,
+  registeredTask,
+  saveCheckpoint,
+  slugDir,
+} from "../src/checkpoint.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
@@ -742,7 +748,7 @@ async function acceptedBaseline() {
 async function acceptBootstrap(root: string): Promise<string> {
   const base = await revParse(root, "HEAD")
   const path = join(slugDir(root, SLUG), "wt/plan")
-  const branch = `plan/${SLUG}`
+  const branch = planBranchName(SLUG)
   await gitOk(root, ["worktree", "add", "-b", branch, path])
   await mkdir(join(path, "scripts"), { recursive: true })
   await writeFile(join(path, "scripts/check-integration.ts"), "// Accepted integration runner\n")
@@ -951,7 +957,7 @@ async function savedBlocker(root: string): Promise<void> {
   const base = await revParse(root, "HEAD")
   const integration = join(slugDir(root, SLUG), "wt/plan")
   const taskPath = join(slugDir(root, SLUG), "wt/bootstrap")
-  await gitOk(root, ["worktree", "add", "-b", `plan/${SLUG}`, integration])
+  await gitOk(root, ["worktree", "add", "-b", planBranchName(SLUG), integration])
   await gitOk(root, ["worktree", "add", "-b", `makina/${SLUG}/bootstrap`, taskPath])
   await writeFile(join(taskPath, "package.json"), '{"name":"fixture"}')
   await mkdir(join(taskPath, "tests"))
@@ -966,7 +972,7 @@ async function savedBlocker(root: string): Promise<void> {
     baseBranch: "main",
     base,
     phase: "failed",
-    planBranch: `plan/${SLUG}`,
+    planBranch: planBranchName(SLUG),
     integrationWorktree: integration,
     startedAt: 0,
     updatedAt: 0,

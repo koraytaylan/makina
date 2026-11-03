@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { SHARED_CONTROL_CHANGE } from "../src/checkoutSnapshot.ts"
 import {
   loadCheckpoint,
+  planBranchName,
   requestStop,
   runLockIsLive,
   saveCheckpoint,
@@ -516,7 +517,7 @@ test("admission checks the cheap structure before configured models, then refuse
 async function savedRun(root: string) {
   const base = await gitOk(root, ["rev-parse", "HEAD"])
   const integrationWorktree = join(slugDir(root, SLUG), "wt/plan")
-  const planBranch = `plan/${SLUG}`
+  const planBranch = planBranchName(SLUG)
   await gitOk(root, ["worktree", "add", "-b", planBranch, integrationWorktree, "HEAD"])
   await saveCheckpoint(root, {
     slug: SLUG,

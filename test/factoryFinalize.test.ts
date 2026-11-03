@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { CHECKPOINT_FILE, slugDir } from "../src/checkpoint.ts"
+import { CHECKPOINT_FILE, planBranchName, slugDir } from "../src/checkpoint.ts"
 import type { FactoryDeps, FactoryExecutionState } from "../src/factoryContext.ts"
 import {
   finalizeFactoryRun,
@@ -56,7 +56,7 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
     } as unknown as FactoryDeps
     const checkpoint = { slug: SLUG, phase: "running", tasks: {} } as unknown as Checkpoint
     const [landed, pending] = [{ id: "add-math" } as Task, { id: "add-sum" } as Task]
-    const planBranch = `plan/${SLUG}`
+    const planBranch = planBranchName(SLUG)
     const state = {
       checkpoint,
       planBranch,
@@ -151,7 +151,7 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
       tasks: { "add-math": { stage: "done" } },
     } as unknown as Checkpoint
     const landed = { id: "add-math" } as Task
-    const planBranch = `plan/${SLUG}`
+    const planBranch = planBranchName(SLUG)
     const state = {
       checkpoint,
       planBranch,

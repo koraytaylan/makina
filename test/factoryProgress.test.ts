@@ -2,7 +2,7 @@ import { describe, expect, spyOn, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { registeredTask } from "../src/checkpoint.ts"
+import { planBranchName, registeredTask } from "../src/checkpoint.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
@@ -43,7 +43,7 @@ async function writeCheckpoint(
       planDir: `docs/plans/${slug}`,
       baseBranch: "main",
       base: FIXTURE_BASE_OID,
-      planBranch: `plan/${slug}`,
+      planBranch: planBranchName(slug),
       integrationWorktree: join(root, "wt"),
       startedAt: 0,
       updatedAt: 0,
@@ -220,7 +220,7 @@ function registerSessionProgressTest(): void {
         planDir: `docs/plans/${slug}`,
         baseBranch: "main",
         base: FIXTURE_BASE_OID,
-        planBranch: `plan/${slug}`,
+        planBranch: planBranchName(slug),
         integrationWorktree: join(root, "wt"),
         startedAt: 0,
         updatedAt: 0,
