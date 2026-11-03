@@ -1,0 +1,95 @@
+import { expect, test } from "bun:test"
+import { loadFactoryConfig } from "../src/config.ts"
+import { command, configFile, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
+import { scratchDirectories } from "./execution.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
+
+pinHermeticGitIdentity()
+
+const scratch = scratchDirectories("claude-phase4-settings-")
+
+/** A concurrency the config tests set and read back. */
+const CONCURRENCY = 3
+
+/** The setting lines /makina-config prints, one per line. */
+const BASE_BRANCH_LINE = /^base_branch = \S+$/mu
+const LAND_STRATEGY_LINE = /^land_strategy = \S+$/mu
+const CONCURRENCY_LINE = /^concurrency = \d+$/mu
+
+/** The usage line /makina-model prints without its arguments. */
+const MODEL_USAGE = /^Usage: /u
+
+test("/makina-config shows the factory settings when the checkout has no config file", async () => {
+  const root = await repository(scratch)
+  const text = textOf(await command(root, "makina-config"))
+  expect(text).toMatch(BASE_BRANCH_LINE)
+  expect(text).toMatch(LAND_STRATEGY_LINE)
+  expect(text).toMatch(CONCURRENCY_LINE)
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-config sets concurrency, and repeating the same value changes nothing", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina-config", `concurrency ${CONCURRENCY}`))).toBe(
+    `concurrency set to ${CONCURRENCY}.`,
+  )
+  expect((await loadFactoryConfig(root)).concurrency).toBe(CONCURRENCY)
+  expect(textOf(await command(root, "makina-config", `concurrency ${CONCURRENCY}`))).toBe(
+    `concurrency is already ${CONCURRENCY}; nothing changed.`,
+  )
+})
+
+test("/makina-config refuses an unknown setting and leaves the checkout without a config file", async () => {
+  const root = await repository(scratch)
+  const refused = await command(root, "makina-config", "reviewers 2")
+  expect(reasonOf(refused)).toBe("command-failed")
+  expect(refused.ok === false && refused.message).toContain("unknown setting")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-model sets a role override, and inherit removes it", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina-model", "architect sonnet#high"))).toBe(
+    "Architect model set to sonnet#high; the chat model is unchanged.",
+  )
+  expect((await loadFactoryConfig(root)).models.architect).toBe("sonnet#high")
+  expect(textOf(await command(root, "makina-model", "architect inherit"))).toBe(
+    "Architect model set to the main chat model; the chat model is unchanged.",
+  )
+  expect((await loadFactoryConfig(root)).models.architect).toBeUndefined()
+})
+
+test("/makina-model refuses a reference outside the Claude grammar and writes nothing", async () => {
+  const root = await repository(scratch)
+  const refused = await command(root, "makina-model", "developer gpt-4")
+  expect(reasonOf(refused)).toBe("command-failed")
+  expect(refused.ok === false && refused.message).toContain("not a Claude Code model reference")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-model refuses an unknown role and prints usage for a missing reference", async () => {
+  const root = await repository(scratch)
+  expect(reasonOf(await command(root, "makina-model", "tester sonnet#high"))).toBe("command-failed")
+  expect(textOf(await command(root, "makina-model", "architect"))).toMatch(MODEL_USAGE)
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina-model-reset without --yes names the reset and keeps every override", async () => {
+  const root = await repository(scratch)
+  await command(root, "makina-model", "reviewer haiku#low")
+  expect(textOf(await command(root, "makina-model-reset"))).toContain("--yes")
+  expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
+})
+
+test("/makina-model-reset --yes removes every role override, and a second reset finds none", async () => {
+  const root = await repository(scratch)
+  await command(root, "makina-model", "reviewer haiku#low")
+  await command(root, "makina-model", "developer sonnet#max")
+  expect(textOf(await command(root, "makina-model-reset", "--yes"))).toBe(
+    "All roles use the main chat model now; the chat model is unchanged.",
+  )
+  expect((await loadFactoryConfig(root)).models).toEqual({})
+  expect(textOf(await command(root, "makina-model-reset", "--yes"))).toBe(
+    "No role model preferences to remove; every role already inherits the main chat model.",
+  )
+})

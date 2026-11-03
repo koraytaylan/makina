@@ -1,0 +1,219 @@
+import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
+import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
+import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
+import { REPEAT, repeatSequentially } from "../src/sequential.ts"
+import {
+  captureMod,
+  command,
+  commandRunHandler,
+  configFile,
+  engineBridge,
+  engineFor,
+  modContext,
+  passThrough,
+  reasonOf,
+  repository,
+  type SessionStartHandler,
+  textOf,
+} from "./claudeBridgeHarness.ts"
+import { scratchDirectories, sh } from "./execution.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
+import { within } from "./timing.ts"
+
+pinHermeticGitIdentity()
+
+const scratch = scratchDirectories("claude-phase4-commands-")
+
+/** Digits of a page number past what a JavaScript number holds exactly, so a converted echo would misprint it. */
+const DIGITS_TOO_LARGE_FOR_A_NUMBER = 400
+
+/** Plans in the paged checkout: enough that their summary lines take more than one reply. */
+const PAGED_PLAN_COUNT = 90
+/** Zero-padded width of the plan number that starts each paged slug. */
+const PAGED_PLAN_NUMBER_WIDTH = 4
+/** Title width of each paged plan, so every summary line is long and the checkout pages. */
+const PAGED_TITLE_WIDTH = 100
+/** A summary line's slug, a page's shown range, and the pointer a page gives to the next one. */
+const SUMMARY_SLUG_LINE = /^(\d{4}-plan) \(/u
+const SHOWN_RANGE = new RegExp(`Plans (\\d+)-(\\d+) of ${PAGED_PLAN_COUNT} shown`, "u")
+const NEXT_PAGE_POINTER = /run \/makina (\d+) for the next page\.$/mu
+
+/** Publishes `count` plans under docs/plans, each with one task and a title long enough to page the summary. */
+async function publishPlans(root: string, count: number): Promise<void> {
+  await Promise.all(
+    Array.from({ length: count }, async (_, index) => {
+      const number = String(index + 1).padStart(PAGED_PLAN_NUMBER_WIDTH, "0")
+      const plan = join(root, "docs", "plans", `${number}-plan`)
+      await mkdir(join(plan, "tasks"), { recursive: true })
+      await writeFile(
+        join(plan, "STATUS.md"),
+        `# Plan ${number} — ${"w".repeat(PAGED_TITLE_WIDTH)}\n- **Status:** Pending.\n- **Progress:** 0/1 tasks.\n- **Outcome:** Pending.\n`,
+      )
+      await writeFile(join(plan, "PLAN.md"), "# Plan\nBuild the widget.\n")
+      await writeFile(
+        join(plan, "tasks", "0101-widget.md"),
+        "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
+      )
+    }),
+  )
+}
+
+test("the catalog names exactly the Phase 4 mod commands, and the confirmation flag is --yes", () => {
+  expect(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name)).toEqual([
+    "makina-init",
+    "makina-stop",
+    "makina-stop-plan",
+    "makina-config",
+    "makina-model",
+    "makina-model-reset",
+    "makina",
+  ])
+  expect(CONFIRM_FLAG).toBe("--yes")
+})
+
+test("an unknown command name is refused as unknown-command and runs nothing", async () => {
+  const root = await repository(scratch)
+  expect(reasonOf(await command(root, "makina-approve"))).toBe("unknown-command")
+  expect(await configFile(root)).toBeUndefined()
+})
+
+test("/makina reports that a checkout without plans has none yet", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina"))).toBe(NO_PLANS_TEXT)
+})
+
+test("/makina refuses arguments other than a page number, and a page it does not have", async () => {
+  const root = await repository(scratch)
+  expect(reasonOf(await command(root, "makina", "--json"))).toBe("command-failed")
+  const zero = await command(root, "makina", "0")
+  expect(reasonOf(zero)).toBe("command-failed")
+  expect(zero).toMatchObject({ message: expect.stringContaining('unexpected argument "0"') })
+  const missing = await command(root, "makina", "2")
+  expect(reasonOf(missing)).toBe("command-failed")
+  expect(missing).toMatchObject({
+    message: expect.stringContaining("no page 2; the last page is 1"),
+  })
+  expect(textOf(await command(root, "makina", "1"))).toBe(NO_PLANS_TEXT)
+})
+
+test("/makina <page> shows each page of a checkout too large for one reply, and every plan appears once", async () => {
+  const root = await repository(scratch)
+  await publishPlans(root, PAGED_PLAN_COUNT)
+  const pages: string[] = []
+  let page = "1"
+  await repeatSequentially(async (attempt) => {
+    if (attempt === PAGED_PLAN_COUNT) {
+      throw new Error("the paged summary never reaches its last page")
+    }
+    const text = textOf(await command(root, "makina", page))
+    pages.push(text)
+    const next = text.match(NEXT_PAGE_POINTER)
+    if (next === null) {
+      return "last"
+    }
+    page = next[1] ?? ""
+    return REPEAT
+  })
+  expect(pages.length).toBeGreaterThan(2)
+  const header = pages[0]?.split("\n")[0]
+  const slugs: string[] = []
+  let shownBefore = 0
+  for (const [index, text] of pages.entries()) {
+    const lines = text.split("\n")
+    expect(lines[0]).toBe(header)
+    const pageSlugs = lines.flatMap((line) => line.match(SUMMARY_SLUG_LINE)?.[1] ?? [])
+    slugs.push(...pageSlugs)
+    const range = text.match(SHOWN_RANGE)
+    expect(range).not.toBeNull()
+    expect(Number(range?.[1])).toBe(shownBefore + 1)
+    expect(Number(range?.[2]) - Number(range?.[1]) + 1).toBe(pageSlugs.length)
+    shownBefore += pageSlugs.length
+    if (index === pages.length - 1) {
+      expect(text).toMatch(new RegExp(`of ${PAGED_PLAN_COUNT} shown\\.$`, "u"))
+    }
+  }
+  expect(shownBefore).toBe(PAGED_PLAN_COUNT)
+  expect(new Set(slugs).size).toBe(PAGED_PLAN_COUNT)
+  const past = await command(root, "makina", String(pages.length + 1))
+  expect(past).toMatchObject({
+    message: expect.stringContaining(
+      `no page ${pages.length + 1}; the last page is ${pages.length}`,
+    ),
+  })
+})
+
+test("each mod command's usage line names its arguments as the catalog spells them", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina-config", "base_branch"))).toBe(
+    "Usage: /makina-config <base_branch|land_strategy|concurrency> <value>",
+  )
+  expect(textOf(await command(root, "makina-model", "architect"))).toBe(
+    "Usage: /makina-model <role> <model-and-effort or inherit>",
+  )
+  expect(textOf(await command(root, "makina-stop-plan", ""))).toBe(
+    "Usage: /makina-stop-plan <plan>, for example /makina-stop-plan 1",
+  )
+  expect(await command(root, "makina-stop", "extra")).toMatchObject({
+    message: expect.stringContaining("usage: /makina-stop [--yes]"),
+  })
+  expect(await command(root, "makina-model-reset", "extra")).toMatchObject({
+    message: expect.stringContaining("usage: /makina-model-reset [--yes]"),
+  })
+  expect(await command(root, "makina", "1 2")).toMatchObject({
+    message: expect.stringContaining("usage: /makina [page]"),
+  })
+})
+
+test("/makina names a page number too large for a number as the person typed it", async () => {
+  const root = await repository(scratch)
+  const digits = "1".repeat(DIGITS_TOO_LARGE_FOR_A_NUMBER)
+  const refused = await command(root, "makina", digits)
+  expect(reasonOf(refused)).toBe("command-failed")
+  expect(refused).toMatchObject({
+    message: expect.stringContaining(`no page ${digits}; the last page is 1`),
+  })
+})
+
+test("/makina-init initializes a new folder on develop and says where to restart", async () => {
+  const root = await scratch()
+  const text = textOf(await command(root, "makina-init", "fresh"))
+  expect(text).toContain("Claude Code cannot move this session; restart it in ")
+  expect(text).toContain("fresh")
+  const branch = await sh(`${root}/fresh`, "git rev-parse --abbrev-ref HEAD")
+  expect(branch.output.trim()).toBe("develop")
+})
+
+test("the mod registers every catalog command with Claude Code when the main session starts", async () => {
+  const root = await repository(scratch)
+  const { ctx, registered } = modContext(root, engineFor(engineBridge(root)))
+  const start = captureMod().get("session.start") as SessionStartHandler
+  await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
+  expect(registered).toEqual(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name))
+})
+
+test("a mod command runs in the engine over the bridge and shows the engine's text", async () => {
+  const root = await repository(scratch)
+  const { ctx, calls } = modContext(root, engineFor(engineBridge(root)))
+  expect(await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })).toEqual({
+    text: NO_PLANS_TEXT,
+  })
+  expect(calls).toEqual([BRIDGE_COMMAND_TOOL])
+})
+
+test("a mod command shows the engine's refusal, or a failure to reach it, as its text", async () => {
+  const root = await repository(scratch)
+  const hooks = captureMod()
+  const refusing = modContext(root, engineFor(engineBridge(root, "wrong-token")))
+  const refused = await commandRunHandler(hooks, "makina-config")(refusing.ctx, {
+    args: "concurrency 4",
+  })
+  expect(refused.text).toBe(UNAUTHORIZED_MESSAGE)
+  const unreachable = modContext(root, () => Promise.reject(new Error("engine is gone")))
+  const failed = await commandRunHandler(hooks, "makina")(unreachable.ctx, { args: "" })
+  expect(failed.text).toContain("/makina did not reach the engine: engine is gone")
+  expect(await configFile(root)).toBeUndefined()
+})
