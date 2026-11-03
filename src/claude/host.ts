@@ -7,7 +7,7 @@
 
 import { isAbsolute } from "node:path"
 import type { ReadinessModelLookup } from "../feasibility.ts"
-import { MAKINA_PERMISSION_PREFIX, MAKINA_PERMISSIONS } from "../permissions.ts"
+import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
@@ -43,8 +43,7 @@ function validateTools(
   for (const tool of tools) {
     const keyed =
       tool.permission === undefined ||
-      (permissions.has(tool.permission) &&
-        tool.permission === `${MAKINA_PERMISSION_PREFIX}${tool.name}`)
+      (permissions.has(tool.permission) && bareToolName(tool.permission) === tool.name)
     if (!keyed) {
       throw new Error(`tool ${tool.name} is not keyed by its MAKINA_PERMISSIONS entry`)
     }

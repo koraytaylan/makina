@@ -75,9 +75,9 @@ import {
 } from "./patterns.ts"
 import {
   implementInvocation,
-  implementToolCallName,
   MAKINA_PERMISSIONS,
   type MakinaPermissionName,
+  permissionCallName,
   toolResult,
 } from "./permissions.ts"
 import { loadPlan, validatePlan } from "./plan.ts"
@@ -2408,7 +2408,7 @@ async function implementCommand(
     await notify.notice(`Makina implementation refused: ${refusalReason(errorMessage(error))}`)
     return
   }
-  const implementCallName = implementToolCallName(toolCalling)
+  const implementCallName = permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)
   try {
     await admitSessionPrompt(api, {
       ...input.prompt,

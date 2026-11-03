@@ -43,7 +43,8 @@ export function bareToolName(permission: string): string {
 
 /**
  * The name a prompt gives a core tool by its permission, on the host that calls it: the bare MCP name
- * on a direct host, and the permission name the Code Mode host registers otherwise.
+ * on a direct host, and the permission name the Code Mode host registers otherwise. This is the one
+ * mapping from a permission to its model-facing name.
  */
 export function permissionCallName(toolCalling: ToolCalling, permission: string): string {
   if (toolCalling === "direct") {
@@ -53,28 +54,12 @@ export function permissionCallName(toolCalling: ToolCalling, permission: string)
 }
 
 /**
- * How a prompt names one core tool by its bare name: the bare MCP name on a direct host, and the
- * permission name (the callable name Code Mode registers) otherwise.
- */
-export function toolCallName(toolCalling: ToolCalling, bareName: string): string {
-  if (toolCalling === "direct") {
-    return bareName
-  }
-  return `${MAKINA_PERMISSION_PREFIX}${bareName}`
-}
-
-/** How a prompt names the implementation tool on the host that calls it, from the permission registry. */
-export function implementToolCallName(toolCalling: ToolCalling): string {
-  return toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
-}
-
-/**
  * How a message names the implementation step, optionally for one plan: the slash command on a Code
  * Mode host, and the core tool on a direct host, which registers no such command.
  */
 export function implementInvocation(toolCalling: ToolCalling, plan?: string): string {
   if (toolCalling === "direct") {
-    const tool = `the ${implementToolCallName(toolCalling)} tool`
+    const tool = `the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)} tool`
     return plan === undefined ? tool : `${tool} with plan ${plan}`
   }
   return plan === undefined ? "/makina-implement" : `/makina-implement ${plan}`

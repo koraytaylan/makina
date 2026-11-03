@@ -1,15 +1,8 @@
 import { directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
-import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
 import type { Gate, ToolCalling } from "./types.ts"
-
-/** Model-facing name of the planning tool, from the permission registry. */
-const PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.plan)
-/** Model-facing name of the verification tool, from the permission registry. */
-const VERIFY_TOOL = bareToolName(MAKINA_PERMISSIONS.verify)
-/** Model-facing name of the plan validator, from the permission registry. */
-const VALIDATE_PLAN_TOOL = bareToolName(MAKINA_PERMISSIONS.validatePlan)
 
 /** Keep attachment identities, dropping mention offsets invalidated by role-prompt rewriting. */
 function planningAttachments(input: PromptAttachments = {}): PromptAttachments {
@@ -25,7 +18,7 @@ function planToolCallingNote(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call it directly with its arguments; a failed result is a planning failure."
   }
-  return `Call it as \`return await ${toolCallName(toolCalling, PLAN_TOOL)}(...)\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
+  return `Call it as \`return await ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)}(...)\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
 }
 
 /** The results both hosts' relay steps hand back to the user, in the order the relay names them. */
@@ -44,12 +37,12 @@ function planCallingRule(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call the planning tool directly with its arguments; a failed tool result is a blocker, not success or a reason for blind retries."
   }
-  return `Code Mode rule: call the planning tool as \`return await ${toolCallName(toolCalling, PLAN_TOOL)}({...})\`. A \`null\` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure.`
+  return `Code Mode rule: call the planning tool as \`return await ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)}({...})\`. A \`null\` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure.`
 }
 
 /** Persistent main-chat role contract, admitted with the original command and attachments. */
 function planningCoordinator(objective: string, toolCalling: ToolCalling): string {
-  const plan = toolCallName(toolCalling, PLAN_TOOL)
+  const plan = permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)
   return `/makina-plan ${objective}
 
 You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an orchestrator child or author plan/task details yourself.
@@ -75,7 +68,7 @@ Return a recommended decomposition with a descriptive lowercase hyphen-separated
 
 /** The authoring contract every plan and packet prompt carries, naming the verification tool the host exposes. */
 function planContract(toolCalling: ToolCalling): string {
-  const verify = toolCallName(toolCalling, VERIFY_TOOL)
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   return `Use the Makina authoring layout: PLAN.md YAML frontmatter objective, depends_on (numbered sibling names), status: todo, followed by explicit scope/non-goals; ARCHITECTURE.md with H2 Invariants (table id | invariant | guards | enforced at), State (ownership, lifecycle and concurrency), and Untrusted inputs (bounds), each a table or 'None — <reason>'; STATUS.md status: todo and 0/N progress; tasks/WWSS-slug.md with YAML id, title, workstream (a quoted four-digit string such as "0100"), kind: task, depends_on (task IDs), gated: false (never true), touches (precise future implementation paths), status: todo, merged_as: ""; ordered **Steps:** of at most six steps and exactly one falsifiable '- **Done when:**' citing the INV IDs it proves.
 Every task MUST be implementation the factory can dispatch unattended: never set gated: true, never assign work to an external owner, human, team or separate verifier/validator, and never author a verification-, validation-, approval- or sign-off-only step. Each task implements its outcome and proves it through host-run checks; a plan that leaves any work, decision or acceptance outside the developer/architect implementation roles cannot be approved.
 Each task achieves ONE junior-friendly outcome with implementation and its tests together, explicit decisions, one file owner per plan, real prerequisites only, maximal safe parallelism, no whole-tree ownership globs, and no task/fanout cap; execution concurrency is NOT a task-count limit. Every invariant must be proved by a task. Use repository-relative paths in plan documents, abbreviate necessary home paths as ~, and never record transient worktree or TMPDIR paths as durable proof. Do not require product implementation/proofs to exist during planning: author executable acceptance instructions for future workers; host structural validation must actually pass now.
@@ -110,8 +103,8 @@ function planAuthorPrompt(
   options: { toolCalling: ToolCalling; gates: readonly Gate[] },
 ): string {
   const { toolCalling } = options
-  const plan = toolCallName(toolCalling, PLAN_TOOL)
-  const validatePlan = toolCallName(toolCalling, VALIDATE_PLAN_TOOL)
+  const plan = permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)
+  const validatePlan = permissionCallName(toolCalling, MAKINA_PERMISSIONS.validatePlan)
   return `You are the architect OWNER of docs/plans/${brief.slug}/ on ${record.branch}; work in ${record.directory} and read repository guidance. Your agreed objective is:
 ${brief.objective}
 Exact plan dependencies: ${JSON.stringify(brief.dependsOn)}.
@@ -153,7 +146,7 @@ function planningReviewPrompt(
   } = {},
 ): string {
   const { plan, feedback = "", evidence = "" } = review
-  const verify = toolCallName(toolCalling, VERIFY_TOOL)
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   let scope: string
   if (plan) {
     scope = `Review ONLY docs/plans/${plan.slug}/ for plan-level correctness: architecture/task alignment, scope coverage, ownership, task prerequisites, invariant closure, actionable packets and proof coverage; verify every task's checks authorize its exact focused Done when through ${verify} without developer/reviewer shell access, PLAN.md checks cover required integration proofs, setup has an authorized owner, and architect takeover can finish within approved scope. Reject missing/no-op proof routes, task-level full-suite requirements, forbidden-shell steps, gated: true tasks, externally owned work, verification/validation/approval-only packets, and tasks no authorized architect can safely complete; every task must implement its outcome with a host-run proof; do not approve on an imagined future configuration or claimed diagnostic evidence. Task authors already own their detailed API research, so reopen details only for a concrete material contradiction. Do not audit other plans or product implementation. Review against the agreed objective and declared scope, invariants and authoring contract; do not invent new product behavior or expand the plan's scope. If the agreement is materially incomplete, report the missing owner decision instead of demanding new implementation scope.`

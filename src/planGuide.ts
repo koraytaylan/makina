@@ -1,11 +1,5 @@
 import { directApprovalSentence } from "./approvalWording.ts"
-import {
-  bareToolName,
-  implementInvocation,
-  implementToolCallName,
-  MAKINA_PERMISSIONS,
-  toolCallName,
-} from "./permissions.ts"
+import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** The approval guarantees both hosts state, identical wherever the review step names approval. */
@@ -21,13 +15,13 @@ const APPROVAL_LANDING = `the exact independently reviewed batch into configured
  */
 function workflowPhrases(toolCalling: ToolCalling) {
   if (toolCalling === "direct") {
-    const implementTool = implementToolCallName(toolCalling)
+    const implementTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)
     return {
-      plan: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.plan))} with`,
+      plan: `Call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)} with`,
       review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} again`,
-      repair: `the ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.repair))} tool with`,
+      repair: `the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with`,
     }
   }
   return {
@@ -44,8 +38,8 @@ function workflowPhrases(toolCalling: ToolCalling) {
  * that will call it names it.
  */
 export function planGuide(toolCalling: ToolCalling): string {
-  const validatePlan = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.validatePlan))
-  const verify = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.verify))
+  const validatePlan = permissionCallName(toolCalling, MAKINA_PERMISSIONS.validatePlan)
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   const phrases = workflowPhrases(toolCalling)
   return `# Makina plans
 
