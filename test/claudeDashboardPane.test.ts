@@ -4,9 +4,8 @@ import { join } from "node:path"
 import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
-import { dashboardPaneModel, NO_LIVE_RUN_TEXT } from "../src/claude/dashboardPane.ts"
+import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { dashboardPaneTree } from "../src/claude/dashboardPaneView.tsx"
-import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import {
   encodePaneModel,
@@ -21,7 +20,6 @@ import {
   applyRequest,
   DASHBOARD_PANE_OPENED_TEXT,
   MOD_HANDLER,
-  PANE_UNREADABLE_TEXT,
   refreshOpenPane,
 } from "../src/claude/register.ts"
 import { PRODUCT_NAME, SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
@@ -79,7 +77,7 @@ const DRAWN_ONE_PLAN_TEXT = [
   "Plans",
   "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
   "Runs",
-  NO_LIVE_RUN_TEXT,
+  "No run is live.",
 ]
 
 /** A numbered plan fixture, so several plans keep distinct slugs. */
@@ -94,8 +92,8 @@ const PANE_PLAN_TITLE = "Widget pane title"
 test("an empty checkout's model names the missing plans and the missing live run", () => {
   expect(dashboardPaneModel([])).toEqual({
     header: "Makina: idle; no run is live; 0 plans.",
-    plans: { rows: [], empty: NO_PLANS_TEXT },
-    runs: { rows: [], empty: NO_LIVE_RUN_TEXT },
+    plans: { rows: [], empty: "No Makina plans in this checkout yet." },
+    runs: { rows: [], empty: "No run is live." },
   })
 })
 
@@ -106,7 +104,7 @@ test("a plan with no live run gets a plan row, and the run section says no run i
     "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
   ])
   expect(model.plans.empty).toBeUndefined()
-  expect(model.runs).toEqual({ rows: [], empty: NO_LIVE_RUN_TEXT })
+  expect(model.runs).toEqual({ rows: [], empty: "No run is live." })
 })
 
 test("a live run gets a run row with its state, progress and run time, and the header counts it", () => {
@@ -203,8 +201,8 @@ test("the engine answers the pane argument with the encoded model of the checkou
     )
     expect(model).toEqual({
       header: "Makina: idle; no run is live; 0 plans.",
-      plans: { rows: [], empty: NO_PLANS_TEXT },
-      runs: { rows: [], empty: NO_LIVE_RUN_TEXT },
+      plans: { rows: [], empty: "No Makina plans in this checkout yet." },
+      runs: { rows: [], empty: "No run is live." },
     })
   }))
 
@@ -222,7 +220,7 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
     }
     fake.ctx.ui.resolve = () => RECORDING_ELEMENTS
     const makina = commandRunHandler(hooks, SUMMARY_COMMAND_NAME)
-    expect(await makina(fake.ctx, { args: "" })).toEqual({ text: DASHBOARD_PANE_OPENED_TEXT })
+    expect(await makina(fake.ctx, { args: "" })).toEqual({ text: "Makina dashboard pane is open." })
     expect(opened).toEqual([{ id: PANE_ID, title: PANE_TITLE }])
     expect(DASHBOARD_PANE_OPENED_TEXT).toStartWith(`${PANE_TITLE} `)
     const draw = hooks.get("ui.render:Pane") as (
@@ -240,7 +238,7 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
       "Plans",
       `${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
       "Runs",
-      NO_LIVE_RUN_TEXT,
+      "No run is live.",
     ])
     const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }
     expect(await draw(fake.ctx, other, passThrough)).toBe(other)
@@ -264,7 +262,7 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} whose pane is not placed answers w
     }
     const reply = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(fake.ctx, { args: "" })
     expect(opened).toHaveLength(1)
-    expect(reply.text).toBe(NO_PLANS_TEXT)
+    expect(reply.text).toBe("No Makina plans in this checkout yet.")
     await (
       hooks.get("session.end") as (
         ctx: typeof fake.ctx,
@@ -286,7 +284,7 @@ test(`a /${SUMMARY_COMMAND_NAME} outside an interactive session, or with an argu
     const summary = await commandRunHandler(quiet.hooks, SUMMARY_COMMAND_NAME)(quiet.fake.ctx, {
       args: "",
     })
-    expect(summary.text).toBe(NO_PLANS_TEXT)
+    expect(summary.text).toBe("No Makina plans in this checkout yet.")
     await (
       quiet.hooks.get("session.end") as (
         ctx: typeof quiet.fake.ctx,
@@ -354,7 +352,9 @@ test("a pane whose engine read fails shows the unreadable line and logs the deta
   const { ctx, logs } = paneContext()
   ctx.mcp.call = () => Promise.reject(new Error("engine down"))
   await refreshOpenPane(ctx, new AbortController().signal)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
+    "makina: dashboard data could not be read",
+  ])
   expect(logs).toEqual([`${PRODUCT_NAME}: dashboard pane not refreshed: engine down`])
 })
 
@@ -365,7 +365,9 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
   ctx.mcp.call = () =>
     Promise.resolve(mcpText({ ok: false, reason: "command-failed", message: refusal }))
   await refreshOpenPane(ctx, new AbortController().signal)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
+    "makina: dashboard data could not be read",
+  ])
   expect(logs).toEqual([
     `${PRODUCT_NAME}: dashboard pane not refreshed: the dashboard request did not run: no Claude Code session id`,
   ])
@@ -383,7 +385,9 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
   expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
   await refreshOpenPane(ctx, new AbortController().signal)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
+    "makina: dashboard data could not be read",
+  ])
 })
 
 /** The request the mod sends for each pane or band read, in the order a redraw makes them. */
@@ -444,7 +448,9 @@ test("a ui.refresh whose pane re-read is refused redraws the bounded unreadable 
   )
   expect(requests).toEqual([PANE_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
   expect(invalidations).toBe(1)
-  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([
+    "makina: dashboard data could not be read",
+  ])
 })
 
 test("a persistent pane failure over many status ticks writes one transcript line, and a success re-arms it", async () => {
@@ -490,14 +496,20 @@ test("the pane draws a live run's row under the runs heading", () => {
   ])
 })
 
+test("a pane whose model has not loaded yet draws the loading line", () => {
+  expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, undefined))).toEqual([
+    "Loading the makina dashboard...",
+  ])
+})
+
 test("an empty checkout draws the no-plans text and the no-run text under their headings", () => {
   const model = dashboardPaneModel([])
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
     "Makina: idle; no run is live; 0 plans.",
     "Plans",
-    NO_PLANS_TEXT,
+    "No Makina plans in this checkout yet.",
     "Runs",
-    NO_LIVE_RUN_TEXT,
+    "No run is live.",
   ])
 })
 

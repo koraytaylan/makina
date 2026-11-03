@@ -11,7 +11,7 @@ import { runHostCommand } from "../src/claude/commands.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { progressBandModel, progressBandReply } from "../src/claude/progressBand.ts"
 import { progressBandHolder, refreshProgressBand } from "../src/claude/progressBandHook.ts"
-import { progressBandTree, UNAVAILABLE_TEXT } from "../src/claude/progressBandView.tsx"
+import { progressBandTree } from "../src/claude/progressBandView.tsx"
 import { RUN_STATE_LABELS, type RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
@@ -129,7 +129,7 @@ test("the band's tree is undefined while idle and unread, and draws the line of 
     "unreadable: gone",
   ])
   expect(drawnText(progressBandTree(RECORDING_ELEMENTS, { kind: "unavailable" }))).toEqual([
-    UNAVAILABLE_TEXT,
+    "makina: run progress could not be read",
   ])
 })
 
@@ -172,7 +172,9 @@ test("the band hook draws an active band or the unavailable note, and passes an 
     holder.state = { kind: "active", model: { text: BAND_LINE } }
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([BAND_LINE])
     holder.state = { kind: "unavailable" }
-    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
+    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([
+      "makina: run progress could not be read",
+    ])
     expect(passed).toHaveLength(2)
   } finally {
     holder.state = undefined
@@ -196,7 +198,9 @@ test("a refused band answer shows the unavailable line, and a refresh replaces t
     holder.state = { kind: "active", model: { text: BAND_LINE } }
     await refreshProgressBand(() => Promise.resolve({ ok: false, text: "refused" }))
     expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
-    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
+    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([
+      "makina: run progress could not be read",
+    ])
     await refreshProgressBand(() => Promise.resolve({ ok: true, text: "null" }))
     expect(progressBandHolder().state).toEqual({ kind: "idle" })
     expect(await draw(ctx, event, passThrough)).toBe(event)
@@ -222,7 +226,9 @@ test("a band read that throws shows the unavailable line, never the band it had 
     holder.state = { kind: "active", model: { text: BAND_LINE } }
     await refreshProgressBand(() => Promise.reject(new Error("engine down")))
     expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
-    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
+    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([
+      "makina: run progress could not be read",
+    ])
   } finally {
     holder.state = undefined
   }
