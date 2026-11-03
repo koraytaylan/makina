@@ -130,7 +130,7 @@ test("cancelling the /makina-stop dialog writes no stop marker and aborts no tur
   withStateHome("claude-command-confirm-stop-cancel-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
-      const asked = answerDialog(ctx, ["Cancel"])
+      const asked = answerDialog(ctx, [CANCEL_LABEL])
       const reply = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })
       expect(reply).toEqual({ text: CANCELLED })
       expect(asked).toHaveLength(1)
@@ -215,7 +215,7 @@ test("cancelling the /makina-model-reset dialog keeps every override", () =>
     const root = await repository(scratch)
     await command(root, "makina-model", OVERRIDE)
     await inSession(root, true, async ({ hooks, fake }) => {
-      const asked = answerDialog(fake.ctx, ["Cancel"])
+      const asked = answerDialog(fake.ctx, [CANCEL_LABEL])
       const reply = await commandRunHandler(hooks, MODEL_RESET_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply).toEqual({ text: RESET_CANCELLED })
       expect(asked).toHaveLength(1)
