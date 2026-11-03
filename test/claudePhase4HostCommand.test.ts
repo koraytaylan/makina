@@ -8,7 +8,6 @@ import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
 import { loadFactoryConfig } from "../src/config.ts"
-import { printableText } from "../src/excerpt.ts"
 import {
   bridgeCommand,
   captureMod,
@@ -174,8 +173,5 @@ test("a successful reply keeps its line breaks and shows control characters in p
   }
   const lines = reply.text.split("\n")
   expect(lines).toHaveLength(2)
-  expect(lines[1]).toContain("0001-plan (")
-  for (const line of lines) {
-    expect(line).toBe(printableText(line))
-  }
+  expect(lines[1]).toBe("0001-plan (a [0mb): Pending; run not started; progress 0/1 tasks")
 })

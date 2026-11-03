@@ -5,7 +5,6 @@ import {
   MAX_ROLE_SUMMARY_CHARACTERS,
   printableExcerpt,
   printableLines,
-  printableText,
 } from "../src/excerpt.ts"
 
 /** A bell and a line separator, the control characters printableLines must print as spaces. */
@@ -81,7 +80,7 @@ const UNPRINTABLE_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/u
 test("printableExcerpt bounds the printable form of a text, so an over-long multi-line text is one bounded line", () => {
   const text = `a${BELL}b\n${"c".repeat(LONG_RUN_LENGTH)}`
   const bounded = printableExcerpt(text, PRINTABLE_EXCERPT_LIMIT)
-  expect(bounded).toBe(excerpt(printableText(text), PRINTABLE_EXCERPT_LIMIT))
+  expect(bounded).toBe("a b c...[54 characters omitted]...ccccc")
   expect(bounded.length).toBeLessThanOrEqual(PRINTABLE_EXCERPT_LIMIT)
   expect(UNPRINTABLE_PATTERN.test(bounded)).toBe(false)
 })
