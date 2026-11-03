@@ -23,6 +23,12 @@ const MODEL_RESET_COMMAND_NAME = "makina-model-reset"
 /** The name of the summary command, which its paging footer names. */
 const SUMMARY_COMMAND_NAME = "makina"
 
+/** The name of the factory settings command, which its usage line names. */
+const CONFIG_COMMAND_NAME = "makina-config"
+
+/** The name of the role model command, which its usage line names. */
+const MODEL_COMMAND_NAME = "makina-model"
+
 /** The flag a destructive command needs before it acts; the mod API exposes no confirmation dialog. */
 const CONFIRM_FLAG = "--yes"
 
@@ -43,13 +49,13 @@ const CLAUDE_COMMAND_CATALOG = [
     argumentHint: "<plan>",
   },
   {
-    name: "makina-config",
+    name: CONFIG_COMMAND_NAME,
     description:
       "Show the Makina factory settings, or set base_branch, land_strategy or concurrency.",
     argumentHint: "[<setting> <value>]",
   },
   {
-    name: "makina-model",
+    name: MODEL_COMMAND_NAME,
     description: "Set one role's model as <model>#<effort>, or inherit the main chat model.",
     argumentHint: "<role> <model-and-effort or inherit>",
   },
@@ -98,8 +104,10 @@ export type { ClaudeCommandName, ClaudeCommandSpec }
 export {
   argumentWords,
   CLAUDE_COMMAND_CATALOG,
+  CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
   commandUsage,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   parseConfirmation,
   STOP_COMMAND_NAME,

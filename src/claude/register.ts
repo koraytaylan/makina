@@ -45,6 +45,11 @@ import type { ModHookContext, Register } from "./modTypes.js"
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
 const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
 
+/** Refusal of a mod command run from a factory role, which only the main chat may run. */
+function mainChatOnlyRefusal(name: string): string {
+  return `makina /${name} runs only in the main chat, not in a factory role`
+}
+
 /** Transcript text of a loop that another poll superseded; the mod restarts it under a new id. */
 const SUPERSEDED_LOOP_TEXT = "bridge loop superseded by another poll; restarting"
 
@@ -433,7 +438,7 @@ export const register: Register = (on) => {
     on("command.run", { command: spec.name }, async ($, e) => {
       // A factory role process holds no main credential, so a makina command it receives is refused here.
       if (!(await isMainChatSession($))) {
-        return { text: `makina /${spec.name} runs only in the main chat, not in a factory role` }
+        return { text: mainChatOnlyRefusal(spec.name) }
       }
       const outcome = await runCommandInEngine($, spec.name, e.args)
       $.ui.toast(excerpt(outcome.text, TOAST_CHARACTERS))
@@ -480,6 +485,7 @@ export {
   MAX_DROP_REASON_CHARACTERS,
   MOD_HANDLER,
   MOD_LOG_PREFIX,
+  mainChatOnlyRefusal,
   pluginMcpToolName,
   postFacts,
   SUPERSEDED_LOOP_TEXT,

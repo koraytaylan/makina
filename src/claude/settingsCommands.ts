@@ -17,8 +17,10 @@ import { checkoutRoot } from "../dashboard.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
 import {
   argumentWords,
+  CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
   commandUsage,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   parseConfirmation,
 } from "./commandCatalog.ts"
@@ -39,7 +41,7 @@ async function runConfig(args: string, context: CommandContext): Promise<string>
   }
   const [key = "", ...valueWords] = argumentWords(trimmed)
   if (valueWords.length === 0) {
-    return `Usage: /makina-config <${CONFIG_EDIT_KEYS.join("|")}> <value>`
+    return `Usage: /${CONFIG_COMMAND_NAME} <${CONFIG_EDIT_KEYS.join("|")}> <value>`
   }
   const value = valueWords.join(" ")
   const values = { [key]: settingValue(key, value) }
@@ -68,7 +70,7 @@ function isModelRole(word: string): word is ModelRole {
 /** Sets one role's model as `<model>#<effort>`, or restores inheritance with `inherit`. */
 async function runModel(args: string, context: CommandContext): Promise<string> {
   const [role = "", reference = "", ...extra] = argumentWords(args)
-  const usage = commandUsage("makina-model")
+  const usage = commandUsage(MODEL_COMMAND_NAME)
   if (role === "" || reference === "" || extra.length > 0) {
     return `Usage: ${usage}`
   }
@@ -105,7 +107,7 @@ function claudeReference(reference: string, role: ModelRole): string {
 /** Removes every role model override so all roles inherit the main chat model; needs --yes. */
 async function runModelReset(args: string, context: CommandContext): Promise<string> {
   const { confirmed, rest } = parseConfirmation(args)
-  requireNoArguments(rest, commandUsage("makina-model-reset"))
+  requireNoArguments(rest, commandUsage(MODEL_RESET_COMMAND_NAME))
   const root = await checkoutRoot(context.projectDir)
   const text = await readFactoryConfigText(root)
   const next = editedAllRoleModels(text)

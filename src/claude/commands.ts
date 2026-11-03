@@ -7,6 +7,7 @@
 
 import { basename } from "node:path"
 import { requestStop } from "../checkpoint.ts"
+import { STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableLines, printableText } from "../excerpt.ts"
@@ -26,6 +27,7 @@ import {
   commandUsage,
   parseConfirmation,
   STOP_COMMAND_NAME,
+  SUMMARY_COMMAND_NAME,
 } from "./commandCatalog.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
@@ -86,7 +88,7 @@ interface StopLine {
  */
 async function runStop(args: string, context: CommandContext): Promise<string> {
   const { confirmed, rest } = parseConfirmation(args)
-  requireNoArguments(rest, commandUsage("makina-stop"))
+  requireNoArguments(rest, commandUsage(STOP_COMMAND_NAME))
   const root = await checkoutRoot(context.projectDir)
   const listing = await liveFactoryPlans(root)
   const markers = [
@@ -134,7 +136,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
 async function runStopPlan(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw === "") {
-    return `Usage: ${commandUsage("makina-stop-plan")}, for example /makina-stop-plan 1`
+    return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /makina-stop-plan 1`
   }
   const root = await checkoutRoot(context.projectDir)
   const slug = basename(await resolvePlanDir(root, raw))
@@ -152,7 +154,7 @@ const SUMMARY_PAGE_PATTERN = /^[1-9]\d*$/u
 async function runSummary(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw !== "" && !SUMMARY_PAGE_PATTERN.test(raw)) {
-    requireNoArguments(raw, commandUsage("makina"))
+    requireNoArguments(raw, commandUsage(SUMMARY_COMMAND_NAME))
   }
   const root = await checkoutRoot(context.projectDir)
   const pages = dashboardSummaryPages(await loadDashboardPlans(root))
