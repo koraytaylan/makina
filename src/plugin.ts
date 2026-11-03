@@ -2138,29 +2138,43 @@ async function implementTool(
       dependencies: deps,
       caller: execution.signal,
     })
-    switch (admission.kind) {
-      case "failed":
-        return failedStart(admission.error)
-      case "refused":
-        if (admission.repairable) {
-          return repairingStart(deps, dependencies, planPath, admission.message)
-        }
-        return refusedStart(admission.message, framed)
-      case "cancelled":
-        return cancelledStart(admission, framed)
-      default:
-        break
-    }
-    deliverRunReport(deps, admission.outcome, dependencies, 0)
-    return {
-      content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
-    }
+    return await startAdmittedRun(admission, deps, dependencies, framed)
   } catch (error) {
     // A cancelled session lookup throws; it is an interruption, not a failed start.
     if (execution.signal.aborted) {
       return { content: UNFRAMED_INTERRUPTION }
     }
     return failedStart(error)
+  }
+}
+
+/**
+ * The implement tool's result for a settled admission: a refusal, cancellation or failure is
+ * its own result, and an admitted run is delivered to this conversation in the background.
+ */
+function startAdmittedRun(
+  admission: Awaited<ReturnType<typeof admitBackgroundRun>>,
+  deps: RunDependencies,
+  dependencies: ImplementDependencies,
+  framed: (text: string) => MakinaToolResult,
+): MakinaToolResult | Promise<MakinaToolResult> {
+  const planPath = deps.plan.relPath
+  switch (admission.kind) {
+    case "failed":
+      return failedStart(admission.error)
+    case "refused":
+      if (admission.repairable) {
+        return repairingStart(deps, dependencies, planPath, admission.message)
+      }
+      return refusedStart(admission.message, framed)
+    case "cancelled":
+      return cancelledStart(admission, framed)
+    default:
+      break
+  }
+  deliverRunReport(deps, admission.outcome, dependencies, 0)
+  return {
+    content: `Makina implementation started in the background for ${planPath}; progress stays visible in the Makina dashboard, where the run can be stopped immediately. The verified final report will arrive in this conversation when the run settles.`,
   }
 }
 
