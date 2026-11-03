@@ -7,6 +7,7 @@
 
 import { randomUUID } from "node:crypto"
 import { settleAll } from "../dispose.ts"
+import { excerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { createKeyedSerializer } from "../sequential.ts"
 import type { SessionInfo, SessionSpec, TranscriptMessage } from "../sessionShapes.ts"
@@ -83,6 +84,23 @@ function mainModel(facts: MainSessionFacts | undefined): string | undefined {
     return undefined
   }
   return formatModel(pin)
+}
+
+/**
+ * Shortens text the mod will show or submit until its payload of `kind` fits the bridge bound. Over-limit
+ * text keeps its head and tail around an omission marker; the limit shrinks by the encoded-to-characters
+ * ratio, since JSON escaping can make the payload larger than its character count.
+ */
+function fitPayloadText(kind: "report" | "notice", text: string): string {
+  let limit = text.length
+  let fitted = text
+  let bytes = encodedByteLength({ kind, text: fitted })
+  while (bytes > MAX_PAYLOAD_BYTES) {
+    limit = Math.min(limit - 1, Math.floor((limit * MAX_PAYLOAD_BYTES) / bytes))
+    fitted = excerpt(text, limit)
+    bytes = encodedByteLength({ kind, text: fitted })
+  }
+  return fitted
 }
 
 /** Queues one payload, refusing a payload over the bridge bound before it reaches the queue. */
@@ -162,7 +180,10 @@ function promptSession(
   }
   if (isMainSession(context, input.sessionID)) {
     // The mod submits a report as a prompt: it starts a turn when the chat is idle and queues otherwise.
-    publishPayload({ kind: "report", text: input.text }, "the main session prompt")
+    publishPayload(
+      { kind: "report", text: fitPayloadText("report", input.text) },
+      "the main session prompt",
+    )
     return Promise.resolve(undefined)
   }
   const role = ownedRole(context, input.sessionID)
@@ -189,8 +210,10 @@ function notifySession(
   if (!(isMainSession(context, input.sessionID) || context.roles.has(input.sessionID))) {
     throw notThisSession()
   }
-  // The mod shows a notice on the transcript and as a toast; it starts no model turn.
-  publishPayload({ kind: "notice", text: input.text }, "the notice")
+  // The mod shows a notice on the transcript and as a toast; it starts no model turn. The description
+  // is the text a person reads, so the model-facing frame stays out of the transcript.
+  const shown = input.description ?? input.text
+  publishPayload({ kind: "notice", text: fitPayloadText("notice", shown) }, "the notice")
 }
 
 function waitSession(

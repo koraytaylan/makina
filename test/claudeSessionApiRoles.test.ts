@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { stat } from "node:fs/promises"
 import { join } from "node:path"
-import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
+import { encodedByteLength, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -160,14 +160,15 @@ test("synthetic notices are published for the main session and its roles, and re
   expect(h.published).toHaveLength(2)
 })
 
-test("a main-session prompt is published to the mod, and a payload over the bridge bound is refused unpublished", async () => {
+test("a main-session prompt is published to the mod, and one over the bridge bound is shortened to fit, never refused", async () => {
   const { h, api } = await boundSession(scratch)
   await api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: "report", delivery: "queue" })
   expect(h.published).toEqual([{ kind: "report", text: "report" }])
   const oversized = "x".repeat(MAX_PAYLOAD_BYTES)
-  const message = await failureTextOf(
-    api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: oversized }),
-  )
-  expect(message).toContain(`over the ${MAX_PAYLOAD_BYTES} byte bridge payload bound`)
-  expect(h.published).toHaveLength(1)
+  await api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: oversized })
+  expect(h.published).toHaveLength(2)
+  const [, shortened] = h.published
+  expect(shortened?.kind).toBe("report")
+  expect(shortened && encodedByteLength(shortened)).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
+  expect(shortened?.kind === "report" && shortened.text).toContain("characters omitted")
 })
