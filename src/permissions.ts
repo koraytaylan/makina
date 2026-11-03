@@ -42,6 +42,17 @@ export function bareToolName(permission: string): string {
 }
 
 /**
+ * The name a prompt gives a core tool by its permission, on the host that calls it: the bare MCP name
+ * on a direct host, and the permission name the Code Mode host registers otherwise.
+ */
+export function permissionCallName(toolCalling: ToolCalling, permission: string): string {
+  if (toolCalling === "direct") {
+    return bareToolName(permission)
+  }
+  return permission
+}
+
+/**
  * How a prompt names one core tool by its bare name: the bare MCP name on a direct host, the Code Mode
  * member otherwise.
  */

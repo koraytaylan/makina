@@ -319,6 +319,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     slug: task.id,
     file: task.file,
     worktree,
+    toolCalling: deps.toolCalling,
     brief: `Approved plan: ${join(worktree, deps.plan.relPath, PLAN_SCOPE_DOCUMENT)}\nArchitecture: ${join(worktree, deps.plan.relPath, PLAN_ARCHITECTURE_DOCUMENT)}\nTask worktree: ${worktree}\n${instructionBlock(context.instructions, worktree)}\n\n# Task ${task.file} — ${task.title}\n\n${task.body.trim()}`,
     spawn,
     architectModel: resolvedRoleModel(deps.config, "architect"),

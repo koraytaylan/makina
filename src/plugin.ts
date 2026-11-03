@@ -267,7 +267,12 @@ function autoResumeGuard(): Set<string> {
 function chatWorkflows(host: MakinaHost, log: Log) {
   const chatSessions = new Set<string>()
   const tracking = trackingInto(chatSessions)
-  const repairs = new RepairAgents(host.sessions.api, host.modelExists, tracking)
+  const repairs = new RepairAgents(
+    host.sessions.api,
+    host.modelExists,
+    tracking,
+    toolCallingOf(host),
+  )
   const planning = new Planning(host.sessions.api, host.modelExists, log, {
     toolCalling: toolCallingOf(host),
     tracking,

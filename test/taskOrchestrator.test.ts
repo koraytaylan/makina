@@ -111,6 +111,7 @@ function taskFor(api: SessionApi): TaskOrchestrator {
       ],
     },
     architectModel: "test/architect",
+    toolCalling: "code-mode",
     turns: { retries: 0, backoffMs: 0 },
   }
 }
@@ -972,3 +973,24 @@ test("a coordinator idle through every restart fails the task naming the idle bo
     within(driveTaskOrchestrator(h.task, driver()), "the coordinator drive"),
   ).rejects.toThrow(IDLE_EXHAUSTED)
 })
+
+test.each([
+  ["direct", 'Call task with action="advance"', "makina_task"],
+  ["code-mode", 'Call makina_task with action="advance"', "tools.makina.task"],
+] as const)(
+  "a %s host's task coordinator is told to call the task tool by its name on that host",
+  async (toolCalling, call, otherHostName) => {
+    const h = fixture(async (_text, id) => {
+      const result = await executeTaskAction(
+        id,
+        { action: "advance", instructions: "Prove the approved task." },
+        new AbortController().signal,
+      )
+      return `Task report: ${result.evidence}`
+    })
+    await driveTaskOrchestrator({ ...h.task, toolCalling }, driver())
+    const prompt = h.prompts[0]?.text ?? ""
+    expect(prompt).toContain(call)
+    expect(prompt).not.toContain(otherHostName)
+  },
+)

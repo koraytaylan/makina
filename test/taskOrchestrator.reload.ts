@@ -59,6 +59,7 @@ function boundTask(api: SessionApi): TaskOrchestrator {
       permissions: [],
     },
     architectModel: "test/architect",
+    toolCalling: "code-mode",
     turns: { retries: 0, backoffMs: 0 },
   }
 }

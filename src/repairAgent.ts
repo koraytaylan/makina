@@ -9,7 +9,7 @@ import {
 } from "./factoryContext.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
-import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { repairPacket } from "./prompts.ts"
 import {
@@ -33,7 +33,7 @@ import {
   TaskOrchestratorFailure,
   type TaskProgress,
 } from "./taskOrchestrator.ts"
-import type { FactoryConfig } from "./types.ts"
+import type { FactoryConfig, ToolCalling } from "./types.ts"
 
 /** Where a repair records the role sessions it spawns; a stop interrupts the ones still recorded. */
 type RepairTracking = Omit<TrackedSessionDeps, "api">
@@ -72,12 +72,19 @@ class RepairAgents {
   private readonly modelExists: ReadinessModelLookup
   private readonly shutdown = new AbortController()
   private readonly chatTracking: RepairTracking
+  private readonly toolCalling: ToolCalling
 
-  /** `chatTracking` records the sessions of repairs a chat command starts. */
-  constructor(api: SessionApi, modelExists: ReadinessModelLookup, chatTracking: RepairTracking) {
+  /** `chatTracking` records the sessions of repairs a chat command starts; `toolCalling` names their tools. */
+  constructor(
+    api: SessionApi,
+    modelExists: ReadinessModelLookup,
+    chatTracking: RepairTracking,
+    toolCalling: ToolCalling,
+  ) {
     this.api = api
     this.modelExists = modelExists
     this.chatTracking = chatTracking
+    this.toolCalling = toolCalling
   }
 
   /**
@@ -113,7 +120,7 @@ class RepairAgents {
         ...input.prompt,
         sessionID: input.sessionID,
         delivery: input.delivery ?? "steer",
-        text: `${input.prompt.text ?? ""}\n\nA Makina repair orchestrator has been spawned (${run.child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call ${MAKINA_PERMISSIONS.repairFeedback} exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance. Explain plainly whether implementation can continue; do not present partial fixes as success or make the user manage checkpoints, saved baselines, or recovery internals.`,
+        text: `${input.prompt.text ?? ""}\n\n${repairSpawnNotice(run.child, this.toolCalling)}`,
       })
     } catch (error) {
       throw await this.cleanupFailure(input.sessionID, run, error)
@@ -310,7 +317,14 @@ class RepairAgents {
       spawn: run.spawn,
       architectModel: run.models.architect,
       turns,
-      protocol: repairOrchestration(run.prompt.text ?? "", packet, notice, driver.initial),
+      toolCalling: this.toolCalling,
+      protocol: repairOrchestration({
+        toolCalling: this.toolCalling,
+        original: run.prompt.text ?? "",
+        packet,
+        targetsNotice: notice,
+        initial: driver.initial,
+      }),
     }
     return { driver, task }
   }
@@ -417,20 +431,31 @@ function requiredTargetsNotice(targets: readonly string[]): string {
 }
 
 /**
+ * The notice the invoking chat's request carries once a repair orchestrator is spawned: the workflow it
+ * starts and the repair feedback tool the chat calls, named as its host calls it.
+ */
+function repairSpawnNotice(child: string | undefined, toolCalling: ToolCalling): string {
+  return `A Makina repair orchestrator has been spawned (${child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repairFeedback)} exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance. Explain plainly whether implementation can continue; do not present partial fixes as success or make the user manage checkpoints, saved baselines, or recovery internals.`
+}
+
+/**
  * The orchestrator protocol: the raw request first (attachment mention offsets index into it),
  * then the coordination contract, the driver's actual initial stage, the host-required targets
  * notice, and the worker packet for reference; the request appears once.
  */
-function repairOrchestration(
-  original: string,
-  packet: string,
-  targetsNotice: string,
-  initial: TaskProgress,
-): string {
+function repairOrchestration(input: {
+  toolCalling: ToolCalling
+  original: string
+  packet: string
+  targetsNotice: string
+  initial: TaskProgress
+}): string {
+  const { toolCalling, original, packet, targetsNotice, initial } = input
+  const taskTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.task)
   return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
-Call ${MAKINA_PERMISSIONS.task}(action="advance", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected repair report returns to architect and is NOT an independent review; a repair report or review that is still malformed after its single format correction ends the repair as blocked. Never claim review or resumability from a worker's COMPLETE report.
+Call ${taskTool}(action="advance", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected repair report returns to architect and is NOT an independent review; a repair report or review that is still malformed after its single format correction ends the repair as blocked. Never claim review or resumability from a worker's COMPLETE report.
 Read every worker report, failed proof, and reviewer finding and use them to guide the next architect pass; never blindly retry or delegate to developers. Architect repair/review passes are bounded by integration_review_iterations.
-If the repair is deadlocked or out of control, call ${MAKINA_PERMISSIONS.task}(action="architect", instructions="a brief root cause and the required change; the host forwards the failure history itself") to redirect the next architect repair pass; it still requires a fresh independent review architect afterward.
+If the repair is deadlocked or out of control, call ${taskTool}(action="architect", instructions="a brief root cause and the required change; the host forwards the failure history itself") to redirect the next architect repair pass; it still requires a fresh independent review architect afterward.
 The host owns role spawning, retry budgets, scope boundaries, and acceptance; never edit, run shell commands, call lifecycle recovery directly, spawn native subagents, or claim success yourself.
 Only a terminal host result with outcome.ok=true means the targeted plans were repaired; if blocked, relay the concrete evidence and never fabricate completion or weaken requirements.
 After done=true, report the verified outcome, changes/commits, actual proofs, review result, and any blockers, then stop without starting implementation.
@@ -444,4 +469,4 @@ ${targetsNotice}
 ${packet}`
 }
 
-export { RepairAgents }
+export { RepairAgents, repairOrchestration, repairSpawnNotice }
