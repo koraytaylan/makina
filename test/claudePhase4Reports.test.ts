@@ -9,7 +9,7 @@ import {
   runModLoop,
 } from "../src/claude/modLoop.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
-import { applyRequest } from "../src/claude/register.ts"
+import { applyRequest, TOAST_CHARACTERS } from "../src/claude/register.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import { asRefusal, errorMessage } from "../src/errorMessage.ts"
 import { notifier, REPORT_FRAME } from "../src/sessions.ts"
@@ -162,6 +162,7 @@ test("a notice over the bridge bound is shortened and still shown without a turn
   expect(mod.prompts).toEqual([])
   expect(mod.toasts).toHaveLength(1)
   expect(mod.toasts[0]).toContain("characters omitted")
+  expect(mod.toasts[0]?.length).toBeLessThanOrEqual(TOAST_CHARACTERS)
   expect(encodedByteLength(applied[0])).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
 })
 

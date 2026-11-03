@@ -55,7 +55,10 @@ const LOOP_ID_RANDOM_OFFSET = 2
 /** How often the mod asks the engine for the status line the prompt shows; a run's progress stays current at this pace. */
 const STATUS_REFRESH_MS = 1000
 
-/** Most characters of a command result the toast shows; the transcript keeps the whole text. */
+/**
+ * Most characters of a command result or a notice the toast shows; the transcript keeps the whole
+ * text. Exported so the tests bound the toast by the production cap.
+ */
 const TOAST_CHARACTERS = 200
 
 /**
@@ -308,7 +311,7 @@ async function applyRequest($: ModHookContext, request: HostRequest): Promise<Br
   }
   if (payload.kind === "notice") {
     logTranscript($, payload.text)
-    $.ui.toast(payload.text)
+    $.ui.toast(excerpt(payload.text, TOAST_CHARACTERS))
     return { handledBy: MOD_HANDLER, outcome: "shown" }
   }
   if (payload.kind === "activity") {
@@ -480,4 +483,5 @@ export {
   pluginMcpToolName,
   postFacts,
   SUPERSEDED_LOOP_TEXT,
+  TOAST_CHARACTERS,
 }
