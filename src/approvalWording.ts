@@ -1,3 +1,4 @@
+import { BASE_BRANCH_CONFIG_KEY } from "./commandText.ts"
 import type { ToolCalling } from "./types.ts"
 
 /**
@@ -12,7 +13,7 @@ export function hasApprovalCommand(toolCalling: ToolCalling): boolean {
  * The approval landing every host states: the exact independently reviewed batch lands in the
  * configured base branch. Each caller adds the guarantees and terminal punctuation it states.
  */
-export const APPROVAL_LANDING = "the exact independently reviewed batch into configured base_branch"
+export const APPROVAL_LANDING = `the exact independently reviewed batch into configured ${BASE_BRANCH_CONFIG_KEY}`
 
 /**
  * The direct host's one approval sentence, naming the target to approve (`it`, `the batch`, a
