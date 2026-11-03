@@ -31,7 +31,8 @@ import {
   statusUnavailableLine,
 } from "./bridgeProtocol.ts"
 import type { CallAdmission } from "./callAdmission.ts"
-import { type CommandContext, runHostCommand } from "./commands.ts"
+import type { CommandContext } from "./commandSupport.ts"
+import { runHostCommand } from "./commands.ts"
 import {
   type BridgeQueue,
   type ClaudeEngineConfig,

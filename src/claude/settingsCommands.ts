@@ -1,0 +1,116 @@
+/**
+ * The Phase 4 mod commands that read or change factory settings and role models: /makina-config,
+ * /makina-model and /makina-model-reset. Each run edits the config text through the narrow editors
+ * and reports an unchanged setting as a no-op without rewriting the file.
+ */
+
+import {
+  loadFactoryConfig,
+  MODEL_ROLES,
+  type ModelRole,
+  readFactoryConfigText,
+  writeFactoryConfigText,
+} from "../config.ts"
+import { editedConfig } from "../configEdit.ts"
+import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
+import { checkoutRoot } from "../dashboard.ts"
+import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
+import { argumentWords } from "./commandCatalog.ts"
+import { type CommandContext, parseConfirmation, requireNoArguments } from "./commandSupport.ts"
+import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
+
+/** Shows the factory settings, or sets one of them as `<key> <value>`. */
+async function runConfig(args: string, context: CommandContext): Promise<string> {
+  const root = await checkoutRoot(context.projectDir)
+  const trimmed = args.trim()
+  if (trimmed === "") {
+    const config = await loadFactoryConfig(root)
+    return [
+      `base_branch = ${config.baseBranch}`,
+      `land_strategy = ${config.landStrategy}`,
+      `concurrency = ${config.concurrency}`,
+    ].join("\n")
+  }
+  const [key = "", ...valueWords] = argumentWords(trimmed)
+  if (valueWords.length === 0) {
+    return "Usage: /makina-config <base_branch|land_strategy|concurrency> <value>"
+  }
+  const value = valueWords.join(" ")
+  const values = { [key]: settingValue(key, value) }
+  const text = await readFactoryConfigText(root)
+  const next = editedConfig(text, values).text
+  if (next === text) {
+    return `${key} is already ${value}; nothing changed.`
+  }
+  await writeFactoryConfigText(root, next)
+  return `${key} set to ${value}.`
+}
+
+/** A setting's value as the config editor takes it: concurrency is a number, the others are text. */
+function settingValue(key: string, value: string): number | string {
+  if (key === "concurrency") {
+    return Number(value)
+  }
+  return value
+}
+
+/** Whether a word names one of the factory roles that take a model override. */
+function isModelRole(word: string): word is ModelRole {
+  return (MODEL_ROLES as readonly string[]).includes(word)
+}
+
+/** Sets one role's model as `<model>#<effort>`, or restores inheritance with `inherit`. */
+async function runModel(args: string, context: CommandContext): Promise<string> {
+  const [role = "", reference = "", ...extra] = argumentWords(args)
+  const usage = "/makina-model <role> <model-and-effort or inherit>"
+  if (role === "" || reference === "" || extra.length > 0) {
+    return `Usage: ${usage}`
+  }
+  if (!isModelRole(role)) {
+    throw new Error(`unknown role "${role}"; roles are ${MODEL_ROLES.join(", ")}`)
+  }
+  const model = modelOrNull(reference, role)
+  const root = await checkoutRoot(context.projectDir)
+  const text = await readFactoryConfigText(root)
+  const next = editedRoleModel(text, role, model)
+  if (next === text) {
+    return `${ROLE_LABELS[role]} model is already ${model ?? "inherited"}; nothing changed.`
+  }
+  await writeFactoryConfigText(root, next)
+  return `${ROLE_LABELS[role]} model set to ${model ?? "the main chat model"}; the chat model is unchanged.`
+}
+
+/** The override a model argument names: null for inherit, otherwise the reference the grammar must accept. */
+function modelOrNull(reference: string, role: ModelRole): string | null {
+  if (reference === INHERIT_MODEL) {
+    return null
+  }
+  return claudeReference(reference, role)
+}
+
+/** The reference as written when the grammar accepts it, otherwise the refusal naming the role. */
+function claudeReference(reference: string, role: ModelRole): string {
+  if (parseClaudeModelReference(reference) === undefined) {
+    throw new Error(claudeModelRefusal(reference, ROLE_LABELS[role]))
+  }
+  return reference
+}
+
+/** Removes every role model override so all roles inherit the main chat model; needs --yes. */
+async function runModelReset(args: string, context: CommandContext): Promise<string> {
+  const { confirmed, rest } = parseConfirmation(args)
+  requireNoArguments(rest, "/makina-model-reset [--yes]")
+  const root = await checkoutRoot(context.projectDir)
+  const text = await readFactoryConfigText(root)
+  const next = editedAllRoleModels(text)
+  if (next === text) {
+    return "No role model preferences to remove; every role already inherits the main chat model."
+  }
+  if (!confirmed) {
+    return "Resetting removes every role model override, so each role would inherit the main chat model. Run /makina-model-reset --yes to reset."
+  }
+  await writeFactoryConfigText(root, next)
+  return "All roles use the main chat model now; the chat model is unchanged."
+}
+
+export { runConfig, runModel, runModelReset }
