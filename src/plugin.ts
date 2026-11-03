@@ -29,6 +29,7 @@ import {
   selfRepairIsLive,
   stopRequested,
 } from "./checkpoint.ts"
+import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import {
   factoryConfigPath,
   loadFactoryConfig,
@@ -2225,9 +2226,7 @@ function initCommandDefinition(
   toolCalling: ToolCalling,
 ): MakinaCommand {
   return {
-    name: "makina-init",
-    description:
-      "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and move this session there.",
+    ...INIT_COMMAND_TEXT,
     execute: async (input) => {
       const folder = commandArgument(input.prompt.text, initCommandPrefixPattern)
       const notify = notifier(api, input.sessionID)
@@ -2287,9 +2286,7 @@ async function repairCommand(
 
 function stopPlanCommandDefinition(api: SessionApi): MakinaCommand {
   return {
-    name: "makina-stop-plan",
-    description:
-      "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; interactive /makina-stop without a plan is the TUI kill switch.",
+    ...STOP_PLAN_COMMAND_TEXT,
     execute: (input) => stopPlanCommand(api, input),
   }
 }

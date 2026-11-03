@@ -17,6 +17,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/mcpToolNames.ts",
   "src/claude/modLoop.ts",
   "src/claude/register.ts",
+  "src/commandText.ts",
   "src/errorMessage.ts",
   "src/excerpt.ts",
   "src/hostRegistry.ts",

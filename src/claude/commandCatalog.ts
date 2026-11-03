@@ -1,8 +1,11 @@
 /**
  * The names, help text and argument hints of the Phase 4 mod commands. The mod registers these with
- * Claude Code and the engine serves each one, so both read this pure catalog. It has no imports, so
- * the mod can load it inside Claude's loader.
+ * Claude Code and the engine serves each one, so both read this catalog. Commands the core also
+ * defines take their name and description from commandText.ts, the one definition both hosts share.
+ * The module imports only that pure text module, so the mod can load it inside Claude's loader.
  */
+
+import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
 
 /** One mod command as the mod registers it with Claude Code. */
 interface ClaudeCommandSpec {
@@ -14,9 +17,7 @@ interface ClaudeCommandSpec {
 /** The catalog, in registration order; the literal types keep each name checkable by its handler table. */
 const CLAUDE_COMMAND_CATALOG = [
   {
-    name: "makina-init",
-    description:
-      "Initialize this folder or a path, commit the scaffold on develop, then restart Claude Code there.",
+    ...INIT_COMMAND_TEXT,
     argumentHint: "[folder]",
   },
   {
@@ -26,9 +27,7 @@ const CLAUDE_COMMAND_CATALOG = [
     argumentHint: "[--yes]",
   },
   {
-    name: "makina-stop-plan",
-    description:
-      "Request an immediate stop for one Makina implementation run, preserving landed work.",
+    ...STOP_PLAN_COMMAND_TEXT,
     argumentHint: "<plan>",
   },
   {
