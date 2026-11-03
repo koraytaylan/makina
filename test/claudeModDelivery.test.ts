@@ -22,7 +22,6 @@ import {
 } from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
-import { asRefusal } from "../src/errorMessage.ts"
 import { excerpt } from "../src/excerpt.ts"
 import {
   BRIDGE_TEST_TOKEN,
@@ -180,7 +179,7 @@ test("a report is submitted as a prompt, and a hook drop is its own outcome with
   })
   expect(dropped.prompts).toEqual(["held"])
   expect(dropped.logs).toEqual([
-    `${PRODUCT_NAME}: report req-7 was not submitted: blocked by a hook`,
+    `${PRODUCT_NAME}: the report from Makina was not submitted: blocked by a hook`,
   ])
   expect(dropped.toasts).toEqual([])
 })
@@ -199,7 +198,7 @@ test("an over-long hook drop reason is excerpted, so the reply the engine receiv
     reason: excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS),
   })
   expect(dropped.logs).toEqual([
-    `${PRODUCT_NAME}: report req-7 was not submitted: ${excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS)}`,
+    `${PRODUCT_NAME}: the report from Makina was not submitted: ${excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS)}`,
   ])
 })
 
@@ -291,8 +290,8 @@ test("a payload of no known kind is acknowledged as unrecognized, with nothing a
     await applyRequest(h.$, delivered({ kind: "notice", text: "x", extra: 1 }), LIVE_SIGNAL),
   ).toEqual(outcome)
   expect(h.logs).toEqual([
-    `${PRODUCT_NAME}: request boot-9 has no known kind and was not applied`,
-    `${PRODUCT_NAME}: request req-7 has no known kind and was not applied`,
+    `${PRODUCT_NAME}: an update from Makina was not recognized and was skipped; reload the plugin if this repeats`,
+    `${PRODUCT_NAME}: an update from Makina was not recognized and was skipped; reload the plugin if this repeats`,
   ])
   expect(h.toasts).toEqual([])
   expect(h.prompts).toEqual([])
@@ -321,7 +320,7 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
     refused.calls.push({ server, tool, args })
     return Promise.resolve(refusal)
   }
-  const refusedMessage = asRefusal(`host facts: ${UNAUTHORIZED_MESSAGE}`)
+  const refusedMessage = "Makina did not record the model and effort"
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   expect(refused.calls).toHaveLength(2)
@@ -359,6 +358,8 @@ test("a turn step whose facts cannot be read is shown on the transcript and neve
       intervalMs: POLL_INTERVAL_MS,
     }),
   ).toBe(true)
-  expect(h.logs).toEqual([`${PRODUCT_NAME}: host facts not posted: model unavailable`])
+  expect(h.logs).toEqual([
+    `${PRODUCT_NAME}: could not update the role model settings: model unavailable`,
+  ])
   expect(h.calls).toEqual([])
 })

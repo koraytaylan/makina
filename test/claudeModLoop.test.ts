@@ -157,10 +157,8 @@ test("a refused reply is reported, and the item is not applied or acked again", 
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toHaveLength(1)
   expect(h.log.replies).toHaveLength(1)
-  expect(h.log.reports[0]).toContain("no queued request has this id")
-  expect(h.log.reports[0]).toContain(
-    "Claude Code did not accept an answer to a request: no queued request has this id",
-  )
+  expect(h.log.reports[0]).toContain("a reply to Makina was not accepted and will be sent again")
+  expect(h.log.reports[0]).not.toContain("no queued request has this id")
   expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 
@@ -178,7 +176,8 @@ test("a refused reply fails its cycle into backoff, so the redelivered item wait
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
   expect(h.log.applied).toEqual([NOTICE])
   expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT, EFFECT])
-  expect(h.log.reports[0]).toContain("no queued request has this id")
+  expect(h.log.reports[0]).toContain("a reply to Makina was not accepted and will be sent again")
+  expect(h.log.reports[0]).not.toContain("no queued request has this id")
 })
 
 test("an unauthorized reply backs off and makina reads the credential file again before redelivering", async () => {
@@ -191,7 +190,8 @@ test("an unauthorized reply backs off and makina reads the credential file again
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
   expect(h.log.tokenReads).toBe(2)
   expect(h.log.applied).toEqual([NOTICE])
-  expect(h.log.reports[0]).toContain("bad token")
+  expect(h.log.reports[0]).toContain("a reply to Makina was not accepted and will be sent again")
+  expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 
 test("a missing credential is retried until it can be read", async () => {

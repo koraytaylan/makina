@@ -152,7 +152,7 @@ async function deliverFrom(
   if (refusal.reason === "unauthorized") {
     session.token = undefined
   }
-  throw new Error(`Claude Code did not accept an answer to a request: ${refusal.message}`)
+  throw new Error("a reply to Makina was not accepted and will be sent again")
 }
 
 /**

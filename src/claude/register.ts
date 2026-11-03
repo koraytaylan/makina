@@ -11,7 +11,7 @@
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { PRODUCT_NAME, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
-import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
+import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
@@ -486,10 +486,13 @@ async function applyRequest(
 ): Promise<BridgeJson> {
   const { payload } = request
   if (!isHostRequestPayload(payload)) {
-    logTranscript($, `request ${request.id} has no known kind and was not applied`)
+    logTranscript(
+      $,
+      "an update from Makina was not recognized and was skipped; reload the plugin if this repeats",
+    )
     return { handledBy: MOD_HANDLER, outcome: "unrecognized" }
   }
-  const outcome = await deliverKnownRequest($, request, payload)
+  const outcome = await deliverKnownRequest($, payload)
   await redrawRunViews($, signal)
   return outcome
 }
@@ -503,14 +506,13 @@ async function applyRequest(
  */
 async function deliverKnownRequest(
   $: ModHookContext,
-  request: HostRequest,
   payload: HostRequestPayload,
 ): Promise<BridgeJson> {
   if (payload.kind === "report") {
     const submitted = await $.prompt.submit({ text: payload.text })
     if ("drop" in submitted) {
       const reason = excerpt(submitted.drop, MAX_DROP_REASON_CHARACTERS)
-      logTranscript($, `report ${request.id} was not submitted: ${reason}`)
+      logTranscript($, `the report from Makina was not submitted: ${reason}`)
       return { handledBy: MOD_HANDLER, outcome: "dropped", reason }
     }
     return { handledBy: MOD_HANDLER, outcome: "submitted" }
@@ -525,14 +527,6 @@ async function deliverKnownRequest(
     return { handledBy: MOD_HANDLER, outcome: "logged" }
   }
   return { handledBy: MOD_HANDLER, outcome: "refresh-acknowledged" }
-}
-
-/** Cause of a host_facts refusal without its `refused:` word, or a note that the reply had no shape the mod knows. */
-function factsRefusal(payload: unknown): string {
-  if (isPlainRecord(payload) && typeof payload.message === "string") {
-    return refusalReason(payload.message)
-  }
-  return "unexpected reply"
 }
 
 /**
@@ -552,7 +546,7 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
     await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token }),
   )
   if (!(isPlainRecord(payload) && payload.ok === true)) {
-    throw new Error(asRefusal(`host facts: ${factsRefusal(payload)}`))
+    throw new Error("Makina did not record the model and effort")
   }
   posted.key = key
 }
@@ -561,7 +555,10 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
 function postFactsForStep($: ModHookContext, effort: string | number): void {
   ignoreRejection(
     postFacts($, effort).catch((error: unknown) => {
-      logTranscript($, `host facts not posted: ${reportedText(errorMessage(error))}`)
+      logTranscript(
+        $,
+        `could not update the role model settings: ${reportedText(errorMessage(error))}`,
+      )
     }),
   )
 }
