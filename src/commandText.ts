@@ -9,6 +9,18 @@
 /** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode, `--yes` on Claude Code. */
 const STOP_COMMAND_NAME = "makina-stop"
 
+/** `/makina-implement`, the OpenCode implementation command; its prefix is parsed from this name. */
+const IMPLEMENT_COMMAND_NAME = "makina-implement"
+
+/** `/makina-plan`, the OpenCode planning command; its prefix is parsed from this name. */
+const PLAN_COMMAND_NAME = "makina-plan"
+
+/** `/makina-approve`, the OpenCode approval command; its prefix is parsed from this name. */
+const APPROVE_COMMAND_NAME = "makina-approve"
+
+/** `/makina-repair`, the OpenCode repair command; its prefix is parsed from this name. */
+const REPAIR_COMMAND_NAME = "makina-repair"
+
 /** `/makina-config`, the factory settings editor. */
 const CONFIG_COMMAND_NAME = "makina-config"
 
@@ -41,9 +53,13 @@ const STOP_PLAN_COMMAND_TEXT = {
 } as const
 
 export {
+  APPROVE_COMMAND_NAME,
   CONFIG_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,

@@ -30,7 +30,11 @@ import {
   stopRequested,
 } from "./checkpoint.ts"
 import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
@@ -2323,7 +2327,7 @@ function initCommandDefinition(
 
 function repairCommandDefinition(api: SessionApi, repairs: RepairAgents): MakinaCommand {
   return {
-    name: "makina-repair",
+    name: REPAIR_COMMAND_NAME,
     description:
       "Spawn a repair orchestrator that delegates repairs to an architect and independent read-only validation to another architect, then reports the verified outcome here without starting implementation.",
     execute: (input) => repairCommand(api, repairs, input),
@@ -2390,7 +2394,7 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
 
 function implementCommandDefinition(api: SessionApi, toolCalling: ToolCalling): MakinaCommand {
   return {
-    name: "makina-implement",
+    name: IMPLEMENT_COMMAND_NAME,
     description:
       "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards.",
     execute: (input) => implementCommand(api, toolCalling, input),
@@ -2436,7 +2440,7 @@ async function implementCommand(
 
 function planCommandDefinition(dependencies: PlanDependencies): MakinaCommand {
   return {
-    name: "makina-plan",
+    name: PLAN_COMMAND_NAME,
     description:
       "Make this chat the planning orchestrator: preflight, discover plan boundaries, and delegate branch-based authoring with scoped independent reviews.",
     execute: (input) => planCommand(dependencies, input),
@@ -2499,7 +2503,7 @@ type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 
 function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCommand {
   return {
-    name: "makina-approve",
+    name: APPROVE_COMMAND_NAME,
     description: `Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /${STOP_COMMAND_NAME} cancels them before anything lands.`,
     execute: (input) => approvalCommand(dependencies, input),
   }

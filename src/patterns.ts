@@ -1,4 +1,11 @@
-import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "./commandText.ts"
 
 /** Digits in a plan number; every plan directory and plan title shares this width. */
 const PLAN_NUMBER_WIDTH = 4
@@ -51,10 +58,10 @@ const planTitlePattern = new RegExp(
 const trailingPeriodPattern = /\.$/u
 const workstreamNumberPattern = /^\d{4}$/u
 // Every command prefix ends at whitespace or end of input, so a bare command yields an empty argument.
-const implementCommandPrefixPattern = /^\/?makina-implement(?:\s+|$)/iu
-const planCommandPrefixPattern = /^\/?makina-plan(?:\s+|$)/iu
-const approveCommandPrefixPattern = /^\/?makina-approve(?:\s+|$)/iu
-const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
+const implementCommandPrefixPattern = new RegExp(`^\\/?${IMPLEMENT_COMMAND_NAME}(?:\\s+|$)`, "iu")
+const planCommandPrefixPattern = new RegExp(`^\\/?${PLAN_COMMAND_NAME}(?:\\s+|$)`, "iu")
+const approveCommandPrefixPattern = new RegExp(`^\\/?${APPROVE_COMMAND_NAME}(?:\\s+|$)`, "iu")
+const repairCommandPrefixPattern = new RegExp(`^\\/?${REPAIR_COMMAND_NAME}(?:\\s+|$)`, "iu")
 const stopPlanCommandPrefixPattern = new RegExp(
   `^\\/?${STOP_PLAN_COMMAND_TEXT.name}(?:\\s+|$)`,
   "iu",
