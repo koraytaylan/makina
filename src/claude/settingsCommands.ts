@@ -4,7 +4,12 @@
  * and reports an unchanged setting as a no-op without rewriting the file.
  */
 
-import { CONFIG_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../commandText.ts"
+import {
+  CONCURRENCY_CONFIG_KEY,
+  CONFIG_COMMAND_NAME,
+  CONFIG_EDIT_KEYS,
+  MODEL_RESET_COMMAND_NAME,
+} from "../commandText.ts"
 import {
   loadFactoryConfig,
   MODEL_ROLES,
@@ -12,7 +17,7 @@ import {
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../config.ts"
-import { CONCURRENCY_CONFIG_KEY, CONFIG_EDIT_KEYS, editedConfig } from "../configEdit.ts"
+import { editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"

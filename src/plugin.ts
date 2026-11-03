@@ -32,6 +32,7 @@ import {
 } from "./checkpoint.ts"
 import {
   APPROVE_COMMAND_NAME,
+  configKeyList,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   PLAN_COMMAND_NAME,
@@ -1852,8 +1853,7 @@ async function staticExecutionReadiness(
 function configToolDefinition(api: SessionApi, log: Log): MakinaTool {
   return {
     name: "config",
-    description:
-      "Read or change this session's repository makina factory settings (.makina/factory.toml at the checkout root). action=get returns the parsed config (or its validation error); action=set applies only the provided values — base_branch, land_strategy, and concurrency — validates the result fail-closed, and writes the file only when it parses.",
+    description: `Read or change this session's repository makina factory settings (.makina/factory.toml at the checkout root). action=get returns the parsed config (or its validation error); action=set applies only the provided values — ${configKeyList(", and ")} — validates the result fail-closed, and writes the file only when it parses.`,
     input: {
       type: "object",
       properties: {

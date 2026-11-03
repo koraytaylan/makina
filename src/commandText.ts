@@ -3,7 +3,9 @@
  * and the name and help text of the commands both hosts show (`/makina-init`, with one text, and
  * `/makina-stop-plan`, with one text per host confirmation). The core registration in plugin.ts, the
  * OpenCode TUI and the Claude mod catalog (claude/commandCatalog.ts) read these, so each name and text
- * is defined once. Pure constants with no imports, so the mod can load them inside Claude's loader.
+ * is defined once. The factory settings `/makina-config` edits are defined here too, with the config
+ * tool's description. Pure constants and one pure text helper with no imports, so the mod can load them
+ * inside Claude's loader.
  */
 
 /** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode, `--yes` on Claude Code. */
@@ -26,6 +28,17 @@ const CONFIG_COMMAND_NAME = "makina-config"
 
 /** `/makina-model-reset`, which removes every role model override. */
 const MODEL_RESET_COMMAND_NAME = "makina-model-reset"
+
+/** The one top-level key the editor takes as a number; every other editable key takes text. */
+const CONCURRENCY_CONFIG_KEY = "concurrency" as const
+
+/** The only top-level keys the editor may rewrite; all tables remain outside editor ownership. */
+const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", CONCURRENCY_CONFIG_KEY] as const
+
+/** The setting names as a list, closed by `lastSeparator` (such as " or " or ", and "). */
+function configKeyList(lastSeparator: string): string {
+  return `${CONFIG_EDIT_KEYS.slice(0, -1).join(", ")}${lastSeparator}${CONFIG_EDIT_KEYS.slice(-1)}`
+}
 
 /** `/makina-init`, which the core registers and the mod catalog lists. */
 const INIT_COMMAND_TEXT = {
@@ -54,7 +67,10 @@ const STOP_PLAN_COMMAND_TEXT = {
 
 export {
   APPROVE_COMMAND_NAME,
+  CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
+  CONFIG_EDIT_KEYS,
+  configKeyList,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,

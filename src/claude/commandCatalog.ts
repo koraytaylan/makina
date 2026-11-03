@@ -7,6 +7,7 @@
 
 import {
   CONFIG_COMMAND_NAME,
+  configKeyList,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
@@ -49,8 +50,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: CONFIG_COMMAND_NAME,
-    description:
-      "Show the Makina factory settings, or set base_branch, land_strategy or concurrency.",
+    description: `Show the Makina factory settings, or set ${configKeyList(" or ")}.`,
     argumentHint: "[<setting> <value>]",
   },
   {

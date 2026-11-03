@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
+import { CONFIG_EDIT_KEYS } from "./commandText.ts"
 import {
   baseBranchProblem,
   isLandStrategy,
@@ -20,12 +21,6 @@ interface ConfigValues {
   land_strategy?: LandStrategy
   concurrency?: number
 }
-
-/** The one top-level key the editor takes as a number; every other editable key takes text. */
-const CONCURRENCY_CONFIG_KEY = "concurrency" as const
-
-/** The only top-level keys the editor may rewrite; all tables remain outside editor ownership. */
-const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", CONCURRENCY_CONFIG_KEY] as const
 
 type ConfigEditKey = (typeof CONFIG_EDIT_KEYS)[number]
 
@@ -368,8 +363,6 @@ function changedSettings(
 export type { ConfigValues, TomlLines }
 export {
   applyConfigValues,
-  CONCURRENCY_CONFIG_KEY,
-  CONFIG_EDIT_KEYS,
   ConfigEditError,
   changedSettings,
   declarationLength,
