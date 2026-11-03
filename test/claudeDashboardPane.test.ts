@@ -73,7 +73,7 @@ const RUN_ROW = "0001-add-widget; run running; progress 0/1 tasks; elapsed 1m 30
 const NOT_A_ROW = 7
 /** What the pane draws for one plan with no live run: the header, the plan section and its row, the run section and its no-run line. */
 const DRAWN_ONE_PLAN_TEXT = [
-  "Makina: idle; no run is live; 1 plan.",
+  "makina: idle; no run is live; 1 plan.",
   "Plans",
   "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
   "Runs",
@@ -91,7 +91,7 @@ const PANE_PLAN_TITLE = "Widget pane title"
 
 test("an empty checkout's model names the missing plans and the missing live run", () => {
   expect(dashboardPaneModel([])).toEqual({
-    header: "Makina: idle; no run is live; 0 plans.",
+    header: "makina: idle; no run is live; 0 plans.",
     plans: { rows: [], empty: "No Makina plans in this checkout yet." },
     runs: { rows: [], empty: "No run is live." },
   })
@@ -99,7 +99,7 @@ test("an empty checkout's model names the missing plans and the missing live run
 
 test("a plan with no live run gets a plan row, and the run section says no run is live", () => {
   const model = dashboardPaneModel([planFixture()])
-  expect(model.header).toBe("Makina: idle; no run is live; 1 plan.")
+  expect(model.header).toBe("makina: idle; no run is live; 1 plan.")
   expect(model.plans.rows).toEqual([
     "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
   ])
@@ -112,7 +112,7 @@ test("a live run gets a run row with its state, progress and run time, and the h
     planFixture({ execution: "running", elapsedMs: 90_000 }),
     numberedPlan(2),
   ])
-  expect(model.header).toBe("Makina: 1 run live; 2 plans.")
+  expect(model.header).toBe("makina: 1 run live; 2 plans.")
   expect(model.runs.rows).toHaveLength(1)
   expect(model.runs.rows[0]).toBe(RUN_ROW)
   expect(model.runs.empty).toBeUndefined()
@@ -200,7 +200,7 @@ test("the engine answers the pane argument with the encoded model of the checkou
       textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
     )
     expect(model).toEqual({
-      header: "Makina: idle; no run is live; 0 plans.",
+      header: "makina: idle; no run is live; 0 plans.",
       plans: { rows: [], empty: "No Makina plans in this checkout yet." },
       runs: { rows: [], empty: "No run is live." },
     })
@@ -234,7 +234,7 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
       passThrough,
     )
     expect(drawnText(drawn)).toEqual([
-      "Makina: idle; no run is live; 1 plan.",
+      "makina: idle; no run is live; 1 plan.",
       "Plans",
       `${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
       "Runs",
@@ -488,7 +488,7 @@ function numberedPlanRow(index: number): string {
 test("the pane draws a live run's row under the runs heading", () => {
   const model = dashboardPaneModel([planFixture({ execution: "running" })])
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
-    "Makina: 1 run live; 1 plan.",
+    "makina: 1 run live; 1 plan.",
     "Plans",
     "0001-add-widget (Add widget): Pending; run running; progress 0/1 tasks",
     "Runs",
@@ -498,14 +498,14 @@ test("the pane draws a live run's row under the runs heading", () => {
 
 test("a pane whose model has not loaded yet draws the loading line", () => {
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, undefined))).toEqual([
-    "Loading the makina dashboard...",
+    "Loading the Makina dashboard...",
   ])
 })
 
 test("an empty checkout draws the no-plans text and the no-run text under their headings", () => {
   const model = dashboardPaneModel([])
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
-    "Makina: idle; no run is live; 0 plans.",
+    "makina: idle; no run is live; 0 plans.",
     "Plans",
     "No Makina plans in this checkout yet.",
     "Runs",
@@ -522,7 +522,7 @@ test("rows past the cap draw the overflow line under each section, after the row
   const shownRuns = Array.from({ length: MAX_PANE_ROWS }, (_, index) => numberedRunRow(index + 1))
   const pointer = `/${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
-    `Makina: ${MAX_PANE_ROWS + 1} runs live; ${MAX_PANE_ROWS + 1} plans.`,
+    `makina: ${MAX_PANE_ROWS + 1} runs live; ${MAX_PANE_ROWS + 1} plans.`,
     "Plans",
     ...shownPlans,
     `1 plan not shown; ${pointer}`,
