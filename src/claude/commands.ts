@@ -136,7 +136,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
 async function runStopPlan(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw === "") {
-    return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /makina-stop-plan 1`
+    return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /${STOP_PLAN_COMMAND_TEXT.name} 1`
   }
   const root = await checkoutRoot(context.projectDir)
   const slug = basename(await resolvePlanDir(root, raw))

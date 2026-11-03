@@ -2094,7 +2094,7 @@ async function implementTool(
     if (await selfRepairIsLive(root, deps.plan.slug).catch(() => true)) {
       return failedStart(
         new Error(
-          `refused: makina is repairing ${planPath} automatically and starts it itself; stop the repair with /makina-stop-plan ${planPath} to take over`,
+          `refused: makina is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`,
         ),
       )
     }
@@ -2145,7 +2145,7 @@ function repairingStart(
 ): MakinaToolResult {
   repairRefusedAdmission(deps, message, dependencies, undefined)
   return {
-    content: `Makina could not start ${planPath} yet: ${refusalReason(message)}. Makina is repairing the plan automatically and starts the run once an independent review accepts the repair; repair progress and the verified final report will arrive in this conversation, and /makina-stop-plan ${planPath} stops the repair.`,
+    content: `Makina could not start ${planPath} yet: ${refusalReason(message)}. Makina is repairing the plan automatically and starts the run once an independent review accepts the repair; repair progress and the verified final report will arrive in this conversation, and /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} stops the repair.`,
   }
 }
 
@@ -2297,7 +2297,9 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
   const raw = commandArgument(input.prompt.text, stopPlanCommandPrefixPattern)
   if (raw === "") {
     // Usage needs no host lookup, so a bare command works outside Git as well.
-    await notify.notice("Usage: /makina-stop-plan <plan> — e.g. /makina-stop-plan 1")
+    await notify.notice(
+      `Usage: /${STOP_PLAN_COMMAND_TEXT.name} <plan> — e.g. /${STOP_PLAN_COMMAND_TEXT.name} 1`,
+    )
     return
   }
   try {

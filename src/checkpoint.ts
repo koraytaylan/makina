@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import process from "node:process"
+import { STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -197,7 +198,7 @@ const STOP_SOURCE_SET: ReadonlySet<string> = new Set(STOP_SOURCES)
 /** Human description of each stop route, as it appears after {@link STOP_REASON_PREFIX}. */
 const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
   dashboard: "the dashboard",
-  chat: "/makina-stop-plan",
+  chat: `/${STOP_PLAN_COMMAND_TEXT.name}`,
   "kill-switch": "the /makina-stop kill switch",
 }
 
