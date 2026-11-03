@@ -1,5 +1,10 @@
 # Phase 5 design: pane, progress band, pickers and config editor
 
+Status: units 1 to 4 are committed (1 pane `bb3351d`, 2 progress band `f9abae0`, 3 pickers
+`9a089e1`, 4 confirmations `6312b6a`); unit 5 (README rows, this status and the mod graph check)
+is committed with this line. The phase closes after the frozen review round under "Done means",
+which has not been run yet.
+
 Decisions taken (the straightforward default for each open question):
 
 - **P5-D1 dashboard pane:** `/makina` opens the dashboard pane (`$.ui.open({ id: "makina" })`) when
