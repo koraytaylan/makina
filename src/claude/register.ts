@@ -102,9 +102,17 @@ const DASHBOARD_PANE_OPENED_TEXT = "Makina dashboard pane is open."
 /** The line the pane shows when the engine's pane model cannot be read. */
 const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
 
-/** The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane. */
+/** What the transcript calls the pane's internal request, in place of the request command's name. */
+const PANE_REQUEST_LABEL = "the dashboard request"
+
+/**
+ * The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane.
+ * `failure` is the text of the last failure the pane logged, cleared by a success, so a run of identical
+ * failures on the status tick writes one transcript line.
+ */
 interface PaneHolder {
   state: PaneState
+  failure: string | undefined
 }
 
 /** The facts last posted to the engine, as the key that identifies them. */
@@ -133,14 +141,7 @@ async function runCommandInEngine(
   args: string,
 ): Promise<CommandOutcome> {
   try {
-    const token = await readBridgeToken($)
-    const result = parseHostCommandResult(
-      parseToolPayload(await $.mcp.call(serverName($), BRIDGE_COMMAND_TOOL, { name, args, token })),
-    )
-    if (result.ok) {
-      return { ok: true, text: result.text }
-    }
-    return { ok: false, text: result.message }
+    return await engineCommandOutcome($, name, args)
   } catch (error) {
     return {
       ok: false,
@@ -150,6 +151,22 @@ async function runCommandInEngine(
       ),
     }
   }
+}
+
+/** The engine's answer to one mod command; a failure to reach the engine throws. */
+async function engineCommandOutcome(
+  $: ModHookContext,
+  name: string,
+  args: string,
+): Promise<CommandOutcome> {
+  const token = await readBridgeToken($)
+  const result = parseHostCommandResult(
+    parseToolPayload(await $.mcp.call(serverName($), BRIDGE_COMMAND_TOOL, { name, args, token })),
+  )
+  if (result.ok) {
+    return { ok: true, text: result.text }
+  }
+  return { ok: false, text: result.message }
 }
 
 /**
@@ -173,25 +190,59 @@ async function fetchStatusLine($: ModHookContext): Promise<string> {
 
 /** The shared pane state the render hook draws and the command and status tick fill. */
 function paneHolder(): PaneHolder {
-  return reloadSafeRegistry(DASHBOARD_PANE_REGISTRY_NAME, (): PaneHolder => ({ state: undefined }))
+  return reloadSafeRegistry(
+    DASHBOARD_PANE_REGISTRY_NAME,
+    (): PaneHolder => ({
+      state: undefined,
+      failure: undefined,
+    }),
+  )
 }
 
 /**
- * Reads the pane model from the engine into the pane state. A failed or unreadable reply becomes
- * the line the pane shows, so a stale model is never drawn as current.
+ * Reads the engine's pane model into the pane state and returns why it could not be read, or undefined
+ * once it was. A refused, failed or unreadable reply shows the unavailable line, so a stale model is
+ * never drawn as current, and its detail never shows the internal request command.
  */
+async function readDashboardPane($: ModHookContext): Promise<string | undefined> {
+  try {
+    const outcome = await engineCommandOutcome($, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)
+    if (!outcome.ok) {
+      paneHolder().state = PANE_UNREADABLE_TEXT
+      return outcome.text.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)
+    }
+    const model = parsePaneModel(outcome.text)
+    paneHolder().state = model ?? PANE_UNREADABLE_TEXT
+    return model === undefined ? "the engine's reply is not a pane model" : undefined
+  } catch (error) {
+    paneHolder().state = PANE_UNREADABLE_TEXT
+    return errorMessage(error)
+  }
+}
+
+/** Refreshes the pane's model; a failure is logged once per run of identical failures, and a success clears the run. */
 async function refreshDashboardPane($: ModHookContext): Promise<void> {
-  const outcome = await runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)
-  if (!outcome.ok) {
-    paneHolder().state = outcome.text
+  const failure = await readDashboardPane($)
+  if (failure === undefined) {
+    paneHolder().failure = undefined
     return
   }
-  paneHolder().state = parsePaneModel(outcome.text) ?? PANE_UNREADABLE_TEXT
+  logPaneFailure($, failure)
+}
+
+/** Logs a pane failure on the transcript unless it repeats the failure logged last. */
+function logPaneFailure($: ModHookContext, text: string): void {
+  const holder = paneHolder()
+  if (holder.failure === text) {
+    return
+  }
+  holder.failure = text
+  logTranscript($, `dashboard pane not refreshed: ${reportedText(text)}`)
 }
 
 /**
  * Refreshes and redraws the dashboard pane on a status tick while it is placed. A failure to list
- * the panes is shown on the transcript, since the tick has no caller to report it to.
+ * the panes is logged like any other pane failure, since the tick has no caller to report it to.
  */
 async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<void> {
   try {
@@ -204,7 +255,7 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
       $.ui.invalidate("ui.render")
     }
   } catch (error) {
-    logTranscript($, `dashboard pane not refreshed: ${reportedText(errorMessage(error))}`)
+    logPaneFailure($, errorMessage(error))
   }
 }
 
@@ -670,8 +721,10 @@ export {
   DASHBOARD_PANE_OPENED_TEXT,
   MAX_DROP_REASON_CHARACTERS,
   MOD_HANDLER,
+  PANE_UNREADABLE_TEXT,
   pluginMcpToolName,
   postFacts,
+  refreshOpenPane,
   SUPERSEDED_LOOP_TEXT,
   TOAST_CHARACTERS,
 }

@@ -2,9 +2,10 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
-import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel, NO_LIVE_RUN_TEXT } from "../src/claude/dashboardPane.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
+import type { ModHookContext } from "../src/claude/modTypes.js"
 import {
   encodePaneModel,
   MAX_PANE_ROWS,
@@ -14,14 +15,20 @@ import {
   PANE_TITLE,
   parsePaneModel,
 } from "../src/claude/paneModel.ts"
-import { DASHBOARD_PANE_OPENED_TEXT } from "../src/claude/register.ts"
-import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import {
+  DASHBOARD_PANE_OPENED_TEXT,
+  PANE_UNREADABLE_TEXT,
+  refreshOpenPane,
+} from "../src/claude/register.ts"
+import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardPlan } from "../src/dashboard.ts"
 import { planDirPath } from "../src/planPaths.ts"
 import {
+  captureMod,
   command,
   commandRunHandler,
   drawnText,
+  modContext,
   passThrough,
   RECORDING_ELEMENTS,
   repository,
@@ -284,3 +291,78 @@ test("a /makina outside an interactive session, or with an argument, never opens
       ) => Promise<unknown>
     )(interactive.fake.ctx, { reason: "test" }, passThrough)
   }))
+
+/** Status ticks a persistent pane failure runs through before the test checks its transcript lines. */
+const PERSISTENT_FAILURE_TICKS = 10
+
+/** The MCP result an engine answer travels as: its JSON as the one text block. */
+function mcpText(value: unknown): unknown {
+  return { content: [{ type: "text", text: JSON.stringify(value) }] }
+}
+
+/** A mod context with a placed pane and a transcript that keeps its lines; the test sets the engine. */
+function paneContext() {
+  const { ctx } = modContext("/unused-plugin-root", () => Promise.reject(new Error("no engine")))
+  const logs: string[] = []
+  ctx.ui.log = (text: string) => {
+    logs.push(text)
+  }
+  ctx.ui.panes = () => Promise.resolve([{ id: PANE_ID, isPlaced: true }])
+  ctx.ui.resolve = () => RECORDING_ELEMENTS
+  return { ctx, logs }
+}
+
+/** Draws the dashboard pane through its registered render hook. */
+async function drawPane(hooks: Map<string, unknown>, ctx: ModHookContext): Promise<unknown> {
+  const draw = hooks.get("ui.render:Pane") as (
+    ctx: ModHookContext,
+    e: { readonly surface: string; readonly component: string; readonly requestId: string },
+    next: typeof passThrough,
+  ) => Promise<unknown>
+  return draw(ctx, { surface: "terminal", component: "Pane", requestId: PANE_ID }, passThrough)
+}
+
+test("a pane whose engine read fails shows the unreadable line and logs the detail without the request command", async () => {
+  const hooks = captureMod()
+  const { ctx, logs } = paneContext()
+  ctx.mcp.call = () => Promise.reject(new Error("engine down"))
+  await refreshOpenPane(ctx, new AbortController().signal)
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(logs).toEqual([`${PRODUCT_NAME}: dashboard pane not refreshed: engine down`])
+})
+
+test("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
+  const hooks = captureMod()
+  const { ctx, logs } = paneContext()
+  const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no Claude Code session id`
+  ctx.mcp.call = () =>
+    Promise.resolve(mcpText({ ok: false, reason: "command-failed", message: refusal }))
+  await refreshOpenPane(ctx, new AbortController().signal)
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+  expect(logs).toEqual([
+    `${PRODUCT_NAME}: dashboard pane not refreshed: the dashboard request did not run: no Claude Code session id`,
+  ])
+  expect(logs.join("\n")).not.toContain(MOD_REQUEST_COMMAND_NAME)
+})
+
+test("a persistent pane failure over many status ticks writes one transcript line, and a success re-arms it", async () => {
+  const signal = new AbortController().signal
+  const { ctx, logs } = paneContext()
+  const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
+  ctx.mcp.call = () => Promise.resolve(healthy)
+  await refreshOpenPane(ctx, signal)
+  ctx.ui.panes = () => Promise.reject(new Error("panes down"))
+  for (let tick = 0; tick < PERSISTENT_FAILURE_TICKS; tick++) {
+    await refreshOpenPane(ctx, signal)
+  }
+  expect(logs).toEqual([`${PRODUCT_NAME}: dashboard pane not refreshed: panes down`])
+  ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
+  await refreshOpenPane(ctx, signal)
+  expect(logs).toHaveLength(2)
+  ctx.ui.panes = () => Promise.resolve([{ id: PANE_ID, isPlaced: true }])
+  await refreshOpenPane(ctx, signal)
+  ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
+  await refreshOpenPane(ctx, signal)
+  expect(logs).toHaveLength(3)
+  expect(logs[2]).toBe(`${PRODUCT_NAME}: dashboard pane not refreshed: panes gone`)
+})
