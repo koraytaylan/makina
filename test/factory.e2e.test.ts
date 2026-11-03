@@ -25,6 +25,7 @@ import {
   slugDir,
   stopRequestPath,
 } from "../src/checkpoint.ts"
+import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { runTokens } from "../src/dashboard.ts"
@@ -4814,7 +4815,7 @@ test("a protected review finding the amendment architect declines blocks for aut
   expect(report).toStartWith("failed: integration review did not close")
   expect(report).toContain("protected plan-record change")
   expect(report).toContain(
-    "rerunning /makina-implement 0001-add-math-module to retry only this stage",
+    `rerunning /${IMPLEMENT_COMMAND_NAME} 0001-add-math-module to retry only this stage`,
   )
   expect(report).toContain(
     "the architect made no authorized plan-record change: The frozen policy is correct",
@@ -7886,12 +7887,12 @@ test(
     })
     const report = await h.run()
     expect(report).toContain("stopped safely:")
-    expect(report).toContain("reason: stop requested from /makina-stop-plan")
+    expect(report).toContain(`reason: stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`)
     expect(report).not.toContain("dashboard")
     expect(report).toContain("in-flight role work was interrupted")
     expect(report).not.toContain("finished before stopping")
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.stopReason).toBe(
-      "stop requested from /makina-stop-plan",
+      `stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`,
     )
   },
   FACTORY_TEST_TIMEOUT_MS,

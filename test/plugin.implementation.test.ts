@@ -30,6 +30,7 @@ import {
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
@@ -636,10 +637,10 @@ test("implementation command is recorded before returning and never waits for fa
   const { command: implement } = await command(api)
   await implement.execute({
     sessionID: "parent",
-    prompt: { text: "/makina-implement 1" },
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 1` },
     delivery: "queue",
   } as never)
-  expect(api.parentPrompts[0]).toStartWith("/makina-implement 1\n")
+  expect(api.parentPrompts[0]).toStartWith(`/${IMPLEMENT_COMMAND_NAME} 1\n`)
   expect(api.parentPrompts[0]).toContain('call makina_implement exactly once with {"plan":"1"}')
   expect(api.parentPrompts[0]).toContain("do not acknowledge them individually")
   expect(api.parentInputs[0]?.delivery).toBe("queue")
@@ -648,7 +649,7 @@ test("implementation command is recorded before returning and never waits for fa
   expect(await Bun.file(join(root, ".makina/factory/0001-result/state.json")).exists()).toBe(false)
 })
 
-test("makina-stop-plan writes the kill-switch marker for the requested run", async () => {
+test(`${STOP_PLAN_COMMAND_TEXT.name} writes the kill-switch marker for the requested run`, async () => {
   await repository()
   const api = new CommandSessions()
   const { stop } = await command(api)
@@ -656,10 +657,12 @@ test("makina-stop-plan writes the kill-switch marker for the requested run", asy
   try {
     await stop.execute({
       sessionID: "parent",
-      prompt: { text: "/makina-stop-plan 1" },
+      prompt: { text: `/${STOP_PLAN_COMMAND_TEXT.name} 1` },
       delivery: "steer",
     } as never)
-    expect(await stopRequestReason(root, RESULT_SLUG)).toBe("stop requested from /makina-stop-plan")
+    expect(await stopRequestReason(root, RESULT_SLUG)).toBe(
+      `stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`,
+    )
     expect(await api.waitForNoticeContaining("Stop requested for 0001-result")).toMatchObject({
       resume: false,
     })
@@ -669,7 +672,7 @@ test("makina-stop-plan writes the kill-switch marker for the requested run", asy
   }
 })
 
-test("a bare makina-stop-plan shows its usage without a host lookup or stop marker", async () => {
+test(`a bare ${STOP_PLAN_COMMAND_TEXT.name} shows its usage without a host lookup or stop marker`, async () => {
   await repository()
   const api = new CommandSessions()
   const { stop } = await command(api)
@@ -679,12 +682,12 @@ test("a bare makina-stop-plan shows its usage without a host lookup or stop mark
   try {
     await stop.execute({
       sessionID: "parent",
-      prompt: { text: "/makina-stop-plan" },
+      prompt: { text: `/${STOP_PLAN_COMMAND_TEXT.name}` },
       delivery: "steer",
     } as never)
     expect(
       await api.waitForNoticeContaining(
-        "Usage: /makina-stop-plan <plan> — e.g. /makina-stop-plan 1",
+        `Usage: /${STOP_PLAN_COMMAND_TEXT.name} <plan> — e.g. /${STOP_PLAN_COMMAND_TEXT.name} 1`,
       ),
     ).toMatchObject({ resume: false })
     expect(api.notices.some((notice) => JSON.stringify(notice).includes("stop failed"))).toBe(false)
@@ -695,13 +698,13 @@ test("a bare makina-stop-plan shows its usage without a host lookup or stop mark
   }
 })
 
-test("makina-stop-plan refuses when no run is active", async () => {
+test(`${STOP_PLAN_COMMAND_TEXT.name} refuses when no run is active`, async () => {
   await repository()
   const api = new CommandSessions()
   const { stop } = await command(api)
   await stop.execute({
     sessionID: "parent",
-    prompt: { text: "/makina-stop-plan 1" },
+    prompt: { text: `/${STOP_PLAN_COMMAND_TEXT.name} 1` },
     delivery: "steer",
   } as never)
   expect(
@@ -725,7 +728,7 @@ test("host-managed implementation tool keeps role packets out of the parent and 
   expect(api.interrupted).toHaveLength(EXPECTED_ROLE_CHILDREN)
   const commands = api.parentPrompts.filter((text) => !text.startsWith("[makina final report"))
   expect(commands).toHaveLength(1)
-  expect(commands[0]).toStartWith("/makina-implement 1\n")
+  expect(commands[0]).toStartWith(`/${IMPLEMENT_COMMAND_NAME} 1\n`)
   expect(report).toContain("completed: plan 0001-result")
   expect(tool.options?.permission).toBe("makina_implement")
   expect(
@@ -990,12 +993,12 @@ test("a host that can neither move a session nor anchor a location registers eve
     "tool task",
     "tool repair",
     "tool repair_feedback",
-    "command makina-init",
-    "command makina-implement",
-    "command makina-plan",
-    "command makina-approve",
-    "command makina-repair",
-    "command makina-stop-plan",
+    `command ${INIT_COMMAND_TEXT.name}`,
+    `command ${IMPLEMENT_COMMAND_NAME}`,
+    `command ${PLAN_COMMAND_NAME}`,
+    `command ${APPROVE_COMMAND_NAME}`,
+    `command ${REPAIR_COMMAND_NAME}`,
+    `command ${STOP_PLAN_COMMAND_TEXT.name}`,
   ])
   api.taskTool = tools.get("task")
   const implement = tools.get("implement")
@@ -1009,7 +1012,7 @@ test("a host that can neither move a session nor anchor a location registers eve
     expect.stringContaining("could not keep this location loaded"),
   )
   const head = await revParse(root, "HEAD")
-  await runCommand(commands, INIT_COMMAND_TEXT.name, { text: "/makina-init fresh" })
+  await runCommand(commands, INIT_COMMAND_TEXT.name, { text: `/${INIT_COMMAND_TEXT.name} fresh` })
   expect(api.lastNotice()).toBe(`Makina initialization failed: ${INIT_MOVE_UNAVAILABLE_REFUSAL}`)
   expect(existsSync(join(root, "fresh"))).toBe(false)
   expect(await revParse(root, "HEAD")).toBe(head)
@@ -1075,7 +1078,7 @@ test("a manual start is refused while an automatic repair owns the failed run", 
     JSON.stringify({ pid: process.pid }),
   )
   expect(await executeFactory(tool)).toBe(
-    "Makina factory refused to start: makina is repairing docs/plans/0001-result automatically and starts it itself; stop the repair with /makina-stop-plan docs/plans/0001-result to take over",
+    `Makina factory refused to start: makina is repairing docs/plans/0001-result automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} docs/plans/0001-result to take over`,
   )
   expect(api.children).toEqual([])
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
@@ -1322,7 +1325,7 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
   expect(String(interruption.description)).toContain("reason: interrupted: plugin unloaded")
   expect(String(interruption.description)).toContain("0/1 task(s) landed")
   expect(String(interruption.description)).toContain("resumes the run automatically")
-  expect(String(interruption.description)).not.toContain("resume with /makina-implement")
+  expect(String(interruption.description)).not.toContain(`resume with /${IMPLEMENT_COMMAND_NAME}`)
 
   api.onDevelop = undefined
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
@@ -1418,7 +1421,7 @@ test("an unload notice with activity warnings drops the manual resume and keeps 
   api.onDevelop = undefined
   const autoResume = "deliver its final report to this conversation."
   const warnings = "\nActivity delivery warning(s): activity delivery unavailable"
-  expect(interruption).not.toContain("resume with /makina-implement")
+  expect(interruption).not.toContain(`resume with /${IMPLEMENT_COMMAND_NAME}`)
   expect(interruption).toContain(`${autoResume}${warnings}`)
   expect(interruption.indexOf(warnings)).toBeGreaterThan(interruption.indexOf(autoResume))
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
@@ -1502,7 +1505,7 @@ test("a refused auto-resume names its cause to the invoking conversation", async
   )
   expect(resumeNotice(api)).not.toContain("failed: refused")
   expect(resumeNotice(api)).toContain(
-    "The saved run is preserved; resume it manually with /makina-implement docs/plans/0001-result.",
+    `The saved run is preserved; resume it manually with /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result.`,
   )
   // A refusal keeps the marker with one reload attempt spent, so a corrected plan resumes.
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({
@@ -1603,7 +1606,7 @@ test("an auto-resume whose lock stays held past its budget keeps the marker and 
     expect(resumeNotice(api)).toContain("deferred because the run lock is still held")
     // The kept marker means the next reload retries; manual resume is conditional on release.
     expect(resumeNotice(api)).toContain(
-      "The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /makina-implement docs/plans/0001-result.",
+      `The saved run and its resume marker are preserved; the next host reload retries it, or once the lock is released you can resume it manually with /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result.`,
     )
     expect(resumeNotice(api)).not.toContain("preserved; resume it manually")
     expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()
@@ -1643,7 +1646,7 @@ test("a failed auto-resume names its cause to the invoking conversation", async 
   expect(resumeNotice(api)).toContain(
     "auto-resume failed: model catalog lookup failed: catalog offline",
   )
-  expect(resumeNotice(api)).toContain("/makina-implement docs/plans/0001-result")
+  expect(resumeNotice(api)).toContain(`/${IMPLEMENT_COMMAND_NAME} docs/plans/0001-result`)
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
 })
 
@@ -1852,7 +1855,7 @@ test("a run interrupted by every host reload delivers one final report once the 
   // The delivered final report carries the manual resume, so no skipped notice follows it.
   expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) === undefined)).toBe(true)
   expect(factoryReports(api)).toHaveLength(1)
-  expect(factoryReports(api)[0]).toContain(`resume with /makina-implement ${RESULT_SLUG}`)
+  expect(factoryReports(api)[0]).toContain(`resume with /${IMPLEMENT_COMMAND_NAME} ${RESULT_SLUG}`)
   const exhausted = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
   await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
@@ -2386,7 +2389,7 @@ test("the implementation command refuses an unknown plan before admitting a mode
   const { command: implement } = await command(api)
   await implement.execute({
     sessionID: "parent",
-    prompt: { text: "/makina-implement 99" },
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 99` },
     delivery: "steer",
   } as never)
   expect(api.parentPrompts).toEqual([])
@@ -2401,7 +2404,7 @@ test("the implementation command refuses an invalid config or plan before admitt
   const run = () =>
     implement.execute({
       sessionID: "parent",
-      prompt: { text: "/makina-implement 1" },
+      prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 1` },
       delivery: "steer",
     } as never)
   const configPath = join(root, ".makina/factory.toml")
@@ -2433,7 +2436,7 @@ test("the implementation command refuses an existing unpublished directory befor
     plans.map((plan) =>
       implement.execute({
         sessionID: "parent",
-        prompt: { text: `/makina-implement ${plan}` },
+        prompt: { text: `/${IMPLEMENT_COMMAND_NAME} ${plan}` },
         delivery: "steer",
       } as never),
     ),
@@ -2453,7 +2456,7 @@ test("the implementation command refuses a session outside Git before admitting 
   const { command: implement } = await command(api)
   await implement.execute({
     sessionID: "parent",
-    prompt: { text: "/makina-implement 1" },
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 1` },
     delivery: "steer",
   } as never)
   // The not-a-git-repository refusal is a non-resuming notice: no prompt reaches the model.
@@ -2482,11 +2485,11 @@ test("bare command names report usage instead of admitting their name as an argu
     const api = new CommandSessions()
     const { commands, dispose } = await command(api)
     try {
-      await runCommand(commands, IMPLEMENT_COMMAND_NAME, { text: "/makina-implement" })
-      expect(api.lastNotice()).toContain("Usage: /makina-implement <plan-dir>")
-      await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan " })
-      expect(api.lastNotice()).toContain("Usage: /makina-plan <objective>")
-      await runCommand(commands, APPROVE_COMMAND_NAME, { text: "/makina-approve" })
+      await runCommand(commands, IMPLEMENT_COMMAND_NAME, { text: `/${IMPLEMENT_COMMAND_NAME}` })
+      expect(api.lastNotice()).toContain(`Usage: /${IMPLEMENT_COMMAND_NAME} <plan-dir>`)
+      await runCommand(commands, PLAN_COMMAND_NAME, { text: `/${PLAN_COMMAND_NAME} ` })
+      expect(api.lastNotice()).toContain(`Usage: /${PLAN_COMMAND_NAME} <objective>`)
+      await runCommand(commands, APPROVE_COMMAND_NAME, { text: `/${APPROVE_COMMAND_NAME}` })
       // A selection refusal is reported directly; nothing was admitted, so nothing "started".
       expect(api.lastNotice()).toBe(
         "Makina plan approval failed: select one planning branch: none available",
@@ -2560,7 +2563,7 @@ test("a plugin unload cancels a background plan approval before anything lands",
     const failure = "Makina plan approval failed: plugin unloaded"
     const descriptions = () => api.notices.map((notice) => String(notice.description))
     await runCommand(commands, APPROVE_COMMAND_NAME, {
-      text: `/makina-approve plans/${APPROVAL_SLUG}`,
+      text: `/${APPROVE_COMMAND_NAME} plans/${APPROVAL_SLUG}`,
     })
     expect(await eventually(() => unloading !== undefined)).toBe(true)
     await unloading
@@ -2576,7 +2579,7 @@ test("a plugin unload cancels a background plan approval before anything lands",
     // A later command against the unloaded instance is refused before anything starts.
     const before = api.notices.length
     await runCommand(commands, APPROVE_COMMAND_NAME, {
-      text: `/makina-approve plans/${APPROVAL_SLUG}`,
+      text: `/${APPROVE_COMMAND_NAME} plans/${APPROVAL_SLUG}`,
     })
     expect(descriptions().slice(before)).toEqual([failure])
     expect(await revParse(root, "HEAD")).toBe(base)
@@ -2621,7 +2624,7 @@ test("an approval is registered with the kill switch before its started notice i
     })
     try {
       await runCommand(commands, APPROVE_COMMAND_NAME, {
-        text: `/makina-approve plans/${APPROVAL_SLUG}`,
+        text: `/${APPROVE_COMMAND_NAME} plans/${APPROVAL_SLUG}`,
       })
       // A /makina-stop prompted by the notice therefore always finds the approval.
       expect(api.locksAtStart).toHaveLength(1)
@@ -2662,7 +2665,7 @@ test("a failed approval cleanup step is logged without replacing the approval ou
     })
     try {
       await runCommand(commands, APPROVE_COMMAND_NAME, {
-        text: `/makina-approve plans/${APPROVAL_SLUG}`,
+        text: `/${APPROVE_COMMAND_NAME} plans/${APPROVAL_SLUG}`,
       })
       expect(await eventually(() => logs.some((line) => line.startsWith("plan approval ")))).toBe(
         true,
@@ -2696,7 +2699,7 @@ test("a legacy approval with no staged drafts reports failure, never a finished 
       })
       try {
         await runCommand(commands, APPROVE_COMMAND_NAME, {
-          text: "/makina-approve legacy/9999",
+          text: `/${APPROVE_COMMAND_NAME} legacy/9999`,
         })
         const failure = await api.waitForNoticeContaining("Makina plan approval failed")
         expect(String(failure.description)).toStartWith(
@@ -2721,7 +2724,9 @@ test("a legacy approval selection refusal is reported before anything starts or 
       const api = new CommandSessions()
       const { commands, dispose } = await command(api)
       try {
-        await runCommand(commands, APPROVE_COMMAND_NAME, { text: "/makina-approve legacy/" })
+        await runCommand(commands, APPROVE_COMMAND_NAME, {
+          text: `/${APPROVE_COMMAND_NAME} legacy/`,
+        })
         // The refusal is already posted when the command returns: nothing was admitted.
         expect(api.lastNotice()).toStartWith("Makina plan approval failed: nothing to approve")
         expect(
@@ -2754,7 +2759,7 @@ test("a plan command refused outside Git registers no request", async () => {
   const { commands, dispose } = await command(api)
   try {
     await runCommand(commands, PLAN_COMMAND_NAME, {
-      text: "/makina-plan add math",
+      text: `/${PLAN_COMMAND_NAME} add math`,
       files: [{ uri: "file:///source/goal.md" }],
     })
     expect(api.lastNotice()).toContain("Makina plan authoring failed:")
@@ -2772,7 +2777,7 @@ test("a plan command whose admission fails after begin releases its attachments 
   try {
     api.failAdmission = true
     await runCommand(commands, PLAN_COMMAND_NAME, {
-      text: "/makina-plan add math",
+      text: `/${PLAN_COMMAND_NAME} add math`,
       files: [{ uri: "file:///source/goal.md" }],
     })
     expect(api.lastNotice()).toContain("Makina plan authoring failed: prompt admission unavailable")
@@ -2792,10 +2797,13 @@ test("a later plan command refused before begin keeps an admitted request's atta
   }
   const goal = { uri: "file:///source/goal.md" }
   try {
-    await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan add math", files: [goal] })
+    await runCommand(commands, PLAN_COMMAND_NAME, {
+      text: `/${PLAN_COMMAND_NAME} add math`,
+      files: [goal],
+    })
     expect(api.parentPrompts).toHaveLength(1)
     api.failParentLookup = true
-    await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan add more math" })
+    await runCommand(commands, PLAN_COMMAND_NAME, { text: `/${PLAN_COMMAND_NAME} add more math` })
     expect(api.lastNotice()).toBe("Makina plan authoring failed: host session lookup unavailable")
     api.failParentLookup = false
     expect(planningOwnerRegistered("parent")).toBe(true)
@@ -2878,7 +2886,7 @@ test("a plan command refused before admission keeps the conversation's retained 
   expect(discovered.ok).toBe(true)
   const discoveryChildren = api.children.length
   api.failParentLookup = true
-  await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan add math" })
+  await runCommand(commands, PLAN_COMMAND_NAME, { text: `/${PLAN_COMMAND_NAME} add math` })
   expect(api.lastNotice()).toContain(
     "Makina plan authoring failed: host session lookup unavailable",
   )

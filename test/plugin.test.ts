@@ -1,8 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
+import process from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import { INIT_COMMAND_TEXT, PLAN_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
+import {
+  IMPLEMENT_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  PLAN_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
@@ -374,7 +380,7 @@ test("init command uses the raw non-Git session directory, moves it, and reports
   try {
     await command.execute({
       sessionID: "test",
-      prompt: { text: "/makina-init new project" },
+      prompt: { text: `/${INIT_COMMAND_TEXT.name} new project` },
       delivery: "queue",
     } as never)
     expect(await readFile(join(root, "new project/docs/plans/README.md"), "utf8")).toContain(
@@ -722,9 +728,9 @@ test("an auto-resume notice names the implement step of the host that made it", 
   const report = "stopped safely: reason x"
   const codeMode = autoResumePendingNotice("code-mode", planPath, "0001-notice", report)
   const direct = autoResumePendingNotice("direct", planPath, "0001-notice", report)
-  expect(codeMode).toContain(`run /makina-implement ${planPath} to continue it`)
+  expect(codeMode).toContain(`run /${IMPLEMENT_COMMAND_NAME} ${planPath} to continue it`)
   expect(direct).toContain(`run the implement tool with plan ${planPath} to continue it`)
-  expect(direct).not.toContain("/makina-implement")
+  expect(direct).not.toContain(`/${IMPLEMENT_COMMAND_NAME}`)
 })
 
 test("held, retained, cleared and repair-unloaded resume notices name each host's implement step", () => {
@@ -736,12 +742,12 @@ test("held, retained, cleared and repair-unloaded resume notices name each host'
     admissionRepairUnloadedNotice(toolCalling, planDir),
   ]
   for (const text of notices("code-mode")) {
-    expect(text).toContain(`/makina-implement ${planDir}`)
+    expect(text).toContain(`/${IMPLEMENT_COMMAND_NAME} ${planDir}`)
     expect(text).not.toContain("the implement tool")
   }
   for (const text of notices("direct")) {
     expect(text).toContain(`the implement tool with plan ${planDir}`)
-    expect(text).not.toContain("/makina-implement")
+    expect(text).not.toContain(`/${IMPLEMENT_COMMAND_NAME}`)
   }
 })
 

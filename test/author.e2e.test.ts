@@ -16,6 +16,7 @@ import {
 } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
+import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts } from "../src/drafts.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { commitAll, gitOk, shortOid } from "../src/git.ts"
@@ -882,7 +883,7 @@ test(
     const head = await gitOk(root, ["rev-parse", "HEAD"])
     const report = await refusal(approvePlan({ root, arg: "4", log: noop }))
     expect(report).toBe(
-      "several staged drafts match '4' — approve one by name:\n- 0004-alpha\n- 0004-beta\n\nUsage: /makina-approve legacy/<N | name>",
+      `several staged drafts match '4' — approve one by name:\n- 0004-alpha\n- 0004-beta\n\nUsage: /${APPROVE_COMMAND_NAME} legacy/<N | name>`,
     )
     expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(head)
     expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")

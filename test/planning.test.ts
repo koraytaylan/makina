@@ -5,7 +5,11 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { liveApprovals } from "../src/approvalControl.ts"
-import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME } from "../src/commandText.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  SUMMARY_COMMAND_NAME,
+} from "../src/commandText.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { omissionMarker } from "../src/excerpt.ts"
 import { buildDirectory, executionEnvironment, fixtureScratchRoot } from "../src/execution.ts"
@@ -634,14 +638,16 @@ test("planning tracks every session it spawns, and none stays tracked once its f
   expect(tracked.size).toBe(0)
 })
 
-test("the ready result names /makina-approve on the code-mode host only, and the direct host names no approval command", async () => {
+test(`the ready result names /${APPROVE_COMMAND_NAME} on the code-mode host only, and the direct host names no approval command`, async () => {
   const codeRoot = await fixture()
   const { planner, api } = plannerFor(codeRoot)
   const codeResult = (await author(planner)) as { next: string }
-  expect(codeResult.next).toBe("/makina; /makina-approve plans/math-tools")
+  expect(codeResult.next).toBe(
+    `/${SUMMARY_COMMAND_NAME}; /${APPROVE_COMMAND_NAME} plans/math-tools`,
+  )
   expect(
     api.milestones.find((message) => message.metadata?.action === "planning-author")?.text,
-  ).toContain("Approve with /makina-approve plans/math-tools. Plans:")
+  ).toContain(`Approve with /${APPROVE_COMMAND_NAME} plans/math-tools. Plans:`)
   const directRoot = await fixture()
   const directApi = new PlanningApi(directRoot)
   const direct = new Planning(neutralView(directApi), () => Promise.resolve(true), noop, {
@@ -659,7 +665,7 @@ test("the ready result names /makina-approve on the code-mode host only, and the
   expect(milestone).toContain(
     "This host has no approval command, so approve it on a host that offers one. Plans:",
   )
-  expect(`${directResult.next} ${milestone}`).not.toContain("/makina")
+  expect(`${directResult.next} ${milestone}`).not.toContain(`/${SUMMARY_COMMAND_NAME}`)
 })
 
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {

@@ -103,7 +103,7 @@ function lastNotice(h: Awaited<ReturnType<typeof fixture>>): string | undefined 
   return h.synthetic.mock.calls.at(-1)?.[0].description
 }
 
-test.each(["", "/makina-repair", REPAIR_COMMAND_NAME, " /MAKINA-REPAIR \n"])(
+test.each(["", `/${REPAIR_COMMAND_NAME}`, REPAIR_COMMAND_NAME, " /MAKINA-REPAIR \n"])(
   "repair %j spawns only an orchestrator and announces the reviewed workflow without blocking",
   async (text) => {
     const h = await fixture({ nested: true })
@@ -280,7 +280,7 @@ test("a refused repair scope is reported and durably recorded with its reason", 
   expect(record.detail).toContain("no published plan under docs/plans matches")
 })
 
-test.each(["check plan 4 against 17", "/makina-repair check plan 4 against 17"])(
+test.each(["check plan 4 against 17", `/${REPAIR_COMMAND_NAME} check plan 4 against 17`])(
   "repair forwards %j and original attachment offsets to the orchestrator and its workers",
   async (text) => {
     const h = await fixture()

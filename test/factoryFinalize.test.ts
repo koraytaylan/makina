@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, planBranchName, slugDir } from "../src/checkpoint.ts"
+import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import type { FactoryDeps, FactoryExecutionState } from "../src/factoryContext.ts"
 import {
   finalizeFactoryRun,
@@ -38,14 +39,14 @@ test("blocked unfinished tasks report the same cause in the checkpoint and the r
 })
 
 const MANUAL_RESUME_ADVICE = {
-  "code-mode": `resume with /makina-implement ${SLUG}`,
+  "code-mode": `resume with /${IMPLEMENT_COMMAND_NAME} ${SLUG}`,
   direct: `resume with the implement tool with plan ${SLUG}`,
 } as const
 
 for (const toolCalling of ["code-mode", "direct"] as const) {
   test(`a stop at task-pool settlement keeps only landed tasks in the shared stopped-report wording on ${toolCalling}`, async () => {
     const root = await scratch()
-    const cause = "stop requested from /makina-stop-plan"
+    const cause = `stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`
     const signal = { aborted: true, reason: new Error(cause) } as unknown as AbortSignal
     const deps = {
       root,
@@ -111,7 +112,7 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
     const cause =
       "task(s) add-math, add-sum did not complete; task(s) add-negate were blocked by them; add-math: gate 'unit' failed twice"
     const retryStep = {
-      "code-mode": `/makina-implement ${SLUG}`,
+      "code-mode": `/${IMPLEMENT_COMMAND_NAME} ${SLUG}`,
       direct: `the implement tool with plan ${SLUG}`,
     }[toolCalling]
     expect(report).toBe(
@@ -188,7 +189,7 @@ test("the last integration action is omitted only when the reported detail alrea
 
 test("manual resume advice names the implement step each host calls", () => {
   expect(manualResumeAdvice("code-mode", "0001-add-math-module")).toBe(
-    "resume with /makina-implement 0001-add-math-module",
+    `resume with /${IMPLEMENT_COMMAND_NAME} 0001-add-math-module`,
   )
   expect(manualResumeAdvice("direct", "0001-add-math-module")).toBe(
     "resume with the implement tool with plan 0001-add-math-module",
