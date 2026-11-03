@@ -16,7 +16,7 @@ import {
 import type { GateResult } from "./gates.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
-import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
 import { isPlainRecord } from "./record.ts"
 import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import { findSequentially, forEachSequentially } from "./sequential.ts"
@@ -213,7 +213,7 @@ const UNBOUND_VERIFICATION_ERROR = "verification is available only to active fac
 const NON_STRING_CHECK_NAME_ERROR = "name must be a string"
 
 /** The `makina_verify` refusal for an `all` flag that is not a boolean. */
-const NON_BOOLEAN_ALL_ERROR = "all must be a boolean"
+const NON_BOOLEAN_ALL_ERROR = `${VERIFY_ALL_ARGUMENT} must be a boolean`
 
 /** The `makina_verify` refusal for a request naming one check and all checks at once. */
 const CHECK_SELECTION_ERROR = "request either one check by name or all checks, not both"

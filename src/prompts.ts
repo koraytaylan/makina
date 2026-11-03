@@ -1,6 +1,6 @@
 import { basename, dirname, join, relative } from "node:path"
 import { pathPresent } from "./fsPath.ts"
-import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, permissionCallName, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
 import {
   PLAN_ARCHITECTURE_DOCUMENT,
   PLAN_AUTHORIZATION_RECORD,
@@ -18,7 +18,6 @@ import {
   type Task,
   type ToolCalling,
 } from "./types.ts"
-import { VERIFY_ALL_ARGUMENT } from "./verifyTool.ts"
 
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."

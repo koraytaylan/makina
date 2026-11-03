@@ -1,7 +1,7 @@
 import { errorMessage } from "./errorMessage.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
-import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
+import { MAKINA_PERMISSIONS, toolResult, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
 import type { MakinaTool } from "./plugin.ts"
 import {
   CHECK_SELECTION_ERROR,
@@ -10,9 +10,6 @@ import {
   roleVerification,
   type VerificationPolicy,
 } from "./verification.ts"
-
-/** The boolean argument that runs every approved check in order, spelled `all=true` in prompts and the tool description. */
-const VERIFY_ALL_ARGUMENT = "all" as const
 
 /**
  * The `makina_verify` tool: a factory role lists its approved checks, runs one
@@ -85,4 +82,4 @@ async function sweep(policy: VerificationPolicy, signal: AbortSignal): Promise<u
   }
 }
 
-export { VERIFY_ALL_ARGUMENT, verifyToolDefinition }
+export { verifyToolDefinition }

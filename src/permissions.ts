@@ -20,6 +20,9 @@ export const MAKINA_PERMISSIONS = {
 /** The name of one core tool permission, keyed by MAKINA_PERMISSIONS. */
 export type MakinaPermissionName = (typeof MAKINA_PERMISSIONS)[keyof typeof MAKINA_PERMISSIONS]
 
+/** The boolean `makina_verify` argument that runs every approved check in order, spelled `all=true` in prompts and the tool description. */
+export const VERIFY_ALL_ARGUMENT = "all" as const
+
 /** The tool namespace shared by every Makina tool registration, so each registrar declares it identically. */
 export const MAKINA_TOOL_NAMESPACE = {
   name: "makina",
