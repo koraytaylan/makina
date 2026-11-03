@@ -45,6 +45,7 @@ import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, reportedText, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, ModOn, Register } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
+import { refreshProgressBand, registerProgressBand } from "./progressBandHook.ts"
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
 const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
@@ -206,7 +207,7 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
 /**
  * Pins one status refresh under the prompt, unless the session has ended while it was in flight:
  * the end clears the status, so a late line would stay pinned after the session. The open dashboard
- * pane refreshes on the same tick.
+ * pane and the progress band refresh on the same tick.
  */
 async function refreshStatus($: ModHookContext, signal: AbortSignal): Promise<void> {
   const line = await fetchStatusLine($)
@@ -214,6 +215,7 @@ async function refreshStatus($: ModHookContext, signal: AbortSignal): Promise<vo
     $.ui.status(line)
   }
   await refreshOpenPane($, signal)
+  await refreshProgressBand($, signal, (args) => runCommandInEngine($, SUMMARY_COMMAND_NAME, args))
 }
 
 /**
@@ -571,6 +573,7 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
 export const register: Register = (on) => {
   const unload = new AbortController()
   registerDashboardPane(on)
+  registerProgressBand(on)
   let started = false
   // Commands start no turn of their own; the turn id is the one /makina-stop aborts.
   const session: MainSession = { interactive: false, turnId: undefined }

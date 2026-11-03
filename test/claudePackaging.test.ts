@@ -10,6 +10,7 @@ const PACKAGING_FILES = [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks
 const MOD_ENTRY = "src/claude/register.ts"
 const MOD_GRAPH_FILES = [
   "src/backoff.ts",
+  "src/claude/bandModel.ts",
   "src/claude/bridgeProtocol.ts",
   "src/claude/bridgeReplies.ts",
   "src/claude/bridgeRequests.ts",
@@ -18,6 +19,8 @@ const MOD_GRAPH_FILES = [
   "src/claude/mcpToolNames.ts",
   "src/claude/modLoop.ts",
   "src/claude/paneModel.ts",
+  "src/claude/progressBandHook.ts",
+  "src/claude/progressBandView.tsx",
   "src/claude/register.ts",
   "src/commandText.ts",
   "src/errorMessage.ts",

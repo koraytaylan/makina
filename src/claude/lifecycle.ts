@@ -159,7 +159,7 @@ function routerContext(
       queue,
       commands: parts.commands,
       facts,
-      command: { projectDir: config.projectDir },
+      command: { projectDir: config.projectDir, sessionId: config.sessionId },
       readStatus: () => readStatusLine(config.projectDir, config.sessionId),
     },
     admission: createCallAdmission(),

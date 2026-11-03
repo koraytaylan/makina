@@ -8,9 +8,13 @@
 import { excerpt } from "../excerpt.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 
-/** Where a command runs: the directory the engine was launched in. */
+/**
+ * Where a command runs: the directory the engine was launched in, and the main chat's session id when
+ * the host reported one (the progress band finds that session's run through it).
+ */
 interface CommandContext {
   readonly projectDir: string
+  readonly sessionId?: string
 }
 
 /** Refuses any argument text a command does not accept; empty text is accepted. */
