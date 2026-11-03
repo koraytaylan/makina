@@ -52,7 +52,7 @@ import { mcpToolName } from "./mcpToolNames.ts"
 import {
   type ModLoopPorts,
   newDeliveryState,
-  REFUSED_REPLY_CAUSES,
+  REFUSED_CAUSES,
   reportedText,
   runModLoop,
 } from "./modLoop.ts"
@@ -450,7 +450,7 @@ async function settleHeldPoll($: ModHookContext, signal: AbortSignal): Promise<v
       ),
     )
     if (!reply.ok) {
-      failure = reportedText(refusalReason(reply.message))
+      failure = REFUSED_CAUSES[reply.reason]
     }
   } catch (error) {
     failure = reportedText(errorMessage(error))
@@ -568,9 +568,7 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
     parseToolPayload(await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token })),
   )
   if (!reply.ok) {
-    throw new Error(
-      `Makina did not record the model and effort: ${REFUSED_REPLY_CAUSES[reply.reason]}`,
-    )
+    throw new Error(`Makina did not record the model and effort: ${REFUSED_CAUSES[reply.reason]}`)
   }
   posted.key = key
 }

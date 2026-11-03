@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL, BRIDGE_RETRY_BACKOFF_MS } from "../src/claude/bridgeProtocol.ts"
+import { REFUSED_CAUSES } from "../src/claude/modLoop.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -58,12 +59,12 @@ test("a failed session-end settle is reported on the transcript", async () => {
   ])
 })
 
-test("a refused session-end settle is reported on the transcript with its reason", async () => {
+test("a refused session-end settle is reported on the transcript with its plain cause", async () => {
   const hooks = captureHooks()
   const refused = toolResult({
     ok: false,
-    reason: "unauthorized",
-    message: "refused: the connection key was rejected",
+    reason: "invalid-arguments",
+    message: "refused: host_poll arguments invalid-arguments",
   })
   const ctx = hookContext([CLOSED, refused])
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
@@ -78,7 +79,7 @@ test("a refused session-end settle is reported on the transcript with its reason
   })
   expect(ctx.calls).toHaveLength(2)
   expect(ctx.logs).toEqual([
-    "makina: could not close the connection to Claude Code as the session closed: the connection key was rejected",
+    `makina: could not close the connection to Claude Code as the session closed: ${REFUSED_CAUSES["invalid-arguments"]}`,
   ])
 })
 

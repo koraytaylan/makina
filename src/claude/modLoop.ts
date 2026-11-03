@@ -94,7 +94,7 @@ class ReplyRefused extends Error {}
  * The plain-words cause of each refused reply, the only text a refusal puts in the transcript: the
  * bridge's reason code and its message stay out of it.
  */
-const REFUSED_REPLY_CAUSES: Readonly<Record<BridgeRefusalReason, string>> = {
+const REFUSED_CAUSES: Readonly<Record<BridgeRefusalReason, string>> = {
   "invalid-arguments": "the reply was not in a form Claude Code accepts",
   unauthorized: "the connection key is missing or wrong",
   "payload-too-large": "the reply was too large for the connection",
@@ -133,7 +133,7 @@ async function pollCycle(
       // The credential changed under this loop; the next cycle reads the file again.
       session.token = undefined
     }
-    throw new Error(`Claude Code refused the connection check: ${polled.message}`)
+    throw new Error(`Claude Code refused the connection check: ${REFUSED_CAUSES[polled.reason]}`)
   }
   if (polled.superseded) {
     return "superseded"
@@ -172,9 +172,7 @@ async function deliverFrom(
   if (refusal.reason === "unauthorized") {
     session.token = undefined
   }
-  throw new ReplyRefused(
-    `a reply to Makina was not accepted: ${REFUSED_REPLY_CAUSES[refusal.reason]}`,
-  )
+  throw new ReplyRefused(`a reply to Makina was not accepted: ${REFUSED_CAUSES[refusal.reason]}`)
 }
 
 /**
@@ -333,10 +331,4 @@ async function recoverFromFailure(
 }
 
 export type { ModLoopExit, ModLoopPorts }
-export {
-  MAX_REPORTED_ERROR_CHARACTERS,
-  newDeliveryState,
-  REFUSED_REPLY_CAUSES,
-  reportedText,
-  runModLoop,
-}
+export { MAX_REPORTED_ERROR_CHARACTERS, newDeliveryState, REFUSED_CAUSES, reportedText, runModLoop }

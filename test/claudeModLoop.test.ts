@@ -10,6 +10,7 @@ import {
   MAX_REPORTED_ERROR_CHARACTERS,
   type ModLoopPorts,
   newDeliveryState,
+  REFUSED_CAUSES,
 } from "../src/claude/modLoop.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import {
@@ -176,7 +177,8 @@ test("a refusal other than closed is retried and never delivers anything", async
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toEqual([])
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
-  expect(h.log.reports[0]).toContain("bad token")
+  expect(h.log.reports[0]).toContain(REFUSED_CAUSES.unauthorized)
+  expect(h.log.reports[0]).not.toContain("bad token")
 })
 
 test("malformed poll results are retried, and a malformed request delivers nothing", async () => {
@@ -304,6 +306,22 @@ test("an unauthorized poll makes the loop read the credential file again before 
   expect(h.log.reports[0]).toContain(
     "Claude Code refused the connection check: the connection key is missing or wrong",
   )
+  expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
+})
+
+test("a host_poll refused for its arguments reports its plain cause, never the tool name or reason code", async () => {
+  const refused = toolResult({
+    ok: false,
+    reason: "invalid-arguments",
+    message: "refused: host_poll arguments invalid-arguments",
+  })
+  const h = scriptedPorts({ polls: [refused, CLOSED] })
+  expect(await run(h.ports)).toBe("closed")
+  expect(h.log.reports[0]).toContain(
+    `Claude Code refused the connection check: ${REFUSED_CAUSES["invalid-arguments"]}`,
+  )
+  expect(h.log.reports[0]).not.toContain("invalid-arguments")
+  expect(h.log.reports[0]).not.toContain("refused:")
   expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 
