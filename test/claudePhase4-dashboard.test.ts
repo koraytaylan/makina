@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { registeredTask } from "../src/checkpoint.ts"
 import { command, repository, textOf } from "./claudeCommandHarness.ts"
@@ -21,6 +21,9 @@ const IDLE_PLAN_LINE = /; run not started; progress 0\/1 tasks$/u
 const RUNNING_PLAN_LINE = /^0001-add-widget \(Add widget\): .+; run running; progress 0\/1 tasks/u
 /** The run time a live run's line ends with, a minute and some seconds into the run. */
 const ELAPSED_SUFFIX = /; elapsed 1m \d+s$/u
+/** Mode that denies every read of a plan document, and the mode that restores it. */
+const NO_ACCESS_MODE = 0o000
+const FILE_MODE = 0o644
 
 /** Publishes the plan under docs/plans with its one task packet, and no run. */
 async function publishPlan(root: string): Promise<void> {
@@ -82,4 +85,22 @@ test("/makina summarizes a running checkout with its live run, progress and run 
     expect(plan).toMatch(RUNNING_PLAN_LINE)
     expect(plan).toMatch(ELAPSED_SUFFIX)
     expect(extra).toBeUndefined()
+  }))
+
+test("/makina warns about a plan document it cannot read and still summarizes the plan", () =>
+  withStateHome("claude-phase4-dashboard-unreadable-", async () => {
+    const root = await repository(scratch)
+    await publishPlan(root)
+    const planDocument = join(root, "docs", "plans", PLAN_SLUG, "PLAN.md")
+    await chmod(planDocument, NO_ACCESS_MODE)
+    try {
+      const [header, plan, extra] = textOf(await command(root, "makina")).split("\n")
+      expect(header).toBe("Makina: idle; no run is live; 1 plan.")
+      expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
+      expect(plan).toContain("; run not started; progress 0/1 tasks; unreadable: ")
+      expect(plan).toContain("unreadable: plan files unreadable: PLAN.md: ")
+      expect(extra).toBeUndefined()
+    } finally {
+      await chmod(planDocument, FILE_MODE)
+    }
   }))

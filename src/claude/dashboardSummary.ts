@@ -57,6 +57,9 @@ function planLine(plan: DashboardPlan): string {
   if (plan.checkpointError !== undefined) {
     parts.push(`unreadable state: ${plan.checkpointError}`)
   }
+  if (plan.readError !== undefined) {
+    parts.push(`unreadable: ${truncateReason(plan.readError)}`)
+  }
   return parts.join(SUMMARY_SEPARATOR)
 }
 
