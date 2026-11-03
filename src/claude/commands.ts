@@ -68,6 +68,10 @@ async function runInit(args: string, context: CommandContext): Promise<string> {
   return `${report}\nClaude Code cannot move this session; restart it in ${directory} to continue there.`
 }
 
+/** The refusal text of /makina-stop when no run or plan approval is live to stop. */
+const NOTHING_LIVE_TEXT =
+  "Nothing relevant is running; no Makina runs or plan approvals were stopped."
+
 /** One marker's report line, and whether its stop marker was written or its request failed. */
 interface StopLine {
   readonly text: string
@@ -91,10 +95,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
     ...(await approvalMarkers(root)),
   ]
   if (markers.length === 0) {
-    throw new CommandRefusal(
-      "nothing-to-stop",
-      "Nothing relevant is running; no Makina runs or plan approvals were stopped.",
-    )
+    throw new CommandRefusal("nothing-to-stop", NOTHING_LIVE_TEXT)
   }
   const labels = markers.map((marker) => marker.label).join(", ")
   if (!confirmed) {
@@ -216,4 +217,4 @@ async function runHostCommand(
   }
 }
 
-export { runHostCommand }
+export { NOTHING_LIVE_TEXT, runHostCommand }

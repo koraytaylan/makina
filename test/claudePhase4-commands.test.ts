@@ -5,7 +5,7 @@ import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_ARGS_LENGTH } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
-import { runHostCommand } from "../src/claude/commands.ts"
+import { NOTHING_LIVE_TEXT, runHostCommand } from "../src/claude/commands.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
@@ -53,8 +53,6 @@ const STOP_PLAN_USAGE = /^Usage: \/makina-stop-plan <plan>/u
 const MODEL_USAGE = /^Usage: /u
 /** Digits of a page number past what a JavaScript number holds exactly, so a converted echo would misprint it. */
 const DIGITS_TOO_LARGE_FOR_A_NUMBER = 400
-/** The text /makina-stop prints when no run or approval is live. */
-const NOTHING_LIVE = "Nothing relevant is running; no Makina runs or plan approvals were stopped."
 /** The failed-target line /makina-stop prints when the run listing cannot be read. */
 const UNREADABLE_RUNS_LINE = "stop failed for Makina runs: state unreadable"
 
@@ -295,7 +293,7 @@ test("/makina-stop with nothing live is refused as nothing-to-stop, with or with
     ])
     for (const refused of [plain, confirmed]) {
       expect(reasonOf(refused)).toBe("nothing-to-stop")
-      expect(refused.ok === false && refused.message).toBe(NOTHING_LIVE)
+      expect(refused.ok === false && refused.message).toBe(NOTHING_LIVE_TEXT)
     }
   })
 })
@@ -532,7 +530,7 @@ test("a confirmed /makina-stop with nothing live aborts no turn", async () => {
   await turnStart(modFake.ctx, { turnId: "turn-8" }, passThrough)
   const stop = commandRunHandler(hooks, "makina-stop")
   await withStateHome("phase4-mod-stop-empty-", async () => {
-    expect(await stop(modFake.ctx, { args: CONFIRM_FLAG })).toEqual({ text: NOTHING_LIVE })
+    expect(await stop(modFake.ctx, { args: CONFIRM_FLAG })).toEqual({ text: NOTHING_LIVE_TEXT })
   })
   expect(modFake.aborts).toEqual([])
 })
