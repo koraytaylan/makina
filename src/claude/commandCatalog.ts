@@ -29,6 +29,13 @@ interface ClaudeCommandSpec {
 /** The name of the role model command, which its usage line names. */
 const MODEL_COMMAND_NAME = "makina-model"
 
+/**
+ * The name of the mod's own requests to the engine: the dashboard pane's model and the progress band's
+ * reading. It is deliberately absent from the catalog below, so Claude Code never registers it and no
+ * person can type it; the engine serves it through host_command and accepts only the request arguments.
+ */
+const MOD_REQUEST_COMMAND_NAME = "makina-mod-request"
+
 /** The catalog, in registration order; the literal types keep each name checkable by its handler table. */
 const CLAUDE_COMMAND_CATALOG = [
   {
@@ -109,6 +116,7 @@ export {
   CLAUDE_COMMAND_CATALOG,
   commandLabel,
   commandUsage,
+  MOD_REQUEST_COMMAND_NAME,
   MODEL_COMMAND_NAME,
   parseConfirmation,
 }

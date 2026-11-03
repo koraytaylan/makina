@@ -36,6 +36,7 @@ import {
   type ClaudeCommandName,
   commandLabel,
   commandUsage,
+  MOD_REQUEST_COMMAND_NAME,
   MODEL_COMMAND_NAME,
   parseConfirmation,
 } from "./commandCatalog.ts"
@@ -162,19 +163,11 @@ const SUMMARY_PAGE_PATTERN = /^[1-9]\d*$/u
 
 /**
  * The /makina summary: the checkout's plans as text, one header line and one line per plan. A summary
- * too long for one reply is paged, and /makina <page> shows the page its footer names. The pane
- * argument answers with the encoded pane model instead, and the band argument with the encoded
- * progress band model, for the mod to draw.
+ * too long for one reply is paged, and /makina <page> shows the page its footer names. Any other
+ * argument is refused with the usage line.
  */
 async function runSummary(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
-  if (raw === PANE_REQUEST_ARGUMENT) {
-    const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
-    return encodePaneModel(dashboardPaneModel(plans))
-  }
-  if (raw === BAND_REQUEST_ARGUMENT) {
-    return progressBandReply(context.projectDir, context.sessionId)
-  }
   if (raw !== "" && !SUMMARY_PAGE_PATTERN.test(raw)) {
     requireNoArguments(raw, commandUsage(SUMMARY_COMMAND_NAME))
   }
@@ -190,6 +183,25 @@ async function runSummary(args: string, context: CommandContext): Promise<string
     )
   }
   return pages[page - 1]
+}
+
+/**
+ * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model for the
+ * checkout, or the progress band's reading for the session. Only the exact request arguments are
+ * served; any other text is refused.
+ */
+async function runModRequest(args: string, context: CommandContext): Promise<string> {
+  if (args === PANE_REQUEST_ARGUMENT) {
+    const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
+    return encodePaneModel(dashboardPaneModel(plans))
+  }
+  if (args === BAND_REQUEST_ARGUMENT) {
+    return progressBandReply(context.projectDir, context.sessionId)
+  }
+  throw new CommandRefusal(
+    "invalid-arguments",
+    `unexpected mod request "${excerpt(args, MAX_COMMAND_TEXT_CHARS)}"`,
+  )
 }
 
 /** The run of each mod command, keyed by its catalog name, so a name without a run fails to compile. */
@@ -208,6 +220,17 @@ function isClaudeCommandName(name: string): name is ClaudeCommandName {
   return CLAUDE_COMMAND_CATALOG.some((spec) => spec.name === name)
 }
 
+/** The run of a name the engine serves through host_command: a catalog command or the mod's own request. */
+function commandRunOf(name: string): CommandRun | undefined {
+  if (isClaudeCommandName(name)) {
+    return COMMAND_RUNS[name]
+  }
+  if (name === MOD_REQUEST_COMMAND_NAME) {
+    return runModRequest
+  }
+  return undefined
+}
+
 /**
  * Runs one command by name for the host_command bridge tool. An unknown name is a refusal, and a
  * thrown failure becomes a command-failed refusal naming the command, so nothing escapes as a throw.
@@ -219,14 +242,15 @@ async function runHostCommand(
   name: string,
   args: string,
 ): Promise<HostCommandResult> {
-  if (!isClaudeCommandName(name)) {
+  const run = commandRunOf(name)
+  if (run === undefined) {
     if (!isCommandName(name)) {
       return bridgeRefusal("unknown-command", "makina command name is malformed")
     }
     return bridgeRefusal("unknown-command", `no makina command named ${name}`)
   }
   try {
-    const text = await COMMAND_RUNS[name](args, context)
+    const text = await run(args, context)
     return { ok: true, text: excerpt(printableLines(text), MAX_COMMAND_TEXT_CHARS) }
   } catch (error) {
     if (error instanceof CommandRefusal) {

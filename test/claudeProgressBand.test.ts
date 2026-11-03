@@ -6,12 +6,12 @@ import {
   encodeBandModel,
   parseBandReading,
 } from "../src/claude/bandModel.ts"
+import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import type { ModElements, ModHookContext } from "../src/claude/modTypes.js"
 import { progressBandModel, progressBandReply } from "../src/claude/progressBand.ts"
 import { progressBandHolder } from "../src/claude/progressBandHook.ts"
 import { progressBandTree } from "../src/claude/progressBandView.tsx"
-import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import { captureMod, command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
@@ -131,11 +131,11 @@ test("the engine answers the band request with null when the session has no acti
     expect(await progressBandReply(root, "no-such-session")).toBe("null")
     const answer = await runHostCommand(
       { projectDir: root, sessionId: "no-such-session" },
-      SUMMARY_COMMAND_NAME,
+      MOD_REQUEST_COMMAND_NAME,
       BAND_REQUEST_ARGUMENT,
     )
     expect(textOf(answer)).toBe("null")
-    const result = await command(root, SUMMARY_COMMAND_NAME, BAND_REQUEST_ARGUMENT)
+    const result = await command(root, MOD_REQUEST_COMMAND_NAME, BAND_REQUEST_ARGUMENT)
     expect(result.ok).toBe(false)
     expect(reasonOf(result)).toBe("command-failed")
   }))

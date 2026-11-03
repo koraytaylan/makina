@@ -39,7 +39,12 @@ import {
   parseToolPayload,
 } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
-import { CLAUDE_COMMAND_CATALOG, commandLabel, parseConfirmation } from "./commandCatalog.ts"
+import {
+  CLAUDE_COMMAND_CATALOG,
+  commandLabel,
+  MOD_REQUEST_COMMAND_NAME,
+  parseConfirmation,
+} from "./commandCatalog.ts"
 import { confirmedArguments } from "./commandConfirm.ts"
 import { dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { mcpToolName } from "./mcpToolNames.ts"
@@ -179,7 +184,7 @@ function paneHolder(): PaneHolder {
  * the line the pane shows, so a stale model is never drawn as current.
  */
 async function refreshDashboardPane($: ModHookContext): Promise<void> {
-  const outcome = await runCommandInEngine($, SUMMARY_COMMAND_NAME, PANE_REQUEST_ARGUMENT)
+  const outcome = await runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)
   if (!outcome.ok) {
     paneHolder().state = outcome.text
     return
@@ -217,7 +222,9 @@ async function refreshStatus($: ModHookContext, signal: AbortSignal): Promise<vo
     $.ui.status(line)
   }
   await refreshOpenPane($, signal)
-  await refreshProgressBand($, signal, (args) => runCommandInEngine($, SUMMARY_COMMAND_NAME, args))
+  await refreshProgressBand($, signal, (args) =>
+    runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args),
+  )
 }
 
 /**

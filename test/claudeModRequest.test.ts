@@ -1,0 +1,45 @@
+import { expect, test } from "bun:test"
+import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
+import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { PANE_REQUEST_ARGUMENT, parsePaneModel } from "../src/claude/paneModel.ts"
+import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import { command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
+import { withStateHome } from "./env.ts"
+import { scratchDirectories } from "./execution.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
+
+pinHermeticGitIdentity()
+
+const scratch = scratchDirectories("claude-mod-request-")
+
+test("a typed /makina --pane or --band refuses with its usage and never answers with the mod's payload", () =>
+  withStateHome("claude-dashboard-pane-typed-", async () => {
+    const root = await repository(scratch)
+    const typed = [PANE_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT]
+    const results = await Promise.all(
+      typed.map((argument) => command(root, SUMMARY_COMMAND_NAME, argument)),
+    )
+    expect(results).toEqual(
+      typed.map((argument) => ({
+        ok: false,
+        reason: "command-failed",
+        message: `makina /makina did not run: unexpected argument "${argument}"; usage: /makina [page]`,
+      })),
+    )
+  }))
+
+test("the mod request command serves only the exact pane and band arguments", () =>
+  withStateHome("claude-dashboard-pane-request-", async () => {
+    const root = await repository(scratch)
+    const model = parsePaneModel(
+      textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
+    )
+    expect(model?.header).toBe("Makina: idle; no run is live; 0 plans.")
+    const refused = await command(root, MOD_REQUEST_COMMAND_NAME, "page")
+    expect(refused).toEqual({
+      ok: false,
+      reason: "invalid-arguments",
+      message: 'unexpected mod request "page"',
+    })
+    expect(reasonOf(await command(root, MOD_REQUEST_COMMAND_NAME, ""))).toBe("invalid-arguments")
+  }))

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
+import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel, NO_LIVE_RUN_TEXT } from "../src/claude/dashboardPane.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModElement, ModElements } from "../src/claude/modTypes.js"
@@ -187,7 +188,7 @@ test("the engine answers the pane argument with the encoded model of the checkou
   withStateHome("claude-dashboard-pane-engine-", async () => {
     const root = await repository(scratch)
     const model = parsePaneModel(
-      textOf(await command(root, SUMMARY_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
+      textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
     )
     expect(model).toEqual({
       header: "Makina: idle; no run is live; 0 plans.",
