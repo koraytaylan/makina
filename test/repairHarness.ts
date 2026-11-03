@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { CommandInvocation } from "@opencode/plugin/promise/command"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info } from "@opencode/plugin/promise/tool"
+import { REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
@@ -291,7 +292,7 @@ async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) 
         .get("repair_feedback")!
         .execute({}, { sessionID: sessionId, signal, progress: () => Promise.resolve() }),
     invoke: (text = "", delivery?: "steer" | "queue", attachments = {}) =>
-      commands.get("makina-repair")!.execute({
+      commands.get(REPAIR_COMMAND_NAME)!.execute({
         sessionID: "invoking-session",
         prompt: { text, ...attachments },
         delivery,

@@ -7,6 +7,7 @@ import { runHostCommand } from "../src/claude/commands.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
+import { APPROVE_COMMAND_NAME, CONFIG_COMMAND_NAME } from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import {
   bridgeCommand,
@@ -33,7 +34,7 @@ test("host_command runs a command through the bridge and returns its text", asyn
   const root = await repository(scratch)
   const bridge = engineBridge(root)
   expect(textOf(await bridgeCommand(bridge, "makina", ""))).toBe(NO_PLANS_TEXT)
-  expect(textOf(await bridgeCommand(bridge, "makina-config", "concurrency 2"))).toBe(
+  expect(textOf(await bridgeCommand(bridge, CONFIG_COMMAND_NAME, "concurrency 2"))).toBe(
     "concurrency set to 2.",
   )
   expect((await loadFactoryConfig(root)).concurrency).toBe(2)
@@ -43,7 +44,7 @@ test("host_command with a wrong bridge token is unauthorized and runs nothing", 
   const root = await repository(scratch)
   const refused = await bridgeCommand(
     engineBridge(root),
-    "makina-config",
+    CONFIG_COMMAND_NAME,
     "concurrency 5",
     "not-the-token",
   )
@@ -72,7 +73,7 @@ test("host_command arguments whose text is not a string are invalid-arguments", 
 test("an over-long host_command argument text is refused naming the command and the limit", async () => {
   const root = await repository(scratch)
   const overLong = "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1)
-  expect(await bridgeCommand(engineBridge(root), "makina-config", overLong)).toEqual({
+  expect(await bridgeCommand(engineBridge(root), CONFIG_COMMAND_NAME, overLong)).toEqual({
     ok: false,
     reason: "invalid-arguments",
     message: `refused: makina /makina-config arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
@@ -95,7 +96,7 @@ test("an over-long host_command text is named as too long even with an extra key
   const context = { tools: () => [], sessionId: undefined, signal: signal() }
   const withExtraKey = await routeCall(engineBridge(root), context, {
     name: BRIDGE_COMMAND_TOOL,
-    args: { name: "makina-config", args: overLong, token: BRIDGE_TEST_TOKEN, extra: 1 },
+    args: { name: CONFIG_COMMAND_NAME, args: overLong, token: BRIDGE_TEST_TOKEN, extra: 1 },
     cancel: signal(),
   })
   expect(parseHostCommandResult(parseToolPayload(withExtraKey))).toEqual({
@@ -118,7 +119,7 @@ test("an over-long host_command text is named as too long even with an extra key
 
 test("host_command for a name outside the catalog is refused as unknown-command", async () => {
   const root = await repository(scratch)
-  expect(reasonOf(await bridgeCommand(engineBridge(root), "makina-approve", ""))).toBe(
+  expect(reasonOf(await bridgeCommand(engineBridge(root), APPROVE_COMMAND_NAME, ""))).toBe(
     "unknown-command",
   )
 })

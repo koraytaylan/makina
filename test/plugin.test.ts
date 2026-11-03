@@ -2,13 +2,13 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import { INIT_COMMAND_TEXT, PLAN_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
 import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
-import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
 import {
   admissionRepairUnloadedNotice,
@@ -125,7 +125,7 @@ test("commands invoked from a subdirectory resolve the repository root", async (
     await withEnv({ MAKINA_DRAFTS_DIR: staging }, async () => {
       const dispose = await setupMakina(withPluginHooks(context).context)
       try {
-        await commands.get("makina-plan")!.execute({
+        await commands.get(PLAN_COMMAND_NAME)!.execute({
           sessionID: "test-session",
           prompt: {
             text: "review the client",
@@ -354,7 +354,14 @@ async function initCommandFixture(mode = "success") {
     },
   })
   const dispose = await setupMakina(withPluginHooks(context).context)
-  return { command: commands.get("makina-init")!, prompts, notices, moves, dispose, events }
+  return {
+    command: commands.get(INIT_COMMAND_TEXT.name)!,
+    prompts,
+    notices,
+    moves,
+    dispose,
+    events,
+  }
 }
 
 /** The displayed text of each synthetic notice, in delivery order. */
@@ -742,12 +749,12 @@ test("the OpenCode host registers the stop-plan command with its dialog confirma
   const { context, commands } = pluginRegistry({
     session: { get: () => Promise.resolve({ location: { directory: process.cwd() } }) },
   })
-  const unload = await setupMakina(withPluginHooks(context).context)
+  const disposePlugin = await setupMakina(withPluginHooks(context).context)
   try {
     expect(commands.get(STOP_PLAN_COMMAND_TEXT.name)?.description).toBe(
       STOP_PLAN_COMMAND_TEXT.opencodeDescription,
     )
   } finally {
-    await unload()
+    await disposePlugin()
   }
 })

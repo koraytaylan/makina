@@ -16,6 +16,7 @@ import { serveMcp } from "../src/claude/mcpServe.ts"
 import { createMainSessionFacts, UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
+import { PLAN_COMMAND_NAME, STOP_COMMAND_NAME } from "../src/commandText.ts"
 import {
   coreHost,
   engineConfig,
@@ -97,26 +98,26 @@ test("host_status with the right token reports the commands the core registered"
   const { queue } = fakeQueue()
   const commands = createCommandRegistry()
   commands.register([
-    { name: "makina-plan", description: "plan", execute: () => Promise.resolve() },
+    { name: PLAN_COMMAND_NAME, description: "plan", execute: () => Promise.resolve() },
   ])
   const result = await bridgeCall(queue, BRIDGE_STATUS_TOOL, { token: BRIDGE_TEST_TOKEN }, commands)
   expect(result.isError).toBe(false)
-  const expected: HostCommandEntry[] = [{ name: "makina-plan", description: "plan" }]
+  const expected: HostCommandEntry[] = [{ name: PLAN_COMMAND_NAME, description: "plan" }]
   expect(textOf(result)).toMatchObject({ ok: true, queued: 0, closed: false, commands: expected })
 })
 
 test("a duplicate command is refused and the registry keeps the first entry", () => {
   const commands = createCommandRegistry()
   commands.register([
-    { name: "makina-plan", description: "first", execute: () => Promise.resolve() },
+    { name: PLAN_COMMAND_NAME, description: "first", execute: () => Promise.resolve() },
   ])
   expect(() =>
     commands.register([
-      { name: "makina-stop", description: "stop", execute: () => Promise.resolve() },
-      { name: "makina-plan", description: "second", execute: () => Promise.resolve() },
+      { name: STOP_COMMAND_NAME, description: "stop", execute: () => Promise.resolve() },
+      { name: PLAN_COMMAND_NAME, description: "second", execute: () => Promise.resolve() },
     ]),
   ).toThrow("command makina-plan is already registered")
-  expect(commands.list()).toEqual([{ name: "makina-plan", description: "first" }])
+  expect(commands.list()).toEqual([{ name: PLAN_COMMAND_NAME, description: "first" }])
 })
 
 test("host_poll with an out-of-range wait is refused by the parser, not clamped", async () => {

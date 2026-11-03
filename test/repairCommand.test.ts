@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { attemptRecordDirectory } from "../src/attemptRecord.ts"
 import { loadCheckpoint, planBranchName, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
 import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
@@ -102,7 +103,7 @@ function lastNotice(h: Awaited<ReturnType<typeof fixture>>): string | undefined 
   return h.synthetic.mock.calls.at(-1)?.[0].description
 }
 
-test.each(["", "/makina-repair", "makina-repair", " /MAKINA-REPAIR \n"])(
+test.each(["", "/makina-repair", REPAIR_COMMAND_NAME, " /MAKINA-REPAIR \n"])(
   "repair %j spawns only an orchestrator and announces the reviewed workflow without blocking",
   async (text) => {
     const h = await fixture({ nested: true })

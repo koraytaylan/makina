@@ -9,6 +9,14 @@ import {
   parseClaudeModelReference,
 } from "../src/claude/sessionModel.ts"
 import { toMcpTool } from "../src/claude/toolMapping.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage, isRefusal } from "../src/errorMessage.ts"
 import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
@@ -26,12 +34,12 @@ const scratch = scratchDirectories("claude-host-")
 
 /** The commands the core registers, in registration order. */
 const CORE_COMMAND_NAMES = [
-  "makina-init",
-  "makina-implement",
-  "makina-plan",
-  "makina-approve",
-  "makina-repair",
-  "makina-stop-plan",
+  INIT_COMMAND_TEXT.name,
+  IMPLEMENT_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  APPROVE_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT.name,
 ]
 
 function tool(name: string, permission?: MakinaTool["permission"]): MakinaTool {
@@ -177,7 +185,11 @@ test("the engine refuses commands before tools, and a tool set that is unkeyed o
   const root = await scratch()
   const { host, tools, commands } = createClaudeHost(engineConfig(root, SESSION_ID))
   expect(
-    await settleTo(host.registerCommands([command("makina-plan")]), () => undefined, errorMessage),
+    await settleTo(
+      host.registerCommands([command(PLAN_COMMAND_NAME)]),
+      () => undefined,
+      errorMessage,
+    ),
   ).toBe("commands registered before tools; the core registers tools first")
   expect(commands.list()).toEqual([])
 

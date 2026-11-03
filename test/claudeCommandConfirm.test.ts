@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
 import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
-import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/claude/commandCatalog.ts"
+import {
+  CLAUDE_COMMAND_CATALOG,
+  commandLabel,
+  MODEL_COMMAND_NAME,
+} from "../src/claude/commandCatalog.ts"
 import {
   CANCEL_LABEL,
   RESET_CONFIRM_LABEL,
@@ -185,7 +189,9 @@ test("a typed --yes in an interactive session runs /makina-stop without asking",
 test("an interactive /makina-model-reset asks, and confirming the dialog removes every override", () =>
   withStateHome("claude-command-confirm-reset-", async () => {
     const root = await repository(scratch)
-    expect(textOf(await command(root, "makina-model", OVERRIDE))).toContain("Reviewer model set")
+    expect(textOf(await command(root, MODEL_COMMAND_NAME, OVERRIDE))).toContain(
+      "Reviewer model set",
+    )
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [RESET_CONFIRM_LABEL])
       const reply = await commandRunHandler(hooks, MODEL_RESET_COMMAND_NAME)(fake.ctx, { args: "" })
@@ -198,7 +204,7 @@ test("an interactive /makina-model-reset asks, and confirming the dialog removes
 test("a typed Reset in the /makina-model-reset dialog removes nothing", () =>
   withStateHome("claude-command-confirm-reset-typed-word-", async () => {
     const root = await repository(scratch)
-    await command(root, "makina-model", OVERRIDE)
+    await command(root, MODEL_COMMAND_NAME, OVERRIDE)
     await inSession(root, true, async ({ hooks, fake }) => {
       answerDialog(fake.ctx, ["Reset"])
       expect(
@@ -213,7 +219,7 @@ test("a typed Reset in the /makina-model-reset dialog removes nothing", () =>
 test("cancelling the /makina-model-reset dialog keeps every override", () =>
   withStateHome("claude-command-confirm-reset-cancel-", async () => {
     const root = await repository(scratch)
-    await command(root, "makina-model", OVERRIDE)
+    await command(root, MODEL_COMMAND_NAME, OVERRIDE)
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [CANCEL_LABEL])
       const reply = await commandRunHandler(hooks, MODEL_RESET_COMMAND_NAME)(fake.ctx, { args: "" })
@@ -226,7 +232,7 @@ test("cancelling the /makina-model-reset dialog keeps every override", () =>
 test("without a dialog, /makina-model-reset names the reset and runs only with --yes", () =>
   withStateHome("claude-command-confirm-reset-headless-", async () => {
     const root = await repository(scratch)
-    await command(root, "makina-model", OVERRIDE)
+    await command(root, MODEL_COMMAND_NAME, OVERRIDE)
     await inSession(root, false, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [])
       const named = await commandRunHandler(hooks, MODEL_RESET_COMMAND_NAME)(fake.ctx, { args: "" })

@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
@@ -216,8 +217,8 @@ test("saves a model id containing a provider tag such as ':'", async () => {
 })
 
 test("orders picker options by code unit regardless of the host locale", async () => {
-  const model = (providerID: string, id: string, name: string) => ({
-    providerID,
+  const model = (providerId: string, id: string, name: string) => ({
+    providerID: providerId,
     id,
     name,
     enabled: true,
@@ -373,7 +374,7 @@ test("registers one command that removes every role model preference", async () 
   expect(h.commands.get("makina.model-reset")).toMatchObject({
     title: "Makina model reset",
     palette: true,
-    slash: { name: "makina-model-reset" },
+    slash: { name: MODEL_RESET_COMMAND_NAME },
   })
   h.commands.get("makina.model-reset")?.run()
   expect(await h.completion).toMatchObject({ title: "Makina models reset", variant: "success" })

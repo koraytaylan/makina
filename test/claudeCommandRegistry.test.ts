@@ -1,22 +1,29 @@
 import { expect, test } from "bun:test"
 import { createCommandRegistry, MAX_COMMAND_NAME_LENGTH } from "../src/claude/commandRegistry.ts"
+import { INIT_COMMAND_TEXT, PLAN_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { command } from "./claudeLifecycleFixtures.ts"
 
 test("the command registry stores each batch whole, refuses duplicates, and lists name and description only", () => {
   const registry = createCommandRegistry()
-  registry.register([command("makina-plan", "plan it"), command("makina-stop-plan", "stop it")])
+  registry.register([
+    command(PLAN_COMMAND_NAME, "plan it"),
+    command(STOP_PLAN_COMMAND_TEXT.name, "stop it"),
+  ])
   expect(registry.list()).toEqual([
-    { name: "makina-plan", description: "plan it" },
-    { name: "makina-stop-plan", description: "stop it" },
+    { name: PLAN_COMMAND_NAME, description: "plan it" },
+    { name: STOP_PLAN_COMMAND_TEXT.name, description: "stop it" },
   ])
 
-  expect(() => registry.register([command("makina-init"), command("makina-init")])).toThrow(
-    "command makina-init is already registered",
-  )
-  expect(() => registry.register([command("makina-init"), command("makina-plan")])).toThrow(
-    "command makina-plan is already registered",
-  )
-  expect(registry.list().map((entry) => entry.name)).toEqual(["makina-plan", "makina-stop-plan"])
+  expect(() =>
+    registry.register([command(INIT_COMMAND_TEXT.name), command(INIT_COMMAND_TEXT.name)]),
+  ).toThrow("command makina-init is already registered")
+  expect(() =>
+    registry.register([command(INIT_COMMAND_TEXT.name), command(PLAN_COMMAND_NAME)]),
+  ).toThrow("command makina-plan is already registered")
+  expect(registry.list().map((entry) => entry.name)).toEqual([
+    PLAN_COMMAND_NAME,
+    STOP_PLAN_COMMAND_TEXT.name,
+  ])
 })
 
 test("the command registry refuses invalid names and descriptions without storing any command of the batch", () => {
@@ -29,7 +36,7 @@ test("the command registry refuses invalid names and descriptions without storin
     "x".repeat(MAX_COMMAND_NAME_LENGTH + 1),
   ]
   for (const invalid of invalidNames) {
-    expect(() => registry.register([command("makina-init"), command(invalid)])).toThrow(
+    expect(() => registry.register([command(INIT_COMMAND_TEXT.name), command(invalid)])).toThrow(
       `command name is not kebab-case or exceeds ${MAX_COMMAND_NAME_LENGTH} characters`,
     )
   }

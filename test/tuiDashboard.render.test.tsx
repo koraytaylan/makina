@@ -14,6 +14,7 @@ import {
   stopRequestPath,
   stopRequestReason,
 } from "../src/checkpoint.ts"
+import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -1249,7 +1250,7 @@ test("a reload that inserts a plan above the selection keeps run targeting the s
   expect(frame).toContain(`Plan: ${SLUG}`)
   harness.run("run")
   await settle()
-  expect(sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
+  expect(sent).toEqual([expect.objectContaining({ name: IMPLEMENT_COMMAND_NAME, text: SLUG })])
 })
 
 test("a reload keeps an expanded plan's document row selected when rows shift", async () => {
@@ -1368,7 +1369,9 @@ test("two quick run presses create exactly one run session", async () => {
   ])
   pending.resolve({ id: "run-session" })
   await settle()
-  expect(services.sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
+  expect(services.sent).toEqual([
+    expect.objectContaining({ name: IMPLEMENT_COMMAND_NAME, text: SLUG }),
+  ])
   expect(services.toasts.at(-1)?.title).toBe("Makina run requested")
   expect(services.toasts.at(-1)?.message).toStartWith(`Sent /makina-implement ${SLUG}`)
   // The sent command is still being admitted, so the plan does not show the run yet.
@@ -1393,7 +1396,9 @@ test("a UI failure after the run command was sent keeps the admission guard in p
   })
   harness.run("run")
   await settle()
-  expect(services.sent).toEqual([expect.objectContaining({ name: "makina-implement", text: SLUG })])
+  expect(services.sent).toEqual([
+    expect.objectContaining({ name: IMPLEMENT_COMMAND_NAME, text: SLUG }),
+  ])
   expect(services.toasts.at(-1)).toEqual(
     expect.objectContaining({
       title: "Makina run requested; follow-up UI failed",
@@ -1651,7 +1656,7 @@ test("a fresh run creates a child session pinned to the selected model and steer
     },
   ])
   expect(services.sent).toEqual([
-    { sessionID: "run-session", name: "makina-implement", text: SLUG, delivery: "steer" },
+    { sessionID: "run-session", name: IMPLEMENT_COMMAND_NAME, text: SLUG, delivery: "steer" },
   ])
 })
 
@@ -1678,7 +1683,7 @@ test("a resumed run reuses the checkpoint's session and queues behind its runnin
   await settle()
   expect(services.created).not.toHaveBeenCalled()
   expect(services.sent).toEqual([
-    { sessionID: "running-session", name: "makina-implement", text: SLUG, delivery: "queue" },
+    { sessionID: "running-session", name: IMPLEMENT_COMMAND_NAME, text: SLUG, delivery: "queue" },
   ])
   expect(services.toasts.at(-1)?.message).toStartWith(`Queued /makina-implement ${SLUG}`)
 })

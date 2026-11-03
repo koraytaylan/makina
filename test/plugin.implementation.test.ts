@@ -25,6 +25,13 @@ import {
   stopRequestPath,
   stopRequestReason,
 } from "../src/checkpoint.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  IMPLEMENT_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  PLAN_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../src/commandText.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { pathPresent } from "../src/fsPath.ts"
@@ -565,7 +572,7 @@ async function command(
     return unloading
   }
   disposers.add(dispose)
-  const selected = commands.get("makina-implement")
+  const selected = commands.get(IMPLEMENT_COMMAND_NAME)
   if (!selected) {
     throw new Error("implementation command missing")
   }
@@ -573,7 +580,7 @@ async function command(
   if (!tool) {
     throw new Error("factory tool missing")
   }
-  const stop = commands.get("makina-stop-plan")
+  const stop = commands.get(STOP_PLAN_COMMAND_TEXT.name)
   if (!stop) {
     throw new Error("stop command missing")
   }
@@ -1001,7 +1008,7 @@ test("a host that can neither move a session nor anchor a location registers eve
     expect.stringContaining("could not keep this location loaded"),
   )
   const head = await revParse(root, "HEAD")
-  await runCommand(commands, "makina-init", { text: "/makina-init fresh" })
+  await runCommand(commands, INIT_COMMAND_TEXT.name, { text: "/makina-init fresh" })
   expect(api.lastNotice()).toBe(`Makina initialization failed: ${INIT_MOVE_UNAVAILABLE_REFUSAL}`)
   expect(existsSync(join(root, "fresh"))).toBe(false)
   expect(await revParse(root, "HEAD")).toBe(head)
@@ -2474,11 +2481,11 @@ test("bare command names report usage instead of admitting their name as an argu
     const api = new CommandSessions()
     const { commands, dispose } = await command(api)
     try {
-      await runCommand(commands, "makina-implement", { text: "/makina-implement" })
+      await runCommand(commands, IMPLEMENT_COMMAND_NAME, { text: "/makina-implement" })
       expect(api.lastNotice()).toContain("Usage: /makina-implement <plan-dir>")
-      await runCommand(commands, "makina-plan", { text: "/makina-plan " })
+      await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan " })
       expect(api.lastNotice()).toContain("Usage: /makina-plan <objective>")
-      await runCommand(commands, "makina-approve", { text: "/makina-approve" })
+      await runCommand(commands, APPROVE_COMMAND_NAME, { text: "/makina-approve" })
       // A selection refusal is reported directly; nothing was admitted, so nothing "started".
       expect(api.lastNotice()).toBe(
         "Makina plan approval failed: select one planning branch: none available",
@@ -2551,7 +2558,7 @@ test("a plugin unload cancels a background plan approval before anything lands",
     disposeInstance = dispose
     const failure = "Makina plan approval failed: plugin unloaded"
     const descriptions = () => api.notices.map((notice) => String(notice.description))
-    await runCommand(commands, "makina-approve", {
+    await runCommand(commands, APPROVE_COMMAND_NAME, {
       text: `/makina-approve plans/${APPROVAL_SLUG}`,
     })
     expect(await eventually(() => unloading !== undefined)).toBe(true)
@@ -2567,7 +2574,7 @@ test("a plugin unload cancels a background plan approval before anything lands",
     expect(await gitOk(root, ["worktree", "list", "--porcelain"])).not.toContain("approval")
     // A later command against the unloaded instance is refused before anything starts.
     const before = api.notices.length
-    await runCommand(commands, "makina-approve", {
+    await runCommand(commands, APPROVE_COMMAND_NAME, {
       text: `/makina-approve plans/${APPROVAL_SLUG}`,
     })
     expect(descriptions().slice(before)).toEqual([failure])
@@ -2612,7 +2619,7 @@ test("an approval is registered with the kill switch before its started notice i
       setup: { log: (message: string) => logs.push(message) },
     })
     try {
-      await runCommand(commands, "makina-approve", {
+      await runCommand(commands, APPROVE_COMMAND_NAME, {
         text: `/makina-approve plans/${APPROVAL_SLUG}`,
       })
       // A /makina-stop prompted by the notice therefore always finds the approval.
@@ -2653,7 +2660,7 @@ test("a failed approval cleanup step is logged without replacing the approval ou
       },
     })
     try {
-      await runCommand(commands, "makina-approve", {
+      await runCommand(commands, APPROVE_COMMAND_NAME, {
         text: `/makina-approve plans/${APPROVAL_SLUG}`,
       })
       expect(await eventually(() => logs.some((line) => line.startsWith("plan approval ")))).toBe(
@@ -2687,7 +2694,7 @@ test("a legacy approval with no staged drafts reports failure, never a finished 
         setup: { log: (message: string) => logs.push(message) },
       })
       try {
-        await runCommand(commands, "makina-approve", {
+        await runCommand(commands, APPROVE_COMMAND_NAME, {
           text: "/makina-approve legacy/9999",
         })
         const failure = await api.waitForNoticeContaining("Makina plan approval failed")
@@ -2713,7 +2720,7 @@ test("a legacy approval selection refusal is reported before anything starts or 
       const api = new CommandSessions()
       const { commands, dispose } = await command(api)
       try {
-        await runCommand(commands, "makina-approve", { text: "/makina-approve legacy/" })
+        await runCommand(commands, APPROVE_COMMAND_NAME, { text: "/makina-approve legacy/" })
         // The refusal is already posted when the command returns: nothing was admitted.
         expect(api.lastNotice()).toStartWith("Makina plan approval failed: nothing to approve")
         expect(
@@ -2745,7 +2752,7 @@ test("a plan command refused outside Git registers no request", async () => {
   api.locate("parent", outside)
   const { commands, dispose } = await command(api)
   try {
-    await runCommand(commands, "makina-plan", {
+    await runCommand(commands, PLAN_COMMAND_NAME, {
       text: "/makina-plan add math",
       files: [{ uri: "file:///source/goal.md" }],
     })
@@ -2763,7 +2770,7 @@ test("a plan command whose admission fails after begin releases its attachments 
   const { commands, dispose } = await command(api)
   try {
     api.failAdmission = true
-    await runCommand(commands, "makina-plan", {
+    await runCommand(commands, PLAN_COMMAND_NAME, {
       text: "/makina-plan add math",
       files: [{ uri: "file:///source/goal.md" }],
     })
@@ -2784,10 +2791,10 @@ test("a later plan command refused before begin keeps an admitted request's atta
   }
   const goal = { uri: "file:///source/goal.md" }
   try {
-    await runCommand(commands, "makina-plan", { text: "/makina-plan add math", files: [goal] })
+    await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan add math", files: [goal] })
     expect(api.parentPrompts).toHaveLength(1)
     api.failParentLookup = true
-    await runCommand(commands, "makina-plan", { text: "/makina-plan add more math" })
+    await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan add more math" })
     expect(api.lastNotice()).toBe("Makina plan authoring failed: host session lookup unavailable")
     api.failParentLookup = false
     expect(planningOwnerRegistered("parent")).toBe(true)
@@ -2870,7 +2877,7 @@ test("a plan command refused before admission keeps the conversation's retained 
   expect(discovered.ok).toBe(true)
   const discoveryChildren = api.children.length
   api.failParentLookup = true
-  await runCommand(commands, "makina-plan", { text: "/makina-plan add math" })
+  await runCommand(commands, PLAN_COMMAND_NAME, { text: "/makina-plan add math" })
   expect(api.lastNotice()).toContain(
     "Makina plan authoring failed: host session lookup unavailable",
   )

@@ -5,6 +5,7 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { liveApprovals } from "../src/approvalControl.ts"
+import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME } from "../src/commandText.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { omissionMarker } from "../src/excerpt.ts"
 import { buildDirectory, executionEnvironment, fixtureScratchRoot } from "../src/execution.ts"
@@ -1888,8 +1889,8 @@ test(
     const root = await fixture()
     const wired = await pluginFixture(root)
     try {
-      const command = wired.commands.get("makina-plan")
-      const approve = wired.commands.get("makina-approve")
+      const command = wired.commands.get(PLAN_COMMAND_NAME)
+      const approve = wired.commands.get(APPROVE_COMMAND_NAME)
       if (!(command && approve)) {
         throw new Error("planning commands were not registered")
       }

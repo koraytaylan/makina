@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, relative } from "node:path"
+import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { currentBranch, git, gitOk, revParse } from "../src/git.ts"
 import { expandInitializationPath, initializeMakina } from "../src/init.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -32,8 +33,8 @@ test("initializes a plain folder with an empty conventional commit and develop f
   for (const term of [
     "ARCHITECTURE.md",
     "Done when",
-    "makina-approve",
-    "makina-implement",
+    APPROVE_COMMAND_NAME,
+    IMPLEMENT_COMMAND_NAME,
     "merged_as",
     "roll-up",
     "immutable",

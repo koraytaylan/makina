@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { CONFIG_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import { command, configFile, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -21,7 +23,7 @@ const MODEL_USAGE = /^Usage: /u
 
 test("/makina-config shows the factory settings when the checkout has no config file", async () => {
   const root = await repository(scratch)
-  const text = textOf(await command(root, "makina-config"))
+  const text = textOf(await command(root, CONFIG_COMMAND_NAME))
   expect(text).toMatch(BASE_BRANCH_LINE)
   expect(text).toMatch(LAND_STRATEGY_LINE)
   expect(text).toMatch(CONCURRENCY_LINE)
@@ -30,12 +32,12 @@ test("/makina-config shows the factory settings when the checkout has no config 
 
 test("/makina-config sets concurrency, and repeating the same value changes nothing", async () => {
   const root = await repository(scratch)
-  expect(textOf(await command(root, "makina-config", `concurrency ${CONCURRENCY}`))).toBe(
+  expect(textOf(await command(root, CONFIG_COMMAND_NAME, `concurrency ${CONCURRENCY}`))).toBe(
     `concurrency set to ${CONCURRENCY}.`,
   )
   expect((await loadFactoryConfig(root)).concurrency).toBe(CONCURRENCY)
   const before = await configFile(root)
-  expect(textOf(await command(root, "makina-config", `concurrency ${CONCURRENCY}`))).toBe(
+  expect(textOf(await command(root, CONFIG_COMMAND_NAME, `concurrency ${CONCURRENCY}`))).toBe(
     `concurrency is already ${CONCURRENCY}; nothing changed.`,
   )
   expect(await configFile(root)).toBe(before)
@@ -43,7 +45,7 @@ test("/makina-config sets concurrency, and repeating the same value changes noth
 
 test("/makina-config refuses an unknown setting and leaves the checkout without a config file", async () => {
   const root = await repository(scratch)
-  const refused = await command(root, "makina-config", "reviewers 2")
+  const refused = await command(root, CONFIG_COMMAND_NAME, "reviewers 2")
   expect(reasonOf(refused)).toBe("command-failed")
   expect(refused.ok === false && refused.message).toContain("unknown setting")
   expect(await configFile(root)).toBeUndefined()
@@ -51,11 +53,11 @@ test("/makina-config refuses an unknown setting and leaves the checkout without 
 
 test("/makina-model sets a role override, and inherit removes it", async () => {
   const root = await repository(scratch)
-  expect(textOf(await command(root, "makina-model", "architect sonnet#high"))).toBe(
+  expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect sonnet#high"))).toBe(
     "Architect model set to sonnet#high; the chat model is unchanged.",
   )
   expect((await loadFactoryConfig(root)).models.architect).toBe("sonnet#high")
-  expect(textOf(await command(root, "makina-model", "architect inherit"))).toBe(
+  expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect inherit"))).toBe(
     "Architect model set to the main chat model; the chat model is unchanged.",
   )
   expect((await loadFactoryConfig(root)).models.architect).toBeUndefined()
@@ -63,7 +65,7 @@ test("/makina-model sets a role override, and inherit removes it", async () => {
 
 test("/makina-model refuses a reference outside the Claude grammar and writes nothing", async () => {
   const root = await repository(scratch)
-  const refused = await command(root, "makina-model", "developer gpt-4")
+  const refused = await command(root, MODEL_COMMAND_NAME, "developer gpt-4")
   expect(reasonOf(refused)).toBe("command-failed")
   expect(refused.ok === false && refused.message).toContain("not a Claude Code model reference")
   expect(await configFile(root)).toBeUndefined()
@@ -71,15 +73,17 @@ test("/makina-model refuses a reference outside the Claude grammar and writes no
 
 test("/makina-model refuses an unknown role and prints usage for a missing reference", async () => {
   const root = await repository(scratch)
-  expect(reasonOf(await command(root, "makina-model", "tester sonnet#high"))).toBe("command-failed")
-  expect(textOf(await command(root, "makina-model", "architect"))).toMatch(MODEL_USAGE)
+  expect(reasonOf(await command(root, MODEL_COMMAND_NAME, "tester sonnet#high"))).toBe(
+    "command-failed",
+  )
+  expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect"))).toMatch(MODEL_USAGE)
   expect(await configFile(root)).toBeUndefined()
 })
 
 test("/makina-model-reset without --yes names the reset and keeps every override", async () => {
   const root = await repository(scratch)
-  await command(root, "makina-model", "reviewer haiku#low")
-  expect(textOf(await command(root, "makina-model-reset"))).toBe(
+  await command(root, MODEL_COMMAND_NAME, "reviewer haiku#low")
+  expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME))).toBe(
     "Resetting removes every role model override, so each role would inherit the main chat model. Run /makina-model-reset --yes to reset.",
   )
   expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
@@ -87,13 +91,13 @@ test("/makina-model-reset without --yes names the reset and keeps every override
 
 test("/makina-model-reset --yes removes every role override, and a second reset finds none", async () => {
   const root = await repository(scratch)
-  await command(root, "makina-model", "reviewer haiku#low")
-  await command(root, "makina-model", "developer sonnet#max")
-  expect(textOf(await command(root, "makina-model-reset", "--yes"))).toBe(
+  await command(root, MODEL_COMMAND_NAME, "reviewer haiku#low")
+  await command(root, MODEL_COMMAND_NAME, "developer sonnet#max")
+  expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME, "--yes"))).toBe(
     "All roles use the main chat model now; the chat model is unchanged.",
   )
   expect((await loadFactoryConfig(root)).models).toEqual({})
-  expect(textOf(await command(root, "makina-model-reset", "--yes"))).toBe(
+  expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME, "--yes"))).toBe(
     "No role model preferences to remove; every role already inherits the main chat model.",
   )
 })

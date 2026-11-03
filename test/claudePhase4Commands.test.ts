@@ -2,10 +2,18 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
-import { CLAUDE_COMMAND_CATALOG } from "../src/claude/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
-import { CONFIRM_FLAG } from "../src/commandText.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  CONFIG_COMMAND_NAME,
+  CONFIRM_FLAG,
+  INIT_COMMAND_TEXT,
+  MODEL_RESET_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../src/commandText.ts"
 import { REPEAT, repeatSequentially } from "../src/sequential.ts"
 import {
   captureMod,
@@ -65,12 +73,12 @@ async function publishPlans(root: string, count: number): Promise<void> {
 
 test("the catalog names exactly the Phase 4 mod commands, and the confirmation flag is --yes", () => {
   expect(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name)).toEqual([
-    "makina-init",
-    "makina-stop",
-    "makina-stop-plan",
-    "makina-config",
-    "makina-model",
-    "makina-model-reset",
+    INIT_COMMAND_TEXT.name,
+    STOP_COMMAND_NAME,
+    STOP_PLAN_COMMAND_TEXT.name,
+    CONFIG_COMMAND_NAME,
+    MODEL_COMMAND_NAME,
+    MODEL_RESET_COMMAND_NAME,
     "makina",
   ])
   expect(CONFIRM_FLAG).toBe("--yes")
@@ -78,7 +86,7 @@ test("the catalog names exactly the Phase 4 mod commands, and the confirmation f
 
 test("an unknown command name is refused as unknown-command and runs nothing", async () => {
   const root = await repository(scratch)
-  expect(reasonOf(await command(root, "makina-approve"))).toBe("unknown-command")
+  expect(reasonOf(await command(root, APPROVE_COMMAND_NAME))).toBe("unknown-command")
   expect(await configFile(root)).toBeUndefined()
 })
 
@@ -149,19 +157,19 @@ test("/makina <page> shows each page of a checkout too large for one reply, and 
 
 test("each mod command's usage line names its arguments as the catalog spells them", async () => {
   const root = await repository(scratch)
-  expect(textOf(await command(root, "makina-config", "base_branch"))).toBe(
+  expect(textOf(await command(root, CONFIG_COMMAND_NAME, "base_branch"))).toBe(
     "Usage: /makina-config <base_branch|land_strategy|concurrency> <value>",
   )
-  expect(textOf(await command(root, "makina-model", "architect"))).toBe(
+  expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect"))).toBe(
     "Usage: /makina-model <role> <model-and-effort or inherit>",
   )
-  expect(textOf(await command(root, "makina-stop-plan", ""))).toBe(
+  expect(textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name, ""))).toBe(
     "Usage: /makina-stop-plan <plan>, for example /makina-stop-plan 1",
   )
-  expect(await command(root, "makina-stop", "extra")).toMatchObject({
+  expect(await command(root, STOP_COMMAND_NAME, "extra")).toMatchObject({
     message: expect.stringContaining("usage: /makina-stop [--yes]"),
   })
-  expect(await command(root, "makina-model-reset", "extra")).toMatchObject({
+  expect(await command(root, MODEL_RESET_COMMAND_NAME, "extra")).toMatchObject({
     message: expect.stringContaining("usage: /makina-model-reset [--yes]"),
   })
   expect(await command(root, "makina", "1 2")).toMatchObject({
@@ -181,7 +189,7 @@ test("/makina names a page number too large for a number as the person typed it"
 
 test("/makina-init initializes a new folder on develop and says where to restart", async () => {
   const root = await scratch()
-  const text = textOf(await command(root, "makina-init", "fresh"))
+  const text = textOf(await command(root, INIT_COMMAND_TEXT.name, "fresh"))
   expect(text).toContain("Claude Code cannot move this session; restart it in ")
   expect(text).toContain("fresh")
   const branch = await sh(`${root}/fresh`, "git rev-parse --abbrev-ref HEAD")
@@ -248,7 +256,7 @@ test("a mod command shows the engine's refusal, or a failure to reach it, as its
   const root = await repository(scratch)
   const hooks = captureMod()
   const refusing = modContext(root, engineFor(engineBridge(root, "wrong-token")))
-  const refused = await commandRunHandler(hooks, "makina-config")(refusing.ctx, {
+  const refused = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(refusing.ctx, {
     args: "concurrency 4",
   })
   expect(refused.text).toBe(UNAUTHORIZED_MESSAGE)

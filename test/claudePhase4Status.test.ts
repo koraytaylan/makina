@@ -3,6 +3,7 @@ import { BRIDGE_POLL_TOOL, MAX_STATUS_LINE_CHARACTERS } from "../src/claude/brid
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
+import { STOP_COMMAND_NAME } from "../src/commandText.ts"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
@@ -207,7 +208,7 @@ test("a refused command is toasted with its refusal text", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const { ctx, toasts } = modContext(root, engineFor(engineBridge(root)))
-  const refused = await commandRunHandler(hooks, "makina-stop")(ctx, { args: "--now --yes" })
+  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "--now --yes" })
   expect(refused.text).toContain("unexpected argument")
   expect(toasts).toEqual([refused.text])
 })
@@ -227,7 +228,7 @@ test("a makina command in a factory role process is refused without reaching the
       },
     },
   }
-  const refused = await commandRunHandler(hooks, "makina-stop")(roleCtx, { args: "--yes" })
+  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(roleCtx, { args: "--yes" })
   expect(refused.text).toBe("makina /makina-stop runs only in the main chat, not in a factory role")
   expect(calls).toEqual([])
   expect(aborts).toEqual([])

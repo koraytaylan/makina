@@ -13,6 +13,7 @@ import {
   MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
+import { CONFIG_COMMAND_NAME } from "../src/commandText.ts"
 import { HOST_REQUEST_TIMEOUT_MS } from "../src/sessions.ts"
 import {
   AWAIT_MS,
@@ -135,7 +136,7 @@ describe("argument parsers fail closed", () => {
 
 describe("host_command refusals name the command and the cause", () => {
   test("a refused host_command carries its message, naming the command and the cause", () => {
-    const valid = { name: "makina-config", args: "", token: BRIDGE_TEST_TOKEN }
+    const valid = { name: CONFIG_COMMAND_NAME, args: "", token: BRIDGE_TEST_TOKEN }
     expect(
       parseHostCommandArguments({ ...valid, args: "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1) }),
     ).toEqual({
