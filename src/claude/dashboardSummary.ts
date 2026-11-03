@@ -19,9 +19,10 @@ import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
+import { PANE_TITLE } from "./paneModel.ts"
 
 /** The text of a checkout with no published, staged or legacy plans. */
-const NO_PLANS_TEXT = "No Makina plans in this checkout yet."
+const NO_PLANS_TEXT = `No ${PANE_TITLE} plans in this checkout yet.`
 
 /** Labels of the run states whose status names a cause, so an ended run is never unexplained. */
 const CAUSE_LABELS: ReadonlySet<string> = new Set(
@@ -98,9 +99,9 @@ function planParts(plan: DashboardPlan): string[] {
 function summaryHeader(plans: readonly DashboardPlan[]): string {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution)).length
   if (live === 0) {
-    return `Makina: idle; no run is live; ${countOf(plans.length, "plan")}.`
+    return `${PANE_TITLE}: idle; no run is live; ${countOf(plans.length, "plan")}.`
   }
-  return `Makina: ${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
+  return `${PANE_TITLE}: ${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
 }
 
 /** The footer of one page: the plans it shows, and the page that shows the next ones when there is one. */
