@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test"
-import { codePointPrefix, excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "../src/excerpt.ts"
+import {
+  codePointPrefix,
+  excerpt,
+  MAX_ROLE_SUMMARY_CHARACTERS,
+  printableLines,
+} from "../src/excerpt.ts"
+
+/** A bell and a line separator, the control characters printableLines must print as spaces. */
+const BELL = "\u0007"
+const SEPARATOR = "\u2028"
 
 /** A small bound that still holds the omission marker and some kept text on each side. */
 const SMALL_LIMIT = 40
@@ -51,6 +60,13 @@ test("a pair wholly inside the kept head and tail is preserved", () => {
   expect(quoted).toStartWith(PAIR)
   expect(quoted).toEndWith(PAIR)
   expect(quoted.isWellFormed()).toBe(true)
+})
+
+test("printableLines keeps each line break and makes every other control or separator character a space", () => {
+  const text = `a${BELL}b\ncd${SEPARATOR}e`
+  const printed = printableLines(text)
+  expect(printed).toBe("a b\ncd e")
+  expect(printed.length).toBe(text.length)
 })
 
 test("codePointPrefix backs off one unit only when the cut would split a surrogate pair", () => {

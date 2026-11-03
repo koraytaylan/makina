@@ -6,7 +6,7 @@
 
 import { checkoutRoot, REASON_RUN_STATES, RUN_STATE_LABELS } from "../dashboard.ts"
 import { truncateReason } from "../dashboardWaves.ts"
-import { excerpt } from "../excerpt.ts"
+import { excerpt, printableText } from "../excerpt.ts"
 import {
   type FactoryProgressSnapshot,
   loadFactoryProgress,
@@ -25,7 +25,8 @@ const STATUS_SEPARATOR = " · "
  * reason state (stopped, failed, interrupted, unverified) names its cause after its progress.
  * Counts from an unreadable plan record are qualified in every phase, never pinned as healthy. The
  * line is bounded by length, since the bridge refuses a longer one and display-width caps let
- * zero-width marks through.
+ * zero-width marks through. Its control characters are made printable, so it stays one line
+ * whatever the run's error text holds.
  */
 function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress === undefined) {
@@ -38,7 +39,7 @@ function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress.readError !== undefined) {
     parts.push(`unreadable: ${truncateReason(progress.readError)}`)
   }
-  return excerpt(parts.join(STATUS_SEPARATOR), MAX_STATUS_LINE_CHARACTERS)
+  return excerpt(printableText(parts.join(STATUS_SEPARATOR)), MAX_STATUS_LINE_CHARACTERS)
 }
 
 /**

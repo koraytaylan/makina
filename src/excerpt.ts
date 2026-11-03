@@ -42,6 +42,15 @@ export function printableText(text: string): string {
 }
 
 /**
+ * `text` with each of its lines made printable by printableText, keeping the line breaks between
+ * them, for a multi-line reply the person reads line by line. The length is unchanged, as
+ * printableText's is.
+ */
+export function printableLines(text: string): string {
+  return text.split("\n").map(printableText).join("\n")
+}
+
+/**
  * The first `end` UTF-16 code units of `text`, one fewer when the cut would
  * split a surrogate pair, so the prefix ends on a code point boundary and never
  * leaves the pair's high half alone.

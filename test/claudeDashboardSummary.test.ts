@@ -93,6 +93,16 @@ test("a plan whose slug alone exceeds the reply bound is bounded, so every page 
   expect(linesOfPages(pages).some((line) => line.startsWith("0002-b ("))).toBe(true)
 })
 
+test("control characters in a plan's title or unreadable state keep its summary line on one printable line", () => {
+  const [page = ""] = dashboardSummaryPages([
+    plan("0001-a", "A\u001bB", { readError: "bad\nread" }),
+  ])
+  expect(page.split("\n")).toEqual([
+    expect.any(String),
+    "0001-a (A B): Ready; run not started; progress 0/1; unreadable: bad read",
+  ])
+})
+
 test("an unreadable checkpoint's error is shown translated and bounded, never as a raw refusal", () => {
   const cause = `refused: invalid factory checkpoint at /repo/.makina/factory/0001-a/state.json: ${"x".repeat(MAX_COMMAND_TEXT_CHARS)}`
   const [line] = dashboardSummaryPages([plan("0001-a", "A", { checkpointError: cause })])

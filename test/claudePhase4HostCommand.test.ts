@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_ARGS_LENGTH } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
@@ -6,6 +8,7 @@ import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
 import { loadFactoryConfig } from "../src/config.ts"
+import { printableText } from "../src/excerpt.ts"
 import {
   bridgeCommand,
   captureMod,
@@ -149,4 +152,29 @@ test("a refusal that echoes control characters from the argument text prints the
     reason: "command-failed",
     message: '/makina did not run: unexpected argument " zz fake line"; usage: /makina [page]',
   })
+})
+
+test("a successful reply keeps its line breaks and shows control characters in plan titles as spaces", async () => {
+  const root = await repository(scratch)
+  const plan = join(root, "docs", "plans", "0001-plan")
+  await mkdir(join(plan, "tasks"), { recursive: true })
+  await writeFile(
+    join(plan, "STATUS.md"),
+    "# Plan 0001 \u2014 a\u001b[0mb\n- **Status:** Pending.\n- **Progress:** 0/1 tasks.\n- **Outcome:** Pending.\n",
+  )
+  await writeFile(join(plan, "PLAN.md"), "# Plan\nBuild the widget.\n")
+  await writeFile(
+    join(plan, "tasks", "0101-widget.md"),
+    "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
+  )
+  const reply = await runHostCommand({ projectDir: root }, "makina", "")
+  if (!reply.ok) {
+    throw new Error(`the summary was refused: ${reply.message}`)
+  }
+  const lines = reply.text.split("\n")
+  expect(lines).toHaveLength(2)
+  expect(lines[1]).toContain("0001-plan (")
+  for (const line of lines) {
+    expect(line).toBe(printableText(line))
+  }
 })
