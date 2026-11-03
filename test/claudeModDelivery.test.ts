@@ -4,10 +4,13 @@ import {
   BRIDGE_RETRY_BACKOFF_MS,
   type BridgeJson,
   type HostRequest,
+  isWithinPayloadBound,
+  MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import {
   applyRequest,
+  MAX_DROP_REASON_CHARACTERS,
   MOD_HANDLER,
   MOD_LOG_PREFIX,
   postFacts,
@@ -15,6 +18,7 @@ import {
 } from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { asRefusal } from "../src/errorMessage.ts"
+import { excerpt } from "../src/excerpt.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -144,6 +148,20 @@ test("a report is submitted as a prompt, and a hook drop is its own outcome with
     `${MOD_LOG_PREFIX}: report req-7 was not submitted: blocked by a hook`,
   ])
   expect(dropped.toasts).toEqual([])
+})
+
+test("an over-long hook drop reason is excerpted, so the reply the engine receives stays within the payload bound", async () => {
+  const dropped = deliveryHarness({ submitted: { drop: "b".repeat(MAX_PAYLOAD_BYTES) } })
+  const outcome = await applyRequest(dropped.$, delivered({ kind: "report", text: "held" }))
+  expect(isWithinPayloadBound(outcome)).toBe(true)
+  expect(outcome).toEqual({
+    handledBy: MOD_HANDLER,
+    outcome: "dropped",
+    reason: excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS),
+  })
+  expect(dropped.logs).toEqual([
+    `${MOD_LOG_PREFIX}: report req-7 was not submitted: ${excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS)}`,
+  ])
 })
 
 test("a notice is shown on the transcript and as a toast, and starts no prompt", async () => {

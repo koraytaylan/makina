@@ -58,6 +58,12 @@ const STATUS_REFRESH_MS = 1000
 /** Most characters of a command result the toast shows; the transcript keeps the whole text. */
 const TOAST_CHARACTERS = 200
 
+/**
+ * Most characters of a hook's drop reason the mod keeps. The reason rides back to the engine in a
+ * host_reply, whose payload is bounded, and an over-long reason would make that reply refused.
+ */
+const MAX_DROP_REASON_CHARACTERS = 512
+
 /** Transcript line prefix for everything the mod shows the person. */
 const MOD_LOG_PREFIX = "makina"
 
@@ -270,8 +276,9 @@ async function applyRequest($: ModHookContext, request: HostRequest): Promise<Br
   if (payload.kind === "report") {
     const submitted = await $.prompt.submit({ text: payload.text })
     if ("drop" in submitted) {
-      logTranscript($, `report ${request.id} was not submitted: ${submitted.drop}`)
-      return { handledBy: MOD_HANDLER, outcome: "dropped", reason: submitted.drop }
+      const reason = excerpt(submitted.drop, MAX_DROP_REASON_CHARACTERS)
+      logTranscript($, `report ${request.id} was not submitted: ${reason}`)
+      return { handledBy: MOD_HANDLER, outcome: "dropped", reason }
     }
     return { handledBy: MOD_HANDLER, outcome: "submitted" }
   }
@@ -439,6 +446,7 @@ export const register: Register = (on) => {
 export {
   applyRequest,
   BRIDGE_DENY_MESSAGE,
+  MAX_DROP_REASON_CHARACTERS,
   MOD_HANDLER,
   MOD_LOG_PREFIX,
   pluginMcpToolName,
