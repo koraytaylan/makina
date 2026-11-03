@@ -147,6 +147,8 @@ test("consecutive supersedes without a healthy poll keep doubling the restart de
   await fireNextRestartBackoff(ctx)
   await fireNextRestartBackoff(ctx)
   expect(ctx.timers.map((timer) => timer.ms)).toEqual(THREE_DEEP_CHAIN_DELAYS_MS)
+  // The chain's supersedes repeat one line, which is written once for the whole chain.
+  expect(ctx.logs.filter((line) => line.endsWith(SUPERSEDED_LOOP_TEXT))).toHaveLength(1)
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
 })
 
@@ -165,6 +167,8 @@ test("a restarted loop that completes a poll resets the restart delay for its ne
     ...THREE_DEEP_CHAIN_DELAYS_MS,
     BRIDGE_RETRY_BACKOFF_MS,
   ])
+  // The healthy poll starts a fresh chain, so its supersede writes the line again.
+  expect(ctx.logs.filter((line) => line.endsWith(SUPERSEDED_LOOP_TEXT))).toHaveLength(2)
   const delivered = await pollUntil(() => ctx.replies.length === 1, {
     attempts: POLL_ATTEMPTS,
     intervalMs: POLL_INTERVAL_MS,

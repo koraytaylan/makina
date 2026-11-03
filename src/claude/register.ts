@@ -401,11 +401,14 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
   runModLoop({ loopId: newLoopId(), ports, signal, delivery }).then(
     (exit) => {
       if (exit === "superseded" && !signal.aborted) {
-        logTranscript($, SUPERSEDED_LOOP_TEXT)
         // A healthy restart counts as the first supersede of a fresh chain.
         let attempt = supersedes + 1
         if (health.polled) {
           attempt = 1
+        }
+        // A chain of supersedes writes its line once, as a run of identical lines; a fresh chain writes it again.
+        if (attempt === 1) {
+          logTranscript($, SUPERSEDED_LOOP_TEXT)
         }
         const delay = doublingBackoffMs(BRIDGE_RETRY_BACKOFF_MS, attempt)
         sleepFor($, delay, signal).then(() => {
