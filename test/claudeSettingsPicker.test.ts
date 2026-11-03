@@ -120,36 +120,45 @@ test("a model typed under Other that already names its effort takes no effort st
 test(`dismissing the role step of /${MODEL_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-role-", async () => {
     const root = await repository(scratch)
+    textOf(await command(root, MODEL_COMMAND_NAME, "architect opus#high"))
+    const seeded = await configFile(root)
+    expect(await roleModel(root, "architect")).toBe("opus#high")
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [DISMISSED])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${commandLabel(MODEL_COMMAND_NAME)} cancelled; nothing changed.`)
       expect(asked).toHaveLength(1)
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
 test(`dismissing the model step of /${MODEL_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-model-", async () => {
     const root = await repository(scratch)
+    textOf(await command(root, MODEL_COMMAND_NAME, "architect opus#high"))
+    const seeded = await configFile(root)
+    expect(await roleModel(root, "architect")).toBe("opus#high")
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [ROLE_LABELS.architect, DISMISSED])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${commandLabel(MODEL_COMMAND_NAME)} cancelled; nothing changed.`)
       expect(asked).toHaveLength(2)
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
 test(`dismissing the effort step of /${MODEL_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-effort-", async () => {
     const root = await repository(scratch)
+    textOf(await command(root, MODEL_COMMAND_NAME, "architect opus#high"))
+    const seeded = await configFile(root)
+    expect(await roleModel(root, "architect")).toBe("opus#high")
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [ROLE_LABELS.architect, "sonnet", DISMISSED])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${commandLabel(MODEL_COMMAND_NAME)} cancelled; nothing changed.`)
       expect(asked).toHaveLength(STEPS_BEFORE_EFFORT_CANCEL)
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
@@ -234,24 +243,38 @@ test("a picked base branch offers the default and main, and a typed branch is wr
 test(`dismissing the setting step of /${CONFIG_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-setting-", async () => {
     const root = await repository(scratch)
+    textOf(
+      await command(root, CONFIG_COMMAND_NAME, `${CONCURRENCY_CONFIG_KEY} ${PICKED_CONCURRENCY}`),
+    )
+    const seeded = await configFile(root)
+    expect(seeded === undefined ? undefined : parseFactoryConfig(seeded).concurrency).toBe(
+      PICKED_CONCURRENCY,
+    )
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [DISMISSED])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${commandLabel(CONFIG_COMMAND_NAME)} cancelled; nothing changed.`)
       expect(asked).toHaveLength(1)
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
 test(`dismissing the value step of /${CONFIG_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-value-", async () => {
     const root = await repository(scratch)
+    textOf(
+      await command(root, CONFIG_COMMAND_NAME, `${CONCURRENCY_CONFIG_KEY} ${PICKED_CONCURRENCY}`),
+    )
+    const seeded = await configFile(root)
+    expect(seeded === undefined ? undefined : parseFactoryConfig(seeded).concurrency).toBe(
+      PICKED_CONCURRENCY,
+    )
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [CONCURRENCY_CONFIG_KEY, DISMISSED])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${commandLabel(CONFIG_COMMAND_NAME)} cancelled; nothing changed.`)
       expect(asked).toHaveLength(2)
-      expect(await configFile(root)).toBeUndefined()
+      expect(await configFile(root)).toBe(seeded)
     })
   }))
 
