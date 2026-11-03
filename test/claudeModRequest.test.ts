@@ -20,7 +20,7 @@ const scratch = scratchDirectories("claude-mod-request-")
 /** A session with no run, whose band request reads as idle. */
 const NO_RUN_SESSION_ID = "no-such-session"
 
-test("a typed /makina --pane or --band refuses with its usage and never answers with the mod's payload", () =>
+test(`a typed /${SUMMARY_COMMAND_NAME} --pane or --band refuses with its usage and never answers with the mod's payload`, () =>
   withStateHome("claude-dashboard-pane-typed-", async () => {
     const root = await repository(scratch)
     const typed = [PANE_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT]

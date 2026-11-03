@@ -47,7 +47,7 @@ async function roleModel(
   return text === undefined ? undefined : parseFactoryConfig(text).models[role]
 }
 
-test("a bare interactive /makina-model asks for the role, the model and the effort, then writes the pin", () =>
+test(`a bare interactive /${MODEL_COMMAND_NAME} asks for the role, the model and the effort, then writes the pin`, () =>
   withStateHome("claude-settings-picker-model-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -111,7 +111,7 @@ test("a model typed under Other that already names its effort takes no effort st
     })
   }))
 
-test("dismissing the role step of /makina-model writes nothing", () =>
+test(`dismissing the role step of /${MODEL_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-role-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -123,7 +123,7 @@ test("dismissing the role step of /makina-model writes nothing", () =>
     })
   }))
 
-test("dismissing the model step of /makina-model writes nothing", () =>
+test(`dismissing the model step of /${MODEL_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-model-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -135,7 +135,7 @@ test("dismissing the model step of /makina-model writes nothing", () =>
     })
   }))
 
-test("dismissing the effort step of /makina-model writes nothing", () =>
+test(`dismissing the effort step of /${MODEL_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-effort-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -158,7 +158,7 @@ test("a model the picker passes on that the grammar refuses is refused by the en
     })
   }))
 
-test("the typed /makina-model form runs the engine unchanged and asks nothing", () =>
+test(`the typed /${MODEL_COMMAND_NAME} form runs the engine unchanged and asks nothing`, () =>
   withStateHome("claude-settings-picker-typed-model-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -174,7 +174,7 @@ test("the typed /makina-model form runs the engine unchanged and asks nothing", 
     })
   }))
 
-test("a bare /makina-model outside an interactive session prints its usage and asks nothing", () =>
+test(`a bare /${MODEL_COMMAND_NAME} outside an interactive session prints its usage and asks nothing`, () =>
   withStateHome("claude-settings-picker-quiet-model-", async () => {
     const root = await repository(scratch)
     await inSession(root, false, async ({ hooks, fake }) => {
@@ -186,7 +186,7 @@ test("a bare /makina-model outside an interactive session prints its usage and a
     })
   }))
 
-test("a bare interactive /makina-config asks for the setting, then the value, and writes it", () =>
+test(`a bare interactive /${CONFIG_COMMAND_NAME} asks for the setting, then the value, and writes it`, () =>
   withStateHome("claude-settings-picker-config-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -225,7 +225,7 @@ test("a picked base branch offers the default and main, and a typed branch is wr
     })
   }))
 
-test("dismissing the setting step of /makina-config writes nothing", () =>
+test(`dismissing the setting step of /${CONFIG_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-setting-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -237,7 +237,7 @@ test("dismissing the setting step of /makina-config writes nothing", () =>
     })
   }))
 
-test("dismissing the value step of /makina-config writes nothing", () =>
+test(`dismissing the value step of /${CONFIG_COMMAND_NAME} writes nothing`, () =>
   withStateHome("claude-settings-picker-cancel-value-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
@@ -278,7 +278,7 @@ test("settings the engine cannot read open no picker and say why", () =>
     })
   }))
 
-test("the typed /makina-config form runs the engine unchanged and asks nothing", () =>
+test(`the typed /${CONFIG_COMMAND_NAME} form runs the engine unchanged and asks nothing`, () =>
   withStateHome("claude-settings-picker-typed-config-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {

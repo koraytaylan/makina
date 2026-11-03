@@ -64,7 +64,7 @@ async function startRun(root: string): Promise<void> {
   await writeFile(join(runDir, "run.lock"), "active\n")
 }
 
-test("/makina summarizes an idle checkout whose plan has no run", () =>
+test(`/${SUMMARY_COMMAND_NAME} summarizes an idle checkout whose plan has no run`, () =>
   withStateHome("claude-phase4-dashboard-idle-", async () => {
     const root = await repository(scratch)
     await publishPlan(root)
@@ -76,7 +76,7 @@ test("/makina summarizes an idle checkout whose plan has no run", () =>
     expect(extra).toBeUndefined()
   }))
 
-test("/makina summarizes a running checkout with its live run, progress and run time", () =>
+test(`/${SUMMARY_COMMAND_NAME} summarizes a running checkout with its live run, progress and run time`, () =>
   withStateHome("claude-phase4-dashboard-running-", async () => {
     const root = await repository(scratch)
     await publishPlan(root)
@@ -88,7 +88,7 @@ test("/makina summarizes a running checkout with its live run, progress and run 
     expect(extra).toBeUndefined()
   }))
 
-test("/makina warns about a plan document it cannot read and still summarizes the plan", () =>
+test(`/${SUMMARY_COMMAND_NAME} warns about a plan document it cannot read and still summarizes the plan`, () =>
   withStateHome("claude-phase4-dashboard-unreadable-", async () => {
     const root = await repository(scratch)
     await publishPlan(root)

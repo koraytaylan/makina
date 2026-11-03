@@ -97,12 +97,12 @@ test("an unknown command name is refused as unknown-command and runs nothing", a
   expect(await configFile(root)).toBeUndefined()
 })
 
-test("/makina reports that a checkout without plans has none yet", async () => {
+test(`/${SUMMARY_COMMAND_NAME} reports that a checkout without plans has none yet`, async () => {
   const root = await repository(scratch)
   expect(textOf(await command(root, SUMMARY_COMMAND_NAME))).toBe(NO_PLANS_TEXT)
 })
 
-test("/makina refuses arguments other than a page number, and a page it does not have", async () => {
+test(`/${SUMMARY_COMMAND_NAME} refuses arguments other than a page number, and a page it does not have`, async () => {
   const root = await repository(scratch)
   expect(reasonOf(await command(root, SUMMARY_COMMAND_NAME, "--json"))).toBe("command-failed")
   const zero = await command(root, SUMMARY_COMMAND_NAME, "0")
@@ -116,7 +116,7 @@ test("/makina refuses arguments other than a page number, and a page it does not
   expect(textOf(await command(root, SUMMARY_COMMAND_NAME, "1"))).toBe(NO_PLANS_TEXT)
 })
 
-test("/makina <page> shows each page of a checkout too large for one reply, and every plan appears once", async () => {
+test(`/${SUMMARY_COMMAND_NAME} <page> shows each page of a checkout too large for one reply, and every plan appears once`, async () => {
   const root = await repository(scratch)
   await publishPlans(root, PAGED_PLAN_COUNT)
   const pages: string[] = []
@@ -184,7 +184,7 @@ test("each mod command's usage line names its arguments as the catalog spells th
   })
 })
 
-test("/makina names a page number too large for a number as the person typed it", async () => {
+test(`/${SUMMARY_COMMAND_NAME} names a page number too large for a number as the person typed it`, async () => {
   const root = await repository(scratch)
   const digits = "1".repeat(DIGITS_TOO_LARGE_FOR_A_NUMBER)
   const refused = await command(root, SUMMARY_COMMAND_NAME, digits)
@@ -194,7 +194,7 @@ test("/makina names a page number too large for a number as the person typed it"
   })
 })
 
-test("/makina-init initializes a new folder on develop and says where to restart", async () => {
+test(`/${INIT_COMMAND_TEXT.name} initializes a new folder on develop and says where to restart`, async () => {
   const root = await scratch()
   const text = textOf(await command(root, INIT_COMMAND_TEXT.name, "fresh"))
   expect(text).toContain("Claude Code cannot move this session; restart it in ")

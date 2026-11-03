@@ -39,7 +39,7 @@ async function unreadableRunState(root: string): Promise<void> {
   await writeFile(join(root, ".makina", "factory"), "not a directory\n")
 }
 
-test("/makina-stop with nothing live is refused as nothing-to-stop, with or without --yes", async () => {
+test(`/${STOP_COMMAND_NAME} with nothing live is refused as nothing-to-stop, with or without --yes`, async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-empty-", async () => {
     const [plain, confirmed] = await Promise.all([
@@ -53,7 +53,7 @@ test("/makina-stop with nothing live is refused as nothing-to-stop, with or with
   })
 })
 
-test("a confirmed /makina-stop whose every marker fails is refused with the failure text", async () => {
+test(`a confirmed /${STOP_COMMAND_NAME} whose every marker fails is refused with the failure text`, async () => {
   const root = await repository(scratch)
   await unreadableRunState(root)
   await withStateHome("phase4-stop-failed-", async () => {
@@ -64,7 +64,7 @@ test("a confirmed /makina-stop whose every marker fails is refused with the fail
   })
 })
 
-test("a confirmed /makina-stop that stops one target and fails another succeeds and names both", async () => {
+test(`a confirmed /${STOP_COMMAND_NAME} that stops one target and fails another succeeds and names both`, async () => {
   const root = await repository(scratch)
   await unreadableRunState(root)
   await withStateHome("phase4-stop-partial-", async () => {
@@ -84,7 +84,7 @@ test("a confirmed /makina-stop that stops one target and fails another succeeds 
   })
 })
 
-test("/makina-stop refuses extra arguments before it looks at any run", async () => {
+test(`/${STOP_COMMAND_NAME} refuses extra arguments before it looks at any run`, async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-args-", async () => {
     const refused = await command(root, STOP_COMMAND_NAME, `--now ${CONFIRM_FLAG}`)
@@ -93,7 +93,7 @@ test("/makina-stop refuses extra arguments before it looks at any run", async ()
   })
 })
 
-test("/makina-stop-plan without a plan prints its usage and stops nothing", async () => {
+test(`/${STOP_PLAN_COMMAND_TEXT.name} without a plan prints its usage and stops nothing`, async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-plan-usage-", async (stateHome) => {
     expect(textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name))).toMatch(STOP_PLAN_USAGE)
@@ -103,7 +103,7 @@ test("/makina-stop-plan without a plan prints its usage and stops nothing", asyn
   })
 })
 
-test("/makina-stop-plan for a plan that does not exist is refused and writes no stop marker", async () => {
+test(`/${STOP_PLAN_COMMAND_TEXT.name} for a plan that does not exist is refused and writes no stop marker`, async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-plan-", async () => {
     const refused = await command(root, STOP_PLAN_COMMAND_TEXT.name, "no-such-plan")
@@ -117,7 +117,7 @@ test("/makina-stop-plan for a plan that does not exist is refused and writes no 
   })
 })
 
-test("a confirmed /makina-stop that writes a marker aborts the latest turn, and an unconfirmed one does not", async () => {
+test(`a confirmed /${STOP_COMMAND_NAME} that writes a marker aborts the latest turn, and an unconfirmed one does not`, async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const modFake = modContext(root, engineFor(engineBridge(root)))
@@ -142,7 +142,7 @@ test("a confirmed /makina-stop that writes a marker aborts the latest turn, and 
   expect(modFake.aborts).toEqual(["turn-7"])
 })
 
-test("a confirmed /makina-stop with nothing live aborts no turn", async () => {
+test(`a confirmed /${STOP_COMMAND_NAME} with nothing live aborts no turn`, async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const modFake = modContext(root, engineFor(engineBridge(root)))
@@ -155,7 +155,7 @@ test("a confirmed /makina-stop with nothing live aborts no turn", async () => {
   expect(modFake.aborts).toEqual([])
 })
 
-test("a confirmed /makina-stop whose every marker fails shows the failure and aborts no turn", async () => {
+test(`a confirmed /${STOP_COMMAND_NAME} whose every marker fails shows the failure and aborts no turn`, async () => {
   const root = await repository(scratch)
   await unreadableRunState(root)
   const hooks = captureMod()

@@ -116,7 +116,7 @@ test("a duplicate command is refused and the registry keeps the first entry", ()
       { name: STOP_COMMAND_NAME, description: "stop", execute: () => Promise.resolve() },
       { name: PLAN_COMMAND_NAME, description: "second", execute: () => Promise.resolve() },
     ]),
-  ).toThrow("command makina-plan is already registered")
+  ).toThrow(`command ${PLAN_COMMAND_NAME} is already registered`)
   expect(commands.list()).toEqual([{ name: PLAN_COMMAND_NAME, description: "first" }])
 })
 

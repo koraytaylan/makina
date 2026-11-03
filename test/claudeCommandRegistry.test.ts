@@ -16,10 +16,10 @@ test("the command registry stores each batch whole, refuses duplicates, and list
 
   expect(() =>
     registry.register([command(INIT_COMMAND_TEXT.name), command(INIT_COMMAND_TEXT.name)]),
-  ).toThrow("command makina-init is already registered")
+  ).toThrow(`command ${INIT_COMMAND_TEXT.name} is already registered`)
   expect(() =>
     registry.register([command(INIT_COMMAND_TEXT.name), command(PLAN_COMMAND_NAME)]),
-  ).toThrow("command makina-plan is already registered")
+  ).toThrow(`command ${PLAN_COMMAND_NAME} is already registered`)
   expect(registry.list().map((entry) => entry.name)).toEqual([
     PLAN_COMMAND_NAME,
     STOP_PLAN_COMMAND_TEXT.name,

@@ -105,7 +105,7 @@ test("the mod's destructive commands are the two the confirmation dialog guards"
   expect(names).toEqual(expected.sort(compareCodeUnits))
 })
 
-test("an interactive /makina-stop asks, and confirming the dialog stops the approval and aborts the turn", () =>
+test(`an interactive /${STOP_COMMAND_NAME} asks, and confirming the dialog stops the approval and aborts the turn`, () =>
   withStateHome("claude-command-confirm-stop-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
@@ -117,7 +117,7 @@ test("an interactive /makina-stop asks, and confirming the dialog stops the appr
     })
   }))
 
-test("a typed Stop in the /makina-stop dialog runs nothing, as a cancel does", () =>
+test(`a typed Stop in the /${STOP_COMMAND_NAME} dialog runs nothing, as a cancel does`, () =>
   withStateHome("claude-command-confirm-stop-typed-word-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
@@ -130,7 +130,7 @@ test("a typed Stop in the /makina-stop dialog runs nothing, as a cancel does", (
     })
   }))
 
-test("cancelling the /makina-stop dialog writes no stop marker and aborts no turn", () =>
+test(`cancelling the /${STOP_COMMAND_NAME} dialog writes no stop marker and aborts no turn`, () =>
   withStateHome("claude-command-confirm-stop-cancel-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
@@ -143,7 +143,7 @@ test("cancelling the /makina-stop dialog writes no stop marker and aborts no tur
     })
   }))
 
-test("dismissing the /makina-stop dialog writes no stop marker and aborts no turn", () =>
+test(`dismissing the /${STOP_COMMAND_NAME} dialog writes no stop marker and aborts no turn`, () =>
   withStateHome("claude-command-confirm-stop-dismiss-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
@@ -156,7 +156,7 @@ test("dismissing the /makina-stop dialog writes no stop marker and aborts no tur
     })
   }))
 
-test("without a dialog, /makina-stop names what it would stop and runs only with --yes", () =>
+test(`without a dialog, /${STOP_COMMAND_NAME} names what it would stop and runs only with --yes`, () =>
   withStateHome("claude-command-confirm-stop-headless-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, false, async ({ ctx, hooks, aborts }) => {
@@ -174,7 +174,7 @@ test("without a dialog, /makina-stop names what it would stop and runs only with
     })
   }))
 
-test("a typed --yes in an interactive session runs /makina-stop without asking", () =>
+test(`a typed --yes in an interactive session runs /${STOP_COMMAND_NAME} without asking`, () =>
   withStateHome("claude-command-confirm-stop-typed-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
@@ -186,7 +186,7 @@ test("a typed --yes in an interactive session runs /makina-stop without asking",
     })
   }))
 
-test("an interactive /makina-model-reset asks, and confirming the dialog removes every override", () =>
+test(`an interactive /${MODEL_RESET_COMMAND_NAME} asks, and confirming the dialog removes every override`, () =>
   withStateHome("claude-command-confirm-reset-", async () => {
     const root = await repository(scratch)
     expect(textOf(await command(root, MODEL_COMMAND_NAME, OVERRIDE))).toContain(
@@ -201,7 +201,7 @@ test("an interactive /makina-model-reset asks, and confirming the dialog removes
     expect((await loadFactoryConfig(root)).models).toEqual({})
   }))
 
-test("a typed Reset in the /makina-model-reset dialog removes nothing", () =>
+test(`a typed Reset in the /${MODEL_RESET_COMMAND_NAME} dialog removes nothing`, () =>
   withStateHome("claude-command-confirm-reset-typed-word-", async () => {
     const root = await repository(scratch)
     await command(root, MODEL_COMMAND_NAME, OVERRIDE)
@@ -216,7 +216,7 @@ test("a typed Reset in the /makina-model-reset dialog removes nothing", () =>
     expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
   }))
 
-test("cancelling the /makina-model-reset dialog keeps every override", () =>
+test(`cancelling the /${MODEL_RESET_COMMAND_NAME} dialog keeps every override`, () =>
   withStateHome("claude-command-confirm-reset-cancel-", async () => {
     const root = await repository(scratch)
     await command(root, MODEL_COMMAND_NAME, OVERRIDE)
@@ -229,7 +229,7 @@ test("cancelling the /makina-model-reset dialog keeps every override", () =>
     expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
   }))
 
-test("without a dialog, /makina-model-reset names the reset and runs only with --yes", () =>
+test(`without a dialog, /${MODEL_RESET_COMMAND_NAME} names the reset and runs only with --yes`, () =>
   withStateHome("claude-command-confirm-reset-headless-", async () => {
     const root = await repository(scratch)
     await command(root, MODEL_COMMAND_NAME, OVERRIDE)

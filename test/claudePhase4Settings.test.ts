@@ -22,7 +22,7 @@ const CONCURRENCY_LINE = /^concurrency = \d+$/mu
 /** The usage line /makina-model prints without its arguments. */
 const MODEL_USAGE = /^Usage: /u
 
-test("/makina-config shows the factory settings when the checkout has no config file", async () => {
+test(`/${CONFIG_COMMAND_NAME} shows the factory settings when the checkout has no config file`, async () => {
   const root = await repository(scratch)
   const text = textOf(await command(root, CONFIG_COMMAND_NAME))
   expect(text).toMatch(BASE_BRANCH_LINE)
@@ -31,7 +31,7 @@ test("/makina-config shows the factory settings when the checkout has no config 
   expect(await configFile(root)).toBeUndefined()
 })
 
-test("/makina-config sets concurrency, and repeating the same value changes nothing", async () => {
+test(`/${CONFIG_COMMAND_NAME} sets concurrency, and repeating the same value changes nothing`, async () => {
   const root = await repository(scratch)
   expect(textOf(await command(root, CONFIG_COMMAND_NAME, `concurrency ${CONCURRENCY}`))).toBe(
     `concurrency set to ${CONCURRENCY}.`,
@@ -44,7 +44,7 @@ test("/makina-config sets concurrency, and repeating the same value changes noth
   expect(await configFile(root)).toBe(before)
 })
 
-test("/makina-config refuses an unknown setting and leaves the checkout without a config file", async () => {
+test(`/${CONFIG_COMMAND_NAME} refuses an unknown setting and leaves the checkout without a config file`, async () => {
   const root = await repository(scratch)
   const refused = await command(root, CONFIG_COMMAND_NAME, "reviewers 2")
   expect(reasonOf(refused)).toBe("command-failed")
@@ -52,7 +52,7 @@ test("/makina-config refuses an unknown setting and leaves the checkout without 
   expect(await configFile(root)).toBeUndefined()
 })
 
-test("/makina-model sets a role override, and inherit removes it", async () => {
+test(`/${MODEL_COMMAND_NAME} sets a role override, and inherit removes it`, async () => {
   const root = await repository(scratch)
   expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect sonnet#high"))).toBe(
     `${ROLE_LABELS.architect} model set to sonnet#high; the chat model is unchanged.`,
@@ -64,7 +64,7 @@ test("/makina-model sets a role override, and inherit removes it", async () => {
   expect((await loadFactoryConfig(root)).models.architect).toBeUndefined()
 })
 
-test("/makina-model refuses a reference outside the Claude grammar and writes nothing", async () => {
+test(`/${MODEL_COMMAND_NAME} refuses a reference outside the Claude grammar and writes nothing`, async () => {
   const root = await repository(scratch)
   const refused = await command(root, MODEL_COMMAND_NAME, "developer gpt-4")
   expect(reasonOf(refused)).toBe("command-failed")
@@ -72,7 +72,7 @@ test("/makina-model refuses a reference outside the Claude grammar and writes no
   expect(await configFile(root)).toBeUndefined()
 })
 
-test("/makina-model refuses an unknown role and prints usage for a missing reference", async () => {
+test(`/${MODEL_COMMAND_NAME} refuses an unknown role and prints usage for a missing reference`, async () => {
   const root = await repository(scratch)
   expect(reasonOf(await command(root, MODEL_COMMAND_NAME, "tester sonnet#high"))).toBe(
     "command-failed",
@@ -81,7 +81,7 @@ test("/makina-model refuses an unknown role and prints usage for a missing refer
   expect(await configFile(root)).toBeUndefined()
 })
 
-test(`/makina-model-reset without ${CONFIRM_FLAG} names the reset and keeps every override`, async () => {
+test(`/${MODEL_RESET_COMMAND_NAME} without ${CONFIRM_FLAG} names the reset and keeps every override`, async () => {
   const root = await repository(scratch)
   await command(root, MODEL_COMMAND_NAME, "reviewer haiku#low")
   expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME))).toBe(
@@ -90,7 +90,7 @@ test(`/makina-model-reset without ${CONFIRM_FLAG} names the reset and keeps ever
   expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
 })
 
-test(`/makina-model-reset ${CONFIRM_FLAG} removes every role override, and a second reset finds none`, async () => {
+test(`/${MODEL_RESET_COMMAND_NAME} ${CONFIRM_FLAG} removes every role override, and a second reset finds none`, async () => {
   const root = await repository(scratch)
   await command(root, MODEL_COMMAND_NAME, "reviewer haiku#low")
   await command(root, MODEL_COMMAND_NAME, "developer sonnet#max")

@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { PLANNING_BRANCH_PREFIX } from "../src/checkpoint.ts"
+import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import {
   packetPrompt,
   planAuthorPrompt,
@@ -43,13 +44,13 @@ test("the direct host's planning prompts name the bare MCP tools the engine adve
   expect(review).toContain("verify")
 })
 
-test("the coordinator's relay step names /makina-approve and the dashboard only on the code-mode host", () => {
+test(`the coordinator's relay step names /${APPROVE_COMMAND_NAME} and the dashboard only on the code-mode host`, () => {
   expect(planningCoordinator("ship it", "code-mode")).toContain(
-    "/makina dashboard and /makina-approve commands here",
+    `/${SUMMARY_COMMAND_NAME} dashboard and /${APPROVE_COMMAND_NAME} commands here`,
   )
   const direct = planningCoordinator("ship it", "direct")
-  expect(direct).not.toContain("/makina-approve")
-  expect(direct).not.toContain("/makina dashboard")
+  expect(direct).not.toContain(`/${APPROVE_COMMAND_NAME}`)
+  expect(direct).not.toContain(`/${SUMMARY_COMMAND_NAME} dashboard`)
   expect(direct).toContain(
     "This host has no approval command, so approve the batch on a host that offers one",
   )

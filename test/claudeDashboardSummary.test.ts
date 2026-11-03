@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { dashboardSummaryPages, MAX_PLAN_TITLE_CHARACTERS } from "../src/claude/dashboardSummary.ts"
+import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardPlan } from "../src/dashboard.ts"
 
 /** Plans in the paged checkout: enough that their summary lines need more than one reply. */
@@ -74,7 +75,7 @@ test("a checkout too large for one reply is paged, and every plan keeps its line
   for (const { slug } of plans) {
     expect(lines.filter((line) => line.startsWith(`${slug} (`))).toHaveLength(1)
   }
-  expect(pages[0]).toContain("run /makina 2 for the next page.")
+  expect(pages[0]).toContain(`run /${SUMMARY_COMMAND_NAME} 2 for the next page.`)
   expect(pages.at(-1)).toMatch(LAST_PAGE_FOOTER)
 })
 

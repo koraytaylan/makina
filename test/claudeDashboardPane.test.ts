@@ -202,7 +202,7 @@ test("the engine answers the pane argument with the encoded model of the checkou
     })
   }))
 
-test("an interactive /makina draws the dashboard pane and answers with its open line", () =>
+test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answers with its open line`, () =>
   withStateHome("claude-dashboard-pane-open-", async () => {
     const root = await repository(scratch)
     const planDir = planDirPath(root, PANE_PLAN_SLUG)
@@ -247,7 +247,7 @@ test("an interactive /makina draws the dashboard pane and answers with its open 
     )(fake.ctx, { reason: "test" }, passThrough)
   }))
 
-test("an interactive /makina whose pane is not placed answers with the text summary", () =>
+test(`an interactive /${SUMMARY_COMMAND_NAME} whose pane is not placed answers with the text summary`, () =>
   withStateHome("claude-dashboard-pane-unplaced-", async () => {
     const root = await repository(scratch)
     const { hooks, fake } = await startSession(root, true)
@@ -268,7 +268,7 @@ test("an interactive /makina whose pane is not placed answers with the text summ
     )(fake.ctx, { reason: "test" }, passThrough)
   }))
 
-test("a /makina outside an interactive session, or with an argument, never opens the pane", () =>
+test(`a /${SUMMARY_COMMAND_NAME} outside an interactive session, or with an argument, never opens the pane`, () =>
   withStateHome("claude-dashboard-pane-summary-", async () => {
     const root = await repository(scratch)
     const quiet = await startSession(root, false)
