@@ -1,4 +1,5 @@
 import { APPROVAL_LANDING, directApprovalSentence } from "./approvalWording.ts"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import {
   APPROVE_COMMAND_NAME,
   PLAN_COMMAND_NAME,
@@ -64,7 +65,7 @@ task packets, and durable progress records; it is not a monolithic checklist.
    reviews only high-level cross-plan coverage, interfaces and dependencies.
 3. One total concurrency cap includes nested authors; waiting architects release slots.
    Workers' owned files are committed incrementally by the host on their behalf on
-   one isolated plans/<one-to-three-word-slug> branch, suffixed -2, -3, etc. on collisions;
+   one isolated ${PLANNING_BRANCH_PREFIX}<one-to-three-word-slug> branch, suffixed -2, -3, etc. on collisions;
    plans live under docs/plans/NNNN-slug/ and reserve numbers across pending batches.
    The invoking checkout and configured base branch stay unchanged while authoring.
 4. ${phrases.review}

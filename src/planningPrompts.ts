@@ -1,4 +1,5 @@
 import { APPROVAL_LANDING, directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
+import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
@@ -83,7 +84,7 @@ You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an
 4. Call ${plan}(action="author", slug=<one-to-three lowercase hyphen-separated words>, plans=[{slug, objective, dependsOn:[other proposed slug or existing numbered plan name]}]) with the agreed decomposition; include all relevant user constraints in each objective. This tool runs per-plan architects, nested task-packet reviewer-role authors, independent scoped architect review, and high-level integration review under ONE total concurrency budget; never spawn alternative workers or bypass it.
 5. ${relayStep(toolCalling)} Do not approve or implement automatically${relayFailureClause(toolCalling)}
 ${planCallingRule(toolCalling)}
-All plans from this invocation are incrementally committed on one plans/<slug> branch in an isolated checkout; approval squash-merges ${APPROVAL_LANDING} and retains the planning branch. Existing external drafts remain untouched.`
+All plans from this invocation are incrementally committed on one ${PLANNING_BRANCH_PREFIX}<slug> branch in an isolated checkout; approval squash-merges ${APPROVAL_LANDING} and retains the planning branch. Existing external drafts remain untouched.`
 }
 
 /** Scope-limited research request: decomposition, not repeated packet-level review. */
