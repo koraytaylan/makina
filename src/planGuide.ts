@@ -27,13 +27,12 @@ const APPROVAL_LANDING_WITH_GUARANTEES = `${APPROVAL_LANDING}; ${APPROVAL_GUARAN
 function workflowPhrases(toolCalling: ToolCalling) {
   if (toolCalling === "direct") {
     const implementTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)
-    const repairFeedbackTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.repairFeedback)
     return {
       plan: `Call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)} with action=discover and objective`,
       review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING_WITH_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} with plan=<plan> again`,
-      repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan, or ${repairFeedbackTool} (it takes no arguments) for the independently reviewed repair route`,
+      repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan; this host has no independently reviewed repair route`,
     }
   }
   return {
