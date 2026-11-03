@@ -32,9 +32,13 @@ import {
 } from "./checkpoint.ts"
 import {
   APPROVE_COMMAND_NAME,
+  BASE_BRANCH_CONFIG_KEY,
+  CONCURRENCY_CONFIG_KEY,
+  CONFIG_EDIT_KEYS,
   configKeyList,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
+  LAND_STRATEGY_CONFIG_KEY,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
   STOP_COMMAND_NAME,
@@ -1851,6 +1855,15 @@ async function staticExecutionReadiness(
   }
 }
 
+/** The JSON Schema of each value the config tool accepts, keyed by the editable settings. */
+const CONFIG_VALUE_SCHEMAS: Readonly<
+  Record<(typeof CONFIG_EDIT_KEYS)[number], Readonly<Record<string, unknown>>>
+> = {
+  [BASE_BRANCH_CONFIG_KEY]: { type: "string" },
+  [LAND_STRATEGY_CONFIG_KEY]: { type: "string", enum: [...LAND_STRATEGIES] },
+  [CONCURRENCY_CONFIG_KEY]: { type: "integer", minimum: 1 },
+}
+
 function configToolDefinition(api: SessionApi, log: Log): MakinaTool {
   return {
     name: "config",
@@ -1866,11 +1879,9 @@ function configToolDefinition(api: SessionApi, log: Log): MakinaTool {
         },
         values: {
           type: "object",
-          properties: {
-            base_branch: { type: "string" },
-            land_strategy: { type: "string", enum: [...LAND_STRATEGIES] },
-            concurrency: { type: "integer", minimum: 1 },
-          },
+          properties: Object.fromEntries(
+            CONFIG_EDIT_KEYS.map((key) => [key, CONFIG_VALUE_SCHEMAS[key]]),
+          ),
           additionalProperties: false,
         },
       },

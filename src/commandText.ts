@@ -32,11 +32,21 @@ const CONFIG_COMMAND_NAME = "makina-config"
 /** `/makina-model-reset`, which removes every role model override. */
 const MODEL_RESET_COMMAND_NAME = "makina-model-reset"
 
+/** The base branch setting, which the editor takes as text. */
+const BASE_BRANCH_CONFIG_KEY = "base_branch" as const
+
+/** The land strategy setting, which the editor takes as text. */
+const LAND_STRATEGY_CONFIG_KEY = "land_strategy" as const
+
 /** The one top-level key the editor takes as a number; every other editable key takes text. */
 const CONCURRENCY_CONFIG_KEY = "concurrency" as const
 
 /** The only top-level keys the editor may rewrite; all tables remain outside editor ownership. */
-const CONFIG_EDIT_KEYS = ["base_branch", "land_strategy", CONCURRENCY_CONFIG_KEY] as const
+const CONFIG_EDIT_KEYS = [
+  BASE_BRANCH_CONFIG_KEY,
+  LAND_STRATEGY_CONFIG_KEY,
+  CONCURRENCY_CONFIG_KEY,
+] as const
 
 /** The setting names as a list, closed by `lastSeparator` (such as " or " or ", and "). */
 function configKeyList(lastSeparator: string): string {
@@ -73,6 +83,7 @@ const STOP_PLAN_COMMAND_TEXT = {
 
 export {
   APPROVE_COMMAND_NAME,
+  BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
   CONFIG_EDIT_KEYS,
@@ -80,6 +91,7 @@ export {
   configKeyList,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
+  LAND_STRATEGY_CONFIG_KEY,
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
