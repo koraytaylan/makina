@@ -2,9 +2,7 @@ import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL, MAX_STATUS_LINE_CHARACTERS } from "../src/claude/bridgeProtocol.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
-import { mainChatOnlyRefusal } from "../src/claude/register.ts"
 import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
-import { STOP_COMMAND_NAME } from "../src/commandText.ts"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
@@ -230,7 +228,7 @@ test("a makina command in a factory role process is refused without reaching the
     },
   }
   const refused = await commandRunHandler(hooks, "makina-stop")(roleCtx, { args: "--yes" })
-  expect(refused.text).toBe(mainChatOnlyRefusal(STOP_COMMAND_NAME))
+  expect(refused.text).toBe("makina /makina-stop runs only in the main chat, not in a factory role")
   expect(calls).toEqual([])
   expect(aborts).toEqual([])
 })

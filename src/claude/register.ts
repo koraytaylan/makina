@@ -493,7 +493,6 @@ export {
   MAX_DROP_REASON_CHARACTERS,
   MOD_HANDLER,
   MOD_LOG_PREFIX,
-  mainChatOnlyRefusal,
   pluginMcpToolName,
   postFacts,
   SUPERSEDED_LOOP_TEXT,
