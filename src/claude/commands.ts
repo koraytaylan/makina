@@ -20,6 +20,7 @@ import {
   MAX_COMMAND_TEXT_CHARS,
 } from "./bridgeProtocol.ts"
 import { CLAUDE_COMMAND_CATALOG, type ClaudeCommandName } from "./commandCatalog.ts"
+import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, parseConfirmation, requireNoArguments } from "./commandSupport.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
@@ -185,6 +186,9 @@ async function runHostCommand(
   args: string,
 ): Promise<HostCommandResult> {
   if (!isClaudeCommandName(name)) {
+    if (!isCommandName(name)) {
+      return bridgeRefusal("unknown-command", "makina command name is malformed")
+    }
     return bridgeRefusal("unknown-command", `no makina command named ${name}`)
   }
   try {

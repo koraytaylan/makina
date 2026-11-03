@@ -318,6 +318,17 @@ test("host_command for a name outside the catalog is refused as unknown-command"
   )
 })
 
+test("host_command for a malformed name is refused as unknown-command without echoing the name", async () => {
+  const root = await repository(scratch)
+  const refused = await bridgeCommand(engineBridge(root), "Bad Name!", "")
+  expect(refused).toEqual({
+    ok: false,
+    reason: "unknown-command",
+    message: "makina command name is malformed",
+  })
+  expect(await configFile(root)).toBeUndefined()
+})
+
 test("the mod registers every catalog command with Claude Code when the main session starts", async () => {
   const root = await repository(scratch)
   const { ctx, registered } = modContext(root, engineFor(engineBridge(root)))
