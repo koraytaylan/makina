@@ -178,6 +178,28 @@ test("/makina <page> shows each page of a checkout too large for one reply, and 
   })
 })
 
+test("each mod command's usage line names its arguments as the catalog spells them", async () => {
+  const root = await repository(scratch)
+  expect(textOf(await command(root, "makina-config", "base_branch"))).toBe(
+    "Usage: /makina-config <base_branch|land_strategy|concurrency> <value>",
+  )
+  expect(textOf(await command(root, "makina-model", "architect"))).toBe(
+    "Usage: /makina-model <role> <model-and-effort or inherit>",
+  )
+  expect(textOf(await command(root, "makina-stop-plan", ""))).toBe(
+    "Usage: /makina-stop-plan <plan>, for example /makina-stop-plan 1",
+  )
+  expect(await command(root, "makina-stop", "extra")).toMatchObject({
+    message: expect.stringContaining("usage: /makina-stop [--yes]"),
+  })
+  expect(await command(root, "makina-model-reset", "extra")).toMatchObject({
+    message: expect.stringContaining("usage: /makina-model-reset [--yes]"),
+  })
+  expect(await command(root, "makina", "1 2")).toMatchObject({
+    message: expect.stringContaining("usage: /makina [page]"),
+  })
+})
+
 test("/makina names a page number too large for a number as the person typed it", async () => {
   const root = await repository(scratch)
   const digits = "1".repeat(DIGITS_TOO_LARGE_FOR_A_NUMBER)

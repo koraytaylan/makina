@@ -19,7 +19,7 @@ import {
   type HostCommandResult,
   MAX_COMMAND_TEXT_CHARS,
 } from "./bridgeProtocol.ts"
-import { CLAUDE_COMMAND_CATALOG, type ClaudeCommandName } from "./commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, type ClaudeCommandName, commandUsage } from "./commandCatalog.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, parseConfirmation, requireNoArguments } from "./commandSupport.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
@@ -75,7 +75,7 @@ interface StopLine {
  */
 async function runStop(args: string, context: CommandContext): Promise<string> {
   const { confirmed, rest } = parseConfirmation(args)
-  requireNoArguments(rest, "/makina-stop [--yes]")
+  requireNoArguments(rest, commandUsage("makina-stop"))
   const root = await checkoutRoot(context.projectDir)
   const listing = await liveFactoryPlans(root)
   const markers = [
@@ -126,7 +126,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
 async function runStopPlan(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw === "") {
-    return "Usage: /makina-stop-plan <plan>, for example /makina-stop-plan 1"
+    return `Usage: ${commandUsage("makina-stop-plan")}, for example /makina-stop-plan 1`
   }
   const root = await checkoutRoot(context.projectDir)
   const slug = basename(await resolvePlanDir(root, raw))
@@ -145,7 +145,7 @@ async function runSummary(args: string, context: CommandContext): Promise<string
   const raw = args.trim()
   if (raw !== "" && !SUMMARY_PAGE_PATTERN.test(raw)) {
     throw new Error(
-      `unexpected argument "${excerpt(raw, MAX_COMMAND_TEXT_CHARS)}"; usage: /makina [page]`,
+      `unexpected argument "${excerpt(raw, MAX_COMMAND_TEXT_CHARS)}"; usage: ${commandUsage("makina")}`,
     )
   }
   const root = await checkoutRoot(context.projectDir)

@@ -74,5 +74,11 @@ function argumentWords(args: string): string[] {
     .filter((word) => word !== "")
 }
 
+/** A mod command's usage line: its slash name followed by the argument hint the catalog gives it. */
+function commandUsage(name: ClaudeCommandName): string {
+  const hint = CLAUDE_COMMAND_CATALOG.find((spec) => spec.name === name)?.argumentHint
+  return `/${name} ${hint ?? ""}`.trimEnd()
+}
+
 export type { ClaudeCommandName, ClaudeCommandSpec }
-export { argumentWords, CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG, STOP_COMMAND_NAME }
+export { argumentWords, CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG, commandUsage, STOP_COMMAND_NAME }

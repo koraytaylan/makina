@@ -11,11 +11,11 @@ import {
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../config.ts"
-import { editedConfig } from "../configEdit.ts"
+import { CONCURRENCY_CONFIG_KEY, CONFIG_EDIT_KEYS, editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
-import { argumentWords } from "./commandCatalog.ts"
+import { argumentWords, commandUsage } from "./commandCatalog.ts"
 import { type CommandContext, parseConfirmation, requireNoArguments } from "./commandSupport.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
 
@@ -33,7 +33,7 @@ async function runConfig(args: string, context: CommandContext): Promise<string>
   }
   const [key = "", ...valueWords] = argumentWords(trimmed)
   if (valueWords.length === 0) {
-    return "Usage: /makina-config <base_branch|land_strategy|concurrency> <value>"
+    return `Usage: /makina-config <${CONFIG_EDIT_KEYS.join("|")}> <value>`
   }
   const value = valueWords.join(" ")
   const values = { [key]: settingValue(key, value) }
@@ -48,7 +48,7 @@ async function runConfig(args: string, context: CommandContext): Promise<string>
 
 /** A setting's value as the config editor takes it: concurrency is a number, the others are text. */
 function settingValue(key: string, value: string): number | string {
-  if (key === "concurrency") {
+  if (key === CONCURRENCY_CONFIG_KEY) {
     return Number(value)
   }
   return value
@@ -62,7 +62,7 @@ function isModelRole(word: string): word is ModelRole {
 /** Sets one role's model as `<model>#<effort>`, or restores inheritance with `inherit`. */
 async function runModel(args: string, context: CommandContext): Promise<string> {
   const [role = "", reference = "", ...extra] = argumentWords(args)
-  const usage = "/makina-model <role> <model-and-effort or inherit>"
+  const usage = commandUsage("makina-model")
   if (role === "" || reference === "" || extra.length > 0) {
     return `Usage: ${usage}`
   }
@@ -99,7 +99,7 @@ function claudeReference(reference: string, role: ModelRole): string {
 /** Removes every role model override so all roles inherit the main chat model; needs --yes. */
 async function runModelReset(args: string, context: CommandContext): Promise<string> {
   const { confirmed, rest } = parseConfirmation(args)
-  requireNoArguments(rest, "/makina-model-reset [--yes]")
+  requireNoArguments(rest, commandUsage("makina-model-reset"))
   const root = await checkoutRoot(context.projectDir)
   const text = await readFactoryConfigText(root)
   const next = editedAllRoleModels(text)
