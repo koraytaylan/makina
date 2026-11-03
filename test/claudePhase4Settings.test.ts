@@ -66,10 +66,13 @@ test(`/${MODEL_COMMAND_NAME} sets a role override, and inherit removes it`, asyn
 
 test(`/${MODEL_COMMAND_NAME} refuses a reference outside the Claude grammar and writes nothing`, async () => {
   const root = await repository(scratch)
+  textOf(await command(root, MODEL_COMMAND_NAME, "architect opus#high"))
+  const seeded = await configFile(root)
+  expect(await loadFactoryConfig(root).then((config) => config.models.architect)).toBe("opus#high")
   const refused = await command(root, MODEL_COMMAND_NAME, "developer gpt-4")
   expect(reasonOf(refused)).toBe("command-failed")
   expect(refused.ok === false && refused.message).toContain("not a Claude Code model reference")
-  expect(await configFile(root)).toBeUndefined()
+  expect(await configFile(root)).toBe(seeded)
 })
 
 test(`/${MODEL_COMMAND_NAME} refuses an unknown role and prints usage for a missing reference`, async () => {
