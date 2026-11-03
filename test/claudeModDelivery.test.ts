@@ -11,6 +11,7 @@ import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import {
   applyRequest,
   MAX_DROP_REASON_CHARACTERS,
+  MAX_TRANSCRIPT_LINE_CHARACTERS,
   MOD_HANDLER,
   postFacts,
   register,
@@ -180,6 +181,18 @@ test("a notice is shown on the transcript and as a toast, and starts no prompt",
   expect(h.logs).toEqual([`${PRODUCT_NAME}: heads up`])
   expect(h.toasts).toEqual(["heads up"])
   expect(h.prompts).toEqual([])
+})
+
+test("a long notice or activity keeps its transcript line within the transcript cap, and marks the omission", async () => {
+  const h = deliveryHarness()
+  const long = "n".repeat(MAX_TRANSCRIPT_LINE_CHARACTERS * 2)
+  await applyRequest(h.$, delivered({ kind: "notice", text: long }))
+  await applyRequest(h.$, delivered({ kind: "activity", text: long }))
+  expect(h.logs).toHaveLength(2)
+  for (const line of h.logs) {
+    expect(line.length).toBeLessThanOrEqual(MAX_TRANSCRIPT_LINE_CHARACTERS)
+    expect(line).toContain("characters omitted")
+  }
 })
 
 test("a notice toast and its transcript line are printable on one line, and the transcript keeps every word", async () => {

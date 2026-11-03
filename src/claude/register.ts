@@ -12,7 +12,7 @@
 import { doublingBackoffMs } from "../backoff.ts"
 import { PRODUCT_NAME, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { excerpt, printableExcerpt, printableText } from "../excerpt.ts"
+import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
@@ -73,10 +73,17 @@ const LOOP_ID_RANDOM_OFFSET = 2
 const STATUS_REFRESH_MS = 1000
 
 /**
- * Most characters of a command result or a notice the toast shows; the transcript keeps the whole
- * text. Exported so the tests bound the toast by the production cap.
+ * Most characters of a command result or a notice the toast shows. Exported so the tests bound the
+ * toast by the production cap.
  */
 const TOAST_CHARACTERS = 200
+
+/**
+ * Most characters of one transcript line, the mod's prefix included. A notice or activity text is
+ * bounded only by the bridge's payload bytes, so a longer text is shortened with an omission marker
+ * rather than written whole. Exported so the tests bound the line by the production cap.
+ */
+const MAX_TRANSCRIPT_LINE_CHARACTERS = 2000
 
 /**
  * Most characters of a hook's drop reason the mod keeps. The reason rides back to the engine in a
@@ -334,11 +341,14 @@ function registerCommands($: ModHookContext): void {
 }
 
 /**
- * Shows one printable line on the transcript, the only surface the mod writes to, with the mod's
- * prefix. Every control and line break becomes a space, so the whole text stays on the line.
+ * Shows one printable, bounded line on the transcript, the only surface the mod writes to, with the
+ * mod's prefix. Every control and line break becomes a space, so the whole text stays on the line,
+ * and the line is shortened to MAX_TRANSCRIPT_LINE_CHARACTERS.
  */
 function logTranscript($: ModHookContext, text: string): void {
-  $.ui.log(`${PRODUCT_NAME}: ${printableText(text)}`, { to: "transcript" })
+  $.ui.log(printableExcerpt(`${PRODUCT_NAME}: ${text}`, MAX_TRANSCRIPT_LINE_CHARACTERS), {
+    to: "transcript",
+  })
 }
 
 /**
@@ -725,6 +735,7 @@ export {
   BRIDGE_DENY_MESSAGE,
   DASHBOARD_PANE_OPENED_TEXT,
   MAX_DROP_REASON_CHARACTERS,
+  MAX_TRANSCRIPT_LINE_CHARACTERS,
   MOD_HANDLER,
   PANE_UNREADABLE_TEXT,
   pluginMcpToolName,
