@@ -10,6 +10,7 @@ import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import { repositoryRoot } from "../src/git.ts"
+import { REPEAT, repeatSequentially } from "../src/sequential.ts"
 import {
   bridgeCommand,
   captureMod,
@@ -61,6 +62,37 @@ async function unreadableRunState(root: string): Promise<void> {
   await writeFile(join(root, ".makina", "factory"), "not a directory\n")
 }
 
+/** Plans in the paged checkout: enough that their summary lines take more than one reply. */
+const PAGED_PLAN_COUNT = 90
+/** Zero-padded width of the plan number that starts each paged slug. */
+const PAGED_PLAN_NUMBER_WIDTH = 4
+/** Title width of each paged plan, so every summary line is long and the checkout pages. */
+const PAGED_TITLE_WIDTH = 100
+/** A summary line's slug, a page's shown range, and the pointer a page gives to the next one. */
+const SUMMARY_SLUG_LINE = /^(\d{4}-plan) \(/u
+const SHOWN_RANGE = new RegExp(`Plans (\\d+)-(\\d+) of ${PAGED_PLAN_COUNT} shown`, "u")
+const NEXT_PAGE_POINTER = /run \/makina (\d+) for the next page\.$/mu
+
+/** Publishes `count` plans under docs/plans, each with one task and a title long enough to page the summary. */
+async function publishPlans(root: string, count: number): Promise<void> {
+  await Promise.all(
+    Array.from({ length: count }, async (_, index) => {
+      const number = String(index + 1).padStart(PAGED_PLAN_NUMBER_WIDTH, "0")
+      const plan = join(root, "docs", "plans", `${number}-plan`)
+      await mkdir(join(plan, "tasks"), { recursive: true })
+      await writeFile(
+        join(plan, "STATUS.md"),
+        `# Plan ${number} — ${"w".repeat(PAGED_TITLE_WIDTH)}\n- **Status:** Pending.\n- **Progress:** 0/1 tasks.\n- **Outcome:** Pending.\n`,
+      )
+      await writeFile(join(plan, "PLAN.md"), "# Plan\nBuild the widget.\n")
+      await writeFile(
+        join(plan, "tasks", "0101-widget.md"),
+        "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
+      )
+    }),
+  )
+}
+
 test("the catalog names exactly the Phase 4 mod commands, and the confirmation flag is --yes", () => {
   expect(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name)).toEqual([
     "makina-init",
@@ -97,6 +129,52 @@ test("/makina refuses arguments other than a page number, and a page it does not
     message: expect.stringContaining("no page 2; the last page is 1"),
   })
   expect(textOf(await command(root, "makina", "1"))).toBe("No Makina plans in this checkout yet.")
+})
+
+test("/makina <page> shows each page of a checkout too large for one reply, and every plan appears once", async () => {
+  const root = await repository(scratch)
+  await publishPlans(root, PAGED_PLAN_COUNT)
+  const pages: string[] = []
+  let page = "1"
+  await repeatSequentially(async (attempt) => {
+    if (attempt === PAGED_PLAN_COUNT) {
+      throw new Error("the paged summary never reaches its last page")
+    }
+    const text = textOf(await command(root, "makina", page))
+    pages.push(text)
+    const next = text.match(NEXT_PAGE_POINTER)
+    if (next === null) {
+      return "last"
+    }
+    page = next[1] ?? ""
+    return REPEAT
+  })
+  expect(pages.length).toBeGreaterThan(2)
+  const header = pages[0]?.split("\n")[0]
+  const slugs: string[] = []
+  let shownBefore = 0
+  for (const [index, text] of pages.entries()) {
+    const lines = text.split("\n")
+    expect(lines[0]).toBe(header)
+    const pageSlugs = lines.flatMap((line) => line.match(SUMMARY_SLUG_LINE)?.[1] ?? [])
+    slugs.push(...pageSlugs)
+    const range = text.match(SHOWN_RANGE)
+    expect(range).not.toBeNull()
+    expect(Number(range?.[1])).toBe(shownBefore + 1)
+    expect(Number(range?.[2]) - Number(range?.[1]) + 1).toBe(pageSlugs.length)
+    shownBefore += pageSlugs.length
+    if (index === pages.length - 1) {
+      expect(text).toMatch(new RegExp(`of ${PAGED_PLAN_COUNT} shown\\.$`, "u"))
+    }
+  }
+  expect(shownBefore).toBe(PAGED_PLAN_COUNT)
+  expect(new Set(slugs).size).toBe(PAGED_PLAN_COUNT)
+  const past = await command(root, "makina", String(pages.length + 1))
+  expect(past).toMatchObject({
+    message: expect.stringContaining(
+      `no page ${pages.length + 1}; the last page is ${pages.length}`,
+    ),
+  })
 })
 
 test("/makina names a page number too large for a number as the person typed it", async () => {
