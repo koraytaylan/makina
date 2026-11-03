@@ -61,49 +61,54 @@ test("a stop at task-pool settlement keeps only landed tasks in the shared stopp
   expect(checkpoint).toMatchObject({ phase: "stopped", stopReason: cause })
 })
 
-test("failed tasks save the chat report's cause, blocked dependents and reasons in the checkpoint", async () => {
-  const root = await scratch()
-  const deps = {
-    root,
-    plan: { slug: SLUG } as Plan,
-    log: noop,
-    toolCalling: "code-mode",
-  } as unknown as FactoryDeps
-  const checkpoint = {
-    slug: SLUG,
-    phase: "running",
-    tasks: {
-      "add-math": { stage: "failed", failureReason: "gate 'unit' failed twice" },
-      "add-sum": { stage: "failed" },
-    },
-  } as unknown as Checkpoint
-  const [math, sum, negate, landed] = ["add-math", "add-sum", "add-negate", "add-docs"].map(
-    (id) => ({ id }) as Task,
-  )
-  const planBranch = `makina/${SLUG}`
-  const state = {
-    checkpoint,
-    planBranch,
-    runnable: [math, sum, negate, landed],
-    statuses: new Map([
-      ["add-math", "failed"],
-      ["add-sum", "failed"],
-      ["add-negate", "todo"],
-      ["add-docs", "done"],
-    ]),
-    failed: ["add-math", "add-sum"],
-  } as unknown as FactoryExecutionState
-  const report = await finalizeFactoryRun(deps, state)
-  const cause =
-    "task(s) add-math, add-sum did not complete; task(s) add-negate were blocked by them; add-math: gate 'unit' failed twice"
-  expect(report).toBe(
-    `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning /makina-implement to retry the failed ones`,
-  )
-  expect(checkpoint.phase).toBe("failed")
-  expect(checkpoint.failureReason).toBe(cause)
-  // The dashboard reason stays on one line.
-  expect(checkpoint.failureReason).not.toContain("\n")
-})
+for (const toolCalling of ["code-mode", "direct"] as const) {
+  test(`failed tasks save the chat report's cause, blocked dependents and reasons in the checkpoint on ${toolCalling}`, async () => {
+    const root = await scratch()
+    const deps = {
+      root,
+      plan: { slug: SLUG } as Plan,
+      log: noop,
+      toolCalling,
+    } as unknown as FactoryDeps
+    const checkpoint = {
+      slug: SLUG,
+      phase: "running",
+      tasks: {
+        "add-math": { stage: "failed", failureReason: "gate 'unit' failed twice" },
+        "add-sum": { stage: "failed" },
+      },
+    } as unknown as Checkpoint
+    const [math, sum, negate, landed] = ["add-math", "add-sum", "add-negate", "add-docs"].map(
+      (id) => ({ id }) as Task,
+    )
+    const planBranch = `makina/${SLUG}`
+    const state = {
+      checkpoint,
+      planBranch,
+      runnable: [math, sum, negate, landed],
+      statuses: new Map([
+        ["add-math", "failed"],
+        ["add-sum", "failed"],
+        ["add-negate", "todo"],
+        ["add-docs", "done"],
+      ]),
+      failed: ["add-math", "add-sum"],
+    } as unknown as FactoryExecutionState
+    const report = await finalizeFactoryRun(deps, state)
+    const cause =
+      "task(s) add-math, add-sum did not complete; task(s) add-negate were blocked by them; add-math: gate 'unit' failed twice"
+    const retryStep = { "code-mode": "/makina-implement", direct: "the implement tool" }[
+      toolCalling
+    ]
+    expect(report).toBe(
+      `failed: ${cause} — the plan branch ${planBranch} keeps every landed task; resolve the blocker before rerunning ${retryStep} to retry the failed ones`,
+    )
+    expect(checkpoint.phase).toBe("failed")
+    expect(checkpoint.failureReason).toBe(cause)
+    // The dashboard reason stays on one line.
+    expect(checkpoint.failureReason).not.toContain("\n")
+  })
+}
 
 test("a stop observed after every task landed stops before integration and persists its cause", async () => {
   const root = await scratch()

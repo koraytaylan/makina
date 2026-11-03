@@ -2594,8 +2594,12 @@ async function reportApprovalFailure(
 
 export type { MakinaCommand, MakinaHost, MakinaSetupOptions, MakinaTool }
 export {
+  admissionRepairUnloadedNotice,
   autoResumePendingNotice,
+  clearedResumeAdvice,
+  heldResumeAdvice,
   INIT_MOVE_UNAVAILABLE_REFUSAL,
   MAX_AUTO_RESUME_ATTEMPTS,
+  retainedResumeAdvice,
   startMakina,
 }

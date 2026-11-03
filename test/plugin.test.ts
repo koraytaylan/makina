@@ -9,9 +9,16 @@ import { manualResumeAdvice } from "../src/factoryFinalize.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
-import { autoResumePendingNotice, INIT_MOVE_UNAVAILABLE_REFUSAL } from "../src/plugin.ts"
+import {
+  admissionRepairUnloadedNotice,
+  autoResumePendingNotice,
+  clearedResumeAdvice,
+  heldResumeAdvice,
+  INIT_MOVE_UNAVAILABLE_REFUSAL,
+  retainedResumeAdvice,
+} from "../src/plugin.ts"
 import { NOTICE_FRAME, sessionLocation } from "../src/sessions.ts"
-import { LAND_STRATEGIES } from "../src/types.ts"
+import { LAND_STRATEGIES, type ToolCalling } from "../src/types.ts"
 import { withEnv } from "./env.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
 import { moveEvents } from "./moveEvents.ts"
@@ -710,4 +717,22 @@ test("an auto-resume notice names the implement step of the host that made it", 
   expect(codeMode).toContain(`run /makina-implement ${planPath} to continue it`)
   expect(direct).toContain(`run the implement tool with plan ${planPath} to continue it`)
   expect(direct).not.toContain("/makina-implement")
+})
+
+test("held, retained, cleared and repair-unloaded resume notices name each host's implement step", () => {
+  const planDir = "docs/plans/0001-notice"
+  const notices = (toolCalling: ToolCalling): readonly string[] => [
+    heldResumeAdvice(toolCalling, planDir),
+    retainedResumeAdvice(toolCalling, planDir, 2),
+    clearedResumeAdvice(toolCalling, planDir),
+    admissionRepairUnloadedNotice(toolCalling, planDir),
+  ]
+  for (const text of notices("code-mode")) {
+    expect(text).toContain(`/makina-implement ${planDir}`)
+    expect(text).not.toContain("the implement tool")
+  }
+  for (const text of notices("direct")) {
+    expect(text).toContain(`the implement tool with plan ${planDir}`)
+    expect(text).not.toContain("/makina-implement")
+  }
 })
