@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
+import { stopRequestPath } from "../src/checkpoint.ts"
 import { CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
 import { NOTHING_LIVE_TEXT } from "../src/claude/commands.ts"
 import { repositoryRoot } from "../src/git.ts"
@@ -104,6 +105,9 @@ test("/makina-stop-plan for a plan that does not exist is refused and writes no 
     expect(refused.ok === false && refused.message).toContain(
       "makina /makina-stop-plan did not run",
     )
+    expect(
+      await Bun.file(stopRequestPath(await repositoryRoot(root), "no-such-plan")).exists(),
+    ).toBe(false)
   })
 })
 
