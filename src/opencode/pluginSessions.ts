@@ -10,7 +10,7 @@ import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { refusalOf } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
-import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
+import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
 import {
@@ -203,7 +203,7 @@ function registerTools(context: PluginContext, registry: EnvironmentRegistry) {
       tool.execute = (input, execution) => {
         if (verificationShellRestricted(execution.sessionID)) {
           throw new Error(
-            "factory workers cannot run raw shell; use makina_verify for an approved lightweight check",
+            `factory workers cannot run raw shell; use ${MAKINA_PERMISSIONS.verify} for an approved lightweight check`,
           )
         }
         const role = registry.sessions.get(execution.sessionID)

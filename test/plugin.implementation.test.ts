@@ -2030,7 +2030,7 @@ test("unload keeps the worker raw-shell restriction until its aborted run has dr
     await new Promise((resolve) => setTimeout(resolve, LOCK_HOLD_MS))
     expect(settled).toBe(false)
     await expect(plugin.shell(worker, "echo unrestricted")).rejects.toThrow(
-      "factory workers cannot run raw shell",
+      "factory workers cannot run raw shell; use makina_verify for an approved lightweight check",
     )
     releaseRole()
     await disposing
