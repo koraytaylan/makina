@@ -9,6 +9,12 @@ export function hasApprovalCommand(toolCalling: ToolCalling): boolean {
 }
 
 /**
+ * The approval landing every host states: the exact independently reviewed batch lands in the
+ * configured base branch. Each caller adds the guarantees and terminal punctuation it states.
+ */
+export const APPROVAL_LANDING = "the exact independently reviewed batch into configured base_branch"
+
+/**
  * The direct host's one approval sentence, naming the target to approve (`it`, `the batch`, a
  * branch). It has no terminal punctuation, so each caller ends it as its sentence requires.
  */

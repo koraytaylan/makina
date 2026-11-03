@@ -1,4 +1,4 @@
-import { directApprovalSentence } from "./approvalWording.ts"
+import { APPROVAL_LANDING, directApprovalSentence } from "./approvalWording.ts"
 import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
@@ -6,8 +6,8 @@ import type { ToolCalling } from "./types.ts"
 const APPROVAL_GUARANTEES =
   "the invoking checkout must be clean and on that branch; approval never implements or deletes the planning branch, and unapproved branches may remain idle indefinitely without rejection"
 
-/** The approval landing both hosts state: the reviewed batch lands in the base branch under the shared guarantees. */
-const APPROVAL_LANDING = `the exact independently reviewed batch into configured base_branch; ${APPROVAL_GUARANTEES}`
+/** The approval landing both hosts state, under the shared guarantees. */
+const APPROVAL_LANDING_WITH_GUARANTEES = `${APPROVAL_LANDING}; ${APPROVAL_GUARANTEES}`
 
 /**
  * The wording of each workflow step on the host that calls it. Claude Code (direct calls) has none
@@ -18,7 +18,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     const implementTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)
     return {
       plan: `Call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)} with`,
-      review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING}.`,
+      review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING_WITH_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} again`,
       repair: `the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with`,
@@ -26,7 +26,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
   }
   return {
     plan: "Run /makina-plan",
-    review: `Inspect the planning batch in the /makina dashboard, then explicitly run /makina-approve <branch or number> to validate and squash-merge ${APPROVAL_LANDING}. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.`,
+    review: `Inspect the planning batch in the /makina dashboard, then explicitly run /makina-approve <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.`,
     implement: `Run ${implementInvocation(toolCalling)}`,
     resume: `Rerun ${implementInvocation(toolCalling)}`,
     repair: "/makina-repair",

@@ -2,6 +2,7 @@ import { realpath } from "node:fs/promises"
 import { basename, isAbsolute, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
+import { APPROVAL_LANDING } from "./approvalWording.ts"
 import { approvePlan, preselectLegacyDraft, startPlanAuthor } from "./author.ts"
 import {
   abortBackgroundRun,
@@ -2504,7 +2505,7 @@ type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCommand {
   return {
     name: APPROVE_COMMAND_NAME,
-    description: `Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /${STOP_COMMAND_NAME} cancels them before anything lands.`,
+    description: `Approve a reviewed planning branch by squash-merging ${APPROVAL_LANDING}, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /${STOP_COMMAND_NAME} cancels them before anything lands.`,
     execute: (input) => approvalCommand(dependencies, input),
   }
 }
