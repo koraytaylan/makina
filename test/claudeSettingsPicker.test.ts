@@ -58,6 +58,11 @@ test("a bare interactive /makina-model asks for the role, the model and the effo
         [INHERIT_MODEL, "opus", "sonnet", "haiku"],
         ["low", "medium", "high", "xhigh"],
       ])
+      expect(asked.map((step) => step.question)).toEqual([
+        "Which role's model?",
+        "Model for Architect? Type fable or a full model id under Other.",
+        "Effort for opus? Type max under Other.",
+      ])
       expect(await roleModel(root, "architect")).toBe("opus#high")
     })
   }))
