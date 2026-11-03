@@ -28,11 +28,9 @@ import {
   type HostReplyResult,
   type HostStatusResult,
   isBridgeToolName,
-  MAX_COMMAND_ARGS_LENGTH,
   statusUnavailableLine,
 } from "./bridgeProtocol.ts"
 import type { CallAdmission } from "./callAdmission.ts"
-import { isCommandName } from "./commandRegistry.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { runHostCommand } from "./commands.ts"
 import {
@@ -126,31 +124,11 @@ function parsedRefusal(name: BridgeToolName, reason: BridgeRefusalReason): HostP
   return bridgeRefusal(reason, asRefusal(`${name} arguments ${reason}`))
 }
 
-/**
- * The refusal text for host_command arguments the parser rejected: it names the command and the
- * limit exceeded, and says that nothing ran, so the person reads the outcome rather than a code.
- */
-function commandArgumentsRefusal(input: unknown): string {
-  let record: Record<string, unknown> = {}
-  if (isPlainRecord(input)) {
-    record = input
-  }
-  let subject = "makina command"
-  if (isCommandName(record.name)) {
-    subject = `makina /${record.name}`
-  }
-  let detail = "arguments are invalid"
-  if (typeof record.args === "string" && record.args.length > MAX_COMMAND_ARGS_LENGTH) {
-    detail = `arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters`
-  }
-  return asRefusal(`${subject} ${detail}; nothing ran`)
-}
-
 /** Runs one host_command: its arguments are parsed, then the named command runs in the engine. */
 function commandResult(context: BridgeContext, args: unknown): Promise<HostCommandResult> {
   const parsed = parseHostCommandArguments(args)
   if ("refusal" in parsed) {
-    return Promise.resolve(bridgeRefusal(parsed.refusal, commandArgumentsRefusal(args)))
+    return Promise.resolve(bridgeRefusal(parsed.refusal, parsed.message))
   }
   return runHostCommand(context.command, parsed.name, parsed.args)
 }

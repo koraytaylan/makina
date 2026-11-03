@@ -5,6 +5,7 @@
  * checked by the lifecycle before any parser runs.
  */
 
+import { asRefusal } from "../errorMessage.ts"
 import { hasExactKeys, isPlainJsonObject } from "../record.ts"
 import {
   type BridgeRefusalReason,
@@ -19,7 +20,29 @@ import {
   type PollRequest,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
-import { MAX_COMMAND_NAME_LENGTH } from "./commandRegistry.ts"
+import { isCommandName, MAX_COMMAND_NAME_LENGTH } from "./commandRegistry.ts"
+
+/** A host_command the parser refused: its reason, and the refusal text that names the command and says nothing ran. */
+interface CommandRejection {
+  readonly refusal: BridgeRefusalReason
+  readonly message: string
+}
+
+/**
+ * The rejection of a host_command: the command is named only when its name has the registry's shape,
+ * so a malformed name never reaches the person's toast or transcript.
+ */
+function commandRejection(
+  name: unknown,
+  refusal: BridgeRefusalReason,
+  detail: string,
+): CommandRejection {
+  let subject = "makina command"
+  if (isCommandName(name)) {
+    subject = `makina /${name}`
+  }
+  return { refusal, message: asRefusal(`${subject} ${detail}; nothing ran`) }
+}
 
 /** Parses untrusted host_poll arguments; returns a refusal instead of throwing. */
 function parseHostPollArguments(
@@ -59,21 +82,30 @@ function parseHostReplyArguments(
 }
 
 /**
- * Parses untrusted host_command arguments; returns a refusal instead of throwing. The name is only
+ * Parses untrusted host_command arguments; returns a rejection instead of throwing. The name is only
  * shape-checked here: the router refuses a name outside the command table as unknown-command.
  */
-function parseHostCommandArguments(
-  input: unknown,
-): CommandRequest | { readonly refusal: BridgeRefusalReason } {
+function parseHostCommandArguments(input: unknown): CommandRequest | CommandRejection {
+  let record: Record<string, unknown> = {}
+  if (isPlainJsonObject(input)) {
+    record = input
+  }
+  const { name, args } = record
   if (!(isPlainJsonObject(input) && hasExactKeys(input, ["name", "args", "token"]))) {
-    return { refusal: "invalid-arguments" }
+    return commandRejection(name, "invalid-arguments", "arguments are invalid")
   }
-  const { name, args } = input
   if (!isBoundedNonEmptyString(name, MAX_COMMAND_NAME_LENGTH)) {
-    return { refusal: "invalid-arguments" }
+    return commandRejection(name, "invalid-arguments", "arguments are invalid")
   }
-  if (typeof args !== "string" || args.length > MAX_COMMAND_ARGS_LENGTH) {
-    return { refusal: "invalid-arguments" }
+  if (typeof args !== "string") {
+    return commandRejection(name, "invalid-arguments", "arguments are invalid")
+  }
+  if (args.length > MAX_COMMAND_ARGS_LENGTH) {
+    return commandRejection(
+      name,
+      "invalid-arguments",
+      `arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters`,
+    )
   }
   return { name, args }
 }

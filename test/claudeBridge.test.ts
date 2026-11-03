@@ -1,10 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { parseHostPollArguments, parseHostReplyArguments } from "../src/claude/bridgeArguments.ts"
+import {
+  parseHostCommandArguments,
+  parseHostPollArguments,
+  parseHostReplyArguments,
+} from "../src/claude/bridgeArguments.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   encodedByteLength,
   isBridgeJson,
   MAX_BRIDGE_JSON_DEPTH,
+  MAX_COMMAND_ARGS_LENGTH,
   MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
@@ -124,6 +129,22 @@ describe("argument parsers fail closed", () => {
     })
     expect(parseHostReplyArguments({ ...valid, payload: "x".repeat(MAX_PAYLOAD_BYTES) })).toEqual({
       refusal: "payload-too-large",
+    })
+  })
+})
+
+describe("host_command refusals name the command and the cause", () => {
+  test("a refused host_command carries its message, naming the command and the cause", () => {
+    const valid = { name: "makina-config", args: "", token: BRIDGE_TEST_TOKEN }
+    expect(
+      parseHostCommandArguments({ ...valid, args: "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1) }),
+    ).toEqual({
+      refusal: "invalid-arguments",
+      message: `refused: makina /makina-config arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+    })
+    expect(parseHostCommandArguments({ ...valid, args: 5 })).toEqual({
+      refusal: "invalid-arguments",
+      message: "refused: makina /makina-config arguments are invalid; nothing ran",
     })
   })
 })
