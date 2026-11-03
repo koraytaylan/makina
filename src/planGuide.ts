@@ -5,6 +5,7 @@ import {
   REPAIR_COMMAND_NAME,
   SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
+import { DEFAULT_BASE_BRANCH } from "./config.ts"
 import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
@@ -114,9 +115,9 @@ static baseline-source readiness report, before approval.
 
 ## Commence implementation
 
-Initialization commits its newly created scaffold files on develop; commit any
+Initialization commits its newly created scaffold files on ${DEFAULT_BASE_BRANCH}; commit any
 intended project changes first, ensure Git identity is configured, and use the
-configured base branch (develop by default).
+configured base branch (${DEFAULT_BASE_BRANCH} by default).
 Author checks as [{name: focused-proof, command: "exact proof command"}] in task
 frontmatter and group/full checks in PLAN.md frontmatter; approval authorizes the
 exact commands, and their document assigns task/integration scope automatically.
