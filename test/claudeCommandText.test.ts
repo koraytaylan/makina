@@ -35,6 +35,16 @@ test(`the stop-plan description names the /${STOP_COMMAND_NAME} confirmation of 
   expect(CONFIRM_FLAG).toBe("--yes")
 })
 
+test("the stop-plan description and the /makina-stop catalog entry state one scope, as rendered", () => {
+  expect(STOP_PLAN_DESCRIPTION).toBe(
+    "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every live Makina run and plan approval in this checkout, confirmed",
+  )
+  const stop = CLAUDE_COMMAND_CATALOG.find((entry) => entry.name === STOP_COMMAND_NAME)
+  expect(stop?.description).toBe(
+    "Stop every live Makina run and plan approval in this checkout, and abort this session's turn.",
+  )
+})
+
 test("each command name and description is defined once across the core and the mod catalog, and the mod catalog matches the core text", async () => {
   const root = await scratch()
   const parts = createClaudeHost(engineConfig(root, SESSION_ID))

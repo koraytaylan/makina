@@ -76,13 +76,16 @@ const STOP_PLAN_ARGUMENT_HINT = "<plan>"
 const STOP_PLAN_EXAMPLE_ARGUMENT = "1"
 
 /**
+ * What /makina-stop stops: its catalog description, its confirmation dialog and the scope clause of
+ * the stop-plan description all state it.
+ */
+const STOP_SCOPE_TEXT = "every live Makina run and plan approval in this checkout"
+
+/**
  * `/makina-stop-plan`, which the core registers and the mod catalog lists. Each host shows only its own
  * `/makina-stop` confirmation clause, which each host appends.
  */
-const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed`
-
-/** What /makina-stop stops: its catalog description and its confirmation dialog both state it. */
-const STOP_SCOPE_TEXT = "every live Makina run and plan approval in this checkout"
+const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop ${STOP_SCOPE_TEXT}, confirmed`
 
 /**
  * What /makina-model-reset removes: its catalog description, its confirmation dialog and its reset
