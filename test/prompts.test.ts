@@ -530,17 +530,18 @@ test("a developer packet names its live check catalog, so it never asks for a li
   expect(packets.task).toContain("list them once with")
 })
 
-test("code-mode packets name each core tool by its permission, as that host registers it", () => {
+test("code-mode packets name the core tools they call (verify, repair, implement, validate_plan) by permission", () => {
   expect(developBriefPacket(input)).toContain("run makina_verify with all=true")
   expect(gateCorrectionPacket("proof -> exit 1", "/repo/task", "code-mode")).toContain(
     "run makina_verify with all=true until every check passes",
   )
-  expect(repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })).toContain(
-    "use makina_validate_plan for an executable-format plan",
-  )
+  const repair = repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })
+  expect(repair).toContain("use makina_repair with the named plan to recover the saved baseline")
+  expect(repair).toContain("use makina_validate_plan for an executable-format plan")
+  expect(repair).toContain("do not call makina_implement,")
 })
 
-test("direct-host packets name every core tool by its bare MCP name and never by its permission name", () => {
+test("direct-host packets name the core tools they call (verify, repair, implement, validate_plan) by bare MCP name and never by permission name", () => {
   const direct = { ...input, toolCalling: "direct" as const }
   const developer = developBriefPacket(direct)
   expect(developer).toContain("run verify with all=true and fix every failure")

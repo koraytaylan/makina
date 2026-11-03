@@ -14,6 +14,8 @@ const ESCAPE = "\u001B"
 const CARRIAGE_RETURN = "\r"
 const NEXT_LINE = "\u0085"
 const PARAGRAPH_SEPARATOR = "\u2029"
+/** Printable check: any control, line separator or paragraph separator character. */
+const UNPRINTABLE_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/u
 
 /** A small bound that still holds the omission marker and some kept text on each side. */
 const SMALL_LIMIT = 40
@@ -68,18 +70,17 @@ test("a pair wholly inside the kept head and tail is preserved", () => {
 })
 
 test("printableLines keeps each line break and makes every other control or separator character a space", () => {
-  const text = `a${BELL}b\ncd${SEPARATOR}e${ESCAPE}f${CARRIAGE_RETURN}g${NEXT_LINE}h${PARAGRAPH_SEPARATOR}i\nj`
+  const text = `a${BELL}b\ncd${SEPARATOR}e${ESCAPE}f${CARRIAGE_RETURN}g${NEXT_LINE}h${PARAGRAPH_SEPARATOR}i\nj\tk\u007Fl\u0000m`
   const printed = printableLines(text)
-  expect(printed).toBe("a b\ncd e f g h i\nj")
+  expect(printed).toBe("a b\ncd e f g h i\nj k l m")
   expect(printed.length).toBe(text.length)
+  expect(printed.replaceAll("\n", "")).not.toMatch(UNPRINTABLE_PATTERN)
 })
 
 /** The bound the printableExcerpt test puts on its over-long text, short enough that the text needs bounding. */
 const PRINTABLE_EXCERPT_LIMIT = 40
 /** Length of the run of text after the line break, longer than PRINTABLE_EXCERPT_LIMIT. */
 const LONG_RUN_LENGTH = 60
-/** Printable check: any control, line separator or paragraph separator character. */
-const UNPRINTABLE_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/u
 
 test("printableExcerpt bounds the printable form of a text, so an over-long multi-line text is one bounded line", () => {
   const text = `a${BELL}b\n${"c".repeat(LONG_RUN_LENGTH)}`

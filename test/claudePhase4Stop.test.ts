@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { stopRequestPath } from "../src/checkpoint.ts"
@@ -94,7 +94,10 @@ test("/makina-stop refuses extra arguments before it looks at any run", async ()
 
 test("/makina-stop-plan without a plan prints its usage and stops nothing", async () => {
   const root = await repository(scratch)
-  expect(textOf(await command(root, "makina-stop-plan"))).toMatch(STOP_PLAN_USAGE)
+  await withStateHome("phase4-stop-plan-usage-", async (stateHome) => {
+    expect(textOf(await command(root, "makina-stop-plan"))).toMatch(STOP_PLAN_USAGE)
+    expect(await readdir(stateHome)).toEqual([])
+  })
 })
 
 test("/makina-stop-plan for a plan that does not exist is refused and writes no stop marker", async () => {
