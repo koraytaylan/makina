@@ -23,6 +23,7 @@ import {
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import { excerpt } from "../src/excerpt.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -362,4 +363,38 @@ test("a turn step whose facts cannot be read is shown on the transcript and neve
     `${PRODUCT_NAME}: could not update the role model settings: model unavailable`,
   ])
   expect(h.calls).toEqual([])
+})
+
+test("a turn-step facts failure is logged once per run of identical failures, again after a success or a changed failure", async () => {
+  // The facts registry is process-wide, so this test's failure texts are unique to it. The
+  // sentinel "ok" resolves the model; any other entry is the error the model read rejects with.
+  const unavailable = `model unavailable ${crypto.randomUUID()}`
+  const offline = `model offline ${crypto.randomUUID()}`
+  const outcomes = [unavailable, unavailable, unavailable, "ok", unavailable, unavailable, offline]
+  const model = `claude-facts-${crypto.randomUUID()}`
+  let attempts = 0
+  const h = deliveryHarness({
+    model: () => {
+      const outcome = outcomes[attempts] ?? "ok"
+      attempts += 1
+      return outcome === "ok" ? Promise.resolve(model) : Promise.reject(new Error(outcome))
+    },
+  })
+  const handler = turnStepHandler()
+  await forEachSequentially(outcomes, async (_outcome, step) => {
+    await drainStream(handler(h.$, { effort: "low" }, streamPassThrough))
+    expect(
+      await pollUntil(() => attempts === step + 1, {
+        attempts: POLL_ATTEMPTS,
+        intervalMs: POLL_INTERVAL_MS,
+      }),
+    ).toBe(true)
+    // A macrotask boundary lets the step's post chain settle before the next step reads the state.
+    await Bun.sleep(0)
+  })
+  expect(h.logs).toEqual([
+    `${PRODUCT_NAME}: could not update the role model settings: ${unavailable}`,
+    `${PRODUCT_NAME}: could not update the role model settings: ${unavailable}`,
+    `${PRODUCT_NAME}: could not update the role model settings: ${offline}`,
+  ])
 })

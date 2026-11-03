@@ -123,9 +123,21 @@ interface PaneHolder {
   failure: string | undefined
 }
 
-/** The facts last posted to the engine, as the key that identifies them. */
+/**
+ * The facts last posted to the engine, as the key that identifies them. `failure` is the text of the
+ * last failed turn-step post logged, cleared by a success, so a run of identical failures writes one line.
+ */
 interface PostedFacts {
   key: string | undefined
+  failure: string | undefined
+}
+
+/** The shared facts state the turn steps post through. */
+function postedFacts(): PostedFacts {
+  return reloadSafeRegistry(
+    FACTS_REGISTRY_NAME,
+    (): PostedFacts => ({ key: undefined, failure: undefined }),
+  )
 }
 
 /** The namespaced MCP server key the mod calls the engine by. */
@@ -537,7 +549,7 @@ async function deliverKnownRequest(
 async function postFacts($: ModHookContext, effort: string | number): Promise<void> {
   const facts = { model: await $.session.model(), effort: String(effort) }
   const key = JSON.stringify([facts.model, facts.effort])
-  const posted = reloadSafeRegistry(FACTS_REGISTRY_NAME, (): PostedFacts => ({ key: undefined }))
+  const posted = postedFacts()
   if (posted.key === key) {
     return
   }
@@ -551,15 +563,26 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
   posted.key = key
 }
 
-/** Posts the facts for one turn step; a failure is shown on the transcript and never stops the turn. */
+/**
+ * Posts the facts for one turn step; a failure never stops the turn. The failure is shown on the
+ * transcript once per run of identical failures, and a success clears the run, so the next failure is shown again.
+ */
 function postFactsForStep($: ModHookContext, effort: string | number): void {
   ignoreRejection(
-    postFacts($, effort).catch((error: unknown) => {
-      logTranscript(
-        $,
-        `could not update the role model settings: ${reportedText(errorMessage(error))}`,
-      )
-    }),
+    postFacts($, effort).then(
+      () => {
+        postedFacts().failure = undefined
+      },
+      (error: unknown) => {
+        const text = errorMessage(error)
+        const posted = postedFacts()
+        if (posted.failure === text) {
+          return
+        }
+        posted.failure = text
+        logTranscript($, `could not update the role model settings: ${reportedText(text)}`)
+      },
+    ),
   )
 }
 
