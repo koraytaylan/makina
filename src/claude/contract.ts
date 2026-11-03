@@ -96,7 +96,7 @@ interface ClaudeHostParts {
   readonly host: MakinaHost
   /** Tools installed through registerTools, in registration order; the router lists and calls these. */
   readonly tools: () => readonly MakinaTool[]
-  /** Commands the core registered, held for Phase 4 and listed by host_status. */
+  /** Commands the core registered on this engine, listed by host_status; the mod does not register them. */
   readonly commands: CommandRegistry
 }
 
@@ -118,7 +118,7 @@ interface BridgeQueue {
   close: () => Promise<void>
 }
 
-/** Registry for commands registered by the core until Phase 4 consumes them. */
+/** Registry for the commands the core registers on the Claude Code engine. */
 interface CommandRegistry {
   /** Stores commands; a duplicate name is refused, never overwritten or dropped. */
   register: (commands: readonly MakinaCommand[]) => void

@@ -1,8 +1,9 @@
 /**
- * Holds the commands the core registers on the Claude Code engine until Phase 4
- * consumes them. A batch is validated whole before it is stored, a duplicate
- * name is refused rather than overwritten, and host_status sees only the
- * name and description of each entry.
+ * Holds the commands the core registers on the Claude Code engine. A batch is
+ * validated whole before it is stored, a duplicate name is refused rather than
+ * overwritten, and host_status lists only the name and description of each
+ * entry. The mod registers its own catalog (commandCatalog.ts) with Claude Code,
+ * not these entries.
  */
 
 import type { MakinaCommand } from "../plugin.ts"

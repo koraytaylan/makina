@@ -143,7 +143,7 @@ interface HostCommandArguments {
 /** Result of host_command: the text the mod shows as the command's output, or the refusal. */
 type HostCommandResult = { readonly ok: true; readonly text: string } | BridgeRefusal
 
-/** Command registered by the core and held for Phase 4; never silently dropped. */
+/** A command the core registered on this engine, as host_status lists it. */
 interface HostCommandEntry {
   readonly name: string
   readonly description: string
