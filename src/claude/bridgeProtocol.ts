@@ -302,7 +302,6 @@ export type {
   BridgeRefusalReason,
   BridgeToolName,
   CommandRequest,
-  HostCommandArguments,
   HostCommandEntry,
   HostCommandResult,
   HostPollArguments,
