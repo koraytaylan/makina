@@ -231,3 +231,23 @@ test("a makina command in a factory role process is refused without reaching the
   expect(calls).toEqual([])
   expect(aborts).toEqual([])
 })
+
+test("a status refresh still in flight when the session ends never pins its line after the end", async () => {
+  const root = await repository(scratch)
+  let release: (line: string) => void = () => undefined
+  const pending = new Promise<string>((resolve) => {
+    release = resolve
+  })
+  const { ctx, statuses } = modContext(
+    root,
+    engineFor({ ...engineBridge(root), readStatus: () => pending }),
+  )
+  const hooks = captureMod()
+  const start = hooks.get("session.start") as SessionStartHandler
+  const end = hooks.get("session.end") as SessionEndHandler
+  await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
+  await within(end(ctx, { reason: "exit" }, passThrough), "session end")
+  release(statusLineText(snapshot("running")))
+  await within(new Promise<void>((resolve) => setTimeout(resolve, 0)), "in-flight refresh settles")
+  expect(statuses.at(-1)).toBeUndefined()
+})

@@ -116,22 +116,32 @@ async function runCommandInEngine(
 }
 
 /**
- * Asks the engine for its status line and pins it under the prompt. A reply that cannot be read or
- * is refused pins the unavailable line instead, so a stale line is never shown as current.
+ * The line the engine reports for the prompt. A reply that cannot be read or is refused is the
+ * unavailable line instead, so a stale line is never shown as current.
  */
-async function refreshStatus($: ModHookContext): Promise<void> {
+async function fetchStatusLine($: ModHookContext): Promise<string> {
   try {
     const token = await readBridgeToken($)
     const reply = parseHostStatusLine(
       parseToolPayload(await $.mcp.call(serverName($), BRIDGE_STATUS_TOOL, { token })),
     )
     if (reply.ok) {
-      $.ui.status(reply.statusLine)
-      return
+      return reply.statusLine
     }
-    $.ui.status(statusUnavailableLine(refusalReason(reply.message)))
+    return statusUnavailableLine(refusalReason(reply.message))
   } catch (error) {
-    $.ui.status(statusUnavailableLine(errorMessage(error)))
+    return statusUnavailableLine(errorMessage(error))
+  }
+}
+
+/**
+ * Pins one status refresh under the prompt, unless the session has ended while it was in flight:
+ * the end clears the status, so a late line would stay pinned after the session.
+ */
+async function refreshStatus($: ModHookContext, signal: AbortSignal): Promise<void> {
+  const line = await fetchStatusLine($)
+  if (!signal.aborted) {
+    $.ui.status(line)
   }
 }
 
@@ -147,7 +157,7 @@ function startStatusRefresh($: ModHookContext, signal: AbortSignal): void {
     }
     inFlight = true
     ignoreRejection(
-      refreshStatus($).finally(() => {
+      refreshStatus($, signal).finally(() => {
         inFlight = false
       }),
     )
