@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { commandLabel, MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { ALTERNATE_BASE_BRANCH, CONCURRENCY_CHOICES } from "../src/claude/settingsPicker.ts"
 import {
   BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
@@ -50,9 +51,11 @@ test("a bare interactive /makina-model asks for the role, the model and the effo
   withStateHome("claude-settings-picker-model-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
-      const asked = answerDialog(fake.ctx, ["Architect", "opus", "high"])
+      const asked = answerDialog(fake.ctx, [ROLE_LABELS.architect, "opus", "high"])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
-      expect(reply.text).toBe("Architect model set to opus#high; the chat model is unchanged.")
+      expect(reply.text).toBe(
+        `${ROLE_LABELS.architect} model set to opus#high; the chat model is unchanged.`,
+      )
       expect(asked.map((step) => step.options)).toEqual([
         Object.values(ROLE_LABELS),
         [INHERIT_MODEL, "opus", "sonnet", "haiku"],
@@ -60,7 +63,7 @@ test("a bare interactive /makina-model asks for the role, the model and the effo
       ])
       expect(asked.map((step) => step.question)).toEqual([
         "Which role's model?",
-        "Model for Architect? Type fable or a full model id under Other.",
+        `Model for ${ROLE_LABELS.architect}? Type fable or a full model id under Other.`,
         "Effort for opus? Type max under Other.",
       ])
       expect(await roleModel(root, "architect")).toBe("opus#high")
@@ -86,10 +89,10 @@ test("picking inherit for a role takes no effort step and restores the main chat
     const root = await repository(scratch)
     textOf(await command(root, MODEL_COMMAND_NAME, "architect opus#high"))
     await inSession(root, true, async ({ hooks, fake }) => {
-      const asked = answerDialog(fake.ctx, ["Architect", INHERIT_MODEL])
+      const asked = answerDialog(fake.ctx, [ROLE_LABELS.architect, INHERIT_MODEL])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(
-        "Architect model set to the main chat model; the chat model is unchanged.",
+        `${ROLE_LABELS.architect} model set to the main chat model; the chat model is unchanged.`,
       )
       expect(asked).toHaveLength(2)
       expect(await roleModel(root, "architect")).toBeUndefined()
@@ -124,7 +127,7 @@ test("dismissing the model step of /makina-model writes nothing", () =>
   withStateHome("claude-settings-picker-cancel-model-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
-      const asked = answerDialog(fake.ctx, ["Architect", DISMISSED])
+      const asked = answerDialog(fake.ctx, [ROLE_LABELS.architect, DISMISSED])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${commandLabel(MODEL_COMMAND_NAME)} cancelled; nothing changed.`)
       expect(asked).toHaveLength(2)
@@ -136,7 +139,7 @@ test("dismissing the effort step of /makina-model writes nothing", () =>
   withStateHome("claude-settings-picker-cancel-effort-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
-      const asked = answerDialog(fake.ctx, ["Architect", "sonnet", DISMISSED])
+      const asked = answerDialog(fake.ctx, [ROLE_LABELS.architect, "sonnet", DISMISSED])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${commandLabel(MODEL_COMMAND_NAME)} cancelled; nothing changed.`)
       expect(asked).toHaveLength(STEPS_BEFORE_EFFORT_CANCEL)
@@ -148,7 +151,7 @@ test("a model the picker passes on that the grammar refuses is refused by the en
   withStateHome("claude-settings-picker-refused-", async () => {
     const root = await repository(scratch)
     await inSession(root, true, async ({ hooks, fake }) => {
-      answerDialog(fake.ctx, ["Architect", "bogus", "high"])
+      answerDialog(fake.ctx, [ROLE_LABELS.architect, "bogus", "high"])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toContain("is not a Claude Code model reference")
       expect(await configFile(root)).toBeUndefined()
@@ -163,7 +166,9 @@ test("the typed /makina-model form runs the engine unchanged and asks nothing", 
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, {
         args: "architect sonnet#high",
       })
-      expect(reply.text).toBe("Architect model set to sonnet#high; the chat model is unchanged.")
+      expect(reply.text).toBe(
+        `${ROLE_LABELS.architect} model set to sonnet#high; the chat model is unchanged.`,
+      )
       expect(asked).toHaveLength(0)
       expect(await roleModel(root, "architect")).toBe("sonnet#high")
     })
@@ -190,7 +195,7 @@ test("a bare interactive /makina-config asks for the setting, then the value, an
       expect(reply.text).toBe(`${CONCURRENCY_CONFIG_KEY} set to ${PICKED_CONCURRENCY}.`)
       expect(asked[0]?.question).toContain(`base_branch = ${DEFAULT_BASE_BRANCH}`)
       expect(asked[0]?.options).toEqual([...CONFIG_EDIT_KEYS])
-      expect(asked[1]?.options).toEqual(["1", "2", "3", "4"])
+      expect(asked[1]?.options).toEqual([...CONCURRENCY_CHOICES])
       const text = await configFile(root)
       expect(text === undefined ? undefined : parseFactoryConfig(text).concurrency).toBe(
         PICKED_CONCURRENCY,
@@ -216,7 +221,7 @@ test("a picked base branch offers the default and main, and a typed branch is wr
       const asked = answerDialog(fake.ctx, [BASE_BRANCH_CONFIG_KEY, "release"])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${BASE_BRANCH_CONFIG_KEY} set to release.`)
-      expect(asked[1]?.options).toEqual([DEFAULT_BASE_BRANCH, "main"])
+      expect(asked[1]?.options).toEqual([DEFAULT_BASE_BRANCH, ALTERNATE_BASE_BRANCH])
     })
   }))
 

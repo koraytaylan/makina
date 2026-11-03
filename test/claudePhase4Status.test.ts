@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test"
-import { BRIDGE_POLL_TOOL, MAX_STATUS_LINE_CHARACTERS } from "../src/claude/bridgeProtocol.ts"
+import {
+  BRIDGE_POLL_TOOL,
+  BRIDGE_STATUS_TOOL,
+  MAX_STATUS_LINE_CHARACTERS,
+} from "../src/claude/bridgeProtocol.ts"
+import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
-import { STOP_COMMAND_NAME } from "../src/commandText.ts"
+import { CONFIRM_FLAG, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
@@ -180,7 +185,7 @@ test("a host_status reply without a status line is pinned as unavailable, never 
   const start = captureMod().get("session.start") as SessionStartHandler
   await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
   await waitForStatuses(statuses, 1)
-  expect(statuses.at(-1)).toBe("makina: status unavailable: malformed host_status result")
+  expect(statuses.at(-1)).toBe(`makina: status unavailable: malformed ${BRIDGE_STATUS_TOOL} result`)
 })
 
 test("ending the session clears the pinned status line", async () => {
@@ -199,7 +204,7 @@ test("a command result is toasted with the text the person reads", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const { ctx, toasts } = modContext(root, engineFor(engineBridge(root)))
-  const result = await commandRunHandler(hooks, "makina")(ctx, { args: "" })
+  const result = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(result).toEqual({ text: NO_PLANS_TEXT })
   expect(toasts).toEqual([NO_PLANS_TEXT])
 })
@@ -228,8 +233,10 @@ test("a makina command in a factory role process is refused without reaching the
       },
     },
   }
-  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(roleCtx, { args: "--yes" })
-  expect(refused.text).toBe("makina /makina-stop runs only in the main chat, not in a factory role")
+  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(roleCtx, { args: CONFIRM_FLAG })
+  expect(refused.text).toBe(
+    `${commandLabel(STOP_COMMAND_NAME)} runs only in the main chat, not in a factory role`,
+  )
   expect(calls).toEqual([])
   expect(aborts).toEqual([])
 })

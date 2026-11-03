@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
-import { CONFIG_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
+import { CONFIG_COMMAND_NAME, CONFIRM_FLAG, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import { command, configFile, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -80,24 +80,24 @@ test("/makina-model refuses an unknown role and prints usage for a missing refer
   expect(await configFile(root)).toBeUndefined()
 })
 
-test("/makina-model-reset without --yes names the reset and keeps every override", async () => {
+test(`/makina-model-reset without ${CONFIRM_FLAG} names the reset and keeps every override`, async () => {
   const root = await repository(scratch)
   await command(root, MODEL_COMMAND_NAME, "reviewer haiku#low")
   expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME))).toBe(
-    "Resetting removes every role model override, so each role would inherit the main chat model. Run /makina-model-reset --yes to reset.",
+    `Resetting removes every role model override, so each role would inherit the main chat model. Run /${MODEL_RESET_COMMAND_NAME} ${CONFIRM_FLAG} to reset.`,
   )
   expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
 })
 
-test("/makina-model-reset --yes removes every role override, and a second reset finds none", async () => {
+test(`/makina-model-reset ${CONFIRM_FLAG} removes every role override, and a second reset finds none`, async () => {
   const root = await repository(scratch)
   await command(root, MODEL_COMMAND_NAME, "reviewer haiku#low")
   await command(root, MODEL_COMMAND_NAME, "developer sonnet#max")
-  expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME, "--yes"))).toBe(
+  expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME, CONFIRM_FLAG))).toBe(
     "All roles use the main chat model now; the chat model is unchanged.",
   )
   expect((await loadFactoryConfig(root)).models).toEqual({})
-  expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME, "--yes"))).toBe(
+  expect(textOf(await command(root, MODEL_RESET_COMMAND_NAME, CONFIRM_FLAG))).toBe(
     "No role model preferences to remove; every role already inherits the main chat model.",
   )
 })

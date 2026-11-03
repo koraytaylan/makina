@@ -9,7 +9,12 @@
 import { timingSafeEqual } from "node:crypto"
 import { asRefusal } from "../errorMessage.ts"
 import { isPlainRecord } from "../record.ts"
-import { BRIDGE_TOOL_NAMES, type BridgeRefusal, bridgeRefusal } from "./bridgeProtocol.ts"
+import {
+  BRIDGE_FACTS_TOOL,
+  BRIDGE_TOOL_NAMES,
+  type BridgeRefusal,
+  bridgeRefusal,
+} from "./bridgeProtocol.ts"
 import { assertUniqueNames, type McpToolDefinition } from "./contract.ts"
 import { newCredential } from "./credential.ts"
 import { createMcpProtocol, ENGINE_SERVER_INFO, type McpProtocol } from "./mcpProtocol.ts"
@@ -27,7 +32,7 @@ const FACT_FIELDS = ["model", "effort", "token"] as const
 /** Refusal text of any bridge request whose bearer or bridge token is missing or wrong: the HTTP 401 body and each bridge tool's refusal. */
 const UNAUTHORIZED_MESSAGE = "bridge token missing or wrong"
 /** Refusal text of a host_facts call whose arguments are not the exact, bounded text fields. */
-const FACTS_INVALID_MESSAGE = `host_facts arguments must be exactly model, effort and token, with model and effort text of 1 to ${MAX_FACT_LENGTH} characters`
+const FACTS_INVALID_MESSAGE = `${BRIDGE_FACTS_TOOL} arguments must be exactly model, effort and token, with model and effort text of 1 to ${MAX_FACT_LENGTH} characters`
 
 /** One registration as the role bridge receives it. */
 type RoleRegistration = Parameters<RoleBridge["register"]>[0]

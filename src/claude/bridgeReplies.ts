@@ -103,7 +103,7 @@ function parseHostCommandResult(value: unknown): HostCommandResult {
   }
   const { success } = envelope
   if (typeof success.text !== "string") {
-    throw new TypeError("malformed host_command result")
+    throw new TypeError(`malformed ${BRIDGE_COMMAND_TOOL} result`)
   }
   return { ok: true, text: success.text }
 }
@@ -119,7 +119,7 @@ function parseHostStatusLine(value: unknown): HostStatusLine {
     typeof success.statusLine !== "string" ||
     success.statusLine.length > MAX_STATUS_LINE_CHARACTERS
   ) {
-    throw new TypeError("malformed host_status result")
+    throw new TypeError(`malformed ${BRIDGE_STATUS_TOOL} result`)
   }
   return { ok: true, statusLine: success.statusLine }
 }

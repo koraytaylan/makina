@@ -192,4 +192,4 @@ function pickedRun(
 }
 
 export type { EngineReply, PickedRun }
-export { askStep, opensPicker, pickedRun }
+export { ALTERNATE_BASE_BRANCH, askStep, CONCURRENCY_CHOICES, opensPicker, pickedRun }

@@ -2,17 +2,24 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
-import { CLAUDE_COMMAND_CATALOG, MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import {
+  CLAUDE_COMMAND_CATALOG,
+  commandLabel,
+  MODEL_COMMAND_NAME,
+} from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import {
   APPROVE_COMMAND_NAME,
+  BASE_BRANCH_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
+  CONFIG_EDIT_KEYS,
   CONFIRM_FLAG,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { REPEAT, repeatSequentially } from "../src/sequential.ts"
 import {
@@ -79,7 +86,7 @@ test("the catalog names exactly the Phase 4 mod commands, and the confirmation f
     CONFIG_COMMAND_NAME,
     MODEL_COMMAND_NAME,
     MODEL_RESET_COMMAND_NAME,
-    "makina",
+    SUMMARY_COMMAND_NAME,
   ])
   expect(CONFIRM_FLAG).toBe("--yes")
 })
@@ -92,21 +99,21 @@ test("an unknown command name is refused as unknown-command and runs nothing", a
 
 test("/makina reports that a checkout without plans has none yet", async () => {
   const root = await repository(scratch)
-  expect(textOf(await command(root, "makina"))).toBe(NO_PLANS_TEXT)
+  expect(textOf(await command(root, SUMMARY_COMMAND_NAME))).toBe(NO_PLANS_TEXT)
 })
 
 test("/makina refuses arguments other than a page number, and a page it does not have", async () => {
   const root = await repository(scratch)
-  expect(reasonOf(await command(root, "makina", "--json"))).toBe("command-failed")
-  const zero = await command(root, "makina", "0")
+  expect(reasonOf(await command(root, SUMMARY_COMMAND_NAME, "--json"))).toBe("command-failed")
+  const zero = await command(root, SUMMARY_COMMAND_NAME, "0")
   expect(reasonOf(zero)).toBe("command-failed")
   expect(zero).toMatchObject({ message: expect.stringContaining('unexpected argument "0"') })
-  const missing = await command(root, "makina", "2")
+  const missing = await command(root, SUMMARY_COMMAND_NAME, "2")
   expect(reasonOf(missing)).toBe("command-failed")
   expect(missing).toMatchObject({
     message: expect.stringContaining("no page 2; the last page is 1"),
   })
-  expect(textOf(await command(root, "makina", "1"))).toBe(NO_PLANS_TEXT)
+  expect(textOf(await command(root, SUMMARY_COMMAND_NAME, "1"))).toBe(NO_PLANS_TEXT)
 })
 
 test("/makina <page> shows each page of a checkout too large for one reply, and every plan appears once", async () => {
@@ -118,7 +125,7 @@ test("/makina <page> shows each page of a checkout too large for one reply, and 
     if (attempt === PAGED_PLAN_COUNT) {
       throw new Error("the paged summary never reaches its last page")
     }
-    const text = textOf(await command(root, "makina", page))
+    const text = textOf(await command(root, SUMMARY_COMMAND_NAME, page))
     pages.push(text)
     const next = text.match(NEXT_PAGE_POINTER)
     if (next === null) {
@@ -147,7 +154,7 @@ test("/makina <page> shows each page of a checkout too large for one reply, and 
   }
   expect(shownBefore).toBe(PAGED_PLAN_COUNT)
   expect(new Set(slugs).size).toBe(PAGED_PLAN_COUNT)
-  const past = await command(root, "makina", String(pages.length + 1))
+  const past = await command(root, SUMMARY_COMMAND_NAME, String(pages.length + 1))
   expect(past).toMatchObject({
     message: expect.stringContaining(
       `no page ${pages.length + 1}; the last page is ${pages.length}`,
@@ -157,8 +164,8 @@ test("/makina <page> shows each page of a checkout too large for one reply, and 
 
 test("each mod command's usage line names its arguments as the catalog spells them", async () => {
   const root = await repository(scratch)
-  expect(textOf(await command(root, CONFIG_COMMAND_NAME, "base_branch"))).toBe(
-    "Usage: /makina-config <base_branch|land_strategy|concurrency> <value>",
+  expect(textOf(await command(root, CONFIG_COMMAND_NAME, BASE_BRANCH_CONFIG_KEY))).toBe(
+    `Usage: /${CONFIG_COMMAND_NAME} <${CONFIG_EDIT_KEYS.join("|")}> <value>`,
   )
   expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect"))).toBe(
     "Usage: /makina-model <role> <model-and-effort or inherit>",
@@ -172,7 +179,7 @@ test("each mod command's usage line names its arguments as the catalog spells th
   expect(await command(root, MODEL_RESET_COMMAND_NAME, "extra")).toMatchObject({
     message: expect.stringContaining("usage: /makina-model-reset [--yes]"),
   })
-  expect(await command(root, "makina", "1 2")).toMatchObject({
+  expect(await command(root, SUMMARY_COMMAND_NAME, "1 2")).toMatchObject({
     message: expect.stringContaining("usage: /makina [page]"),
   })
 })
@@ -180,7 +187,7 @@ test("each mod command's usage line names its arguments as the catalog spells th
 test("/makina names a page number too large for a number as the person typed it", async () => {
   const root = await repository(scratch)
   const digits = "1".repeat(DIGITS_TOO_LARGE_FOR_A_NUMBER)
-  const refused = await command(root, "makina", digits)
+  const refused = await command(root, SUMMARY_COMMAND_NAME, digits)
   expect(reasonOf(refused)).toBe("command-failed")
   expect(refused).toMatchObject({
     message: expect.stringContaining(`no page ${digits}; the last page is 1`),
@@ -207,7 +214,7 @@ test("the mod registers every catalog command with Claude Code when the main ses
 test("a mod command runs in the engine over the bridge and shows the engine's text", async () => {
   const root = await repository(scratch)
   const { ctx, calls } = modContext(root, engineFor(engineBridge(root)))
-  expect(await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })).toEqual({
+  expect(await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })).toEqual({
     text: NO_PLANS_TEXT,
   })
   expect(calls).toEqual([BRIDGE_COMMAND_TOOL])
@@ -216,8 +223,10 @@ test("a mod command runs in the engine over the bridge and shows the engine's te
 test("a failure to reach the engine is shown as one printable line in the reply and the toast", async () => {
   const root = await repository(scratch)
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error("engine\nis gone")))
-  const failed = await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })
-  expect(failed.text).toBe("makina /makina did not reach the engine: engine is gone")
+  const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
+  expect(failed.text).toBe(
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach the engine: engine is gone`,
+  )
   expect(toasts).toEqual([failed.text])
 })
 
@@ -225,9 +234,9 @@ test("a failure to reach the engine is bounded to the command text limit", async
   const root = await repository(scratch)
   const longError = "e".repeat(MAX_COMMAND_TEXT_CHARS * 2)
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error(longError)))
-  const failed = await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })
+  const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
-  expect(failed.text).toContain("/makina did not reach the engine: eee")
+  expect(failed.text).toContain(`/${SUMMARY_COMMAND_NAME} did not reach the engine: eee`)
   expect(toasts).toHaveLength(1)
 })
 
@@ -237,13 +246,13 @@ test("an engine reply longer than the command text limit is bounded before the m
   const { ctx } = modContext(root, () =>
     Promise.resolve({ content: [{ type: "text", text: oversized }] }),
   )
-  const shown = await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })
+  const shown = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(shown.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
 })
 
 test("a command failure outside its refusals is bounded to the command text limit", async () => {
   const root = await repository(scratch)
-  const failed = await command(root, "makina", "z".repeat(MAX_COMMAND_TEXT_CHARS * 2))
+  const failed = await command(root, SUMMARY_COMMAND_NAME, "z".repeat(MAX_COMMAND_TEXT_CHARS * 2))
   if (failed.ok) {
     throw new Error("expected a refusal")
   }
@@ -261,7 +270,7 @@ test("a mod command shows the engine's refusal, or a failure to reach it, as its
   })
   expect(refused.text).toBe(UNAUTHORIZED_MESSAGE)
   const unreachable = modContext(root, () => Promise.reject(new Error("engine is gone")))
-  const failed = await commandRunHandler(hooks, "makina")(unreachable.ctx, { args: "" })
-  expect(failed.text).toContain("/makina did not reach the engine: engine is gone")
+  const failed = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(unreachable.ctx, { args: "" })
+  expect(failed.text).toContain(`/${SUMMARY_COMMAND_NAME} did not reach the engine: engine is gone`)
   expect(await configFile(root)).toBeUndefined()
 })

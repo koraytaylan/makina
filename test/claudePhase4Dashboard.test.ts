@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { registeredTask } from "../src/checkpoint.ts"
+import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import { command, repository, textOf } from "./claudeBridgeHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -67,7 +68,7 @@ test("/makina summarizes an idle checkout whose plan has no run", () =>
   withStateHome("claude-phase4-dashboard-idle-", async () => {
     const root = await repository(scratch)
     await publishPlan(root)
-    const [header, plan, extra] = textOf(await command(root, "makina")).split("\n")
+    const [header, plan, extra] = textOf(await command(root, SUMMARY_COMMAND_NAME)).split("\n")
     expect(header).toBe("Makina: idle; no run is live; 1 plan.")
     expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
     expect(plan).toMatch(IDLE_PLAN_LINE)
@@ -80,7 +81,7 @@ test("/makina summarizes a running checkout with its live run, progress and run 
     const root = await repository(scratch)
     await publishPlan(root)
     await startRun(root)
-    const [header, plan, extra] = textOf(await command(root, "makina")).split("\n")
+    const [header, plan, extra] = textOf(await command(root, SUMMARY_COMMAND_NAME)).split("\n")
     expect(header).toBe("Makina: 1 run live; 1 plan.")
     expect(plan).toMatch(RUNNING_PLAN_LINE)
     expect(plan).toMatch(ELAPSED_SUFFIX)
@@ -94,7 +95,7 @@ test("/makina warns about a plan document it cannot read and still summarizes th
     const planDocument = join(root, "docs", "plans", PLAN_SLUG, "PLAN.md")
     await chmod(planDocument, NO_ACCESS_MODE)
     try {
-      const [header, plan, extra] = textOf(await command(root, "makina")).split("\n")
+      const [header, plan, extra] = textOf(await command(root, SUMMARY_COMMAND_NAME)).split("\n")
       expect(header).toBe("Makina: idle; no run is live; 1 plan.")
       expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
       expect(plan).toContain("; run not started; progress 0/1 tasks; unreadable: ")

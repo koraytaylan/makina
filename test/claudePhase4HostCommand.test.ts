@@ -3,11 +3,16 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_ARGS_LENGTH } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
+import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
-import { APPROVE_COMMAND_NAME, CONFIG_COMMAND_NAME } from "../src/commandText.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  CONFIG_COMMAND_NAME,
+  SUMMARY_COMMAND_NAME,
+} from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import {
   bridgeCommand,
@@ -33,7 +38,7 @@ const scratch = scratchDirectories("claude-phase4-host-command-")
 test("host_command runs a command through the bridge and returns its text", async () => {
   const root = await repository(scratch)
   const bridge = engineBridge(root)
-  expect(textOf(await bridgeCommand(bridge, "makina", ""))).toBe(NO_PLANS_TEXT)
+  expect(textOf(await bridgeCommand(bridge, SUMMARY_COMMAND_NAME, ""))).toBe(NO_PLANS_TEXT)
   expect(textOf(await bridgeCommand(bridge, CONFIG_COMMAND_NAME, "concurrency 2"))).toBe(
     "concurrency set to 2.",
   )
@@ -59,7 +64,7 @@ test("host_command arguments whose text is not a string are invalid-arguments", 
     { tools: () => [], sessionId: undefined, signal: signal() },
     {
       name: BRIDGE_COMMAND_TOOL,
-      args: { name: "makina", args: 5, token: BRIDGE_TEST_TOKEN },
+      args: { name: SUMMARY_COMMAND_NAME, args: 5, token: BRIDGE_TEST_TOKEN },
       cancel: signal(),
     },
   )
@@ -76,7 +81,7 @@ test("an over-long host_command argument text is refused naming the command and 
   expect(await bridgeCommand(engineBridge(root), CONFIG_COMMAND_NAME, overLong)).toEqual({
     ok: false,
     reason: "invalid-arguments",
-    message: `refused: makina /makina-config arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+    message: `refused: ${commandLabel(CONFIG_COMMAND_NAME)} arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
   })
 })
 
@@ -102,7 +107,7 @@ test("an over-long host_command text is named as too long even with an extra key
   expect(parseHostCommandResult(parseToolPayload(withExtraKey))).toEqual({
     ok: false,
     reason: "invalid-arguments",
-    message: `refused: makina /makina-config arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+    message: `refused: ${commandLabel(CONFIG_COMMAND_NAME)} arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
   })
   const emptyName = await routeCall(engineBridge(root), context, {
     name: BRIDGE_COMMAND_TOOL,
@@ -146,12 +151,15 @@ test("the mod denies a model-origin call to host_command, which no model turn ma
 
 test("a refusal that echoes control characters from the argument text prints them as spaces", async () => {
   const root = await repository(scratch)
-  const result = await runHostCommand({ projectDir: root }, "makina", "\u001bzz\nfake line")
+  const result = await runHostCommand(
+    { projectDir: root },
+    SUMMARY_COMMAND_NAME,
+    "\u001bzz\nfake line",
+  )
   expect(result).toEqual({
     ok: false,
     reason: "command-failed",
-    message:
-      'makina /makina did not run: unexpected argument " zz fake line"; usage: /makina [page]',
+    message: `${commandLabel(SUMMARY_COMMAND_NAME)} did not run: unexpected argument " zz fake line"; usage: /${SUMMARY_COMMAND_NAME} [page]`,
   })
 })
 
@@ -168,7 +176,7 @@ test("a successful reply keeps its line breaks and shows control characters in p
     join(plan, "tasks", "0101-widget.md"),
     "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
   )
-  const reply = await runHostCommand({ projectDir: root }, "makina", "")
+  const reply = await runHostCommand({ projectDir: root }, SUMMARY_COMMAND_NAME, "")
   if (!reply.ok) {
     throw new Error(`the summary was refused: ${reply.message}`)
   }
