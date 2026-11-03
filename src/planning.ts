@@ -2,6 +2,11 @@ import { createHash } from "node:crypto"
 import { mkdir, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
+import {
+  APPROVE_ON_OFFERING_HOST,
+  hasApprovalCommand,
+  noApprovalCommandClause,
+} from "./approvalWording.ts"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -466,16 +471,16 @@ function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
  * registers it, and no approval command on the direct host.
  */
 function approvalNext(toolCalling: ToolCalling, branch: string): string {
-  if (toolCalling === "direct") {
-    return `no approval command on this host; approve ${branch} on a host that offers one`
+  if (!hasApprovalCommand(toolCalling)) {
+    return `no approval command on this host; approve ${branch} ${APPROVE_ON_OFFERING_HOST}`
   }
   return `/makina; /makina-approve ${branch}`
 }
 
 /** The approval sentence of the ready milestone, with the same host split as `approvalNext`. */
 function approvalSentence(toolCalling: ToolCalling, branch: string): string {
-  if (toolCalling === "direct") {
-    return "This host has no approval command, so approve it on a host that offers one"
+  if (!hasApprovalCommand(toolCalling)) {
+    return `This host ${noApprovalCommandClause("it")}`
   }
   return `Approve with /makina-approve ${branch}`
 }

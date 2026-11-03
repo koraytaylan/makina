@@ -1,3 +1,4 @@
+import { hasApprovalCommand, noApprovalCommandClause } from "./approvalWording.ts"
 import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
@@ -29,8 +30,8 @@ function planToolCallingNote(toolCalling: ToolCalling): string {
 
 /** The host-specific relay step: the dashboard and approval commands exist only where the host registers them. */
 function relayStep(toolCalling: ToolCalling): string {
-  if (toolCalling === "direct") {
-    return "Relay the verified branch, plan summaries and review outcome here; this host has no approval command, so approve the batch on a host that offers one."
+  if (!hasApprovalCommand(toolCalling)) {
+    return `Relay the verified branch, plan summaries and review outcome here; this host ${noApprovalCommandClause("the batch")}.`
   }
   return "Relay the verified branch, plan summaries, review outcome, and /makina dashboard and /makina-approve commands here."
 }
