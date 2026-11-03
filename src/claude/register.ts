@@ -46,6 +46,7 @@ import { type ModLoopPorts, newDeliveryState, reportedText, runModLoop } from ".
 import type { ModHookContext, ModOn, Register } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 import { refreshProgressBand, registerProgressBand } from "./progressBandHook.ts"
+import { opensPicker, pickedRun } from "./settingsPicker.ts"
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
 const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
@@ -537,9 +538,31 @@ interface MainSession {
 }
 
 /**
+ * The outcome of one command run: the engine's answer to its arguments, or for a bare picker command
+ * the engine's answer to the arguments its dialog steps picked. Undefined when a step was dismissed.
+ */
+async function outcomeOfRun(
+  $: ModHookContext,
+  name: string,
+  args: string,
+  interactive: boolean,
+): Promise<CommandOutcome | undefined> {
+  const engineRun = (typed: string) => runCommandInEngine($, name, typed)
+  if (!opensPicker(name, args, interactive)) {
+    return engineRun(args)
+  }
+  const picked = await pickedRun(name, $, engineRun)
+  if (picked === undefined) {
+    return undefined
+  }
+  return "reply" in picked ? { ok: false, text: picked.reply } : engineRun(picked.args)
+}
+
+/**
  * Registers each makina command's run: a factory role refuses it, an interactive bare /makina opens
- * the dashboard pane, and any other run goes to the engine. Only a confirmed stop that wrote a marker
- * aborts the session's current turn.
+ * the dashboard pane, an interactive bare /makina-model or /makina-config opens its picker, and any
+ * other run goes to the engine. Only a confirmed stop that wrote a marker aborts the session's
+ * current turn.
  */
 function registerCommandRuns(on: ModOn, session: MainSession): void {
   for (const spec of CLAUDE_COMMAND_CATALOG) {
@@ -552,7 +575,10 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
       if (paneText !== undefined) {
         return { text: paneText }
       }
-      const outcome = await runCommandInEngine($, spec.name, e.args)
+      const outcome = await outcomeOfRun($, spec.name, e.args, session.interactive)
+      if (outcome === undefined) {
+        return { text: `${commandLabel(spec.name)} cancelled; nothing changed.` }
+      }
       $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
       // Only a confirmed stop that wrote a marker aborts the turn: the engine answers ok only for
       // such a stop, so an unconfirmed, refused or fully failed /makina-stop never interrupts work.

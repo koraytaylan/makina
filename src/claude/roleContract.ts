@@ -11,6 +11,9 @@ import type { McpToolCallResult } from "./contract.ts"
 
 export const CLAUDE_EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const
 
+/** The model aliases a Claude Code model reference may name, before its optional context suffix. */
+export const CLAUDE_MODEL_ALIASES = ["opus", "sonnet", "haiku", "fable"] as const
+
 /** The one-million-token context suffix a model pin may carry; the init model does not repeat it. */
 export const CONTEXT_WINDOW_SUFFIX = "[1m]"
 

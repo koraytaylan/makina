@@ -16,14 +16,11 @@ import { DASHBOARD_PANE_OPENED_TEXT } from "../src/claude/register.ts"
 import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardPlan } from "../src/dashboard.ts"
 import {
-  captureMod,
   command,
   commandRunHandler,
-  engineBridge,
-  engineFor,
-  modContext,
   passThrough,
   repository,
+  startMainSession as startSession,
   textOf,
 } from "./claudeBridgeHarness.ts"
 import { withStateHome } from "./env.ts"
@@ -166,19 +163,6 @@ test("the engine answers the pane argument with the encoded model of the checkou
       runs: { rows: [], empty: NO_LIVE_RUN_TEXT },
     })
   }))
-
-/** Starts the session the way Claude Code does, with its interactivity, and returns the mod's context. */
-async function startSession(root: string, interactive: boolean) {
-  const hooks = captureMod()
-  const fake = modContext(root, engineFor(engineBridge(root)))
-  const sessionStart = hooks.get("session.start") as (
-    ctx: typeof fake.ctx,
-    e: { readonly cwd: string; readonly isInteractive: boolean },
-    next: typeof passThrough,
-  ) => Promise<unknown>
-  await sessionStart(fake.ctx, { cwd: root, isInteractive: interactive }, passThrough)
-  return { hooks, fake }
-}
 
 test("an interactive /makina draws the dashboard pane and answers with its open line", () =>
   withStateHome("claude-dashboard-pane-open-", async () => {

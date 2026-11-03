@@ -7,6 +7,7 @@ import { excerpt } from "../excerpt.ts"
 import type { ModelGrammar } from "../sessionShapes.ts"
 import {
   CLAUDE_EFFORT_LEVELS,
+  CLAUDE_MODEL_ALIASES,
   type ClaudeEffort,
   type ClaudePin,
   CONTEXT_WINDOW_SUFFIX,
@@ -17,7 +18,7 @@ const CONTEXT_WINDOW_PATTERN = CONTEXT_WINDOW_SUFFIX.replace(/[.*+?^${}()|[\]\\]
 
 /** Claude model aliases and full ids, with the optional one-million-token context suffix. */
 const CLAUDE_MODEL_PATTERN = new RegExp(
-  `^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku|fable)(?:${CONTEXT_WINDOW_PATTERN})?$`,
+  `^(?:claude-[a-z0-9.-]+|${CLAUDE_MODEL_ALIASES.join("|")})(?:${CONTEXT_WINDOW_PATTERN})?$`,
   "u",
 )
 

@@ -3,7 +3,11 @@ import type {
   HostReplyArguments,
   HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import { BRIDGE_REPLY_TOOL, BRIDGE_STATUS_TOOL } from "../src/claude/bridgeProtocol.ts"
+import {
+  BRIDGE_COMMAND_TOOL,
+  BRIDGE_REPLY_TOOL,
+  BRIDGE_STATUS_TOOL,
+} from "../src/claude/bridgeProtocol.ts"
 import {
   type ModLoopExit,
   type ModLoopPorts,
@@ -105,6 +109,15 @@ export function run(
   )
 }
 
+/**
+ * The answers of the status refresh's calls, which draw no scripted poll: the idle status line, and an
+ * empty progress band reading (the band read asks the engine through host_command).
+ */
+const STATUS_REFRESH_REPLIES: Readonly<Record<string, Json>> = {
+  [BRIDGE_STATUS_TOOL]: toolResult({ ok: true, statusLine: IDLE_STATUS_LINE }),
+  [BRIDGE_COMMAND_TOOL]: toolResult({ ok: true, text: "" }),
+}
+
 /** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
 export function hookContext(
   polls: readonly Json[],
@@ -140,9 +153,9 @@ export function hookContext(
     },
     mcp: {
       call: (server: string, tool: string, args: Json) => {
-        // The status refresh's host_status answers an idle line without drawing on the scripted polls.
-        if (tool === BRIDGE_STATUS_TOOL) {
-          return Promise.resolve(toolResult({ ok: true, statusLine: IDLE_STATUS_LINE }))
+        const unscripted = STATUS_REFRESH_REPLIES[tool]
+        if (unscripted !== undefined) {
+          return Promise.resolve(unscripted)
         }
         calls.push({ server, tool, args })
         if (tool === BRIDGE_REPLY_TOOL) {
@@ -153,9 +166,8 @@ export function hookContext(
       },
     },
     ui: {
-      log: (text: string) => {
-        logs.push(text)
-      },
+      log: (text: string) => logs.push(text),
+      ask: () => Promise.reject(new Error("no dialog answered in this test")),
       toast: (text: string) => {
         toasts.push(text)
       },

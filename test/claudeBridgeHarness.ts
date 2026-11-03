@@ -230,6 +230,7 @@ export function modContext(
     },
     ui: {
       log: () => undefined,
+      ask: () => Promise.reject(new Error("no dialog answered in this test")),
       toast: (text: string) => {
         toasts.push(text)
       },
@@ -280,4 +281,20 @@ export function engineFor(bridge: BridgeContext) {
 /** Passes an event to the next hook unchanged. */
 export function passThrough<E>(event: E): Promise<unknown> {
   return Promise.resolve(event)
+}
+
+/**
+ * Starts a main-chat session the way Claude Code does, with its interactivity, over an engine
+ * bridge on `root`, and returns the captured hooks with the mod's context.
+ */
+export async function startMainSession(root: string, interactive: boolean) {
+  const hooks = captureMod()
+  const fake = modContext(root, engineFor(engineBridge(root)))
+  const sessionStart = hooks.get("session.start") as (
+    ctx: typeof fake.ctx,
+    e: { readonly cwd: string; readonly isInteractive: boolean },
+    next: typeof passThrough,
+  ) => Promise<unknown>
+  await sessionStart(fake.ctx, { cwd: root, isInteractive: interactive }, passThrough)
+  return { hooks, fake }
 }

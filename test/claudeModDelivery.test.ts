@@ -65,6 +65,7 @@ function deliveryHarness(
       log: (text: string) => {
         logs.push(text)
       },
+      ask: () => Promise.reject(new Error("no dialog answered in this test")),
       toast: (text: string) => {
         toasts.push(text)
       },

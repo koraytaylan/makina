@@ -107,9 +107,11 @@ interface ModUiPane {
   readonly isPlaced: boolean
 }
 
-/** UI services: `log` writes a line without starting a model turn; `toast` shows a transient notice; `status` pins the one-line status under the prompt, and `undefined` clears it. `open` and `panes` manage the mod's panes, `invalidate` redraws its render hooks, and `resolve` hands a render hook its element table. */
+/** UI services: `log` writes a line without starting a model turn, and `ask` asks a choice dialog; `toast` shows a transient notice; `status` pins the one-line status under the prompt, and `undefined` clears it. `open` and `panes` manage the mod's panes, `invalidate` redraws its render hooks, and `resolve` hands a render hook its element table. */
 interface ModUi {
   log: (text: string, options: { readonly to: "transcript" }) => void
+  /** Asks one question with 2-4 option labels; the person's pick or typed text resolves, a dismissal rejects. */
+  ask: (question: string, options: readonly string[]) => Promise<string>
   toast: (text: string) => void
   status: (text: string | undefined) => void
   open: (pane: { readonly id: string; readonly title: string }) => Promise<ModUiOpenResult>
