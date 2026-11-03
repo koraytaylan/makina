@@ -38,7 +38,7 @@ import { CHECKOUT, CONFINEMENT, DEVELOPER_RULES, TOKEN } from "./claudeRoleHarne
 const STATE_DIR = "/state/role"
 const RULE_REFUSAL =
   "refused: role rule 0 must name an action, a resource and an allow or deny effect"
-const BRIDGE_REFUSAL = "refused: role developer needs a loopback bridge URL and a bearer token"
+const BRIDGE_REFUSAL = "refused: role developer needs a loopback connection URL and a bearer token"
 /** The hook settings the role flags carry: one PreToolUse group of command hooks. */
 interface PreToolUseSettings {
   hooks: Record<string, { matcher: string; hooks: Record<string, unknown>[] }[]>

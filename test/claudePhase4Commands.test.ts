@@ -223,35 +223,35 @@ test("a mod command runs in the engine over the bridge and shows the engine's te
   expect(calls).toEqual([BRIDGE_COMMAND_TOOL])
 })
 
-test("a failure to reach the engine is shown as one printable line in the reply and the toast", async () => {
+test("a failure to reach Claude Code is shown as one printable line in the reply and the toast", async () => {
   const root = await repository(scratch)
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error("engine\nis gone")))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text).toBe(
-    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach the engine: engine is gone`,
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: engine is gone`,
   )
   expect(toasts).toEqual([failed.text])
 })
 
-test("a reply the mod cannot read is shown as a failure to reach the engine, without the bridge tool name", async () => {
+test("a reply the mod cannot read is shown as a failure to reach Claude Code, without the internal tool name", async () => {
   const root = await repository(scratch)
   const malformed = { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] }
   const { ctx, toasts } = modContext(root, () => Promise.resolve(malformed))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text).toStartWith(
-    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach the engine: `,
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: `,
   )
   expect(failed.text).not.toContain(BRIDGE_COMMAND_TOOL)
   expect(toasts).toEqual([failed.text])
 })
 
-test("a failure to reach the engine is bounded to the command text limit", async () => {
+test("a failure to reach Claude Code is bounded to the command text limit", async () => {
   const root = await repository(scratch)
   const longError = "e".repeat(MAX_COMMAND_TEXT_CHARS * 2)
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error(longError)))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
-  expect(failed.text).toContain(`/${SUMMARY_COMMAND_NAME} did not reach the engine: eee`)
+  expect(failed.text).toContain(`/${SUMMARY_COMMAND_NAME} did not reach Claude Code: eee`)
   expect(toasts).toHaveLength(1)
 })
 
@@ -286,6 +286,8 @@ test("a mod command shows the engine's refusal, or a failure to reach it, as its
   expect(refused.text).toBe(UNAUTHORIZED_MESSAGE)
   const unreachable = modContext(root, () => Promise.reject(new Error("engine is gone")))
   const failed = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(unreachable.ctx, { args: "" })
-  expect(failed.text).toContain(`/${SUMMARY_COMMAND_NAME} did not reach the engine: engine is gone`)
+  expect(failed.text).toContain(
+    `/${SUMMARY_COMMAND_NAME} did not reach Claude Code: engine is gone`,
+  )
   expect(await configFile(root)).toBeUndefined()
 })

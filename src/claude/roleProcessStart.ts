@@ -243,7 +243,9 @@ export async function startSession(
   // A record another live engine supervises is left untouched, so this start must not run beside it.
   if ((await reapRecordedRoleProcess(spec.stateDir)) === "owned") {
     throw new Error(
-      asRefusal(`role session ${spec.sessionId} is still supervised by another live engine`),
+      asRefusal(
+        `role session ${spec.sessionId} is still supervised by another live Claude Code process`,
+      ),
     )
   }
   // Read only after the previous process is reaped, since that process may still be persisting its transcript.

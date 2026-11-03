@@ -46,9 +46,9 @@ const ROLE_HTTP_STATUS = {
 } as const
 
 /** Refusal text of a request that has no session header matching its token's role. */
-const SESSION_MISMATCH_MESSAGE = "session header does not match this bridge token"
+const SESSION_MISMATCH_MESSAGE = "session header does not match this connection key"
 /** Refusal text of a request to any route other than the role MCP route. */
-const NOT_FOUND_MESSAGE = "no such bridge route"
+const NOT_FOUND_MESSAGE = "no such connection route"
 /** Refusal text of a method other than POST on the MCP route. */
 const METHOD_MESSAGE = "the role endpoint accepts POST only"
 /** Refusal text of a request over the role's in-flight bound. */

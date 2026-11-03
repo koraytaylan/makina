@@ -118,9 +118,7 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
     throw new Error(asRefusal(`${path} is missing`))
   }
   if (sha256Hex(bytes) !== digest) {
-    throw new Error(
-      asRefusal("role rules file does not match the digest the engine sealed it with"),
-    )
+    throw new Error(asRefusal("role rules file does not match the digest Makina sealed it with"))
   }
   const value = parseJsonText(bytes.toString("utf8"))
   if (value === undefined) {

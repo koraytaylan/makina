@@ -162,7 +162,7 @@ test("a start is refused while another live engine supervises the session's reco
     await mkdir(spec.stateDir, { recursive: true })
     await writeFile(join(spec.stateDir, PID_RECORD_FILE), record)
     expect(await startRejection(root, spec)).toBe(
-      `refused: role session ${SESSION_ID} is still supervised by another live engine`,
+      `refused: role session ${SESSION_ID} is still supervised by another live Claude Code process`,
     )
     expect(await readFile(join(spec.stateDir, PID_RECORD_FILE), "utf8")).toBe(record)
     expect(await treeSnapshot(spec.stateDir)).toEqual([PID_RECORD_FILE])

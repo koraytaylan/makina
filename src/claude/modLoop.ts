@@ -113,7 +113,7 @@ async function pollCycle(
       // The credential changed under this loop; the next cycle reads the file again.
       session.token = undefined
     }
-    throw new Error(`engine refused the poll (${polled.reason}): ${polled.message}`)
+    throw new Error(`Claude Code refused the connection check: ${polled.message}`)
   }
   if (polled.superseded) {
     return "superseded"
@@ -137,34 +137,22 @@ async function deliverFrom(
   items: readonly HostRequest[],
   token: string,
 ): Promise<ModLoopExit | undefined> {
-  const outcome = await findSequentially<HostRequest, ModLoopExit | RefusedReply>(
+  const refusal = await findSequentially<HostRequest, ModLoopExit | BridgeRefusal>(
     items,
     async (item) => {
       if (options.signal.aborted) {
         return "aborted"
       }
-      const refusal = await deliver(options.ports, session.delivery, item, token)
-      if (refusal === undefined) {
-        return
-      }
-      return { id: item.id, refusal }
+      return await deliver(options.ports, session.delivery, item, token)
     },
   )
-  if (outcome === undefined || typeof outcome === "string") {
-    return outcome
+  if (refusal === undefined || typeof refusal === "string") {
+    return refusal
   }
-  if (outcome.refusal.reason === "unauthorized") {
+  if (refusal.reason === "unauthorized") {
     session.token = undefined
   }
-  throw new Error(
-    `engine refused the reply for ${outcome.id} (${outcome.refusal.reason}): ${outcome.refusal.message}`,
-  )
-}
-
-/** A host_reply the server refused, with the id of the item it refused. */
-interface RefusedReply {
-  readonly id: string
-  readonly refusal: BridgeRefusal
+  throw new Error(`Claude Code did not accept an answer to a request: ${refusal.message}`)
 }
 
 /**
@@ -287,7 +275,7 @@ async function recoverFromFailure(
     failures.malformed += 1
     if (failures.malformed === MAX_MALFORMED_POLL_REPLIES) {
       options.ports.report(
-        `received unreadable replies too many times in a row (${reportedText(errorMessage(error))}); reload the plugin to reconnect`,
+        `Claude Code sent unreadable results too many times in a row: ${reportedText(errorMessage(error))}; reload the plugin to reconnect`,
       )
       return "malformed"
     }

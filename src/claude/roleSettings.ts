@@ -100,7 +100,9 @@ function canonicalRolePath(spec: RoleSpec, label: string, path: string): string 
  */
 function roleFlags(spec: RoleSpec): RoleFlags {
   if (!isLoopbackUrl(spec.bridge.url) || spec.bridge.token.length === 0) {
-    throw new Error(asRefusal(`role ${spec.title} needs a loopback bridge URL and a bearer token`))
+    throw new Error(
+      asRefusal(`role ${spec.title} needs a loopback connection URL and a bearer token`),
+    )
   }
   // A spawn cwd inside the plugin's code would hand the role the hook and its modules: the file tools and the
   // confined shell both reach that tree through the checkout, so such a role never starts. The cwd is judged

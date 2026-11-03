@@ -54,7 +54,7 @@ test("a failed session-end settle is reported on the transcript", async () => {
     intervalMs: POLL_INTERVAL_MS,
   })
   expect(ctx.logs).toEqual([
-    "makina: could not close the connection to Claude Code at session end: transport gone",
+    "makina: could not close the connection to Claude Code as the session closed: transport gone",
   ])
 })
 
@@ -63,7 +63,7 @@ test("a refused session-end settle is reported on the transcript with its reason
   const refused = toolResult({
     ok: false,
     reason: "unauthorized",
-    message: "refused: bridge credential rejected",
+    message: "refused: the connection key was rejected",
   })
   const ctx = hookContext([CLOSED, refused])
   await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
@@ -78,7 +78,7 @@ test("a refused session-end settle is reported on the transcript with its reason
   })
   expect(ctx.calls).toHaveLength(2)
   expect(ctx.logs).toEqual([
-    "makina: could not close the connection to Claude Code at session end: bridge credential rejected",
+    "makina: could not close the connection to Claude Code as the session closed: the connection key was rejected",
   ])
 })
 

@@ -86,7 +86,7 @@ function untrackRoleProcess(role: RoleProcess): void {
 async function writePidRecord(stateDir: string, record: Omit<PidRecord, "owner">): Promise<void> {
   const self = await processIdentity(process.pid)
   if (self === undefined) {
-    throw new Error(asRefusal("engine process has no identity to record its roles under"))
+    throw new Error(asRefusal("Claude Code process has no identity to record its roles under"))
   }
   const owner: OwnerRecord = { pid: process.pid, startTime: self.startTime }
   await writeFileAtomic(pidRecordPath(stateDir), JSON.stringify({ ...record, owner }), {

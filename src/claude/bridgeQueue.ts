@@ -60,7 +60,7 @@ function settleReply(state: QueueState, id: string): HostReplyResult {
 /** Answers one host_reply: the refusal for a closed queue, otherwise the ack. */
 function reply(state: QueueState, args: ReplyRequest): HostReplyResult {
   if (state.closed) {
-    return bridgeRefusal("closed", "the bridge is closed")
+    return bridgeRefusal("closed", "the connection to Claude Code is closed")
   }
   return settleReply(state, args.id)
 }
@@ -97,7 +97,7 @@ function nextRequestId(): string {
  */
 function enqueue(state: QueueState, payload: HostRequestPayload): EnqueueResult {
   if (state.closed) {
-    return bridgeRefusal("closed", "the bridge is closed")
+    return bridgeRefusal("closed", "the connection to Claude Code is closed")
   }
   if (!isHostRequestPayload(payload)) {
     return bridgeRefusal("invalid-arguments", "host request payload is not a known request kind")

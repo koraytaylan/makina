@@ -21,16 +21,16 @@ import {
 /** The status line host_status answers with, or the refusal that replaced it. */
 type HostStatusLine = { readonly ok: true; readonly statusLine: string } | BridgeRefusal
 
-/** What a reply the mod cannot read shows instead of the tool name, which the person never calls. */
-const MALFORMED_REPLY_TEXT = "malformed engine reply"
+/** What an unreadable result says in the transcript; the person never sees the tool name it came from. */
+const MALFORMED_REPLY_TEXT = "a result in an unexpected shape"
 
 /** Validates one queued request as host_poll delivers it. */
 function parseRequest(value: unknown): HostRequest {
   if (!isPlainRecord(value) || typeof value.id !== "string") {
-    throw new TypeError("malformed host request")
+    throw new TypeError("a request in an unexpected shape")
   }
   if (!isBridgeJson(value.payload)) {
-    throw new TypeError("malformed host request")
+    throw new TypeError("a request in an unexpected shape")
   }
   return { id: value.id, payload: value.payload }
 }
@@ -39,7 +39,7 @@ function parseRequest(value: unknown): HostRequest {
 function parseRefusal(value: Record<string, unknown>): BridgeRefusal {
   const reason = BRIDGE_REFUSAL_REASONS.find((candidate) => candidate === value.reason)
   if (reason === undefined || typeof value.message !== "string") {
-    throw new TypeError("malformed bridge refusal")
+    throw new TypeError("a refusal in an unexpected shape")
   }
   return bridgeRefusal(reason, value.message)
 }

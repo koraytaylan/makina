@@ -150,7 +150,7 @@ function answerControl(session: Session, line: RoleControlLine): void {
   }
   const waiter = session.controls.get(line.requestId)
   if (waiter === undefined) {
-    failSession(session, "role control response answers no request the engine sent")
+    failSession(session, "role control response answers no request Claude Code sent")
     return
   }
   session.controls.delete(line.requestId)

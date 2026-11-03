@@ -55,7 +55,7 @@ import { refreshProgressBand, registerProgressBand } from "./progressBandHook.ts
 import { opensPicker, pickedRun } from "./settingsPicker.ts"
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
-const BRIDGE_DENY_MESSAGE = `This is an internal ${PRODUCT_NAME} bridge tool reserved for the ${PRODUCT_NAME} mod.`
+const BRIDGE_DENY_MESSAGE = `This ${PRODUCT_NAME} tool is used only by the ${PRODUCT_NAME} mod itself.`
 
 /** Refusal of a mod command run from a factory role, which only the main chat may run. */
 function mainChatOnlyRefusal(name: string): string {
@@ -154,7 +154,7 @@ async function runCommandInEngine(
     return {
       ok: false,
       text: printableExcerpt(
-        `${commandLabel(name)} did not reach the engine: ${errorMessage(error)}`,
+        `${commandLabel(name)} did not reach Claude Code: ${errorMessage(error)}`,
         MAX_COMMAND_TEXT_CHARS,
       ),
     }
@@ -222,7 +222,7 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
     const model = parsePaneModel(outcome.text)
     if (model === undefined) {
       paneHolder().state = PANE_UNREADABLE_TEXT
-      return "the engine's reply is not a pane model"
+      return "Claude Code sent dashboard data that cannot be read"
     }
     paneHolder().state = model
     return undefined
@@ -434,7 +434,10 @@ async function settleHeldPoll($: ModHookContext, signal: AbortSignal): Promise<v
     failure = reportedText(errorMessage(error))
   }
   if (failure !== undefined) {
-    logTranscript($, `could not close the connection to Claude Code at session end: ${failure}`)
+    logTranscript(
+      $,
+      `could not close the connection to Claude Code as the session closed: ${failure}`,
+    )
   }
 }
 
@@ -588,11 +591,11 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
 async function readBridgeToken($: ModHookContext): Promise<string> {
   const token = (await $.fs.read(`${$.plugin.root}/${BRIDGE_TOKEN_RELATIVE_PATH}`)).trim()
   if (token === "") {
-    throw new Error("the Claude Code connection credential file is empty")
+    throw new Error("the Claude Code connection key file is empty")
   }
   if (token.length > MAX_BRIDGE_TOKEN_LENGTH) {
     throw new Error(
-      `the Claude Code connection credential file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+      `the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
     )
   }
   return token

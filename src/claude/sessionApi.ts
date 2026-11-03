@@ -107,9 +107,7 @@ function fitPayloadText(kind: "report" | "notice", text: string): string {
 function publishPayload(payload: HostRequestPayload, label: string): void {
   const bytes = encodedByteLength(payload)
   if (bytes > MAX_PAYLOAD_BYTES) {
-    throw refusal(
-      `${label} is ${bytes} bytes, over the ${MAX_PAYLOAD_BYTES} byte bridge payload bound`,
-    )
+    throw refusal(`${label} is ${bytes} bytes, over the ${MAX_PAYLOAD_BYTES} byte payload limit`)
   }
   boundRuntime().publish(payload)
 }
@@ -120,7 +118,7 @@ function isMainSession(context: SessionContext, sessionId: string): boolean {
 
 function mainTranscriptRefusal(method: string): Error {
   return refusal(
-    `the main session's ${method} is not readable by the Claude Code engine; only role sessions are prompted and read`,
+    `the main session's ${method} is not readable by Claude Code; only role sessions are prompted and read`,
   )
 }
 
@@ -155,7 +153,7 @@ function getSession(context: SessionContext, sessionId: string): SessionInfo {
 /** Accepts a move only to the checkout the role was bound to at create; nothing moves. */
 function moveSession(context: SessionContext, sessionId: string, directory: string): void {
   if (isMainSession(context, sessionId)) {
-    throw refusal("the main session is not moved by the Claude Code engine")
+    throw refusal("the main session is not moved by Claude Code")
   }
   const role = ownedRole(context, sessionId)
   if (directory !== role.checkout) {
@@ -176,7 +174,7 @@ function promptSession(
   signal: AbortSignal | undefined,
 ): Promise<{ id: string } | undefined> {
   if (hasAttachments(input)) {
-    throw refusal("the Claude Code engine does not forward prompt attachments")
+    throw refusal("Claude Code does not forward prompt attachments")
   }
   if (isMainSession(context, input.sessionID)) {
     // The mod submits a report as a prompt: it starts a turn when the chat is idle and queues otherwise.
@@ -240,7 +238,7 @@ function interruptSessionApi(
   signal: AbortSignal | undefined,
 ): Promise<void> {
   if (isMainSession(context, sessionId)) {
-    throw refusal("the main session's turn is interrupted through the mod, not the engine")
+    throw refusal("the main session's turn is interrupted through the mod, not Claude Code")
   }
   return interruptRoleTurn(ownedRole(context, sessionId), hostRequestSignal(signal))
 }

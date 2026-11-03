@@ -125,7 +125,7 @@ test("a refusal other than closed is retried and never delivers anything", async
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toEqual([])
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
-  expect(h.log.reports[0]).toContain("unauthorized")
+  expect(h.log.reports[0]).toContain("bad token")
 })
 
 test("malformed poll results are retried, and a malformed request delivers nothing", async () => {
@@ -157,8 +157,10 @@ test("a refused reply is reported, and the item is not applied or acked again", 
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.applied).toHaveLength(1)
   expect(h.log.replies).toHaveLength(1)
-  expect(h.log.reports[0]).toContain("unknown-id")
-  expect(h.log.reports[0]).toContain("engine refused the reply")
+  expect(h.log.reports[0]).toContain("no queued request has this id")
+  expect(h.log.reports[0]).toContain(
+    "Claude Code did not accept an answer to a request: no queued request has this id",
+  )
   expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 
@@ -176,7 +178,7 @@ test("a refused reply fails its cycle into backoff, so the redelivered item wait
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
   expect(h.log.applied).toEqual([NOTICE])
   expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT, EFFECT])
-  expect(h.log.reports[0]).toContain("unknown-id")
+  expect(h.log.reports[0]).toContain("no queued request has this id")
 })
 
 test("an unauthorized reply backs off and makina reads the credential file again before redelivering", async () => {
@@ -189,7 +191,7 @@ test("an unauthorized reply backs off and makina reads the credential file again
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
   expect(h.log.tokenReads).toBe(2)
   expect(h.log.applied).toEqual([NOTICE])
-  expect(h.log.reports[0]).toContain("unauthorized")
+  expect(h.log.reports[0]).toContain("bad token")
 })
 
 test("a missing credential is retried until it can be read", async () => {
@@ -241,7 +243,9 @@ test("an unauthorized poll makes the loop read the credential file again before 
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.polls.map((args) => args.token)).toEqual(["stale-token", "rotated-token"])
   expect(h.log.tokenReads).toBe(2)
-  expect(h.log.reports[0]).toContain("engine refused the poll (unauthorized)")
+  expect(h.log.reports[0]).toContain(
+    "Claude Code refused the connection check: the connection key is missing or wrong",
+  )
   expect(bridgeToolNamesIn(h.log.reports[0])).toEqual([])
 })
 

@@ -104,7 +104,7 @@ test("a failed reply write unloads once, aborts the run and rethrows the write f
     ),
     "run with a failed write",
   )
-  expect((error as Error).message).toBe("claude server could not write a reply: EPIPE")
+  expect((error as Error).message).toBe("the Claude Code server could not send an answer: EPIPE")
   expect(events.filter((event) => event === "sessions.dispose:start")).toHaveLength(1)
   expect(events).toContain("queue.close")
 })
@@ -134,7 +134,7 @@ test("an asynchronous write failure reported to the writer unloads once and reth
     ),
     "run with an asynchronous write failure",
   )
-  expect((error as Error).message).toBe("claude server could not write a reply: EPIPE")
+  expect((error as Error).message).toBe("the Claude Code server could not send an answer: EPIPE")
   expect(events.filter((event) => event === "sessions.dispose:start")).toHaveLength(1)
   expect(events).toContain("queue.close")
 })

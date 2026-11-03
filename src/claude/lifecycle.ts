@@ -135,7 +135,9 @@ async function serveUntilStopped(
   }
   await unload()
   if (writes.failure !== undefined) {
-    throw new Error(`claude server could not write a reply: ${errorMessage(writes.failure.error)}`)
+    throw new Error(
+      `the Claude Code server could not send an answer: ${errorMessage(writes.failure.error)}`,
+    )
   }
 }
 

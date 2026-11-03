@@ -136,7 +136,7 @@ test("a rules file with an unknown key is refused and keeps its content", async 
   expect(await readFile(tampered, "utf8")).toBe(body)
 })
 
-test("a rules file rewritten after the engine sealed it is refused, and its content is kept", async () => {
+test("a rules file rewritten after Makina sealed it is refused, and its content is kept", async () => {
   const f = await fixture(DEVELOPER_RULES)
   const widened = JSON.stringify({
     rules: [{ action: "*", resource: "*", effect: "allow" }],
@@ -148,7 +148,7 @@ test("a rules file rewritten after the engine sealed it is refused, and its cont
   expect(verdict).toMatchObject({
     decision: "deny",
     reason:
-      "refused: role enforcement failed: role rules file does not match the digest the engine sealed it with",
+      "refused: role enforcement failed: role rules file does not match the digest Makina sealed it with",
   })
   expect(await readFile(f.rulesPath, "utf8")).toBe(widened)
 })

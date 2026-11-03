@@ -14,7 +14,7 @@ const LOOP = "producer-loop"
 /** Refusal text of a payload that is not a known request kind. */
 const UNKNOWN_KIND_MESSAGE = "host request payload is not a known request kind"
 /** Refusal text of a closed queue. */
-const CLOSED_MESSAGE = "the bridge is closed"
+const CLOSED_MESSAGE = "the connection to Claude Code is closed"
 
 afterEach(closeQueues)
 
