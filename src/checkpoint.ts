@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs"
 import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import process from "node:process"
-import { STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
+import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
@@ -199,7 +199,7 @@ const STOP_SOURCE_SET: ReadonlySet<string> = new Set(STOP_SOURCES)
 const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
   dashboard: "the dashboard",
   chat: `/${STOP_PLAN_COMMAND_TEXT.name}`,
-  "kill-switch": "the /makina-stop kill switch",
+  "kill-switch": `the /${STOP_COMMAND_NAME} kill switch`,
 }
 
 /** Description for a legacy timestamp-only or unreadable marker; it still stops the run. */

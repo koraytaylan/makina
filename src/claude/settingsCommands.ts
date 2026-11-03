@@ -4,6 +4,7 @@
  * and reports an unchanged setting as a no-op without rewriting the file.
  */
 
+import { CONFIG_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../commandText.ts"
 import {
   loadFactoryConfig,
   MODEL_ROLES,
@@ -17,11 +18,9 @@ import { checkoutRoot } from "../dashboard.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
 import {
   argumentWords,
-  CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
   commandUsage,
   MODEL_COMMAND_NAME,
-  MODEL_RESET_COMMAND_NAME,
   parseConfirmation,
 } from "./commandCatalog.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"

@@ -1,5 +1,6 @@
 import type { DialogSelectOption } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { MODEL_RESET_COMMAND_NAME } from "../commandText.ts"
 import { compareCodeUnits } from "../compare.ts"
 import {
   loadFactoryConfig,
@@ -46,7 +47,7 @@ function modelResetCommand(): MakinaCommandSpec {
   return {
     id: "makina.model-reset",
     title: "Makina model reset",
-    slash: "makina-model-reset",
+    slash: MODEL_RESET_COMMAND_NAME,
     failureTitle: "Makina model reset failed",
     run: resetRoleModels,
   }

@@ -1,8 +1,19 @@
 /**
- * The name and help text of the two slash commands that both hosts define. The core registration in
- * plugin.ts and the Claude mod catalog (claude/commandCatalog.ts) read these, so each text is defined
- * once. Pure constants with no imports, so the mod can load them inside Claude's loader.
+ * The slash command names both hosts define (`/makina-stop`, `/makina-config` and `/makina-model-reset`),
+ * and the name and help text of the two commands whose text both hosts show (`/makina-init` and
+ * `/makina-stop-plan`). The core registration in plugin.ts, the OpenCode TUI and the Claude mod catalog
+ * (claude/commandCatalog.ts) read these, so each name and text is defined once. Pure constants with no
+ * imports, so the mod can load them inside Claude's loader.
  */
+
+/** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode, `--yes` on Claude Code. */
+const STOP_COMMAND_NAME = "makina-stop"
+
+/** `/makina-config`, the factory settings editor. */
+const CONFIG_COMMAND_NAME = "makina-config"
+
+/** `/makina-model-reset`, which removes every role model override. */
+const MODEL_RESET_COMMAND_NAME = "makina-model-reset"
 
 /** `/makina-init`, which the core registers and the mod catalog lists. */
 const INIT_COMMAND_TEXT = {
@@ -14,8 +25,13 @@ const INIT_COMMAND_TEXT = {
 /** `/makina-stop-plan`, which the core registers and the mod catalog lists. */
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
-  description:
-    "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every run in the checkout, confirmed in a dialog on OpenCode or with --yes on Claude Code.",
+  description: `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed in a dialog on OpenCode or with --yes on Claude Code.`,
 } as const
 
-export { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT }
+export {
+  CONFIG_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  MODEL_RESET_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+}

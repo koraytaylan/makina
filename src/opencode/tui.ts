@@ -4,6 +4,7 @@
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { CONFIG_COMMAND_NAME } from "../commandText.ts"
 import {
   isLandStrategy,
   parseFactoryConfig,
@@ -81,7 +82,7 @@ async function loadSettings(
   } catch (error) {
     await context.ui.dialog.alert({
       title: "factory.toml is invalid",
-      message: `${errorMessage(error)}\n\nFix the file and run /makina-config again.`,
+      message: `${errorMessage(error)}\n\nFix the file and run /${CONFIG_COMMAND_NAME} again.`,
     })
     return undefined
   }
@@ -230,7 +231,7 @@ export function setupTui(context: TuiContext): () => void {
     {
       id: "makina.config",
       title: "Makina factory settings",
-      slash: "makina-config",
+      slash: CONFIG_COMMAND_NAME,
       failureTitle: "Makina config failed",
       run: runConfig,
     },

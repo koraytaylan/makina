@@ -5,7 +5,13 @@
  * The module imports only that pure text module, so the mod can load it inside Claude's loader.
  */
 
-import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
+import {
+  CONFIG_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  MODEL_RESET_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../commandText.ts"
 
 /** One mod command as the mod registers it with Claude Code. */
 interface ClaudeCommandSpec {
@@ -14,17 +20,8 @@ interface ClaudeCommandSpec {
   readonly argumentHint?: string
 }
 
-/** The name of the stop command, which the mod also aborts the session's turn for. */
-const STOP_COMMAND_NAME = "makina-stop"
-
-/** The name of the model reset command. */
-const MODEL_RESET_COMMAND_NAME = "makina-model-reset"
-
 /** The name of the summary command, which its paging footer names. */
 const SUMMARY_COMMAND_NAME = "makina"
-
-/** The name of the factory settings command, which its usage line names. */
-const CONFIG_COMMAND_NAME = "makina-config"
 
 /** The name of the role model command, which its usage line names. */
 const MODEL_COMMAND_NAME = "makina-model"
@@ -109,13 +106,10 @@ export type { ClaudeCommandName, ClaudeCommandSpec }
 export {
   argumentWords,
   CLAUDE_COMMAND_CATALOG,
-  CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
   commandLabel,
   commandUsage,
   MODEL_COMMAND_NAME,
-  MODEL_RESET_COMMAND_NAME,
   parseConfirmation,
-  STOP_COMMAND_NAME,
   SUMMARY_COMMAND_NAME,
 }

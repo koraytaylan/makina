@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test"
 import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
-import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
+import {
+  CONFIG_COMMAND_NAME,
+  INIT_COMMAND_TEXT,
+  MODEL_RESET_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { startMakina } from "../src/plugin.ts"
 import { engineConfig } from "./claudeLifecycleFixtures.ts"
@@ -10,6 +16,13 @@ import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-command-text-")
+
+test("the shared kill-switch and settings command names keep the spelling both hosts register", () => {
+  expect(STOP_COMMAND_NAME).toBe("makina-stop")
+  expect(CONFIG_COMMAND_NAME).toBe("makina-config")
+  expect(MODEL_RESET_COMMAND_NAME).toBe("makina-model-reset")
+  expect(STOP_PLAN_COMMAND_TEXT.description).toContain("use /makina-stop to stop every run")
+})
 
 test("the shared stop-plan description names how /makina-stop confirms on each host, never an interactive kill switch", () => {
   const { description } = STOP_PLAN_COMMAND_TEXT

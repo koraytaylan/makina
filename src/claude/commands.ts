@@ -7,7 +7,7 @@
 
 import { basename } from "node:path"
 import { requestStop } from "../checkpoint.ts"
-import { STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
+import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines } from "../excerpt.ts"
@@ -27,7 +27,6 @@ import {
   commandLabel,
   commandUsage,
   parseConfirmation,
-  STOP_COMMAND_NAME,
   SUMMARY_COMMAND_NAME,
 } from "./commandCatalog.ts"
 import { isCommandName } from "./commandRegistry.ts"

@@ -1,4 +1,5 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import { STOP_COMMAND_NAME } from "../commandText.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { tryRepositoryRoot } from "../git.ts"
 import {
@@ -30,7 +31,7 @@ function registerStopCommand(context: TuiContext): void {
     {
       id: "makina.stop",
       title: "Makina stop relevant sessions and runs",
-      slash: "makina-stop",
+      slash: STOP_COMMAND_NAME,
       failureTitle: "Makina stop failed",
       run: runStop,
     },

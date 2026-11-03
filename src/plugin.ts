@@ -29,7 +29,7 @@ import {
   selfRepairIsLive,
   stopRequested,
 } from "./checkpoint.ts"
-import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
+import { INIT_COMMAND_TEXT, STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import {
   factoryConfigPath,
   loadFactoryConfig,
@@ -2426,8 +2426,7 @@ type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCommand {
   return {
     name: "makina-approve",
-    description:
-      "Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /makina-stop cancels them before anything lands.",
+    description: `Approve a reviewed planning branch by squash-merging its entire plan batch into the configured base branch, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /${STOP_COMMAND_NAME} cancels them before anything lands.`,
     execute: (input) => approvalCommand(dependencies, input),
   }
 }
@@ -2480,7 +2479,7 @@ async function approvalCommand(
   }
   const started = notify
     .notice(
-      `Makina plan approval started in the background${choice3}; /makina-stop cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
+      `Makina plan approval started in the background${choice3}; /${STOP_COMMAND_NAME} cancels its proofs before anything lands, and the report will arrive in this conversation when it settles.`,
     )
     .catch((error: unknown) => log(`plan approval notice failed: ${errorMessage(error)}`))
   ignoreRejection(

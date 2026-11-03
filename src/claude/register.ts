@@ -10,6 +10,7 @@
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
+import { STOP_COMMAND_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
@@ -38,12 +39,7 @@ import {
   parseToolPayload,
 } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
-import {
-  CLAUDE_COMMAND_CATALOG,
-  commandLabel,
-  parseConfirmation,
-  STOP_COMMAND_NAME,
-} from "./commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, commandLabel, parseConfirmation } from "./commandCatalog.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
