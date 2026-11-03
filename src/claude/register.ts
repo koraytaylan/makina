@@ -37,7 +37,12 @@ import {
   parseToolPayload,
 } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
-import { CLAUDE_COMMAND_CATALOG, parseConfirmation, STOP_COMMAND_NAME } from "./commandCatalog.ts"
+import {
+  CLAUDE_COMMAND_CATALOG,
+  commandLabel,
+  parseConfirmation,
+  STOP_COMMAND_NAME,
+} from "./commandCatalog.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
@@ -47,7 +52,7 @@ const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for
 
 /** Refusal of a mod command run from a factory role, which only the main chat may run. */
 function mainChatOnlyRefusal(name: string): string {
-  return `makina /${name} runs only in the main chat, not in a factory role`
+  return `${commandLabel(name)} runs only in the main chat, not in a factory role`
 }
 
 /** Transcript text of a loop that another poll superseded; the mod restarts it under a new id. */
@@ -121,7 +126,7 @@ async function runCommandInEngine(
   } catch (error) {
     return {
       ok: false,
-      text: printableText(`makina /${name} did not reach the engine: ${errorMessage(error)}`),
+      text: printableText(`${commandLabel(name)} did not reach the engine: ${errorMessage(error)}`),
     }
   }
 }

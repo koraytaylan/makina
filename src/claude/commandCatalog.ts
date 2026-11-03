@@ -100,12 +100,18 @@ function parseConfirmation(args: string): { readonly confirmed: boolean; readonl
   }
 }
 
+/** The label a mod command is named by in its outcomes, `makina /<name>`; the one spelling of it. */
+function commandLabel(name: string): string {
+  return `makina /${name}`
+}
+
 export type { ClaudeCommandName, ClaudeCommandSpec }
 export {
   argumentWords,
   CLAUDE_COMMAND_CATALOG,
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
+  commandLabel,
   commandUsage,
   MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,

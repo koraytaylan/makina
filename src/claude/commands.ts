@@ -24,6 +24,7 @@ import {
   CLAUDE_COMMAND_CATALOG,
   type ClaudeCommandName,
   CONFIRM_FLAG,
+  commandLabel,
   commandUsage,
   parseConfirmation,
   STOP_COMMAND_NAME,
@@ -212,7 +213,7 @@ async function runHostCommand(
     }
     return bridgeRefusal(
       "command-failed",
-      printableText(`/${name} did not run: ${refusalReason(errorMessage(error))}`),
+      printableText(`${commandLabel(name)} did not run: ${refusalReason(errorMessage(error))}`),
     )
   }
 }

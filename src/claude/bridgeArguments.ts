@@ -20,6 +20,7 @@ import {
   type PollRequest,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
+import { commandLabel } from "./commandCatalog.ts"
 import { isCommandName, MAX_COMMAND_NAME_LENGTH } from "./commandRegistry.ts"
 
 /** A host_command the parser refused: its reason, and the refusal text that names the command and says nothing ran. */
@@ -39,7 +40,7 @@ function commandRejection(
 ): CommandRejection {
   let subject = "makina command"
   if (isCommandName(name)) {
-    subject = `makina /${name}`
+    subject = commandLabel(name)
   }
   return { refusal, message: asRefusal(`${subject} ${detail}; nothing ran`) }
 }

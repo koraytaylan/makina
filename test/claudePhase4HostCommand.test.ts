@@ -150,7 +150,8 @@ test("a refusal that echoes control characters from the argument text prints the
   expect(result).toEqual({
     ok: false,
     reason: "command-failed",
-    message: '/makina did not run: unexpected argument " zz fake line"; usage: /makina [page]',
+    message:
+      'makina /makina did not run: unexpected argument " zz fake line"; usage: /makina [page]',
   })
 })
 

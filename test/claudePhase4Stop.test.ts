@@ -101,7 +101,9 @@ test("/makina-stop-plan for a plan that does not exist is refused and writes no 
   await withStateHome("phase4-stop-plan-", async () => {
     const refused = await command(root, "makina-stop-plan", "no-such-plan")
     expect(reasonOf(refused)).toBe("command-failed")
-    expect(refused.ok === false && refused.message).toContain("/makina-stop-plan did not run")
+    expect(refused.ok === false && refused.message).toContain(
+      "makina /makina-stop-plan did not run",
+    )
   })
 })
 
