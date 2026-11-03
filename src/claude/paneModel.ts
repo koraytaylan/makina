@@ -23,12 +23,11 @@ const PANE_REQUEST_ARGUMENT = "--pane"
 const MAX_PANE_ROWS = 8
 
 /**
- * Most characters one line of the pane keeps, the header included. With the row count it bounds the
- * model's text but not its encoded JSON: a quote or backslash takes two characters and a lone
- * surrogate six, so an escape-heavy model can pass the command text cap, which cuts it, and then
- * parsePaneModel refuses the cut text.
+ * Most characters one line of the pane keeps, the header included. The pane text is well formed before
+ * it is encoded, so a lone surrogate cannot expand to six characters, and at this bound even a model of
+ * quotes, which JSON doubles, stays under the command text cap.
  */
-const PANE_TEXT_CHARACTERS = 100
+const PANE_TEXT_CHARACTERS = 80
 
 /** One section of the pane: its rows, the text it shows with none, and the line that counts rows left out. */
 interface PaneSection {

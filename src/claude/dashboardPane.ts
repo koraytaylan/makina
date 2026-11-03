@@ -45,9 +45,14 @@ function section(rows: readonly string[], empty: string, noun: string): PaneSect
   return built
 }
 
+/** Pane text is well formed before encoding: a lone surrogate would expand to six characters under JSON. */
+function wellFormedRow(text: string): string {
+  return text.toWellFormed()
+}
+
 /** A plan's row: the summary's own plan line parts, bounded to one pane line. */
 function planRow(plan: DashboardPlan): string {
-  return printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS)
+  return wellFormedRow(printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS))
 }
 
 /** A live run's row: its slug, run state, progress, and run time and spend once known. */
@@ -59,14 +64,14 @@ function runRow(plan: DashboardPlan): string {
   if (plan.tokens !== undefined) {
     parts.push(formatTokenTotal(plan.tokens))
   }
-  return printableExcerpt(parts.join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS)
+  return wellFormedRow(printableExcerpt(parts.join(SUMMARY_SEPARATOR), PANE_TEXT_CHARACTERS))
 }
 
 /** The pane model of a checkout's loaded plans: the header, the plan rows and the live run rows. */
 function dashboardPaneModel(plans: readonly DashboardPlan[]): PaneModel {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution))
   return {
-    header: printableExcerpt(summaryHeader(plans), PANE_TEXT_CHARACTERS),
+    header: wellFormedRow(printableExcerpt(summaryHeader(plans), PANE_TEXT_CHARACTERS)),
     plans: section(plans.map(planRow), NO_PLANS_TEXT, "plan"),
     runs: section(live.map(runRow), NO_LIVE_RUN_TEXT, "run"),
   }

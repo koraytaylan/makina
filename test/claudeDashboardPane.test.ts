@@ -130,6 +130,16 @@ test("the encoded model fits the bridge reply cap even when every character is a
   expect(parsePaneModel(encoded)?.plans.rows).toHaveLength(MAX_PANE_ROWS)
 })
 
+test("a lone surrogate in a plan title is made well formed, so the model still fits the bridge reply cap", () => {
+  const lone = "\uD800".repeat(LONG_TEXT_LENGTH)
+  const plans = Array.from({ length: QUOTED_PLAN_COUNT }, (_, index) =>
+    numberedPlan(index + 1, { title: lone, execution: "running", elapsedMs: 1000 }),
+  )
+  const encoded = encodePaneModel(dashboardPaneModel(plans))
+  expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
+  expect(parsePaneModel(encoded)?.plans.rows).toHaveLength(MAX_PANE_ROWS)
+})
+
 test("a pane model survives encoding and parsing unchanged", () => {
   const model = dashboardPaneModel([planFixture({ execution: "running", elapsedMs: 5000 })])
   expect(parsePaneModel(encodePaneModel(model))).toEqual(model)
