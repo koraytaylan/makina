@@ -157,7 +157,12 @@ test("a lone surrogate in a plan title is made well formed, so the model still f
   )
   const encoded = encodePaneModel(dashboardPaneModel(plans))
   expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
-  expect(parsePaneModel(encoded)?.plans.rows).toHaveLength(MAX_PANE_ROWS)
+  // JSON escapes a lone surrogate as six characters, so an escape means the row was not made well formed.
+  expect(encoded).not.toContain("\\ud800")
+  const rows = parsePaneModel(encoded)?.plans.rows ?? []
+  expect(rows).toHaveLength(MAX_PANE_ROWS)
+  expect(rows.every((row) => row.isWellFormed())).toBe(true)
+  expect(rows[0]).toContain("\uFFFD")
 })
 
 test("a pane model survives encoding and parsing unchanged", () => {
