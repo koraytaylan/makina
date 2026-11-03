@@ -161,6 +161,9 @@ ${instructions}
 Research only the relevant code/APIs needed to make this task executable; assume agreed plan boundaries and interfaces, and report a concrete contradiction rather than rechecking the entire architecture or other packets. Do not edit any other file, delegate, run Git, or implement product code. The host commits your exact packet after you finish; return COMPLETE with its file and any unresolved blocker.`
 }
 
+/** The feasibility audit an architect review asks for; the review's choice and its type both name this one sentence. */
+const FEASIBILITY_AUDIT_RULE = "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, audit its baseline preflight witness against the host execution evidence above (actual command output) and the real sources without running anything yourself, and reject any witness whose output is missing, red or inconsistent with source, any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible." as const
+
 /**
  * Reviews share one machine-readable severity threshold but have disjoint scopes. Only
  * non-empty prior findings (`feedback`) frame a corrective pass; host execution
@@ -203,10 +206,10 @@ function planningReviewPrompt(
   }
   let choice4:
     | ""
-    | "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, audit its baseline preflight witness against the host execution evidence above (actual command output) and the real sources without running anything yourself, and reject any witness whose output is missing, red or inconsistent with source, any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible."
+    | typeof FEASIBILITY_AUDIT_RULE
   if (plan) {
     choice4 =
-      "Independently audit ## Feasibility for every runnable task: derive each acceptance boundary using the real sources and units, audit its baseline preflight witness against the host execution evidence above (actual command output) and the real sources without running anything yourself, and reject any witness whose output is missing, red or inconsistent with source, any incompatible combination, missing witness, or instruction that merely postpones a contradiction to implementation. Do not assume actionable-looking packets or an architect escalation make an impossible contract feasible."
+      FEASIBILITY_AUDIT_RULE
   } else {
     choice4 = ""
   }
