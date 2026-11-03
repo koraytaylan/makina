@@ -45,7 +45,7 @@ import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { dashboardPaneModel } from "./dashboardPane.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
-import { encodePaneModel, PANE_REQUEST_ARGUMENT } from "./paneModel.ts"
+import { encodePaneModel, PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
 import { progressBandReply } from "./progressBand.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
@@ -86,8 +86,7 @@ async function runInit(args: string, context: CommandContext): Promise<string> {
 }
 
 /** The refusal text of /makina-stop when no run or plan approval is live to stop. */
-const NOTHING_LIVE_TEXT =
-  "Nothing relevant is running; no Makina runs or plan approvals were stopped."
+const NOTHING_LIVE_TEXT = `Nothing relevant is running; no ${PANE_TITLE} runs or plan approvals were stopped.`
 
 /** One marker's report line, and whether its stop marker was written or its request failed. */
 interface StopLine {

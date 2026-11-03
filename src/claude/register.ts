@@ -510,7 +510,7 @@ async function applyRequest(
   if (!isHostRequestPayload(payload)) {
     logTranscript(
       $,
-      "an update from Makina was not recognized and was skipped; reload the plugin if this repeats",
+      `an update from ${PANE_TITLE} was not recognized and was skipped; reload the plugin if this repeats`,
     )
     return { handledBy: MOD_HANDLER, outcome: "unrecognized" }
   }
@@ -534,7 +534,7 @@ async function deliverKnownRequest(
     const submitted = await $.prompt.submit({ text: payload.text })
     if ("drop" in submitted) {
       const reason = excerpt(submitted.drop, MAX_DROP_REASON_CHARACTERS)
-      logTranscript($, `the report from Makina was not submitted: ${reason}`)
+      logTranscript($, `the report from ${PANE_TITLE} was not submitted: ${reason}`)
       return { handledBy: MOD_HANDLER, outcome: "dropped", reason }
     }
     return { handledBy: MOD_HANDLER, outcome: "submitted" }
@@ -568,7 +568,9 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
     parseToolPayload(await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token })),
   )
   if (!reply.ok) {
-    throw new Error(`Makina did not record the model and effort: ${REFUSED_CAUSES[reply.reason]}`)
+    throw new Error(
+      `${PANE_TITLE} did not record the model and effort: ${REFUSED_CAUSES[reply.reason]}`,
+    )
   }
   posted.key = key
 }

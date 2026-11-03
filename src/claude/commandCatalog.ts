@@ -23,6 +23,7 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
 import { INHERIT_MODEL } from "../modelPicker.ts"
+import { PANE_TITLE } from "./paneModel.ts"
 import { MODEL_EFFORT_SEPARATOR } from "./sessionModel.ts"
 
 /** One mod command as the mod registers it with Claude Code. */
@@ -63,7 +64,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: CONFIG_COMMAND_NAME,
-    description: `Show the Makina factory settings, or set ${configKeyList(" or ")}.`,
+    description: `Show the ${PANE_TITLE} factory settings, or set ${configKeyList(" or ")}.`,
     argumentHint: "[<setting> <value>]",
   },
   {
@@ -78,8 +79,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: SUMMARY_COMMAND_NAME,
-    description:
-      "Open the Makina dashboard pane in an interactive session, or summarize the Makina plans and runs as text.",
+    description: `Open the ${PANE_TITLE} dashboard pane in an interactive session, or summarize the ${PANE_TITLE} plans and runs as text.`,
     argumentHint: SUMMARY_ARGUMENT_HINT,
   },
 ] as const satisfies readonly ClaudeCommandSpec[]

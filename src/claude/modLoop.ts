@@ -28,6 +28,7 @@ import {
   type HostRequest,
 } from "./bridgeProtocol.ts"
 import { parseHostPollResult, parseHostReplyResult, parseToolPayload } from "./bridgeReplies.ts"
+import { PANE_TITLE } from "./paneModel.ts"
 
 /** Delay before the next poll after `failures` consecutive failures, capped. */
 function retryDelayMs(failures: number): number {
@@ -172,7 +173,9 @@ async function deliverFrom(
   if (refusal.reason === "unauthorized") {
     session.token = undefined
   }
-  throw new ReplyRefused(`a reply to Makina was not accepted: ${REFUSED_CAUSES[refusal.reason]}`)
+  throw new ReplyRefused(
+    `a reply to ${PANE_TITLE} was not accepted: ${REFUSED_CAUSES[refusal.reason]}`,
+  )
 }
 
 /**

@@ -44,6 +44,7 @@ import {
   SESSION_ID_FIELD,
 } from "./contract.ts"
 import type { McpRouter } from "./mcpProtocol.ts"
+import { PANE_TITLE } from "./paneModel.ts"
 import {
   type HostFactsResult,
   type MainSessionFactsStore,
@@ -91,7 +92,7 @@ function bridgeTool(
   }
   return {
     name,
-    description: `Internal bridge for the Makina mod: ${name}. Never call.`,
+    description: `Internal bridge for the ${PANE_TITLE} mod: ${name}. Never call.`,
     inputSchema,
   }
 }
