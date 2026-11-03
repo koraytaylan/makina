@@ -16,7 +16,7 @@ const PANE_ID = SUMMARY_COMMAND_NAME
 /** The tab label the pane opens with. */
 const PANE_TITLE = "Makina"
 
-/** The argument /makina takes from the mod to answer with the pane model instead of the text summary. */
+/** The argument the mod sends its internal request command to get the pane model; a typed /makina refuses it. */
 const PANE_REQUEST_ARGUMENT = "--pane"
 
 /** Most rows one section shows; the rest are counted in the section's overflow line. */

@@ -1,14 +1,14 @@
 /**
  * The progress band as the Claude Code mod draws it (P5-D2): the active run's plan, stage and task
  * counts as one bounded line, and a line naming unreadable plan state. The engine builds the model
- * (progressBand.ts) and answers the band request of /makina with it as JSON, or with null when no run
+ * (progressBand.ts) and answers the mod's band request with it as JSON, or with null when no run
  * is active; this module only encodes and parses it, so the mod can load it inside Claude's loader.
  */
 
 import { parseJsonTextOrError } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 
-/** The argument /makina takes from the mod to answer with the band model instead of the text summary. */
+/** The argument the mod sends its internal request command to get the band reading; a typed /makina refuses it. */
 const BAND_REQUEST_ARGUMENT = "--band"
 
 /** Most characters one line of the band keeps; the engine bounds its lines and the mod refuses longer ones. */
