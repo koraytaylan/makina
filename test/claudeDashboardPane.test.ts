@@ -5,6 +5,7 @@ import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel, NO_LIVE_RUN_TEXT } from "../src/claude/dashboardPane.ts"
+import { dashboardPaneTree } from "../src/claude/dashboardPaneView.tsx"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import {
@@ -461,4 +462,55 @@ test("a persistent pane failure over many status ticks writes one transcript lin
   await refreshOpenPane(ctx, signal)
   expect(logs).toHaveLength(LINES_AFTER_REARMED_FAILURE)
   expect(logs.at(-1)).toBe(`${PRODUCT_NAME}: dashboard pane not refreshed: panes gone`)
+})
+
+/** The drawn run row of the numbered plan, which the draw tests build with the same overrides. */
+function numberedRunRow(index: number): string {
+  return `000${index}-plan; run running; progress 0/1 tasks`
+}
+
+/** The drawn plan row of the numbered plan, with the status and progress the draw tests give it. */
+function numberedPlanRow(index: number): string {
+  return `000${index}-plan (Plan ${index}): Pending; run running; progress 0/1 tasks`
+}
+
+test("the pane draws a live run's row under the runs heading", () => {
+  const model = dashboardPaneModel([planFixture({ execution: "running" })])
+  expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
+    "Makina: 1 run live; 1 plan.",
+    "Plans",
+    "0001-add-widget (Add widget): Pending; run running; progress 0/1 tasks",
+    "Runs",
+    "0001-add-widget; run running; progress 0/1 tasks",
+  ])
+})
+
+test("an empty checkout draws the no-plans text and the no-run text under their headings", () => {
+  const model = dashboardPaneModel([])
+  expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
+    "Makina: idle; no run is live; 0 plans.",
+    "Plans",
+    NO_PLANS_TEXT,
+    "Runs",
+    NO_LIVE_RUN_TEXT,
+  ])
+})
+
+test("rows past the cap draw the overflow line under each section, after the rows shown", () => {
+  const plans = Array.from({ length: MAX_PANE_ROWS + 1 }, (_, index) =>
+    numberedPlan(index + 1, { execution: "running" }),
+  )
+  const model = dashboardPaneModel(plans)
+  const shownPlans = Array.from({ length: MAX_PANE_ROWS }, (_, index) => numberedPlanRow(index + 1))
+  const shownRuns = Array.from({ length: MAX_PANE_ROWS }, (_, index) => numberedRunRow(index + 1))
+  const pointer = `/${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`
+  expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
+    `Makina: ${MAX_PANE_ROWS + 1} runs live; ${MAX_PANE_ROWS + 1} plans.`,
+    "Plans",
+    ...shownPlans,
+    `1 plan not shown; ${pointer}`,
+    "Runs",
+    ...shownRuns,
+    `1 run not shown; ${pointer}`,
+  ])
 })
