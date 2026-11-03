@@ -25,6 +25,12 @@ import { registryKey, reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { BRIDGE_TEST_TOKEN, signal, toolResult } from "./claudeMcpHarness.ts"
 import { initTestRepository } from "./execution.ts"
 
+/** Handlers the mod registers, typed as the loader calls them. */
+type CommandRunHandler = (
+  ctx: ModHookContext,
+  event: { readonly args: string },
+) => Promise<{ readonly text: string }>
+
 const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
 const host = globalThis as typeof globalThis & Record<symbol, unknown>
 /** Prefix of the queue ids the suite seeds, standing in for the id a producer would issue. */
@@ -160,11 +166,6 @@ export function reasonOf(result: HostCommandResult): string {
   return result.reason
 }
 
-/** Handlers the mod registers, typed as the loader calls them. */
-export type CommandRunHandler = (
-  ctx: ModHookContext,
-  event: { readonly args: string },
-) => Promise<{ readonly text: string }>
 export type TurnStartHandler = (
   ctx: ModHookContext,
   event: { readonly turnId: string },
