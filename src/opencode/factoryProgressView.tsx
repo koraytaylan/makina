@@ -1,7 +1,13 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
-import { checkoutRoot, LIVE_RUN_STATES, RUN_STATE_LABELS, type RunState } from "../dashboard.ts"
+import {
+  checkoutRoot,
+  LIVE_RUN_STATES,
+  REASON_RUN_STATES,
+  RUN_STATE_LABELS,
+  type RunState,
+} from "../dashboard.ts"
 import { metricsLabel } from "../dashboardTaskStatus.ts"
 import { truncateReason } from "../dashboardWaves.ts"
 import {
@@ -14,13 +20,6 @@ import { formatRemaining } from "../progress.ts"
 import { invokingLocation } from "./tuiCommand.ts"
 
 const REFRESH_INTERVAL_MS = 1000
-/** Phases whose footer names the cause, so a stopped or unverifiable run is never unexplained. */
-const REASON_PHASES: ReadonlySet<RunState> = new Set([
-  "stopped",
-  "failed",
-  "interrupted",
-  "unverified",
-])
 /** Phases that need attention without being a failure: stop requested, stopped, interrupted or unverifiable. */
 const WARNING_PHASES: ReadonlySet<RunState> = new Set([
   "stopping",
@@ -170,7 +169,7 @@ function progressLabel(progress: FactoryProgressSnapshot): string {
     stage = ` · ${RUN_STATE_LABELS[progress.phase]}`
   }
   let reason: string
-  if (progress.reason && REASON_PHASES.has(progress.phase)) {
+  if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
     reason = ` · ${truncateReason(progress.reason)}`
   } else {
     reason = ""

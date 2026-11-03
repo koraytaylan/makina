@@ -99,6 +99,14 @@ const RUN_STATE_LABELS = {
 /** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
 const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
 
+/** Run states whose status names the cause (the stop, failure or lock reason), so an ended run is never unexplained. */
+const REASON_RUN_STATES: ReadonlySet<RunState> = new Set([
+  "stopped",
+  "failed",
+  "interrupted",
+  "unverified",
+])
+
 /**
  * The one cause every TUI surface shows for a run: an unverifiable lock first,
  * then the checkpoint's stop and failure reasons, and finally why host records
@@ -1042,6 +1050,7 @@ export {
   LIVE_RUN_STATES,
   loadDashboardPlans,
   observeRunState,
+  REASON_RUN_STATES,
   RUN_STATE_LABELS,
   readPlanTasks,
   runElapsedMs,
