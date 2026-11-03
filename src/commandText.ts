@@ -84,6 +84,7 @@ const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina i
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
   claudeDescription: `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
+  openCodeDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
 } as const
 
 export {
