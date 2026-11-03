@@ -7,12 +7,13 @@ import type { ToolCalling } from "./types.ts"
  */
 function workflowPhrases(toolCalling: ToolCalling) {
   if (toolCalling === "direct") {
+    const implementTool = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
     return {
       plan: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.plan))} with`,
       review:
         "Inspect the planning batch, then explicitly approve it in an OpenCode session by running",
-      implement: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))} with`,
-      resume: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))} again`,
+      implement: `Call ${implementTool} with`,
+      resume: `Call ${implementTool} again`,
       repair: `the ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.repair))} tool with`,
     }
   }
