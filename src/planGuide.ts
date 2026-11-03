@@ -2,12 +2,37 @@ import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts
 import type { ToolCalling } from "./types.ts"
 
 /**
+ * The wording of each workflow step on the host that calls it. Claude Code (direct calls) has none
+ * of the workflow commands or the dashboard pane, so its steps name the core tools instead.
+ */
+function workflowPhrases(toolCalling: ToolCalling) {
+  if (toolCalling === "direct") {
+    return {
+      plan: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.plan))} with`,
+      review:
+        "Inspect the planning batch, then explicitly approve it in an OpenCode session by running",
+      implement: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))} with`,
+      resume: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))} again`,
+      repair: `the ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.repair))} tool with`,
+    }
+  }
+  return {
+    plan: "Run /makina-plan",
+    review: "Inspect the planning batch in the /makina dashboard, then explicitly run",
+    implement: "Run /makina-implement",
+    resume: "Rerun /makina-implement",
+    repair: "/makina-repair",
+  }
+}
+
+/**
  * Authoring and execution contract installed by /makina-init, naming each core tool as the host
  * that will call it names it.
  */
 export function planGuide(toolCalling: ToolCalling): string {
   const validatePlan = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.validatePlan))
   const verify = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.verify))
+  const phrases = workflowPhrases(toolCalling)
   return `# Makina plans
 
 A Makina plan is an approved, executable specification: an objective and scope,
@@ -16,7 +41,7 @@ task packets, and durable progress records; it is not a monolithic checklist.
 
 ## Author, review, approve
 
-1. Run /makina-plan <objective>: this main chat becomes the planning orchestrator
+1. ${phrases.plan} <objective>: this main chat becomes the planning orchestrator
    and performs preflight itself; a discovery architect proposes the approach,
    number of plans, boundaries and dependencies, asking the user only for material choices.
 2. Each plan architect owns architecture and task breakdown, delegating each packet's
@@ -28,7 +53,7 @@ task packets, and durable progress records; it is not a monolithic checklist.
    one isolated plans/<one-to-three-word-slug> branch, suffixed -2, -3, etc. on collisions;
    plans live under docs/plans/NNNN-slug/ and reserve numbers across pending batches.
    The invoking checkout and configured base branch stay unchanged while authoring.
-4. Inspect the planning batch in the /makina dashboard, then explicitly run
+4. ${phrases.review}
    /makina-approve <branch or number> to validate and squash-merge the exact
    independently reviewed batch into configured base_branch; the invoking checkout
    must be clean and on that branch; approval never implements or deletes the planning
@@ -160,7 +185,7 @@ During implementation, reported plan/authority blockers, repeated/deadline task
 gate failures and exhausted/unusable review delivery transfer directly to one
 architect for in-scope resolution; changing requirements needs authorized
 stopped-run repair, and gates plus fresh pinned independent review remain required.
-Run /makina-implement <number or docs/plans/NNNN-slug> explicitly after approval.
+${phrases.implement} <number or docs/plans/NNNN-slug> explicitly after approval.
 Plan-level depends_on prerequisites must be completed in both their STATUS.md
 frontmatter and their docs/plans/STATUS.md roll-up row before implementation starts.
 
@@ -185,8 +210,8 @@ Only successful plan-level integration gates, independent review, and verified
 landing justify completed; the plan's STATUS.md and roll-up must agree, or dependent
 plans fail closed instead of guessing.
 
-Rerun /makina-implement to resume a stopped run using preserved host state;
-use /makina-repair [what to check] for independently reviewed record or continuation
+${phrases.resume} to resume a stopped run using preserved host state;
+use ${phrases.repair} [what to check] for independently reviewed record or continuation
 repairs, never fabricate completion or hand-edit checkpoints to release dependencies.
 Keep approved plans and their durable progress records tracked in Git; .makina/.gitignore
 ignores all local .makina runtime state and settings, including factory.toml, and a run

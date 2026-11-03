@@ -12,3 +12,23 @@ test("the plan guide names verify and validate_plan as the calling host names th
     "Validate drafts with tools.makina.validate_plan and resolve every issue",
   )
 })
+
+test("the plan guide names the workflow commands and dashboard only on the code-mode host, and calls the core tools on the direct host", () => {
+  const direct = planGuide("direct")
+  expect(direct).toContain("1. Call plan with <objective>: this main chat becomes")
+  expect(direct).toContain("Call implement with <number or docs/plans/NNNN-slug> explicitly")
+  expect(direct).toContain("Call implement again to resume a stopped run")
+  expect(direct).toContain("use the repair tool with [what to check] for independently")
+  expect(direct).not.toContain("/makina dashboard")
+  expect(direct).not.toContain("/makina-plan")
+  expect(direct).not.toContain("/makina-implement")
+  expect(direct).not.toContain("/makina-repair")
+  const codeMode = planGuide("code-mode")
+  expect(codeMode).toContain("1. Run /makina-plan <objective>: this main chat becomes")
+  expect(codeMode).toContain(
+    "Inspect the planning batch in the /makina dashboard, then explicitly run",
+  )
+  expect(codeMode).toContain("Run /makina-implement <number or docs/plans/NNNN-slug> explicitly")
+  expect(codeMode).toContain("Rerun /makina-implement to resume a stopped run")
+  expect(codeMode).toContain("use /makina-repair [what to check] for independently")
+})
