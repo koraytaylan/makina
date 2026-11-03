@@ -48,6 +48,8 @@ const CONCURRENCY_LINE = /^concurrency = \d+$/mu
 const STOP_PLAN_USAGE = /^Usage: \/makina-stop-plan <plan>/u
 /** The usage line /makina-model prints without its arguments. */
 const MODEL_USAGE = /^Usage: /u
+/** Digits of a page number past what a JavaScript number holds exactly, so a converted echo would misprint it. */
+const DIGITS_TOO_LARGE_FOR_A_NUMBER = 400
 /** The text /makina-stop prints when no run or approval is live. */
 const NOTHING_LIVE = "Nothing relevant is running; no Makina runs or plan approvals were stopped."
 /** The failed-target line /makina-stop prints when the run listing cannot be read. */
@@ -95,6 +97,16 @@ test("/makina refuses arguments other than a page number, and a page it does not
     message: expect.stringContaining("no page 2; the last page is 1"),
   })
   expect(textOf(await command(root, "makina", "1"))).toBe("No Makina plans in this checkout yet.")
+})
+
+test("/makina names a page number too large for a number as the person typed it", async () => {
+  const root = await repository(scratch)
+  const digits = "1".repeat(DIGITS_TOO_LARGE_FOR_A_NUMBER)
+  const refused = await command(root, "makina", digits)
+  expect(reasonOf(refused)).toBe("command-failed")
+  expect(refused).toMatchObject({
+    message: expect.stringContaining(`no page ${digits}; the last page is 1`),
+  })
 })
 
 test("/makina-config shows the factory settings when the checkout has no config file", async () => {

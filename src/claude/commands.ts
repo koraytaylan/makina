@@ -155,7 +155,9 @@ async function runSummary(args: string, context: CommandContext): Promise<string
   }
   const page = Number(raw)
   if (page > pages.length) {
-    throw new Error(`no page ${page}; the last page is ${pages.length}`)
+    throw new Error(
+      `no page ${excerpt(raw, MAX_COMMAND_TEXT_CHARS)}; the last page is ${pages.length}`,
+    )
   }
   return pages[page - 1]
 }
