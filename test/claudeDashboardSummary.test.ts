@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { dashboardSummaryText, MAX_PLAN_TITLE_CHARACTERS } from "../src/claude/dashboardSummary.ts"
 import type { DashboardPlan } from "../src/dashboard.ts"
-import { excerpt } from "../src/excerpt.ts"
 
 /** A plan record with the given title and extra fields, every other field idle. */
 function plan(slug: string, title: string, extra: Partial<DashboardPlan> = {}): DashboardPlan {
@@ -21,7 +20,7 @@ function plan(slug: string, title: string, extra: Partial<DashboardPlan> = {}): 
   }
 }
 
-test("a long plan title is cut on its own line, so every plan survives the command reply bound", () => {
+test("a long plan title is cut inside its own line, and every plan keeps a line of its own", () => {
   const long = "T".repeat(MAX_COMMAND_TEXT_CHARS)
   const plans = [
     plan("0001-a", long),
@@ -29,13 +28,12 @@ test("a long plan title is cut on its own line, so every plan survives the comma
     plan("0003-c", "short"),
     plan("0004-d", long),
   ]
-  const text = excerpt(dashboardSummaryText(plans), MAX_COMMAND_TEXT_CHARS)
+  const lines = dashboardSummaryText(plans).split("\n")
+  expect(lines).toHaveLength(plans.length + 1)
   for (const { slug } of plans) {
-    expect(text).toContain(slug)
+    expect(lines.filter((line) => line.startsWith(`${slug} (`))).toHaveLength(1)
   }
-  expect(dashboardSummaryText([plan("0001-a", long)])).not.toContain(
-    "T".repeat(MAX_PLAN_TITLE_CHARACTERS + 1),
-  )
+  expect(lines[1]).not.toContain("T".repeat(MAX_PLAN_TITLE_CHARACTERS + 1))
 })
 
 test("an unreadable checkpoint's error is shown translated and bounded, never as a raw refusal", () => {
