@@ -1,7 +1,8 @@
 /**
  * Pure wire contract between the Claude Code mod and the MCP engine's bridge
  * queue: types, named caps, refusal reasons and argument parsers. Its only
- * import is the pure record guards, so the mod can load it inside Claude's hook loader.
+ * imports are the pure record guards and the pure `excerpt` text helper, so the
+ * mod can load it inside Claude's hook loader.
  */
 
 import { excerpt } from "../excerpt.ts"
