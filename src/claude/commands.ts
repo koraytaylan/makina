@@ -39,7 +39,9 @@ import {
 } from "./commandCatalog.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
+import { dashboardPaneModel } from "./dashboardPane.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
+import { encodePaneModel, PANE_REQUEST_ARGUMENT } from "./paneModel.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
@@ -157,10 +159,15 @@ const SUMMARY_PAGE_PATTERN = /^[1-9]\d*$/u
 
 /**
  * The /makina summary: the checkout's plans as text, one header line and one line per plan. A summary
- * too long for one reply is paged, and /makina <page> shows the page its footer names.
+ * too long for one reply is paged, and /makina <page> shows the page its footer names. The pane
+ * argument answers with the encoded pane model instead, for the mod to draw.
  */
 async function runSummary(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
+  if (raw === PANE_REQUEST_ARGUMENT) {
+    const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
+    return encodePaneModel(dashboardPaneModel(plans))
+  }
   if (raw !== "" && !SUMMARY_PAGE_PATTERN.test(raw)) {
     requireNoArguments(raw, commandUsage(SUMMARY_COMMAND_NAME))
   }

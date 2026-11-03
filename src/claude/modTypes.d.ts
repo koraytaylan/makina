@@ -16,6 +16,7 @@ interface ModEvents {
   readonly "turn.start": ModTurnStart
   readonly "turn.step": ModTurnStep
   readonly "command.run": ModCommandRun
+  readonly "ui.render": ModUiRender
 }
 
 /** session.start input: the session's launch directory and interactivity. */
@@ -42,6 +43,13 @@ interface ModTurnStart {
 /** command.run input: the raw argument text typed after the command name. */
 interface ModCommandRun {
   readonly args: string
+}
+
+/** ui.render input: the surface and component drawn, and the instance's id (a pane's id for a Pane). */
+interface ModUiRender {
+  readonly surface: string
+  readonly component: string
+  readonly requestId: string
 }
 
 /** turn.step input: the effort the step runs at, as Claude reports it. */
@@ -71,11 +79,43 @@ interface ModMcp {
   call: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
 }
 
-/** UI services: `log` writes a line without starting a model turn; `toast` shows a transient notice; `status` pins the one-line status under the prompt, and `undefined` clears it. */
+/** A node of the platform's render tree: an element the mod drew, or text. */
+type ModNode = ModElement | string | number | null | undefined
+
+/** A plain-data element of the render tree; the mod builds it and never reads its fields. */
+interface ModElement {
+  readonly type: string
+}
+
+/** An element constructor from `$.ui.resolve`: its props and children make one element. */
+type ModElementConstructor = (
+  props: Record<string, unknown> | null,
+  ...children: unknown[]
+) => ModElement
+
+/** The element table a render hook draws with: only the constructors the mod uses. */
+type ModElements = Readonly<Record<"Box" | "Text", ModElementConstructor>>
+
+/** Result of `ui.open`: whether the pane is drawn now, or waits undrawn. */
+interface ModUiOpenResult {
+  readonly isPlaced: boolean
+}
+
+/** One of the plugin's open panes, as `ui.panes` lists it. */
+interface ModUiPane {
+  readonly id: string
+  readonly isPlaced: boolean
+}
+
+/** UI services: `log` writes a line without starting a model turn; `toast` shows a transient notice; `status` pins the one-line status under the prompt, and `undefined` clears it. `open` and `panes` manage the mod's panes, `invalidate` redraws its render hooks, and `resolve` hands a render hook its element table. */
 interface ModUi {
   log: (text: string, options: { readonly to: "transcript" }) => void
   toast: (text: string) => void
   status: (text: string | undefined) => void
+  open: (pane: { readonly id: string; readonly title: string }) => Promise<ModUiOpenResult>
+  panes: () => Promise<readonly ModUiPane[]>
+  invalidate: (event: "ui.render") => void
+  resolve: (e: ModUiRender) => ModElements
 }
 
 /** Result of `prompt.submit`: the prompt it submitted, or the reason a hook dropped it. */
@@ -162,9 +202,27 @@ interface ModOn {
     filter: { readonly command: string },
     handler: ModHandler<ModEvents["command.run"]>,
   ): void
+  /** A ui.render handler for one component: it fires only for drawings of that component. */
+  (
+    event: "ui.render",
+    filter: { readonly component: string },
+    handler: ModHandler<ModEvents["ui.render"]>,
+  ): void
+}
+
+declare global {
+  /** The JSX factory the engine resolves by name: a plain-data element from a constructor and its props. */
+  const h: (
+    tag: ModElementConstructor,
+    props: Record<string, unknown> | null,
+    ...children: unknown[]
+  ) => ModNode
+
+  /** `<>...</>`: the platform's column of the children. */
+  const Fragment: (props: { children?: unknown[] }) => ModElement
 }
 
 /** The module's exported `register` function, called once per mod load. */
 type Register = (on: ModOn) => void
 
-export type { ModHookContext, ModOn, ModSubmitResult, Register }
+export type { ModElement, ModElements, ModHookContext, ModNode, ModOn, ModSubmitResult, Register }

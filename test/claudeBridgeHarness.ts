@@ -187,7 +187,7 @@ export function commandRunHandler(hooks: Map<string, unknown>, name: string): Co
   return hooks.get(`command.run:${name}`) as CommandRunHandler
 }
 
-/** The hooks the mod registered: plain events by name, command runs under `command.run:<name>`. */
+/** The hooks the mod registered: plain events by name, command runs under `command.run:<name>`, filtered render hooks under `ui.render:<component>`. */
 export function captureMod(): Map<string, unknown> {
   const hooks = new Map<string, unknown>()
   const on = ((event: string, second: unknown, third?: unknown): void => {
@@ -195,8 +195,8 @@ export function captureMod(): Map<string, unknown> {
       hooks.set(event, second)
       return
     }
-    const filter = second as { readonly command: string }
-    hooks.set(`${event}:${filter.command}`, third)
+    const filter = second as { readonly command?: string; readonly component?: string }
+    hooks.set(`${event}:${filter.command ?? filter.component}`, third)
   }) as unknown as ModOn
   register(on)
   return hooks
@@ -235,6 +235,12 @@ export function modContext(
       },
       status: (text: string | undefined) => {
         statuses.push(text)
+      },
+      open: () => Promise.resolve({ isPlaced: false }),
+      panes: () => Promise.resolve([]),
+      invalidate: () => undefined,
+      resolve: () => {
+        throw new Error("no render hook drew in this test")
       },
     },
     fs: { read: () => Promise.resolve(`${BRIDGE_TEST_TOKEN}\n`) },

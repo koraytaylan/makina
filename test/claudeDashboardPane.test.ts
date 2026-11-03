@@ -1,0 +1,279 @@
+import { expect, test } from "bun:test"
+import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
+import { dashboardPaneModel, NO_LIVE_RUN_TEXT } from "../src/claude/dashboardPane.ts"
+import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
+import type { ModElements } from "../src/claude/modTypes.js"
+import {
+  encodePaneModel,
+  MAX_PANE_ROWS,
+  PANE_ID,
+  PANE_REQUEST_ARGUMENT,
+  PANE_TEXT_CHARACTERS,
+  PANE_TITLE,
+  parsePaneModel,
+} from "../src/claude/paneModel.ts"
+import { DASHBOARD_PANE_OPENED_TEXT } from "../src/claude/register.ts"
+import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import type { DashboardPlan } from "../src/dashboard.ts"
+import {
+  captureMod,
+  command,
+  commandRunHandler,
+  engineBridge,
+  engineFor,
+  modContext,
+  passThrough,
+  repository,
+  textOf,
+} from "./claudeBridgeHarness.ts"
+import { withStateHome } from "./env.ts"
+import { scratchDirectories } from "./execution.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
+
+pinHermeticGitIdentity()
+
+const scratch = scratchDirectories("claude-dashboard-pane-")
+
+/** A plan of the dashboard data with no run, overridable per test. */
+function planFixture(overrides: Partial<DashboardPlan> = {}): DashboardPlan {
+  return {
+    slug: "0001-add-widget",
+    title: "Add widget",
+    status: "Pending",
+    progress: "0/1 tasks",
+    outcome: "Pending",
+    scope: "",
+    tasks: [],
+    files: [],
+    staged: false,
+    execution: "not started",
+    ...overrides,
+  }
+}
+
+/** The length of the over-long titles and quote runs the bound tests build. */
+const LONG_TEXT_LENGTH = 400
+/** How many plans the quote-heavy encoding test builds, past the row cap. */
+const QUOTED_PLAN_COUNT = 12
+/** A run row's run time: one minute and some seconds, as the summary words it. */
+const RUN_ROW_PATTERN = /^0001-add-widget; run running; progress 0\/1 tasks; elapsed 1m \d+s$/u
+/** A row count the reply tests send as a non-string row. */
+const NOT_A_ROW = 7
+
+/** A numbered plan fixture, so several plans keep distinct slugs. */
+function numberedPlan(index: number, overrides: Partial<DashboardPlan> = {}): DashboardPlan {
+  return planFixture({ slug: `000${index}-plan`, title: `Plan ${index}`, ...overrides })
+}
+
+/** The element table the render hook is given in these tests: each constructor makes a plain element. */
+const FAKE_ELEMENTS = Object.fromEntries(
+  (["Box", "Text"] as const).map((name) => [
+    name,
+    (_props: Record<string, unknown> | null, ..._children: unknown[]) => ({ type: name }),
+  ]),
+) as ModElements
+
+test("an empty checkout's model names the missing plans and the missing live run", () => {
+  expect(dashboardPaneModel([])).toEqual({
+    header: "Makina: idle; no run is live; 0 plans.",
+    plans: { rows: [], empty: NO_PLANS_TEXT },
+    runs: { rows: [], empty: NO_LIVE_RUN_TEXT },
+  })
+})
+
+test("a plan with no live run gets a plan row, and the run section says no run is live", () => {
+  const model = dashboardPaneModel([planFixture()])
+  expect(model.header).toBe("Makina: idle; no run is live; 1 plan.")
+  expect(model.plans.rows).toEqual([
+    "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
+  ])
+  expect(model.plans.empty).toBeUndefined()
+  expect(model.runs).toEqual({ rows: [], empty: NO_LIVE_RUN_TEXT })
+})
+
+test("a live run gets a run row with its state, progress and run time, and the header counts it", () => {
+  const model = dashboardPaneModel([
+    planFixture({ execution: "running", elapsedMs: 90_000 }),
+    numberedPlan(2),
+  ])
+  expect(model.header).toBe("Makina: 1 run live; 2 plans.")
+  expect(model.runs.rows).toHaveLength(1)
+  expect(model.runs.rows[0]).toMatch(RUN_ROW_PATTERN)
+  expect(model.runs.empty).toBeUndefined()
+})
+
+test("rows past the row cap are counted in the overflow line, not drawn", () => {
+  const plans = Array.from({ length: MAX_PANE_ROWS + 1 }, (_, index) => numberedPlan(index + 1))
+  const model = dashboardPaneModel(plans)
+  expect(model.plans.rows).toHaveLength(MAX_PANE_ROWS)
+  expect(model.plans.overflow).toBe(
+    `1 plan not shown; /${SUMMARY_COMMAND_NAME} <page> lists them as text.`,
+  )
+})
+
+test("every row is one bounded line, however long or multi-line its title is", () => {
+  const title = `line one\nline "two" ${"x".repeat(LONG_TEXT_LENGTH)}`
+  const model = dashboardPaneModel([planFixture({ title, execution: "running" })])
+  const rows = [...model.plans.rows, ...model.runs.rows]
+  expect(rows.length).toBeGreaterThan(0)
+  for (const row of rows) {
+    expect(row).not.toContain("\n")
+    expect(row.length).toBeLessThanOrEqual(PANE_TEXT_CHARACTERS)
+  }
+})
+
+test("the encoded model fits the bridge reply cap even when every character is a quote JSON escapes", () => {
+  const quotes = '"'.repeat(LONG_TEXT_LENGTH)
+  const plans = Array.from({ length: QUOTED_PLAN_COUNT }, (_, index) =>
+    numberedPlan(index + 1, { title: quotes, execution: "running", elapsedMs: 1000 }),
+  )
+  const encoded = encodePaneModel(dashboardPaneModel(plans))
+  expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
+  expect(parsePaneModel(encoded)?.plans.rows).toHaveLength(MAX_PANE_ROWS)
+})
+
+test("a pane model survives encoding and parsing unchanged", () => {
+  const model = dashboardPaneModel([planFixture({ execution: "running", elapsedMs: 5000 })])
+  expect(parsePaneModel(encodePaneModel(model))).toEqual(model)
+})
+
+test("a reply that is not a pane model is refused, whatever its shape", () => {
+  const overlong = "y".repeat(PANE_TEXT_CHARACTERS + 1)
+  const tooMany = Array.from({ length: MAX_PANE_ROWS + 1 }, () => "row")
+  const refused = [
+    "not json",
+    "[]",
+    JSON.stringify({ header: 1, plans: { rows: [] }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: tooMany }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [overlong] }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [] }, runs: { rows: [NOT_A_ROW] } }),
+  ]
+  for (const text of refused) {
+    expect(parsePaneModel(text)).toBeUndefined()
+  }
+})
+
+test("the engine answers the pane argument with the encoded model of the checkout", () =>
+  withStateHome("claude-dashboard-pane-engine-", async () => {
+    const root = await repository(scratch)
+    const model = parsePaneModel(
+      textOf(await command(root, SUMMARY_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
+    )
+    expect(model).toEqual({
+      header: "Makina: idle; no run is live; 0 plans.",
+      plans: { rows: [], empty: NO_PLANS_TEXT },
+      runs: { rows: [], empty: NO_LIVE_RUN_TEXT },
+    })
+  }))
+
+/** Starts the session the way Claude Code does, with its interactivity, and returns the mod's context. */
+async function startSession(root: string, interactive: boolean) {
+  const hooks = captureMod()
+  const fake = modContext(root, engineFor(engineBridge(root)))
+  const sessionStart = hooks.get("session.start") as (
+    ctx: typeof fake.ctx,
+    e: { readonly cwd: string; readonly isInteractive: boolean },
+    next: typeof passThrough,
+  ) => Promise<unknown>
+  await sessionStart(fake.ctx, { cwd: root, isInteractive: interactive }, passThrough)
+  return { hooks, fake }
+}
+
+test("an interactive /makina draws the dashboard pane and answers with its open line", () =>
+  withStateHome("claude-dashboard-pane-open-", async () => {
+    const root = await repository(scratch)
+    const { hooks, fake } = await startSession(root, true)
+    const opened: unknown[] = []
+    fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: true })
+    }
+    fake.ctx.ui.resolve = () => FAKE_ELEMENTS
+    const makina = commandRunHandler(hooks, SUMMARY_COMMAND_NAME)
+    expect(await makina(fake.ctx, { args: "" })).toEqual({ text: DASHBOARD_PANE_OPENED_TEXT })
+    expect(opened).toEqual([{ id: PANE_ID, title: PANE_TITLE }])
+    const draw = hooks.get("ui.render:Pane") as (
+      ctx: typeof fake.ctx,
+      e: { readonly surface: string; readonly component: string; readonly requestId: string },
+      next: typeof passThrough,
+    ) => Promise<unknown>
+    expect(
+      await draw(
+        fake.ctx,
+        { surface: "terminal", component: "Pane", requestId: PANE_ID },
+        passThrough,
+      ),
+    ).toBeDefined()
+    const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }
+    expect(await draw(fake.ctx, other, passThrough)).toBe(other)
+    await (
+      hooks.get("session.end") as (
+        ctx: typeof fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(fake.ctx, { reason: "test" }, passThrough)
+  }))
+
+test("an interactive /makina whose pane is not placed answers with the text summary", () =>
+  withStateHome("claude-dashboard-pane-unplaced-", async () => {
+    const root = await repository(scratch)
+    const { hooks, fake } = await startSession(root, true)
+    const opened: unknown[] = []
+    fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: false, reason: "narrow terminal" })
+    }
+    const reply = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(fake.ctx, { args: "" })
+    expect(opened).toHaveLength(1)
+    expect(reply.text).toBe(NO_PLANS_TEXT)
+    await (
+      hooks.get("session.end") as (
+        ctx: typeof fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(fake.ctx, { reason: "test" }, passThrough)
+  }))
+
+test("a /makina outside an interactive session, or with an argument, never opens the pane", () =>
+  withStateHome("claude-dashboard-pane-summary-", async () => {
+    const root = await repository(scratch)
+    const quiet = await startSession(root, false)
+    const opened: unknown[] = []
+    quiet.fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: true })
+    }
+    const summary = await commandRunHandler(quiet.hooks, SUMMARY_COMMAND_NAME)(quiet.fake.ctx, {
+      args: "",
+    })
+    expect(summary.text).toBe(NO_PLANS_TEXT)
+    await (
+      quiet.hooks.get("session.end") as (
+        ctx: typeof quiet.fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(quiet.fake.ctx, { reason: "test" }, passThrough)
+
+    const interactive = await startSession(root, true)
+    interactive.fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: true })
+    }
+    const paged = await commandRunHandler(interactive.hooks, SUMMARY_COMMAND_NAME)(
+      interactive.fake.ctx,
+      { args: "2" },
+    )
+    expect(paged.text).not.toBe(DASHBOARD_PANE_OPENED_TEXT)
+    expect(opened).toEqual([])
+    await (
+      interactive.hooks.get("session.end") as (
+        ctx: typeof interactive.fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(interactive.fake.ctx, { reason: "test" }, passThrough)
+  }))

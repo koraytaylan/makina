@@ -69,6 +69,12 @@ function deliveryHarness(
         toasts.push(text)
       },
       status: () => undefined,
+      open: () => Promise.resolve({ isPlaced: false }),
+      panes: () => Promise.resolve([]),
+      invalidate: () => undefined,
+      resolve: () => {
+        throw new Error("no render hook drew in this test")
+      },
     },
     fs: { read: () => Promise.resolve(`${BRIDGE_TEST_TOKEN}\n`) },
     prompt: {

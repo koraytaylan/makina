@@ -10,7 +10,7 @@
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
-import { STOP_COMMAND_NAME } from "../commandText.ts"
+import { STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableText } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
@@ -40,9 +40,11 @@ import {
 } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel, parseConfirmation } from "./commandCatalog.ts"
+import { dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, reportedText, runModLoop } from "./modLoop.ts"
-import type { ModHookContext, Register } from "./modTypes.js"
+import type { ModHookContext, ModOn, Register } from "./modTypes.js"
+import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
 const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
@@ -85,6 +87,20 @@ const DELIVERY_REGISTRY_NAME = "claudeModDelivery"
 
 /** Registry name of the facts the mod last posted, so an unchanged turn step posts nothing. */
 const FACTS_REGISTRY_NAME = "claudeModFacts"
+
+/** Registry name of the pane state the dashboard render hook draws, shared by the command and the status tick. */
+const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPane"
+
+/** The line /makina answers once the dashboard pane is drawn. */
+const DASHBOARD_PANE_OPENED_TEXT = "Makina dashboard pane is open."
+
+/** The line the pane shows when the engine's pane model cannot be read. */
+const PANE_UNREADABLE_TEXT = "makina: dashboard data could not be read"
+
+/** The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane. */
+interface PaneHolder {
+  state: PaneState
+}
 
 /** The facts last posted to the engine, as the key that identifies them. */
 interface PostedFacts {
@@ -150,15 +166,73 @@ async function fetchStatusLine($: ModHookContext): Promise<string> {
   }
 }
 
+/** The shared pane state the render hook draws and the command and status tick fill. */
+function paneHolder(): PaneHolder {
+  return reloadSafeRegistry(DASHBOARD_PANE_REGISTRY_NAME, (): PaneHolder => ({ state: undefined }))
+}
+
+/**
+ * Reads the pane model from the engine into the pane state. A failed or unreadable reply becomes
+ * the line the pane shows, so a stale model is never drawn as current.
+ */
+async function refreshDashboardPane($: ModHookContext): Promise<void> {
+  const outcome = await runCommandInEngine($, SUMMARY_COMMAND_NAME, PANE_REQUEST_ARGUMENT)
+  if (!outcome.ok) {
+    paneHolder().state = outcome.text
+    return
+  }
+  paneHolder().state = parsePaneModel(outcome.text) ?? PANE_UNREADABLE_TEXT
+}
+
+/**
+ * Refreshes and redraws the dashboard pane on a status tick while it is placed. A failure to list
+ * the panes is shown on the transcript, since the tick has no caller to report it to.
+ */
+async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<void> {
+  try {
+    const pane = (await $.ui.panes()).find((listed) => listed.id === PANE_ID)
+    if (pane === undefined || !pane.isPlaced || signal.aborted) {
+      return
+    }
+    await refreshDashboardPane($)
+    if (!signal.aborted) {
+      $.ui.invalidate("ui.render")
+    }
+  } catch (error) {
+    logTranscript($, `dashboard pane not refreshed: ${reportedText(errorMessage(error))}`)
+  }
+}
+
 /**
  * Pins one status refresh under the prompt, unless the session has ended while it was in flight:
- * the end clears the status, so a late line would stay pinned after the session.
+ * the end clears the status, so a late line would stay pinned after the session. The open dashboard
+ * pane refreshes on the same tick.
  */
 async function refreshStatus($: ModHookContext, signal: AbortSignal): Promise<void> {
   const line = await fetchStatusLine($)
   if (!signal.aborted) {
     $.ui.status(line)
   }
+  await refreshOpenPane($, signal)
+}
+
+/**
+ * Opens the dashboard pane for an interactive /makina and fills it. False when the pane is not
+ * drawn (an unplaced or refused open), so the command prints its text summary instead.
+ */
+async function openDashboardPane($: ModHookContext): Promise<boolean> {
+  try {
+    const { isPlaced } = await $.ui.open({ id: PANE_ID, title: PANE_TITLE })
+    if (!isPlaced) {
+      return false
+    }
+  } catch (error) {
+    logTranscript($, `dashboard pane did not open: ${reportedText(errorMessage(error))}`)
+    return false
+  }
+  await refreshDashboardPane($)
+  $.ui.invalidate("ui.render")
+  return true
 }
 
 /**
@@ -425,31 +499,56 @@ async function isMainChatSession($: ModHookContext): Promise<boolean> {
   }
 }
 
-export const register: Register = (on) => {
-  const unload = new AbortController()
-  let started = false
-  // The id of the latest model turn; /makina-stop aborts it. Commands start no turn of their own.
-  let currentTurnId: string | undefined
-  on("session.start", async ($, e, next) => {
-    if (!started) {
-      started = true
-      if (await isMainChatSession($)) {
-        startLoop($, unload.signal)
-        registerCommands($)
-        startStatusRefresh($, unload.signal)
-      }
+/**
+ * The reply of an interactive bare /makina that drew the dashboard pane, or undefined where the text
+ * summary answers: any other command, a non-interactive session, an argument, or a pane not drawn.
+ */
+async function paneCommandReply(
+  $: ModHookContext,
+  name: string,
+  args: string,
+  interactive: boolean,
+): Promise<string | undefined> {
+  if (name !== SUMMARY_COMMAND_NAME || !interactive || args.trim() !== "") {
+    return undefined
+  }
+  if (await openDashboardPane($)) {
+    return DASHBOARD_PANE_OPENED_TEXT
+  }
+  return undefined
+}
+
+/** Registers the render hook that draws the dashboard pane; every other pane passes through to the hooks beneath. */
+function registerDashboardPane(on: ModOn): void {
+  on("ui.render", { component: "Pane" }, ($, e, next) => {
+    if (e.requestId !== PANE_ID) {
+      return next(e)
     }
-    return next(e)
+    return Promise.resolve(dashboardPaneTree($.ui.resolve(e), paneHolder().state))
   })
-  on("turn.start", (_context, e, next) => {
-    currentTurnId = e.turnId
-    return next(e)
-  })
+}
+
+/** The main session's state the hooks share: whether it is interactive and the id of its latest model turn. */
+interface MainSession {
+  interactive: boolean
+  turnId: string | undefined
+}
+
+/**
+ * Registers each makina command's run: a factory role refuses it, an interactive bare /makina opens
+ * the dashboard pane, and any other run goes to the engine. Only a confirmed stop that wrote a marker
+ * aborts the session's current turn.
+ */
+function registerCommandRuns(on: ModOn, session: MainSession): void {
   for (const spec of CLAUDE_COMMAND_CATALOG) {
     on("command.run", { command: spec.name }, async ($, e) => {
       // A factory role process holds no main credential, so a makina command it receives is refused here.
       if (!(await isMainChatSession($))) {
         return { text: mainChatOnlyRefusal(spec.name) }
+      }
+      const paneText = await paneCommandReply($, spec.name, e.args, session.interactive)
+      if (paneText !== undefined) {
+        return { text: paneText }
       }
       const outcome = await runCommandInEngine($, spec.name, e.args)
       $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
@@ -460,13 +559,38 @@ export const register: Register = (on) => {
         spec.name === STOP_COMMAND_NAME &&
         confirmed &&
         outcome.ok &&
-        currentTurnId !== undefined
+        session.turnId !== undefined
       ) {
-        ignoreRejection($.turn.abort({ turnId: currentTurnId }))
+        ignoreRejection($.turn.abort({ turnId: session.turnId }))
       }
       return { text: excerpt(outcome.text, MAX_COMMAND_TEXT_CHARS) }
     })
   }
+}
+
+export const register: Register = (on) => {
+  const unload = new AbortController()
+  registerDashboardPane(on)
+  let started = false
+  // Commands start no turn of their own; the turn id is the one /makina-stop aborts.
+  const session: MainSession = { interactive: false, turnId: undefined }
+  on("session.start", async ($, e, next) => {
+    if (!started) {
+      started = true
+      if (await isMainChatSession($)) {
+        session.interactive = e.isInteractive
+        startLoop($, unload.signal)
+        registerCommands($)
+        startStatusRefresh($, unload.signal)
+      }
+    }
+    return next(e)
+  })
+  on("turn.start", (_context, e, next) => {
+    session.turnId = e.turnId
+    return next(e)
+  })
+  registerCommandRuns(on, session)
   on("session.end", async ($, e, next) => {
     unload.abort()
     if (await isMainChatSession($)) {
@@ -493,6 +617,7 @@ export const register: Register = (on) => {
 export {
   applyRequest,
   BRIDGE_DENY_MESSAGE,
+  DASHBOARD_PANE_OPENED_TEXT,
   MAX_DROP_REASON_CHARACTERS,
   MOD_HANDLER,
   MOD_LOG_PREFIX,

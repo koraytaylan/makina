@@ -63,7 +63,8 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: SUMMARY_COMMAND_NAME,
-    description: "Summarize the Makina plans and runs in this checkout as text.",
+    description:
+      "Open the Makina dashboard pane in an interactive session, or summarize the Makina plans and runs as text.",
     argumentHint: "[page]",
   },
 ] as const satisfies readonly ClaudeCommandSpec[]
