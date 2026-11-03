@@ -52,7 +52,7 @@ test("the coordinator's relay step names /makina-approve and the dashboard only 
   expect(direct).not.toContain("/makina-approve")
   expect(direct).not.toContain("/makina dashboard")
   expect(direct).toContain(
-    "this host has no approval command, so approve the batch on a host that offers one",
+    "This host has no approval command, so approve the batch on a host that offers one",
   )
 })
 

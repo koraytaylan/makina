@@ -650,7 +650,7 @@ test("the ready result names /makina-approve on the code-mode host only, and the
   planners.push(direct)
   const directResult = (await author(direct)) as { next: string }
   expect(directResult.next).toBe(
-    "no approval command on this host; approve plans/math-tools on a host that offers one",
+    "This host has no approval command, so approve plans/math-tools on a host that offers one",
   )
   const milestone = directApi.milestones.find(
     (message) => message.metadata?.action === "planning-author",

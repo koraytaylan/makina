@@ -1,4 +1,4 @@
-import { noApprovalCommandClause } from "./approvalWording.ts"
+import { directApprovalSentence } from "./approvalWording.ts"
 import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
@@ -15,7 +15,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     const implementTool = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
     return {
       plan: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.plan))} with`,
-      review: `Inspect the planning batch; this host ${noApprovalCommandClause("it")}. Approval validates the exact independently reviewed batch and squash-merges it into configured base_branch; ${APPROVAL_GUARANTEES}.`,
+      review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates the exact independently reviewed batch and squash-merges it into configured base_branch; ${APPROVAL_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} again`,
       repair: `the ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.repair))} tool with`,

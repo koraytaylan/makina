@@ -37,6 +37,8 @@ test("the direct host guide names no /makina slash command and no OpenCode-only 
   const direct = planGuide("direct")
   expect(direct).not.toContain("/makina")
   expect(direct).not.toContain("OpenCode")
-  expect(direct).toContain("this host has no approval command")
+  expect(direct).toContain(
+    "This host has no approval command, so approve it on a host that offers one",
+  )
   expect(planGuide("code-mode")).toContain("/makina-approve <branch or number>")
 })
