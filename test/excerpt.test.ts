@@ -16,6 +16,8 @@ const NEXT_LINE = "\u0085"
 const PARAGRAPH_SEPARATOR = "\u2029"
 /** Printable check: any control, line separator or paragraph separator character. */
 const UNPRINTABLE_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/u
+/** Code units of the Basic Multilingual Plane, where every control and separator character sits. */
+const BASIC_MULTILINGUAL_PLANE_SIZE = 0x1_00_00
 
 /** A small bound that still holds the omission marker and some kept text on each side. */
 const SMALL_LIMIT = 40
@@ -75,6 +77,11 @@ test("printableLines keeps each line break and makes every other control or sepa
   expect(printed).toBe("a b\ncd e f g h i\nj k l m")
   expect(printed.length).toBe(text.length)
   expect(printed.replaceAll("\n", "")).not.toMatch(UNPRINTABLE_PATTERN)
+  const everyUnprintable = Array.from({ length: BASIC_MULTILINGUAL_PLANE_SIZE }, (_, code) =>
+    String.fromCharCode(code),
+  ).filter((char) => char !== "\n" && UNPRINTABLE_PATTERN.test(char))
+  expect(everyUnprintable.length).toBeGreaterThan(0)
+  expect(printableLines(everyUnprintable.join("x"))).toBe(everyUnprintable.map(() => " ").join("x"))
 })
 
 /** The bound the printableExcerpt test puts on its over-long text, short enough that the text needs bounding. */
