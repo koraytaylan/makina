@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
-import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_ARGS_LENGTH } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
@@ -279,6 +279,16 @@ test("host_command arguments whose text is not a string are invalid-arguments", 
   expect(parseHostCommandResult(parseToolPayload(malformed))).toMatchObject({
     ok: false,
     reason: "invalid-arguments",
+  })
+})
+
+test("an over-long host_command argument text is refused naming the command and the limit", async () => {
+  const root = await repository(scratch)
+  const overLong = "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1)
+  expect(await bridgeCommand(engineBridge(root), "makina-config", overLong)).toEqual({
+    ok: false,
+    reason: "invalid-arguments",
+    message: `refused: makina /makina-config arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
   })
 })
 
