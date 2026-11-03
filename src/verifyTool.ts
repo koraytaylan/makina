@@ -11,6 +11,9 @@ import {
   type VerificationPolicy,
 } from "./verification.ts"
 
+/** The boolean argument that runs every approved check in order, spelled `all=true` in prompts and the tool description. */
+const VERIFY_ALL_ARGUMENT = "all" as const
+
 /**
  * The `makina_verify` tool: a factory role lists its approved checks, runs one
  * by name, or runs its whole catalog in order with `all`, under the policy
@@ -21,11 +24,10 @@ import {
 function verifyToolDefinition(): MakinaTool {
   return {
     name: "verify",
-    description:
-      "List approved checks, run one by name, or run every approved check in order with all=true after related edits; the catalog holds every gate that will judge this role's work, and identical inputs reuse host evidence.",
+    description: `List approved checks, run one by name, or run every approved check in order with ${VERIFY_ALL_ARGUMENT}=true after related edits; the catalog holds every gate that will judge this role's work, and identical inputs reuse host evidence.`,
     input: {
       type: "object",
-      properties: { name: { type: "string" }, all: { type: "boolean" } },
+      properties: { name: { type: "string" }, [VERIFY_ALL_ARGUMENT]: { type: "boolean" } },
       additionalProperties: false,
     },
     permission: MAKINA_PERMISSIONS.verify,
@@ -50,7 +52,10 @@ function verifyToolDefinition(): MakinaTool {
 
 /** The validated `makina_verify` arguments, or the refusal for malformed ones. */
 function verifyRequest(raw: unknown): { name?: string; all: boolean } | { error: string } {
-  const { name, all } = (raw ?? {}) as { name?: unknown; all?: unknown }
+  const { name, [VERIFY_ALL_ARGUMENT]: all } = (raw ?? {}) as {
+    name?: unknown
+    [VERIFY_ALL_ARGUMENT]?: unknown
+  }
   if (name !== undefined && typeof name !== "string") {
     return { error: NON_STRING_CHECK_NAME_ERROR }
   }
@@ -80,4 +85,4 @@ async function sweep(policy: VerificationPolicy, signal: AbortSignal): Promise<u
   }
 }
 
-export { verifyToolDefinition }
+export { VERIFY_ALL_ARGUMENT, verifyToolDefinition }

@@ -18,6 +18,7 @@ import {
   type Task,
   type ToolCalling,
 } from "./types.ts"
+import { VERIFY_ALL_ARGUMENT } from "./verifyTool.ts"
 
 const PLAN_PATH_GUIDANCE =
   "In plan documents and status updates, prefer repository-relative paths; when a home-directory path is needed, abbreviate the home directory as ~ instead of recording the local username; keep actual filesystem/tool paths unchanged."
@@ -361,12 +362,12 @@ Read the records this task's packet depends on; they are authoritative contract,
  */
 function checkCatalog(checks: Gate[], architect: boolean, toolCalling: ToolCalling): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
-  const usage = `${JSON.stringify(checks)}. This is the live catalog, so do not spend a step listing it again: request a check by name, never by command text, or run them all in order with all=true.`
+  const usage = `${JSON.stringify(checks)}. This is the live catalog, so do not spend a step listing it again: request a check by name, never by command text, or run them all in order with ${VERIFY_ALL_ARGUMENT}=true.`
   if (architect) {
     return `Configured gates available through ${verify}: ${usage}`
   }
   return `Every check this task is accepted against: ${usage}
-Your work is done only when every one of these checks passes: before reporting COMPLETE, run ${verify} with all=true and fix every failure it shows (formatting, lints, tests) instead of predicting a tool's verdict. The host runs the same checks on your report and returns any failure to you in this conversation.`
+Your work is done only when every one of these checks passes: before reporting COMPLETE, run ${verify} with ${VERIFY_ALL_ARGUMENT}=true and fix every failure it shows (formatting, lints, tests) instead of predicting a tool's verdict. The host runs the same checks on your report and returns any failure to you in this conversation.`
 }
 
 /** The task body and rules shared by both developer packet variants. */
@@ -437,7 +438,7 @@ function gateCorrectionPacket(
   toolCalling: ToolCalling,
 ): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
-  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — run ${verify} with all=true until every check passes, then report again. A failure marked pre-existing is not yours to fix.
+  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — run ${verify} with ${VERIFY_ALL_ARGUMENT}=true until every check passes, then report again. A failure marked pre-existing is not yours to fix.
 
 ${evidence}
 
@@ -506,7 +507,7 @@ function sharedExecutionRules(toolCalling: ToolCalling): string {
   return `- ${HOST_BUILD_AND_SCRATCH_FACT}; never request a check that unsets them, switches to a shared target directory, or hardlinks sibling build artifacts.
 - Raw shell execution is denied for non-architect factory roles; use ${verify} for host-approved checks only, never another tool or interpreter to bypass this boundary.
 - The host owns every bounded, observable foreground command and configured timeout, ${SOAK_TIMEOUT_CLAUSE}; run a heavy check once after related edits are finished, not after each edit.
-- ${verify} accepts only a host-approved check's name (or all=true), not arbitrary command text; when your packet does not already name your checks, list them once with ${verify} and never again, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
+- ${verify} accepts only a host-approved check's name (or ${VERIFY_ALL_ARGUMENT}=true), not arbitrary command text; when your packet does not already name your checks, list them once with ${verify} and never again, and if the Done when requires execution not covered by an approved check or supplied host evidence, report it as a blocker, never silently replace or skip that proof.
 - Read the factory gate configuration as needed; missing configuration for any repository-mandated check is a blocker, not permission to launch it yourself or silently omit it.
 - Use host-recorded actual output; identical inputs (declared, or else the whole checkout) reuse evidence, and changed inputs invalidate it; reviewers consume host evidence instead of independently rerunning suites.
 - All checks are awaited by the host; ${SLEEP_POLLING_CLAUSE}.
@@ -560,7 +561,7 @@ function architectExecutionRules(toolCalling: ToolCalling): string {
 - Architect exemption: no plugin-imposed tool-permission restrictions apply within your checkout; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - ${HOST_BUILD_AND_SCRATCH_FACT}; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 ${checkoutScopeRule()}
-- Run a configured gate through ${verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
+- Run a configured gate through ${verify} (by name, or ${VERIFY_ALL_ARGUMENT}=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
 - Run each other proof with a bounded, observable foreground command and an explicit timeout, ${SOAK_TIMEOUT_CLAUSE}. Check ${MEMORY_BEFORE_JOBS_CLAUSE}.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
 - Report real command output and exit codes; verify ${ZERO_TEST_SUCCESS_CLAUSE}.
