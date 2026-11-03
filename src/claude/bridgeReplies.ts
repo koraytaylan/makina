@@ -6,11 +6,7 @@
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {
-  BRIDGE_COMMAND_TOOL,
-  BRIDGE_POLL_TOOL,
   BRIDGE_REFUSAL_REASONS,
-  BRIDGE_REPLY_TOOL,
-  BRIDGE_STATUS_TOOL,
   type BridgeRefusal,
   bridgeRefusal,
   type HostCommandResult,
@@ -24,6 +20,9 @@ import {
 
 /** The status line host_status answers with, or the refusal that replaced it. */
 type HostStatusLine = { readonly ok: true; readonly statusLine: string } | BridgeRefusal
+
+/** What a reply the mod cannot read shows instead of the tool name, which the person never calls. */
+const MALFORMED_REPLY_TEXT = "malformed engine reply"
 
 /** Validates one queued request as host_poll delivers it. */
 function parseRequest(value: unknown): HostRequest {
@@ -51,10 +50,9 @@ function parseRefusal(value: Record<string, unknown>): BridgeRefusal {
  */
 function parseBridgeEnvelope(
   value: unknown,
-  tool: string,
 ): { readonly refusal: BridgeRefusal } | { readonly success: Record<string, unknown> } {
   if (!isPlainRecord(value) || typeof value.ok !== "boolean") {
-    throw new TypeError(`malformed ${tool} result`)
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   if (!value.ok) {
     return { refusal: parseRefusal(value) }
@@ -64,16 +62,16 @@ function parseBridgeEnvelope(
 
 /** Validates host_poll's raw result; throws on any shape it does not recognize. */
 function parseHostPollResult(value: unknown): HostPollResult {
-  const envelope = parseBridgeEnvelope(value, BRIDGE_POLL_TOOL)
+  const envelope = parseBridgeEnvelope(value)
   if ("refusal" in envelope) {
     return envelope.refusal
   }
   const { success } = envelope
   if (!Array.isArray(success.items) || typeof success.closed !== "boolean") {
-    throw new TypeError(`malformed ${BRIDGE_POLL_TOOL} result`)
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   if (success.superseded !== undefined && success.superseded !== true) {
-    throw new TypeError(`malformed ${BRIDGE_POLL_TOOL} result`)
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   const items = success.items.map(parseRequest)
   return pollAnswer(items, success.closed, success.superseded === true)
@@ -81,36 +79,36 @@ function parseHostPollResult(value: unknown): HostPollResult {
 
 /** Validates host_reply's raw result; throws on any shape it does not recognize. */
 function parseHostReplyResult(value: unknown): HostReplyResult {
-  const envelope = parseBridgeEnvelope(value, BRIDGE_REPLY_TOOL)
+  const envelope = parseBridgeEnvelope(value)
   if ("refusal" in envelope) {
     return envelope.refusal
   }
   const { success } = envelope
   if (typeof success.id !== "string") {
-    throw new TypeError(`malformed ${BRIDGE_REPLY_TOOL} result`)
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   if (success.status === "acked" || success.status === "already-acked") {
     return { ok: true, id: success.id, status: success.status }
   }
-  throw new TypeError(`malformed ${BRIDGE_REPLY_TOOL} result`)
+  throw new TypeError(MALFORMED_REPLY_TEXT)
 }
 
 /** Validates host_command's raw result; throws on any shape it does not recognize. */
 function parseHostCommandResult(value: unknown): HostCommandResult {
-  const envelope = parseBridgeEnvelope(value, BRIDGE_COMMAND_TOOL)
+  const envelope = parseBridgeEnvelope(value)
   if ("refusal" in envelope) {
     return envelope.refusal
   }
   const { success } = envelope
   if (typeof success.text !== "string") {
-    throw new TypeError(`malformed ${BRIDGE_COMMAND_TOOL} result`)
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   return { ok: true, text: success.text }
 }
 
 /** Validates host_status's raw result down to the status line the mod pins; throws on any other shape. */
 function parseHostStatusLine(value: unknown): HostStatusLine {
-  const envelope = parseBridgeEnvelope(value, BRIDGE_STATUS_TOOL)
+  const envelope = parseBridgeEnvelope(value)
   if ("refusal" in envelope) {
     return envelope.refusal
   }
@@ -119,7 +117,7 @@ function parseHostStatusLine(value: unknown): HostStatusLine {
     typeof success.statusLine !== "string" ||
     success.statusLine.length > MAX_STATUS_LINE_CHARACTERS
   ) {
-    throw new TypeError(`malformed ${BRIDGE_STATUS_TOOL} result`)
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   return { ok: true, statusLine: success.statusLine }
 }

@@ -185,7 +185,8 @@ test("a host_status reply without a status line is pinned as unavailable, never 
   const start = captureMod().get("session.start") as SessionStartHandler
   await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
   await waitForStatuses(statuses, 1)
-  expect(statuses.at(-1)).toBe(`makina: status unavailable: malformed ${BRIDGE_STATUS_TOOL} result`)
+  expect(statuses.at(-1)).toStartWith("makina: status unavailable: ")
+  expect(statuses.at(-1)).not.toContain(BRIDGE_STATUS_TOOL)
 })
 
 test("ending the session clears the pinned status line", async () => {

@@ -230,6 +230,18 @@ test("a failure to reach the engine is shown as one printable line in the reply 
   expect(toasts).toEqual([failed.text])
 })
 
+test("a reply the mod cannot read is shown as a failure to reach the engine, without the bridge tool name", async () => {
+  const root = await repository(scratch)
+  const malformed = { content: [{ type: "text", text: JSON.stringify({ ok: true }) }] }
+  const { ctx, toasts } = modContext(root, () => Promise.resolve(malformed))
+  const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
+  expect(failed.text).toStartWith(
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach the engine: `,
+  )
+  expect(failed.text).not.toContain(BRIDGE_COMMAND_TOOL)
+  expect(toasts).toEqual([failed.text])
+})
+
 test("a failure to reach the engine is bounded to the command text limit", async () => {
   const root = await repository(scratch)
   const longError = "e".repeat(MAX_COMMAND_TEXT_CHARS * 2)
