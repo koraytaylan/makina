@@ -5,10 +5,12 @@
  */
 
 import {
+  BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
   CONFIG_EDIT_KEYS,
   CONFIRM_FLAG,
+  LAND_STRATEGY_CONFIG_KEY,
   MODEL_RESET_COMMAND_NAME,
 } from "../commandText.ts"
 import {
@@ -38,9 +40,9 @@ async function runConfig(args: string, context: CommandContext): Promise<string>
   if (trimmed === "") {
     const config = await loadFactoryConfig(root)
     return [
-      `base_branch = ${config.baseBranch}`,
-      `land_strategy = ${config.landStrategy}`,
-      `concurrency = ${config.concurrency}`,
+      `${BASE_BRANCH_CONFIG_KEY} = ${config.baseBranch}`,
+      `${LAND_STRATEGY_CONFIG_KEY} = ${config.landStrategy}`,
+      `${CONCURRENCY_CONFIG_KEY} = ${config.concurrency}`,
     ].join("\n")
   }
   const [key = "", ...valueWords] = argumentWords(trimmed)
