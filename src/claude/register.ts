@@ -104,7 +104,7 @@ const FACTS_REGISTRY_NAME = "claudeModFacts"
 const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPane"
 
 /** The line /makina answers once the dashboard pane is drawn. */
-const DASHBOARD_PANE_OPENED_TEXT = "Makina dashboard pane is open."
+const DASHBOARD_PANE_OPENED_TEXT = `${PANE_TITLE} dashboard pane is open.`
 
 /** The line the pane shows when the engine's pane model cannot be read. */
 const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
