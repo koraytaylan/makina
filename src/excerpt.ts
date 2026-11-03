@@ -93,3 +93,11 @@ export function excerpt(text: string, limit: number): string {
   const omitted = tailFrom - head.length
   return `${head}${omissionMarker(omitted)}${text.slice(tailFrom)}`
 }
+
+/**
+ * `text` made printable by printableText and then bounded by excerpt to `limit` code units, the
+ * composition every host line of untrusted text uses so the line stays one printable, bounded line.
+ */
+export function printableExcerpt(text: string, limit: number): string {
+  return excerpt(printableText(text), limit)
+}

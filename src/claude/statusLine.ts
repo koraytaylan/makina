@@ -6,7 +6,7 @@
 
 import { checkoutRoot, REASON_RUN_STATES, RUN_STATE_LABELS } from "../dashboard.ts"
 import { truncateReason } from "../dashboardWaves.ts"
-import { excerpt, printableText } from "../excerpt.ts"
+import { printableExcerpt } from "../excerpt.ts"
 import {
   type FactoryProgressSnapshot,
   loadFactoryProgress,
@@ -39,7 +39,7 @@ function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress.readError !== undefined) {
     parts.push(`unreadable: ${truncateReason(progress.readError)}`)
   }
-  return excerpt(printableText(parts.join(STATUS_SEPARATOR)), MAX_STATUS_LINE_CHARACTERS)
+  return printableExcerpt(parts.join(STATUS_SEPARATOR), MAX_STATUS_LINE_CHARACTERS)
 }
 
 /**

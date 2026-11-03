@@ -1,11 +1,11 @@
 /**
  * Pure wire contract between the Claude Code mod and the MCP engine's bridge
  * queue: types, named caps, refusal reasons and argument parsers. Its only
- * imports are the pure record guards and the pure `excerpt` text helper, so the
+ * imports are the pure record guards and the pure `printableExcerpt` text helper, so the
  * mod can load it inside Claude's hook loader.
  */
 
-import { excerpt, printableText } from "../excerpt.ts"
+import { printableExcerpt } from "../excerpt.ts"
 import { isPlainJsonObject } from "../record.ts"
 
 /** Whether a value is a non-empty string of at most `max` characters: the bound every bridge text field names. */
@@ -168,7 +168,7 @@ const MAX_STATUS_LINE_CHARACTERS = 300
  * bounded to the status line size, so the mod and the engine both pin the same text.
  */
 function statusUnavailableLine(cause: string): string {
-  return excerpt(printableText(`makina: status unavailable: ${cause}`), MAX_STATUS_LINE_CHARACTERS)
+  return printableExcerpt(`makina: status unavailable: ${cause}`, MAX_STATUS_LINE_CHARACTERS)
 }
 
 /** Name of the held-poll bridge tool; its calls get their own admission lane. */

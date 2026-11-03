@@ -3,7 +3,9 @@ import {
   codePointPrefix,
   excerpt,
   MAX_ROLE_SUMMARY_CHARACTERS,
+  printableExcerpt,
   printableLines,
+  printableText,
 } from "../src/excerpt.ts"
 
 /** A bell and a line separator, the control characters printableLines must print as spaces. */
@@ -67,6 +69,21 @@ test("printableLines keeps each line break and makes every other control or sepa
   const printed = printableLines(text)
   expect(printed).toBe("a b\ncd e")
   expect(printed.length).toBe(text.length)
+})
+
+/** The bound the printableExcerpt test puts on its over-long text, short enough that the text needs bounding. */
+const PRINTABLE_EXCERPT_LIMIT = 40
+/** Length of the run of text after the line break, longer than PRINTABLE_EXCERPT_LIMIT. */
+const LONG_RUN_LENGTH = 60
+/** Printable check: any control, line separator or paragraph separator character. */
+const UNPRINTABLE_PATTERN = /[\p{Cc}\p{Zl}\p{Zp}]/u
+
+test("printableExcerpt bounds the printable form of a text, so an over-long multi-line text is one bounded line", () => {
+  const text = `a${BELL}b\n${"c".repeat(LONG_RUN_LENGTH)}`
+  const bounded = printableExcerpt(text, PRINTABLE_EXCERPT_LIMIT)
+  expect(bounded).toBe(excerpt(printableText(text), PRINTABLE_EXCERPT_LIMIT))
+  expect(bounded.length).toBeLessThanOrEqual(PRINTABLE_EXCERPT_LIMIT)
+  expect(UNPRINTABLE_PATTERN.test(bounded)).toBe(false)
 })
 
 test("codePointPrefix backs off one unit only when the cut would split a surrogate pair", () => {

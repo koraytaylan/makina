@@ -14,7 +14,7 @@ import {
 } from "../dashboard.ts"
 import { truncateReason } from "../dashboardWaves.ts"
 import { refusalReason } from "../errorMessage.ts"
-import { excerpt, printableText } from "../excerpt.ts"
+import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
@@ -57,7 +57,7 @@ function countOf(count: number, noun: string): string {
  * are made printable, so the line stays one line whatever the title or the run's error text holds.
  */
 function planLine(plan: DashboardPlan): string {
-  return excerpt(printableText(planParts(plan).join(SUMMARY_SEPARATOR)), MAX_PLAN_LINE_CHARACTERS)
+  return printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), MAX_PLAN_LINE_CHARACTERS)
 }
 
 /** The separated parts of one plan's summary line, before the line is bounded. */
