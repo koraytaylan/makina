@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL, MAX_STATUS_LINE_CHARACTERS } from "../src/claude/bridgeProtocol.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
-import { readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
+import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
@@ -67,7 +67,7 @@ async function pinnedAtStart(
 }
 
 test("the status line shows an idle session when it has no run", () => {
-  expect(statusLineText(undefined)).toBe("makina: idle")
+  expect(statusLineText(undefined)).toBe(IDLE_STATUS_LINE)
 })
 
 test("the status line shows a running run's label and progress", () => {
@@ -121,13 +121,13 @@ test("a status read without a session id rejects rather than reporting idle", as
 test("a session with no checkpoint reads the idle status line from the engine", async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-status-idle-", async () => {
-    expect(await readStatusLine(root, "ses_without_a_run")).toBe("makina: idle")
+    expect(await readStatusLine(root, "ses_without_a_run")).toBe(IDLE_STATUS_LINE)
   })
 })
 
 test("the mod pins the idle line the engine reports at session start", async () => {
   const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(undefined)))
-  expect(statuses.at(-1)).toBe("makina: idle")
+  expect(statuses.at(-1)).toBe(IDLE_STATUS_LINE)
 })
 
 test("the mod pins the running line the engine reports", async () => {
@@ -154,7 +154,7 @@ test("a status change reaches the prompt on the mod's next refresh", async () =>
   const start = captureMod().get("session.start") as SessionStartHandler
   await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
   await waitForStatuses(statuses, 1)
-  expect(statuses.at(-1)).toBe("makina: idle")
+  expect(statuses.at(-1)).toBe(IDLE_STATUS_LINE)
   current = statusLineText(snapshot("running"))
   periodic[0]?.fire()
   await waitForStatuses(statuses, 2)

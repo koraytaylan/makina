@@ -12,6 +12,7 @@ import {
 } from "../src/claude/modLoop.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
+import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, type Json, toolResult } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
@@ -141,7 +142,7 @@ export function hookContext(
       call: (server: string, tool: string, args: Json) => {
         // The status refresh's host_status answers an idle line without drawing on the scripted polls.
         if (tool === BRIDGE_STATUS_TOOL) {
-          return Promise.resolve(toolResult({ ok: true, statusLine: "makina: idle" }))
+          return Promise.resolve(toolResult({ ok: true, statusLine: IDLE_STATUS_LINE }))
         }
         calls.push({ server, tool, args })
         if (tool === BRIDGE_REPLY_TOOL) {
