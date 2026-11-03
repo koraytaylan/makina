@@ -12,7 +12,11 @@ import { type PromptInput, SessionLostError } from "../sessions.ts"
 import { ROLE_CLEANUP_LABEL } from "./roleContract.ts"
 import { parseRules } from "./roleRules.ts"
 import { refusal } from "./sessionErrors.ts"
-import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
+import {
+  claudeModelRefusal,
+  MODEL_EFFORT_SEPARATOR,
+  parseClaudeModelReference,
+} from "./sessionModel.ts"
 import {
   closeLiveProcesses,
   closeRole,
@@ -51,7 +55,9 @@ export async function reserveRole(input: SessionSpec): Promise<RoleReservation> 
     throw refusal("a role session's directory must be an absolute checkout directory")
   }
   if (typeof input.model !== "string") {
-    throw refusal("a role session's model must be a <model>#<effort> reference")
+    throw refusal(
+      `a role session's model must be a <model>${MODEL_EFFORT_SEPARATOR}<effort> reference`,
+    )
   }
   const pin = parseClaudeModelReference(input.model)
   if (pin === undefined) {

@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
-import { claudeModelRefusal } from "../src/claude/sessionModel.ts"
+import { claudeModelRefusal, MODEL_EFFORT_SEPARATOR } from "../src/claude/sessionModel.ts"
 import type { SessionSpec } from "../src/sessionShapes.ts"
 import {
   boundSession,
@@ -61,6 +61,11 @@ test("create refuses every invalid input before it reserves anything", async () 
       "a model with an unknown effort",
       { title: "t", directory, model: "sonnet#turbo", rules: permissions },
       claudeModelRefusal("sonnet#turbo", "a role session's model"),
+    ],
+    [
+      "a model that is not text",
+      { title: "t", directory, model: 7, rules: permissions },
+      `refused: a role session's model must be a <model>${MODEL_EFFORT_SEPARATOR}<effort> reference`,
     ],
     [
       "permissions that are not rules",

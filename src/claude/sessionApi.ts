@@ -16,7 +16,12 @@ import { encodedByteLength, MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
 import type { HostRequestPayload } from "./bridgeRequests.ts"
 import { type MainSessionFacts, ROLE_CLEANUP_LABEL } from "./roleContract.ts"
 import { attempt, notThisSession, refusal } from "./sessionErrors.ts"
-import { CLAUDE_MODEL_GRAMMAR, formatModel, parseClaudeModelReference } from "./sessionModel.ts"
+import {
+  CLAUDE_MODEL_GRAMMAR,
+  formatModel,
+  MODEL_EFFORT_SEPARATOR,
+  parseClaudeModelReference,
+} from "./sessionModel.ts"
 import { closeRole } from "./sessionRoleProcess.ts"
 import {
   clearRoleEnvironment,
@@ -79,7 +84,7 @@ function mainModel(facts: MainSessionFacts | undefined): string | undefined {
   if (facts?.model === undefined || facts.effort === undefined) {
     return undefined
   }
-  const pin = parseClaudeModelReference(`${facts.model}#${facts.effort}`)
+  const pin = parseClaudeModelReference(`${facts.model}${MODEL_EFFORT_SEPARATOR}${facts.effort}`)
   if (pin === undefined) {
     return undefined
   }

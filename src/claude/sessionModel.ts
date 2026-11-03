@@ -51,7 +51,7 @@ export function parseClaudeModelReference(value: string): ClaudePin | undefined 
 /** The refusal for a model reference outside the `<model>#<effort>` grammar, naming Claude. */
 export function claudeModelRefusal(value: string, role = "the model"): string {
   return asRefusal(
-    `${role} "${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not a Claude Code model reference; write it as <model>#<effort>, for example sonnet#high, with effort low, medium, high, xhigh or max`,
+    `${role} "${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not a Claude Code model reference; write it as <model>${MODEL_EFFORT_SEPARATOR}<effort>, for example sonnet${MODEL_EFFORT_SEPARATOR}high, with effort low, medium, high, xhigh or max`,
   )
 }
 

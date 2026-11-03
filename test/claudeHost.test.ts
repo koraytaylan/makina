@@ -6,6 +6,7 @@ import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
   claudeModelRefusal,
+  MODEL_EFFORT_SEPARATOR,
   parseClaudeModelReference,
 } from "../src/claude/sessionModel.ts"
 import { toMcpTool } from "../src/claude/toolMapping.ts"
@@ -95,6 +96,9 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
     expect(messages[index]).toContain("Claude Code model reference")
     expect(isRefusal(messages[index] ?? "")).toBe(true)
   })
+  expect(messages[0]).toContain(
+    `write it as <model>${MODEL_EFFORT_SEPARATOR}<effort>, for example sonnet${MODEL_EFFORT_SEPARATOR}high`,
+  )
 })
 
 test("the session adapter answers only its own session's directory and reports no model before the mod has reported facts", async () => {
