@@ -3,7 +3,7 @@ import type {
   HostReplyArguments,
   HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import { BRIDGE_REPLY_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_REPLY_TOOL, BRIDGE_STATUS_TOOL } from "../src/claude/bridgeProtocol.ts"
 import {
   type ModLoopExit,
   type ModLoopPorts,
@@ -134,9 +134,15 @@ export function hookContext(
           },
         }
       },
+      // The status refresh's periodic tick; never fired here, so `timers` keeps only the backoffs.
+      every: () => ({ cancel: () => undefined }),
     },
     mcp: {
       call: (server: string, tool: string, args: Json) => {
+        // The status refresh's host_status answers an idle line without drawing on the scripted polls.
+        if (tool === BRIDGE_STATUS_TOOL) {
+          return Promise.resolve(toolResult({ ok: true, statusLine: "makina: idle" }))
+        }
         calls.push({ server, tool, args })
         if (tool === BRIDGE_REPLY_TOOL) {
           replies.push(args)
@@ -152,6 +158,7 @@ export function hookContext(
       toast: (text: string) => {
         toasts.push(text)
       },
+      status: () => undefined,
     },
     fs: {
       read: (path: string) => {

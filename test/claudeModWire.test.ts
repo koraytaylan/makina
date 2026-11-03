@@ -47,7 +47,9 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   })
   expect(delivered).toBe(true)
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: BRIDGE_POLL_TOOL })
-  expect(ctx.reads).toEqual([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`])
+  // The status refresh reads the same credential on its own tick, so the reads may repeat; every
+  // read must be the token and no other file.
+  expect(new Set(ctx.reads)).toEqual(new Set([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`]))
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
   expect(ctx.logs[0]).toBe(`${MOD_LOG_PREFIX}: first`)
   expect(ctx.toasts).toEqual(["first"])
