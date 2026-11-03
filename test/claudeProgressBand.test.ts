@@ -10,7 +10,7 @@ import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { progressBandModel, progressBandReply } from "../src/claude/progressBand.ts"
-import { progressBandHolder } from "../src/claude/progressBandHook.ts"
+import { progressBandHolder, refreshProgressBand } from "../src/claude/progressBandHook.ts"
 import { progressBandTree, UNAVAILABLE_TEXT } from "../src/claude/progressBandView.tsx"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
@@ -168,6 +168,36 @@ test("the band hook draws the active band and passes idle or unread states to th
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([BAND_LINE])
     holder.state = { kind: "unavailable" }
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
+  } finally {
+    holder.state = undefined
+  }
+})
+
+test("a refused band answer shows the unavailable line, and a refresh replaces the band it had drawn", async () => {
+  const hooks = captureMod()
+  const draw = hooks.get("ui.render:AbovePrompt") as (
+    ctx: ModHookContext,
+    e: { readonly surface: string; readonly component: string; readonly requestId: string },
+    next: (event: unknown) => Promise<unknown>,
+  ) => Promise<unknown>
+  const ctx = {
+    ui: { resolve: () => RECORDING_ELEMENTS, invalidate: () => undefined },
+  } as unknown as ModHookContext
+  const event = { surface: "terminal", component: "AbovePrompt", requestId: "band" }
+  const passThrough = (value: unknown) => Promise.resolve(value)
+  const holder = progressBandHolder()
+  try {
+    holder.state = { kind: "active", model: { text: BAND_LINE } }
+    await refreshProgressBand(ctx, new AbortController().signal, () =>
+      Promise.resolve({ ok: false, text: "refused" }),
+    )
+    expect(holder.state).toEqual({ kind: "unavailable" })
+    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
+    await refreshProgressBand(ctx, new AbortController().signal, () =>
+      Promise.resolve({ ok: true, text: "null" }),
+    )
+    expect(holder.state).toEqual({ kind: "idle" })
+    expect(await draw(ctx, event, passThrough)).toBe(event)
   } finally {
     holder.state = undefined
   }
