@@ -1,5 +1,10 @@
 import { directApprovalSentence } from "./approvalWording.ts"
-import { bareToolName, MAKINA_PERMISSIONS, toolCallName } from "./permissions.ts"
+import {
+  bareToolName,
+  implementToolCallName,
+  MAKINA_PERMISSIONS,
+  toolCallName,
+} from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** The approval guarantees both hosts state, identical wherever the review step names approval. */
@@ -12,7 +17,7 @@ const APPROVAL_GUARANTEES =
  */
 function workflowPhrases(toolCalling: ToolCalling) {
   if (toolCalling === "direct") {
-    const implementTool = toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.implement))
+    const implementTool = implementToolCallName(toolCalling)
     return {
       plan: `Call ${toolCallName(toolCalling, bareToolName(MAKINA_PERMISSIONS.plan))} with`,
       review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates the exact independently reviewed batch and squash-merges it into configured base_branch; ${APPROVAL_GUARANTEES}.`,

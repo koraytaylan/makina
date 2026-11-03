@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import {
   bareToolName,
   implementInvocation,
+  implementToolCallName,
   MAKINA_PERMISSIONS,
   toolCallName,
 } from "../src/permissions.ts"
@@ -35,4 +36,9 @@ test("the implementation step is the slash command on Code Mode and the core too
   expect(implementInvocation("direct", "0001-add-math-module")).toBe(
     "the implement tool with plan 0001-add-math-module",
   )
+})
+
+test("the implementation tool's call name is the one derived from its permission on every host", () => {
+  expect(implementToolCallName("direct")).toBe("implement")
+  expect(implementToolCallName("code-mode")).toBe("tools.makina.implement")
 })
