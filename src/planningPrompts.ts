@@ -21,12 +21,19 @@ function returnedPlanCall(toolCalling: ToolCalling, args: string): string {
   return `return await ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)}(${args})`
 }
 
+/**
+ * The Code Mode null rule both hosts' planning prompts state: an unreturned outer result is not a
+ * factory failure, so the model re-issues the call with an explicit return.
+ */
+const CODE_MODE_NULL_RULE =
+  "A `null` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure."
+
 /** The host-specific sentence on how the model calls the planning tool, in its tool description. */
 function planToolCallingNote(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call it directly with its arguments; a failed result is a planning failure."
   }
-  return `Call it as \`${returnedPlanCall(toolCalling, "...")}\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
+  return `Call it as \`${returnedPlanCall(toolCalling, "...")}\` in Code Mode. ${CODE_MODE_NULL_RULE}`
 }
 
 /** The results both hosts' relay steps hand back to the user, in the order the relay names them. */
@@ -45,7 +52,7 @@ function planCallingRule(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     return "Call the planning tool directly with its arguments; a failed tool result is a blocker, not success or a reason for blind retries."
   }
-  return `Code Mode rule: call the planning tool as \`${returnedPlanCall(toolCalling, "{...}")}\`. A \`null\` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure.`
+  return `Code Mode rule: call the planning tool as \`${returnedPlanCall(toolCalling, "{...}")}\`. ${CODE_MODE_NULL_RULE}`
 }
 
 /** Persistent main-chat role contract, admitted with the original command and attachments. */

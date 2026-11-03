@@ -64,12 +64,14 @@ test("the code-mode prompts name each tool by its permission name, never a tools
   expect(packet).not.toContain("tools.makina.")
 })
 
-test("the code-mode planning rules share one return-await call and keep their null-is-not-failure wording", () => {
+test("the code-mode planning rules share one return-await call and one null-is-not-failure sentence", () => {
+  const nullSentence =
+    "A `null` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return and use the host activity message as the authoritative outcome. Never report a missing tool result as a factory failure."
   expect(planToolCallingNote("code-mode")).toBe(
-    "Call it as `return await makina_plan(...)` in Code Mode; an unreturned call yields null, which is not a planning failure.",
+    `Call it as \`return await makina_plan(...)\` in Code Mode. ${nullSentence}`,
   )
   expect(planningCoordinator("ship it", "code-mode")).toContain(
-    "Code Mode rule: call the planning tool as `return await makina_plan({...})`. A `null` or empty outer result means the tool value was not returned, not that planning or the factory failed; re-issue the same call with an explicit return",
+    `Code Mode rule: call the planning tool as \`return await makina_plan({...})\`. ${nullSentence}`,
   )
   expect(planToolCallingNote("direct")).toBe(
     "Call it directly with its arguments; a failed result is a planning failure.",
