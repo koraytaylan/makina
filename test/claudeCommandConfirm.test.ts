@@ -96,7 +96,7 @@ async function liveApprovalSession(
   })
 }
 
-test("the mod's destructive commands are the two the confirmation dialog guards", () => {
+test("the catalog marks exactly the two destructive commands with the --yes flag", () => {
   const destructive = CLAUDE_COMMAND_CATALOG.filter((spec) =>
     spec.argumentHint?.includes(CONFIRM_FLAG),
   )
