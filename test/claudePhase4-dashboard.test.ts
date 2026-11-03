@@ -1,0 +1,85 @@
+import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { registeredTask } from "../src/checkpoint.ts"
+import { command, repository, textOf } from "./claudeCommandHarness.ts"
+import { withStateHome } from "./env.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("claude-phase4-dashboard-")
+
+/** The one plan the tests publish, with a single runnable task. */
+const PLAN_SLUG = "0001-add-widget"
+const PLAN_LINE_PREFIX = `${PLAN_SLUG} (Add widget): `
+/** Length of a SHA-1 object id; the run fixture needs one but never reads the commit it names. */
+const OID_LENGTH = 40
+const BASE_OID = "c".repeat(OID_LENGTH)
+/** How long the running fixture's run has been going; the summary times it to the reader's clock. */
+const RUN_SPAN_MS = 90_000
+/** The shape of a plan line with no run, and of one with a live run; the plan's own status text is not matched. */
+const IDLE_PLAN_LINE = /; run not started; progress 0\/1 tasks$/u
+const RUNNING_PLAN_LINE = /^0001-add-widget \(Add widget\): .+; run running; progress 0\/1 tasks/u
+/** The run time a live run's line ends with, a minute and some seconds into the run. */
+const ELAPSED_SUFFIX = /; elapsed 1m \d+s$/u
+
+/** Publishes the plan under docs/plans with its one task packet, and no run. */
+async function publishPlan(root: string): Promise<void> {
+  const plan = join(root, "docs", "plans", PLAN_SLUG)
+  await mkdir(join(plan, "tasks"), { recursive: true })
+  await writeFile(
+    join(plan, "STATUS.md"),
+    "# Plan 0001 — Add widget\n- **Status:** Pending.\n- **Progress:** 0/1 tasks.\n- **Outcome:** Pending.\n",
+  )
+  await writeFile(join(plan, "PLAN.md"), "# Plan\nBuild the widget.\n")
+  await writeFile(
+    join(plan, "tasks", "0101-widget.md"),
+    "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
+  )
+}
+
+/** Starts a run of the published plan: a running checkpoint in develop, held by a live run lock. */
+async function startRun(root: string): Promise<void> {
+  const runDir = join(root, ".makina", "factory", PLAN_SLUG)
+  await mkdir(runDir, { recursive: true })
+  const now = Date.now()
+  await writeFile(
+    join(runDir, "state.json"),
+    JSON.stringify({
+      slug: PLAN_SLUG,
+      planDir: `docs/plans/${PLAN_SLUG}`,
+      baseBranch: "develop",
+      base: BASE_OID,
+      planBranch: `plan/${PLAN_SLUG}`,
+      integrationWorktree: join(root, "wt"),
+      startedAt: now - RUN_SPAN_MS,
+      updatedAt: now,
+      phase: "running",
+      tasks: { widget: { ...registeredTask(), stage: "develop" } },
+    }),
+  )
+  await writeFile(join(runDir, "run.lock"), "active\n")
+}
+
+test("/makina summarizes an idle checkout whose plan has no run", () =>
+  withStateHome("claude-phase4-dashboard-idle-", async () => {
+    const root = await repository(scratch)
+    await publishPlan(root)
+    const [header, plan, extra] = textOf(await command(root, "makina")).split("\n")
+    expect(header).toBe("Makina: idle; no run is live; 1 plan.")
+    expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
+    expect(plan).toMatch(IDLE_PLAN_LINE)
+    expect(plan).not.toContain("elapsed")
+    expect(extra).toBeUndefined()
+  }))
+
+test("/makina summarizes a running checkout with its live run, progress and run time", () =>
+  withStateHome("claude-phase4-dashboard-running-", async () => {
+    const root = await repository(scratch)
+    await publishPlan(root)
+    await startRun(root)
+    const [header, plan, extra] = textOf(await command(root, "makina")).split("\n")
+    expect(header).toBe("Makina: 1 run live; 1 plan.")
+    expect(plan).toMatch(RUNNING_PLAN_LINE)
+    expect(plan).toMatch(ELAPSED_SUFFIX)
+    expect(extra).toBeUndefined()
+  }))

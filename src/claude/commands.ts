@@ -16,7 +16,7 @@ import {
 } from "../config.ts"
 import { editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
-import { checkoutRoot, type DashboardPlan, loadDashboardPlans } from "../dashboard.ts"
+import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
@@ -30,6 +30,7 @@ import {
   type ClaudeCommandName,
   CONFIRM_FLAG,
 } from "./commandCatalog.ts"
+import { dashboardSummaryText } from "./dashboardSummary.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
 
 /** Where a command runs: the directory the engine was launched in. */
@@ -219,28 +220,11 @@ async function runModelReset(args: string, context: CommandContext): Promise<str
   return "All roles use the main chat model now; the chat model is unchanged."
 }
 
-/** One plan's summary line: its title, status, run state and progress. */
-function planLine(plan: DashboardPlan): string {
-  return `${plan.slug} (${plan.title}): ${plan.status}; run ${plan.execution}; progress ${plan.progress}`
-}
-
-/** The note naming unreadable state a plan carries, or nothing when it carries none. */
-function unreadableNote(checkpointError: string | undefined): string {
-  if (checkpointError === undefined) {
-    return ""
-  }
-  return `; unreadable state: ${checkpointError}`
-}
-
-/** One line per plan: its status, run state and progress, plus any unreadable state it carries. */
+/** The /makina summary: the checkout's plans as text, one header line and one line per plan. */
 async function runSummary(args: string, context: CommandContext): Promise<string> {
   requireNoArguments(args.trim(), "/makina")
   const root = await checkoutRoot(context.projectDir)
-  const plans = await loadDashboardPlans(root)
-  if (plans.length === 0) {
-    return "No Makina plans in this checkout yet."
-  }
-  return plans.map((plan) => `${planLine(plan)}${unreadableNote(plan.checkpointError)}`).join("\n")
+  return dashboardSummaryText(await loadDashboardPlans(root))
 }
 
 /** The run of each mod command, keyed by its catalog name, so a name without a run fails to compile. */
