@@ -12,6 +12,7 @@ import {
   runReason,
 } from "../dashboard.ts"
 import { truncateReason } from "../dashboardWaves.ts"
+import { refusalReason } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
@@ -59,7 +60,7 @@ function planLine(plan: DashboardPlan): string {
     parts.push(truncateReason(cause))
   }
   if (plan.checkpointError !== undefined) {
-    parts.push(`unreadable state: ${plan.checkpointError}`)
+    parts.push(`unreadable state: ${truncateReason(refusalReason(plan.checkpointError))}`)
   }
   if (plan.readError !== undefined) {
     parts.push(`unreadable: ${truncateReason(plan.readError)}`)

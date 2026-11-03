@@ -37,3 +37,11 @@ test("a long plan title is cut on its own line, so every plan survives the comma
     "T".repeat(MAX_PLAN_TITLE_CHARACTERS + 1),
   )
 })
+
+test("an unreadable checkpoint's error is shown translated and bounded, never as a raw refusal", () => {
+  const cause = `refused: invalid factory checkpoint at /repo/.makina/factory/0001-a/state.json: ${"x".repeat(MAX_COMMAND_TEXT_CHARS)}`
+  const line = dashboardSummaryText([plan("0001-a", "A", { checkpointError: cause })])
+  expect(line).toContain("unreadable state: invalid factory checkpoint at /repo/")
+  expect(line).not.toContain("refused:")
+  expect(line.length).toBeLessThan(cause.length)
+})
