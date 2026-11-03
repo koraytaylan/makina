@@ -9,6 +9,7 @@
 import {
   CONFIRM_FLAG,
   MODEL_RESET_COMMAND_NAME,
+  RESET_SCOPE_TEXT,
   STOP_COMMAND_NAME,
   STOP_SCOPE_TEXT,
 } from "../commandText.ts"
@@ -46,7 +47,7 @@ const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map([
   [
     MODEL_RESET_COMMAND_NAME,
     {
-      question: "Remove every role model override so all roles inherit the main chat model?",
+      question: `Remove ${RESET_SCOPE_TEXT} so all roles inherit the main chat model?`,
       confirmLabel: RESET_CONFIRM_LABEL,
     },
   ],

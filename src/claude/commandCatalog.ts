@@ -13,6 +13,7 @@ import {
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   PRODUCT_NAME,
+  RESET_SCOPE_TEXT,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
@@ -72,7 +73,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: MODEL_RESET_COMMAND_NAME,
-    description: "Remove every role model override so all roles inherit the main chat model.",
+    description: `Remove ${RESET_SCOPE_TEXT} so all roles inherit the main chat model.`,
     argumentHint: `[${CONFIRM_FLAG}]`,
   },
   {

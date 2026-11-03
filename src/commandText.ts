@@ -84,6 +84,12 @@ const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina i
 /** What /makina-stop stops: its catalog description and its confirmation dialog both state it. */
 const STOP_SCOPE_TEXT = "every live Makina run and plan approval in this checkout"
 
+/**
+ * What /makina-model-reset removes: its catalog description, its confirmation dialog and its reset
+ * output all state it.
+ */
+const RESET_SCOPE_TEXT = "every role model override"
+
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
 } as const
@@ -103,6 +109,7 @@ export {
   PLAN_COMMAND_NAME,
   PRODUCT_NAME,
   REPAIR_COMMAND_NAME,
+  RESET_SCOPE_TEXT,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,

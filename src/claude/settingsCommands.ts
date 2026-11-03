@@ -12,6 +12,7 @@ import {
   CONFIRM_FLAG,
   LAND_STRATEGY_CONFIG_KEY,
   MODEL_RESET_COMMAND_NAME,
+  RESET_SCOPE_TEXT,
 } from "../commandText.ts"
 import {
   loadFactoryConfig,
@@ -121,7 +122,7 @@ async function runModelReset(args: string, context: CommandContext): Promise<str
     return "No role model preferences to remove; every role already inherits the main chat model."
   }
   if (!confirmed) {
-    return `Resetting removes every role model override, so each role would inherit the main chat model. Run /${MODEL_RESET_COMMAND_NAME} ${CONFIRM_FLAG} to reset.`
+    return `Resetting removes ${RESET_SCOPE_TEXT}, so each role would inherit the main chat model. Run /${MODEL_RESET_COMMAND_NAME} ${CONFIRM_FLAG} to reset.`
   }
   await writeFactoryConfigText(root, next)
   return "All roles use the main chat model now; the chat model is unchanged."

@@ -97,6 +97,26 @@ async function liveApprovalSession(
   })
 }
 
+test("the /makina-model-reset catalog description and its dialog question state one reset scope", async () => {
+  const reset = CLAUDE_COMMAND_CATALOG.find((spec) => spec.name === MODEL_RESET_COMMAND_NAME)
+  expect(reset?.description).toBe(
+    "Remove every role model override so all roles inherit the main chat model.",
+  )
+  const questions: string[] = []
+  const $ = {
+    ui: {
+      ask: (question: string): Promise<string> => {
+        questions.push(question)
+        return Promise.resolve(CANCEL_LABEL)
+      },
+    },
+  } as unknown as ModHookContext
+  await confirmedArguments($, MODEL_RESET_COMMAND_NAME, "", true)
+  expect(questions).toEqual([
+    "Remove every role model override so all roles inherit the main chat model?",
+  ])
+})
+
 test("the /makina-stop catalog description and its dialog question state one stop scope", async () => {
   const stop = CLAUDE_COMMAND_CATALOG.find((spec) => spec.name === STOP_COMMAND_NAME)
   expect(stop?.description).toBe(
