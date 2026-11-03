@@ -1,3 +1,5 @@
+import { INIT_COMMAND_TEXT, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
+
 /** Digits in a plan number; every plan directory and plan title shares this width. */
 const PLAN_NUMBER_WIDTH = 4
 /**
@@ -53,8 +55,11 @@ const implementCommandPrefixPattern = /^\/?makina-implement(?:\s+|$)/iu
 const planCommandPrefixPattern = /^\/?makina-plan(?:\s+|$)/iu
 const approveCommandPrefixPattern = /^\/?makina-approve(?:\s+|$)/iu
 const repairCommandPrefixPattern = /^\/?makina-repair(?:\s+|$)/iu
-const stopPlanCommandPrefixPattern = /^\/?makina-stop-plan(?:\s+|$)/iu
-const initCommandPrefixPattern = /^\/?makina-init(?:\s+|$)/iu
+const stopPlanCommandPrefixPattern = new RegExp(
+  `^\\/?${STOP_PLAN_COMMAND_TEXT.name}(?:\\s+|$)`,
+  "iu",
+)
+const initCommandPrefixPattern = new RegExp(`^\\/?${INIT_COMMAND_TEXT.name}(?:\\s+|$)`, "iu")
 // The legacy plan-level STATUS.md `- **Status:** <value>` bullet.
 const planStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u

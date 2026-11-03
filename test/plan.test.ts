@@ -6,8 +6,10 @@ import {
   commandArgument,
   frontmatterHeaderPattern,
   implementCommandPrefixPattern,
+  initCommandPrefixPattern,
   planCommandPrefixPattern,
   repairCommandPrefixPattern,
+  stopPlanCommandPrefixPattern,
 } from "../src/patterns.ts"
 import {
   juniorTaskIssues,
@@ -499,6 +501,11 @@ describe("command prefixes", () => {
     [approveCommandPrefixPattern, "/makina-approvefoo", "/makina-approvefoo"],
     [planCommandPrefixPattern, "/makina-approve plans/x", "/makina-approve plans/x"],
     [implementCommandPrefixPattern, "/makina-implementx", "/makina-implementx"],
+    [initCommandPrefixPattern, "/makina-init fresh", "fresh"],
+    [initCommandPrefixPattern, "/makina-initfoo", "/makina-initfoo"],
+    [stopPlanCommandPrefixPattern, "/makina-stop-plan 1", "1"],
+    [stopPlanCommandPrefixPattern, "/MAKINA-STOP-PLAN 1", "1"],
+    [stopPlanCommandPrefixPattern, "/makina-stop 1", "/makina-stop 1"],
   ])("%p strips %p to %p", (pattern, text, argument) => {
     expect(commandArgument(text, pattern)).toBe(argument)
   })
