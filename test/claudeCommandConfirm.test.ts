@@ -50,6 +50,15 @@ async function approvalMarkerPresent(root: string): Promise<boolean> {
   return pathPresent(approvalStopPath(await repositoryIdentity(root), approval.token))
 }
 
+/** The label the stop names the one live plan approval by, as the engine's stop targets spell it. */
+async function approvalLabel(root: string): Promise<string> {
+  const [approval] = await liveApprovals(root)
+  if (approval === undefined) {
+    throw new Error("expected a live plan approval")
+  }
+  return `plan approval ${approval.token}`
+}
+
 /** The mod context, its hooks and the turns it aborted, for one live-approval test. */
 interface LiveSession {
   readonly ctx: ModHookContext
@@ -131,7 +140,9 @@ test("without a dialog, /makina-stop names what it would stop and runs only with
     await liveApprovalSession(root, false, async ({ ctx, hooks, aborts }) => {
       const asked = answerDialog(ctx, [])
       const named = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })
-      expect(named.text).toContain(`Run /${STOP_COMMAND_NAME} ${CONFIRM_FLAG} to stop them.`)
+      expect(named.text).toBe(
+        `Stopping would request a stop for: ${await approvalLabel(root)}. Run /${STOP_COMMAND_NAME} ${CONFIRM_FLAG} to stop them.`,
+      )
       expect(asked).toHaveLength(0)
       expect(await approvalMarkerPresent(root)).toBe(false)
       const stopped = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: CONFIRM_FLAG })

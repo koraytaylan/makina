@@ -251,6 +251,9 @@ test("settings the engine cannot read open no picker and say why", () =>
       const asked = answerDialog(fake.ctx, [])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(asked).toHaveLength(0)
+      expect(reply.text).toContain(
+        `${commandLabel(CONFIG_COMMAND_NAME)} did not run: factory.toml is not valid TOML`,
+      )
       expect(reply.text).not.toContain("cancelled")
       expect(await readFile(settings, "utf8")).toBe("concurrency = [\n")
     })

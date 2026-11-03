@@ -156,6 +156,14 @@ test("a reply that is not a pane model is refused, whatever its shape", () => {
     JSON.stringify({ header: "h", plans: { rows: tooMany }, runs: { rows: [] } }),
     JSON.stringify({ header: "h", plans: { rows: [overlong] }, runs: { rows: [] } }),
     JSON.stringify({ header: "h", plans: { rows: [] }, runs: { rows: [NOT_A_ROW] } }),
+    JSON.stringify({ header: overlong, plans: { rows: [] }, runs: { rows: [] } }),
+    JSON.stringify({ header: NOT_A_ROW, plans: { rows: [] }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [], empty: overlong }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [], empty: NOT_A_ROW }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [], overflow: overlong }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [], overflow: NOT_A_ROW }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", plans: { rows: [] }, runs: { rows: [], empty: overlong } }),
+    JSON.stringify({ header: "h", plans: { rows: [] }, runs: { rows: [], overflow: NOT_A_ROW } }),
   ]
   for (const text of refused) {
     expect(parsePaneModel(text)).toBeUndefined()
@@ -202,6 +210,7 @@ test("an interactive /makina draws the dashboard pane and answers with its open 
       passThrough,
     )
     expect(drawnText(drawn)).toContain("Makina: idle; no run is live; 1 plan.")
+    expect(drawnText(drawn)).toEqual(expect.arrayContaining(["Plans", "Runs", NO_LIVE_RUN_TEXT]))
     expect(drawnText(drawn)).toContainEqual(expect.stringContaining(`(${PANE_PLAN_TITLE})`))
     const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }
     expect(await draw(fake.ctx, other, passThrough)).toBe(other)
