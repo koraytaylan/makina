@@ -68,8 +68,8 @@ function planFixture(overrides: Partial<DashboardPlan> = {}): DashboardPlan {
 const LONG_TEXT_LENGTH = 400
 /** How many plans the quote-heavy encoding test builds, past the row cap. */
 const QUOTED_PLAN_COUNT = 12
-/** A run row's run time: one minute and some seconds, as the summary words it. */
-const RUN_ROW_PATTERN = /^0001-add-widget; run running; progress 0\/1 tasks; elapsed 1m \d+s$/u
+/** The run row of the 90 second run the test fixes: its run time reads as the summary words it. */
+const RUN_ROW = "0001-add-widget; run running; progress 0/1 tasks; elapsed 1m 30s"
 /** A row count the reply tests send as a non-string row. */
 const NOT_A_ROW = 7
 /** What the pane draws for one plan with no live run: the header, the plan section and its row, the run section and its no-run line. */
@@ -115,7 +115,7 @@ test("a live run gets a run row with its state, progress and run time, and the h
   ])
   expect(model.header).toBe("Makina: 1 run live; 2 plans.")
   expect(model.runs.rows).toHaveLength(1)
-  expect(model.runs.rows[0]).toMatch(RUN_ROW_PATTERN)
+  expect(model.runs.rows[0]).toBe(RUN_ROW)
   expect(model.runs.empty).toBeUndefined()
 })
 
