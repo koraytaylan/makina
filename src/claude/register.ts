@@ -38,7 +38,7 @@ import {
   parseHostStatusLine,
   parseToolPayload,
 } from "./bridgeReplies.ts"
-import { isHostRequestPayload } from "./bridgeRequests.ts"
+import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.ts"
 import {
   CLAUDE_COMMAND_CATALOG,
   commandLabel,
@@ -252,8 +252,8 @@ function logPaneFailure($: ModHookContext, text: string): void {
 }
 
 /**
- * Refreshes and redraws the dashboard pane on a status tick while it is placed. A failure to list
- * the panes is logged like any other pane failure, since the tick has no caller to report it to.
+ * Re-reads the dashboard pane's model while the pane is placed. A failure to list the panes is
+ * logged like any other pane failure, since the refresh has no caller to report it to.
  */
 async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<void> {
   try {
@@ -262,9 +262,6 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
       return
     }
     await refreshDashboardPane($)
-    if (!signal.aborted) {
-      $.ui.invalidate("ui.render")
-    }
   } catch (error) {
     paneHolder().state = PANE_UNREADABLE_TEXT
     logPaneFailure($, errorMessage(error))
@@ -272,19 +269,29 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
 }
 
 /**
+ * Re-reads the dashboard pane's model and the progress band's reading, then redraws both with one
+ * ui.render invalidation (P5-D6). The status tick, a ui.refresh request and every delivered report,
+ * notice and activity run it, so a run event shows on the surfaces at once and not a tick later.
+ */
+async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<void> {
+  await refreshOpenPane($, signal)
+  await refreshProgressBand((args) => runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args))
+  if (!signal.aborted) {
+    $.ui.invalidate("ui.render")
+  }
+}
+
+/**
  * Pins one status refresh under the prompt, unless the session has ended while it was in flight:
  * the end clears the status, so a late line would stay pinned after the session. The open dashboard
- * pane and the progress band refresh on the same tick.
+ * pane and the progress band are re-read on the same tick.
  */
 async function refreshStatus($: ModHookContext, signal: AbortSignal): Promise<void> {
   const line = await fetchStatusLine($)
   if (!signal.aborted) {
     $.ui.status(line)
   }
-  await refreshOpenPane($, signal)
-  await refreshProgressBand($, signal, (args) =>
-    runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, args),
-  )
+  await redrawRunViews($, signal)
 }
 
 /**
@@ -371,9 +378,13 @@ function pluginMcpToolName(pluginName: string, tool: string): string {
 function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void {
   const delivery = reloadSafeRegistry(DELIVERY_REGISTRY_NAME, newDeliveryState)
   const health: { polled: boolean } = { polled: false }
-  const ports = bridgePorts($, () => {
-    health.polled = true
-  })
+  const ports = bridgePorts(
+    $,
+    () => {
+      health.polled = true
+    },
+    signal,
+  )
   runModLoop({ loopId: newLoopId(), ports, signal, delivery }).then(
     (exit) => {
       if (exit === "superseded" && !signal.aborted) {
@@ -403,12 +414,14 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
  * poll (docs/claude-code-port.md, Known gaps). A failure, or a refusal the engine answers, is
  * reported on the transcript, since no caller awaits the settle.
  */
-async function settleHeldPoll($: ModHookContext): Promise<void> {
+async function settleHeldPoll($: ModHookContext, signal: AbortSignal): Promise<void> {
   let failure: string | undefined
   try {
     const token = await readBridgeToken($)
     const reply = parseHostPollResult(
-      parseToolPayload(await bridgePorts($, noop).poll({ waitMs: 0, loopId: newLoopId(), token })),
+      parseToolPayload(
+        await bridgePorts($, noop, signal).poll({ waitMs: 0, loopId: newLoopId(), token }),
+      ),
     )
     if (!reply.ok) {
       failure = reportedText(refusalReason(reply.message))
@@ -434,14 +447,18 @@ function isBridgeTool($: ModHookContext, tool: string): boolean {
 }
 
 /** Wires the loop to the plugin's MCP server, the credential file, the clock, the surfaces and the transcript. */
-function bridgePorts($: ModHookContext, pollCompleted: () => void): ModLoopPorts {
+function bridgePorts(
+  $: ModHookContext,
+  pollCompleted: () => void,
+  signal: AbortSignal,
+): ModLoopPorts {
   const server = serverName($)
   return {
     poll: (args) => $.mcp.call(server, BRIDGE_POLL_TOOL, { ...args }),
     reply: (args) => $.mcp.call(server, BRIDGE_REPLY_TOOL, { ...args }),
-    apply: (request) => applyRequest($, request),
+    apply: (request) => applyRequest($, request, signal),
     pollCompleted,
-    sleep: (ms, signal) => sleepFor($, ms, signal),
+    sleep: (ms, sleepSignal) => sleepFor($, ms, sleepSignal),
     readToken: () => readBridgeToken($),
     report: (message) => {
       logTranscript($, message)
@@ -450,20 +467,38 @@ function bridgePorts($: ModHookContext, pollCompleted: () => void): ModLoopPorts
 }
 
 /**
- * Delivers one queued request on Claude's surface and resolves the payload the engine acks. A
- * report is submitted as a prompt (a hook drop is its own outcome, and is written to the transcript
- * with its reason so it never vanishes silently), a notice is shown on the
- * transcript and as a toast, and an activity is shown on the transcript; none of them starts a
- * turn except a submitted report. A ui.refresh has no surface in this mod yet, so it is
- * acknowledged without effect. A payload of no known kind is acknowledged as unrecognized, after a
- * transcript line, so the queue is not wedged and nothing is applied.
+ * Delivers one queued request on Claude's surface and resolves the payload the engine acks. Every
+ * request of a known kind then re-reads and redraws the run views, so a ui.refresh (and any run
+ * event) shows at once. A payload of no known kind is acknowledged as unrecognized, after a
+ * transcript line, so the queue is not wedged and nothing is applied, and nothing is redrawn.
  */
-async function applyRequest($: ModHookContext, request: HostRequest): Promise<BridgeJson> {
+async function applyRequest(
+  $: ModHookContext,
+  request: HostRequest,
+  signal: AbortSignal,
+): Promise<BridgeJson> {
   const { payload } = request
   if (!isHostRequestPayload(payload)) {
     logTranscript($, `request ${request.id} has no known kind and was not applied`)
     return { handledBy: MOD_HANDLER, outcome: "unrecognized" }
   }
+  const outcome = await deliverKnownRequest($, request, payload)
+  await redrawRunViews($, signal)
+  return outcome
+}
+
+/**
+ * Delivers a request of a known kind on Claude's surface. A report is submitted as a prompt (a hook
+ * drop is its own outcome, and is written to the transcript with its reason so it never vanishes
+ * silently), a notice is shown on the transcript and as a toast, and an activity is shown on the
+ * transcript; none of them starts a turn except a submitted report. A ui.refresh has no effect of
+ * its own beyond the redraw its caller runs.
+ */
+async function deliverKnownRequest(
+  $: ModHookContext,
+  request: HostRequest,
+  payload: HostRequestPayload,
+): Promise<BridgeJson> {
   if (payload.kind === "report") {
     const submitted = await $.prompt.submit({ text: payload.text })
     if ("drop" in submitted) {
@@ -711,7 +746,7 @@ export const register: Register = (on) => {
     unload.abort()
     if (await isMainChatSession($)) {
       $.ui.status(undefined)
-      settleHeldPoll($)
+      settleHeldPoll($, unload.signal)
     }
     return next(e)
   })

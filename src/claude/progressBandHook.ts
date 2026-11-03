@@ -49,19 +49,12 @@ async function bandReadingFromEngine(askEngine: AskEngine): Promise<BandReading>
 }
 
 /**
- * Reads the progress band into the band state and redraws it. A read that throws is unavailable as
- * well, so the band it had drawn is never kept as current. The band needs no placed pane: the
- * prompt's band is always drawn, so every status tick redraws it whatever the pane does.
+ * Reads the progress band into the band state. A read that throws is unavailable as well, so the
+ * band it had drawn is never kept as current. The band needs no placed pane: the prompt's band is
+ * always drawn, so every refresh reads it whatever the pane does. The caller redraws.
  */
-async function refreshProgressBand(
-  $: ModHookContext,
-  signal: AbortSignal,
-  askEngine: AskEngine,
-): Promise<void> {
+async function refreshProgressBand(askEngine: AskEngine): Promise<void> {
   progressBandHolder().state = await bandReadingFromEngine(askEngine)
-  if (!signal.aborted) {
-    $.ui.invalidate("ui.render")
-  }
 }
 
 /**

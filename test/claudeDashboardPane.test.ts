@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
+import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
+import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel, NO_LIVE_RUN_TEXT } from "../src/claude/dashboardPane.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
@@ -16,7 +17,9 @@ import {
   parsePaneModel,
 } from "../src/claude/paneModel.ts"
 import {
+  applyRequest,
   DASHBOARD_PANE_OPENED_TEXT,
+  MOD_HANDLER,
   PANE_UNREADABLE_TEXT,
   refreshOpenPane,
 } from "../src/claude/register.ts"
@@ -373,6 +376,67 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
   expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
   await refreshOpenPane(ctx, new AbortController().signal)
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
+})
+
+/** The request the mod sends for each pane or band read, in the order a redraw makes them. */
+function engineRequests(ctx: ModHookContext, replies: Record<string, unknown>) {
+  const requests: string[] = []
+  ctx.mcp.call = (_server: string, tool: string, args: Record<string, unknown>) => {
+    if (tool !== BRIDGE_COMMAND_TOOL) {
+      return Promise.reject(new Error(`unexpected tool ${tool}`))
+    }
+    const argument = String(args.args)
+    requests.push(argument)
+    return Promise.resolve(mcpText(replies[argument]))
+  }
+  return requests
+}
+
+test("a ui.refresh request re-reads the pane and the band once and invalidates the render hook once", async () => {
+  const hooks = captureMod()
+  const { ctx } = paneContext()
+  let invalidations = 0
+  ctx.ui.invalidate = () => {
+    invalidations += 1
+  }
+  const requests = engineRequests(ctx, {
+    [PANE_REQUEST_ARGUMENT]: {
+      ok: true,
+      text: encodePaneModel(dashboardPaneModel([planFixture()])),
+    },
+    [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
+  })
+  const outcome = await applyRequest(
+    ctx,
+    { id: "req-refresh", payload: { kind: "ui.refresh" } },
+    new AbortController().signal,
+  )
+  expect(outcome).toEqual({ handledBy: MOD_HANDLER, outcome: "refresh-acknowledged" })
+  expect(requests).toEqual([PANE_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
+  expect(invalidations).toBe(1)
+  expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
+})
+
+test("a ui.refresh whose pane re-read is refused redraws the bounded unreadable line, and keeps the band's redraw", async () => {
+  const hooks = captureMod()
+  const { ctx } = paneContext()
+  let invalidations = 0
+  ctx.ui.invalidate = () => {
+    invalidations += 1
+  }
+  const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no Claude Code session id`
+  const requests = engineRequests(ctx, {
+    [PANE_REQUEST_ARGUMENT]: { ok: false, reason: "command-failed", message: refusal },
+    [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
+  })
+  await applyRequest(
+    ctx,
+    { id: "req-refused", payload: { kind: "ui.refresh" } },
+    new AbortController().signal,
+  )
+  expect(requests).toEqual([PANE_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
+  expect(invalidations).toBe(1)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([PANE_UNREADABLE_TEXT])
 })
 

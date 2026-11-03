@@ -188,14 +188,10 @@ test("a refused band answer shows the unavailable line, and a refresh replaces t
   const holder = progressBandHolder()
   try {
     holder.state = { kind: "active", model: { text: BAND_LINE } }
-    await refreshProgressBand(ctx, new AbortController().signal, () =>
-      Promise.resolve({ ok: false, text: "refused" }),
-    )
+    await refreshProgressBand(() => Promise.resolve({ ok: false, text: "refused" }))
     expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
-    await refreshProgressBand(ctx, new AbortController().signal, () =>
-      Promise.resolve({ ok: true, text: "null" }),
-    )
+    await refreshProgressBand(() => Promise.resolve({ ok: true, text: "null" }))
     expect(progressBandHolder().state).toEqual({ kind: "idle" })
     expect(await draw(ctx, event, passThrough)).toBe(event)
   } finally {
@@ -218,9 +214,7 @@ test("a band read that throws shows the unavailable line, never the band it had 
   const holder = progressBandHolder()
   try {
     holder.state = { kind: "active", model: { text: BAND_LINE } }
-    await refreshProgressBand(ctx, new AbortController().signal, () =>
-      Promise.reject(new Error("engine down")),
-    )
+    await refreshProgressBand(() => Promise.reject(new Error("engine down")))
     expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
   } finally {

@@ -41,6 +41,9 @@ type TurnStepHandler = (
   next: (event: { readonly effort: string }) => AsyncGenerator<unknown, unknown, undefined>,
 ) => AsyncGenerator<unknown, unknown, undefined>
 
+/** A signal that stays live for the whole test, as the loop passes its session signal to applyRequest. */
+const LIVE_SIGNAL = new AbortController().signal
+
 /** Recording services for applyRequest and the facts post; each surface's calls are kept apart. */
 function deliveryHarness(
   options: { readonly submitted?: ModSubmitResult; readonly model?: () => Promise<string> } = {},
@@ -139,14 +142,18 @@ test("the payload an async apply resolves to is the one acknowledged", async () 
 
 test("a report is submitted as a prompt, and a hook drop is its own outcome with a visible transcript notice", async () => {
   const submitted = deliveryHarness()
-  expect(await applyRequest(submitted.$, delivered({ kind: "report", text: "final" }))).toEqual({
+  expect(
+    await applyRequest(submitted.$, delivered({ kind: "report", text: "final" }), LIVE_SIGNAL),
+  ).toEqual({
     handledBy: MOD_HANDLER,
     outcome: "submitted",
   })
   expect(submitted.prompts).toEqual(["final"])
   expect(submitted.logs).toEqual([])
   const dropped = deliveryHarness({ submitted: { drop: "blocked by a hook" } })
-  expect(await applyRequest(dropped.$, delivered({ kind: "report", text: "held" }))).toEqual({
+  expect(
+    await applyRequest(dropped.$, delivered({ kind: "report", text: "held" }), LIVE_SIGNAL),
+  ).toEqual({
     handledBy: MOD_HANDLER,
     outcome: "dropped",
     reason: "blocked by a hook",
@@ -160,7 +167,11 @@ test("a report is submitted as a prompt, and a hook drop is its own outcome with
 
 test("an over-long hook drop reason is excerpted, so the reply the engine receives stays within the payload bound", async () => {
   const dropped = deliveryHarness({ submitted: { drop: "b".repeat(MAX_PAYLOAD_BYTES) } })
-  const outcome = await applyRequest(dropped.$, delivered({ kind: "report", text: "held" }))
+  const outcome = await applyRequest(
+    dropped.$,
+    delivered({ kind: "report", text: "held" }),
+    LIVE_SIGNAL,
+  )
   expect(isWithinPayloadBound(outcome)).toBe(true)
   expect(outcome).toEqual({
     handledBy: MOD_HANDLER,
@@ -174,7 +185,9 @@ test("an over-long hook drop reason is excerpted, so the reply the engine receiv
 
 test("a notice is shown on the transcript and as a toast, and starts no prompt", async () => {
   const h = deliveryHarness()
-  expect(await applyRequest(h.$, delivered({ kind: "notice", text: "heads up" }))).toEqual({
+  expect(
+    await applyRequest(h.$, delivered({ kind: "notice", text: "heads up" }), LIVE_SIGNAL),
+  ).toEqual({
     handledBy: MOD_HANDLER,
     outcome: "shown",
   })
@@ -186,8 +199,8 @@ test("a notice is shown on the transcript and as a toast, and starts no prompt",
 test("a long notice or activity keeps its transcript line within the transcript cap, and marks the omission", async () => {
   const h = deliveryHarness()
   const long = "n".repeat(MAX_TRANSCRIPT_LINE_CHARACTERS * 2)
-  await applyRequest(h.$, delivered({ kind: "notice", text: long }))
-  await applyRequest(h.$, delivered({ kind: "activity", text: long }))
+  await applyRequest(h.$, delivered({ kind: "notice", text: long }), LIVE_SIGNAL)
+  await applyRequest(h.$, delivered({ kind: "activity", text: long }), LIVE_SIGNAL)
   expect(h.logs).toHaveLength(2)
   for (const line of h.logs) {
     expect(line.length).toBeLessThanOrEqual(MAX_TRANSCRIPT_LINE_CHARACTERS)
@@ -199,19 +212,21 @@ test("a notice toast and its transcript line are printable on one line, and the 
   const h = deliveryHarness()
   const discovery =
     "Planning discovery completed. Host-published outcome:\n1. plan alpha\n2. plan beta"
-  await applyRequest(h.$, delivered({ kind: "notice", text: discovery }))
+  await applyRequest(h.$, delivered({ kind: "notice", text: discovery }), LIVE_SIGNAL)
   const line = "Planning discovery completed. Host-published outcome: 1. plan alpha 2. plan beta"
   expect(h.logs).toEqual([`${PRODUCT_NAME}: ${line}`])
   expect(h.toasts).toEqual([line])
 })
 
-test("an activity is shown on the transcript only, and a ui.refresh has no visible effect yet", async () => {
+test("an activity is shown on the transcript only, and a ui.refresh is acknowledged after the redraw", async () => {
   const h = deliveryHarness()
-  expect(await applyRequest(h.$, delivered({ kind: "activity", text: "step 2" }))).toEqual({
+  expect(
+    await applyRequest(h.$, delivered({ kind: "activity", text: "step 2" }), LIVE_SIGNAL),
+  ).toEqual({
     handledBy: MOD_HANDLER,
     outcome: "logged",
   })
-  expect(await applyRequest(h.$, delivered({ kind: "ui.refresh" }))).toEqual({
+  expect(await applyRequest(h.$, delivered({ kind: "ui.refresh" }), LIVE_SIGNAL)).toEqual({
     handledBy: MOD_HANDLER,
     outcome: "refresh-acknowledged",
   })
@@ -223,10 +238,12 @@ test("an activity is shown on the transcript only, and a ui.refresh has no visib
 test("a payload of no known kind is acknowledged as unrecognized, with nothing applied", async () => {
   const h = deliveryHarness()
   const outcome = { handledBy: MOD_HANDLER, outcome: "unrecognized" }
-  expect(await applyRequest(h.$, delivered({ text: "legacy" }, "boot-9"))).toEqual(outcome)
-  expect(await applyRequest(h.$, delivered({ kind: "notice", text: "x", extra: 1 }))).toEqual(
+  expect(await applyRequest(h.$, delivered({ text: "legacy" }, "boot-9"), LIVE_SIGNAL)).toEqual(
     outcome,
   )
+  expect(
+    await applyRequest(h.$, delivered({ kind: "notice", text: "x", extra: 1 }), LIVE_SIGNAL),
+  ).toEqual(outcome)
   expect(h.logs).toEqual([
     `${PRODUCT_NAME}: request boot-9 has no known kind and was not applied`,
     `${PRODUCT_NAME}: request req-7 has no known kind and was not applied`,

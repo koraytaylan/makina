@@ -77,6 +77,8 @@ function recordingMod() {
       toast: (text: string) => {
         toasts.push(text)
       },
+      panes: () => Promise.resolve([]),
+      invalidate: () => undefined,
     },
     prompt: {
       submit: ({ text }: { readonly text: string }) => {
@@ -122,7 +124,7 @@ async function deliverAll(
     },
     apply: (request) => {
       applied.push(request.payload)
-      return applyRequest(mod.$, request)
+      return applyRequest(mod.$, request, new AbortController().signal)
     },
     pollCompleted: () => undefined,
     sleep: () => Promise.resolve(),
