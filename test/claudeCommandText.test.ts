@@ -27,20 +27,15 @@ test("the shared kill-switch and settings command names keep the spelling both h
 const STOP_PLAN_DESCRIPTION_LEAD =
   "Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every run in the checkout, confirmed "
 
-test("each host's stop-plan description names only its own /makina-stop confirmation, never an interactive kill switch", () => {
+test("each host's stop-plan description names its own /makina-stop confirmation: a dialog on OpenCode, a dialog or --yes on Claude Code", () => {
   expect(STOP_PLAN_COMMAND_TEXT.opencodeDescription).toBe(
     `${STOP_PLAN_DESCRIPTION_LEAD}in a dialog on OpenCode.`,
   )
   expect(STOP_PLAN_COMMAND_TEXT.claudeDescription).toBe(
-    `${STOP_PLAN_DESCRIPTION_LEAD}with ${CONFIRM_FLAG} on Claude Code.`,
+    `${STOP_PLAN_DESCRIPTION_LEAD}with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
   )
   expect(CONFIRM_FLAG).toBe("--yes")
-  for (const description of [
-    STOP_PLAN_COMMAND_TEXT.opencodeDescription,
-    STOP_PLAN_COMMAND_TEXT.claudeDescription,
-  ]) {
-    expect(description).not.toContain("interactive")
-  }
+  expect(STOP_PLAN_COMMAND_TEXT.opencodeDescription).not.toContain("interactive")
 })
 
 test("each command name and description is defined once across the core and the mod catalog, and the mod catalog matches the core text", async () => {

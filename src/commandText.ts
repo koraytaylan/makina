@@ -72,14 +72,14 @@ const STOP_PLAN_EXAMPLE_ARGUMENT = "1"
 
 /**
  * `/makina-stop-plan`, which the core registers and the mod catalog lists. Each host shows only its own
- * `/makina-stop` confirmation: a dialog on OpenCode, `--yes` on Claude Code.
+ * `/makina-stop` confirmation: a dialog on OpenCode, a dialog first in an interactive Claude Code session and `--yes` otherwise.
  */
 const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed`
 
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
   opencodeDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
-  claudeDescription: `${STOP_PLAN_DESCRIPTION} with ${CONFIRM_FLAG} on Claude Code.`,
+  claudeDescription: `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
 } as const
 
 export {

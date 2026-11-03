@@ -2369,7 +2369,8 @@ async function repairCommand(
 
 /**
  * The stop-plan command on this host, described with the confirmation this host's `/makina-stop` uses.
- * The direct host is the Claude Code one, which confirms with `--yes`.
+ * The direct host is the Claude Code one, which asks a dialog first in an interactive session and
+ * otherwise confirms with `--yes`.
  */
 function stopPlanCommandDefinition(api: SessionApi, toolCalling: ToolCalling): MakinaCommand {
   return {
