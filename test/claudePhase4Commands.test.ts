@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
@@ -210,6 +210,37 @@ test("a failure to reach the engine is shown as one printable line in the reply 
   const failed = await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })
   expect(failed.text).toBe("makina /makina did not reach the engine: engine is gone")
   expect(toasts).toEqual([failed.text])
+})
+
+test("a failure to reach the engine is bounded to the command text limit", async () => {
+  const root = await repository(scratch)
+  const longError = "e".repeat(MAX_COMMAND_TEXT_CHARS * 2)
+  const { ctx, toasts } = modContext(root, () => Promise.reject(new Error(longError)))
+  const failed = await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })
+  expect(failed.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
+  expect(failed.text).toContain("/makina did not reach the engine: eee")
+  expect(toasts).toHaveLength(1)
+})
+
+test("an engine reply longer than the command text limit is bounded before the mod shows it", async () => {
+  const root = await repository(scratch)
+  const oversized = JSON.stringify({ ok: true, text: "t".repeat(MAX_COMMAND_TEXT_CHARS * 2) })
+  const { ctx } = modContext(root, () =>
+    Promise.resolve({ content: [{ type: "text", text: oversized }] }),
+  )
+  const shown = await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })
+  expect(shown.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
+})
+
+test("a command failure outside its refusals is bounded to the command text limit", async () => {
+  const root = await repository(scratch)
+  const failed = await command(root, "makina", "z".repeat(MAX_COMMAND_TEXT_CHARS * 2))
+  if (failed.ok) {
+    throw new Error("expected a refusal")
+  }
+  expect(failed.reason).toBe("command-failed")
+  expect(failed.message).toContain("did not run")
+  expect(failed.message.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
 })
 
 test("a mod command shows the engine's refusal, or a failure to reach it, as its text", async () => {

@@ -10,7 +10,7 @@ import { requestStop } from "../checkpoint.ts"
 import { STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
-import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"
+import { excerpt, printableExcerpt, printableLines } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
 import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopControl.ts"
@@ -213,7 +213,10 @@ async function runHostCommand(
     }
     return bridgeRefusal(
       "command-failed",
-      printableText(`${commandLabel(name)} did not run: ${refusalReason(errorMessage(error))}`),
+      printableExcerpt(
+        `${commandLabel(name)} did not run: ${refusalReason(errorMessage(error))}`,
+        MAX_COMMAND_TEXT_CHARS,
+      ),
     )
   }
 }

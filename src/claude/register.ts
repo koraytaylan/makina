@@ -11,7 +11,7 @@
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { excerpt, printableExcerpt, printableText } from "../excerpt.ts"
+import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
@@ -28,6 +28,7 @@ import {
   type BridgeJson,
   type HostRequest,
   MAX_BRIDGE_TOKEN_LENGTH,
+  MAX_COMMAND_TEXT_CHARS,
   statusUnavailableLine,
 } from "./bridgeProtocol.ts"
 import {
@@ -126,7 +127,10 @@ async function runCommandInEngine(
   } catch (error) {
     return {
       ok: false,
-      text: printableText(`${commandLabel(name)} did not reach the engine: ${errorMessage(error)}`),
+      text: printableExcerpt(
+        `${commandLabel(name)} did not reach the engine: ${errorMessage(error)}`,
+        MAX_COMMAND_TEXT_CHARS,
+      ),
     }
   }
 }
@@ -461,7 +465,7 @@ export const register: Register = (on) => {
       ) {
         ignoreRejection($.turn.abort({ turnId: currentTurnId }))
       }
-      return { text: outcome.text }
+      return { text: excerpt(outcome.text, MAX_COMMAND_TEXT_CHARS) }
     })
   }
   on("session.end", async ($, e, next) => {
