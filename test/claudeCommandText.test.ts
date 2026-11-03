@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test"
-import { CLAUDE_COMMAND_CATALOG } from "../src/claude/commandCatalog.ts"
+import {
+  CLAUDE_COMMAND_CATALOG,
+  CLAUDE_STOP_PLAN_DESCRIPTION,
+} from "../src/claude/commandCatalog.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import {
   CONFIG_COMMAND_NAME,
@@ -26,7 +29,7 @@ test("the shared kill-switch and settings command names keep the spelling both h
 })
 
 test(`the stop-plan description names the /${STOP_COMMAND_NAME} confirmation of the second host: a dialog first in an interactive session, --yes otherwise`, () => {
-  expect(STOP_PLAN_COMMAND_TEXT.claudeDescription).toBe(
+  expect(CLAUDE_STOP_PLAN_DESCRIPTION).toBe(
     `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
   )
   expect(CONFIRM_FLAG).toBe("--yes")
@@ -65,7 +68,7 @@ test("each command name and description is defined once across the core and the 
       [INIT_COMMAND_TEXT.name, STOP_PLAN_COMMAND_TEXT.name].sort(compareCodeUnits),
     )
     expect(core.get(INIT_COMMAND_TEXT.name)).toBe(INIT_COMMAND_TEXT.description)
-    expect(core.get(STOP_PLAN_COMMAND_TEXT.name)).toBe(STOP_PLAN_COMMAND_TEXT.claudeDescription)
+    expect(core.get(STOP_PLAN_COMMAND_TEXT.name)).toBe(CLAUDE_STOP_PLAN_DESCRIPTION)
     for (const name of shared) {
       expect([name, mod.get(name)]).toEqual([name, core.get(name)])
     }

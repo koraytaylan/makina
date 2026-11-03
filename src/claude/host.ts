@@ -10,6 +10,7 @@ import type { ReadinessModelLookup } from "../feasibility.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
+import { CLAUDE_STOP_PLAN_DESCRIPTION } from "./commandCatalog.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"
 import {
   assertUniqueNames,
@@ -113,6 +114,7 @@ function engineHostParts(
     currentSessionId: config.sessionId,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
+    stopPlanDescription: CLAUDE_STOP_PLAN_DESCRIPTION,
     // Each role runs as a headless Claude Code process; config refuses a concurrency the host cannot start.
     concurrencyCeiling: MAX_CONCURRENT_ROLE_PROCESSES,
     modelExists: claudeModelLookup,

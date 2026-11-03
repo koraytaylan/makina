@@ -6,6 +6,7 @@
  */
 
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import { STOP_PLAN_DESCRIPTION } from "../commandText.ts"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { errorMessage } from "../errorMessage.ts"
 import type { ReadinessModelLookup } from "../feasibility.ts"
@@ -37,6 +38,7 @@ function openCodeHost(
       return location?.directory
     },
     modelExists: modelLookup(context),
+    stopPlanDescription: `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`,
     registerTools: (tools) =>
       context.tool.transform((editor) => {
         editor.namespace(MAKINA_TOOL_NAMESPACE)

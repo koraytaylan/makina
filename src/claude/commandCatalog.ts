@@ -16,6 +16,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_DESCRIPTION,
   STOP_SCOPE_TEXT,
   SUMMARY_ARGUMENT_HINT,
   SUMMARY_COMMAND_NAME,
@@ -31,6 +32,9 @@ interface ClaudeCommandSpec {
 
 /** The name of the role model command, which its usage line names. */
 const MODEL_COMMAND_NAME = "makina-model"
+
+/** The stop-plan description of the second host: its confirmation is a dialog first, or the confirm flag. */
+export const CLAUDE_STOP_PLAN_DESCRIPTION = `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`
 
 /**
  * The name of the mod's own requests to the engine: the dashboard pane's model and the progress band's
@@ -52,7 +56,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: STOP_PLAN_COMMAND_TEXT.name,
-    description: STOP_PLAN_COMMAND_TEXT.claudeDescription,
+    description: CLAUDE_STOP_PLAN_DESCRIPTION,
     argumentHint: STOP_PLAN_ARGUMENT_HINT,
   },
   {

@@ -6,6 +6,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { SessionContext, SessionPrompt } from "@opencode/plugin/promise/session"
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
 import type { Info, ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
+import { STOP_PLAN_DESCRIPTION } from "../src/commandText.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
@@ -220,6 +221,7 @@ function makinaHost(api: SessionApi, directory: string) {
     sessions: { api, dispose },
     directory,
     modelExists: () => Promise.resolve(true),
+    stopPlanDescription: STOP_PLAN_DESCRIPTION,
     registerTools: (definitions) => {
       for (const tool of definitions) {
         registrations.push(`tool ${tool.name}`)

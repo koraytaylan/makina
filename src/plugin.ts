@@ -44,7 +44,6 @@ import {
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
-  STOP_PLAN_DESCRIPTION,
   STOP_PLAN_EXAMPLE_ARGUMENT,
   SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
@@ -184,6 +183,8 @@ interface MakinaHost {
   readonly currentSessionId?: string
   /** Bounded, fail-closed catalog check of one model reference. */
   readonly modelExists: ReadinessModelLookup
+  /** The stop-plan command's description, which names the confirmation this host shows. */
+  readonly stopPlanDescription: string
   /** Install the tools in order; the returned dispose removes them. */
   readonly registerTools: (
     tools: readonly MakinaTool[],
@@ -2300,7 +2301,7 @@ function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCom
     planCommandDefinition({ ...workflows, toolCalling: toolCallingOf(host) }),
     approvalCommandDefinition(workflows),
     repairCommandDefinition(api, repairs),
-    stopPlanCommandDefinition(api, toolCallingOf(host)),
+    stopPlanCommandDefinition(api, host.stopPlanDescription),
   ]
 }
 
@@ -2368,24 +2369,13 @@ async function repairCommand(
   }
 }
 
-/**
- * The stop-plan command on this host, described with the confirmation this host's `/makina-stop` uses.
- * The direct host is the Claude Code one, which asks a dialog first in an interactive session and
- * otherwise confirms with `--yes`.
- */
-function stopPlanCommandDefinition(api: SessionApi, toolCalling: ToolCalling): MakinaCommand {
+/** The stop-plan command, described as the host supplies it; the description names that host's confirmation. */
+function stopPlanCommandDefinition(api: SessionApi, description: string): MakinaCommand {
   return {
     name: STOP_PLAN_COMMAND_TEXT.name,
-    description: stopPlanDescription(toolCalling),
+    description,
     execute: (input) => stopPlanCommand(api, input),
   }
-}
-
-function stopPlanDescription(toolCalling: ToolCalling): string {
-  if (toolCalling === "direct") {
-    return STOP_PLAN_COMMAND_TEXT.claudeDescription
-  }
-  return `${STOP_PLAN_DESCRIPTION} in a dialog on OpenCode.`
 }
 
 /** Resolve the active plan and write the stop marker observed by the run's kill switch. */
