@@ -11,7 +11,7 @@
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { excerpt } from "../excerpt.ts"
+import { excerpt, printableText } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
@@ -119,7 +119,10 @@ async function runCommandInEngine(
     }
     return { ok: false, text: result.message }
   } catch (error) {
-    return { ok: false, text: `makina /${name} did not reach the engine: ${errorMessage(error)}` }
+    return {
+      ok: false,
+      text: printableText(`makina /${name} did not reach the engine: ${errorMessage(error)}`),
+    }
   }
 }
 
@@ -316,7 +319,7 @@ async function applyRequest($: ModHookContext, request: HostRequest): Promise<Br
   }
   if (payload.kind === "notice") {
     logTranscript($, payload.text)
-    $.ui.toast(excerpt(payload.text, TOAST_CHARACTERS))
+    $.ui.toast(excerpt(printableText(payload.text), TOAST_CHARACTERS))
     return { handledBy: MOD_HANDLER, outcome: "shown" }
   }
   if (payload.kind === "activity") {
@@ -441,7 +444,7 @@ export const register: Register = (on) => {
         return { text: mainChatOnlyRefusal(spec.name) }
       }
       const outcome = await runCommandInEngine($, spec.name, e.args)
-      $.ui.toast(excerpt(outcome.text, TOAST_CHARACTERS))
+      $.ui.toast(excerpt(printableText(outcome.text), TOAST_CHARACTERS))
       // Only a confirmed stop that wrote a marker aborts the turn: the engine answers ok only for
       // such a stop, so an unconfirmed, refused or fully failed /makina-stop never interrupts work.
       const { confirmed } = parseConfirmation(e.args)

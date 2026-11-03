@@ -204,6 +204,14 @@ test("a mod command runs in the engine over the bridge and shows the engine's te
   expect(calls).toEqual([BRIDGE_COMMAND_TOOL])
 })
 
+test("a failure to reach the engine is shown as one printable line in the reply and the toast", async () => {
+  const root = await repository(scratch)
+  const { ctx, toasts } = modContext(root, () => Promise.reject(new Error("engine\nis gone")))
+  const failed = await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })
+  expect(failed.text).toBe("makina /makina did not reach the engine: engine is gone")
+  expect(toasts).toEqual([failed.text])
+})
+
 test("a mod command shows the engine's refusal, or a failure to reach it, as its text", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
