@@ -26,6 +26,7 @@ import {
   sandboxAvailable,
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
+import { PANE_TITLE } from "./paneModel.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { ALLOW, decideFileUse, type HookInput, type HookVerdict, refuse } from "./roleFileUse.ts"
 import {
@@ -118,7 +119,9 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
     throw new Error(asRefusal(`${path} is missing`))
   }
   if (sha256Hex(bytes) !== digest) {
-    throw new Error(asRefusal("role rules file does not match the digest Makina sealed it with"))
+    throw new Error(
+      asRefusal(`role rules file does not match the digest ${PANE_TITLE} sealed it with`),
+    )
   }
   const value = parseJsonText(bytes.toString("utf8"))
   if (value === undefined) {

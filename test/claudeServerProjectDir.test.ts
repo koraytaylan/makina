@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import process from "node:process"
 import { BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
+import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
   CREDENTIAL_ROOT_VARIABLE,
   MCP_HARNESS_ENTRY,
@@ -24,7 +25,7 @@ test("the server refuses to start without CLAUDE_PROJECT_DIR, before it writes a
     [CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
   })
   expect(code).toBe(1)
-  expect(stderr).toContain("makina claude server failed: CLAUDE_PROJECT_DIR is not set")
+  expect(stderr).toContain(`${PRODUCT_NAME} claude server failed: CLAUDE_PROJECT_DIR is not set`)
   expect(existsSync(join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH))).toBe(false)
 })
 

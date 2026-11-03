@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { access, mkdir, readFile, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
+import { PANE_TITLE } from "../src/claude/paneModel.ts"
 import { ROLE_RULES_DIGEST_VARIABLE } from "../src/claude/roleEnv.ts"
 import { hookResponse, type RulesSeal } from "../src/claude/roleHook.ts"
 import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
@@ -147,8 +148,7 @@ test("a rules file rewritten after Makina sealed it is refused, and its content 
   const verdict = await ask(f, "Read", { [FILE_PATH]: "src/a.ts" })
   expect(verdict).toMatchObject({
     decision: "deny",
-    reason:
-      "refused: role enforcement failed: role rules file does not match the digest Makina sealed it with",
+    reason: `refused: role enforcement failed: role rules file does not match the digest ${PANE_TITLE} sealed it with`,
   })
   expect(await readFile(f.rulesPath, "utf8")).toBe(widened)
 })
