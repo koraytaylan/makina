@@ -359,7 +359,7 @@ test("developers report actionable failures and architects take over without red
   expect(architect).toContain("heavy/full suites")
   // Configured gates run through the host, which awaits and reuses them, never as shell copies.
   expect(architect).toContain("never by retyping its command in shell")
-  expect(architect).toContain("never start a check in the background")
+  expect(architect).toContain("never start a background process")
   expect(architect).toContain("never use sleep-based polling")
   expect(architect).not.toContain("Raw shell execution is denied")
   // Both ownership variants continue into one sentence naming the worktree.
@@ -486,7 +486,9 @@ describe("collectInstructionFiles", () => {
 test("developer packets confine edits to exact touches and forbid background waiting", () => {
   const developer = developBriefPacket(input)
   expect(developer).toContain("Your edits are limited to the exact files in `touches`")
-  expect(developer).toContain("Never start a background process")
+  expect(developer).toContain("never start a background process")
+  expect(developer).toContain("never use sleep-based polling")
+  expect(developer).toContain("never end your turn with a promise to report later")
   expect(developer).not.toContain("The `touches` list is a hint, not a limit")
 })
 

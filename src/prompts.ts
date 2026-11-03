@@ -387,7 +387,7 @@ ${planContext(input.plan, input.worktree)}
 
 # Rules
 - ${touchesRule(architect)}
-- Make the Done when pass after finishing related edits; ${(architect && `run the necessary proof yourself or request any configured gate with ${verify}.`) || `use ${verify} to request its focused check while iterating, then all=true before reporting.`}
+- Make the Done when pass after finishing related edits; ${(architect && `run the necessary proof yourself or request any configured gate with ${verify}.`) || `use ${verify} to request its focused check while iterating.`}
 ${(architect && architectExecutionRules(input.toolCalling)) || developerExecutionRules(input.toolCalling)}
 - Do NOT run any git command that writes (add, commit, stash, branch, checkout, merge, rebase, reset, worktree) — the host owns the task branch and does the committing.
 - Report files changed, what you did, and actual host proof output; if implementation is ready for host gates, distinguish pending host execution from a failed proof, never fabricate output.`
@@ -485,9 +485,9 @@ const HOST_BUILD_AND_SCRATCH_FACT =
 /** The soak-test clause of the bounded-command rule, shared by every role that runs commands. */
 const SOAK_TIMEOUT_CLAUSE = "including hours for approved soak tests"
 
-/** The polling clause: checks are awaited, never slept on or deferred to a later report. */
+/** The polling clause: checks are awaited, never backgrounded, slept on or deferred to a later report. */
 const SLEEP_POLLING_CLAUSE =
-  "never use sleep-based polling, and never end your turn with a promise to report later"
+  "never start a background process, never use sleep-based polling, and never end your turn with a promise to report later"
 
 /** The named-test clause: a zero-test run is never accepted as proof. */
 const ZERO_TEST_SUCCESS_CLAUSE =
@@ -539,7 +539,7 @@ function developerExecutionRules(toolCalling: ToolCalling): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
 ${checkoutScopeRule()}
 ${toolEconomyRule()}
-- Run every command in the foreground to completion within its timeout. Never start a background process, poll it, or wait on a job; a check you did not wait for is not evidence, and a report that a check is still running is a failure.
+- Run every command in the foreground to completion within its timeout; a check you did not wait for is not evidence.
 ${sharedExecutionRules(toolCalling)}`
 }
 
@@ -561,7 +561,7 @@ function architectExecutionRules(toolCalling: ToolCalling): string {
 - ${HOST_BUILD_AND_SCRATCH_FACT}; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
 ${checkoutScopeRule()}
 - Run a configured gate through ${verify} (by name, or all=true), never by retyping its command in shell: the host awaits it for its full configured deadline and reuses a passing proof for its own sweep of the identical checkout, so a shell copy only repeats the work. Use shell for targeted diagnostics (one test, one package, a search).
-- Run each other proof with a bounded, observable foreground command and an explicit timeout, ${SOAK_TIMEOUT_CLAUSE}; never start a check in the background. Check ${MEMORY_BEFORE_JOBS_CLAUSE}.
+- Run each other proof with a bounded, observable foreground command and an explicit timeout, ${SOAK_TIMEOUT_CLAUSE}. Check ${MEMORY_BEFORE_JOBS_CLAUSE}.
 - Diagnose the serious failure first, finish related edits, then select the proofs needed to establish the repair; reuse valid host evidence when sufficient, but rerun or broaden checks whenever the diagnosis requires it.
 - Report real command output and exit codes; verify ${ZERO_TEST_SUCCESS_CLAUSE}.
 - Await all commands before reporting; ${SLEEP_POLLING_CLAUSE}.
