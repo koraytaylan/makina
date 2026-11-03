@@ -144,4 +144,4 @@ function dashboardSummaryPages(plans: readonly DashboardPlan[]): string[] {
   )
 }
 
-export { dashboardSummaryPages, MAX_PLAN_TITLE_CHARACTERS }
+export { dashboardSummaryPages, MAX_PLAN_TITLE_CHARACTERS, NO_PLANS_TEXT }

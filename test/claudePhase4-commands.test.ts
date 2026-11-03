@@ -5,6 +5,7 @@ import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_ARGS_LENGTH } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
+import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
@@ -114,7 +115,7 @@ test("an unknown command name is refused as unknown-command and runs nothing", a
 
 test("/makina reports that a checkout without plans has none yet", async () => {
   const root = await repository(scratch)
-  expect(textOf(await command(root, "makina"))).toBe("No Makina plans in this checkout yet.")
+  expect(textOf(await command(root, "makina"))).toBe(NO_PLANS_TEXT)
 })
 
 test("/makina refuses arguments other than a page number, and a page it does not have", async () => {
@@ -128,7 +129,7 @@ test("/makina refuses arguments other than a page number, and a page it does not
   expect(missing).toMatchObject({
     message: expect.stringContaining("no page 2; the last page is 1"),
   })
-  expect(textOf(await command(root, "makina", "1"))).toBe("No Makina plans in this checkout yet.")
+  expect(textOf(await command(root, "makina", "1"))).toBe(NO_PLANS_TEXT)
 })
 
 test("/makina <page> shows each page of a checkout too large for one reply, and every plan appears once", async () => {
@@ -342,9 +343,7 @@ test("/makina-init initializes a new folder on develop and says where to restart
 test("host_command runs a command through the bridge and returns its text", async () => {
   const root = await repository(scratch)
   const bridge = engineBridge(root)
-  expect(textOf(await bridgeCommand(bridge, "makina", ""))).toBe(
-    "No Makina plans in this checkout yet.",
-  )
+  expect(textOf(await bridgeCommand(bridge, "makina", ""))).toBe(NO_PLANS_TEXT)
   expect(textOf(await bridgeCommand(bridge, "makina-config", "concurrency 2"))).toBe(
     "concurrency set to 2.",
   )
@@ -458,7 +457,7 @@ test("a mod command runs in the engine over the bridge and shows the engine's te
   const root = await repository(scratch)
   const { ctx, calls } = modContext(root, engineFor(engineBridge(root)))
   expect(await commandRunHandler(captureMod(), "makina")(ctx, { args: "" })).toEqual({
-    text: "No Makina plans in this checkout yet.",
+    text: NO_PLANS_TEXT,
   })
   expect(calls).toEqual([BRIDGE_COMMAND_TOOL])
 })

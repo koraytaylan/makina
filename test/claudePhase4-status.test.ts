@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL, MAX_STATUS_LINE_CHARACTERS } from "../src/claude/bridgeProtocol.ts"
+import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
 import type { RunState } from "../src/dashboard.ts"
@@ -198,8 +199,8 @@ test("a command result is toasted with the text the person reads", async () => {
   const hooks = captureMod()
   const { ctx, toasts } = modContext(root, engineFor(engineBridge(root)))
   const result = await commandRunHandler(hooks, "makina")(ctx, { args: "" })
-  expect(result).toEqual({ text: "No Makina plans in this checkout yet." })
-  expect(toasts).toEqual(["No Makina plans in this checkout yet."])
+  expect(result).toEqual({ text: NO_PLANS_TEXT })
+  expect(toasts).toEqual([NO_PLANS_TEXT])
 })
 
 test("a refused command is toasted with its refusal text", async () => {
