@@ -1,6 +1,12 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL, BRIDGE_RETRY_BACKOFF_MS } from "../src/claude/bridgeProtocol.ts"
-import { BRIDGE_TEST_TOKEN, CLOSED, POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_TOKEN,
+  CLOSED,
+  POLL_ATTEMPTS,
+  POLL_INTERVAL_MS,
+  toolResult,
+} from "./claudeMcpHarness.ts"
 import { captureHooks, hookContext, passThrough } from "./claudeModLoopHarness.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -48,6 +54,30 @@ test("a failed session-end settle is reported on the transcript", async () => {
     intervalMs: POLL_INTERVAL_MS,
   })
   expect(ctx.logs).toEqual(["makina: session end could not settle the held poll: transport gone"])
+})
+
+test("a refused session-end settle is reported on the transcript with its reason", async () => {
+  const hooks = captureHooks()
+  const refused = toolResult({
+    ok: false,
+    reason: "unauthorized",
+    message: "refused: bridge credential rejected",
+  })
+  const ctx = hookContext([CLOSED, refused])
+  await hooks["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
+  await pollUntil(() => ctx.calls.length === 1, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
+  await pollUntil(() => ctx.logs.length === 1, {
+    attempts: POLL_ATTEMPTS,
+    intervalMs: POLL_INTERVAL_MS,
+  })
+  expect(ctx.calls).toHaveLength(2)
+  expect(ctx.logs).toEqual([
+    "makina: session end could not settle the held poll: bridge credential rejected",
+  ])
 })
 
 test("a poll that fails after session end is the teardown, not a retry", async () => {

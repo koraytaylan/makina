@@ -30,7 +30,12 @@ import {
   MAX_BRIDGE_TOKEN_LENGTH,
   statusUnavailableLine,
 } from "./bridgeProtocol.ts"
-import { parseHostCommandResult, parseHostStatusLine, parseToolPayload } from "./bridgeReplies.ts"
+import {
+  parseHostCommandResult,
+  parseHostPollResult,
+  parseHostStatusLine,
+  parseToolPayload,
+} from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
 import {
   argumentWords,
@@ -228,15 +233,24 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
 /**
  * Sends a zero-wait host_poll under a new loop id at session end. The settle is best-effort: it
  * does not reach the server once the session has ended, so the close still waits out the held
- * poll (docs/claude-code-port.md, Known gaps). A failure is reported on the transcript, since no
- * caller awaits the settle.
+ * poll (docs/claude-code-port.md, Known gaps). A failure, or a refusal the engine answers, is
+ * reported on the transcript, since no caller awaits the settle.
  */
 async function settleHeldPoll($: ModHookContext): Promise<void> {
+  let failure: string | undefined
   try {
     const token = await readBridgeToken($)
-    await bridgePorts($, noop).poll({ waitMs: 0, loopId: newLoopId(), token })
+    const reply = parseHostPollResult(
+      parseToolPayload(await bridgePorts($, noop).poll({ waitMs: 0, loopId: newLoopId(), token })),
+    )
+    if (!reply.ok) {
+      failure = refusalReason(reply.message)
+    }
   } catch (error) {
-    logTranscript($, `session end could not settle the held poll: ${errorMessage(error)}`)
+    failure = errorMessage(error)
+  }
+  if (failure !== undefined) {
+    logTranscript($, `session end could not settle the held poll: ${failure}`)
   }
 }
 
