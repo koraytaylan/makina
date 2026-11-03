@@ -32,7 +32,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
       plan: `Call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)} with action=discover and objective`,
       review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING_WITH_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
-      resume: `Call ${implementTool} again`,
+      resume: `Call ${implementTool} with plan=<plan> again`,
       repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan, or ${repairFeedbackTool} (it takes no arguments) for the independently reviewed repair route`,
     }
   }
@@ -40,7 +40,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     plan: `Run /${PLAN_COMMAND_NAME}`,
     review: `Inspect the planning batch in the /${SUMMARY_COMMAND_NAME} dashboard, then explicitly run /${APPROVE_COMMAND_NAME} <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}. Legacy external drafts are preserved; use ${LEGACY_APPROVAL_PREFIX}<number> explicitly to approve one.`,
     implement: `Run ${implementInvocation(toolCalling)}`,
-    resume: `Rerun ${implementInvocation(toolCalling)}`,
+    resume: `Rerun ${implementInvocation(toolCalling)} <plan>`,
     repair: `use /${REPAIR_COMMAND_NAME} [what to check] for independently reviewed record or continuation\nrepairs`,
   }
 }

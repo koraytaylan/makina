@@ -18,7 +18,7 @@ test("the plan guide names the workflow commands and dashboard only on the code-
     "1. Call plan with action=discover and objective <objective>: this main chat becomes",
   )
   expect(direct).toContain("Call implement with <number or docs/plans/NNNN-slug> explicitly")
-  expect(direct).toContain("Call implement again to resume a stopped run")
+  expect(direct).toContain("Call implement with plan=<plan> again to resume a stopped run")
   expect(direct).toContain(
     "use the repair tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan, or repair_feedback (it takes no arguments) for the independently reviewed repair route",
   )
@@ -33,7 +33,7 @@ test("the plan guide names the workflow commands and dashboard only on the code-
     "Inspect the planning batch in the /makina dashboard, then explicitly run",
   )
   expect(codeMode).toContain("Run /makina-implement <number or docs/plans/NNNN-slug> explicitly")
-  expect(codeMode).toContain("Rerun /makina-implement to resume a stopped run")
+  expect(codeMode).toContain("Rerun /makina-implement <plan> to resume a stopped run")
   expect(codeMode).toContain("use /makina-repair [what to check] for independently")
 })
 
