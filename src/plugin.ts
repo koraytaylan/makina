@@ -1615,7 +1615,7 @@ function withActivity<T>(options: {
   return work().finally(stop)
 }
 
-/** How the model calls plugin tools on this host; undefined means OpenCode's Code Mode. */
+/** How the model calls plugin tools on this host; undefined means Code Mode. */
 function toolCallingOf(host: MakinaHost): ToolCalling {
   return host.toolCalling ?? "code-mode"
 }

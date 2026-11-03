@@ -27,7 +27,7 @@ export const CLAUDE_HOME_DIRECTORY = ".claude"
 export const ROLE_EXECUTABLE = "claude"
 
 /**
- * Home-relative trees of the hosts themselves (OpenCode, Makina, the direct host): their code, databases,
+ * Home-relative trees of the hosts themselves (the Code Mode host, Makina, the direct host): their code, databases,
  * logs and state. No toolchain bind ever re-exposes one, nor a tree that holds one.
  */
 export const HOST_TREES: readonly (readonly string[])[] = [

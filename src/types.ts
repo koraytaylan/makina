@@ -26,7 +26,7 @@ export const TASK_STATUSES = ["todo", "in_progress", "in_review", "done", "faile
 
 export type TaskStatus = (typeof TASK_STATUSES)[number]
 
-/** How the model reaches plugin tools: OpenCode's Code Mode wrapper, or a direct MCP call. */
+/** How the model reaches plugin tools: the Code Mode wrapper, or a direct MCP call. */
 export type ToolCalling = "code-mode" | "direct"
 
 /** Every role that may own a task's implementation; the single source for {@link ImplementationRole}. */
@@ -158,7 +158,7 @@ export interface PermissionRule {
 
 /**
  * Per-role subagent models from `.makina/factory.toml [models]`. Each host's grammar
- * (`provider/model[#variant]` on OpenCode, `model#effort` on the direct host) is checked where the
+ * (`provider/model[#variant]` on the Code Mode host, `model#effort` on the direct host) is checked where the
  * reference is used, never here. Unset roles inherit the invoking session's selected model, but
  * still execute in isolated child sessions.
  */

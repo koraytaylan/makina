@@ -1,7 +1,7 @@
 /**
  * Host-neutral kill-switch model: which Makina runs and plan approvals a stop targets, the stop
  * markers that request each stop and re-probe it, the confirmation text, and the outcome report.
- * The OpenCode adapter (src/opencode/tuiStop.ts) supplies only the session discovery and the
+ * The Code Mode host's adapter supplies only the session discovery and the
  * interrupts; any host reuses this model to stop the same runs and approvals.
  */
 

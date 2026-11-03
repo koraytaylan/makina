@@ -1,5 +1,5 @@
 /**
- * Host-neutral session shapes the core uses in place of OpenCode's session, message and model
+ * Host-neutral session shapes the core uses in place of the Code Mode host's session, message and model
  * records. Each host maps its own records onto these types at its SessionApi boundary.
  */
 
@@ -20,7 +20,7 @@ export interface SessionSpec {
   readonly model: string
 }
 
-/** The session facts the core reads back; `directory` replaces the OpenCode `location`. */
+/** The session facts the core reads back; `directory` replaces the Code Mode host's `location`. */
 export interface SessionInfo {
   readonly id: string
   readonly directory: string | undefined

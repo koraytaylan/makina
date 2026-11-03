@@ -191,8 +191,8 @@ const ROLE_READABLE_VARIABLE = "MAKINA_ROLE_READABLE"
 /**
  * The rule that confines a role's file tools and shell to its own checkout: nothing outside it (another
  * checkout, the repository's main working tree, the plugin's code, the host's state, the user's home) is
- * read, searched or written. It is the host vocabulary's `external_directory` action, which OpenCode
- * enforces natively and both adapters enforce again on every file-tool path and in the sandboxed shell.
+ * read, searched or written. It is the host vocabulary's `external_directory` action, which the Code
+ * Mode host enforces natively and both adapters enforce again on every file-tool path and in the sandboxed shell.
  */
 export const CHECKOUT_ONLY_RULE: PermissionRule = {
   action: "external_directory",

@@ -727,7 +727,7 @@ class Planning {
           next: "Ask only for material choices; otherwise call action=author with the proposed plans.",
         }
         run.discovery = result
-        // An outer tool wrapper (Code Mode on OpenCode) cannot see a tool value the caller does not
+        // An outer tool wrapper (Code Mode) cannot see a tool value the caller does not
         // return, so publish the
         // host-owned outcome independently of the outer tool result. A dropped return
         // must not turn a completed discovery into a reported factory failure.
