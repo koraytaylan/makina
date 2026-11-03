@@ -24,7 +24,9 @@ function progressBandModel(progress: FactoryProgressSnapshot | undefined): BandM
     return undefined
   }
   const text = printableExcerpt(
-    [progress.slug, progress.phase, renderProgress(progress)].join(BAND_SEPARATOR),
+    [progress.slug, RUN_STATE_LABELS[progress.phase], renderProgress(progress)].join(
+      BAND_SEPARATOR,
+    ),
     BAND_TEXT_CHARACTERS,
   )
   if (progress.readError === undefined) {

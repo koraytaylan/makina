@@ -12,7 +12,7 @@ import type { ModHookContext } from "../src/claude/modTypes.js"
 import { progressBandModel, progressBandReply } from "../src/claude/progressBand.ts"
 import { progressBandHolder, refreshProgressBand } from "../src/claude/progressBandHook.ts"
 import { progressBandTree, UNAVAILABLE_TEXT } from "../src/claude/progressBandView.tsx"
-import type { RunState } from "../src/dashboard.ts"
+import { RUN_STATE_LABELS, type RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
   captureMod,
@@ -60,10 +60,10 @@ const LIVE_PHASES: readonly RunState[] = [
 /** Phases in which no run is live, so the band shows nothing. */
 const ENDED_PHASES: readonly RunState[] = ["stopped", "failed", "landed", "interrupted"]
 
-test("a run in a live phase gets a band line with its plan, phase and task counts", () => {
+test("a run in a live phase gets a band line with its plan, phase label and task counts", () => {
   for (const phase of LIVE_PHASES) {
     expect(progressBandModel(snapshot(phase))).toEqual({
-      text: `0001-band-run · ${phase} · ${BAR}`,
+      text: `0001-band-run · ${RUN_STATE_LABELS[phase]} · ${BAR}`,
     })
   }
 })
