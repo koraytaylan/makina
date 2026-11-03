@@ -91,6 +91,14 @@ function parseHostCommandArguments(input: unknown): CommandRequest | CommandReje
     record = input
   }
   const { name, args } = record
+  // The length bound is judged before the shape checks, so an over-long text is named as such whatever else is wrong.
+  if (typeof args === "string" && args.length > MAX_COMMAND_ARGS_LENGTH) {
+    return commandRejection(
+      name,
+      "invalid-arguments",
+      `arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters`,
+    )
+  }
   if (!(isPlainJsonObject(input) && hasExactKeys(input, ["name", "args", "token"]))) {
     return commandRejection(name, "invalid-arguments", "arguments are invalid")
   }
@@ -99,13 +107,6 @@ function parseHostCommandArguments(input: unknown): CommandRequest | CommandReje
   }
   if (typeof args !== "string") {
     return commandRejection(name, "invalid-arguments", "arguments are invalid")
-  }
-  if (args.length > MAX_COMMAND_ARGS_LENGTH) {
-    return commandRejection(
-      name,
-      "invalid-arguments",
-      `arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters`,
-    )
   }
   return { name, args }
 }

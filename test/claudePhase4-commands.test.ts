@@ -311,6 +311,33 @@ test("an over-long host_command with a malformed name refuses without echoing th
   })
 })
 
+test("an over-long host_command text is named as too long even with an extra key or an empty name", async () => {
+  const root = await repository(scratch)
+  const overLong = "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1)
+  const context = { tools: () => [], sessionId: undefined, signal: signal() }
+  const withExtraKey = await routeCall(engineBridge(root), context, {
+    name: BRIDGE_COMMAND_TOOL,
+    args: { name: "makina-config", args: overLong, token: BRIDGE_TEST_TOKEN, extra: 1 },
+    cancel: signal(),
+  })
+  expect(parseHostCommandResult(parseToolPayload(withExtraKey))).toEqual({
+    ok: false,
+    reason: "invalid-arguments",
+    message: `refused: makina /makina-config arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+  })
+  const emptyName = await routeCall(engineBridge(root), context, {
+    name: BRIDGE_COMMAND_TOOL,
+    args: { name: "", args: overLong, token: BRIDGE_TEST_TOKEN },
+    cancel: signal(),
+  })
+  expect(parseHostCommandResult(parseToolPayload(emptyName))).toEqual({
+    ok: false,
+    reason: "invalid-arguments",
+    message: `refused: makina command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+  })
+  expect(await configFile(root)).toBeUndefined()
+})
+
 test("host_command for a name outside the catalog is refused as unknown-command", async () => {
   const root = await repository(scratch)
   expect(reasonOf(await bridgeCommand(engineBridge(root), "makina-approve", ""))).toBe(
