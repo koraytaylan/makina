@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { compareCodeUnits } from "../src/compare.ts"
 import {
   bareToolName,
   implementInvocation,
@@ -26,9 +27,26 @@ test("a host names a core tool by its bare name when it calls tools directly, an
   expect(permissionCallName("code-mode", MAKINA_PERMISSIONS.implement)).toBe("makina_implement")
 })
 
+/** The bare MCP name a direct host gives each core tool, spelled out per permission key. */
+const BARE_TOOL_NAMES: Record<keyof typeof MAKINA_PERMISSIONS, string> = {
+  plan: "plan",
+  repair: "repair",
+  repairFeedback: "repair_feedback",
+  config: "config",
+  implement: "implement",
+  task: "task",
+  verify: "verify",
+  validatePlan: "validate_plan",
+}
+
 test("every core tool is named by its bare name on a direct host and its permission name in Code Mode", () => {
-  for (const permission of Object.values(MAKINA_PERMISSIONS)) {
-    expect(permissionCallName("direct", permission)).toBe(bareToolName(permission))
+  expect(Object.keys(BARE_TOOL_NAMES).sort(compareCodeUnits)).toEqual(
+    Object.keys(MAKINA_PERMISSIONS).sort(compareCodeUnits),
+  )
+  for (const [key, permission] of Object.entries(MAKINA_PERMISSIONS)) {
+    expect(permissionCallName("direct", permission)).toBe(
+      BARE_TOOL_NAMES[key as keyof typeof MAKINA_PERMISSIONS],
+    )
     expect(permissionCallName("code-mode", permission)).toBe(permission)
   }
 })
