@@ -20,6 +20,7 @@ import {
   BRIDGE_RETRY_BACKOFF_MS,
   type BridgeJson,
   type BridgeRefusal,
+  type BridgeRefusalReason,
   forgetOldestSettled,
   type HostPollArguments,
   type HostPollResult,
@@ -85,6 +86,25 @@ function reportedText(text: string): string {
  * result. Its backlog returns unchanged, so only a bounded run of them is retried.
  */
 class MalformedPollReply extends Error {}
+
+/** A host reply the bridge refused; the cycle fails on it, and its message names the cause in plain words. */
+class ReplyRefused extends Error {}
+
+/**
+ * The plain-words cause of each refused reply, the only text a refusal puts in the transcript: the
+ * bridge's reason code and its message stay out of it.
+ */
+const REFUSED_REPLY_CAUSES: Readonly<Record<BridgeRefusalReason, string>> = {
+  "invalid-arguments": "the reply was not in a form Claude Code accepts",
+  unauthorized: "the connection key is missing or wrong",
+  "payload-too-large": "the reply was too large for the connection",
+  "unknown-id": "no request is waiting for this reply any more",
+  closed: "the connection to Claude Code is closed",
+  "lane-full": "Claude Code is busy with other calls",
+  "unknown-command": "Claude Code does not know this command",
+  "command-failed": "the command did not complete",
+  "nothing-to-stop": "there was nothing to stop",
+}
 
 /** Parses one host_poll MCP result; any shape or JSON failure is a MalformedPollReply. */
 function parsePollReply(raw: unknown): HostPollResult {
@@ -152,7 +172,9 @@ async function deliverFrom(
   if (refusal.reason === "unauthorized") {
     session.token = undefined
   }
-  throw new Error("a reply to Makina was not accepted and will be sent again")
+  throw new ReplyRefused(
+    `a reply to Makina was not accepted: ${REFUSED_REPLY_CAUSES[refusal.reason]}`,
+  )
 }
 
 /**
@@ -282,9 +304,14 @@ async function recoverFromFailure(
   }
   failures.consecutive += 1
   const delay = retryDelayMs(failures.consecutive)
-  options.ports.report(
-    `lost the connection to Claude Code and is reconnecting in ${delay} ms: ${reportedText(errorMessage(error))}`,
-  )
+  if (error instanceof ReplyRefused) {
+    // The poll answered, so the connection is up; only the refused reply waits for its backoff.
+    options.ports.report(errorMessage(error))
+  } else {
+    options.ports.report(
+      `lost the connection to Claude Code and is reconnecting in ${delay} ms: ${reportedText(errorMessage(error))}`,
+    )
+  }
   await options.ports.sleep(delay, options.signal)
   return REPEAT
 }

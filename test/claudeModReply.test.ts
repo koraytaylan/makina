@@ -30,7 +30,9 @@ test("an unauthorized reply is not an ack: the effect stays cached and is re-ack
     BRIDGE_TEST_TOKEN,
     BRIDGE_TEST_TOKEN,
   ])
-  expect(h.log.reports[0]).toContain("unauthorized")
+  expect(h.log.reports).toEqual([
+    "a reply to Makina was not accepted: the connection key is missing or wrong",
+  ])
 })
 
 test("a refused reply that is not a credential refusal keeps the item for redelivery under the same credential", async () => {
