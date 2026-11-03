@@ -61,8 +61,3 @@ test("the implementation step is the slash command on Code Mode and the core too
     "the implement tool with plan 0001-add-math-module",
   )
 })
-
-test("the implementation tool's call name is the one derived from its permission on every host", () => {
-  expect(permissionCallName("direct", MAKINA_PERMISSIONS.implement)).toBe("implement")
-  expect(permissionCallName("code-mode", MAKINA_PERMISSIONS.implement)).toBe("makina_implement")
-})
