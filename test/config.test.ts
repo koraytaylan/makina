@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
-  DEFAULT_BASE_BRANCH,
   factoryConfigPath,
   isLandStrategy,
   LAND_STRATEGY_REQUIREMENT,
@@ -15,7 +14,7 @@ import {
   writeFactoryConfigText,
 } from "../src/config.ts"
 import { GATE_TIMEOUT_RULE } from "../src/runShell.ts"
-import { LAND_STRATEGIES } from "../src/types.ts"
+import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../src/types.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-config-")

@@ -1,12 +1,11 @@
 import { lstat, mkdir, realpath, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve, sep } from "node:path"
-import { DEFAULT_BASE_BRANCH } from "./config.ts"
 import { canonicalPath } from "./fsPath.ts"
 import { currentBranch, git, gitOk, MAKINA_DIR, resolveRevision, tryRepositoryRoot } from "./git.ts"
 import { planGuide } from "./planGuide.ts"
 import { PLAN_RECORDS_ROOT, plansDirPath } from "./planPaths.ts"
-import type { ToolCalling } from "./types.ts"
+import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
 
 const UNSAFE_PATH = /[\p{Cc}\\]/u
 const HOME_PREFIX = "~/"

@@ -5,9 +5,8 @@ import {
   REPAIR_COMMAND_NAME,
   SUMMARY_COMMAND_NAME,
 } from "./commandText.ts"
-import { DEFAULT_BASE_BRANCH } from "./config.ts"
 import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
-import type { ToolCalling } from "./types.ts"
+import { DEFAULT_BASE_BRANCH, type ToolCalling } from "./types.ts"
 
 /** The approval guarantees both hosts state, identical wherever the review step names approval. */
 const APPROVAL_GUARANTEES =

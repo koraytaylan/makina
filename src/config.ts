@@ -7,7 +7,12 @@ import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
-import { type FactoryConfig, LAND_STRATEGIES, type LandStrategy } from "./types.ts"
+import {
+  DEFAULT_BASE_BRANCH,
+  type FactoryConfig,
+  LAND_STRATEGIES,
+  type LandStrategy,
+} from "./types.ts"
 
 /** Refusal text naming every accepted `land_strategy`, shared by parsing and editing. */
 const LAND_STRATEGY_REQUIREMENT = `land_strategy must be ${LAND_STRATEGIES.map((s) => `'${s}'`).join(" or ")}`
@@ -128,9 +133,6 @@ function parseFactoryConfig(text: string): FactoryConfig {
   applyModels(raw.models, config)
   return config
 }
-
-/** Base branch the factory lands on by default and `/makina-init` prepares. */
-const DEFAULT_BASE_BRANCH = "develop"
 
 function initialConfig(): FactoryConfig {
   return {
@@ -411,7 +413,6 @@ function applyModels(models: unknown, config: FactoryConfig): void {
 export type { ModelRole }
 export {
   baseBranchProblem,
-  DEFAULT_BASE_BRANCH,
   factoryConfigPath,
   GATE_KEYS,
   isLandStrategy,

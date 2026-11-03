@@ -4,9 +4,11 @@
  * `/makina-stop-plan`, with one text per host confirmation). The core registration in plugin.ts, the
  * OpenCode TUI and the Claude mod catalog (claude/commandCatalog.ts) read these, so each name and text
  * is defined once. The factory settings `/makina-config` edits are defined here too, with the config
- * tool's description. Pure constants and one pure text helper with no imports, so the mod can load them
- * inside Claude's loader.
+ * tool's description. Pure constants and one pure text helper, importing only the pure types module, so
+ * the mod can load them inside Claude's loader.
  */
+
+import { DEFAULT_BASE_BRANCH } from "./types.ts"
 
 /** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode, `--yes` on Claude Code. */
 const STOP_COMMAND_NAME = "makina-stop"
@@ -56,8 +58,7 @@ function configKeyList(lastSeparator: string): string {
 /** `/makina-init`, which the core registers and the mod catalog lists. */
 const INIT_COMMAND_TEXT = {
   name: "makina-init",
-  description:
-    "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and say where to open the session.",
+  description: `Initialize this folder or a relative/absolute path, commit the scaffold on ${DEFAULT_BASE_BRANCH}, and say where to open the session.`,
 } as const
 
 /** The flag a destructive command needs before it acts; the mod API exposes no confirmation dialog. */

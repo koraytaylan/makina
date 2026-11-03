@@ -179,6 +179,9 @@ export const LAND_STRATEGIES = Object.freeze(["squash", "merge"] as const)
 /** How an accepted plan branch lands on the base branch. */
 export type LandStrategy = (typeof LAND_STRATEGIES)[number]
 
+/** Base branch the factory lands on by default and `/makina-init` prepares. */
+export const DEFAULT_BASE_BRANCH = "develop"
+
 /** Validated factory settings with defaults applied and optional role model overrides. */
 export interface FactoryConfig {
   baseBranch: string
