@@ -12,6 +12,7 @@ import {
   runReason,
 } from "../dashboard.ts"
 import { truncateReason } from "../dashboardWaves.ts"
+import { excerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 
@@ -25,6 +26,9 @@ const CAUSE_LABELS: ReadonlySet<string> = new Set(
 
 /** Separates the parts of one plan's summary line. */
 const SUMMARY_SEPARATOR = "; "
+
+/** Most characters of a plan's title its summary line keeps, so one long heading cannot push other plans out of the reply. */
+const MAX_PLAN_TITLE_CHARACTERS = 120
 
 /** A count with its noun, pluralized unless the count is one: "1 plan", "2 plans". */
 function countOf(count: number, noun: string): string {
@@ -40,7 +44,7 @@ function countOf(count: number, noun: string): string {
  */
 function planLine(plan: DashboardPlan): string {
   const parts = [
-    `${plan.slug} (${plan.title}): ${plan.status}`,
+    `${plan.slug} (${excerpt(plan.title, MAX_PLAN_TITLE_CHARACTERS)}): ${plan.status}`,
     `run ${plan.execution}`,
     `progress ${plan.progress}`,
   ]
@@ -80,4 +84,4 @@ function dashboardSummaryText(plans: readonly DashboardPlan[]): string {
   return [summaryHeader(plans), ...plans.map(planLine)].join("\n")
 }
 
-export { dashboardSummaryText }
+export { dashboardSummaryText, MAX_PLAN_TITLE_CHARACTERS }
