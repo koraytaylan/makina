@@ -191,12 +191,12 @@ test("a refused band answer shows the unavailable line, and a refresh replaces t
     await refreshProgressBand(ctx, new AbortController().signal, () =>
       Promise.resolve({ ok: false, text: "refused" }),
     )
-    expect(holder.state).toEqual({ kind: "unavailable" })
+    expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
     await refreshProgressBand(ctx, new AbortController().signal, () =>
       Promise.resolve({ ok: true, text: "null" }),
     )
-    expect(holder.state).toEqual({ kind: "idle" })
+    expect(progressBandHolder().state).toEqual({ kind: "idle" })
     expect(await draw(ctx, event, passThrough)).toBe(event)
   } finally {
     holder.state = undefined
