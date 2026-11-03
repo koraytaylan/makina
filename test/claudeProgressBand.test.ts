@@ -202,3 +202,28 @@ test("a refused band answer shows the unavailable line, and a refresh replaces t
     holder.state = undefined
   }
 })
+
+test("a band read that throws shows the unavailable line, never the band it had drawn", async () => {
+  const hooks = captureMod()
+  const draw = hooks.get("ui.render:AbovePrompt") as (
+    ctx: ModHookContext,
+    e: { readonly surface: string; readonly component: string; readonly requestId: string },
+    next: (event: unknown) => Promise<unknown>,
+  ) => Promise<unknown>
+  const ctx = {
+    ui: { resolve: () => RECORDING_ELEMENTS, invalidate: () => undefined },
+  } as unknown as ModHookContext
+  const event = { surface: "terminal", component: "AbovePrompt", requestId: "band" }
+  const passThrough = (value: unknown) => Promise.resolve(value)
+  const holder = progressBandHolder()
+  try {
+    holder.state = { kind: "active", model: { text: BAND_LINE } }
+    await refreshProgressBand(ctx, new AbortController().signal, () =>
+      Promise.reject(new Error("engine down")),
+    )
+    expect(progressBandHolder().state).toEqual({ kind: "unavailable" })
+    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
+  } finally {
+    holder.state = undefined
+  }
+})

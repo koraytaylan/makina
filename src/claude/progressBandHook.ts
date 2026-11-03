@@ -39,8 +39,18 @@ function bandReadingOf(answer: BandAnswer): BandReading {
   return parseBandReading(answer.text)
 }
 
+/** The band reading of one engine read; a read that throws reads as unavailable, never as the previous band. */
+async function bandReadingFromEngine(askEngine: AskEngine): Promise<BandReading> {
+  try {
+    return bandReadingOf(await askEngine(BAND_REQUEST_ARGUMENT))
+  } catch {
+    return { kind: "unavailable" }
+  }
+}
+
 /**
- * Reads the progress band into the band state and redraws it. The band needs no placed pane: the
+ * Reads the progress band into the band state and redraws it. A read that throws is unavailable as
+ * well, so the band it had drawn is never kept as current. The band needs no placed pane: the
  * prompt's band is always drawn, so every status tick redraws it whatever the pane does.
  */
 async function refreshProgressBand(
@@ -48,7 +58,7 @@ async function refreshProgressBand(
   signal: AbortSignal,
   askEngine: AskEngine,
 ): Promise<void> {
-  progressBandHolder().state = bandReadingOf(await askEngine(BAND_REQUEST_ARGUMENT))
+  progressBandHolder().state = await bandReadingFromEngine(askEngine)
   if (!signal.aborted) {
     $.ui.invalidate("ui.render")
   }
