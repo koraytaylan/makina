@@ -168,19 +168,19 @@ test("each mod command's usage line names its arguments as the catalog spells th
     `Usage: /${CONFIG_COMMAND_NAME} <${CONFIG_EDIT_KEYS.join("|")}> <value>`,
   )
   expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect"))).toBe(
-    "Usage: /makina-model <role> <model-and-effort or inherit>",
+    `Usage: /${MODEL_COMMAND_NAME} <role> <model-and-effort or inherit>`,
   )
   expect(textOf(await command(root, STOP_PLAN_COMMAND_TEXT.name, ""))).toBe(
-    "Usage: /makina-stop-plan <plan>, for example /makina-stop-plan 1",
+    `Usage: /${STOP_PLAN_COMMAND_TEXT.name} <plan>, for example /${STOP_PLAN_COMMAND_TEXT.name} 1`,
   )
   expect(await command(root, STOP_COMMAND_NAME, "extra")).toMatchObject({
-    message: expect.stringContaining("usage: /makina-stop [--yes]"),
+    message: expect.stringContaining(`usage: /${STOP_COMMAND_NAME} [${CONFIRM_FLAG}]`),
   })
   expect(await command(root, MODEL_RESET_COMMAND_NAME, "extra")).toMatchObject({
-    message: expect.stringContaining("usage: /makina-model-reset [--yes]"),
+    message: expect.stringContaining(`usage: /${MODEL_RESET_COMMAND_NAME} [${CONFIRM_FLAG}]`),
   })
   expect(await command(root, SUMMARY_COMMAND_NAME, "1 2")).toMatchObject({
-    message: expect.stringContaining("usage: /makina [page]"),
+    message: expect.stringContaining(`usage: /${SUMMARY_COMMAND_NAME} [page]`),
   })
 })
 

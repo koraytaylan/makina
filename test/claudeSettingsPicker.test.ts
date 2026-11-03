@@ -180,7 +180,7 @@ test("a bare /makina-model outside an interactive session prints its usage and a
     await inSession(root, false, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [])
       const reply = await commandRunHandler(hooks, MODEL_COMMAND_NAME)(fake.ctx, { args: "" })
-      expect(reply.text).toStartWith("Usage: /makina-model")
+      expect(reply.text).toStartWith(`Usage: /${MODEL_COMMAND_NAME}`)
       expect(asked).toHaveLength(0)
       expect(await configFile(root)).toBeUndefined()
     })
@@ -286,7 +286,7 @@ test("the typed /makina-config form runs the engine unchanged and asks nothing",
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, {
         args: `${CONCURRENCY_CONFIG_KEY} ${PICKED_CONCURRENCY}`,
       })
-      expect(reply.text).toBe(`${CONCURRENCY_CONFIG_KEY} set to 3.`)
+      expect(reply.text).toBe(`${CONCURRENCY_CONFIG_KEY} set to ${PICKED_CONCURRENCY}.`)
       expect(asked).toHaveLength(0)
     })
   }))
