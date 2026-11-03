@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test"
 import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/claude/commandCatalog.ts"
+import {
+  CANCEL_LABEL,
+  RESET_CONFIRM_LABEL,
+  STOP_CONFIRM_LABEL,
+} from "../src/claude/commandConfirm.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { CONFIRM_FLAG, MODEL_RESET_COMMAND_NAME, STOP_COMMAND_NAME } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
@@ -30,9 +35,9 @@ const scratch = scratchDirectories("claude-command-confirm-")
 /** The override the reset tests set first, so a reset has something to remove. */
 const OVERRIDE = "reviewer haiku#low"
 /** The dialog question and labels the stop confirmation offers. */
-const STOP_OPTIONS = ["Stop", "Cancel"]
+const STOP_OPTIONS = [STOP_CONFIRM_LABEL, CANCEL_LABEL]
 /** The dialog labels the reset confirmation offers. */
-const RESET_OPTIONS = ["Reset", "Cancel"]
+const RESET_OPTIONS = [RESET_CONFIRM_LABEL, CANCEL_LABEL]
 /** The line a cancelled destructive command returns. */
 const CANCELLED = `${commandLabel(STOP_COMMAND_NAME)} cancelled; nothing changed.`
 const RESET_CANCELLED = `${commandLabel(MODEL_RESET_COMMAND_NAME)} cancelled; nothing changed.`
@@ -100,11 +105,24 @@ test("an interactive /makina-stop asks, and confirming the dialog stops the appr
   withStateHome("claude-command-confirm-stop-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
-      const asked = answerDialog(ctx, ["Stop"])
+      const asked = answerDialog(ctx, [STOP_CONFIRM_LABEL])
       const reply = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })
       expect(reply.text).toContain(APPROVAL_STOPPED)
       expect(asked.map((step) => step.options)).toEqual([STOP_OPTIONS])
       expect(aborts).toEqual([TURN_ID])
+    })
+  }))
+
+test("a typed Stop in the /makina-stop dialog runs nothing, as a cancel does", () =>
+  withStateHome("claude-command-confirm-stop-typed-word-", async () => {
+    const root = await repository(scratch)
+    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
+      answerDialog(ctx, ["Stop"])
+      expect(await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })).toEqual({
+        text: CANCELLED,
+      })
+      expect(aborts).toEqual([])
+      expect(await approvalMarkerPresent(root)).toBe(false)
     })
   }))
 
@@ -169,12 +187,27 @@ test("an interactive /makina-model-reset asks, and confirming the dialog removes
     const root = await repository(scratch)
     expect(textOf(await command(root, "makina-model", OVERRIDE))).toContain("Reviewer model set")
     await inSession(root, true, async ({ hooks, fake }) => {
-      const asked = answerDialog(fake.ctx, ["Reset"])
+      const asked = answerDialog(fake.ctx, [RESET_CONFIRM_LABEL])
       const reply = await commandRunHandler(hooks, MODEL_RESET_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe("All roles use the main chat model now; the chat model is unchanged.")
       expect(asked.map((step) => step.options)).toEqual([RESET_OPTIONS])
     })
     expect((await loadFactoryConfig(root)).models).toEqual({})
+  }))
+
+test("a typed Reset in the /makina-model-reset dialog removes nothing", () =>
+  withStateHome("claude-command-confirm-reset-typed-word-", async () => {
+    const root = await repository(scratch)
+    await command(root, "makina-model", OVERRIDE)
+    await inSession(root, true, async ({ hooks, fake }) => {
+      answerDialog(fake.ctx, ["Reset"])
+      expect(
+        await commandRunHandler(hooks, MODEL_RESET_COMMAND_NAME)(fake.ctx, { args: "" }),
+      ).toEqual({
+        text: RESET_CANCELLED,
+      })
+    })
+    expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
   }))
 
 test("cancelling the /makina-model-reset dialog keeps every override", () =>

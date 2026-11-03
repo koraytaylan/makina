@@ -20,20 +20,29 @@ interface Confirmation {
 /** The label of the dialog's other choice; it, a dismissal or any typed text runs nothing. */
 const CANCEL_LABEL = "Cancel"
 
+/**
+ * The confirm labels. The host's ask answers with the pick or with typed text alike, so a label a
+ * person might type would confirm by typing. Each label joins its two words with a no-break space,
+ * which the person does not type, so only the pick of its option confirms; a typed "Stop" or "Reset"
+ * runs nothing.
+ */
+const STOP_CONFIRM_LABEL = "Stop\u00a0runs"
+const RESET_CONFIRM_LABEL = "Reset\u00a0models"
+
 /** The dialogs, keyed by the destructive command each one guards. */
 const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map([
   [
     STOP_COMMAND_NAME,
     {
       question: "Stop every live Makina run and plan approval in this checkout?",
-      confirmLabel: "Stop",
+      confirmLabel: STOP_CONFIRM_LABEL,
     },
   ],
   [
     MODEL_RESET_COMMAND_NAME,
     {
       question: "Remove every role model override so all roles inherit the main chat model?",
-      confirmLabel: "Reset",
+      confirmLabel: RESET_CONFIRM_LABEL,
     },
   ],
 ])
@@ -61,4 +70,4 @@ async function confirmedArguments(
   return answer === confirmation.confirmLabel ? CONFIRM_FLAG : undefined
 }
 
-export { confirmedArguments }
+export { CANCEL_LABEL, confirmedArguments, RESET_CONFIRM_LABEL, STOP_CONFIRM_LABEL }
