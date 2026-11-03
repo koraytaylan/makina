@@ -5,7 +5,6 @@ import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel, NO_LIVE_RUN_TEXT } from "../src/claude/dashboardPane.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
-import type { ModElement, ModElements } from "../src/claude/modTypes.js"
 import {
   encodePaneModel,
   MAX_PANE_ROWS,
@@ -22,7 +21,9 @@ import { planDirPath } from "../src/planPaths.ts"
 import {
   command,
   commandRunHandler,
+  drawnText,
   passThrough,
+  RECORDING_ELEMENTS,
   repository,
   startMainSession as startSession,
   textOf,
@@ -64,39 +65,6 @@ const NOT_A_ROW = 7
 /** A numbered plan fixture, so several plans keep distinct slugs. */
 function numberedPlan(index: number, overrides: Partial<DashboardPlan> = {}): DashboardPlan {
   return planFixture({ slug: `000${index}-plan`, title: `Plan ${index}`, ...overrides })
-}
-
-/** An element table whose constructors keep their children, so a test can read the text a tree draws. */
-const RECORDING_ELEMENTS = Object.fromEntries(
-  (["Box", "Text"] as const).map((name) => [
-    name,
-    (props: Record<string, unknown> | null) => recordedElement(name, props?.children),
-  ]),
-) as ModElements
-
-/** One recorded element: its type and the children the render function passed in its props. */
-function recordedElement(type: "Box" | "Text", children: unknown): ModElement {
-  return { type, children } as ModElement
-}
-
-/**
- * Every string a drawn tree holds, in document order, through its nested children and arrays. The
- * render output reads its dynamic children through accessor functions, so an accessor is called.
- */
-function drawnText(node: unknown): string[] {
-  if (typeof node === "string") {
-    return [node]
-  }
-  if (typeof node === "function") {
-    return drawnText(node())
-  }
-  if (Array.isArray(node)) {
-    return node.flatMap(drawnText)
-  }
-  if (node !== null && typeof node === "object" && "children" in node) {
-    return drawnText(node.children)
-  }
-  return []
 }
 
 /** The slug and title of the plan the pane test writes into its checkout. */

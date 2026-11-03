@@ -35,4 +35,4 @@ function progressBandTree(
   return <Box flexDirection="column">{lines}</Box>
 }
 
-export { progressBandTree }
+export { progressBandTree, UNAVAILABLE_TEXT }

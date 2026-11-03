@@ -8,13 +8,21 @@ import {
 } from "../src/claude/bandModel.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
-import type { ModElements, ModHookContext } from "../src/claude/modTypes.js"
+import type { ModHookContext } from "../src/claude/modTypes.js"
 import { progressBandModel, progressBandReply } from "../src/claude/progressBand.ts"
 import { progressBandHolder } from "../src/claude/progressBandHook.ts"
-import { progressBandTree } from "../src/claude/progressBandView.tsx"
+import { progressBandTree, UNAVAILABLE_TEXT } from "../src/claude/progressBandView.tsx"
 import type { RunState } from "../src/dashboard.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
-import { captureMod, command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
+import {
+  captureMod,
+  command,
+  drawnText,
+  RECORDING_ELEMENTS,
+  reasonOf,
+  repository,
+  textOf,
+} from "./claudeBridgeHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
@@ -25,6 +33,9 @@ const scratch = scratchDirectories("claude-progress-band-")
 
 /** The progress bar and count a run with two of five tasks done renders. */
 const BAR = "████░░░░░░ 2/5"
+
+/** The line an active run with the snapshot's plan slug and phase draws. */
+const BAND_LINE = `0001-band-run · running · ${BAR}`
 
 /** A run snapshot with two of five tasks done, and any extra fields. */
 function snapshot(
@@ -48,14 +59,6 @@ const LIVE_PHASES: readonly RunState[] = [
 
 /** Phases in which no run is live, so the band shows nothing. */
 const ENDED_PHASES: readonly RunState[] = ["stopped", "failed", "landed", "interrupted"]
-
-/** The element table the band's tree is drawn with: each constructor makes a plain element of its name. */
-const FAKE_ELEMENTS = Object.fromEntries(
-  (["Box", "Text"] as const).map((name) => [
-    name,
-    (_props: Record<string, unknown> | null, ..._children: unknown[]) => ({ type: name }),
-  ]),
-) as ModElements
 
 test("a run in a live phase gets a band line with its plan, phase and task counts", () => {
   for (const phase of LIVE_PHASES) {
@@ -115,14 +118,19 @@ test("a reply that is not a band model is unavailable, never drawn or read as id
 })
 
 test("the band's tree is undefined while idle and unread, and draws the line of an active run", () => {
-  expect(progressBandTree(FAKE_ELEMENTS, undefined)).toBeUndefined()
-  expect(progressBandTree(FAKE_ELEMENTS, { kind: "idle" })).toBeUndefined()
+  expect(progressBandTree(RECORDING_ELEMENTS, undefined)).toBeUndefined()
+  expect(progressBandTree(RECORDING_ELEMENTS, { kind: "idle" })).toBeUndefined()
   const active: BandReading = {
     kind: "active",
-    model: { text: `0001-band-run · running · ${BAR}`, unreadable: "unreadable: gone" },
+    model: { text: BAND_LINE, unreadable: "unreadable: gone" },
   }
-  expect(progressBandTree(FAKE_ELEMENTS, active)).toEqual({ type: "Box" })
-  expect(progressBandTree(FAKE_ELEMENTS, { kind: "unavailable" })).toEqual({ type: "Text" })
+  expect(drawnText(progressBandTree(RECORDING_ELEMENTS, active))).toEqual([
+    BAND_LINE,
+    "unreadable: gone",
+  ])
+  expect(drawnText(progressBandTree(RECORDING_ELEMENTS, { kind: "unavailable" }))).toEqual([
+    UNAVAILABLE_TEXT,
+  ])
 })
 
 test("the engine answers the band request with null when the session has no active run", () =>
@@ -147,7 +155,7 @@ test("the band hook draws the active band and passes idle or unread states to th
     e: { readonly surface: string; readonly component: string; readonly requestId: string },
     next: (event: unknown) => Promise<unknown>,
   ) => Promise<unknown>
-  const ctx = { ui: { resolve: () => FAKE_ELEMENTS } } as unknown as ModHookContext
+  const ctx = { ui: { resolve: () => RECORDING_ELEMENTS } } as unknown as ModHookContext
   const event = { surface: "terminal", component: "AbovePrompt", requestId: "band" }
   const passThrough = (value: unknown) => Promise.resolve(value)
   const holder = progressBandHolder()
@@ -156,10 +164,10 @@ test("the band hook draws the active band and passes idle or unread states to th
     expect(await draw(ctx, event, passThrough)).toBe(event)
     holder.state = { kind: "idle" }
     expect(await draw(ctx, event, passThrough)).toBe(event)
-    holder.state = { kind: "active", model: { text: `0001-band-run · running · ${BAR}` } }
-    expect(await draw(ctx, event, passThrough)).toEqual({ type: "Box" })
+    holder.state = { kind: "active", model: { text: BAND_LINE } }
+    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([BAND_LINE])
     holder.state = { kind: "unavailable" }
-    expect(await draw(ctx, event, passThrough)).toEqual({ type: "Text" })
+    expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
   } finally {
     holder.state = undefined
   }

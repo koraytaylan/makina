@@ -14,7 +14,7 @@ import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeRe
 import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import type { BridgeQueue } from "../src/claude/contract.ts"
-import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
+import type { ModElement, ModElements, ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
 import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
@@ -200,6 +200,38 @@ export function captureMod(): Map<string, unknown> {
   }) as unknown as ModOn
   register(on)
   return hooks
+}
+
+/**
+ * An element table whose constructors keep their children, so a test can read the text a tree draws:
+ * each element is its type and the children the render function passed in its props.
+ */
+export const RECORDING_ELEMENTS = Object.fromEntries(
+  (["Box", "Text"] as const).map((name) => [
+    name,
+    (props: Record<string, unknown> | null) =>
+      ({ type: name, children: props?.children }) as ModElement,
+  ]),
+) as ModElements
+
+/**
+ * Every string a drawn tree holds, in document order, through its nested children and arrays. The
+ * render output reads its dynamic children through accessor functions, so an accessor is called.
+ */
+export function drawnText(node: unknown): string[] {
+  if (typeof node === "string") {
+    return [node]
+  }
+  if (typeof node === "function") {
+    return drawnText(node())
+  }
+  if (Array.isArray(node)) {
+    return node.flatMap(drawnText)
+  }
+  if (node !== null && typeof node === "object" && "children" in node) {
+    return drawnText(node.children)
+  }
+  return []
 }
 
 /** A mod context whose engine calls go to `engine`, with its registrations and turn aborts recorded. */
