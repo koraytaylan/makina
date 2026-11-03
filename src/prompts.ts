@@ -539,7 +539,7 @@ function developerExecutionRules(toolCalling: ToolCalling): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
 ${checkoutScopeRule()}
 ${toolEconomyRule()}
-- Run every command in the foreground to completion within its timeout; a check you did not wait for is not evidence.
+- A check you did not wait for is not evidence.
 ${sharedExecutionRules(toolCalling)}`
 }
 
