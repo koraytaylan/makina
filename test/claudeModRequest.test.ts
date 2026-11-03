@@ -8,6 +8,7 @@ import {
 import { runHostCommand } from "../src/claude/commands.ts"
 import { PANE_REQUEST_ARGUMENT, parsePaneModel } from "../src/claude/paneModel.ts"
 import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import { mapSequentially } from "../src/sequential.ts"
 import { command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -56,4 +57,18 @@ test("the mod request command serves only the exact pane and band arguments", ()
       message: 'unexpected mod request "page"',
     })
     expect(reasonOf(await command(root, MOD_REQUEST_COMMAND_NAME, ""))).toBe("invalid-arguments")
+    const nearMisses = [
+      `${PANE_REQUEST_ARGUMENT} `,
+      ` ${PANE_REQUEST_ARGUMENT}`,
+      PANE_REQUEST_ARGUMENT.toUpperCase(),
+      `${PANE_REQUEST_ARGUMENT} ${BAND_REQUEST_ARGUMENT}`,
+      `${PANE_REQUEST_ARGUMENT}2`,
+      `${BAND_REQUEST_ARGUMENT} `,
+      BAND_REQUEST_ARGUMENT.toUpperCase(),
+      `${BAND_REQUEST_ARGUMENT}2`,
+    ]
+    const reasons = await mapSequentially(nearMisses, async (near) =>
+      reasonOf(await command(root, MOD_REQUEST_COMMAND_NAME, near)),
+    )
+    expect(reasons).toEqual(nearMisses.map(() => "invalid-arguments"))
   }))
