@@ -25,10 +25,10 @@ const APPROVE_COMMAND_NAME = "makina-approve"
 /** `/makina-repair`, the OpenCode repair command; its prefix is parsed from this name. */
 const REPAIR_COMMAND_NAME = "makina-repair"
 
-/** `/makina`, the summary and dashboard command both hosts show; its paging footer names it. */
 /** The product's name as a person reads it at the start of a line: the status, band and transcript prefixes. */
 const PRODUCT_NAME = "makina"
 
+/** `/makina`, the summary and dashboard command both hosts show; its paging footer names it. */
 const SUMMARY_COMMAND_NAME = "makina"
 
 /** `/makina-config`, the factory settings editor. */
