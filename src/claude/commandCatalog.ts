@@ -22,6 +22,7 @@ import {
   SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
 import { INHERIT_MODEL } from "../modelPicker.ts"
+import { MODEL_EFFORT_SEPARATOR } from "./sessionModel.ts"
 
 /** One mod command as the mod registers it with Claude Code. */
 interface ClaudeCommandSpec {
@@ -66,7 +67,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: MODEL_COMMAND_NAME,
-    description: `Set one role's model as <model>#<effort>, or ${INHERIT_MODEL} the main chat model.`,
+    description: `Set one role's model as <model>${MODEL_EFFORT_SEPARATOR}<effort>, or ${INHERIT_MODEL} the main chat model.`,
     argumentHint: `<role> <model-and-effort or ${INHERIT_MODEL}>`,
   },
   {
