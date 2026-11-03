@@ -50,4 +50,4 @@ function createCommandRegistry(): CommandRegistry {
   }
 }
 
-export { createCommandRegistry, MAX_COMMAND_NAME_LENGTH }
+export { createCommandRegistry, isCommandName, MAX_COMMAND_NAME_LENGTH }

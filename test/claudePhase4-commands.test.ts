@@ -292,6 +292,16 @@ test("an over-long host_command argument text is refused naming the command and 
   })
 })
 
+test("an over-long host_command with a malformed name refuses without echoing the name", async () => {
+  const root = await repository(scratch)
+  const overLong = "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1)
+  expect(await bridgeCommand(engineBridge(root), "Bad Name!", overLong)).toEqual({
+    ok: false,
+    reason: "invalid-arguments",
+    message: `refused: makina command arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+  })
+})
+
 test("host_command for a name outside the catalog is refused as unknown-command", async () => {
   const root = await repository(scratch)
   expect(reasonOf(await bridgeCommand(engineBridge(root), "makina-approve", ""))).toBe(

@@ -27,13 +27,12 @@ import {
   type HostPollResult,
   type HostReplyResult,
   type HostStatusResult,
-  isBoundedNonEmptyString,
   isBridgeToolName,
   MAX_COMMAND_ARGS_LENGTH,
   statusUnavailableLine,
 } from "./bridgeProtocol.ts"
 import type { CallAdmission } from "./callAdmission.ts"
-import { MAX_COMMAND_NAME_LENGTH } from "./commandRegistry.ts"
+import { isCommandName } from "./commandRegistry.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { runHostCommand } from "./commands.ts"
 import {
@@ -137,7 +136,7 @@ function commandArgumentsRefusal(input: unknown): string {
     record = input
   }
   let subject = "makina command"
-  if (isBoundedNonEmptyString(record.name, MAX_COMMAND_NAME_LENGTH)) {
+  if (isCommandName(record.name)) {
     subject = `makina /${record.name}`
   }
   let detail = "arguments are invalid"
