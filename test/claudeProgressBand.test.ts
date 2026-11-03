@@ -148,7 +148,7 @@ test("the engine answers the band request with null when the session has no acti
     expect(reasonOf(result)).toBe("command-failed")
   }))
 
-test("the band hook draws the active band and passes idle or unread states to the engine's band", async () => {
+test("the band hook draws an active band or the unavailable note, and passes an idle or unread state to the next renderer", async () => {
   const hooks = captureMod()
   const draw = hooks.get("ui.render:AbovePrompt") as (
     ctx: ModHookContext,
@@ -157,17 +157,23 @@ test("the band hook draws the active band and passes idle or unread states to th
   ) => Promise<unknown>
   const ctx = { ui: { resolve: () => RECORDING_ELEMENTS } } as unknown as ModHookContext
   const event = { surface: "terminal", component: "AbovePrompt", requestId: "band" }
-  const passThrough = (value: unknown) => Promise.resolve(value)
+  const passed: unknown[] = []
+  const passThrough = (value: unknown) => {
+    passed.push(value)
+    return Promise.resolve(value)
+  }
   const holder = progressBandHolder()
   try {
     holder.state = undefined
     expect(await draw(ctx, event, passThrough)).toBe(event)
     holder.state = { kind: "idle" }
     expect(await draw(ctx, event, passThrough)).toBe(event)
+    expect(passed).toEqual([event, event])
     holder.state = { kind: "active", model: { text: BAND_LINE } }
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([BAND_LINE])
     holder.state = { kind: "unavailable" }
     expect(drawnText(await draw(ctx, event, passThrough))).toEqual([UNAVAILABLE_TEXT])
+    expect(passed).toHaveLength(2)
   } finally {
     holder.state = undefined
   }
