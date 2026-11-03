@@ -55,7 +55,7 @@ import { refreshProgressBand, registerProgressBand } from "./progressBandHook.ts
 import { opensPicker, pickedRun } from "./settingsPicker.ts"
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
-const BRIDGE_DENY_MESSAGE = "This is an internal makina bridge tool reserved for the makina mod."
+const BRIDGE_DENY_MESSAGE = `This is an internal ${PRODUCT_NAME} bridge tool reserved for the ${PRODUCT_NAME} mod.`
 
 /** Refusal of a mod command run from a factory role, which only the main chat may run. */
 function mainChatOnlyRefusal(name: string): string {

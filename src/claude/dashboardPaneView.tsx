@@ -10,6 +10,7 @@
  * state in one line instead.
  */
 
+import { PRODUCT_NAME } from "../commandText.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
 import type { PaneModel, PaneSection } from "./paneModel.ts"
 
@@ -17,7 +18,7 @@ import type { PaneModel, PaneSection } from "./paneModel.ts"
 type PaneState = PaneModel | string | undefined
 
 /** The line the pane shows before its first model arrives. */
-const LOADING_TEXT = "Loading the makina dashboard..."
+const LOADING_TEXT = `Loading the ${PRODUCT_NAME} dashboard...`
 
 /** The heading above the plan section and above the run section. */
 const PLANS_HEADING = "Plans"

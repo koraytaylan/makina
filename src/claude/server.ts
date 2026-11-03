@@ -9,6 +9,7 @@
 import { mkdir } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import process from "node:process"
+import { PRODUCT_NAME } from "../commandText.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "../fsPath.ts"
 import { ROLE_EXECUTABLE } from "../roleHomeTrees.ts"
@@ -66,7 +67,7 @@ function forcedExit(roleStateRoot: string): void {
   killOwnedRoleGroups(roleStateRoot)
     .catch((error: unknown) => {
       process.stderr.write(
-        `makina claude server could not kill its role processes: ${errorMessage(error)}\n`,
+        `${PRODUCT_NAME} claude server could not kill its role processes: ${errorMessage(error)}\n`,
       )
     })
     .finally(() => process.exit())
@@ -158,7 +159,7 @@ if (import.meta.main) {
 /** Runs serveSession and reports a startup failure on stderr with a non-zero exit. */
 export function runSession(credentialRoot: string): void {
   serveSession(credentialRoot).catch((error: unknown) => {
-    process.stderr.write(`makina claude server failed: ${errorMessage(error)}\n`)
+    process.stderr.write(`${PRODUCT_NAME} claude server failed: ${errorMessage(error)}\n`)
     process.exitCode = 1
   })
 }

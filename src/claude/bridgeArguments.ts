@@ -5,6 +5,7 @@
  * checked by the lifecycle before any parser runs.
  */
 
+import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { hasExactKeys, isPlainJsonObject } from "../record.ts"
 import {
@@ -38,7 +39,7 @@ function commandRejection(
   refusal: BridgeRefusalReason,
   detail: string,
 ): CommandRejection {
-  let subject = "makina command"
+  let subject = `${PRODUCT_NAME} command`
   if (isCommandName(name)) {
     subject = commandLabel(name)
   }

@@ -12,6 +12,7 @@ import {
   configKeyList,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
+  PRODUCT_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
@@ -107,7 +108,7 @@ function parseConfirmation(args: string): { readonly confirmed: boolean; readonl
 
 /** The label a mod command is named by in its outcomes, `makina /<name>`; the one spelling of it. */
 function commandLabel(name: string): string {
-  return `makina /${name}`
+  return `${PRODUCT_NAME} /${name}`
 }
 
 export type { ClaudeCommandName, ClaudeCommandSpec }

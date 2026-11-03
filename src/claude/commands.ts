@@ -13,6 +13,7 @@ import {
   CONFIRM_FLAG,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
+  PRODUCT_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
@@ -245,9 +246,9 @@ async function runHostCommand(
   const run = commandRunOf(name)
   if (run === undefined) {
     if (!isCommandName(name)) {
-      return bridgeRefusal("unknown-command", "makina command name is malformed")
+      return bridgeRefusal("unknown-command", `${PRODUCT_NAME} command name is malformed`)
     }
-    return bridgeRefusal("unknown-command", `no makina command named ${name}`)
+    return bridgeRefusal("unknown-command", `no ${PRODUCT_NAME} command named ${name}`)
   }
   try {
     const text = await run(args, context)
