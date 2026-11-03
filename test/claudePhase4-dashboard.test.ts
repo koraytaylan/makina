@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { registeredTask } from "../src/checkpoint.ts"
-import { command, repository, textOf } from "./claudeCommandHarness.ts"
+import { command, repository, textOf } from "./claudeBridgeHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 

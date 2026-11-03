@@ -13,7 +13,7 @@ import {
   passThrough,
   repository,
   type SessionStartHandler,
-} from "./claudeCommandHarness.ts"
+} from "./claudeBridgeHarness.ts"
 import { toolResult } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"

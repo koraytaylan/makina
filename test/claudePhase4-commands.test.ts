@@ -26,7 +26,7 @@ import {
   type ToolCallHandler,
   type TurnStartHandler,
   textOf,
-} from "./claudeCommandHarness.ts"
+} from "./claudeBridgeHarness.ts"
 import { BRIDGE_TEST_TOKEN, signal } from "./claudeMcpHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories, sh } from "./execution.ts"
