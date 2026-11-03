@@ -10,7 +10,7 @@
 
 import { DEFAULT_BASE_BRANCH } from "./types.ts"
 
-/** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode, `--yes` on Claude Code. */
+/** `/makina-stop`, the kill switch: a confirmation dialog on OpenCode and in an interactive Claude Code session, `--yes` otherwise. */
 const STOP_COMMAND_NAME = "makina-stop"
 
 /** `/makina-implement`, the OpenCode implementation command; its prefix is parsed from this name. */
@@ -61,7 +61,7 @@ const INIT_COMMAND_TEXT = {
   description: `Initialize this folder or a relative/absolute path, commit the scaffold on ${DEFAULT_BASE_BRANCH}, and say where to open the session.`,
 } as const
 
-/** The flag a destructive command needs before it acts; the mod API exposes no confirmation dialog. */
+/** The flag a destructive command needs before it acts when no dialog confirms it (a non-interactive Claude Code session). */
 const CONFIRM_FLAG = "--yes"
 
 /** The argument hint of `/makina-stop-plan`: its plan is required, so a bare command stops nothing. */

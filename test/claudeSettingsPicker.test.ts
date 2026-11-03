@@ -2,7 +2,6 @@ import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { commandLabel, MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
-import type { ModHookContext } from "../src/claude/modTypes.js"
 import {
   BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
@@ -15,12 +14,13 @@ import { LOCAL_FACTORY_SETTINGS } from "../src/git.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../src/modelPicker.ts"
 import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
 import {
+  answerDialog,
   command,
   commandRunHandler,
   configFile,
-  passThrough,
+  DISMISSED,
+  inSession,
   repository,
-  startMainSession,
   textOf,
 } from "./claudeBridgeHarness.ts"
 import { withStateHome } from "./env.ts"
@@ -31,61 +31,11 @@ pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-settings-picker-")
 
-/** An answer that dismisses its dialog step, which rejects as the platform does. */
-const DISMISSED: null = null
-
 /** The concurrency the picker tests pick. */
 const PICKED_CONCURRENCY = 3
 
 /** The dialog steps a model picker has asked when its effort step is dismissed: role, model and effort. */
 const STEPS_BEFORE_EFFORT_CANCEL = 3
-
-/** One dialog step the picker asked: its question and its option labels. */
-interface AskedStep {
-  readonly question: string
-  readonly options: readonly string[]
-}
-
-/**
- * Answers the mod's dialog steps in order: a label or typed text, or DISMISSED to reject the step.
- * Returns the steps asked, so each test checks what the person was offered at every step.
- */
-function answerDialog(ctx: ModHookContext, answers: readonly (string | null)[]): AskedStep[] {
-  const asked: AskedStep[] = []
-  const queue = [...answers]
-  ctx.ui.ask = (question, options) => {
-    asked.push({ question, options })
-    if (queue.length === 0) {
-      return Promise.reject(new Error("unexpected dialog step"))
-    }
-    const answer = queue.shift()
-    if (answer === DISMISSED) {
-      return Promise.reject(new Error("dialog dismissed"))
-    }
-    return Promise.resolve(answer ?? "")
-  }
-  return asked
-}
-
-/** Runs `body` in a main-chat session over `root`, then ends the session so its loops settle. */
-async function inSession(
-  root: string,
-  interactive: boolean,
-  body: (session: Awaited<ReturnType<typeof startMainSession>>) => Promise<void>,
-): Promise<void> {
-  const session = await startMainSession(root, interactive)
-  try {
-    await body(session)
-  } finally {
-    await (
-      session.hooks.get("session.end") as (
-        ctx: ModHookContext,
-        e: unknown,
-        next: typeof passThrough,
-      ) => Promise<unknown>
-    )(session.fake.ctx, { reason: "test" }, passThrough)
-  }
-}
 
 /** The role a config text sets a model for, or undefined when it inherits. */
 async function roleModel(

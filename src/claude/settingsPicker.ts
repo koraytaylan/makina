@@ -181,4 +181,4 @@ function pickedRun(
 }
 
 export type { EngineReply, PickedRun }
-export { opensPicker, pickedRun }
+export { askStep, opensPicker, pickedRun }

@@ -40,6 +40,7 @@ import {
 } from "./bridgeReplies.ts"
 import { isHostRequestPayload } from "./bridgeRequests.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel, parseConfirmation } from "./commandCatalog.ts"
+import { confirmedArguments } from "./commandConfirm.ts"
 import { dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { mcpToolName } from "./mcpToolNames.ts"
 import { type ModLoopPorts, newDeliveryState, reportedText, runModLoop } from "./modLoop.ts"
@@ -558,11 +559,43 @@ async function outcomeOfRun(
   return "reply" in picked ? { ok: false, text: picked.reply } : engineRun(picked.args)
 }
 
+/** The reply of a command the person cancelled at its dialog or a picker, which runs nothing. */
+function cancelledText(name: string): string {
+  return `${commandLabel(name)} cancelled; nothing changed.`
+}
+
+/**
+ * The reply of one makina command run after its confirmation: the engine's or the picker's outcome,
+ * shown as a toast too. Only a confirmed stop that wrote a marker aborts the session's current turn:
+ * the engine answers ok only for such a stop, so an unconfirmed, refused or fully failed /makina-stop
+ * never interrupts work.
+ */
+async function commandRunReply(
+  $: ModHookContext,
+  name: string,
+  args: string,
+  session: MainSession,
+): Promise<string> {
+  const runArgs = await confirmedArguments($, name, args, session.interactive)
+  if (runArgs === undefined) {
+    return cancelledText(name)
+  }
+  const outcome = await outcomeOfRun($, name, runArgs, session.interactive)
+  if (outcome === undefined) {
+    return cancelledText(name)
+  }
+  $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
+  const { confirmed } = parseConfirmation(runArgs)
+  if (name === STOP_COMMAND_NAME && confirmed && outcome.ok && session.turnId !== undefined) {
+    ignoreRejection($.turn.abort({ turnId: session.turnId }))
+  }
+  return excerpt(outcome.text, MAX_COMMAND_TEXT_CHARS)
+}
+
 /**
  * Registers each makina command's run: a factory role refuses it, an interactive bare /makina opens
- * the dashboard pane, an interactive bare /makina-model or /makina-config opens its picker, and any
- * other run goes to the engine. Only a confirmed stop that wrote a marker aborts the session's
- * current turn.
+ * the dashboard pane, a destructive command asks its confirmation dialog, an interactive bare
+ * /makina-model or /makina-config opens its picker, and any other run goes to the engine.
  */
 function registerCommandRuns(on: ModOn, session: MainSession): void {
   for (const spec of CLAUDE_COMMAND_CATALOG) {
@@ -575,23 +608,7 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
       if (paneText !== undefined) {
         return { text: paneText }
       }
-      const outcome = await outcomeOfRun($, spec.name, e.args, session.interactive)
-      if (outcome === undefined) {
-        return { text: `${commandLabel(spec.name)} cancelled; nothing changed.` }
-      }
-      $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
-      // Only a confirmed stop that wrote a marker aborts the turn: the engine answers ok only for
-      // such a stop, so an unconfirmed, refused or fully failed /makina-stop never interrupts work.
-      const { confirmed } = parseConfirmation(e.args)
-      if (
-        spec.name === STOP_COMMAND_NAME &&
-        confirmed &&
-        outcome.ok &&
-        session.turnId !== undefined
-      ) {
-        ignoreRejection($.turn.abort({ turnId: session.turnId }))
-      }
-      return { text: excerpt(outcome.text, MAX_COMMAND_TEXT_CHARS) }
+      return { text: await commandRunReply($, spec.name, e.args, session) }
     })
   }
 }

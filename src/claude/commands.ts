@@ -2,7 +2,8 @@
  * The Phase 4 mod commands of the Claude Code engine. The mod forwards each command's raw argument
  * text through the host_command bridge tool, and the engine answers with the text the person sees,
  * so a command spends no model turn. Each command reuses the core's own primitives. Destructive
- * commands act only with an explicit --yes, since the mod API exposes no confirmation dialog.
+ * commands act only with an explicit --yes; the mod asks a dialog first in an interactive session
+ * (commandConfirm.ts), and it passes --yes on the person's confirmation.
  */
 
 import { basename } from "node:path"

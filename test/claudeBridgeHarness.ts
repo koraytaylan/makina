@@ -298,3 +298,56 @@ export async function startMainSession(root: string, interactive: boolean) {
   await sessionStart(fake.ctx, { cwd: root, isInteractive: interactive }, passThrough)
   return { hooks, fake }
 }
+
+/** An answer that dismisses its dialog step, which rejects as the platform does. */
+export const DISMISSED: null = null
+
+/** One dialog step the picker asked: its question and its option labels. */
+export interface AskedStep {
+  readonly question: string
+  readonly options: readonly string[]
+}
+
+/**
+ * Answers the mod's dialog steps in order: a label or typed text, or DISMISSED to reject the step.
+ * Returns the steps asked, so each test checks what the person was offered at every step.
+ */
+export function answerDialog(
+  ctx: ModHookContext,
+  answers: readonly (string | null)[],
+): AskedStep[] {
+  const asked: AskedStep[] = []
+  const queue = [...answers]
+  ctx.ui.ask = (question, options) => {
+    asked.push({ question, options })
+    if (queue.length === 0) {
+      return Promise.reject(new Error("unexpected dialog step"))
+    }
+    const answer = queue.shift()
+    if (answer === DISMISSED) {
+      return Promise.reject(new Error("dialog dismissed"))
+    }
+    return Promise.resolve(answer ?? "")
+  }
+  return asked
+}
+
+/** Runs `body` in a main-chat session over `root`, then ends the session so its loops settle. */
+export async function inSession(
+  root: string,
+  interactive: boolean,
+  body: (session: Awaited<ReturnType<typeof startMainSession>>) => Promise<void>,
+): Promise<void> {
+  const session = await startMainSession(root, interactive)
+  try {
+    await body(session)
+  } finally {
+    await (
+      session.hooks.get("session.end") as (
+        ctx: ModHookContext,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(session.fake.ctx, { reason: "test" }, passThrough)
+  }
+}
