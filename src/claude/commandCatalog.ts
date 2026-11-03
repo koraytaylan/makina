@@ -10,6 +10,7 @@ import {
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
+  STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
 } from "../commandText.ts"
 
@@ -43,7 +44,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     ...STOP_PLAN_COMMAND_TEXT,
-    argumentHint: "<plan>",
+    argumentHint: STOP_PLAN_ARGUMENT_HINT,
   },
   {
     name: CONFIG_COMMAND_NAME,

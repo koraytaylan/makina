@@ -22,6 +22,12 @@ const INIT_COMMAND_TEXT = {
     "Initialize this folder or a relative/absolute path, commit the scaffold on develop, and say where to open the session.",
 } as const
 
+/** The argument hint of `/makina-stop-plan`: its plan is required, so a bare command stops nothing. */
+const STOP_PLAN_ARGUMENT_HINT = "<plan>"
+
+/** The plan a `/makina-stop-plan` usage line gives as its example. */
+const STOP_PLAN_EXAMPLE_ARGUMENT = "1"
+
 /** `/makina-stop-plan`, which the core registers and the mod catalog lists. */
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
@@ -33,5 +39,7 @@ export {
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
+  STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_EXAMPLE_ARGUMENT,
 }

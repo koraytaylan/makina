@@ -13,6 +13,7 @@ import {
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_EXAMPLE_ARGUMENT,
 } from "../commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
@@ -143,7 +144,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
 async function runStopPlan(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw === "") {
-    return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /${STOP_PLAN_COMMAND_TEXT.name} 1`
+    return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_EXAMPLE_ARGUMENT}`
   }
   const root = await checkoutRoot(context.projectDir)
   const slug = basename(await resolvePlanDir(root, raw))

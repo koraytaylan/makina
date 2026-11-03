@@ -29,7 +29,13 @@ import {
   selfRepairIsLive,
   stopRequested,
 } from "./checkpoint.ts"
-import { INIT_COMMAND_TEXT, STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
+import {
+  INIT_COMMAND_TEXT,
+  STOP_COMMAND_NAME,
+  STOP_PLAN_ARGUMENT_HINT,
+  STOP_PLAN_COMMAND_TEXT,
+  STOP_PLAN_EXAMPLE_ARGUMENT,
+} from "./commandText.ts"
 import {
   factoryConfigPath,
   loadFactoryConfig,
@@ -2298,7 +2304,7 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
   if (raw === "") {
     // Usage needs no host lookup, so a bare command works outside Git as well.
     await notify.notice(
-      `Usage: /${STOP_PLAN_COMMAND_TEXT.name} <plan> — e.g. /${STOP_PLAN_COMMAND_TEXT.name} 1`,
+      `Usage: /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_ARGUMENT_HINT} — e.g. /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_EXAMPLE_ARGUMENT}`,
     )
     return
   }
