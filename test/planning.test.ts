@@ -633,6 +633,34 @@ test("planning tracks every session it spawns, and none stays tracked once its f
   expect(tracked.size).toBe(0)
 })
 
+test("the ready result names /makina-approve on the code-mode host only, and the direct host names no approval command", async () => {
+  const codeRoot = await fixture()
+  const { planner, api } = plannerFor(codeRoot)
+  const codeResult = (await author(planner)) as { next: string }
+  expect(codeResult.next).toBe("/makina; /makina-approve plans/math-tools")
+  expect(
+    api.milestones.find((message) => message.metadata?.action === "planning-author")?.text,
+  ).toContain("Approve with /makina-approve plans/math-tools. Plans:")
+  const directRoot = await fixture()
+  const directApi = new PlanningApi(directRoot)
+  const direct = new Planning(neutralView(directApi), () => Promise.resolve(true), noop, {
+    toolCalling: "direct",
+  })
+  directApi.planner = direct
+  planners.push(direct)
+  const directResult = (await author(direct)) as { next: string }
+  expect(directResult.next).toBe(
+    "no approval command on this host; approve plans/math-tools on a host that offers one",
+  )
+  const milestone = directApi.milestones.find(
+    (message) => message.metadata?.action === "planning-author",
+  )?.text
+  expect(milestone).toContain(
+    "This host has no approval command, so approve it on a host that offers one. Plans:",
+  )
+  expect(`${directResult.next} ${milestone}`).not.toContain("/makina")
+})
+
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {
   const api = new PlanningApi(root)
   const planner = new Planning(neutralView(api), () => Promise.resolve(true), noop, {

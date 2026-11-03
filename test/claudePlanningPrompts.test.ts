@@ -44,6 +44,18 @@ test("the direct host's planning prompts name the bare MCP tools the engine adve
   expect(review).toContain("verify")
 })
 
+test("the coordinator's relay step names /makina-approve and the dashboard only on the code-mode host", () => {
+  expect(planningCoordinator("ship it", "code-mode")).toContain(
+    "/makina dashboard and /makina-approve commands here",
+  )
+  const direct = planningCoordinator("ship it", "direct")
+  expect(direct).not.toContain("/makina-approve")
+  expect(direct).not.toContain("/makina dashboard")
+  expect(direct).toContain(
+    "this host has no approval command, so approve the batch on a host that offers one",
+  )
+})
+
 test("the code-mode prompts name the Code Mode member of each tool, never a makina_ name", () => {
   const coordinator = planningCoordinator("ship it", "code-mode")
   const packet = packetPrompt("one", "WWSS-x.md", "brief", "code-mode")

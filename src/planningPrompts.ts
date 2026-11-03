@@ -27,6 +27,14 @@ function planToolCallingNote(toolCalling: ToolCalling): string {
   return `Call it as \`return await ${toolCallName(toolCalling, PLAN_TOOL)}(...)\` in Code Mode; an unreturned call yields null, which is not a planning failure.`
 }
 
+/** The host-specific relay step: the dashboard and approval commands exist only where the host registers them. */
+function relayStep(toolCalling: ToolCalling): string {
+  if (toolCalling === "direct") {
+    return "Relay the verified branch, plan summaries and review outcome here; this host has no approval command, so approve the batch on a host that offers one."
+  }
+  return "Relay the verified branch, plan summaries, review outcome, and /makina dashboard and /makina-approve commands here."
+}
+
 /** The host-specific rule on calling the planning tool, given to the main-chat orchestrator. */
 function planCallingRule(toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
@@ -45,7 +53,7 @@ You are now the planning orchestrator IN THIS MAIN CONVERSATION; do not spawn an
 2. If warranted, call ${plan}(action="discover", objective=<the complete goal plus your preflight evidence>). The discovery architect proposes the highest-level approach, number of plans, scope boundaries, interfaces, dependencies, and meaningful alternatives, NOT detailed task packets.
 3. Ask the user ONLY when alternatives, tradeoffs, or unresolved scope would materially change the plans; offer concrete choices with a recommendation, and wait for their answer; otherwise proceed automatically.
 4. Call ${plan}(action="author", slug=<one-to-three lowercase hyphen-separated words>, plans=[{slug, objective, dependsOn:[other proposed slug or existing numbered plan name]}]) with the agreed decomposition; include all relevant user constraints in each objective. This tool runs per-plan architects, nested task-packet reviewer-role authors, independent scoped architect review, and high-level integration review under ONE total concurrency budget; never spawn alternative workers or bypass it.
-5. Relay the verified branch, plan summaries, review outcome, and /makina dashboard and /makina-approve commands here. Do not approve or implement automatically; a failed tool result is a blocker, not success or a reason for blind retries.
+5. ${relayStep(toolCalling)} Do not approve or implement automatically; a failed tool result is a blocker, not success or a reason for blind retries.
 ${planCallingRule(toolCalling)}
 All plans from this invocation are incrementally committed on one plans/<slug> branch in an isolated checkout; approval squash-merges the reviewed batch to the configured base branch and retains the planning branch. Existing external drafts remain untouched.`
 }

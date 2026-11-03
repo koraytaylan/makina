@@ -461,6 +461,25 @@ function planningFindings(text: string, plans: PlanBrief[]): PlanningFinding[] {
   return blocking
 }
 
+/**
+ * The approval the ready result's next step names: the `/makina-approve` command where the host
+ * registers it, and no approval command on the direct host.
+ */
+function approvalNext(toolCalling: ToolCalling, branch: string): string {
+  if (toolCalling === "direct") {
+    return `no approval command on this host; approve ${branch} on a host that offers one`
+  }
+  return `/makina; /makina-approve ${branch}`
+}
+
+/** The approval sentence of the ready milestone, with the same host split as `approvalNext`. */
+function approvalSentence(toolCalling: ToolCalling, branch: string): string {
+  if (toolCalling === "direct") {
+    return "This host has no approval command, so approve it on a host that offers one"
+  }
+  return `Approve with /makina-approve ${branch}`
+}
+
 /** Host-managed planning lifecycle; the invoking chat remains the only orchestrator. */
 /** How a host builds a Planning: how it names the core tools, and where its sessions are tracked. */
 interface PlanningOptions {
@@ -796,7 +815,7 @@ class Planning {
         plans: run.record.plans,
         reviewedCommit: run.record.readyOid,
         review: "ACCEPT; no medium-or-higher findings",
-        next: `/makina; /makina-approve ${run.record.branch}`,
+        next: approvalNext(this.toolCalling, run.record.branch),
         implemented: false,
       }
       // Keep the reviewed branch visible even when an outer tool wrapper drops
@@ -804,7 +823,7 @@ class Planning {
       await roleMilestone(
         this.api,
         sessionId,
-        `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. Approve with /makina-approve ${run.record.branch}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
+        `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. ${approvalSentence(this.toolCalling, run.record.branch)}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
         { action: "planning-author" },
       )
       return result
