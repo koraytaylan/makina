@@ -16,6 +16,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
+  STOP_SCOPE_TEXT,
   SUMMARY_ARGUMENT_HINT,
   SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
@@ -46,8 +47,7 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: STOP_COMMAND_NAME,
-    description:
-      "Stop every live Makina run and plan approval in this checkout, and abort this session's turn.",
+    description: `Stop ${STOP_SCOPE_TEXT}, and abort this session's turn.`,
     argumentHint: `[${CONFIRM_FLAG}]`,
   },
   {

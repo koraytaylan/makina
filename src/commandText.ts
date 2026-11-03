@@ -81,6 +81,9 @@ const STOP_PLAN_EXAMPLE_ARGUMENT = "1"
  */
 const STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active role turns and gates and preserves landed work. Pass the plan explicitly; use /${STOP_COMMAND_NAME} to stop every run in the checkout, confirmed`
 
+/** What /makina-stop stops: its catalog description and its confirmation dialog both state it. */
+const STOP_SCOPE_TEXT = "every live Makina run and plan approval in this checkout"
+
 const STOP_PLAN_COMMAND_TEXT = {
   name: "makina-stop-plan",
   claudeDescription: `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
@@ -107,6 +110,7 @@ export {
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_DESCRIPTION,
   STOP_PLAN_EXAMPLE_ARGUMENT,
+  STOP_SCOPE_TEXT,
   SUMMARY_ARGUMENT_HINT,
   SUMMARY_COMMAND_NAME,
 }

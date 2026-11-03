@@ -7,6 +7,7 @@ import {
 } from "../src/claude/commandCatalog.ts"
 import {
   CANCEL_LABEL,
+  confirmedArguments,
   RESET_CONFIRM_LABEL,
   STOP_CONFIRM_LABEL,
 } from "../src/claude/commandConfirm.ts"
@@ -95,6 +96,24 @@ async function liveApprovalSession(
     }
   })
 }
+
+test("the /makina-stop catalog description and its dialog question state one stop scope", async () => {
+  const stop = CLAUDE_COMMAND_CATALOG.find((spec) => spec.name === STOP_COMMAND_NAME)
+  expect(stop?.description).toBe(
+    "Stop every live Makina run and plan approval in this checkout, and abort this session's turn.",
+  )
+  const questions: string[] = []
+  const $ = {
+    ui: {
+      ask: (question: string): Promise<string> => {
+        questions.push(question)
+        return Promise.resolve(CANCEL_LABEL)
+      },
+    },
+  } as unknown as ModHookContext
+  await confirmedArguments($, STOP_COMMAND_NAME, "", true)
+  expect(questions).toEqual(["Stop every live Makina run and plan approval in this checkout?"])
+})
 
 test("the catalog marks exactly the two destructive commands with the --yes flag", () => {
   const destructive = CLAUDE_COMMAND_CATALOG.filter((spec) =>

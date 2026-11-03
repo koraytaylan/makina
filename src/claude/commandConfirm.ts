@@ -6,7 +6,12 @@
  * imports only pure modules, so the mod can load it inside Claude's loader.
  */
 
-import { CONFIRM_FLAG, MODEL_RESET_COMMAND_NAME, STOP_COMMAND_NAME } from "../commandText.ts"
+import {
+  CONFIRM_FLAG,
+  MODEL_RESET_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+  STOP_SCOPE_TEXT,
+} from "../commandText.ts"
 import { parseConfirmation } from "./commandCatalog.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { askStep } from "./settingsPicker.ts"
@@ -34,7 +39,7 @@ const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map([
   [
     STOP_COMMAND_NAME,
     {
-      question: "Stop every live Makina run and plan approval in this checkout?",
+      question: `Stop ${STOP_SCOPE_TEXT}?`,
       confirmLabel: STOP_CONFIRM_LABEL,
     },
   ],
