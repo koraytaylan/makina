@@ -13,6 +13,7 @@
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { errorMessage } from "../errorMessage.ts"
+import { printableExcerpt } from "../excerpt.ts"
 import { findSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
@@ -67,6 +68,17 @@ interface LoopSession {
 
 /** Consecutive unparseable host_poll replies the loop retries before it stops; the same backlog returns each time. */
 const MAX_MALFORMED_POLL_REPLIES = 3
+
+/**
+ * Most characters of an error or refusal the loop's report and transcript lines carry. The rest of the
+ * text is omitted, so one long provider or engine error never becomes an unbounded transcript line.
+ */
+const MAX_REPORTED_ERROR_CHARACTERS = 512
+
+/** `text` made printable and bounded to MAX_REPORTED_ERROR_CHARACTERS, for a report or transcript line. */
+function reportedText(text: string): string {
+  return printableExcerpt(text, MAX_REPORTED_ERROR_CHARACTERS)
+}
 
 /**
  * A host_poll reply the mod cannot parse, such as Claude Code's error text for an over-limit
@@ -275,17 +287,17 @@ async function recoverFromFailure(
     failures.malformed += 1
     if (failures.malformed === MAX_MALFORMED_POLL_REPLIES) {
       options.ports.report(
-        `host_poll reply is unreadable (${errorMessage(error)}); reload the plugin to restart the bridge`,
+        `host_poll reply is unreadable (${reportedText(errorMessage(error))}); reload the plugin to restart the bridge`,
       )
       return "malformed"
     }
   }
   failures.consecutive += 1
   const delay = retryDelayMs(failures.consecutive)
-  options.ports.report(`bridge loop retrying in ${delay} ms: ${errorMessage(error)}`)
+  options.ports.report(`bridge loop retrying in ${delay} ms: ${reportedText(errorMessage(error))}`)
   await options.ports.sleep(delay, options.signal)
   return REPEAT
 }
 
 export type { ModLoopExit, ModLoopPorts }
-export { newDeliveryState, runModLoop }
+export { MAX_REPORTED_ERROR_CHARACTERS, newDeliveryState, reportedText, runModLoop }

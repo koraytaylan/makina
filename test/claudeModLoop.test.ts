@@ -5,7 +5,11 @@ import {
   BRIDGE_RETRY_BACKOFF_MS,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoop.ts"
+import {
+  MAX_REPORTED_ERROR_CHARACTERS,
+  type ModLoopPorts,
+  newDeliveryState,
+} from "../src/claude/modLoop.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import {
   BRIDGE_TEST_TOKEN,
@@ -23,6 +27,8 @@ import { pollUntil } from "./timing.ts"
 const SECOND: HostRequest = { ...NOTICE, id: "boot-2", payload: { text: "second" } }
 const FAILURE_COUNT = 7
 const DOUBLING = 2
+/** How many times the bound the over-long error text is, so it must be cut. */
+const OVER_CAP_FACTOR = 4
 /** Consecutive unreadable polls before the loop stops, the bound modLoop.ts names. */
 const MALFORMED_RUN = 3
 /** Backoff sleeps after each consecutive poll failure: doubling from the base, then capped. */
@@ -272,4 +278,15 @@ test("a successor loop sharing the delivery state re-acks an item the first loop
   expect(successor.log.replies).toEqual([
     { id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN },
   ])
+})
+
+test("a retry report bounds the failed error's text, so one long error never becomes an unbounded line", async () => {
+  const longError = "e".repeat(MAX_REPORTED_ERROR_CHARACTERS * OVER_CAP_FACTOR)
+  const h = scriptedPorts({ polls: [new Error(longError), CLOSED] })
+  expect(await run(h.ports)).toBe("closed")
+  const report = h.log.reports[0] ?? ""
+  expect(report.startsWith("bridge loop retrying in ")).toBe(true)
+  const detail = report.slice(report.indexOf(": ") + 2)
+  expect(detail.length).toBeLessThanOrEqual(MAX_REPORTED_ERROR_CHARACTERS)
+  expect(detail).toContain("characters omitted")
 })

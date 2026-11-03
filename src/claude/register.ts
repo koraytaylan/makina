@@ -41,7 +41,7 @@ import {
 import { isHostRequestPayload } from "./bridgeRequests.ts"
 import { CLAUDE_COMMAND_CATALOG, commandLabel, parseConfirmation } from "./commandCatalog.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
-import { type ModLoopPorts, newDeliveryState, runModLoop } from "./modLoop.ts"
+import { type ModLoopPorts, newDeliveryState, reportedText, runModLoop } from "./modLoop.ts"
 import type { ModHookContext, Register } from "./modTypes.js"
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
@@ -244,7 +244,7 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
       }
     },
     (error: unknown) => {
-      logTranscript($, `bridge loop stopped: ${errorMessage(error)}`)
+      logTranscript($, `bridge loop stopped: ${reportedText(errorMessage(error))}`)
     },
   )
 }
@@ -263,10 +263,10 @@ async function settleHeldPoll($: ModHookContext): Promise<void> {
       parseToolPayload(await bridgePorts($, noop).poll({ waitMs: 0, loopId: newLoopId(), token })),
     )
     if (!reply.ok) {
-      failure = refusalReason(reply.message)
+      failure = reportedText(refusalReason(reply.message))
     }
   } catch (error) {
-    failure = errorMessage(error)
+    failure = reportedText(errorMessage(error))
   }
   if (failure !== undefined) {
     logTranscript($, `session end could not settle the held poll: ${failure}`)
@@ -371,7 +371,7 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
 function postFactsForStep($: ModHookContext, effort: string | number): void {
   ignoreRejection(
     postFacts($, effort).catch((error: unknown) => {
-      logTranscript($, `host facts not posted: ${errorMessage(error)}`)
+      logTranscript($, `host facts not posted: ${reportedText(errorMessage(error))}`)
     }),
   )
 }
