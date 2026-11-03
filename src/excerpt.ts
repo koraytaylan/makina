@@ -29,6 +29,18 @@ function splitsSurrogatePair(text: string, index: number): boolean {
   )
 }
 
+/** Control and line or paragraph separator characters, which would break untrusted text across host lines. */
+const UNPRINTABLE_CHARACTERS = /[\p{Cc}\p{Zl}\p{Zp}]/gu
+
+/**
+ * `text` with every control, line-separator and paragraph-separator character replaced by a space, so
+ * text echoed from untrusted input stays on one printable line in a toast or transcript. The length is
+ * unchanged, so an excerpt taken before or after keeps its bound.
+ */
+export function printableText(text: string): string {
+  return text.replace(UNPRINTABLE_CHARACTERS, " ")
+}
+
 /**
  * The first `end` UTF-16 code units of `text`, one fewer when the cut would
  * split a surrogate pair, so the prefix ends on a code point boundary and never

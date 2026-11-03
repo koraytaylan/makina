@@ -5,6 +5,7 @@ import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_ARGS_LENGTH } from "../src/claude/bridgeProtocol.ts"
 import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeReplies.ts"
 import { CLAUDE_COMMAND_CATALOG, CONFIRM_FLAG } from "../src/claude/commandCatalog.ts"
+import { runHostCommand } from "../src/claude/commands.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
@@ -558,4 +559,14 @@ test("the mod denies a model-origin call to host_command, which no model turn ma
   expect(
     await toolCall(ctx, { tool: pluginMcpToolName("makina", BRIDGE_COMMAND_TOOL) }, passThrough),
   ).toEqual({ deny: BRIDGE_DENY_MESSAGE })
+})
+
+test("a refusal that echoes control characters from the argument text prints them as spaces", async () => {
+  const root = await repository(scratch)
+  const result = await runHostCommand({ projectDir: root }, "makina", "\u001bzz\nfake line")
+  expect(result).toEqual({
+    ok: false,
+    reason: "command-failed",
+    message: '/makina did not run: unexpected argument " zz fake line"; usage: /makina [page]',
+  })
 })

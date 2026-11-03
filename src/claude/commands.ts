@@ -9,7 +9,7 @@ import { basename } from "node:path"
 import { requestStop } from "../checkpoint.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
-import { excerpt } from "../excerpt.ts"
+import { excerpt, printableText } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
 import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopControl.ts"
@@ -186,6 +186,7 @@ function isClaudeCommandName(name: string): name is ClaudeCommandName {
 /**
  * Runs one command by name for the host_command bridge tool. An unknown name is a refusal, and a
  * thrown failure becomes a command-failed refusal naming the command, so nothing escapes as a throw.
+ * Refusal text may echo the person's argument text, so its control characters are made printable.
  */
 async function runHostCommand(
   context: CommandContext,
@@ -203,11 +204,14 @@ async function runHostCommand(
     return { ok: true, text: excerpt(text, MAX_COMMAND_TEXT_CHARS) }
   } catch (error) {
     if (error instanceof CommandRefusal) {
-      return bridgeRefusal(error.reason, excerpt(error.message, MAX_COMMAND_TEXT_CHARS))
+      return bridgeRefusal(
+        error.reason,
+        excerpt(printableText(error.message), MAX_COMMAND_TEXT_CHARS),
+      )
     }
     return bridgeRefusal(
       "command-failed",
-      `/${name} did not run: ${refusalReason(errorMessage(error))}`,
+      printableText(`/${name} did not run: ${refusalReason(errorMessage(error))}`),
     )
   }
 }
