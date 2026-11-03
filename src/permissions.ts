@@ -1,3 +1,4 @@
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import type { ToolCalling } from "./types.ts"
 
 /**
@@ -62,7 +63,7 @@ export function implementInvocation(toolCalling: ToolCalling, plan?: string): st
     const tool = `the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)} tool`
     return plan === undefined ? tool : `${tool} with plan ${plan}`
   }
-  return plan === undefined ? "/makina-implement" : `/makina-implement ${plan}`
+  return plan === undefined ? `/${IMPLEMENT_COMMAND_NAME}` : `/${IMPLEMENT_COMMAND_NAME} ${plan}`
 }
 
 /** Frame a Makina tool's result value as the JSON text every host returns to the model. */

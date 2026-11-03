@@ -1,4 +1,5 @@
 import { APPROVAL_LANDING, directApprovalSentence } from "./approvalWording.ts"
+import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME, REPAIR_COMMAND_NAME } from "./commandText.ts"
 import { implementInvocation, MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { ToolCalling } from "./types.ts"
 
@@ -25,11 +26,11 @@ function workflowPhrases(toolCalling: ToolCalling) {
     }
   }
   return {
-    plan: "Run /makina-plan",
-    review: `Inspect the planning batch in the /makina dashboard, then explicitly run /makina-approve <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.`,
+    plan: `Run /${PLAN_COMMAND_NAME}`,
+    review: `Inspect the planning batch in the /makina dashboard, then explicitly run /${APPROVE_COMMAND_NAME} <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}. Legacy external drafts are preserved; use legacy/<number> explicitly to approve one.`,
     implement: `Run ${implementInvocation(toolCalling)}`,
     resume: `Rerun ${implementInvocation(toolCalling)}`,
-    repair: "/makina-repair",
+    repair: `/${REPAIR_COMMAND_NAME}`,
   }
 }
 

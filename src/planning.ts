@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
+import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
@@ -470,7 +471,7 @@ function approvalNext(toolCalling: ToolCalling, branch: string): string {
   if (!hasApprovalCommand(toolCalling)) {
     return directApprovalSentence(branch)
   }
-  return `/makina; /makina-approve ${branch}`
+  return `/makina; /${APPROVE_COMMAND_NAME} ${branch}`
 }
 
 /** The approval sentence of the ready milestone, with the same host split as `approvalNext`. */
@@ -478,7 +479,7 @@ function approvalSentence(toolCalling: ToolCalling, branch: string): string {
   if (!hasApprovalCommand(toolCalling)) {
     return directApprovalSentence("it")
   }
-  return `Approve with /makina-approve ${branch}`
+  return `Approve with /${APPROVE_COMMAND_NAME} ${branch}`
 }
 
 /** Host-managed planning lifecycle; the invoking chat remains the only orchestrator. */

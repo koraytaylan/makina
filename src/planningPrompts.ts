@@ -1,4 +1,5 @@
 import { APPROVAL_LANDING, directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
+import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
@@ -44,7 +45,7 @@ function relayStep(toolCalling: ToolCalling): string {
   if (!hasApprovalCommand(toolCalling)) {
     return `Relay ${RELAYED_ITEMS} here. ${directApprovalSentence("the batch")}.`
   }
-  return `Relay ${RELAYED_ITEMS}, and /makina dashboard and /makina-approve commands here.`
+  return `Relay ${RELAYED_ITEMS}, and /makina dashboard and /${APPROVE_COMMAND_NAME} commands here.`
 }
 
 /** The sentence that makes a failed planning result a blocker; stated once per coordinator. */
