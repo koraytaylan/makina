@@ -8,7 +8,7 @@
 import { hasExactKeys, isPlainJsonObject } from "../record.ts"
 import {
   type BridgeRefusalReason,
-  type HostCommandArguments,
+  type CommandRequest,
   isBoundedNonEmptyString,
   isBridgeJson,
   isQueueId,
@@ -64,7 +64,7 @@ function parseHostReplyArguments(
  */
 function parseHostCommandArguments(
   input: unknown,
-): HostCommandArguments | { readonly refusal: BridgeRefusalReason } {
+): CommandRequest | { readonly refusal: BridgeRefusalReason } {
   if (!(isPlainJsonObject(input) && hasExactKeys(input, ["name", "args", "token"]))) {
     return { refusal: "invalid-arguments" }
   }

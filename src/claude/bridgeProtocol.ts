@@ -120,6 +120,8 @@ interface HostReplyArguments {
 type PollRequest = Omit<HostPollArguments, "token">
 /** The reply fields the queue takes, once the credential has been checked. */
 type ReplyRequest = Omit<HostReplyArguments, "token">
+/** The command fields the engine runs, once the credential has been checked. */
+type CommandRequest = Omit<HostCommandArguments, "token">
 
 /** Result of host_reply. */
 type HostReplyResult =
@@ -297,6 +299,7 @@ export type {
   BridgeRefusal,
   BridgeRefusalReason,
   BridgeToolName,
+  CommandRequest,
   HostCommandArguments,
   HostCommandEntry,
   HostCommandResult,

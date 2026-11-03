@@ -117,7 +117,7 @@ export function hookContext(
   const timers: { readonly ms: number; cancelled: boolean; fire: () => void }[] = []
   const reads: string[] = []
   const toasts: string[] = []
-  const $ = {
+  const $: ModHookContext = {
     plugin: { name: "makina", root: "/plugin/root" },
     prompt: {
       submit: ({ text }: { readonly text: string }) => Promise.resolve({ text }),
@@ -169,7 +169,7 @@ export function hookContext(
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
   }
-  return { $: $ as unknown as ModHookContext, calls, replies, logs, timers, reads, toasts }
+  return { $, calls, replies, logs, timers, reads, toasts }
 }
 
 /** Captures the session hooks register wires, keyed by event name. */

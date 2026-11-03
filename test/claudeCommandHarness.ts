@@ -138,7 +138,7 @@ export function modContext(
   const statuses: (string | undefined)[] = []
   const toasts: string[] = []
   const periodic: { readonly ms: number; readonly fire: () => void }[] = []
-  const ctx = {
+  const ctx: ModHookContext = {
     plugin: { name: "makina", root },
     clock: {
       after: () => ({ cancel: () => undefined }),
@@ -178,7 +178,7 @@ export function modContext(
         return Promise.resolve(undefined)
       },
     },
-  } as unknown as ModHookContext
+  }
   return { ctx, registered, aborts, calls, statuses, toasts, periodic }
 }
 

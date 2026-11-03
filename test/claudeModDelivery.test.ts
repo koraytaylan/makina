@@ -64,6 +64,7 @@ function deliveryHarness(
       toast: (text: string) => {
         toasts.push(text)
       },
+      status: () => undefined,
     },
     fs: { read: () => Promise.resolve(`${BRIDGE_TEST_TOKEN}\n`) },
     prompt: {
@@ -75,6 +76,8 @@ function deliveryHarness(
     session: {
       model: options.model ?? (() => Promise.resolve(`claude-facts-${crypto.randomUUID()}`)),
     },
+    command: { register: () => Promise.resolve(undefined) },
+    turn: { abort: () => Promise.resolve(undefined) },
   }
   return { $, logs, toasts, prompts, calls }
 }

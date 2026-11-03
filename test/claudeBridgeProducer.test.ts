@@ -40,11 +40,7 @@ function acceptedId(result: EnqueueResult): string {
 
 /** The queued count the status tool reports, read without a poll. */
 function queuedCount(queue: BridgeProducer): number {
-  const status = queue.status([])
-  if (!status.ok) {
-    throw new Error(`status refused: ${status.message}`)
-  }
-  return status.queued
+  return queue.status([]).queued
 }
 
 test("enqueue: a queued notice is delivered by the held poll at once, under its id", async () => {

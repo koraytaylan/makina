@@ -30,7 +30,7 @@ import type { serveMcp } from "./mcpServe.ts"
 import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
 import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
-import { createMainSessionFacts } from "./roleRegistry.ts"
+import { createMainSessionFacts, type MainSessionFactsStore } from "./roleRegistry.ts"
 import { bindClaudeRoleRuntime } from "./sessionApi.ts"
 import { readStatusLine } from "./statusLine.ts"
 import { untilStopped } from "./stopInput.ts"
@@ -149,7 +149,7 @@ function routerContext(
   config: ClaudeEngineConfig,
   parts: ClaudeHostParts,
   queue: BridgeProducer,
-  facts: MainSessionFacts,
+  facts: MainSessionFactsStore,
 ): RouterContext {
   return {
     config,
