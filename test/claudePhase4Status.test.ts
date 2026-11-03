@@ -213,7 +213,9 @@ test("a refused command is toasted with its refusal text", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const { ctx, toasts } = modContext(root, engineFor(engineBridge(root)))
-  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "--now --yes" })
+  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, {
+    args: `--now ${CONFIRM_FLAG}`,
+  })
   expect(refused.text).toContain("unexpected argument")
   expect(toasts).toEqual([refused.text])
 })

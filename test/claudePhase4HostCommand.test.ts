@@ -11,6 +11,7 @@ import { routeCall } from "../src/claude/toolRouter.ts"
 import {
   APPROVE_COMMAND_NAME,
   CONFIG_COMMAND_NAME,
+  PRODUCT_NAME,
   SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
@@ -135,7 +136,7 @@ test("host_command for a malformed name is refused as unknown-command without ec
   expect(refused).toEqual({
     ok: false,
     reason: "unknown-command",
-    message: "makina command name is malformed",
+    message: `${PRODUCT_NAME} command name is malformed`,
   })
   expect(await configFile(root)).toBeUndefined()
 })

@@ -193,7 +193,7 @@ test("a bare interactive /makina-config asks for the setting, then the value, an
       const asked = answerDialog(fake.ctx, [CONCURRENCY_CONFIG_KEY, String(PICKED_CONCURRENCY)])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${CONCURRENCY_CONFIG_KEY} set to ${PICKED_CONCURRENCY}.`)
-      expect(asked[0]?.question).toContain(`base_branch = ${DEFAULT_BASE_BRANCH}`)
+      expect(asked[0]?.question).toContain(`${BASE_BRANCH_CONFIG_KEY} = ${DEFAULT_BASE_BRANCH}`)
       expect(asked[0]?.options).toEqual([...CONFIG_EDIT_KEYS])
       expect(asked[1]?.options).toEqual([...CONCURRENCY_CHOICES])
       const text = await configFile(root)

@@ -87,7 +87,7 @@ test("a confirmed /makina-stop that stops one target and fails another succeeds 
 test("/makina-stop refuses extra arguments before it looks at any run", async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-args-", async () => {
-    const refused = await command(root, STOP_COMMAND_NAME, "--now --yes")
+    const refused = await command(root, STOP_COMMAND_NAME, `--now ${CONFIRM_FLAG}`)
     expect(reasonOf(refused)).toBe("command-failed")
     expect(refused.ok === false && refused.message).toContain("unexpected argument")
   })

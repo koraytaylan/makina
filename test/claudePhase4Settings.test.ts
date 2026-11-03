@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { CONFIG_COMMAND_NAME, CONFIRM_FLAG, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
+import { ROLE_LABELS } from "../src/modelPicker.ts"
 import { command, configFile, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
@@ -54,11 +55,11 @@ test("/makina-config refuses an unknown setting and leaves the checkout without 
 test("/makina-model sets a role override, and inherit removes it", async () => {
   const root = await repository(scratch)
   expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect sonnet#high"))).toBe(
-    "Architect model set to sonnet#high; the chat model is unchanged.",
+    `${ROLE_LABELS.architect} model set to sonnet#high; the chat model is unchanged.`,
   )
   expect((await loadFactoryConfig(root)).models.architect).toBe("sonnet#high")
   expect(textOf(await command(root, MODEL_COMMAND_NAME, "architect inherit"))).toBe(
-    "Architect model set to the main chat model; the chat model is unchanged.",
+    `${ROLE_LABELS.architect} model set to the main chat model; the chat model is unchanged.`,
   )
   expect((await loadFactoryConfig(root)).models.architect).toBeUndefined()
 })
