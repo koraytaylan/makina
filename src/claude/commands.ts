@@ -149,9 +149,7 @@ const SUMMARY_PAGE_PATTERN = /^[1-9]\d*$/u
 async function runSummary(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw !== "" && !SUMMARY_PAGE_PATTERN.test(raw)) {
-    throw new Error(
-      `unexpected argument "${excerpt(raw, MAX_COMMAND_TEXT_CHARS)}"; usage: ${commandUsage("makina")}`,
-    )
+    requireNoArguments(raw, commandUsage("makina"))
   }
   const root = await checkoutRoot(context.projectDir)
   const pages = dashboardSummaryPages(await loadDashboardPlans(root))
