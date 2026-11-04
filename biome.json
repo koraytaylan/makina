@@ -135,6 +135,16 @@
           }
         }
       }
+    },
+    {
+      "includes": ["src/index.ts", "src/tui.ts"],
+      "linter": {
+        "rules": {
+          "style": {
+            "noDefaultExport": "off"
+          }
+        }
+      }
     }
   ]
 }
