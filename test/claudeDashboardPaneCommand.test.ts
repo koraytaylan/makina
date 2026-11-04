@@ -1,0 +1,155 @@
+import { expect, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { DASHBOARD_PANE_OPENED_TEXT } from "../src/claude/modPane.ts"
+import {
+  PANE_ID,
+  PANE_REQUEST_ARGUMENT,
+  PANE_TITLE,
+  parsePaneModel,
+} from "../src/claude/paneModel.ts"
+import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
+import { planDirPath } from "../src/planPaths.ts"
+import {
+  command,
+  commandRunHandler,
+  drawnText,
+  passThrough,
+  RECORDING_ELEMENTS,
+  repository,
+  startMainSession as startSession,
+  textOf,
+} from "./claudeBridgeHarness.ts"
+import { withStateHome } from "./env.ts"
+import { scratchDirectories } from "./execution.ts"
+import { pinHermeticGitIdentity } from "./init.ts"
+
+pinHermeticGitIdentity()
+
+const scratch = scratchDirectories("claude-dashboard-pane-")
+
+/** The slug and title of the plan the pane test writes into its checkout. */
+const PANE_PLAN_SLUG = "0001-widget"
+const PANE_PLAN_TITLE = "Widget pane title"
+
+test("the engine answers the pane argument with the encoded model of the checkout", () =>
+  withStateHome("claude-dashboard-pane-engine-", async () => {
+    const root = await repository(scratch)
+    const model = parsePaneModel(
+      textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
+    )
+    expect(model).toEqual({
+      header: "makina: idle; no run is live; 0 plans.",
+      plans: { rows: [], empty: "No Makina plans in this checkout yet." },
+      runs: { rows: [], empty: "No run is live." },
+    })
+  }))
+
+test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answers with its open line`, () =>
+  withStateHome("claude-dashboard-pane-open-", async () => {
+    const root = await repository(scratch)
+    const planDir = planDirPath(root, PANE_PLAN_SLUG)
+    await mkdir(planDir, { recursive: true })
+    await writeFile(join(planDir, "STATUS.md"), `# Plan 0001 — ${PANE_PLAN_TITLE}\n`)
+    const { hooks, fake } = await startSession(root, true)
+    const opened: unknown[] = []
+    fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: true })
+    }
+    fake.ctx.ui.resolve = () => RECORDING_ELEMENTS
+    const makina = commandRunHandler(hooks, SUMMARY_COMMAND_NAME)
+    expect(await makina(fake.ctx, { args: "" })).toEqual({ text: "Makina dashboard pane is open." })
+    expect(opened).toEqual([{ id: PANE_ID, title: PANE_TITLE }])
+    expect(fake.toasts).toEqual([DASHBOARD_PANE_OPENED_TEXT])
+    expect(DASHBOARD_PANE_OPENED_TEXT).toStartWith(`${PANE_TITLE} `)
+    const draw = hooks.get("ui.render:Pane") as (
+      ctx: typeof fake.ctx,
+      e: { readonly surface: string; readonly component: string; readonly requestId: string },
+      next: typeof passThrough,
+    ) => Promise<unknown>
+    const drawn = await draw(
+      fake.ctx,
+      { surface: "terminal", component: "Pane", requestId: PANE_ID },
+      passThrough,
+    )
+    expect(drawnText(drawn)).toEqual([
+      "makina: idle; no run is live; 1 plan.",
+      "Plans",
+      `${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
+      "Runs",
+      "No run is live.",
+    ])
+    const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }
+    expect(await draw(fake.ctx, other, passThrough)).toBe(other)
+    await (
+      hooks.get("session.end") as (
+        ctx: typeof fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(fake.ctx, { reason: "test" }, passThrough)
+  }))
+
+test(`an interactive /${SUMMARY_COMMAND_NAME} whose pane is not placed answers with the text summary`, () =>
+  withStateHome("claude-dashboard-pane-unplaced-", async () => {
+    const root = await repository(scratch)
+    const { hooks, fake } = await startSession(root, true)
+    const opened: unknown[] = []
+    fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: false, reason: "narrow terminal" })
+    }
+    const reply = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(fake.ctx, { args: "" })
+    expect(opened).toHaveLength(1)
+    expect(reply.text).toBe("No Makina plans in this checkout yet.")
+    await (
+      hooks.get("session.end") as (
+        ctx: typeof fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(fake.ctx, { reason: "test" }, passThrough)
+  }))
+
+test(`a /${SUMMARY_COMMAND_NAME} outside an interactive session, or with an argument, never opens the pane`, () =>
+  withStateHome("claude-dashboard-pane-summary-", async () => {
+    const root = await repository(scratch)
+    const quiet = await startSession(root, false)
+    const opened: unknown[] = []
+    quiet.fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: true })
+    }
+    const summary = await commandRunHandler(quiet.hooks, SUMMARY_COMMAND_NAME)(quiet.fake.ctx, {
+      args: "",
+    })
+    expect(summary.text).toBe("No Makina plans in this checkout yet.")
+    await (
+      quiet.hooks.get("session.end") as (
+        ctx: typeof quiet.fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(quiet.fake.ctx, { reason: "test" }, passThrough)
+
+    const interactive = await startSession(root, true)
+    interactive.fake.ctx.ui.open = (pane) => {
+      opened.push(pane)
+      return Promise.resolve({ isPlaced: true })
+    }
+    const paged = await commandRunHandler(interactive.hooks, SUMMARY_COMMAND_NAME)(
+      interactive.fake.ctx,
+      { args: "2" },
+    )
+    expect(paged.text).not.toBe(DASHBOARD_PANE_OPENED_TEXT)
+    expect(opened).toEqual([])
+    await (
+      interactive.hooks.get("session.end") as (
+        ctx: typeof interactive.fake.ctx,
+        e: unknown,
+        next: typeof passThrough,
+      ) => Promise<unknown>
+    )(interactive.fake.ctx, { reason: "test" }, passThrough)
+  }))
