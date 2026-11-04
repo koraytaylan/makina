@@ -126,20 +126,32 @@ bunx --no-install tsc --noEmit
 
 ## Shared helpers and single sources of truth
 
-- The shared helper modules are `src/git.ts`, `src/lifecycle.ts`,
-  `src/runShell.ts`, `src/execution.ts`, `src/fsPath.ts`, `src/sequential.ts`,
+- The shared helper modules are `src/git.ts` (with `src/gitProcess.ts`,
+  `src/gitRepository.ts`, `src/gitTree.ts`, `src/gitStatus.ts`,
+  `src/gitMerge.ts` and `src/gitWorktree.ts`), `src/lifecycle.ts` (with
+  `src/executionWitness.ts` and `src/lifecycleProof.ts`), `src/runShell.ts`
+  (with `src/runShellOutput.ts` and `src/runShellResult.ts`),
+  `src/execution.ts`, `src/fsPath.ts` (with `src/fsBoundedRead.ts` and
+  `src/fsCanonicalPath.ts`), `src/sequential.ts`,
   `src/taskPool.ts`, `src/planningPool.ts`, `src/dispose.ts`,
-  `src/checkoutSnapshot.ts`, `src/checkpoint.ts`, `src/planPaths.ts`,
-  `src/planNumbers.ts`, `src/patterns.ts`, `src/plan.ts`, `src/planRecord.ts`,
+  `src/checkoutSnapshot.ts`, `src/checkpoint.ts` (with
+  `src/checkpointValidate.ts`, `src/checkpointLock.ts`,
+  `src/checkpointStop.ts` and `src/checkpointIgnore.ts`), `src/planPaths.ts`,
+  `src/planNumbers.ts`, `src/patterns.ts`, `src/plan.ts` (with
+  `src/planFrontmatter.ts`, `src/planDocument.ts`, `src/planValidate.ts`,
+  `src/planStatus.ts`, `src/planTask.ts` and the other `src/planTask*.ts`
+  modules), `src/planRecord.ts` (with `src/planRecordDocuments.ts` and
+  `src/planRecordRepair.ts`),
   `src/integrationEdits.ts`, `src/touchClaims.ts`,
   `src/taskGraph.ts`, `src/structuredReply.ts`, `src/jsonSpans.ts`,
   `src/verdict.ts`, `src/developerReport.ts`, `src/record.ts`,
   `src/errorMessage.ts`, `src/excerpt.ts`, `src/utf8.ts`, `src/compare.ts`,
   `src/sha256.ts`, `src/backoff.ts`, `src/noop.ts`, `src/hostRegistry.ts`, `src/stateHome.ts`,
-  `src/permissions.ts`, `src/sessions.ts`, `src/factoryContext.ts`,
+  `src/permissions.ts`, `src/sessions.ts`, `src/factoryContext.ts` (with
+  `src/factoryRoles.ts` and `src/factoryRoleSessions.ts`),
   `src/verification.ts`, and the TUI helpers in `src/opencode/tuiCommand.ts`,
-  `src/dashboard.ts`, `src/dashboardWaves.ts`, `src/dashboardLayout.ts` and
-  `src/config.ts`.
+  `src/dashboard.ts`, `src/dashboardWaves.ts` (with
+  `src/dashboardWaveLabels.ts`), `src/dashboardLayout.ts` and `src/config.ts`.
 - Search the shared helper modules listed in this article before writing any
   helper, and import them; never add a module-local copy, and extend a shared
   helper in place when it lacks a case.
@@ -252,7 +264,7 @@ reviewers must check these manually:
   `test/fixtures/claudeStub.ts`, `test/fixtures/claudeStubExit.ts`,
   `test/fixtures/claudeStubNames.ts`, `test/fixtures/claudeStubRecords.ts` and
   `test/fixtures/claudeStubTurns.ts`, the
-  host-neutral `test/neutralSession.ts`, and `commitAll` from `src/git.ts`) and
+  host-neutral `test/neutralSession.ts`, and `commitAll` from `src/gitTree.ts`) and
   extend them in place.
 - Stay independent of the developer's machine: never assign `process.env`
   directly or `mkdtemp` ad hoc, isolate `XDG_STATE_HOME` with `withStateHome`,
@@ -327,7 +339,7 @@ reviewers must check these manually:
   failure-label prefix.
 - Refuse at authoring time any task id that collides with a host-owned name (the
   reserved integration-checkout id `INTEGRATION_CHECKOUT_NAME` from
-  `src/plan.ts`).
+  `src/planFrontmatter.ts`).
 - Planning stays in the invoking chat, with its own preflight; discovery owns
   decomposition, per-plan architects own architecture, reviewer-role children
   author individual packets, and independent architects review only their
@@ -439,7 +451,7 @@ reviewers must check these manually:
 - Enforce read-only roles up front, never with a bare `*` allow: read-only
   architects use `readOnlyArchitectRules()` (the architect allow followed by
   denies for every `READ_ONLY_ARCHITECT_DENIED_ACTIONS` entry) and task
-  reviewers use `reviewerRules()` (`src/factoryContext.ts`); key every mutating
+  reviewers use `reviewerRules()` (`src/factoryRoles.ts`); key every mutating
   tool in `MAKINA_PERMISSIONS`; a snapshot only detects violations, whose edits
   are restored and fail the step, never committed.
 - Preserve native terminal provider diagnostics and prompt alignment; do not
@@ -521,7 +533,7 @@ reviewers must check these manually:
 - Charge a retry only once the attempt is judged, never for a requested stop.
 - A role session lost other than to a stop, or whose turn lost its provider
   connection, spends no retry or merge budget, only the bounded
-  `MAX_ROLE_SESSION_RECOVERIES` budget (`src/factoryContext.ts`).
+  `MAX_ROLE_SESSION_RECOVERIES` budget (`src/factoryRoleSessions.ts`).
 - A fresh invocation resets only the no-progress (`stalled`), session-recovery
   and review-recovery counters; cumulative rounds keep counting toward the
   ceiling.
