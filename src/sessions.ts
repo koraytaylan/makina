@@ -1263,7 +1263,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       throw error
     }
     if (permanentProviderError(error)) {
-      throw new SessionTurnError(formatTurnError(error))
+      throw new SessionTurnError(formatTurnError(error), { cause: error })
     }
     if (error instanceof SessionInterruptedError) {
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)

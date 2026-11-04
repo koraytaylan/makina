@@ -6,6 +6,7 @@ import { errorMessage } from "../src/errorMessage.ts"
 import {
   clearRunActivity,
   compactFindings,
+  concurrentFailure,
   developerRules,
   type FactoryDeps,
   finishAfterTurn,
@@ -31,7 +32,12 @@ import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { parentAbortCause } from "../src/runControl.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
-import { type SessionApi, SessionLostError, SessionNoReplyError } from "../src/sessions.ts"
+import {
+  type SessionApi,
+  SessionLostError,
+  SessionNoReplyError,
+  SessionTurnError,
+} from "../src/sessions.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -581,4 +587,10 @@ test("a developer of a known task may edit only that task's exact touches, never
     resource: "*",
     effect: "allow",
   })
+})
+
+test("a turn failure is never stop fallout through the provider error it carries", () => {
+  const provider = Object.assign(new Error("aborted upstream"), { name: "AbortError" })
+  const turn = new SessionTurnError("provider.invalid-request", { cause: provider })
+  expect(concurrentFailure(turn, undefined)).toBe("; concurrent failure: provider.invalid-request")
 })

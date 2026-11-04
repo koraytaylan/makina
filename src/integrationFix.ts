@@ -195,11 +195,20 @@ async function assertFixOnPlanBranch(
     if (failure === undefined) {
       throw error
     }
-    throw new AggregateError(
-      [error, failure],
-      `${errorMessage(error)}; the fixer session had also ended: ${errorMessage(failure)}`,
-    )
+    throw boundaryAndLoss(error, failure)
   }
+}
+
+/**
+ * The aggregate that names a boundary violation first and carries the session loss only in `errors`;
+ * the violation is its `cause`, which is already one of its members.
+ */
+function boundaryAndLoss(violation: unknown, failure: unknown): AggregateError {
+  return new AggregateError(
+    [violation, failure],
+    `${errorMessage(violation)}; the fixer session had also ended: ${errorMessage(failure)}`,
+    { cause: violation },
+  )
 }
 
 /**

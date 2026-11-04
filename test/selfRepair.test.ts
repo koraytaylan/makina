@@ -185,6 +185,16 @@ test("only disk, memory and file-system faults are fatal, including wrapped ones
   }
 })
 
+test("a turn failure is classified by its own type, never by the provider error it carries", () => {
+  const provider = Object.assign(new Error("invalid request"), { status: 400, code: "ENOSPC" })
+  expect(
+    isFatalRunFault(new SessionTurnError("provider.invalid-request", { cause: provider })),
+  ).toBe(false)
+  expect(
+    isRoleDeliveryFailure(new SessionTurnError("provider.invalid-request", { cause: provider })),
+  ).toBe(true)
+})
+
 test("a run that failed on a role delivery failure is resumed directly, without a repair", async () => {
   const { options, requests, delays, notices } = scripted({
     repairs: [],

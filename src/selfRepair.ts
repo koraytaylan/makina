@@ -11,7 +11,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { SessionInterruptedError, TransientError } from "./sessions.ts"
+import { SessionInterruptedError, SessionTurnError, TransientError } from "./sessions.ts"
 
 /** Earlier attempts quoted in a repair request; older ones are summarized by count. */
 const MAX_QUOTED_ATTEMPTS = 5
@@ -38,6 +38,10 @@ function someWrappedError(error: unknown, matches: (error: Error) => boolean, de
   }
   if (matches(error)) {
     return true
+  }
+  // A turn failure is classified by its own diagnostic; the provider error it carries is evidence only.
+  if (error instanceof SessionTurnError) {
+    return false
   }
   const nested: unknown[] = [error.cause]
   if (error instanceof AggregateError) {

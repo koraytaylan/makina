@@ -736,7 +736,7 @@ function synthesisNodes(
   }
   return Promise.all(
     groups.map(async (group, index) => {
-      const first = group[0]
+      const [first] = group
       const last = group.at(-1)
       if (first === undefined || last === undefined) {
         throw new Error("Integration synthesis has an empty scope")
@@ -767,7 +767,7 @@ async function finishReview(
   assertCoverage(accepted, 0, total)
   const parents = await synthesisNodes(context, accepted, tier)
   if (parents.length === 1) {
-    const parent = parents[0]
+    const [parent] = parents
     if (parent === undefined) {
       throw new Error("Integration review synthesis has no scope")
     }

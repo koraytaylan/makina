@@ -72,6 +72,7 @@ test("a lost fixer that also left the plan branch fails as a boundary violation,
   expect((failure as AggregateError).message).toContain("the fixer session had also ended")
   // The loss is carried only in `errors`, so the round is never restarted as a lost session.
   expect(isSessionLostError(failure)).toBe(false)
+  expect((failure as AggregateError).cause).toBe(violation)
   // Every in-call restart was spent before the boundary was judged, and nothing was committed.
   expect(prompts).toHaveLength(MAX_SCOPE_SESSION_RESTARTS + 1)
   expect(await currentBranch(root)).toBe(STRAY_BRANCH)

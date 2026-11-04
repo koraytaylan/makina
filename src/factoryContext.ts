@@ -33,6 +33,7 @@ import {
   SessionLostError,
   SessionNoReplyError,
   SessionTransportError,
+  SessionTurnError,
   type SpawnOptions,
   spawnSession,
 } from "./sessions.ts"
@@ -910,7 +911,10 @@ function isStopFallout(
     if (error instanceof AggregateError && error.errors.length > 0) {
       fallout = error.errors.every((member) => isStopFallout(member, signal, memo))
     } else {
-      fallout = error instanceof Error && isStopFallout(error.cause, signal, memo)
+      fallout =
+        error instanceof Error &&
+        !(error instanceof SessionTurnError) &&
+        isStopFallout(error.cause, signal, memo)
     }
   }
   memo.set(error, fallout)

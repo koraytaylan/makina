@@ -305,7 +305,7 @@ function executionProgressPlan(plan: Plan, checkpoint: Checkpoint, integrated?: 
     if (integrated && (record?.status !== "done" || record.mergedAs !== progress.landingOid)) {
       throw new Error(`Saved completion for ${task.id} disagrees with integration records`)
     }
-    const landingOid = progress.landingOid
+    const { landingOid } = progress
     if (landingOid === undefined) {
       throw new Error(`Saved completion for ${task.id} has no landing`)
     }
