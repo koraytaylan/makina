@@ -121,8 +121,8 @@ bunx --no-install tsc --noEmit
   `O_NOFOLLOW|O_NONBLOCK` and a byte bound.
 - Never act on a check made before a concurrent writer could finish.
 - Interrupt a session before judging its checkout.
-- In TUI code, discard stale reloads, scope keys to the focused panel, and hold
-  an action's dedupe until its effect is observable.
+- In TUI and Claude Code pane code, discard stale reloads, scope keys to the
+  focused panel, and hold an action's dedupe until its effect is observable.
 
 ## Shared helpers and single sources of truth
 
@@ -229,6 +229,10 @@ reviewers must check these manually:
 ## Tests
 
 - Add or update tests for behavior changes.
+- Every shared lifecycle outcome runs once per host adapter in
+  `test/parity.e2e.test.ts`, and every behavior the hosts intentionally differ
+  in is asserted on both sides in `test/parityDifferences.e2e.test.ts`; a change
+  to either host's behavior updates one of them in the same change.
 - Keep tests deterministic, offline and fast: fake `SessionApi` and model
   responses, never call live models or require a running server, and exercise
   real Git, worktree, gate and filesystem behavior in isolated fixtures.
@@ -491,8 +495,8 @@ reviewers must check these manually:
   transcript, and a part once cleared stays cleared for the turn so the request
   prefix only changes when a new clearing pass runs.
 - Role models are explicitly pinned to the corresponding override or invoking
-  chat's selected model, including variant; never silently use a catalog
-  default.
+  chat's selected model, including its variant (OpenCode) or effort (Claude
+  Code); never silently use a catalog default.
 - Bind role sessions to the correct checkout before prompting; preserve bounded
   host requests, idempotent admission, cancellation, cleanup, and transcripts.
 - Retry, merge, amendment and integration-round budgets are validated checkpoint
