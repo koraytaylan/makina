@@ -342,7 +342,7 @@ function asSessionLost(error: unknown, message: string): unknown {
 }
 
 /** A deleted session will never answer; retrying it would only burn the transport budget. */
-function throwIfSessionLost(error: unknown, sessionId: string): void {
+function throwIfSessionLost(error: unknown): void {
   if (isSessionLostError(error)) {
     throw asSessionLost(error, "a role session no longer exists")
   }
@@ -1233,7 +1233,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     assertTurnSucceeded(context, turnMessages)
     return freshReplyText(turnMessages && extractAssistantText(turnMessages), state)
   } catch (error) {
-    throwIfSessionLost(error, sessionId)
+    throwIfSessionLost(error)
     if (error instanceof SessionTurnError) {
       throw error
     }

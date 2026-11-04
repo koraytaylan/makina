@@ -221,7 +221,7 @@ test(`without a dialog, /${STOP_COMMAND_NAME} names what it would stop and runs 
 test(`a typed ${CONFIRM_FLAG} in an interactive session runs /${STOP_COMMAND_NAME} without asking`, () =>
   withStateHome("claude-command-confirm-stop-typed-", async () => {
     const root = await repository(scratch)
-    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
+    await liveApprovalSession(root, true, async ({ ctx, hooks }) => {
       const asked = answerDialog(ctx, [])
       expect(
         (await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: CONFIRM_FLAG })).text,
