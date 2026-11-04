@@ -90,12 +90,12 @@ async function pinnedHostPrograms(
 }
 
 /**
- * The toolchain trees under the home directory a checkout-only shell keeps: each home `PATH` entry's
- * tool root (the entry without its `bin`, or the entry itself inside a shared container such as
- * `~/.local`) and the named toolchain homes (`CARGO_HOME`, `RUSTUP_HOME`, ...). A tree that is, holds
- * or lies inside a host's own tree, the plugin's code or the repository is never kept. A tree that
- * holds a pinned host program (see pinnedHostPrograms) stays writable, except the program and its directory,
- * which pinnedHolds keeps read-only.
+ * The toolchain trees under the home directory a checkout-only shell keeps writable: each home `PATH` entry's
+ * tool root (the entry without its `bin`, or the entry itself inside a shared container such as `~/.local`) and
+ * the named toolchain homes (`CARGO_HOME`, `RUSTUP_HOME`, ...). A tree that is, holds or lies inside a host's own
+ * tree, the plugin's code or the repository is never kept. `held` lists the paths that stay read-only wherever
+ * roleWritableScope finds them inside a tree the shell writes: each program's bin directory and the directory and
+ * file of each pinned host program (see pinnedHostPrograms).
  */
 async function homeToolchains(
   confinement: Confinement,
@@ -114,17 +114,18 @@ async function homeToolchains(
   }
   const declared = roleToolchains(variables)
   const candidates: string[] = []
+  // The bin directories the role's programs run from: the declared toolchains', or every PATH entry when none is declared.
+  let binDirs: string[]
   if (declared === undefined) {
     // A run without declared toolchains (an older plan, a repair) keeps every home toolchain.
+    binDirs = (variables.PATH ?? "").split(delimiter).filter((entry) => entry.startsWith("/"))
     candidates.push(
-      ...(variables.PATH ?? "")
-        .split(delimiter)
-        .filter((entry) => entry.startsWith("/"))
-        .map(toolRoot),
+      ...binDirs.map(toolRoot),
       ...TOOLCHAIN_HOMES.map(([variable, fallback]) => variables[variable] || join(home, fallback)),
     )
   } else {
     const { dirs, homes } = await toolchainPaths(declared, variables, home)
+    binDirs = dirs
     candidates.push(...dirs.map(toolRoot), ...homes)
   }
   const off = await existingCanonicalPaths([
@@ -141,24 +142,13 @@ async function homeToolchains(
       !containers.includes(path) &&
       !off.some((tree) => inPathTree(path, tree) || inPathTree(tree, path)),
   )
-  return { writable: usable, held: pinnedHolds(usable, pinned) }
-}
-
-/**
- * The read-only paths that keep each pinned host program unchanged inside the writable toolchain trees
- * that hold it, so the rest of those trees (a package cache, say) stays writable. Each pinned name's
- * directory is held, which keeps the name itself from being replaced, and a canonical program is held
- * too. A symbolic link is never bound itself: its target lies outside the sandbox's visible trees. Only
- * paths inside a usable tree are held, since the sandbox reaches nothing else.
- */
-function pinnedHolds(
-  usable: readonly string[],
-  pinned: { links: readonly string[]; programs: readonly string[] },
-): string[] {
-  const reachable = (path: string): boolean => usable.some((tree) => inPathTree(path, tree))
-  const directories = [...pinned.links, ...pinned.programs].map((path) => dirname(path))
-  const holds = [...directories, ...pinned.programs].filter(reachable)
-  return [...new Set(holds)]
+  const held = await existingCanonicalPaths([
+    ...binDirs,
+    ...pinned.links.map((path) => dirname(path)),
+    ...pinned.programs.map((path) => dirname(path)),
+    ...pinned.programs,
+  ])
+  return { writable: usable, held }
 }
 
 /** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
@@ -287,8 +277,9 @@ export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean>
  * What a role's sandboxed shell may write beyond its own checkout, derived from its execution `variables`:
  * its build directory (the parent of `TMPDIR`), the writable trees of the plan's declared toolchains, the
  * signing homes when Git there signs, and the process temporary directory as a private tmpfs. `held` keeps
- * pinned host programs read-only inside a writable tree; `readable` is the signing material a shell reads.
- * Every other path stays read-only under the sandbox's read-only root (roleConfinement.ts).
+ * every toolchain's bin directory and each pinned host program read-only wherever it lies inside the checkout
+ * or a writable tree, so a role cannot overwrite a program the host later runs; `readable` is the signing
+ * material a shell reads. Every other path stays read-only under the sandbox's read-only root (roleConfinement.ts).
  */
 export async function roleWritableScope(
   confinement: Confinement,
@@ -300,10 +291,14 @@ export async function roleWritableScope(
     homeToolchains(confinement, variables, interpreter),
     signingTrees(confinement, variables, home),
   ])
+  const writable = [...roleBuildDirectories(variables), ...toolchains.writable, ...signing.writable]
+  // A held path is bound read-only only where the shell would otherwise write it, so the sandbox never mounts a
+  // path it does not already reach.
+  const shellWritable = [confinement.checkout, ...writable]
   return {
     scope: {
-      writable: [...roleBuildDirectories(variables), ...toolchains.writable, ...signing.writable],
-      held: toolchains.held,
+      writable,
+      held: toolchains.held.filter((path) => shellWritable.some((tree) => inPathTree(path, tree))),
       scratch: variables.TMPDIR || undefined,
     },
     readable: signing.readable,

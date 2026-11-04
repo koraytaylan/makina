@@ -74,6 +74,51 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
   },
 )
 
+describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
+  "a toolchain's bin directory in the checkout-only sandbox",
+  () => {
+    test("a toolchain's bin directory stays read-only wherever it lies in a writable tree, and the rest of that tree stays writable", async () => {
+      const home = await realpath(await scratch())
+      const repository = await realpath(await scratch())
+      await initTestRepository(repository)
+      const build = join(home, "build")
+      const scratchDirectory = join(build, "scratch-probe")
+      const bunBin = join(home, ".bun", "bin")
+      const buildBin = join(build, "bin")
+      await mkdir(scratchDirectory, { recursive: true })
+      await mkdir(bunBin, { recursive: true })
+      await mkdir(buildBin, { recursive: true })
+      await writeFile(join(bunBin, "bun"), "#!/bin/sh\necho pinned\n")
+      await writeFile(join(buildBin, "tool"), "#!/bin/sh\necho tool\n")
+      const variables = {
+        HOME: home,
+        PATH: [bunBin, buildBin, "/usr/bin", "/bin"].join(":"),
+        TMPDIR: scratchDirectory,
+      }
+      const confinement = await roleConfinement(repository)
+      const scope = await checkoutOnlyShellScope(confinement, variables)
+      const script = [
+        writeProbe("bin", join(bunBin, "probe.txt")),
+        writeProbe("tool", join(buildBin, "probe.txt")),
+        writeProbe("toolchain", join(home, ".bun", "probe.txt")),
+        writeProbe("build", join(build, "probe.txt")),
+      ].join("; ")
+      const run = await runShell(
+        repository,
+        checkoutOnlyCommand(script, BASH_PROGRAM, confinement, scope),
+      )
+      expect(run.output).toContain("bin-refused")
+      expect(run.output).toContain("tool-refused")
+      expect(run.output).toContain("toolchain-written")
+      expect(run.output).toContain("build-written")
+      expect(await hostEntries(bunBin)).toEqual(["bun"])
+      expect(await hostEntries(buildBin)).toEqual(["tool"])
+      expect(await hostEntries(join(home, ".bun"))).toContain("probe.txt")
+      expect(await hostEntries(build)).toContain("probe.txt")
+    })
+  },
+)
+
 describe.skipIf(!(await sandboxAvailable(process.cwd())))(
   "a plain role's shell writes only its checkout and declared trees, in the real sandbox",
   () => {

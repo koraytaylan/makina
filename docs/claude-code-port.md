@@ -153,8 +153,9 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
        the writable trees of the plan's declared toolchains, the GnuPG home when Git
        signs, and a private tmpfs over its `TMPDIR`. For a main working tree, its
        shared Git directory is writable through the checkout, as before. A pinned
-       host program inside a writable tree stays read-only, so the rest of that tree
-       stays writable. Caches and `/tmp` outside those trees are read-only.
+       host program, and a toolchain's bin directory, stay read-only wherever they
+       lie inside a writable tree, so the rest of that tree stays writable
+       (`held` in `roleWritableScope`). Caches and `/tmp` outside those trees are read-only.
      - mount masks (`src/roleConfinement.ts`): every protected asset is masked: the
        shared role state root (every bridge token and rules file), the state home,
        the main session's bridge credential and the plugin's code root. A mask is an
