@@ -272,7 +272,9 @@ test("a non-Error group-kill failure still reaches the gate diagnostics", async 
   const spy = spyOn(process, "kill").mockImplementation((pid: number, signal?: string | number) => {
     const delivered = kill(pid, signal)
     if (pid < 0 && signal === "SIGKILL") {
-      throw "kill denied"
+      // Typed unknown so the thrown value stays a non-Error without a bare string throw.
+      const denied: unknown = "kill denied"
+      throw denied
     }
     return delivered
   })
