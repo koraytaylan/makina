@@ -28,50 +28,30 @@
  * lies under it) is refused, since a search of it would reach the state.
  */
 
-import { readdir } from "node:fs/promises"
 import { excerpt } from "../excerpt.ts"
-import { canonicalPath, unlessAbsent } from "../fsPath.ts"
-import { inPathTree } from "../planPaths.ts"
+import { canonicalPath } from "../fsPath.ts"
 import { findSequentially } from "../sequential.ts"
+import { CHANGE_DIRECTORY_COMMANDS, candidatesOf, commandBases } from "./roleShellBases.ts"
+import {
+  MAX_GLOB_EXPANSIONS,
+  MAX_JUDGED_BASES,
+  MAX_JUDGED_CANDIDATES,
+  MAX_JUDGED_WORDS,
+  MAX_NAMED_WORD_CHARACTERS,
+} from "./roleShellLimits.ts"
+import {
+  globExpansions,
+  isEnclosing,
+  processTreeRefusal,
+  reachOf,
+  WILDCARD,
+} from "./roleShellPaths.ts"
 import { type ShellEnvironment, shellNormalisedText } from "./roleShellWords.ts"
 
-/** The most distinct words one command may name before the screen refuses it unjudged. */
-const MAX_JUDGED_WORDS = 2048
-/** The most paths one glob word may expand to on disk, over every directory it walks, before the screen refuses it. */
-const MAX_GLOB_EXPANSIONS = 4096
-/** The most paths a command may resolve to, over its words and bases, before the screen refuses it unjudged. */
-const MAX_JUDGED_CANDIDATES = 4096
-/** The most directories the bases a command's relative words resolve against may hold. */
-const MAX_JUDGED_BASES = 32
-/** The characters of a named word a refusal quotes, so a long argument cannot flood the reason. */
-const MAX_NAMED_WORD_CHARACTERS = 200
-/** The character that opens a glob, so the text before it is the static prefix a match must start with. */
-const WILDCARD = /[*?[]/u
 /** Characters that separate two words in the normalised text. */
 const WORD_SEPARATOR = /[\s;&|<>=,:]+/u
 /** The characters that continue a directory or file name, so a match ending before one is a longer name. */
 const NAME_BOUNDARY_CHARACTER = /[\w.-]/u
-/** The commands whose argument changes the directory every later word resolves against. */
-const CHANGE_DIRECTORY_COMMANDS = new Set(["cd", "pushd"])
-/** The `/proc` entries whose children reach another process's whole file tree or its working directory. */
-const PROCESS_TREE_COMPONENTS = new Set(["root", "cwd"])
-/** The `/proc` entries that read another process's memory, environment, mappings or threads. */
-const PRIVATE_PROCESS_ENTRIES = new Set([
-  "environ",
-  "mem",
-  "maps",
-  "smaps",
-  "pagemap",
-  "auxv",
-  "syscall",
-  "stack",
-])
-/** The `/proc` entries that open another process's descriptors or mapped files, which no process may reach. */
-const DESCRIPTOR_PROCESS_ENTRIES = new Set(["fd", "fdinfo", "map_files"])
-/** The `/proc` component that names the process a path reads, `self` being the reading process itself. */
-const PROC_PROCESS_COMPONENT = 2
-/** The index of the `/proc/<process>/<entry>` entry's component in a path split on `/`, after the leading empty one. */
-const PROC_ENTRY_COMPONENT = 3
 /** The characters a squeezed text keeps: a name, a separator and a file name's dot. Quotes, escapes, operators and spaces go. */
 const SQUEEZED_OUT = /[^\w./-]/gu
 
@@ -79,131 +59,6 @@ const SQUEEZED_OUT = /[^\w./-]/gu
 interface ScreenContext {
   readonly protectedPaths: readonly string[]
   readonly checkout: string | undefined
-}
-
-/**
- * Whether a path reaches protected state: `inside` when the path lies in it (unless the state encloses the
- * role's own checkout and the path lies in that checkout), `traversal` when it is an ancestor that a search
- * would walk into. A glob is judged by its literal prefix, which every match starts with.
- */
-function reachOf(
-  reach: string,
-  glob: boolean,
-  protectedPath: string,
-  checkout: string | undefined,
-): "inside" | "traversal" | undefined {
-  const encloses = isEnclosing(protectedPath, checkout)
-  const inCheckout = checkout !== undefined && inPathTree(reach, checkout)
-  if (inPathTree(reach, protectedPath) && !(encloses && inCheckout)) {
-    return "inside"
-  }
-  if (glob && protectedPath.startsWith(reach)) {
-    return "traversal"
-  }
-  if (!glob && inPathTree(protectedPath, reach)) {
-    return "traversal"
-  }
-  return undefined
-}
-
-/** Whether protected state encloses the role's own checkout, which stays reachable from it. */
-function isEnclosing(protectedPath: string, checkout: string | undefined): boolean {
-  return checkout !== undefined && inPathTree(checkout, protectedPath)
-}
-
-/**
- * The refusal for a word under `/proc` that reaches another process's file tree (a `root` or `cwd` link at any
- * depth, so a thread directory's too), its memory or environment, or a descriptor of any process. A wildcard in
- * the entry or the process names one a glob may match, so it is judged as another process.
- */
-function processTreeRefusal(candidate: string): string | undefined {
-  const parts = candidate.split("/")
-  if (parts[1] !== "proc" || parts.length <= PROC_ENTRY_COMPONENT) {
-    return undefined
-  }
-  const named = excerpt(candidate, MAX_NAMED_WORD_CHARACTERS)
-  const entry = parts[PROC_ENTRY_COMPONENT] ?? ""
-  if (WILDCARD.test(entry)) {
-    return `${named} reaches another process's file tree, which this role cannot read`
-  }
-  const process = parts[PROC_PROCESS_COMPONENT] ?? ""
-  const foreign = process !== "self"
-  for (const part of parts.slice(PROC_ENTRY_COMPONENT)) {
-    if (PROCESS_TREE_COMPONENTS.has(part)) {
-      return `${named} reaches another process's file tree, which this role cannot read`
-    }
-    if (DESCRIPTOR_PROCESS_ENTRIES.has(part)) {
-      return `${named} reads another process's descriptors, which this role cannot read`
-    }
-    if (PRIVATE_PROCESS_ENTRIES.has(part) && (foreign || parts.includes("task"))) {
-      return `${named} reads another process's memory or environment, which this role cannot read`
-    }
-  }
-  return undefined
-}
-
-/** A regular expression source for one glob component, reading `*`, `?` and a `[...]` class as bash does. */
-function componentPattern(component: string): RegExp {
-  let source = ""
-  for (let i = 0; i < component.length; i += 1) {
-    const c = component.charAt(i)
-    if (c === "*") {
-      source += ".*"
-    } else if (c === "?") {
-      source += "."
-    } else if (c === "[" && component.indexOf("]", i + 2) >= 0) {
-      const close = component.indexOf("]", i + 2)
-      const body = component.slice(i + 1, close)
-      source += `[${body.startsWith("!") ? `^${body.slice(1)}` : body}]`
-      i = close
-    } else {
-      source += c.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&")
-    }
-  }
-  return new RegExp(`^${source}$`, "su")
-}
-
-/**
- * Every path a glob candidate expands to on disk: each wildcard component is matched against the entries of the
- * directories the paths so far name, so a link the glob matches is followed where bash follows it; a literal
- * component is appended as written. Undefined when the expansion exceeds {@link MAX_GLOB_EXPANSIONS}.
- */
-function globExpansions(candidate: string): Promise<string[] | undefined> {
-  const [root = "", ...components] = candidate.split("/")
-  return components.reduce<Promise<string[] | undefined>>(
-    async (paths, component) => {
-      const bases = await paths
-      return bases === undefined ? undefined : expandComponent(bases, component)
-    },
-    Promise.resolve([root]),
-  )
-}
-
-/** The entries of the directory a base names, or none when the base is not a directory. */
-function entriesOf(base: string): Promise<string[]> {
-  return unlessAbsent(readdir(base === "" ? "/" : base), [])
-}
-
-/**
- * The paths one glob component extends each of `bases` to: every entry of each base that the component's pattern
- * matches, or the component appended as written. Undefined past {@link MAX_GLOB_EXPANSIONS}.
- */
-async function expandComponent(
-  bases: readonly string[],
-  component: string,
-): Promise<string[] | undefined> {
-  if (!WILDCARD.test(component)) {
-    const literal = bases.map((base) => `${base}/${component}`)
-    return literal.length > MAX_GLOB_EXPANSIONS ? undefined : literal
-  }
-  const pattern = componentPattern(component)
-  const listings = await Promise.all(bases.map((base) => entriesOf(base)))
-  const matched = bases.flatMap((base, index) =>
-    (listings[index] ?? [])
-      .filter((entry) => pattern.test(entry))
-      .map((entry) => `${base}/${entry}`),
-  )
-  return matched.length > MAX_GLOB_EXPANSIONS ? undefined : matched
 }
 
 /** The refusal for one judged word, or undefined when the path it resolves to reaches no protected asset. */
@@ -318,84 +173,6 @@ function namesPath(haystack: string, needle: string): boolean {
     }
   }
   return false
-}
-
-/** The options `cd` takes before its directory: physical, logical, error and extended-attribute modes, and the end of options. */
-const CHANGE_DIRECTORY_OPTIONS: ReadonlySet<string> = new Set(["-L", "-P", "-e", "-@", "--"])
-/** One cluster of those options, such as `-LP`, which bash also accepts. */
-const CHANGE_DIRECTORY_OPTION_CLUSTER = /^-[LPe@]+$/u
-
-/**
- * The directories a command's relative words resolve against: the checkout, then each `cd` target. Returns
- * undefined when the screen cannot judge the command: more directory changes than its bases hold, or a
- * `cd` option it does not know. The caller refuses such a command rather than dropping a target.
- */
-function commandBases(
-  words: readonly string[],
-  cwd: string,
-  home: string | undefined,
-): string[] | undefined {
-  const bases = [cwd]
-  for (let index = 0; index < words.length; index += 1) {
-    if (CHANGE_DIRECTORY_COMMANDS.has(words[index] ?? "")) {
-      if (bases.length >= MAX_JUDGED_BASES) {
-        return undefined
-      }
-      const added = directoriesOf(changeDirectoryTarget(words, index + 1), bases, home)
-      if (added === undefined) {
-        return undefined
-      }
-      bases.push(...added)
-    }
-  }
-  return bases
-}
-
-/** The word a `cd` names as its directory, after the options that precede it. */
-function changeDirectoryTarget(words: readonly string[], from: number): string | undefined {
-  let at = from
-  while (at < words.length && isChangeDirectoryOption(words[at] ?? "")) {
-    at += 1
-  }
-  return words[at]
-}
-
-/**
- * The directories one `cd` target adds to the bases a command resolves against: the home directory for a bare
- * `cd`, `/` for `-`, the target itself when absolute, else the target under each base. Undefined for an option the
- * screen does not know, so the caller refuses the command rather than dropping a target.
- */
-function directoriesOf(
-  target: string | undefined,
-  bases: readonly string[],
-  home: string | undefined,
-): string[] | undefined {
-  if (target === undefined) {
-    return [home ?? "/"]
-  }
-  if (target === "-") {
-    return ["/"]
-  }
-  if (target.startsWith("-")) {
-    return undefined
-  }
-  if (target.startsWith("/")) {
-    return [target]
-  }
-  return bases.map((base) => `${base}/${target}`)
-}
-
-/** Whether a word is one of the options `cd` takes before its directory. */
-function isChangeDirectoryOption(word: string): boolean {
-  return CHANGE_DIRECTORY_OPTIONS.has(word) || CHANGE_DIRECTORY_OPTION_CLUSTER.test(word)
-}
-
-/** The paths one word may resolve to: itself when absolute, else the word against each base. */
-function candidatesOf(word: string, bases: readonly string[]): string[] {
-  if (word.startsWith("/")) {
-    return [word]
-  }
-  return bases.map((base) => `${base}/${word}`)
 }
 
 /**
