@@ -24,7 +24,13 @@ import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
-import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopControl.ts"
+import {
+  approvalMarkers,
+  liveFactoryPlans,
+  markerTargetEnded,
+  runMarker,
+  stopFailureCause,
+} from "../stopControl.ts"
 import { BAND_REQUEST_ARGUMENT } from "./bandModel.ts"
 import {
   type BridgeRefusalReason,
@@ -130,7 +136,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
         return { text: `already finished: ${marker.label}`, written: false, failed: false }
       }
       return {
-        text: `stop failed for ${marker.label}: ${errorMessage(result.reason)}`,
+        text: `stop failed for ${marker.label}: ${stopFailureCause(result.reason)}`,
         written: false,
         failed: true,
       }

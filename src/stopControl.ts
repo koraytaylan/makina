@@ -14,9 +14,24 @@ import {
   runLockIsLive,
   selfRepairIsLive,
 } from "./checkpoint.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { plainFailureCause } from "./errorMessage.ts"
+import { printableExcerpt } from "./excerpt.ts"
 
 const MAX_LISTED_SESSIONS = 20
+
+/** The longest session title a one-line stop surface shows, in code units. */
+const MAX_SESSION_TITLE_LABEL = 80
+
+/** A stop target that could not be enumerated; its message is already plain words, not a raw error. */
+class UnenumeratedTargetError extends Error {}
+
+/**
+ * The plain-words cause of a rejected stop operation for a person to read. A target that could not
+ * be enumerated carries its own cause; any other failure is named by plainFailureCause.
+ */
+function stopFailureCause(reason: unknown): string {
+  return reason instanceof UnenumeratedTargetError ? reason.message : plainFailureCause(reason)
+}
 
 /**
  * One stop operation paired with its settled result. `ended` records that a
@@ -113,7 +128,7 @@ function rejectedOperations(
 ): { label: string; reason: string }[] {
   return operations.flatMap(({ label, result, ended }) => {
     if (result.status === "rejected" && ended !== true) {
-      return [{ label, reason: errorMessage(result.reason) }]
+      return [{ label, reason: stopFailureCause(result.reason) }]
     }
     return []
   })
@@ -123,7 +138,9 @@ function rejectedOperations(
 const UNTITLED_SESSION_LABEL = "an untitled session"
 
 function sessionLabel(session: { title?: string }): string {
-  return session.title?.trim() || UNTITLED_SESSION_LABEL
+  return (
+    printableExcerpt(session.title ?? "", MAX_SESSION_TITLE_LABEL).trim() || UNTITLED_SESSION_LABEL
+  )
 }
 
 function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
@@ -259,7 +276,7 @@ async function approvalMarkers(root: string): Promise<StopMarker[]> {
       }
     })
   } catch (error) {
-    return [failedMarker("plan approvals", "registry unreadable", errorMessage(error))]
+    return [failedMarker("plan approvals", "registry unreadable", plainFailureCause(error))]
   }
 }
 
@@ -296,7 +313,7 @@ function failedMarker(label: string, condition: string, cause: string): StopMark
   return {
     label,
     detail: `${label} (${condition}: ${cause})`,
-    request: () => Promise.reject(new Error(`${condition}: ${cause}`)),
+    request: () => Promise.reject(new UnenumeratedTargetError(`${condition}: ${cause}`)),
   }
 }
 
@@ -332,7 +349,7 @@ async function liveFactoryPlans(
   } catch (error) {
     return {
       plans: [],
-      markers: [failedMarker("Makina runs", "state unreadable", errorMessage(error))],
+      markers: [failedMarker("Makina runs", "state unreadable", plainFailureCause(error))],
     }
   }
   const probed = await Promise.all(
@@ -344,7 +361,7 @@ async function liveFactoryPlans(
         }
         return undefined
       } catch (error) {
-        return { slug, lockError: errorMessage(error) }
+        return { slug, lockError: plainFailureCause(error) }
       }
     }),
   )
@@ -365,7 +382,7 @@ async function withRunFamily(root: string, plan: StopPlan): Promise<StopPlan> {
     }
     return { ...plan, invokingSessionID: checkpoint.invokingSessionID }
   } catch (error) {
-    return { ...plan, familyError: errorMessage(error) }
+    return { ...plan, familyError: plainFailureCause(error) }
   }
 }
 
@@ -377,6 +394,7 @@ export {
   markerTargetEnded,
   runMarker,
   sessionLabel,
+  stopFailureCause,
   stopMessage,
   stopOutcome,
   stopTitle,

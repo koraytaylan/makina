@@ -11,7 +11,7 @@ import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises
 import { join } from "node:path"
 import process from "node:process"
 import { parseLockOwner, pidIsLive } from "./checkpoint.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { errorMessage, plainFailureCause } from "./errorMessage.ts"
 import {
   isMissingFileError,
   PRIVATE_DIRECTORY_MODE,
@@ -124,9 +124,12 @@ async function startApprovalControl(
       },
       (error: unknown) =>
         controller.abort(
-          new Error(`${APPROVAL_STOP_REASON} (stop request unverifiable: ${errorMessage(error)})`, {
-            cause: error,
-          }),
+          new Error(
+            `${APPROVAL_STOP_REASON} (stop request unverifiable: ${plainFailureCause(error)})`,
+            {
+              cause: error,
+            },
+          ),
         ),
     )
   }, pollIntervalMs)
@@ -212,7 +215,7 @@ async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
         }
         return undefined
       } catch (error) {
-        return { token, lockError: errorMessage(error) }
+        return { token, lockError: plainFailureCause(error) }
       }
     }),
   )

@@ -6,6 +6,7 @@ import {
   errorCode,
   errorMessage,
   isRefusal,
+  plainFailureCause,
   refusalOf,
   refusalReason,
 } from "../src/errorMessage.ts"
@@ -45,4 +46,22 @@ test.each([
   expect(asRefusal(message)).toBe(label)
   // Labelling is idempotent: the prefix is carried exactly once.
   expect(asRefusal(asRefusal(message))).toBe(label)
+})
+
+test("plainFailureCause names an errno code in words and never returns the raw message", async () => {
+  const missing = await readdir(join(import.meta.dir, "absent-error-code-fixture")).catch(
+    (error: unknown) => error,
+  )
+  expect(plainFailureCause(missing)).toBe("a state file is missing")
+  const denied = Object.assign(new Error("EACCES: permission denied, open '/x/0a1b.stop'"), {
+    code: "EACCES",
+  })
+  expect(plainFailureCause(denied)).toBe("permission was denied")
+  expect(plainFailureCause(new Error("EISDIR: illegal operation on a directory, read"))).toBe(
+    "an unexpected error occurred",
+  )
+  expect(plainFailureCause(new Error("refused: invalid factory checkpoint at /x: bad"))).toBe(
+    "an unexpected error occurred",
+  )
+  expect(plainFailureCause("thrown text")).toBe("an unexpected error occurred")
 })

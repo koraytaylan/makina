@@ -99,10 +99,10 @@ test("dead locks are skipped and unverifiable locks fail toward stopping", async
     "null",
     "ownerless",
   ])
-  expect(live[0]?.lockError).toContain("cannot parse")
+  expect(live[0]?.lockError).toBe("an unexpected error occurred")
   // Every lock without a valid owner pid shares the run-lock owner rule.
   for (const ownerless of live.slice(1)) {
-    expect(ownerless.lockError).toContain("cannot determine the owner")
+    expect(ownerless.lockError).toBe("an unexpected error occurred")
   }
   // The dead owner's lock and marker are reaped; unverifiable locks and unrelated files stay.
   expect((await readdir(directory)).toSorted()).toEqual([
@@ -191,7 +191,7 @@ test("an unverifiable stop marker fails toward stopping the approval", async () 
   expect(await pollUntil(() => control.signal.aborted, ABORT_WAIT)).toBe(true)
   const reason = (control.signal.reason as Error).message
   expect(reason.startsWith(APPROVAL_STOP_REASON)).toBe(true)
-  expect(reason).toContain("ELOOP")
+  expect(reason).toContain("a state file is a symbolic link")
   await control.dispose()
   expect(await liveApprovals(root)).toEqual([])
 })

@@ -1,6 +1,6 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { STOP_COMMAND_NAME } from "../commandText.ts"
-import { errorMessage } from "../errorMessage.ts"
+import { plainFailureCause } from "../errorMessage.ts"
 import { tryRepositoryRoot } from "../git.ts"
 import {
   approvalMarkers,
@@ -163,7 +163,7 @@ function relevantSessionIDs(
       }
     } catch (error) {
       ids.add(sessionId)
-      unresolved.push({ label, cause: errorMessage(error) })
+      unresolved.push({ label, cause: plainFailureCause(error) })
     }
   }
   const route = context.ui.router.current()
@@ -194,7 +194,7 @@ async function stopRoot(context: TuiContext): Promise<{ root?: string; probeErro
     }
     return { root }
   } catch (error) {
-    return { probeError: errorMessage(error) }
+    return { probeError: plainFailureCause(error) }
   }
 }
 

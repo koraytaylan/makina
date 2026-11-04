@@ -36,14 +36,19 @@ const STOP_COMMAND = "the stop command"
 const TUI_STOP_STATE_PREFIX = "makina-tui-stop-state-"
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
 const STALE_LOCK_AGE_MS = 86_400_000
-const FAILED_MARKER_PATTERN = /stop request failed for 0002-b: .*EISDIR/u
-const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: .*ENOTDIR/u
-const UNREADABLE_STATE_OUTCOME = /stop request failed for Makina runs: .*ENOTDIR/u
-const UNREADABLE_REGISTRY_DETAIL = /plan approvals \(registry unreadable: .*ENOTDIR/u
+const FAILED_MARKER_PATTERN = /stop request failed for 0002-b: an unexpected error occurred/u
+const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: an unexpected error occurred\)/u
+const UNREADABLE_STATE_OUTCOME =
+  /stop request failed for Makina runs: state unreadable: an unexpected error occurred/u
+const UNREADABLE_REGISTRY_DETAIL =
+  /plan approvals \(registry unreadable: an unexpected error occurred\)/u
 const UNREADABLE_REGISTRY_OUTCOME =
-  /stop request failed for plan approvals: registry unreadable: .*ENOTDIR/u
+  /stop request failed for plan approvals: registry unreadable: an unexpected error occurred/u
 
 const scratch = scratchDirectories("makina-tui-stop-")
+
+/** A failure carrying an errno code, as a Node file operation rejects with. */
+const errnoError = (code: string): Error => Object.assign(new Error(`simulated ${code}`), { code })
 
 interface Session {
   id: string
@@ -313,14 +318,14 @@ test("a run family the host cannot expand still interrupts the run's invoking se
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("- Run driver")
   expect(h.dialogs[0]?.message).toContain(
-    "0001-a (sessions could not be identified: unknown session ses-run)",
+    "0001-a (sessions could not be identified: an unexpected error occurred)",
   )
   expect(h.interrupts).toEqual(["ses-run"])
   // The run's role sessions could not be identified, so the stop is only partial.
   expect(toast.variant).toBe("error")
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.message).toContain(
-    "sessions that could not be identified for 0001-a: unknown session ses-run",
+    "sessions that could not be identified for 0001-a: an unexpected error occurred",
   )
 })
 
@@ -335,7 +340,7 @@ test("an unexpandable current session family is named as a partial stop", async 
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.message).toContain(
-    "sessions that could not be identified for current session: unknown session ses-a",
+    "sessions that could not be identified for current session: an unexpected error occurred",
   )
 })
 
@@ -366,7 +371,7 @@ test("an unreadable checkpoint of a live run is named in the confirmation and ou
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain(
-    "0001-a (sessions could not be identified: refused: invalid factory checkpoint",
+    "0001-a (sessions could not be identified: an unexpected error occurred)",
   )
   // The marker still fails toward stopping even though the run's sessions are unknown.
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
@@ -375,7 +380,7 @@ test("an unreadable checkpoint of a live run is named in the confirmation and ou
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a")
   expect(toast.message).toContain(
-    "sessions that could not be identified for 0001-a: refused: invalid factory checkpoint",
+    "sessions that could not be identified for 0001-a: an unexpected error occurred",
   )
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
@@ -570,7 +575,9 @@ test("a session without a title is named as an untitled session, never by its id
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("- an untitled session")
-  expect(toast.message).toContain("interrupt failed for an untitled session: host refused ses-u")
+  expect(toast.message).toContain(
+    "interrupt failed for an untitled session: an unexpected error occurred",
+  )
   expect(h.dialogs[0]?.message).not.toContain("ses-u")
 })
 
@@ -591,7 +598,7 @@ test("a rejected interrupt is named with its cause while the other sessions stil
     "ses-c",
   ])
   expect(toast.message).toContain("1 session(s) interrupted immediately")
-  expect(toast.message).toContain("interrupt failed for Reviewer: host refused ses-c")
+  expect(toast.message).toContain("interrupt failed for Reviewer: an unexpected error occurred")
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
 })
@@ -599,15 +606,15 @@ test("a rejected interrupt is named with its cause while the other sessions stil
 test("the stop outcome reports total failure with every rejected operation's cause", () => {
   const outcome = stopOutcome(
     [
-      { label: "0001-a", result: { status: "rejected", reason: new Error("EACCES") } },
-      { label: "0002-b", result: { status: "rejected", reason: new Error("EISDIR") } },
+      { label: "0001-a", result: { status: "rejected", reason: errnoError("EACCES") } },
+      { label: "0002-b", result: { status: "rejected", reason: errnoError("ENOSPC") } },
     ],
     [{ label: "ses-a", result: { status: "rejected", reason: "gone" } }],
   )
   expect(outcome).toEqual({
     title: "Makina stop failed",
     message:
-      "0 session(s) interrupted immediately; stop request failed for 0001-a: EACCES; stop request failed for 0002-b: EISDIR; interrupt failed for ses-a: gone",
+      "0 session(s) interrupted immediately; stop request failed for 0001-a: permission was denied; stop request failed for 0002-b: the disk is full; interrupt failed for ses-a: an unexpected error occurred",
     variant: "error",
   })
 })
@@ -673,14 +680,14 @@ test("an already-finished target counts as neither success nor failure in the st
     stopOutcome(
       [
         { label: "0001-a", result: finished, ended: true },
-        { label: "0002-b", result: { status: "rejected", reason: new Error("EACCES") } },
+        { label: "0002-b", result: { status: "rejected", reason: errnoError("EACCES") } },
       ],
       [],
     ),
   ).toEqual({
     title: "Makina stop failed",
     message:
-      "0 session(s) interrupted immediately; already finished: 0001-a; stop request failed for 0002-b: EACCES",
+      "0 session(s) interrupted immediately; already finished: 0001-a; stop request failed for 0002-b: permission was denied",
     variant: "error",
   })
   // A fulfilled request is never reclassified, even when flagged.

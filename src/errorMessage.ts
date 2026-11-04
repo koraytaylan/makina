@@ -31,4 +31,40 @@ const refusalOf = (reason: string): string => `refused: ${reason}`
 /** One `refused: <reason>` label for a message, carrying the prefix exactly once. */
 const asRefusal = (message: string): string => refusalOf(refusalReason(message))
 
-export { asRefusal, errorCode, errorMessage, isRefusal, refusalOf, refusalReason }
+/** Plain words for the errno codes a stop, lock or state write can fail with; other codes name no cause. */
+const PLAIN_FAILURE_CAUSES: ReadonlyMap<string, string> = new Map([
+  ["EACCES", "permission was denied"],
+  ["EPERM", "permission was denied"],
+  ["EROFS", "the state location is read-only"],
+  ["ENOSPC", "the disk is full"],
+  ["EDQUOT", "the disk quota is used up"],
+  ["EIO", "the disk reported an input or output error"],
+  ["ENOENT", "a state file is missing"],
+  ["ELOOP", "a state file is a symbolic link"],
+])
+
+/** The cause for a failure whose code and refusal words do not say what went wrong. */
+const UNEXPECTED_FAILURE_CAUSE = "an unexpected error occurred"
+
+/**
+ * A failure's cause in plain words for a person to read in a stop or lock line: the words for its
+ * errno code, or a generic cause. The raw message is never returned, because it can carry a random
+ * identifier, a state path or a parser's text.
+ */
+const plainFailureCause = (error: unknown): string => {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+  return (
+    (typeof code === "string" ? PLAIN_FAILURE_CAUSES.get(code) : undefined) ??
+    UNEXPECTED_FAILURE_CAUSE
+  )
+}
+
+export {
+  asRefusal,
+  errorCode,
+  errorMessage,
+  isRefusal,
+  plainFailureCause,
+  refusalOf,
+  refusalReason,
+}
