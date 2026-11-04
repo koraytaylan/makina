@@ -64,9 +64,15 @@ export function permissionCallName(toolCalling: ToolCalling, permission: string)
 export function implementInvocation(toolCalling: ToolCalling, plan?: string): string {
   if (toolCalling === "direct") {
     const tool = `the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)} tool`
-    return plan === undefined ? tool : `${tool} with plan ${plan}`
+    if (plan === undefined) {
+      return tool
+    }
+    return `${tool} with plan ${plan}`
   }
-  return plan === undefined ? `/${IMPLEMENT_COMMAND_NAME}` : `/${IMPLEMENT_COMMAND_NAME} ${plan}`
+  if (plan === undefined) {
+    return `/${IMPLEMENT_COMMAND_NAME}`
+  }
+  return `/${IMPLEMENT_COMMAND_NAME} ${plan}`
 }
 
 /** Frame a Makina tool's result value as the JSON text every host returns to the model. */

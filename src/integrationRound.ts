@@ -686,7 +686,10 @@ function recordReviewedRange(
     progress.reviewedHead = range.reviewedHead
   }
   if (range.hasDelta) {
-    progress.openFindings = verdict.verdict === "REJECT" ? compactFindings(verdict.findings) : []
+    progress.openFindings = []
+    if (verdict.verdict === "REJECT") {
+      progress.openFindings = compactFindings(verdict.findings)
+    }
   }
 }
 

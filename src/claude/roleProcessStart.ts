@@ -266,7 +266,7 @@ async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
   const writable = [...ownWritableTrees(spec.confinement), ...scope.writable]
   const unwritable = [
     ...(scope.held ?? []),
-    ...(scope.scratch === undefined ? [] : [scope.scratch]),
+    ...[scope.scratch].filter((path) => path !== undefined),
   ]
   const canonical = (paths: readonly string[]) =>
     Promise.all(paths.map((path) => canonicalPath(path)))

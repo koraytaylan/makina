@@ -28,7 +28,10 @@ class UnenumeratedTargetError extends Error {}
  * be enumerated carries its own cause; any other failure is named by plainFailureCause.
  */
 function stopFailureCause(reason: unknown): string {
-  return reason instanceof UnenumeratedTargetError ? reason.message : plainFailureCause(reason)
+  if (reason instanceof UnenumeratedTargetError) {
+    return reason.message
+  }
+  return plainFailureCause(reason)
 }
 
 /**

@@ -180,7 +180,10 @@ export function readOnlyToolchainCaches(
     join(variables[variable] || join(home, fallback), BUN_INSTALL_CACHE),
   )
   const relocated = variables.BUN_INSTALL_CACHE_DIR
-  return relocated ? [...homeCaches, relocated] : homeCaches
+  if (!relocated) {
+    return homeCaches
+  }
+  return [...homeCaches, relocated]
 }
 
 export { TOOLCHAIN_HOMES }

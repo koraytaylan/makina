@@ -90,7 +90,10 @@ test(`a confirmed /${STOP_COMMAND_NAME} whose targets all fail is refused with o
     try {
       const refused = await command(root, STOP_COMMAND_NAME, CONFIRM_FLAG)
       expect(reasonOf(refused)).toBe("command-failed")
-      const lines = refused.ok === false ? refused.message.split("\n") : []
+      let lines: string[] = []
+      if (refused.ok === false) {
+        lines = refused.message.split("\n")
+      }
       expect(lines).toHaveLength(2)
       expect(lines[0]).toStartWith(UNREADABLE_RUNS_LINE)
       expect(lines[1]).toStartWith("stop failed for plan approval plans/test-approval: ")

@@ -642,7 +642,10 @@ function statusField(statusText: string, name: string): string {
  */
 function checkpointFailureText(error: unknown): string {
   const code = (error as NodeJS.ErrnoException | null | undefined)?.code
-  return typeof code === "string" ? plainFailureCause(error) : "the checkpoint is invalid"
+  if (typeof code === "string") {
+    return plainFailureCause(error)
+  }
+  return "the checkpoint is invalid"
 }
 
 /**

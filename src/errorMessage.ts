@@ -54,10 +54,10 @@ const UNEXPECTED_FAILURE_CAUSE = "an unexpected error occurred"
  */
 const plainFailureCause = (error: unknown): string => {
   const code = (error as NodeJS.ErrnoException | null | undefined)?.code
-  return (
-    (typeof code === "string" ? PLAIN_FAILURE_CAUSES.get(code) : undefined) ??
-    UNEXPECTED_FAILURE_CAUSE
-  )
+  if (typeof code !== "string") {
+    return UNEXPECTED_FAILURE_CAUSE
+  }
+  return PLAIN_FAILURE_CAUSES.get(code) ?? UNEXPECTED_FAILURE_CAUSE
 }
 
 /**

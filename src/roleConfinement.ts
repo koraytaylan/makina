@@ -110,7 +110,10 @@ function sandboxedShell(view: string, shell: string, command: string): string {
 function writableScopeWords(scope: WritableScope): string[] {
   const writable = scope.writable.flatMap((path) => ["--bind", path, path])
   const held = (scope.held ?? []).flatMap((path) => ["--ro-bind", path, path])
-  const scratch = scope.scratch === undefined ? [] : ["--tmpfs", scope.scratch]
+  const scratch: string[] = []
+  if (scope.scratch !== undefined) {
+    scratch.push("--tmpfs", scope.scratch)
+  }
   return [...writable, ...held, ...scratch].map(shellQuote)
 }
 
@@ -267,8 +270,8 @@ export function ownWritableTrees(confinement: Confinement): string[] {
   const { checkout, gitDirectory, commonDirectory } = confinement
   return [
     checkout,
-    ...(bashWritesSharedGit(confinement) ? [commonDirectory] : []),
-    ...(gitDirectory === commonDirectory ? [] : [gitDirectory]),
+    ...[commonDirectory].filter(() => bashWritesSharedGit(confinement)),
+    ...[gitDirectory].filter((directory) => directory !== commonDirectory),
   ]
 }
 

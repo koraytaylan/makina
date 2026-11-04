@@ -52,7 +52,10 @@ export function taskScratchRoot(
   environment: HostEnvironment = hostEnvironment(),
 ): string | undefined {
   const tmp = environment.TMPDIR ?? ""
-  return tmp.startsWith(`${join(homedir(), ".cache")}/`) ? tmp : undefined
+  if (!tmp.startsWith(`${join(homedir(), ".cache")}/`)) {
+    return undefined
+  }
+  return tmp
 }
 
 /** Stable per-checkout artifacts shared by its sequential developer, gate, and reviewer. */

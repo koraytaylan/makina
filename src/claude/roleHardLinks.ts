@@ -137,7 +137,10 @@ async function protectedRoots(paths: readonly string[]): Promise<ProtectedRoot[]
   )
   return [...new Set(paths)].flatMap((path, index) => {
     const entry = stats[index]
-    return entry === undefined ? [] : [{ path, directory: entry.isDirectory() }]
+    if (entry === undefined) {
+      return []
+    }
+    return [{ path, directory: entry.isDirectory() }]
   })
 }
 

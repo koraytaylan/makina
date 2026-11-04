@@ -74,7 +74,10 @@ async function wordRefusal(
   const named = excerpt(word, MAX_NAMED_WORD_CHARACTERS)
   const wildcard = WILDCARD.exec(candidate)
   // A glob is judged by the literal text before its first wildcard, which every match starts with.
-  const literal = wildcard === null ? candidate : candidate.slice(0, wildcard.index)
+  let literal = candidate
+  if (wildcard !== null) {
+    literal = candidate.slice(0, wildcard.index)
+  }
   const literalRefusal = reachRefusal(
     named,
     await canonicalPath(literal),

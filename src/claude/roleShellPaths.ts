@@ -36,7 +36,7 @@ function componentPattern(component: string): RegExp {
     } else if (c === "[" && component.indexOf("]", i + 2) >= 0) {
       const close = component.indexOf("]", i + 2)
       const body = component.slice(i + 1, close)
-      source += `[${body.startsWith("!") ? `^${body.slice(1)}` : body}]`
+      source += `[${body.replace(NEGATION_PREFIX, "^")}]`
       i = close
     } else {
       source += c.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&")
@@ -47,7 +47,7 @@ function componentPattern(component: string): RegExp {
 
 /** The entries of the directory a base names, or none when the base is not a directory. */
 function entriesOf(base: string): Promise<string[]> {
-  return unlessAbsent(readdir(base === "" ? "/" : base), [])
+  return unlessAbsent(readdir(base || "/"), [])
 }
 
 /**
@@ -60,7 +60,10 @@ async function expandComponent(
 ): Promise<string[] | undefined> {
   if (!WILDCARD.test(component)) {
     const literal = bases.map((base) => `${base}/${component}`)
-    return literal.length > MAX_GLOB_EXPANSIONS ? undefined : literal
+    if (literal.length > MAX_GLOB_EXPANSIONS) {
+      return undefined
+    }
+    return literal
   }
   const pattern = componentPattern(component)
   const listings = await Promise.all(bases.map((base) => entriesOf(base)))
@@ -69,10 +72,16 @@ async function expandComponent(
       .filter((entry) => pattern.test(entry))
       .map((entry) => `${base}/${entry}`),
   )
-  return matched.length > MAX_GLOB_EXPANSIONS ? undefined : matched
+  if (matched.length > MAX_GLOB_EXPANSIONS) {
+    return undefined
+  }
+  return matched
 }
 
 /** The character that opens a glob, so the text before it is the static prefix a match must start with. */
+/** The leading `!` of a bracket expression, which a glob spells as a negation. */
+const NEGATION_PREFIX = /^!/u
+
 export const WILDCARD = /[*?[]/u
 
 /**
@@ -146,7 +155,10 @@ export function globExpansions(candidate: string): Promise<string[] | undefined>
   return components.reduce<Promise<string[] | undefined>>(
     async (paths, component) => {
       const bases = await paths
-      return bases === undefined ? undefined : expandComponent(bases, component)
+      if (bases === undefined) {
+        return
+      }
+      return expandComponent(bases, component)
     },
     Promise.resolve([root]),
   )

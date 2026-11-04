@@ -35,6 +35,16 @@ import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
 
+/** The parsed factory config of a settings file's text, or undefined when no file was written. */
+function parsedConfigOf(
+  text: string | undefined,
+): ReturnType<typeof parseFactoryConfig> | undefined {
+  if (text === undefined) {
+    return undefined
+  }
+  return parseFactoryConfig(text)
+}
+
 pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-settings-picker-")
@@ -51,7 +61,7 @@ async function roleModel(
   role: keyof typeof ROLE_LABELS,
 ): Promise<string | undefined> {
   const text = await configFile(root)
-  return text === undefined ? undefined : parseFactoryConfig(text).models[role]
+  return parsedConfigOf(text)?.models[role]
 }
 
 test(`a bare interactive /${MODEL_COMMAND_NAME} asks for the role, the model and the effort, then writes the pin`, () =>
@@ -218,9 +228,7 @@ test(`a bare interactive /${CONFIG_COMMAND_NAME} asks for the setting, then the 
       expect(asked[0]?.options).toEqual([...CONFIG_EDIT_KEYS])
       expect(asked[1]?.options).toEqual([...CONCURRENCY_CHOICES])
       const text = await configFile(root)
-      expect(text === undefined ? undefined : parseFactoryConfig(text).concurrency).toBe(
-        PICKED_CONCURRENCY,
-      )
+      expect(parsedConfigOf(text)?.concurrency).toBe(PICKED_CONCURRENCY)
     })
   }))
 
@@ -233,7 +241,7 @@ test("a picked land strategy is written with the two strategies as its choices",
       expect(reply.text).toBe(`${LAND_STRATEGY_CONFIG_KEY} set to merge.`)
       expect(asked[1]?.options).toEqual([...LAND_STRATEGIES])
       const text = await configFile(root)
-      expect(text === undefined ? undefined : parseFactoryConfig(text).landStrategy).toBe("merge")
+      expect(parsedConfigOf(text)?.landStrategy).toBe("merge")
     })
   }))
 
@@ -246,7 +254,7 @@ test("a picked base branch offers the default and main, and a typed branch is wr
       expect(reply.text).toBe(`${BASE_BRANCH_CONFIG_KEY} set to release.`)
       expect(asked[1]?.options).toEqual([DEFAULT_BASE_BRANCH, ALTERNATE_BASE_BRANCH])
       const text = await configFile(root)
-      expect(text === undefined ? undefined : parseFactoryConfig(text).baseBranch).toBe("release")
+      expect(parsedConfigOf(text)?.baseBranch).toBe("release")
     })
   }))
 
@@ -257,9 +265,7 @@ test(`dismissing the setting step of /${CONFIG_COMMAND_NAME} writes nothing`, ()
       await command(root, CONFIG_COMMAND_NAME, `${CONCURRENCY_CONFIG_KEY} ${PICKED_CONCURRENCY}`),
     )
     const seeded = await configFile(root)
-    expect(seeded === undefined ? undefined : parseFactoryConfig(seeded).concurrency).toBe(
-      PICKED_CONCURRENCY,
-    )
+    expect(parsedConfigOf(seeded)?.concurrency).toBe(PICKED_CONCURRENCY)
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [DISMISSED])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
@@ -276,9 +282,7 @@ test(`dismissing the value step of /${CONFIG_COMMAND_NAME} writes nothing`, () =
       await command(root, CONFIG_COMMAND_NAME, `${CONCURRENCY_CONFIG_KEY} ${PICKED_CONCURRENCY}`),
     )
     const seeded = await configFile(root)
-    expect(seeded === undefined ? undefined : parseFactoryConfig(seeded).concurrency).toBe(
-      PICKED_CONCURRENCY,
-    )
+    expect(parsedConfigOf(seeded)?.concurrency).toBe(PICKED_CONCURRENCY)
     await inSession(root, true, async ({ hooks, fake }) => {
       const asked = answerDialog(fake.ctx, [CONCURRENCY_CONFIG_KEY, DISMISSED])
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })

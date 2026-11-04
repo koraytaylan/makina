@@ -73,7 +73,10 @@ async function confirmedArguments(
     return args
   }
   const answer = await askStep($, confirmation.question, [confirmation.confirmLabel, CANCEL_LABEL])
-  return answer === confirmation.confirmLabel ? CONFIRM_FLAG : undefined
+  if (answer === confirmation.confirmLabel) {
+    return CONFIRM_FLAG
+  }
+  return undefined
 }
 
 export { CANCEL_LABEL, confirmedArguments, RESET_CONFIRM_LABEL, STOP_CONFIRM_LABEL }

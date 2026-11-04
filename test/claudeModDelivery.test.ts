@@ -394,7 +394,10 @@ test("a turn-step facts failure is logged once per run of identical failures, ag
     model: () => {
       const outcome = outcomes[attempts] ?? "ok"
       attempts += 1
-      return outcome === "ok" ? Promise.resolve(model) : Promise.reject(new Error(outcome))
+      if (outcome === "ok") {
+        return Promise.resolve(model)
+      }
+      return Promise.reject(new Error(outcome))
     },
   })
   const handler = turnStepHandler()

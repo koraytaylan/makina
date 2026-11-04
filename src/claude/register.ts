@@ -735,7 +735,10 @@ async function outcomeOfRun(
   if (picked === undefined) {
     return undefined
   }
-  return "reply" in picked ? { ok: false, text: picked.reply } : engineRun(picked.args)
+  if ("reply" in picked) {
+    return { ok: false, text: picked.reply }
+  }
+  return engineRun(picked.args)
 }
 
 /** The reply of a command the person cancelled at its dialog or a picker, which runs nothing, shown as a toast too. */

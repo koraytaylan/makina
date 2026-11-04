@@ -279,6 +279,15 @@ function pruneApprovalDirectory(repository: string): Promise<void> {
   return rmdir(approvalControlDir(repository)).catch(noop)
 }
 
+/** The lock's label when it is a record carrying a string label, else undefined. */
+function plainLockLabel(lock: unknown): string | undefined {
+  if (!isPlainRecord(lock) || typeof lock.label !== "string") {
+    return undefined
+  }
+  const { label } = lock
+  return label
+}
+
 /**
  * Whether an approval lock names a running process, has vanished, or names a
  * process that no longer exists, and the approval label it records.
@@ -301,7 +310,7 @@ async function approvalLockState(repository: string, token: string): Promise<App
   }
   // The text parsed as JSON above, so it parses again.
   const lock = parseJsonText(text)
-  const label = isPlainRecord(lock) && typeof lock.label === "string" ? lock.label : undefined
+  const label = plainLockLabel(lock)
   if (pidIsLive(owner.pid)) {
     return { state: "live", label }
   }
