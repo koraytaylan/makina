@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { REVIEW_ID_KEY } from "../src/externalKeys.ts"
 import { findingTouchesPlanRecord } from "../src/planAmendment.ts"
 import type { Finding } from "../src/types.ts"
 import { findingPath, parseVerdict, parseVerdictRecord } from "../src/verdict.ts"
@@ -163,7 +164,7 @@ describe("ambiguous replies fail closed", () => {
     '\n{"verdict": "REJECT", "findings": [',
     '\n{"verdict":\n{"note": "balanced but nested"}',
   ])("a trailing unbalanced verdict fragment fails closed over a complete ACCEPT (%j)", (tail) => {
-    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [], review_id: "b1", summary: "ok" })}${tail}`
+    const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [], [REVIEW_ID_KEY]: "b1", summary: "ok" })}${tail}`
     expect(parseVerdict(text)).toBeNull()
     expect(parseVerdictRecord(text)).toBeNull()
   })
@@ -240,10 +241,10 @@ describe("reviewer severity normalization", () => {
 
 describe("authoritative verdict record", () => {
   test("returns the same verdict as parseVerdict with its parsed receipt fields", () => {
-    const text = `example ${JSON.stringify({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ verdict: "ACCEPT", findings: [], review_id: "b1", summary: "ok" })}`
+    const text = `example ${JSON.stringify({ verdict: "ACCEPT", findings: [] })}\n${fencedVerdict({ verdict: "ACCEPT", findings: [], [REVIEW_ID_KEY]: "b1", summary: "ok" })}`
     const record = parseVerdictRecord(text)
     expect(record?.verdict).toEqual(parseVerdict(text) ?? undefined)
-    expect(record?.raw).toMatchObject({ review_id: "b1", summary: "ok" })
+    expect(record?.raw).toMatchObject({ [REVIEW_ID_KEY]: "b1", summary: "ok" })
   })
 
   test("an invalid authoritative verdict yields no record", () => {

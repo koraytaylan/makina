@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { DEPENDS_ON_KEY } from "../src/externalKeys.ts"
 import { loadPlan, validatePlan } from "../src/plan.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
@@ -214,7 +215,7 @@ test("empty architecture declarations and unfinished gated dependencies are refu
       { name: "0101-a.md", frontmatter: packetFrontmatter({ gated: "true" }), body: BODY },
       {
         name: "0102-b.md",
-        frontmatter: packetFrontmatter({ id: "b", depends_on: "[a]" }, ["src/b.rs"]),
+        frontmatter: packetFrontmatter({ id: "b", [DEPENDS_ON_KEY]: "[a]" }, ["src/b.rs"]),
         body: BODY,
       },
     ],

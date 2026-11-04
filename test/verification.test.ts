@@ -2,6 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { chmod, lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { diagnosticsPath } from "../src/diagnostics.ts"
+import { MAKINA_VERIFICATION_TEST_ENV_KEY } from "../src/externalKeys.ts"
 import { type GateResult, runGates } from "../src/gates.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -243,8 +244,8 @@ test("an unwritable state home never fails a passing proof; the persistence fail
 
 test("host environment changes invalidate proofs and timeouts never enter the cache", async () => {
   const h = await fixture()
-  await withEnv({ MAKINA_VERIFICATION_TEST_ENV: "first" }, () => h.run())
-  await withEnv({ MAKINA_VERIFICATION_TEST_ENV: "second" }, () => h.run())
+  await withEnv({ [MAKINA_VERIFICATION_TEST_ENV_KEY]: "first" }, () => h.run())
+  await withEnv({ [MAKINA_VERIFICATION_TEST_ENV_KEY]: "second" }, () => h.run())
   expect(await h.count()).toBe("xx")
   h.gate.command = "printf x >> runs; sleep 60"
   h.gate.timeoutMs = SHORT_PROOF_TIMEOUT_MS
