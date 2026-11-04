@@ -100,7 +100,7 @@ test("a failed reply write unloads the served session and exits the server with 
       1,
     )
     expect(await within(stderr, "server stderr", REPLY_TIMEOUT_MS)).toContain(
-      "claude server could not write a reply",
+      "the Claude Code server could not send an answer",
     )
   } finally {
     server.kill("SIGKILL")
