@@ -4,10 +4,9 @@ import {
   parseHostPollArguments,
   parseHostReplyArguments,
 } from "../src/claude/bridgeArguments.ts"
+import { encodedByteLength, isBridgeJson } from "../src/claude/bridgeGuards.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
-  encodedByteLength,
-  isBridgeJson,
   MAX_BRIDGE_JSON_DEPTH,
   MAX_COMMAND_ARGS_LENGTH,
   MAX_PAYLOAD_BYTES,

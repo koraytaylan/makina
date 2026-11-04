@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
-import { BRIDGE_POLL_WAIT_MS, isQueueId, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
+import { isQueueId } from "../src/claude/bridgeGuards.ts"
+import { BRIDGE_POLL_WAIT_MS, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import {
   type BridgeProducer,
   createBridgeQueue,

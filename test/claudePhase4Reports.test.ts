@@ -1,13 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
-import { encodedByteLength, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
+import { encodedByteLength } from "../src/claude/bridgeGuards.ts"
+import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { type BridgeProducer, createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { mcpTextResult } from "../src/claude/contract.ts"
-import {
-  type ModLoopExit,
-  type ModLoopPorts,
-  newDeliveryState,
-  runModLoop,
-} from "../src/claude/modLoop.ts"
+import { type ModLoopExit, runModLoop } from "../src/claude/modLoop.ts"
+import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelivery.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { applyRequest, TOAST_CHARACTERS } from "../src/claude/register.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"

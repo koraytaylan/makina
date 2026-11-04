@@ -15,7 +15,8 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
+import { approvePlan, startPlanAuthor } from "../src/author.ts"
+import { replacePlanName } from "../src/authorPlanName.ts"
 import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts } from "../src/drafts.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"

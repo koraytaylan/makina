@@ -2,13 +2,9 @@ import type { Dirent } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
-import {
-  loadCheckpoint,
-  PLANNING_BRANCH_PREFIX,
-  runLockIsLive,
-  selfRepairIsLive,
-  stopRequested,
-} from "./checkpoint.ts"
+import { loadCheckpoint, PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
+import { runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
+import { stopRequested } from "./checkpointStop.ts"
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import type { WaveTask } from "./dashboardWaves.ts"

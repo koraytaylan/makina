@@ -1,0 +1,141 @@
+import { readFileSync } from "node:fs"
+import { readFile, stat } from "node:fs/promises"
+import { runLockPath, stopRequestPath } from "./checkpoint.ts"
+import { runIsStoppable } from "./checkpointLock.ts"
+import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
+import { isMissingFileError, writeFileAtomic } from "./fsPath.ts"
+import { parseJsonText } from "./jsonSpans.ts"
+import { isPlainRecord } from "./record.ts"
+
+/** Every route that can write a run's kill-switch marker. */
+const STOP_SOURCES = ["dashboard", "chat", "kill-switch"] as const
+
+/** The route that requested a run stop; it is recorded so the run names its actual cause. */
+type StopSource = (typeof STOP_SOURCES)[number]
+
+const STOP_SOURCE_SET: ReadonlySet<string> = new Set(STOP_SOURCES)
+
+/** Human description of each stop route, as it appears after {@link STOP_REASON_PREFIX}. */
+const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
+  dashboard: "the dashboard",
+  chat: `/${STOP_PLAN_COMMAND_TEXT.name}`,
+  "kill-switch": `the /${STOP_COMMAND_NAME} kill switch`,
+}
+
+/** Description for a legacy timestamp-only or unreadable stop request; it still stops the run. */
+const UNATTRIBUTED_STOP_SOURCE = "an unidentified source"
+
+/** Prefix shared by every marker-driven stop reason, so the factory recognizes them all. */
+const STOP_REASON_PREFIX = "stop requested from "
+
+/**
+ * Write the kill-switch marker for a live run, or a failed run under automatic
+ * repair, so its stop monitor interrupts every session at once; the marker
+ * records which route requested the stop.
+ * It is replaced atomically through a sibling temporary file, so a concurrent
+ * poll sees either no marker or a complete one and never credits a stop to an
+ * unattributed, half-written marker.
+ * A lock whose liveness cannot be decided (corrupt or ownerless) fails toward
+ * stopping: the marker is still written, which is safe because a fresh run
+ * clears any leftover marker when it acquires the lock.
+ * @throws {Error} When no live run or automatic repair owns the plan, including a crashed run's stale lock.
+ */
+async function requestStop(root: string, slug: string, source: StopSource): Promise<void> {
+  if (!(await runIsStoppable(root, slug))) {
+    const stale = await stat(runLockPath(root, slug)).then(
+      () => ` (stale lock at ${runLockPath(root, slug)})`,
+      () => "",
+    )
+    throw new Error(`no active Makina run for ${slug}${stale}`)
+  }
+  await writeFileAtomic(
+    stopRequestPath(root, slug),
+    `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
+  )
+}
+
+/**
+ * Check for the kill-switch marker with one cheap stat: a missing marker is no
+ * stop, while any other failure fails toward stopping, matching
+ * {@link stopRequestReason}, so boundary checks and the stop monitor agree.
+ */
+function stopRequested(root: string, slug: string): Promise<boolean> {
+  return stat(stopRequestPath(root, slug)).then(
+    () => true,
+    (error: unknown) => !isMissingFileError(error),
+  )
+}
+
+/**
+ * The stop reason a present kill-switch marker names, or undefined when no
+ * marker exists. A legacy or unreadable marker still counts as a stop and is
+ * reported as unattributed rather than credited to a route that did not send it.
+ */
+async function stopRequestReason(root: string, slug: string): Promise<string | undefined> {
+  let text: string
+  try {
+    text = await readFile(stopRequestPath(root, slug), "utf8")
+  } catch (error) {
+    return unreadableMarkerReason(error)
+  }
+  return stopReasonFor(markerSource(text))
+}
+
+/**
+ * Synchronous {@link stopRequestReason} for a cause that must be named without
+ * awaiting; it reads one small marker file only when a run is already stopping.
+ */
+function stopRequestReasonSync(root: string, slug: string): string | undefined {
+  let text: string
+  try {
+    text = readFileSync(stopRequestPath(root, slug), "utf8")
+  } catch (error) {
+    return unreadableMarkerReason(error)
+  }
+  return stopReasonFor(markerSource(text))
+}
+
+/** Whether an abort reason was produced from a kill-switch marker. */
+function isStopRequestReason(reason: string): boolean {
+  return reason.startsWith(STOP_REASON_PREFIX)
+}
+
+/** A missing marker is no stop; any other read failure is still a stop, just unattributed. */
+function unreadableMarkerReason(error: unknown): string | undefined {
+  if (isMissingFileError(error)) {
+    return undefined
+  }
+  return stopReasonFor(undefined)
+}
+
+function stopReasonFor(source: StopSource | undefined): string {
+  let choice: string
+  if (source) {
+    choice = STOP_SOURCE_DESCRIPTIONS[source]
+  } else {
+    choice = UNATTRIBUTED_STOP_SOURCE
+  }
+  return `${STOP_REASON_PREFIX}${choice}`
+}
+
+function markerSource(text: string): StopSource | undefined {
+  const value = parseJsonText(text)
+  if (!isPlainRecord(value)) {
+    return undefined
+  }
+  const { source } = value
+  if (typeof source === "string" && STOP_SOURCE_SET.has(source)) {
+    return source as StopSource
+  }
+  return undefined
+}
+
+export type { StopSource }
+export {
+  isStopRequestReason,
+  requestStop,
+  STOP_SOURCES,
+  stopRequested,
+  stopRequestReason,
+  stopRequestReasonSync,
+}

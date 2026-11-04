@@ -1,14 +1,9 @@
 import { expect, test } from "bun:test"
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import {
-  loadCheckpoint,
-  planBranchName,
-  requestStop,
-  runLockIsLive,
-  saveCheckpoint,
-  slugDir,
-} from "../src/checkpoint.ts"
+import { loadCheckpoint, planBranchName, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { runLockIsLive } from "../src/checkpointLock.ts"
+import { requestStop } from "../src/checkpointStop.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { runFactory } from "../src/factory.ts"

@@ -9,13 +9,15 @@ import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { hasExactKeys, isPlainJsonObject } from "../record.ts"
 import {
-  type BridgeRefusalReason,
-  type CommandRequest,
   isBoundedNonEmptyString,
   isBridgeJson,
   isQueueId,
   isValidPollWaitMs,
   isWithinPayloadBound,
+} from "./bridgeGuards.ts"
+import {
+  type BridgeRefusalReason,
+  type CommandRequest,
   MAX_COMMAND_ARGS_LENGTH,
   MAX_LOOP_ID_LENGTH,
   type PollRequest,

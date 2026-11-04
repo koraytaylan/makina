@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { encodedByteLength } from "../src/claude/bridgeGuards.ts"
 import {
-  encodedByteLength,
   MAX_PAYLOAD_BYTES,
   MAX_POLL_BYTES,
   MAX_POLL_ITEMS,

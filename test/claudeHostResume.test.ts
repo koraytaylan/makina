@@ -7,9 +7,9 @@ import {
   loadCheckpoint,
   planBranchName,
   saveCheckpoint,
-  selfRepairIsLive,
   slugDir,
 } from "../src/checkpoint.ts"
+import { selfRepairIsLive } from "../src/checkpointLock.ts"
 import type { CreateClaudeHost } from "../src/claude/contract.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"

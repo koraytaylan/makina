@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { BRIDGE_POLL_TOOL, BRIDGE_RETRY_BACKOFF_MS } from "../src/claude/bridgeProtocol.ts"
-import { REFUSED_CAUSES } from "../src/claude/modLoop.ts"
+import { REFUSED_CAUSES } from "../src/claude/modLoopDelivery.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
   BRIDGE_TEST_TOKEN,

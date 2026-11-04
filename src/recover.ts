@@ -1,13 +1,13 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
-  acquireLock,
   integrationCheckout,
   loadCheckpoint,
   saveCheckpoint,
   slugDir,
   taskCheckout,
 } from "./checkpoint.ts"
+import { acquireLock } from "./checkpointLock.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
 import {

@@ -48,13 +48,13 @@ import {
 import { confirmedArguments } from "./commandConfirm.ts"
 import { dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { mcpToolName } from "./mcpToolNames.ts"
+import { runModLoop } from "./modLoop.ts"
 import {
   type ModLoopPorts,
   newDeliveryState,
   REFUSED_CAUSES,
   reportedText,
-  runModLoop,
-} from "./modLoop.ts"
+} from "./modLoopDelivery.ts"
 import type { ModHookContext, ModOn, Register } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 import { refreshProgressBand, registerProgressBand } from "./progressBandHook.ts"

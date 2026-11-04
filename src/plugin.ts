@@ -18,18 +18,15 @@ import {
   UNLOAD_REASON,
   writeAutoResumeMarker,
 } from "./backgroundRun.ts"
+import { factoryStateSlugs, INVALID_CHECKPOINT_REFUSAL, loadCheckpoint } from "./checkpoint.ts"
 import {
   acquireSelfRepairLock,
-  factoryStateSlugs,
-  INVALID_CHECKPOINT_REFUSAL,
   LockHeldError,
-  loadCheckpoint,
-  requestStop,
   runIsStoppable,
   runLockIsLive,
   selfRepairIsLive,
-  stopRequested,
-} from "./checkpoint.ts"
+} from "./checkpointLock.ts"
+import { requestStop, stopRequested } from "./checkpointStop.ts"
 import {
   APPROVE_COMMAND_NAME,
   BASE_BRANCH_CONFIG_KEY,

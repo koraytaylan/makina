@@ -10,7 +10,7 @@
 import { mkdir, readdir, readFile, rm, rmdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { parseLockOwner, pidIsLive } from "./checkpoint.ts"
+import { parseLockOwner, pidIsLive } from "./checkpointLock.ts"
 import { errorMessage, plainFailureCause } from "./errorMessage.ts"
 import {
   isMissingFileError,

@@ -13,13 +13,8 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { join } from "node:path"
-import {
-  acquireLock,
-  loadCheckpoint,
-  registeredTask,
-  saveCheckpoint,
-  slugDir,
-} from "../src/checkpoint.ts"
+import { loadCheckpoint, registeredTask, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import { acquireLock } from "../src/checkpointLock.ts"
 import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
 import { MERGED_AS_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"

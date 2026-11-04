@@ -1,15 +1,15 @@
 import { expect, test } from "bun:test"
 import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
+import { isWithinPayloadBound } from "../src/claude/bridgeGuards.ts"
 import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_STATUS_TOOL,
   type BridgeJson,
   type HostRequest,
-  isWithinPayloadBound,
   MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
-import { REFUSED_CAUSES } from "../src/claude/modLoop.ts"
+import { REFUSED_CAUSES } from "../src/claude/modLoopDelivery.ts"
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import {
   applyRequest,

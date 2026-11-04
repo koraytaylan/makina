@@ -15,16 +15,15 @@ import { writeFileSync } from "node:fs"
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import {
-  acquireLock,
   integrationWorktreePath,
-  LockHeldError,
   loadCheckpoint,
   planBranchName,
-  requestStop,
   saveCheckpoint,
   slugDir,
   stopRequestPath,
 } from "../src/checkpoint.ts"
+import { acquireLock, LockHeldError } from "../src/checkpointLock.ts"
+import { requestStop } from "../src/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
@@ -79,6 +78,7 @@ setDefaultTimeout(E2E_TEST_TIMEOUT_MS)
 
 /** The checkpoint module itself, so a test can wrap the run lock it hands out. */
 const checkpointModule = await import("../src/checkpoint.ts")
+const checkpointLockModule = await import("../src/checkpointLock.ts")
 
 const TASK_HEADING_PATTERN = /# Task (010\d-\S+)/u
 const CHECKOUT_PATTERN = /checkout: (\S+)/u
@@ -1975,17 +1975,19 @@ test(
       review: ACCEPT,
       integration: ACCEPT,
     })
-    const realAcquire = checkpointModule.acquireLock
-    const lock = spyOn(checkpointModule, "acquireLock").mockImplementation(async (root, slug) => {
-      await realAcquire(root, slug)
-      // The lock stays behind, exactly as an unremovable lock file would.
-      return () =>
-        Promise.reject(
-          Object.assign(new Error("EACCES: permission denied, unlink 'run.lock'"), {
-            code: "EACCES",
-          }),
-        )
-    })
+    const realAcquire = checkpointLockModule.acquireLock
+    const lock = spyOn(checkpointLockModule, "acquireLock").mockImplementation(
+      async (root, slug) => {
+        await realAcquire(root, slug)
+        // The lock stays behind, exactly as an unremovable lock file would.
+        return () =>
+          Promise.reject(
+            Object.assign(new Error("EACCES: permission denied, unlink 'run.lock'"), {
+              code: "EACCES",
+            }),
+          )
+      },
+    )
     try {
       const report = await h.run()
       expect(report).toStartWith("completed:")

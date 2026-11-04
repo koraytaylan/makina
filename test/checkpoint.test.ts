@@ -3,37 +3,41 @@ import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/p
 import { join } from "node:path"
 import process from "node:process"
 import {
-  acquireLock,
-  acquireSelfRepairLock,
   CHECKPOINT_FILE,
-  ensureGitignore,
   factoryDir,
   factoryStateSlugs,
   integrationCheckout,
   integrationWorktreePath,
-  isStopRequestReason,
   loadCheckpoint,
   PLAN_BRANCH_PREFIX,
-  parseLockOwner,
-  pidIsLive,
   planBranchName,
-  requestStop,
-  runLockIsLive,
-  STOP_SOURCES,
-  type StopSource,
   saveCheckpoint,
-  selfRepairIsLive,
   slugDir,
-  stopRequested,
   stopRequestPath,
-  stopRequestReason,
-  stopRequestReasonSync,
   TASK_BRANCH_PREFIX,
   taskBranchName,
   taskCheckout,
   taskState,
   taskWorktreePath,
 } from "../src/checkpoint.ts"
+import { ensureGitignore } from "../src/checkpointIgnore.ts"
+import {
+  acquireLock,
+  acquireSelfRepairLock,
+  parseLockOwner,
+  pidIsLive,
+  runLockIsLive,
+  selfRepairIsLive,
+} from "../src/checkpointLock.ts"
+import {
+  isStopRequestReason,
+  requestStop,
+  STOP_SOURCES,
+  type StopSource,
+  stopRequested,
+  stopRequestReason,
+  stopRequestReasonSync,
+} from "../src/checkpointStop.ts"
 import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
 import {

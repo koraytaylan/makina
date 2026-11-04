@@ -7,7 +7,7 @@
  */
 
 import { basename } from "node:path"
-import { requestStop } from "../checkpoint.ts"
+import { requestStop } from "../checkpointStop.ts"
 import {
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,

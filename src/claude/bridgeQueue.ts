@@ -8,14 +8,14 @@
  */
 
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { encodedByteLength } from "./bridgeGuards.ts"
+import { pollAnswer } from "./bridgePoll.ts"
 import {
   type BridgeRefusal,
   bridgeRefusal,
-  encodedByteLength,
   type HostReplyResult,
   MAX_PAYLOAD_BYTES,
   type PollRequest,
-  pollAnswer,
   type ReplyRequest,
 } from "./bridgeProtocol.ts"
 import { poll } from "./bridgeQueuePoll.ts"

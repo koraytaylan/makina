@@ -1,5 +1,6 @@
 import { join } from "node:path"
-import { ensureGitignore, saveCheckpoint } from "./checkpoint.ts"
+import { saveCheckpoint } from "./checkpoint.ts"
+import { ensureGitignore } from "./checkpointIgnore.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import {

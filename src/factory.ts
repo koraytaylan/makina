@@ -2,12 +2,12 @@ import { join } from "node:path"
 import { attemptRecordDirectory, recordNote, writeAttemptRecord } from "./attemptRecord.ts"
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import {
-  acquireLock,
   integrationWorktreePath,
   loadCheckpoint,
   planBranchName,
   saveCheckpoint,
 } from "./checkpoint.ts"
+import { acquireLock } from "./checkpointLock.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import {

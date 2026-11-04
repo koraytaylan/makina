@@ -16,15 +16,9 @@ import {
   trackBackgroundRun,
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
-import {
-  acquireLock,
-  LOCK_STALE_MS,
-  loadCheckpoint,
-  requestStop,
-  slugDir,
-  stopRequestPath,
-  stopRequestReason,
-} from "../src/checkpoint.ts"
+import { loadCheckpoint, slugDir, stopRequestPath } from "../src/checkpoint.ts"
+import { acquireLock, LOCK_STALE_MS } from "../src/checkpointLock.ts"
+import { requestStop, stopRequestReason } from "../src/checkpointStop.ts"
 import {
   APPROVE_COMMAND_NAME,
   IMPLEMENT_COMMAND_NAME,

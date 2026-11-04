@@ -8,12 +8,8 @@ import {
   BRIDGE_REPLY_TOOL,
   BRIDGE_STATUS_TOOL,
 } from "../src/claude/bridgeProtocol.ts"
-import {
-  type ModLoopExit,
-  type ModLoopPorts,
-  newDeliveryState,
-  runModLoop,
-} from "../src/claude/modLoop.ts"
+import { type ModLoopExit, runModLoop } from "../src/claude/modLoop.ts"
+import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelivery.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"

@@ -4,7 +4,8 @@
  */
 
 import { isPlainJsonObject } from "../record.ts"
-import { type BridgeJson, isBridgeJson } from "./bridgeProtocol.ts"
+import { isBridgeJson } from "./bridgeGuards.ts"
+import type { BridgeJson } from "./bridgeProtocol.ts"
 
 /** Fields of a ui.refresh payload: its kind alone. */
 const KIND_ONLY_FIELDS = 1

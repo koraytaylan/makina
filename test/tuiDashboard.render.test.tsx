@@ -7,12 +7,9 @@ import { MarkdownRenderable, RGBA, ScrollBoxRenderable, TextRenderable } from "@
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { createSignal } from "solid-js"
-import {
-  acquireLock,
-  registeredTask,
-  stopRequestPath,
-  stopRequestReason,
-} from "../src/checkpoint.ts"
+import { registeredTask, stopRequestPath } from "../src/checkpoint.ts"
+import { acquireLock } from "../src/checkpointLock.ts"
+import { stopRequestReason } from "../src/checkpointStop.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { RUN_ADMISSION_GRACE_MS } from "../src/dashboard.ts"
 import {

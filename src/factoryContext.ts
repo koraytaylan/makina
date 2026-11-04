@@ -1,12 +1,7 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import {
-  isStopRequestReason,
-  saveCheckpoint,
-  slugDir,
-  stopRequested,
-  stopRequestReasonSync,
-} from "./checkpoint.ts"
+import { saveCheckpoint, slugDir } from "./checkpoint.ts"
+import { isStopRequestReason, stopRequested, stopRequestReasonSync } from "./checkpointStop.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { codePointPrefix } from "./excerpt.ts"

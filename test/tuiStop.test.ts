@@ -14,7 +14,8 @@ import {
   liveApprovals,
   startApprovalControl,
 } from "../src/approvalControl.ts"
-import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
+import { stopRequestPath } from "../src/checkpoint.ts"
+import { stopRequestReason } from "../src/checkpointStop.ts"
 import { STOP_COMMAND_NAME } from "../src/commandText.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import {

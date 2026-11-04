@@ -4,7 +4,8 @@
  * gets through while core calls run.
  */
 
-import { BRIDGE_POLL_TOOL, isBridgeToolName } from "./bridgeProtocol.ts"
+import { isBridgeToolName } from "./bridgeGuards.ts"
+import { BRIDGE_POLL_TOOL } from "./bridgeProtocol.ts"
 
 /** Core tool calls one engine runs at once; the next core call is refused until one settles. */
 const MAX_CORE_CALLS_IN_FLIGHT = 8

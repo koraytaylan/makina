@@ -11,7 +11,8 @@ import {
   onMount,
   Show,
 } from "solid-js"
-import { requestStop, runLockIsLive } from "../checkpoint.ts"
+import { runLockIsLive } from "../checkpointLock.ts"
+import { requestStop } from "../checkpointStop.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME } from "../commandText.ts"
 import {
   canRequestStop,

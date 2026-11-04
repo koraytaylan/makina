@@ -6,14 +6,9 @@
  */
 
 import { liveApprovals, requestApprovalStop } from "./approvalControl.ts"
-import {
-  factoryStateSlugs,
-  loadCheckpoint,
-  requestStop,
-  runIsStoppable,
-  runLockIsLive,
-  selfRepairIsLive,
-} from "./checkpoint.ts"
+import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
+import { runIsStoppable, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
+import { requestStop } from "./checkpointStop.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { printableExcerpt } from "./excerpt.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"

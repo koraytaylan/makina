@@ -4,9 +4,9 @@
  * singleton. Items enter `unacked` only through the producer's enqueue in bridgeQueue.ts.
  */
 
+import { encodedByteLength } from "./bridgeGuards.ts"
+import { forgetOldestSettled } from "./bridgePoll.ts"
 import {
-  encodedByteLength,
-  forgetOldestSettled,
   type HostRequest,
   MAX_POLL_BYTES,
   MAX_POLL_ITEMS,

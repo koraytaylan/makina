@@ -1,4 +1,4 @@
-import { stopRequestReason } from "./checkpoint.ts"
+import { stopRequestReason } from "./checkpointStop.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"

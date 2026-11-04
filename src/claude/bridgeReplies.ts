@@ -5,6 +5,8 @@
 
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
+import { isBridgeJson } from "./bridgeGuards.ts"
+import { pollAnswer } from "./bridgePoll.ts"
 import {
   BRIDGE_REFUSAL_REASONS,
   type BridgeRefusal,
@@ -13,9 +15,7 @@ import {
   type HostPollResult,
   type HostReplyResult,
   type HostRequest,
-  isBridgeJson,
   MAX_STATUS_LINE_CHARACTERS,
-  pollAnswer,
 } from "./bridgeProtocol.ts"
 
 /** The status line host_status answers with, or the refusal that replaced it. */

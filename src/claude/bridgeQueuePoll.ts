@@ -4,7 +4,8 @@
  * loop, the wait bound or close settles.
  */
 
-import { type HostPollResult, type PollRequest, pollAnswer } from "./bridgeProtocol.ts"
+import { pollAnswer } from "./bridgePoll.ts"
+import type { HostPollResult, PollRequest } from "./bridgeProtocol.ts"
 import { deliverQueued, type QueueState } from "./bridgeQueueState.ts"
 
 /** The held poll: its loop identity, and the settle handle that removes it from the state. */

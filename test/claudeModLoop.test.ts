@@ -11,7 +11,7 @@ import {
   type ModLoopPorts,
   newDeliveryState,
   REFUSED_CAUSES,
-} from "../src/claude/modLoop.ts"
+} from "../src/claude/modLoopDelivery.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import {

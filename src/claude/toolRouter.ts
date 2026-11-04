@@ -13,6 +13,7 @@ import {
   parseHostPollArguments,
   parseHostReplyArguments,
 } from "./bridgeArguments.ts"
+import { isBridgeToolName } from "./bridgeGuards.ts"
 import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
@@ -27,7 +28,6 @@ import {
   type HostPollResult,
   type HostReplyResult,
   type HostStatusResult,
-  isBridgeToolName,
   statusUnavailableLine,
 } from "./bridgeProtocol.ts"
 import type { CallAdmission } from "./callAdmission.ts"

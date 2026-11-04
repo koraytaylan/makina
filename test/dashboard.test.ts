@@ -2,7 +2,8 @@ import { afterEach, describe, expect, mock, spyOn, test } from "bun:test"
 import { chmod, mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import process from "node:process"
-import { registeredTask, requestStop } from "../src/checkpoint.ts"
+import { registeredTask } from "../src/checkpoint.ts"
+import { requestStop } from "../src/checkpointStop.ts"
 import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
 import {
   canRequestStop,
