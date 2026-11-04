@@ -3,7 +3,6 @@ import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
-  BRIDGE_RETRY_BACKOFF_MS,
   BRIDGE_STATUS_TOOL,
   type BridgeJson,
   type HostRequest,
@@ -149,7 +148,7 @@ test("an apply that rejects is never acked, and the redelivered request is appli
   expect(attempts).toBe(2)
   expect(h.log.replies).toEqual([{ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN }])
   expect(h.log.reports).toEqual([
-    `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: prompt not accepted`,
+    "Makina could not apply a request from Claude Code: prompt not accepted",
   ])
 })
 
@@ -397,5 +396,36 @@ test("a turn-step facts failure is logged once per run of identical failures, ag
     `${PRODUCT_NAME}: could not update the role model settings: ${unavailable}`,
     `${PRODUCT_NAME}: could not update the role model settings: ${unavailable}`,
     `${PRODUCT_NAME}: could not update the role model settings: ${offline}`,
+  ])
+})
+
+test("a report whose redraw throws is submitted once, logged once, and never redelivered", async () => {
+  const h = deliveryHarness()
+  const $ = {
+    ...h.$,
+    ui: {
+      ...h.$.ui,
+      invalidate: () => {
+        throw new Error("render host gone")
+      },
+    },
+  }
+  const report = delivered({ kind: "report", text: "final" }, "report-1")
+  const scripted = scriptedPorts({ polls: [pollResult([report]), pollResult([report]), CLOSED] })
+  const ports = {
+    ...scripted.ports,
+    apply: (request: HostRequest) => applyRequest($, request, LIVE_SIGNAL),
+  }
+  expect(await run(ports)).toBe("closed")
+  expect(h.prompts).toEqual(["final"])
+  expect(scripted.log.replies).toEqual([
+    {
+      id: "report-1",
+      payload: { handledBy: MOD_HANDLER, outcome: "submitted" },
+      token: BRIDGE_TEST_TOKEN,
+    },
+  ])
+  expect(h.logs.filter((line) => line.includes("the run views were not redrawn"))).toEqual([
+    `${PRODUCT_NAME}: the run views were not redrawn: render host gone`,
   ])
 })

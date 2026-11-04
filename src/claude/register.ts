@@ -515,8 +515,21 @@ async function applyRequest(
     return { handledBy: MOD_HANDLER, outcome: "unrecognized" }
   }
   const outcome = await deliverKnownRequest($, payload)
-  await redrawRunViews($, signal)
+  await redrawAfterDelivery($, signal)
   return outcome
+}
+
+/**
+ * Redraws the run views once a request's effect has landed. A failure here is logged and contained:
+ * an apply that threw would be recorded as unapplied and redelivered, which resubmits a prompt
+ * that was already submitted.
+ */
+async function redrawAfterDelivery($: ModHookContext, signal: AbortSignal): Promise<void> {
+  try {
+    await redrawRunViews($, signal)
+  } catch (error) {
+    logTranscript($, `the run views were not redrawn: ${reportedText(errorMessage(error))}`)
+  }
 }
 
 /**
