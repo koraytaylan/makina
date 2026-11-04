@@ -337,17 +337,16 @@ function commandBases(
 ): string[] | undefined {
   const bases = [cwd]
   for (let index = 0; index < words.length; index += 1) {
-    if (!CHANGE_DIRECTORY_COMMANDS.has(words[index] ?? "")) {
-      continue
+    if (CHANGE_DIRECTORY_COMMANDS.has(words[index] ?? "")) {
+      if (bases.length >= MAX_JUDGED_BASES) {
+        return undefined
+      }
+      const added = directoriesOf(changeDirectoryTarget(words, index + 1), bases, home)
+      if (added === undefined) {
+        return undefined
+      }
+      bases.push(...added)
     }
-    if (bases.length >= MAX_JUDGED_BASES) {
-      return undefined
-    }
-    const added = directoriesOf(changeDirectoryTarget(words, index + 1), bases, home)
-    if (added === undefined) {
-      return undefined
-    }
-    bases.push(...added)
   }
   return bases
 }
