@@ -1,8 +1,10 @@
 /**
  * Pure wire contract between the Claude Code mod and the MCP engine's bridge
- * queue: types, named caps, refusal reasons and argument parsers. Its only
- * imports are the pure record guards and the pure `printableExcerpt` text helper, so the
- * mod can load it inside Claude's hook loader.
+ * queue: types, named caps, refusal reasons and argument parsers. Its imports are
+ * exactly `PRODUCT_NAME` from `commandText.ts`, the pure `printableExcerpt` text helper
+ * from `excerpt.ts` and the pure `isPlainJsonObject` record guard from `record.ts`.
+ * `commandText.ts` imports only `types.ts`, whose one import is type-only, so the mod can
+ * still load this module inside Claude's hook loader.
  */
 
 import { PRODUCT_NAME } from "../commandText.ts"
