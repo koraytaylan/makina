@@ -1,0 +1,149 @@
+import { afterEach, expect, test } from "bun:test"
+import { access } from "node:fs/promises"
+import { join } from "node:path"
+import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { ToolContext } from "@opencode/plugin/promise/tool"
+import { buildDirectory } from "../src/execution.ts"
+import { CARGO_TARGET_DIR_KEY, SESSION_ID_FIELD, TMPDIR_KEY } from "../src/externalKeys.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
+import { pluginSessions } from "../src/opencode/pluginSessions.ts"
+import { finishRoleSession } from "../src/sessions.ts"
+import type { Gate } from "../src/types.ts"
+import { unapprovedGateError } from "../src/verification.ts"
+import { withPluginHooks } from "./pluginHooks.ts"
+import { pluginSessionsFixture } from "./repairHarness.ts"
+import { required } from "./required.ts"
+
+const cleanups: Array<() => Promise<void>> = []
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((close) => close()))
+})
+
+const fixture = () => pluginSessionsFixture(cleanups)
+
+const ENV_PROBE = 'printf "%s|%s" "$TMPDIR" "$CARGO_TARGET_DIR"'
+
+test("architect exemption permits real shell diagnostics and heavyweight gates without exempting workers", async () => {
+  const h = await fixture()
+  const gates: Gate[] = [{ name: "heavy", command: "printf heavy-proof", scope: "integration" }]
+  const architect = await h.spawn(h.root, gates, true)
+  const worker = await h.spawn(h.root, [])
+  const result = await h.hooks.shell(architect, ENV_PROBE)
+  expect(result.content.split("|")[1]).toBe(join(buildDirectory(h.root), "target"))
+  const execution = {
+    [SESSION_ID_FIELD]: architect,
+    signal: new AbortController().signal,
+  } as ToolContext
+  expect(
+    (await required(h.tools.get("verify"), "h tools get verify").execute({}, execution)).content,
+  ).toContain("heavy")
+  expect(
+    (
+      await required(h.tools.get("verify"), "h tools get verify").execute(
+        { name: "heavy" },
+        execution,
+      )
+    ).content,
+  ).toContain("heavy-proof")
+  await expect(h.hooks.shell(worker, "true")).rejects.toThrow("cannot run raw shell")
+  const refused = await required(h.tools.get("verify"), "h tools get verify").execute(
+    { name: "heavy" },
+    { ...execution, [SESSION_ID_FIELD]: worker } as ToolContext,
+  )
+  expect(JSON.parse(String(refused.content))).toEqual({
+    ok: false,
+    error: unapprovedGateError("heavy"),
+  })
+})
+
+test("concurrent roles at the same checkout keep distinct scratch spaces without changing unrelated shell environments", async () => {
+  const h = await fixture()
+  const first = await h.spawn()
+  const second = await h.spawn()
+  const baseline = {
+    [TMPDIR_KEY]: hostEnvironment().TMPDIR,
+    [CARGO_TARGET_DIR_KEY]: hostEnvironment().CARGO_TARGET_DIR,
+  }
+  const results = await Promise.all([
+    h.hooks.shell(first, ENV_PROBE),
+    h.hooks.shell(second, ENV_PROBE),
+    h.hooks.shell("unrelated-session", ENV_PROBE),
+  ])
+  expect(results[0]?.content.split("|")[0]).not.toBe(results[1]?.content.split("|")[0])
+  expect(results[2]?.content).toBe(`${baseline.TMPDIR ?? ""}|${baseline.CARGO_TARGET_DIR ?? ""}`)
+  expect(hostEnvironment().TMPDIR).toBe(baseline.TMPDIR)
+  expect(hostEnvironment().CARGO_TARGET_DIR).toBe(baseline.CARGO_TARGET_DIR)
+})
+
+test("role environment registrations are visible to the child's location plugin without rewriting shell input", async () => {
+  const h = await fixture()
+  const childLocation = withPluginHooks(h.hooks.context)
+  const childAdapter = await pluginSessions(childLocation.context)
+  cleanups.push(childAdapter.dispose)
+  const id = await h.spawn()
+  const result = await childLocation.shell(id, ENV_PROBE)
+  expect(result.content.split("|")[1]).toBe(join(buildDirectory(h.root), "target"))
+  expect(childLocation.environments.at(-1)?.variables.CARGO_TARGET_DIR).toBe(
+    join(buildDirectory(h.root), "target"),
+  )
+})
+
+test("an unconfirmed worker interruption retains its environment until the role is actually stopped", async () => {
+  const h = await fixture()
+  const id = await h.spawn()
+  const before = await h.hooks.shell(id, ENV_PROBE)
+  const scratch = required(before.content.split("|")[0], "before content split 0")
+  h.native.interrupt.mockRejectedValueOnce(new Error("interruption unavailable"))
+  await expect(finishRoleSession(h.isolated.api, "parent", id)).rejects.toThrow()
+  await access(scratch)
+  expect((await h.hooks.shell(id, ENV_PROBE)).content).toBe(before.content)
+  await finishRoleSession(h.isolated.api, "parent", id)
+  await expect(access(scratch)).rejects.toThrow()
+})
+
+test("failed tool-hook registration removes the shell hook instead of leaving a partial adapter", async () => {
+  let disposed = 0
+  let admissionDisposed = false
+  const context = {
+    session: {
+      hook: () =>
+        Promise.resolve({
+          dispose: () => {
+            admissionDisposed = true
+            return Promise.resolve()
+          },
+        }),
+    },
+    shell: {
+      hook: () =>
+        Promise.resolve({
+          dispose: () => {
+            disposed += 1
+            return Promise.resolve()
+          },
+        }),
+    },
+    tool: { transform: () => Promise.reject(new Error("tool registration failed")) },
+  } as unknown as PluginContext
+  await expect(pluginSessions(context)).rejects.toThrow("tool registration failed")
+  expect(disposed).toBe(1)
+  expect(admissionDisposed).toBe(true)
+})
+
+test("failed admission-hook registration disposes the existing shell hook", async () => {
+  let disposed = false
+  const context = {
+    shell: {
+      hook: () =>
+        Promise.resolve({
+          dispose: () => {
+            disposed = true
+            return Promise.resolve()
+          },
+        }),
+    },
+    session: { hook: () => Promise.reject(new Error("admission hook unavailable")) },
+  } as unknown as PluginContext
+  await expect(pluginSessions(context)).rejects.toThrow("admission hook unavailable")
+  expect(disposed).toBe(true)
+})

@@ -22,7 +22,8 @@ import {
 } from "../sessions.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { parseModelRef } from "./modelGrammar.ts"
-import { addMakinaTool, pluginSessions } from "./pluginSessions.ts"
+import { pluginSessions } from "./pluginSessions.ts"
+import { addMakinaTool } from "./pluginSessionTools.ts"
 import { startRunStatus } from "./runStatus.ts"
 
 /** The core's view of one OpenCode plugin instance. */

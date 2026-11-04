@@ -1,5 +1,5 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
-import { neutralSessionMembers } from "../src/opencode/pluginSessions.ts"
+import { neutralSessionMembers } from "../src/opencode/pluginSessionMembers.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
 /**
