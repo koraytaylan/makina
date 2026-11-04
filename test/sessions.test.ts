@@ -14,7 +14,7 @@ import { isRecoverableRoleSession } from "../src/factoryContext.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
 import { SessionLostError } from "../src/sessionLostError.ts"
 import { SessionNoReplyError } from "../src/sessionNoReplyError.ts"
-import type { SessionInfo, TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
+import type { TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
 import {
   COMPACTED_REPORT_REQUEST,
   extractReplyAfter,
@@ -39,6 +39,8 @@ import { SessionTransportError } from "../src/sessionTransportError.ts"
 import { SessionTurnError } from "../src/sessionTurnError.ts"
 import type { TokenTotals } from "../src/tokenUsage.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
+import { conversation, Fake } from "./fakeSessionApi.ts"
+import { HungTurn } from "./hungTurnSession.ts"
 
 const MODEL_LESS_PATTERN = /model-less/u
 const TRANSIENT_RETRIES_PATTERN = /transient retries/u
@@ -72,13 +74,6 @@ const TRANSIENT_HTTP_STATUSES = [
   HTTP_STATUS.rateLimited,
   HTTP_STATUS.unavailable,
 ]
-
-const conversation = (messages: [string, string][]): TranscriptMessage[] =>
-  messages.map(([type, text], index) => ({
-    type,
-    id: `msg-${index}`,
-    text,
-  })) as TranscriptMessage[]
 
 describe("reply extraction", () => {
   const prompt = "the packet text"
@@ -283,48 +278,6 @@ test("a stalled final report admission is bounded and aborts its request", async
   )
   expect(signal?.aborted).toBe(true)
 })
-
-/** Simulates the invoking session: every prompt lands as a user message,
- *  gets its reply, and a user interjection with its own reply follows. */
-class Fake implements SessionApi {
-  readonly modelGrammar = OPENCODE_MODEL_GRAMMAR
-  turns: [string, string][] = []
-  prompts: Record<string, unknown>[] = []
-  failNext = 0
-
-  create(): Promise<{ id: string }> {
-    return Promise.reject(new Error("unexpected create"))
-  }
-
-  remove(): Promise<void> {
-    return Promise.reject(new Error("unexpected remove"))
-  }
-
-  get(): Promise<SessionInfo> {
-    return Promise.resolve({ id: "parent", directory: undefined, model: undefined })
-  }
-
-  prompt(input: Record<string, unknown>): Promise<unknown> {
-    this.prompts.push(input)
-    if (this.failNext > 0) {
-      this.failNext -= 1
-      return Promise.reject(new Error("model hiccup"))
-    }
-    this.turns.push(["user", String(input.text ?? "")])
-    this.turns.push(["assistant", `reply to: ${String(input.text ?? "")}`])
-    this.turns.push(["user", "hey, an interjection"])
-    this.turns.push(["assistant", "Noted."])
-    return Promise.resolve({})
-  }
-
-  wait(): Promise<unknown> {
-    return Promise.resolve(undefined)
-  }
-
-  context(): Promise<readonly TranscriptMessage[]> {
-    return Promise.resolve(conversation(this.turns))
-  }
-}
 
 test("returns the reply that answers the submitted prompt, ignoring the later interjection", async () => {
   const api = new Fake()
@@ -2051,23 +2004,6 @@ test("a session's checkout root is the Git top level above its location, and a n
     await removeFixtures([scratch])
   }
 })
-
-class HungTurn extends Fake {
-  interrupts = 0
-
-  override wait(_input?: unknown, options?: { signal?: AbortSignal }): Promise<unknown> {
-    return new Promise((_resolve, reject) => {
-      options?.signal?.addEventListener("abort", () => reject(options.signal?.reason), {
-        once: true,
-      })
-    })
-  }
-
-  interrupt(): Promise<void> {
-    this.interrupts += 1
-    return Promise.resolve()
-  }
-}
 
 test("a prompt that outlives its turn limit is interrupted and fails terminally", async () => {
   const api = new HungTurn()

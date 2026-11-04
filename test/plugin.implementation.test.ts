@@ -45,11 +45,7 @@ import {
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
-import {
-  ANCHOR_TITLE_SUFFIX,
-  anchorTitle,
-  MAX_ANCHOR_STARTS,
-} from "../src/opencode/locationAnchor.ts"
+import { anchorTitle, MAX_ANCHOR_STARTS } from "../src/opencode/locationAnchor.ts"
 import { anchorFailureNotice, setupMakina } from "../src/opencode/plugin.ts"
 import { MAX_TASK_TOUCHES } from "../src/plan.ts"
 import {
@@ -66,14 +62,15 @@ import {
   startMakina,
 } from "../src/plugin.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
-import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
+import { AnnouncingSessions } from "./announcingSessions.ts"
+import { CommandSessions, REPAIR_ORCHESTRATOR_TITLE, RESULT_SLUG } from "./commandSessions.ts"
 import { completeReport } from "./developerReport.ts"
 import { assignEnv, withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, removeFixtures, scratchDirectories } from "./execution.ts"
+import { LockSnapshotSessions } from "./lockSnapshotSessions.ts"
 import { neutralView } from "./neutralSession.ts"
 import { makinaHost, pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
-import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
 
 /**
@@ -99,16 +96,8 @@ const PLAIN_ARCHITECTURE =
   "# Architecture\n\n## Invariants\n\nNone — no shared invariants.\n\n## State\n\nNone — no state.\n\n## Untrusted inputs\n\nNone — no input.\n"
 /** The baseline preflight an implementation-ready plan declares, matching {@link READY_ARCHITECTURE}. */
 const READY_PREFLIGHT = 'preflight_checks: [{name: baseline, command: "git diff --check"}]\n'
-/** Title of the coordinator every repair, automatic or requested, spawns. */
-const REPAIR_ORCHESTRATOR_TITLE = "Repair orchestrator: Makina repair"
-/** Title prefixes of the repair roles the coordinator drives; the host appends the model. */
-const REPAIR_ROLE_TITLES = [
-  ["Architect: Makina repair", "architect"],
-  ["Architect review: Makina repair", "reviewer"],
-] as const
 
 const EXPECTED_ROLE_CHILDREN = 4
-const RESULT_SLUG = "0001-result"
 const AUTO_RESUME_POLLS = 200
 const AUTO_RESUME_POLL_MS = 25
 /** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */
@@ -186,374 +175,6 @@ checks: [{name: whitespace, command: "git diff --check"}]
   )
   await initTestRepository(root)
   await commitAll(root, "chore: fixture")
-}
-
-class CommandSessions {
-  readonly children: Record<string, unknown>[] = []
-  readonly notices: Record<string, unknown>[] = []
-  readonly parentPrompts: string[] = []
-  readonly interrupted: string[] = []
-  readonly parentInputs: Record<string, unknown>[] = []
-  readonly parentReplies: string[] = []
-  /** Every role-session prompt input, including forwarded request attachments. */
-  readonly childInputs: Record<string, unknown>[] = []
-  readonly reports: string[] = []
-  /** Location anchor sessions, kept apart from role children. */
-  readonly anchors: Record<string, unknown>[] = []
-  /** Live status sessions the run opened for its host sweeps. */
-  readonly statusSessions: Record<string, unknown>[] = []
-  readonly anchorPrompts: string[] = []
-  readonly anchorInterrupts: string[] = []
-  readonly removedAnchors: string[] = []
-  /** How many anchors were already removed when each framed final report arrived. */
-  readonly removedAnchorsAtReports: number[] = []
-  /** When set, every anchor creation fails, as on a host refusing new sessions. */
-  failAnchorCreation = false
-  /** Runs when a repair orchestrator is spawned, such as an automatic repair of a failed run. */
-  onRepair?: () => void | Promise<void>
-  /** Replies for repair architect and review architect turns; unset, they get the default reply. */
-  repairWorker?: (role: "architect" | "reviewer") => Promise<string>
-  private readonly queuedNotices: string[] = []
-  private readonly reportWaiters: Array<(text: string) => void> = []
-  private readonly noticeWaiters: Array<() => void> = []
-  failAdmission = false
-  /** When set, the parent's session lookup hangs until cancelled and calls this once it is issued. */
-  hangParentLookup?: () => void
-  /** When set, the parent's session lookup fails, as a host outage would. */
-  failParentLookup = false
-  /** When set, the parent's session lookup reports the session deleted (a classified absence). */
-  parentDeleted = false
-  onDevelop?: () => void | Promise<void>
-  /** When set, the parent's informational activity milestones fail, as during a host unload. */
-  failActivity = false
-  /** Runs once, when a preflight milestone is delivered: the admission is then in flight. */
-  onPreflight?: () => void | Promise<void>
-  taskTool?: ToolInfo | MakinaTool
-  private readonly turns = new Map<string, unknown[]>([["parent", []]])
-  private readonly directories = new Map<string, string>()
-  private readonly actorTurns = new Map<string, Promise<void>>()
-  private readonly actorSignals = new Map<string, AbortController>()
-
-  /** Place a session in another folder, such as one outside Git. */
-  locate(sessionId: string, directory: string): void {
-    this.directories.set(sessionId, directory)
-  }
-
-  private admissionUnavailable(): boolean {
-    return this.failAdmission
-  }
-
-  private anchorCreationUnavailable(): boolean {
-    return this.failAnchorCreation
-  }
-
-  async create(input?: Record<string, unknown>): Promise<{ id: string }> {
-    // A host sweep's live status session: held like an anchor, never a role.
-    if (String(input?.title).startsWith(`Makina ${RESULT_SLUG} · `)) {
-      this.statusSessions.push(input ?? {})
-      return { id: `status-${this.statusSessions.length}` }
-    }
-    if (String(input?.title).endsWith(ANCHOR_TITLE_SUFFIX)) {
-      this.anchors.push(input ?? {})
-      if (this.anchorCreationUnavailable()) {
-        throw new Error("anchor creation unavailable")
-      }
-      return { id: `anchor-${this.anchors.length}` }
-    }
-    this.children.push(input ?? {})
-    if (String(input?.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)) {
-      await this.onRepair?.()
-    }
-    const id = `child-${this.children.length}`
-    this.turns.set(id, [])
-    this.directories.set(id, root)
-    return { id }
-  }
-
-  get(
-    input: { [SESSION_ID_FIELD]: string },
-    options?: { signal?: AbortSignal },
-  ): Promise<Record<string, unknown>> {
-    if (input.sessionID === "parent" && this.failParentLookup) {
-      return Promise.reject(new Error("host session lookup unavailable"))
-    }
-    if (input.sessionID === "parent" && this.parentDeleted) {
-      return Promise.reject(new Error("Session.NotFoundError: parent"))
-    }
-    let hang: (() => void) | undefined
-    if (input.sessionID === "parent") {
-      hang = this.hangParentLookup
-    } else {
-      hang = undefined
-    }
-    if (hang) {
-      const signal = options?.signal
-      return new Promise((_resolve, reject) => {
-        signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
-        hang()
-      })
-    }
-    return Promise.resolve({
-      location: { directory: this.directories.get(input.sessionID) ?? root },
-      model: { [PROVIDER_ID_KEY]: "test", id: "chosen" },
-    })
-  }
-
-  move(input: { [SESSION_ID_FIELD]: string; directory: string }): Promise<unknown> {
-    this.directories.set(input.sessionID, input.directory)
-    return Promise.resolve(undefined)
-  }
-
-  environment(): Promise<void> {
-    return Promise.resolve()
-  }
-
-  remove({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<void> {
-    if (!sessionID.startsWith("anchor-")) {
-      return Promise.reject(new Error("completed evidence must be retained"))
-    }
-    this.removedAnchors.push(sessionID)
-    return Promise.resolve()
-  }
-
-  /** Admit an anchor's or a status session's held turn; whether `sessionId` is one. */
-  private heldPrompt(sessionId: string, text: string): boolean {
-    if (sessionId.startsWith("anchor-")) {
-      this.anchorPrompts.push(text)
-    }
-    return sessionId.startsWith("anchor-") || sessionId.startsWith("status-")
-  }
-
-  async prompt(input: Record<string, unknown>): Promise<unknown> {
-    const sessionId = String(input.sessionID)
-    const text = String(input.text)
-    if (this.heldPrompt(sessionId, text)) {
-      return {}
-    }
-    if (sessionId === "parent") {
-      this.parentPrompts.push(text)
-      this.parentInputs.push(input)
-      if (text.includes("[makina final report")) {
-        this.reports.push(text)
-        this.removedAnchorsAtReports.push(this.removedAnchors.length)
-        for (const resolve of this.reportWaiters.splice(0)) {
-          resolve(text)
-        }
-      }
-      if (this.admissionUnavailable()) {
-        throw new Error("prompt admission unavailable")
-      }
-      this.turns.get("parent")?.push({ type: "user", content: [{ type: "text", text }] })
-      return {}
-    }
-    const messages = this.turns.get(sessionId)
-    if (!messages) {
-      throw new Error("unknown child")
-    }
-    this.childInputs.push(input)
-    const creation = this.children.find((_entry, index) => `child-${index + 1}` === sessionId)
-    if (!creation) {
-      throw new Error("missing child creation")
-    }
-    const directory = this.directories.get(sessionId)
-    if (!directory) {
-      throw new Error("missing effective child location")
-    }
-    if (
-      text.startsWith("You are the task orchestrator") ||
-      String(creation.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)
-    ) {
-      return this.admitTaskActor(sessionId, text, String(input.id), messages)
-    }
-    let reply = await this.repairReply(String(creation.title))
-    if (text.startsWith("You are the factory developer")) {
-      await this.onDevelop?.()
-      await mkdir(join(directory, "src"), { recursive: true })
-      await writeFile(join(directory, "src/result.ts"), "export const result = true\n")
-      this.onDevelop?.()
-      reply = JSON.stringify({
-        status: "COMPLETE",
-        summary: "Created src/result.ts; test -f src/result.ts pending host execution.",
-        attempted: ["Created src/result.ts for the configured host proof"],
-        reason: "",
-        failed: [],
-      })
-    }
-    const id = String(input.id)
-    messages.push({ id, type: "user", content: [{ type: "text", text }] })
-    messages.push({
-      id: `${id}-reply`,
-      type: "assistant",
-      content: [{ type: "text", text: reply }],
-    })
-    return { id }
-  }
-
-  /** A repair role's scripted reply, or the default acceptance for any other role. */
-  private repairReply(title: string): Promise<string> {
-    const role = REPAIR_ROLE_TITLES.find(([prefix]) => title.startsWith(prefix))?.[1]
-    if (role && this.repairWorker) {
-      return this.repairWorker(role)
-    }
-    return Promise.resolve('{"verdict":"ACCEPT","findings":[]}')
-  }
-
-  private admitTaskActor(
-    sessionId: string,
-    text: string,
-    id: string,
-    messages: unknown[],
-  ): Promise<unknown> {
-    messages.push({ id, type: "user", content: [{ type: "text", text }] })
-    const controller = new AbortController()
-    this.actorSignals.set(sessionId, controller)
-    const turn = runTaskModel({
-      sessionId,
-      prompt: text,
-      signal: controller.signal,
-      invoke: (owner, request, signal) => this.invokeTaskTool(owner, request, signal),
-    }).then((reply) => {
-      messages.push({
-        id: `${id}-reply`,
-        type: "assistant",
-        content: [{ type: "text", text: reply }],
-      })
-    })
-    this.actorTurns.set(sessionId, turn)
-    return Promise.resolve({ id })
-  }
-
-  private async invokeTaskTool(
-    sessionId: string,
-    input: unknown,
-    signal: AbortSignal,
-  ): Promise<TaskProgress> {
-    if (!this.taskTool) {
-      throw new Error("task tool is not registered")
-    }
-    const result = await this.taskTool.execute(input, {
-      [SESSION_ID_FIELD]: sessionId,
-      signal,
-      progress: () => Promise.resolve(),
-    } as unknown as ToolContext)
-    if (typeof result.content !== "string") {
-      throw new Error("expected task progress")
-    }
-    return JSON.parse(result.content) as TaskProgress
-  }
-
-  wait({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
-    return this.actorTurns.get(sessionID) ?? Promise.resolve(undefined)
-  }
-  context({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
-    return Promise.resolve(this.turns.get(sessionID) ?? [])
-  }
-  synthetic(input: Record<string, unknown>): Promise<unknown> {
-    const preflight = this.onPreflight
-    if (
-      preflight &&
-      input.sessionID === "parent" &&
-      String(input.text).includes("validating the plan")
-    ) {
-      this.onPreflight = undefined
-      Promise.resolve(preflight()).catch(() => undefined)
-    }
-    if (
-      input.sessionID === "parent" &&
-      this.failActivity &&
-      String(input.text).startsWith(ACTIVITY_FRAME_PREFIX)
-    ) {
-      return Promise.reject(new Error("activity delivery unavailable"))
-    }
-    this.notices.push(input)
-    for (const notify of this.noticeWaiters.splice(0)) {
-      notify()
-    }
-    // The real host drains queue inputs as new turns even when resume=false; steer joins the current turn.
-    if (input.sessionID === "parent" && input.delivery === "queue") {
-      this.queuedNotices.push(String(input.description))
-    }
-    return Promise.resolve({})
-  }
-
-  /** Model the main tool's completion followed by the host draining any standalone queue inputs. */
-  completeMainTurn(report: string): void {
-    this.parentReplies.push(report)
-    this.parentReplies.push(...this.queuedNotices.map((text) => `Noted: ${text}`))
-    this.queuedNotices.length = 0
-  }
-
-  /** Await a framed final report containing `text`, delivered by background work when it settles. */
-  waitForReportContaining(text: string): Promise<string> {
-    const delivered = this.reports.find((report) => report.includes(text))
-    if (delivered !== undefined) {
-      return Promise.resolve(delivered)
-    }
-    return new Promise((resolve) => {
-      const wait = (report: string): void => {
-        if (report.includes(text)) {
-          resolve(report)
-        } else {
-          this.reportWaiters.push(wait)
-        }
-      }
-      this.reportWaiters.push(wait)
-    })
-  }
-
-  /** The displayed text of the latest parent-conversation notice. */
-  lastNotice(): string | undefined {
-    const notices = this.notices.filter((notice) => notice.sessionID === "parent")
-    const last = notices.at(-1)
-    if (last === undefined) {
-      return undefined
-    }
-    return String(last.description)
-  }
-
-  /** Await a parent-conversation command notice whose displayed text contains `text`. */
-  waitForNoticeContaining(text: string): Promise<Record<string, unknown>> {
-    const matching = () =>
-      this.notices.find(
-        (notice) => notice.sessionID === "parent" && String(notice.description).includes(text),
-      )
-    return new Promise((resolve) => {
-      const check = (): void => {
-        const found = matching()
-        if (found) {
-          resolve(found)
-        } else {
-          this.noticeWaiters.push(check)
-        }
-      }
-      check()
-    })
-  }
-
-  /** Await the framed final report delivered after a background run settles. */
-  waitForReport(): Promise<string> {
-    const last = this.reports.at(-1)
-    if (last !== undefined) {
-      return Promise.resolve(last)
-    }
-    return new Promise((resolve) => this.reportWaiters.push(resolve))
-  }
-  /** When set, every interrupt confirmation waits for it, holding role cleanup open. */
-  heldInterrupts?: Promise<void>
-
-  async interrupt({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
-    if (sessionID.startsWith("status-")) {
-      return undefined
-    }
-    if (sessionID.startsWith("anchor-")) {
-      this.anchorInterrupts.push(sessionID)
-      return undefined
-    }
-    this.interrupted.push(sessionID)
-    this.actorSignals.get(sessionID)?.abort()
-    await this.heldInterrupts
-    return undefined
-  }
 }
 
 async function command(
@@ -640,7 +261,7 @@ test("the admission notice names the host's own progress view and stop command",
 
 test("implementation command is recorded before returning and never waits for factory work", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
   await implement.execute({
     [SESSION_ID_FIELD]: "parent",
@@ -658,7 +279,7 @@ test("implementation command is recorded before returning and never waits for fa
 
 test(`${STOP_PLAN_COMMAND_TEXT.name} writes the kill-switch marker for the requested run`, async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { stop } = await command(api)
   const release = await acquireLock(root, RESULT_SLUG)
   try {
@@ -681,7 +302,7 @@ test(`${STOP_PLAN_COMMAND_TEXT.name} writes the kill-switch marker for the reque
 
 test(`a bare ${STOP_PLAN_COMMAND_TEXT.name} shows its usage without a host lookup or stop marker`, async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { stop } = await command(api)
   // Any session-directory lookup would fail and turn the notice into a stop failure.
   api.failParentLookup = true
@@ -707,7 +328,7 @@ test(`a bare ${STOP_PLAN_COMMAND_TEXT.name} shows its usage without a host looku
 
 test(`${STOP_PLAN_COMMAND_TEXT.name} refuses when no run is active`, async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { stop } = await command(api)
   await stop.execute({
     [SESSION_ID_FIELD]: "parent",
@@ -723,7 +344,7 @@ test(`${STOP_PLAN_COMMAND_TEXT.name} refuses when no run is active`, async () =>
 
 test("host-managed implementation tool keeps role packets out of the parent and returns a verified report", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { command: implement, tool } = await command(api)
   await implement.execute({
     [SESSION_ID_FIELD]: "parent",
@@ -769,7 +390,7 @@ test("host-managed implementation tool keeps role packets out of the parent and 
 
 test("visible progress during a running factory produces only its final main-chat reply, not deferred acknowledgements", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { command: implement, tool } = await command(api)
   await implement.execute({
     [SESSION_ID_FIELD]: "parent",
@@ -796,7 +417,7 @@ test("visible progress during a running factory produces only its final main-cha
 
 test("a failed final report delivery does not change the verified outcome", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { command: implement, tool } = await command(api)
   await implement.execute({
     [SESSION_ID_FIELD]: "parent",
@@ -817,7 +438,7 @@ test("a failed final report delivery does not change the verified outcome", asyn
 
 test("disabled inherited models refuse without spawning or mutating the repository", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   const { command: implement, tool } = await command(api, false)
   await implement.execute({
@@ -836,7 +457,7 @@ test("disabled inherited models refuse without spawning or mutating the reposito
 
 test("an invalid auto-resume target is labelled a refusal, not a failure", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   await writeFile(join(root, ".makina/factory.toml"), "concurrency = = 2\n")
   await command(api)
@@ -854,7 +475,7 @@ test.each([
   { plan: "1", config: "concurrency = = 2\n", cause: "factory.toml is not valid TOML" },
 ])("the factory tool refuses before admission: $cause", async ({ plan, config, cause }) => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   if (config !== undefined) {
@@ -870,7 +491,7 @@ test.each([
   { plan: "1", config: "concurrency = = 2\n" },
 ])("a refused factory start answers as a failed result: $plan", async ({ plan, config }) => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   if (config !== undefined) {
     await writeFile(join(root, ".makina/factory.toml"), config)
@@ -886,7 +507,7 @@ test.each([
 
 test("failed command admission cannot start a hidden factory run", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   api.failAdmission = true
   const { command: implement } = await command(api)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
@@ -907,7 +528,7 @@ test.each([{}, { plan: "" }, { plan: 1 }])(
   "factory tool refuses malformed input %j",
   async (input) => {
     await repository()
-    const api = new CommandSessions()
+    const api = new CommandSessions(() => root)
     const { tool } = await command(api)
     expect(await executeFactory(tool, { input })).toBe(
       "Makina factory refused to start: plan is required",
@@ -918,7 +539,7 @@ test.each([{}, { plan: "" }, { plan: 1 }])(
 
 test("an already interrupted factory tool does not start work or mutate Git", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   const controller = new AbortController()
   controller.abort()
@@ -932,7 +553,7 @@ test("an already interrupted factory tool does not start work or mutate Git", as
 
 test("a tool-call interruption does not abort the background run or discard its landing", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   const controller = new AbortController()
   api.onDevelop = () => controller.abort()
@@ -946,7 +567,7 @@ test("a tool-call interruption does not abort the background run or discard its 
 
 test("a background implementation run holds a location anchor in its invoking conversation until it settles", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   let heldWhileRunning = false
   api.onDevelop = async () => {
@@ -974,7 +595,7 @@ test("a background implementation run holds a location anchor in its invoking co
 
 test("an auto-resumed run holds a new location anchor and releases it before its final report", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   await command(api)
@@ -989,7 +610,7 @@ test("an auto-resumed run holds a new location anchor and releases it before its
 
 test("a host that can neither move a session nor anchor a location registers every tool before every command and still reports a run", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { host, registrations, tools, commands } = makinaHost(neutralView(api), root)
   disposers.add(await startMakina(host))
   expect(registrations).toEqual([
@@ -1027,7 +648,7 @@ test("a host that can neither move a session nor anchor a location registers eve
 
 test("unload removes every tool it installed, after the runs have drained", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { host, tools } = makinaHost(neutralView(api), root)
   const unload = await startMakina(host)
   expect(tools.size).toBeGreaterThan(0)
@@ -1037,7 +658,7 @@ test("unload removes every tool it installed, after the runs have drained", asyn
 
 test("a run whose location cannot be anchored still completes and tells the conversation why", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   api.failAnchorCreation = true
   const { tool } = await command(api)
   expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
@@ -1054,7 +675,7 @@ test("a run whose location cannot be anchored still completes and tells the conv
 test("a run that settles failed is repaired automatically in its conversation until a stop ends the repair", async () => {
   // A proof no work can pass fails the run once its retries are spent.
   await repository(FAILING_PROOF_SETTINGS)
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   let repairs = 0
   api.onRepair = async () => {
@@ -1076,7 +697,7 @@ test("a run that settles failed is repaired automatically in its conversation un
 
 test("a manual start is refused while an automatic repair owns the failed run", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   await mkdir(slugDir(root, RESULT_SLUG), { recursive: true })
@@ -1093,7 +714,7 @@ test("a manual start is refused while an automatic repair owns the failed run", 
 
 test("a plugin reload during an automatic repair leaves a marker the next instance continues", async () => {
   await repository(FAILING_PROOF_SETTINGS)
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool, dispose } = await command(api)
   let repairs = 0
   const unloaded = Promise.withResolvers<void>()
@@ -1124,7 +745,7 @@ const REPAIR_INTERRUPT_POLL = { attempts: 400, intervalMs: 5 }
 
 test("each reload that interrupts an automatic repair adds one attempt to its marker", async () => {
   await repository(FAILING_PROOF_SETTINGS)
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   let disposeInstance: () => Promise<void> = () => Promise.resolve()
   let interruptions = 0
   const disposals: Promise<void>[] = []
@@ -1166,7 +787,7 @@ test("each reload that interrupts an automatic repair adds one attempt to its ma
 
 test("a failed run no instance repairs is adopted on the next load unless its repair was stopped", async () => {
   await repository(FAILING_PROOF_SETTINGS)
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool, dispose } = await command(api)
   let repairs = 0
   api.onRepair = async () => {
@@ -1197,7 +818,7 @@ test("a failed run is repaired automatically, resumed, and reported once, when i
     preflight: READY_PREFLIGHT,
     architecture: READY_ARCHITECTURE,
   })
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool, tools } = await command(api)
   const recovery = tools.get("repair")
   if (!recovery) {
@@ -1255,7 +876,7 @@ test("a start refused for a defect of the plan is repaired automatically, then s
     architecture: READY_ARCHITECTURE,
   })
   await commitBroadTouches()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   api.repairWorker = async (role) => {
     if (role === "reviewer") {
@@ -1290,7 +911,7 @@ test("a stopped repair of a refused start reports the refusal and the stop witho
   await repository()
   await commitBroadTouches()
   const before = await gitOk(root, ["rev-parse", "HEAD"])
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   api.onRepair = () => requestStop(root, RESULT_SLUG, "dashboard")
   expect(await executeFactory(tool)).toContain("Makina is repairing the plan automatically")
@@ -1306,7 +927,7 @@ test("a stopped repair of a refused start reports the refusal and the stop witho
 
 test("a dashboard stop request stops the background run and resume completes", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   api.onDevelop = () => requestStop(root, RESULT_SLUG, "dashboard")
   expect(await executeFactory(tool)).toContain("stopped safely:")
@@ -1317,7 +938,7 @@ test("a dashboard stop request stops the background run and resume completes", a
 
 test("a plugin unload names the interruption and the next plugin instance auto-resumes it", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   api.onDevelop = unloadFixtureRun
   const report = await executeFactory(tool)
@@ -1349,7 +970,7 @@ test("a plugin unload names the interruption and the next plugin instance auto-r
 
 test("a successor waits for an unloaded predecessor still draining here, then resumes the run", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   // Stand in for the predecessor: its run is aborted for the unload but has not settled yet.
   const draining = Promise.withResolvers<string>()
@@ -1369,7 +990,7 @@ test("a successor waits for an unloaded predecessor still draining here, then re
 
 test("an unload during auto-resume admission keeps the marker for the next plugin instance", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   // The resuming instance unloads while its preflight is in flight, so admission sees the unload.
   api.onPreflight = async () => {
@@ -1392,7 +1013,7 @@ test("an unload during auto-resume admission keeps the marker for the next plugi
 
 test("a user stop whose concurrent failure mentions an unload is never auto-resumed", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   api.onDevelop = () => requestStop(root, RESULT_SLUG, "dashboard")
   expect(await executeFactory(tool)).toContain("stopped safely:")
@@ -1416,7 +1037,7 @@ test("a user stop whose concurrent failure mentions an unload is never auto-resu
 
 test("an unload notice with activity warnings drops the manual resume and keeps the warnings last", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   api.onDevelop = () => {
     api.failActivity = true
@@ -1437,9 +1058,6 @@ test("an unload notice with activity warnings drops the manual resume and keeps 
   await command(api)
   expect(await await resumedOutcome(interruptedOutcome)).toContain("completed: plan 0001-result")
 })
-
-/** Model-facing frame that opens every informational activity milestone. */
-const ACTIVITY_FRAME_PREFIX = "[makina activity"
 
 /** Displayed text that opens a run's host-reload interruption notice. */
 const RELOAD_INTERRUPTION = "was interrupted by a host plugin reload"
@@ -1502,7 +1120,7 @@ const resumeNotice = (api: CommandSessions) =>
 
 test("a refused auto-resume names its cause to the invoking conversation", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   await command(api, false)
   expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
@@ -1523,7 +1141,7 @@ test("a refused auto-resume names its cause to the invoking conversation", async
 
 test("an auto-resume refused for a defect of the plan is repaired instead of reported as refused", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   await commitBroadTouches()
   api.onRepair = () => requestStop(root, RESULT_SLUG, "dashboard")
@@ -1539,7 +1157,7 @@ test("an auto-resume refused for a defect of the plan is repaired instead of rep
 
 test("a refused implementation admission is durably recorded under its plan with the same reason", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   await writeFile(join(root, "stray.txt"), "uncommitted\n")
   await command(api)
@@ -1555,7 +1173,7 @@ test("a refused implementation admission is durably recorded under its plan with
 
 test("a factory-returned auto-resume refusal names its cause once", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   // A dirty tree makes the factory's admission return a refusal rather than throw.
@@ -1587,7 +1205,7 @@ test("a stop during a resumed run's preflight is reported as the stop, not a ref
     ),
   )
   await gitOk(root, ["commit", "-qam", "chore: hang the armed witness"])
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   await writeFile(armed, "")
   await command(api)
@@ -1603,7 +1221,7 @@ test("a stop during a resumed run's preflight is reported as the stop, not a ref
 
 test("an auto-resume whose lock stays held past its budget keeps the marker and tells the conversation", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const release = await acquireLock(root, RESULT_SLUG)
@@ -1625,7 +1243,7 @@ test("an auto-resume whose lock stays held past its budget keeps the marker and 
 
 test("an unload during an auto-resume lock retry delay ends the wait at once and keeps the marker", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const release = await acquireLock(root, RESULT_SLUG)
   try {
@@ -1645,7 +1263,7 @@ test("an unload during an auto-resume lock retry delay ends the wait at once and
 
 test("a failed auto-resume names its cause to the invoking conversation", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   // A host catalog outage makes the resumed admission throw a failure, not a refusal.
   await command(api, true, () => Promise.reject(new Error("catalog offline")))
@@ -1659,7 +1277,7 @@ test("a failed auto-resume names its cause to the invoking conversation", async 
 
 test("an exhausted auto-resume budget notifies the invoking conversation", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 3, reason: "test" })
   await command(api)
@@ -1670,7 +1288,7 @@ test("an exhausted auto-resume budget notifies the invoking conversation", async
 
 test("a malformed saved checkpoint clears its auto-resume marker instead of retrying forever", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await mkdir(join(root, ".makina/factory", RESULT_SLUG), { recursive: true })
   await writeFile(join(root, ".makina/factory", RESULT_SLUG, "state.json"), "{")
   writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 0, reason: "test" })
@@ -1681,7 +1299,7 @@ test("a malformed saved checkpoint clears its auto-resume marker instead of retr
 
 test("an unreadable saved checkpoint keeps its auto-resume marker and logs its cause", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   // A directory where the checkpoint file belongs fails its read with EISDIR, which is not a missing record.
   await mkdir(join(root, ".makina/factory", RESULT_SLUG, "state.json"), { recursive: true })
   writeAutoResumeMarker(root, RESULT_SLUG, { at: Date.now(), attempts: 0, reason: "test" })
@@ -1699,7 +1317,7 @@ test("an unreadable saved checkpoint keeps its auto-resume marker and logs its c
 
 test("a resume held by the run lock logs an unreadable checkpoint's cause and keeps its marker", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const checkpoint = join(root, ".makina/factory", RESULT_SLUG, "state.json")
   // The invoking session lookup runs after the resume read the checkpoint and before the held notice rereads it.
@@ -1735,7 +1353,7 @@ test("a resume held by the run lock logs an unreadable checkpoint's cause and ke
 
 test("a host opened in a checkout subdirectory auto-resumes the run saved at the repository root", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   // The invoking conversation lives in that subdirectory, so its location adopts the run.
@@ -1749,7 +1367,7 @@ test("a host opened in a checkout subdirectory auto-resumes the run saved at the
 
 test("only the invoking conversation's location adopts an interrupted run, not a task worktree's", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   // A worktree location's instance would be evicted once its task lands, unloading the run again.
@@ -1767,7 +1385,7 @@ test("only the invoking conversation's location adopts an interrupted run, not a
 
 test("a plugin load ignores saved runs that no unload marked for resume", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   clearAutoResumeMarker(root, RESULT_SLUG)
   const lines: string[] = []
@@ -1779,7 +1397,7 @@ test("a plugin load ignores saved runs that no unload marked for resume", async 
 
 test("a factory worktree does not adopt an interrupted run whose invoking session cannot be read", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   api.failParentLookup = true
@@ -1794,7 +1412,7 @@ test("a factory worktree does not adopt an interrupted run whose invoking sessio
 
 test("a subdirectory of the checkout root adopts an interrupted run whose invoking session was deleted and names that loss", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   api.parentDeleted = true
@@ -1807,7 +1425,7 @@ test("a subdirectory of the checkout root adopts an interrupted run whose invoki
 
 test("a subdirectory of the checkout root does not adopt an interrupted run when the invoking session lookup fails for another reason", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   api.failParentLookup = true
@@ -1854,7 +1472,7 @@ async function spendAllButOneReload(api: CommandSessions): Promise<void> {
 
 test("a run interrupted by every host reload delivers one final report once the attempt budget is spent", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await spendAllButOneReload(api)
   const third = await reloadInterruptedAgain(api)
   api.onDevelop = undefined
@@ -1873,7 +1491,7 @@ test("a run interrupted by every host reload delivers one final report once the 
 
 test("a failed final report after the last reload keeps the marker so the next instance reports the skip", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await spendAllButOneReload(api)
   // The host is unloading, so the exhausted run's final report cannot be admitted.
   api.onDevelop = () => {
@@ -1898,7 +1516,7 @@ test("a failed final report after the last reload keeps the marker so the next i
 
 test("auto-resume waits for a predecessor's run lock and starts once it is released", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const release = await acquireLock(root, RESULT_SLUG)
@@ -1923,7 +1541,7 @@ test("auto-resume waits for a predecessor's run lock and starts once it is relea
 
 test("a stop requested while the unloaded predecessor drains cancels its auto-resume", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const children = api.children.length
@@ -1955,7 +1573,7 @@ test("a stop requested while the unloaded predecessor drains cancels its auto-re
 
 test("auto-resume retries a stale lock whose owner is unreadable instead of clearing the marker", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const lock = join(root, ".makina/factory", RESULT_SLUG, "run.lock")
@@ -1977,7 +1595,7 @@ test("auto-resume retries a stale lock whose owner is unreadable instead of clea
 
 test("auto-resume judges the checkpoint only after a still-running predecessor releases its lock", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const statePath = join(root, ".makina/factory", RESULT_SLUG, "state.json")
@@ -2012,7 +1630,7 @@ test("auto-resume judges the checkpoint only after a still-running predecessor r
 
 test("unload keeps the worker raw-shell restriction until its aborted run has drained", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const plugin = await command(api)
   const worker = "restricted-worker"
   let disposing: Promise<void> | undefined
@@ -2063,7 +1681,7 @@ test("unload keeps the worker raw-shell restriction until its aborted run has dr
 
 test("the implementation tool refuses an in-repository directory that is not a published plan", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   await cp(join(root, "docs/plans/0001-result"), join(root, "drafts/0001-result"), {
     recursive: true,
@@ -2091,14 +1709,14 @@ test("a symlinked published plan entry is not refused as unpublished", async () 
   await rm(published, { recursive: true })
   await symlink("../../store/0001-result", published)
   await commitAll(root, "chore: link the published plan")
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   expect(await executeFactory(tool)).not.toContain("requires the published plan")
 })
 
 test("another plugin instance's unload leaves this instance's background run running", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const other = await command(api)
   // Set up last, so the role task tool the fake sessions call belongs to this instance.
   const { tool } = await command(api)
@@ -2116,7 +1734,7 @@ test("another plugin instance's unload leaves this instance's background run run
 
 test("an unloaded plugin abandons a pending lock wait and keeps the marker", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const release = await acquireLock(root, RESULT_SLUG)
@@ -2136,7 +1754,7 @@ test("an unloaded plugin abandons a pending lock wait and keeps the marker", asy
 
 test("a model catalog outage refuses the run without claiming the model is unavailable", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   const { tool } = await command(api, true, () => Promise.reject(new Error("catalog offline")))
   const report = await executeFactory(tool)
@@ -2148,7 +1766,7 @@ test("a model catalog outage refuses the run without claiming the model is unava
 
 test("the verified final report is delivered as a framed message after the run settles", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
   const report = await api.waitForReport()
@@ -2158,7 +1776,7 @@ test("the verified final report is delivered as a framed message after the run s
 
 test("a refusal the factory returns reads like a thrown start refusal", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   // A dirty tree makes the factory's structural precheck return a refusal rather than throw.
   await writeFile(join(root, "stray.txt"), "uncommitted\n")
@@ -2171,7 +1789,7 @@ test("a refusal the factory returns reads like a thrown start refusal", async ()
 
 test("an existing run lock refuses a second tool execution without disturbing its owner", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   const release = await acquireLock(root, "0001-result")
   try {
@@ -2231,7 +1849,7 @@ const notAdmitted = (head: string) => ({
 test("a tool-call interruption during preflight refuses and cancels the pending preflight", async () => {
   await repository()
   await configureRoleModel()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const controller = new AbortController()
   const { tool } = await command(
     api,
@@ -2249,7 +1867,7 @@ test("a tool-call interruption during preflight refuses and cancels the pending 
 test("a plugin unload during preflight aborts the pending admission and refuses new starts", async () => {
   await repository()
   await configureRoleModel()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   let disposing: Promise<void> | undefined
   const plugin = await command(
     api,
@@ -2269,23 +1887,9 @@ test("a plugin unload during preflight aborts the pending admission and refuses 
   expect(await admissionTrace(api)).toEqual(notAdmitted(before))
 })
 
-/** Sessions whose first role-model announcement, sent once preflight admitted the run, calls a hook. */
-class AnnouncingSessions extends CommandSessions {
-  onModelsAnnounced?: () => void
-
-  override synthetic(input: Record<string, unknown>): Promise<unknown> {
-    const announced = this.onModelsAnnounced
-    if (announced && String(input.description).startsWith("Models:")) {
-      this.onModelsAnnounced = undefined
-      announced()
-    }
-    return super.synthetic(input)
-  }
-}
-
 test("an unload right after admission returns the run's own stop report, not a refusal", async () => {
   await repository()
-  const api = new AnnouncingSessions()
+  const api = new AnnouncingSessions(() => root)
   let disposing: Promise<void> | undefined
   const plugin = await command(api)
   api.onModelsAnnounced = () => {
@@ -2311,7 +1915,7 @@ test("an unload right after admission returns the run's own stop report, not a r
 
 test("an unload during auto-resume admission keeps the marker without starting the run", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   await interruptedRun(api)
   const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
   const children = api.children.length
@@ -2360,7 +1964,7 @@ async function unloadDuringResumedAdmission(
 
 test("a resumed run admitted while the plugin unloads tells the conversation it will resume", async () => {
   await repository()
-  const api = new AnnouncingSessions()
+  const api = new AnnouncingSessions(() => root)
   await unloadDuringResumedAdmission(api)
   // The first interruption plus the overtaken admission's own notice.
   expect(await eventually(() => reloadInterruptions(api).length === 2)).toBe(true)
@@ -2377,7 +1981,7 @@ test("a resumed run admitted while the plugin unloads tells the conversation it 
 
 test("a resumed run admitted while the plugin unloads reports finally when it cannot resume", async () => {
   await repository()
-  const api = new AnnouncingSessions()
+  const api = new AnnouncingSessions(() => root)
   // A stop that leaves no resumable checkpoint (here: none at all) gets its final report.
   const statePath = join(root, ".makina/factory", RESULT_SLUG, "state.json")
   await unloadDuringResumedAdmission(api, () => rmSync(statePath, { force: true }))
@@ -2392,7 +1996,7 @@ test("a resumed run admitted while the plugin unloads reports finally when it ca
 
 test("the implementation command refuses an unknown plan before admitting a model turn", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
   await implement.execute({
     [SESSION_ID_FIELD]: "parent",
@@ -2406,7 +2010,7 @@ test("the implementation command refuses an unknown plan before admitting a mode
 
 test("the implementation command refuses an invalid config or plan before admitting a model turn", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
   const run = () =>
     implement.execute({
@@ -2436,7 +2040,7 @@ test("the implementation command refuses an existing unpublished directory befor
   await cp(join(root, "docs/plans/0001-result"), join(root, "drafts/0001-result"), {
     recursive: true,
   })
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { command: implement } = await command(api)
   const plans = ["src", "drafts/0001-result"]
   await Promise.all(
@@ -2458,7 +2062,7 @@ test("the implementation command refuses an existing unpublished directory befor
 test("the implementation command refuses a session outside Git before admitting a model turn", async () => {
   await repository()
   const outside = await scratch()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   api.locate("parent", outside)
   const { command: implement } = await command(api)
   await implement.execute({
@@ -2489,7 +2093,7 @@ async function runCommand(
 test("bare command names report usage instead of admitting their name as an argument", async () => {
   await repository()
   await withStateHome(COMMAND_STATE_PREFIX, async () => {
-    const api = new CommandSessions()
+    const api = new CommandSessions(() => root)
     const { commands, dispose } = await command(api)
     try {
       await runCommand(commands, IMPLEMENT_COMMAND_NAME, { text: `/${IMPLEMENT_COMMAND_NAME}` })
@@ -2553,7 +2157,7 @@ test("a plugin unload cancels a background plan approval before anything lands",
   await withStateHome(COMMAND_STATE_PREFIX, async () => {
     await reviewedPlanningBranch()
     const base = await revParse(root, "HEAD")
-    const api = new CommandSessions()
+    const api = new CommandSessions(() => root)
     let unloading: Promise<void> | undefined
     let disposeInstance: (() => Promise<void>) | undefined
     const { commands, dispose } = await command(api, true, undefined, {
@@ -2593,38 +2197,14 @@ test("a plugin unload cancels a background plan approval before anything lands",
   })
 })
 
-/** Records the approval locks present at the instant the "started" notice reaches the host. */
-class LockSnapshotSessions extends CommandSessions {
-  /** Lock files seen when the started notice was delivered; undefined until then. */
-  locksAtStart?: string[]
-
-  private readonly controlDir: string
-
-  constructor(controlDir: string) {
-    super()
-    this.controlDir = controlDir
-  }
-
-  override synthetic(input: Record<string, unknown>): Promise<unknown> {
-    if (this.locksAtStart === undefined && String(input.text).includes("approval started")) {
-      // Synchronous, so the approval cannot register or dispose between the notice and the read.
-      let choice: string[]
-      if (existsSync(this.controlDir)) {
-        choice = readdirSync(this.controlDir).filter((name) => name.endsWith(".lock"))
-      } else {
-        choice = []
-      }
-      this.locksAtStart = choice
-    }
-    return super.synthetic(input)
-  }
-}
-
 test("an approval is registered with the kill switch before its started notice is sent", async () => {
   await repository()
   await withStateHome(COMMAND_STATE_PREFIX, async () => {
     await reviewedPlanningBranch()
-    const api = new LockSnapshotSessions(approvalControlDir(await repositoryIdentity(root)))
+    const api = new LockSnapshotSessions(
+      approvalControlDir(await repositoryIdentity(root)),
+      () => root,
+    )
     const logs: string[] = []
     const { commands, dispose } = await command(api, true, undefined, {
       setup: { log: (message: string) => logs.push(message) },
@@ -2651,7 +2231,7 @@ test("a failed approval cleanup step is logged without replacing the approval ou
   await withStateHome(COMMAND_STATE_PREFIX, async () => {
     await reviewedPlanningBranch()
     const controlDir = approvalControlDir(await repositoryIdentity(root))
-    const api = new CommandSessions()
+    const api = new CommandSessions(() => root)
     const logs: string[] = []
     let blocked = false
     const { commands, dispose } = await command(api, true, undefined, {
@@ -2699,7 +2279,7 @@ test("a legacy approval with no staged drafts reports failure, never a finished 
   await repository()
   await withStateHome(COMMAND_STATE_PREFIX, async (stateHome) => {
     await withEnv({ [MAKINA_DRAFTS_DIR_KEY]: join(stateHome, "drafts") }, async () => {
-      const api = new CommandSessions()
+      const api = new CommandSessions(() => root)
       const logs: string[] = []
       const { commands, dispose } = await command(api, true, undefined, {
         setup: { log: (message: string) => logs.push(message) },
@@ -2728,7 +2308,7 @@ test("a legacy approval selection refusal is reported before anything starts or 
   await withStateHome(COMMAND_STATE_PREFIX, async (stateHome) => {
     const drafts = join(stateHome, "drafts")
     await withEnv({ [MAKINA_DRAFTS_DIR_KEY]: drafts }, async () => {
-      const api = new CommandSessions()
+      const api = new CommandSessions(() => root)
       const { commands, dispose } = await command(api)
       try {
         await runCommand(commands, APPROVE_COMMAND_NAME, {
@@ -2761,7 +2341,7 @@ function planningOwnerRegistered(sessionId: string): boolean {
 test("a plan command refused outside Git registers no request", async () => {
   await repository()
   const outside = await scratch()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   api.locate("parent", outside)
   const { commands, dispose } = await command(api)
   try {
@@ -2779,7 +2359,7 @@ test("a plan command refused outside Git registers no request", async () => {
 
 test("a plan command whose admission fails after begin releases its attachments and owner registration", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { commands, dispose } = await command(api)
   try {
     api.failAdmission = true
@@ -2796,7 +2376,7 @@ test("a plan command whose admission fails after begin releases its attachments 
 
 test("a later plan command refused before begin keeps an admitted request's attachments and owner", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { commands, tools, dispose } = await command(api)
   const plan = tools.get("plan")
   if (!plan) {
@@ -2829,7 +2409,7 @@ test("a later plan command refused before begin keeps an admitted request's atta
 
 test("a rejected background run delivers a failure report that names its plan", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool } = await command(api)
   const checkpoint = join(root, ".makina/factory", RESULT_SLUG, "state.json")
   // A directory in the checkpoint's place makes the next checkpoint write, and so the run, reject.
@@ -2846,7 +2426,7 @@ test("a rejected background run delivers a failure report that names its plan", 
 
 test("a cancelled implement or repair tool abandons a hung session lookup at once", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { tool, tools } = await command(api)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   const implementCall = new AbortController()
@@ -2873,7 +2453,7 @@ test("a cancelled implement or repair tool abandons a hung session lookup at onc
 
 test("a plan command refused before admission keeps the conversation's retained discovery", async () => {
   await repository()
-  const api = new CommandSessions()
+  const api = new CommandSessions(() => root)
   const { commands, tools } = await command(api)
   const plan = tools.get("plan")
   if (!plan) {
@@ -2936,7 +2516,7 @@ test("a folder outside Git loads without an auto-resume skip diagnostic, since G
   const outside = await mkdtemp(join(fixtureScratchRoot(), "makina-outside-"))
   const logs: string[] = []
   try {
-    const { dispose } = await command(new CommandSessions(), true, undefined, {
+    const { dispose } = await command(new CommandSessions(() => root), true, undefined, {
       directory: outside,
       setup: { log: (message: string) => logs.push(message) },
     })
