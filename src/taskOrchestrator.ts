@@ -6,6 +6,7 @@ import {
 } from "./checkoutSnapshot.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
+import { CHILD_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
 import {
   branchLabel,
   finishTrackedSession,
@@ -481,7 +482,7 @@ async function orchestratorStage(task: TaskOrchestrator, stage: string): Promise
     `Task orchestrator: ${task.file ?? task.slug} — ${stage} · ${task.spawn.model}`,
   )
   await roleMilestone(task.api, task.parentId, `Task ${task.slug}: ${stage}.`, {
-    childSessionID: task.id,
+    [CHILD_SESSION_ID_KEY]: task.id,
     task: task.slug,
     role: "orchestrator",
     stage,
@@ -511,7 +512,7 @@ async function consultArchitect(
   const { api } = tracked
   const id = await spawnTrackedSession(tracked, {
     ...task.spawn,
-    parentID: task.id,
+    [PARENT_ID_KEY]: task.id,
     directory: task.worktree,
     title: `Architect: ${task.file ?? task.slug}`,
     model: task.architectModel,
@@ -631,7 +632,7 @@ async function finishTaskOrchestrator(
     task.api,
     task.parentId,
     `Task ${task.slug} ${stage}: ${outcome.detail}\n${excerpt(summary, MAX_ROLE_SUMMARY_CHARACTERS)}${(warnings.length > 0 && `\nTask activity warning(s): ${warnings.join("; ")}`) || ""}`,
-    { childSessionID: task.id, task: task.slug, role: "orchestrator", stage },
+    { [CHILD_SESSION_ID_KEY]: task.id, task: task.slug, role: "orchestrator", stage },
   )
 }
 

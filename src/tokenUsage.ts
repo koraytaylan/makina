@@ -54,7 +54,7 @@ function sumTokens(parts: Iterable<TokenTotals | undefined>): TokenTotals {
 
 /** A callback adding each reported delta to `holder[key]`, creating the tally on first use. */
 function tokenRecorder<K extends string>(
-  holder: { [key in K]?: TokenTotals },
+  holder: { [Key in K]?: TokenTotals },
   key: K,
 ): (delta: TokenTotals) => void {
   return (delta) => {

@@ -1,5 +1,10 @@
 /** Shared types for the Makina factory. */
 
+import {
+  INVOKING_SESSION_ID_KEY,
+  ORCHESTRATOR_SESSION_ID_KEY,
+  REVIEWER_SESSION_ID_KEY,
+} from "./externalKeys.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 
 type TaskKind = (typeof TASK_KINDS)[number]
@@ -284,9 +289,9 @@ export interface TaskCheckpoint {
   finishedAt?: number
   /** Tokens spent by this task's role sessions, cumulative across retries and resumes. */
   tokens?: TokenTotals
-  reviewerSessionID?: string
+  [REVIEWER_SESSION_ID_KEY]?: string
   /** Latest task coordinator; retries create a fresh conversation while retaining prior transcripts. */
-  orchestratorSessionID?: string
+  [ORCHESTRATOR_SESSION_ID_KEY]?: string
 }
 
 /** Persisted run snapshot used to resume work and drive the dashboard, not a plan record. */
@@ -309,7 +314,7 @@ export interface Checkpoint {
   /** Unix time in milliseconds, refreshed when saving a snapshot. */
   updatedAt: number
   /** Session that launched /makina-implement; reused by dashboard resume. */
-  invokingSessionID?: string
+  [INVOKING_SESSION_ID_KEY]?: string
   /** Why the last run stopped, preserved for the final report and dashboard. */
   stopReason?: string
   /** Last terminal failure detail, preserved for diagnosis outside the chat report. */

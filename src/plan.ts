@@ -5,6 +5,7 @@ import { parse as parseYaml } from "yaml"
 import { GATE_KEYS } from "./config.ts"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionContract.ts"
+import { MERGED_AS_KEY } from "./externalKeys.ts"
 import { isLockfile } from "./git.ts"
 import {
   frontmatterHeaderPattern,
@@ -1410,7 +1411,7 @@ function withFrontmatterBlock(
  * `status: done` and its landing commit as a quoted `merged_as` scalar.
  */
 function landedTaskUpdates(landingOid: string): Record<string, string> {
-  return { status: "done", merged_as: JSON.stringify(landingOid) }
+  return { status: "done", [MERGED_AS_KEY]: JSON.stringify(landingOid) }
 }
 
 export type { Frontmatter }

@@ -12,6 +12,7 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { removeBuildDirectory } from "./execution.ts"
+import { CHILD_SESSION_ID_KEY, INVOKING_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
 import {
   assertOwnedBranchCheckout,
   branchLabel,
@@ -301,7 +302,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
   const { deps, task, worktree, tstate, checkpoint } = context
   const model = resolvedRoleModel(deps.config, "orchestrator")
   const spawn: SpawnOptions = {
-    parentID: deps.invokingSessionID,
+    [PARENT_ID_KEY]: deps.invokingSessionID,
     title: `Task orchestrator: ${task.file}`,
     directory: deps.root,
     permissions: [
@@ -333,7 +334,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
   context.deps = {
     ...deps,
     api: taskRoleApi(deps.api, id),
-    invokingSessionID: id,
+    [INVOKING_SESSION_ID_KEY]: id,
     taskOrchestrator,
   }
   tstate.orchestratorSessionID = id
@@ -639,7 +640,7 @@ async function developTask(
   await taskStage(deps, stage)
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnTrackedSession(deps, {
-      parentID: invokingSessionID,
+      [PARENT_ID_KEY]: invokingSessionID,
       title: `${(role === "architect" && "Architect") || "Developer"}: ${task.file}${titleSuffix ?? ((role === "architect" && task.role !== "architect" && " — takeover") || "")}`,
       directory: worktree,
       permissions: implementationPermissions(role, plan, task),
@@ -667,7 +668,7 @@ async function developTask(
     invokingSessionID,
     `${choice2} ${task.id}:\n${excerpt(reply, MAX_ROLE_SUMMARY_CHARACTERS)}`,
     {
-      childSessionID: context.developerSessionId,
+      [CHILD_SESSION_ID_KEY]: context.developerSessionId,
       task: task.id,
       role,
       stage: "result",
@@ -1582,7 +1583,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   )
   const packet = `${taskReviewPacket(context, diff, instructions)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
   const reviewerSessionId = await spawnTrackedSession(deps, {
-    parentID: invokingSessionID,
+    [PARENT_ID_KEY]: invokingSessionID,
     title: `Reviewer: ${task.file}`,
     directory: worktree,
     permissions: reviewerRules(plan),
@@ -1705,7 +1706,12 @@ async function announceTaskVerdict(
     deps.api,
     deps.invokingSessionID,
     `Task ${task.id}: ${verdict.verdict} (${verdict.findings.length} findings).`,
-    { childSessionID: sessionId, task: task.id, role: "reviewer", verdict: verdict.verdict },
+    {
+      [CHILD_SESSION_ID_KEY]: sessionId,
+      task: task.id,
+      role: "reviewer",
+      verdict: verdict.verdict,
+    },
   )
   return verdict
 }

@@ -2,6 +2,7 @@ import { loadFactoryConfig } from "./config.ts"
 import { settleAll } from "./dispose.ts"
 import { draftRepairScope } from "./draftRepair.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import {
   finishTrackedSession,
   spawnTrackedSession,
@@ -119,7 +120,7 @@ class RepairAgents {
       run.cancellation.signal.throwIfAborted()
       await admitSessionPrompt(this.api, {
         ...input.prompt,
-        sessionID: input.sessionID,
+        [SESSION_ID_FIELD]: input.sessionID,
         delivery: input.delivery ?? "steer",
         text: `${input.prompt.text ?? ""}\n\n${repairSpawnNotice(run.child, this.toolCalling)}`,
       })
@@ -199,7 +200,7 @@ class RepairAgents {
       throw await refusedRepairWithRecord(run.root, { request: run.prompt.text }, error)
     }
     run.spawn = {
-      parentID: parentId,
+      [PARENT_ID_KEY]: parentId,
       title: "Repair orchestrator: Makina repair",
       directory: checkoutOf(run),
       model: models.orchestrator,

@@ -19,6 +19,12 @@ import type { ModelRole } from "./config.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"
+import {
+  CHILD_SESSION_ID_KEY,
+  PARENT_ID_KEY,
+  PROMPT_ID_KEY,
+  SESSION_ID_FIELD,
+} from "./externalKeys.ts"
 import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
 import { checkoutOnlyVariables, confinesToCheckout, readableTreeRules } from "./roleCheckoutOnly.ts"
@@ -36,19 +42,22 @@ interface SessionApi {
    */
   create: (input: SessionSpec, options?: { signal?: AbortSignal }) => Promise<{ id: string }>
   /** Read the session facts core uses: its id, bound directory and model reference. */
-  get: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<SessionInfo>
+  get: (
+    input: { [SESSION_ID_FIELD]: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<SessionInfo>
   /** The host's model grammar: local syntax checks for role and main-chat model references. */
   readonly modelGrammar: ModelGrammar
   /** Whether `create` binds the session to its directory, so no `move` is needed to place it. */
   readonly bindsCheckoutAtCreate?: boolean
   /** Keep task slugs and current stages visible in the host's subagent list. */
   update?: (
-    input: { sessionID: string; title: string },
+    input: { [SESSION_ID_FIELD]: string; title: string },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Linked children inherit the parent location; move them before admitting work. */
   move?: (
-    input: { sessionID: string; directory: string; delivery?: "steer" | "queue" },
+    input: { [SESSION_ID_FIELD]: string; directory: string; delivery?: "steer" | "queue" },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Adapter-provided capability; no host session API is assumed to have it. */
@@ -58,7 +67,7 @@ interface SessionApi {
      * (see confinesToCheckout) confines its reads there too.
      */
     input: {
-      sessionID: string
+      [SESSION_ID_FIELD]: string
       variables: Record<string, string>
       checkout: string
       checkoutOnly?: boolean
@@ -66,16 +75,19 @@ interface SessionApi {
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Remove the adapter's variables only after the role has stopped. */
-  clearEnvironment?: (input: { sessionID: string }) => Promise<void>
+  clearEnvironment?: (input: { [SESSION_ID_FIELD]: string }) => Promise<void>
   /**
    * Delete a child role session whose setup failed (see discardFailedRoleSession);
    * finished roles are retained for inspection (see finishRoleSession).
    */
-  remove: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<void>
+  remove: (
+    input: { [SESSION_ID_FIELD]: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<void>
   /** Admit a prompt; callers must wait separately for the assistant's completed turn. */
   prompt: (
     input: {
-      sessionID: string
+      [SESSION_ID_FIELD]: string
       text: string
       id?: string
       delivery?: "steer" | "queue"
@@ -83,20 +95,23 @@ interface SessionApi {
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
   /** Wait for the session's current turn to finish before extracting a reply. */
-  wait: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => Promise<unknown>
+  wait: (
+    input: { [SESSION_ID_FIELD]: string },
+    options?: { signal?: AbortSignal },
+  ) => Promise<unknown>
   /** Read conversation messages in chronological order for prompt-aligned extraction. */
   context: (
-    input: { sessionID: string },
+    input: { [SESSION_ID_FIELD]: string },
     options?: { signal?: AbortSignal },
   ) => Promise<readonly TranscriptMessage[]>
   /** Adapter-observed admission evidence, never a model claim or a host session API method. */
-  ownsCompactedTurn?: (input: { sessionID: string; promptID: string }) => boolean
+  ownsCompactedTurn?: (input: { [SESSION_ID_FIELD]: string; [PROMPT_ID_KEY]: string }) => boolean
   /** Whether the admission hook observed another request than the queried prompt for this session. */
   foreignAdmission?: SessionApi["ownsCompactedTurn"]
   /** Record a visible milestone without waking the orchestrator's model loop. */
   synthetic?: (
     input: {
-      sessionID: string
+      [SESSION_ID_FIELD]: string
       text: string
       description?: string
       metadata?: Record<string, string | number | boolean | null>
@@ -107,7 +122,7 @@ interface SessionApi {
   ) => Promise<unknown>
   /** Stop timed-out execution while retaining its transcript for inspection. */
   interrupt?: (
-    input: { sessionID: string; resume: boolean },
+    input: { [SESSION_ID_FIELD]: string; resume: boolean },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
 }
@@ -157,7 +172,7 @@ function sendSyntheticNotice(
     (signal) =>
       synthetic(
         {
-          sessionID: sessionId,
+          [SESSION_ID_FIELD]: sessionId,
           text: `${frame}\n${text}`,
           description: text,
           metadata: { source: "makina", ...metadata },
@@ -192,7 +207,7 @@ function notifier(
     await admitSessionPrompt(
       api,
       {
-        sessionID: sessionId,
+        [SESSION_ID_FIELD]: sessionId,
         text: `${REPORT_FRAME}\n\n${text}`,
         delivery,
       },
@@ -426,7 +441,7 @@ function describeHostError(error: unknown): string {
 /** Read the selected parent model without ever falling back to a catalog default. */
 async function selectedSessionModel(api: SessionApi, sessionId: string): Promise<string> {
   const info = await boundedHostRequest(
-    (signal) => api.get({ sessionID: sessionId }, { signal }),
+    (signal) => api.get({ [SESSION_ID_FIELD]: sessionId }, { signal }),
     HOST_REQUEST_TIMEOUT_MS,
   )
   if (info.model === undefined) {
@@ -602,7 +617,7 @@ async function taskSessionTitle(
   }
   try {
     await boundedHostRequest(
-      (signal) => update({ sessionID: sessionId, title }, { signal }),
+      (signal) => update({ [SESSION_ID_FIELD]: sessionId, title }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -716,7 +731,7 @@ function turnWindow(
 
 /** Explicit model, worktree location, and permissions for a host-created child role session. */
 interface SpawnOptions {
-  parentID: string
+  [PARENT_ID_KEY]: string
   title: string
   directory: string
   permissions: PermissionRule[]
@@ -800,7 +815,7 @@ async function discardFailedRoleSession(api: SessionApi, sessionId: string): Pro
   const failures: unknown[] = []
   try {
     await boundedHostRequest(
-      (signal) => api.remove({ sessionID: sessionId }, { signal }),
+      (signal) => api.remove({ [SESSION_ID_FIELD]: sessionId }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -852,7 +867,7 @@ async function prepareRoleSession(
     options.parentID,
     options.startedMessage ?? `${options.title} started on ${options.model} (${sessionId}).`,
     {
-      childSessionID: sessionId,
+      [CHILD_SESSION_ID_KEY]: sessionId,
       model: options.model,
       stage: "started",
     },
@@ -880,7 +895,7 @@ async function createRoleSession(api: SessionApi, options: SpawnOptions): Promis
 async function liveParentId(api: SessionApi, parentId: string): Promise<string | undefined> {
   try {
     await boundedHostRequest(
-      (signal) => api.get({ sessionID: parentId }, { signal }),
+      (signal) => api.get({ [SESSION_ID_FIELD]: parentId }, { signal }),
       HOST_REQUEST_TIMEOUT_MS,
     )
     return parentId
@@ -931,7 +946,7 @@ async function isolateRoleEnvironment(
     (signal) =>
       isolate(
         {
-          sessionID: sessionId,
+          [SESSION_ID_FIELD]: sessionId,
           variables,
           checkout: directory,
           checkoutOnly: confinesToCheckout(options.permissions),
@@ -945,7 +960,7 @@ async function isolateRoleEnvironment(
 async function disposeRoleEnvironment(api: SessionApi, sessionId: string): Promise<void> {
   clearVerification(sessionId)
   try {
-    await api.clearEnvironment?.({ sessionID: sessionId })
+    await api.clearEnvironment?.({ [SESSION_ID_FIELD]: sessionId })
   } finally {
     // The registry entry goes first, so a failing host call or dispose callback never leaks it.
     const dispose = roleEnvironments.get(api)?.get(sessionId)
@@ -967,7 +982,7 @@ async function sessionLocation(
   timeoutMs = HOST_REQUEST_TIMEOUT_MS,
 ): Promise<string> {
   const info = await boundedHostRequest(
-    (requestSignal) => api.get({ sessionID: sessionId }, { signal: requestSignal }),
+    (requestSignal) => api.get({ [SESSION_ID_FIELD]: sessionId }, { signal: requestSignal }),
     timeoutMs,
     "host session lookup timed out",
     signal,
@@ -1004,8 +1019,8 @@ async function moveSessionToDirectory(
   directory: string,
 ): Promise<void> {
   await boundedHostRequest(async (signal) => {
-    await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
-    await api.wait({ sessionID: sessionId }, { signal })
+    await move({ [SESSION_ID_FIELD]: sessionId, directory, delivery: "steer" }, { signal })
+    await api.wait({ [SESSION_ID_FIELD]: sessionId }, { signal })
     await verifySessionDirectory(api, sessionId, directory, signal)
   }, HOST_REQUEST_TIMEOUT_MS)
 }
@@ -1021,7 +1036,7 @@ async function verifySessionDirectory(
   directory: string,
   signal?: AbortSignal,
 ): Promise<void> {
-  const info = await api.get({ sessionID: sessionId }, { signal })
+  const info = await api.get({ [SESSION_ID_FIELD]: sessionId }, { signal })
   if (info.directory !== directory) {
     throw new Error(`refused: role child ${sessionId} did not move to ${directory}`)
   }
@@ -1037,7 +1052,7 @@ async function finishRoleSession(
   await interruptRole(api, sessionId, timeoutMs)
   await disposeRoleEnvironment(api, sessionId)
   await roleMilestone(api, parentId, "A role finished.", {
-    childSessionID: sessionId,
+    [CHILD_SESSION_ID_KEY]: sessionId,
     stage: "finished",
   })
 }
@@ -1051,7 +1066,7 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
   }
   try {
     await boundedHostRequest(
-      (signal) => interrupt({ sessionID: sessionId, resume: false }, { signal }),
+      (signal) => interrupt({ [SESSION_ID_FIELD]: sessionId, resume: false }, { signal }),
       timeoutMs,
     )
   } catch (error) {
@@ -1429,7 +1444,7 @@ function waitForTurn(
   return new Promise((resolve, reject) => {
     const next = (): void => {
       boundedHostRequest(
-        (signal) => api.wait({ sessionID: sessionId }, { signal }),
+        (signal) => api.wait({ [SESSION_ID_FIELD]: sessionId }, { signal }),
         timeoutMs,
         HOST_REQUEST_TIMEOUT_MESSAGE,
         cancellation,
@@ -1456,7 +1471,7 @@ async function readTurnMessages(
   }
   if (!state.baselineCaptured) {
     const before = await turnHostRequest(context, (requestSignal) =>
-      api.context({ sessionID: sessionId }, { signal: requestSignal }),
+      api.context({ [SESSION_ID_FIELD]: sessionId }, { signal: requestSignal }),
     )
     for (const message of before) {
       state.previousIds.add((message as Message).id)
@@ -1466,7 +1481,7 @@ async function readTurnMessages(
   if (!state.submitted) {
     const input: PromptInput = {
       ...options.attachments,
-      sessionID: sessionId,
+      [SESSION_ID_FIELD]: sessionId,
       id: state.admissionId,
       text,
     }
@@ -1485,7 +1500,7 @@ async function readTurnMessages(
     options.signal,
   )
   const messages = await turnHostRequest(context, (requestSignal) =>
-    api.context({ sessionID: sessionId }, { signal: requestSignal }),
+    api.context({ [SESSION_ID_FIELD]: sessionId }, { signal: requestSignal }),
   )
   const promptId = state.admitted?.id
   if (!promptId || messages.some((raw) => (raw as Message).id === promptId)) {
@@ -1529,7 +1544,7 @@ function compactedTurnMessages(
   if (compacted === -1 || messages.some((raw) => (raw as Message).type === "user")) {
     return messages
   }
-  const admission = { sessionID: context.sessionId, promptID: promptId }
+  const admission = { [SESSION_ID_FIELD]: context.sessionId, [PROMPT_ID_KEY]: promptId }
   if (!context.api.ownsCompactedTurn?.(admission)) {
     context.state.hiddenByCompaction = !context.api.foreignAdmission?.(admission)
     return messages

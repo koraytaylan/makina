@@ -10,6 +10,7 @@ import {
 import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { codePointPrefix } from "./excerpt.ts"
+import { INVOKING_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibility.ts"
 import { currentBranch, isAncestor, revParse, shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -332,7 +333,7 @@ interface FactoryDeps {
   root: string
   plan: Plan
   config: FactoryConfig
-  invokingSessionID: string
+  [INVOKING_SESSION_ID_KEY]: string
   /** How the host's model calls the core tools, which shapes the resume advice a stopped run reports. */
   toolCalling: ToolCalling
   /** Present only in the host-owned execution context of one task. */
@@ -552,7 +553,7 @@ function runArchitectScope<T, R>(deps: FactoryDeps, scope: ArchitectScope<T, R>)
       throw new IntegrationReviewStoppedError()
     }
     const sessionId = await spawnTrackedSession(deps, {
-      parentID: invokingSessionID,
+      [PARENT_ID_KEY]: invokingSessionID,
       title: scope.title,
       directory: scope.directory,
       readable: scope.readable,

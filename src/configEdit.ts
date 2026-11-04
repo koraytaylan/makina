@@ -8,6 +8,7 @@ import {
   parseFactoryConfig,
 } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { BASE_BRANCH_KEY, LAND_STRATEGY_KEY } from "./externalKeys.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "./record.ts"
 import type { FactoryConfig, LandStrategy } from "./types.ts"
@@ -17,8 +18,8 @@ class ConfigEditError extends Error {}
 
 /** Editor-owned top-level settings; omitted members preserve their current TOML values. */
 interface ConfigValues {
-  base_branch?: string
-  land_strategy?: LandStrategy
+  [BASE_BRANCH_KEY]?: string
+  [LAND_STRATEGY_KEY]?: LandStrategy
   concurrency?: number
 }
 

@@ -13,6 +13,7 @@ import {
   EXECUTION_FIXTURE_DIRECTORY,
   planRecordPrefix,
 } from "./executionContract.ts"
+import { PARENT_ID_KEY } from "./externalKeys.ts"
 import {
   finishTrackedSession,
   spawnTrackedSession,
@@ -1143,7 +1144,7 @@ class Planning {
       id = await spawnTrackedSession(
         { api, ...this.tracking },
         {
-          parentID: parent,
+          [PARENT_ID_KEY]: parent,
           title,
           directory,
           model: run.models[choice5],

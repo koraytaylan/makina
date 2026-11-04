@@ -6,6 +6,7 @@ import {
   restoreCheckout,
 } from "./checkoutSnapshot.ts"
 import { reviewEvidenceDir, reviewReceiptLedgerPath, saveCheckpoint } from "./checkpoint.ts"
+import { CHILD_SESSION_ID_KEY } from "./externalKeys.ts"
 import {
   blockingFindings,
   compactFindings,
@@ -1190,7 +1191,7 @@ async function announceIntegrationVerdict(
     deps.api,
     deps.invokingSessionID,
     `Integration round ${options.round}${choice9}: ${decision.verdict} (${decision.findings.length} findings).`,
-    { childSessionID: sessionId, role: "architect", verdict: decision.verdict },
+    { [CHILD_SESSION_ID_KEY]: sessionId, role: "architect", verdict: decision.verdict },
   )
   return decision
 }

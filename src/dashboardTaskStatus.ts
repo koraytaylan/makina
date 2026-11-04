@@ -1,11 +1,12 @@
 import type { WaveStatus, WaveTask } from "./dashboardWaves.ts"
+import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "./externalKeys.ts"
 import { formatDuration } from "./progress.ts"
 import { formatTokenTotal, type TokenTotals, totalTokens } from "./tokenUsage.ts"
 
 const STATUS_LABELS: Record<WaveStatus, string> = {
   todo: "○ todo",
-  in_progress: "▶ processing",
-  in_review: "◇ review",
+  [IN_PROGRESS_KEY]: "▶ processing",
+  [IN_REVIEW_KEY]: "◇ review",
   done: "✓ done",
   failed: "✗ failed",
   unknown: "? unknown",

@@ -1,5 +1,6 @@
 import { stopRequestReason } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "./sessions.ts"
 
@@ -18,7 +19,7 @@ function interruptSession(
     return Promise.resolve()
   }
   return boundedHostRequest(
-    (signal) => request({ sessionID: sessionId, resume: false }, { signal }),
+    (signal) => request({ [SESSION_ID_FIELD]: sessionId, resume: false }, { signal }),
     timeoutMs,
     `host interrupt for ${sessionId} timed out`,
   ).then(

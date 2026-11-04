@@ -4,6 +4,7 @@ import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME } from "./commandText.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts, matchDraftNames } from "./drafts.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import {
   gitOk,
   resolveRevision,
@@ -35,7 +36,7 @@ const PLAN_NAME_BOUNDARY = "[A-Za-z0-9_-]"
 interface AuthorDeps {
   api: SessionApi
   root: string
-  invokingSessionID: string
+  [INVOKING_SESSION_ID_KEY]: string
   objective: string
   /** Delivery for the authoring handoff prompt — the command's own delivery. */
   delivery?: "steer" | "queue"
@@ -58,7 +59,7 @@ async function startPlanAuthor(deps: AuthorDeps): Promise<void> {
   }
   await admitSessionPrompt(api, {
     ...planningAttachments(deps.attachments),
-    sessionID: invokingSessionID,
+    [SESSION_ID_FIELD]: invokingSessionID,
     text: planningCoordinator(objective, deps.toolCalling),
     delivery: deps.delivery ?? "steer",
   })

@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+import { CARGO_BUILD_TARGET_DIR_KEY, CARGO_TARGET_DIR_KEY, TMPDIR_KEY } from "./externalKeys.ts"
 import { sha256Hex } from "./sha256.ts"
 
 /** The cache directory Makina owns under the home directory. */
@@ -82,9 +83,9 @@ export async function executionEnvironment(worktree: string): Promise<{
   const scratch = await mkdtemp(join(directory, SCRATCH_PREFIX))
   return {
     variables: {
-      CARGO_TARGET_DIR: join(directory, "target"),
-      CARGO_BUILD_TARGET_DIR: join(directory, "target"),
-      TMPDIR: scratch,
+      [CARGO_TARGET_DIR_KEY]: join(directory, "target"),
+      [CARGO_BUILD_TARGET_DIR_KEY]: join(directory, "target"),
+      [TMPDIR_KEY]: scratch,
     },
     scratch,
     dispose: () => rm(scratch, { recursive: true, force: true }),

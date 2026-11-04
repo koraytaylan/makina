@@ -17,6 +17,7 @@ import {
   verifyDraftRepair,
 } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { PARENT_ID_KEY } from "./externalKeys.ts"
 import {
   finishAfterTurn,
   finishTrackedSession,
@@ -391,7 +392,7 @@ class RepairDriver implements TaskDriver {
   ): Promise<string> {
     const { parentId, models, brief, turns } = this.options
     const id = await spawnTrackedSession(this.trackedDeps(), {
-      parentID: parentId,
+      [PARENT_ID_KEY]: parentId,
       title: `Architect${(role === "reviewer" && " review") || ""}: Makina repair`,
       directory: this.checkout,
       model: models.architect,

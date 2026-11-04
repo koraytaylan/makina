@@ -16,6 +16,7 @@ import {
 } from "./checkpoint.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { printableExcerpt } from "./excerpt.ts"
+import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 
 const MAX_LISTED_SESSIONS = 20
 
@@ -327,7 +328,7 @@ function failedMarker(label: string, condition: string, cause: string): StopMark
 interface StopPlan {
   slug: string
   lockError?: string
-  invokingSessionID?: string
+  [INVOKING_SESSION_ID_KEY]?: string
   familyError?: string
 }
 
@@ -380,7 +381,7 @@ async function withRunFamily(root: string, plan: StopPlan): Promise<StopPlan> {
     if (checkpoint?.invokingSessionID === undefined) {
       return plan
     }
-    return { ...plan, invokingSessionID: checkpoint.invokingSessionID }
+    return { ...plan, [INVOKING_SESSION_ID_KEY]: checkpoint.invokingSessionID }
   } catch (error) {
     return { ...plan, familyError: plainFailureCause(error) }
   }

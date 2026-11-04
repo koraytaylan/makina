@@ -9,6 +9,7 @@ import {
   saveCheckpoint,
 } from "./checkpoint.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import {
   assertOwnedBranchCheckout,
   clearRunActivity,
@@ -635,7 +636,7 @@ async function initializeCheckpoint(
     integrationWorktree,
     startedAt: Date.now(),
     updatedAt: Date.now(),
-    invokingSessionID,
+    [INVOKING_SESSION_ID_KEY]: invokingSessionID,
     tasks: {},
   }
   if (

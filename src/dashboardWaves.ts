@@ -1,4 +1,5 @@
 import { taskStateLabel, taskTitleLabel } from "./dashboardTaskStatus.ts"
+import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "./externalKeys.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 import type { TaskStatus } from "./types.ts"
 
@@ -20,8 +21,8 @@ type UnresolvedReason = (typeof UNRESOLVED_REASONS)[number]
 /** Distinct monochrome glyphs; status never influences dependency ordering. */
 const WAVE_STATUS_GLYPHS: Record<WaveStatus, string> = {
   todo: "░",
-  in_progress: "▓",
-  in_review: "▒",
+  [IN_PROGRESS_KEY]: "▓",
+  [IN_REVIEW_KEY]: "▒",
   done: "█",
   failed: "×",
   unknown: "?",

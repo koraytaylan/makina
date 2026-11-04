@@ -1,6 +1,7 @@
 import { lstat, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { excerpt } from "./excerpt.ts"
+import { REVIEW_ID_KEY } from "./externalKeys.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
@@ -44,7 +45,7 @@ interface ReceiptLedger {
 
 /** A batch acceptance must acknowledge its exact host scope and supply bounded cross-cutting evidence. */
 interface IntegrationDecision extends Verdict {
-  review_id?: string
+  [REVIEW_ID_KEY]?: string
   summary?: string
   report?: string
 }
@@ -122,7 +123,7 @@ interface ReviewContext {
  * {@link RECEIPT_SUMMARY_BYTES} as a JSON string.
  */
 function validReceipt(
-  decision: { findings?: unknown; review_id?: unknown; summary?: unknown },
+  decision: { findings?: unknown; [REVIEW_ID_KEY]?: unknown; summary?: unknown },
   id: string,
 ): boolean {
   return (
@@ -158,7 +159,7 @@ function parseIntegrationDecision(text: string, id?: string): IntegrationDecisio
   if (!validReceipt(scoped, id)) {
     return null
   }
-  return { ...verdict, review_id: id, summary: scoped.summary as string }
+  return { ...verdict, [REVIEW_ID_KEY]: id, summary: scoped.summary as string }
 }
 
 /** Share of the code-unit limit kept on each shortening pass of an over-bound summary. */
@@ -416,7 +417,7 @@ async function rememberedDecision(
   if (summary === undefined) {
     return undefined
   }
-  const decision = { verdict: "ACCEPT" as const, findings: [], review_id: node.id, summary }
+  const decision = { verdict: "ACCEPT" as const, findings: [], [REVIEW_ID_KEY]: node.id, summary }
   if (!validReceipt(decision, node.id)) {
     return undefined
   }
@@ -489,7 +490,7 @@ async function receipt(
   }
   assertAcceptedReceipt(decision, node.id)
   const material = JSON.stringify({
-    review_id: node.id,
+    [REVIEW_ID_KEY]: node.id,
     start: node.start,
     end: node.end,
     input: node.evidence,
@@ -657,7 +658,13 @@ async function rejectedScope(
     context,
     `rejection-${node.id}.json`,
     JSON.stringify(
-      { review_id: node.id, start: node.start, end: node.end, input: node.evidence, decision },
+      {
+        [REVIEW_ID_KEY]: node.id,
+        start: node.start,
+        end: node.end,
+        input: node.evidence,
+        decision,
+      },
       null,
       2,
     ),
