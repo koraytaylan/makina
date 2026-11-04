@@ -314,6 +314,9 @@ function namesPath(haystack: string, needle: string): boolean {
   return false
 }
 
+/** The options `cd` takes before its directory: physical, logical, error and extended-attribute modes, and the end of options. */
+const CHANGE_DIRECTORY_OPTIONS: ReadonlySet<string> = new Set(["-L", "-P", "-e", "-@", "--"])
+
 /** The directories a command's relative words resolve against: the checkout, then each `cd` target. */
 function commandBases(words: readonly string[], cwd: string, home: string | undefined): string[] {
   const bases = [cwd]
@@ -321,7 +324,11 @@ function commandBases(words: readonly string[], cwd: string, home: string | unde
     if (!CHANGE_DIRECTORY_COMMANDS.has(word) || bases.length >= MAX_JUDGED_BASES) {
       return
     }
-    const target = words[index + 1]
+    let at = index + 1
+    while (at < words.length && CHANGE_DIRECTORY_OPTIONS.has(words[at] ?? "")) {
+      at += 1
+    }
+    const target = words[at]
     if (target === undefined) {
       bases.push(home ?? "/")
       return

@@ -198,6 +198,15 @@ describe("a Bash command that names protected state is refused before it runs", 
     expect(verdict.decision).toBe("deny")
   })
 
+  test("a change directory with an option word before its target still judges that target", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(
+      f,
+      `cd -P ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`,
+    )
+    expect(verdict.decision).toBe("deny")
+  })
+
   test("a command that changes directory more times than the screen judges is refused", async () => {
     const f = await fixture(ALLOW_ALL)
     const verdict = await bash(f, Array.from({ length: 40 }, () => "cd .").join(" && "))
