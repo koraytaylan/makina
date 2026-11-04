@@ -97,7 +97,7 @@ test("the model check accepts only <model>#<effort> and refuses every other refe
     expect(isRefusal(messages[index] ?? "")).toBe(true)
   })
   expect(messages[0]).toContain(
-    `write it as <model>${MODEL_EFFORT_SEPARATOR}<effort>, for example sonnet${MODEL_EFFORT_SEPARATOR}high`,
+    `write it as <model>${MODEL_EFFORT_SEPARATOR}<effort>, for example opus${MODEL_EFFORT_SEPARATOR}low, with effort low, medium, high, xhigh or max`,
   )
 })
 

@@ -48,10 +48,17 @@ export function parseClaudeModelReference(value: string): ClaudePin | undefined 
   return { model, effort }
 }
 
+/** The effort levels as a list in words: `low, medium or high`. */
+function effortListText(): string {
+  const last = CLAUDE_EFFORT_LEVELS.at(-1) ?? ""
+  return `${CLAUDE_EFFORT_LEVELS.slice(0, -1).join(", ")} or ${last}`
+}
+
 /** The refusal for a model reference outside the `<model>#<effort>` grammar, naming Claude. */
 export function claudeModelRefusal(value: string, role = "the model"): string {
+  const example = `${CLAUDE_MODEL_ALIASES[0]}${MODEL_EFFORT_SEPARATOR}${CLAUDE_EFFORT_LEVELS[0]}`
   return asRefusal(
-    `${role} "${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not a Claude Code model reference; write it as <model>${MODEL_EFFORT_SEPARATOR}<effort>, for example sonnet${MODEL_EFFORT_SEPARATOR}high, with effort low, medium, high, xhigh or max`,
+    `${role} "${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not a Claude Code model reference; write it as <model>${MODEL_EFFORT_SEPARATOR}<effort>, for example ${example}, with effort ${effortListText()}`,
   )
 }
 
