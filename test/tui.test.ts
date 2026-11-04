@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { CONFIG_COMMAND_NAME } from "../src/commandText.ts"
+import { CONFIG_COMMAND_NAME, LAND_STRATEGY_CONFIG_KEY } from "../src/commandText.ts"
 import { MODEL_ROLES, parseFactoryConfig, readFactoryConfigText } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -242,7 +242,7 @@ test("config picker writes only the confirmed changes and summarizes each settin
   expect(config.baseBranch).toBe("release")
   expect(config.concurrency).toBe(EDITED_CONCURRENCY)
   expect(config.landStrategy).toBe(defaults.landStrategy)
-  expect(text).not.toContain("land_strategy")
+  expect(text).not.toContain(LAND_STRATEGY_CONFIG_KEY)
   expect(h.alerts).toEqual([])
 })
 

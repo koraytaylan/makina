@@ -19,6 +19,7 @@ import {
 } from "../src/claude/register.ts"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
+import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -186,7 +187,7 @@ test("model-origin calls to the bridge tools are denied, while the mod and other
   const bridge = pluginMcpToolName("makina", BRIDGE_POLL_TOOL)
   const modOrigin = { plugin: "makina" }
   const denied = { deny: BRIDGE_DENY_MESSAGE }
-  const plan = pluginMcpToolName("makina", "makina_plan")
+  const plan = pluginMcpToolName("makina", MAKINA_PERMISSIONS.plan)
   const cases: [Promise<unknown>, unknown][] = [
     [toolCall(bridge, { plugin: "engine" }), denied],
     [toolCall(pluginMcpToolName("makina", BRIDGE_REPLY_TOOL)), denied],
