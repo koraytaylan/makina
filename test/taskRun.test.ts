@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
 import { SessionLostError } from "../src/sessionLostError.ts"
 import { SessionTurnError } from "../src/sessionTurnError.ts"
-import { classifyWorkerError, classifyWorkerReply, failureSummary } from "../src/taskRun.ts"
+import { failureSummary } from "../src/taskFailure.ts"
+import { classifyWorkerError, classifyWorkerReply } from "../src/taskWorker.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 
 const MISSING = "Worker did not return a valid report."

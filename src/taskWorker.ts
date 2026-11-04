@@ -1,0 +1,228 @@
+/** Task implementation workers: owner role, brief, reply classification, the worker turn and its retirement. */
+import { saveCheckpoint } from "./checkpoint.ts"
+import { parseDeveloperReport } from "./developerReport.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
+import { CHILD_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
+import { resolvedRoleModel } from "./factoryContext.ts"
+import { finishTrackedSession, spawnTrackedSession } from "./factoryRoleSessions.ts"
+import { developerRules, implementingArchitectRules } from "./factoryRoles.ts"
+import type { TaskRunContext } from "./factoryTypes.ts"
+import { acceptanceChecks, architectTaskChecks } from "./planChecks.ts"
+import { architectTakeoverPacket, developBriefPacket } from "./prompts.ts"
+import { promptAndExtract, roleMilestone } from "./sessions.ts"
+import { SessionTurnError } from "./sessionTurnError.ts"
+import { type TaskDriveState, taskStage, taskTurnOptions } from "./taskRunState.ts"
+import type { Gate, PermissionRule, Plan, Task } from "./types.ts"
+
+/**
+ * The implementation brief for the task's current owner: the architect
+ * takeover packet once the architect owns implementation, otherwise the
+ * developer brief, both naming the owner's own verification check catalog on its host.
+ * Ordinary implementation and conflict resolution share this one choice.
+ */
+function implementationBrief(context: TaskRunContext): string {
+  const { deps, task, worktree, instructions } = context
+  const role = implementationRole(context)
+  const input = {
+    plan: deps.plan,
+    task,
+    worktree,
+    instructions,
+    checks: implementationChecks(context, role),
+    toolCalling: deps.toolCalling,
+  }
+  if (role === "architect") {
+    return architectTakeoverPacket(input)
+  }
+  return developBriefPacket(input)
+}
+
+/**
+ * Where a failed implementation turn goes: a structural blocker escalates to
+ * one architect owner, an ordinary failure spends a retry.
+ */
+interface WorkerReroute {
+  route: "escalate" | "retry"
+  evidence: string
+  /** Set when the worker reported the approved plan contract itself as the blocker. */
+  planBlocker?: true
+}
+
+/**
+ * Classify an implementation worker's reply. A reported plan blocker
+ * escalates; a FAILED report, or a reply without a valid report, retries.
+ * Both ordinary implementation and conflict resolution route through this one
+ * rule set so the blocker policy cannot drift between them.
+ * @param reply The worker's raw reply text.
+ * @param missingReportEvidence Evidence recorded when the reply has no valid report.
+ * @returns The reroute, or undefined when the report claims success.
+ */
+function classifyWorkerReply(
+  reply: string,
+  missingReportEvidence: string,
+): WorkerReroute | undefined {
+  const report = parseDeveloperReport(reply)
+  if (!report) {
+    return { route: "retry", evidence: missingReportEvidence }
+  }
+  const detail = `${report.reason}\n${report.failed.join("\n")}`
+  if (report.blocker === "plan") {
+    return { route: "escalate", evidence: `Plan contract blocker: ${detail}`, planBlocker: true }
+  }
+  if (report.status === "FAILED") {
+    return { route: "retry", evidence: detail }
+  }
+  return undefined
+}
+
+/**
+ * Classify an implementation worker's thrown turn failure. Callers rethrow
+ * stops and recoverable sessions first; what remains is a terminal provider
+ * failure, which escalates, or an ordinary failure, which retries.
+ * @param error The non-recoverable error the worker turn threw.
+ * @param prefix The caller's evidence prefix naming the failed worker.
+ */
+function classifyWorkerError(error: unknown, prefix: string): WorkerReroute {
+  let choice: "escalate" | "retry"
+  if (error instanceof SessionTurnError) {
+    choice = "escalate"
+  } else {
+    choice = "retry"
+  }
+  return {
+    route: choice,
+    evidence: `${prefix}: ${errorMessage(error)}`,
+  }
+}
+
+function implementationRole(context: TaskRunContext): "developer" | "architect" {
+  if (context.task.role === "architect" || context.tstate.architectTakenOver) {
+    return "architect"
+  }
+  return "developer"
+}
+
+/**
+ * The checks an implementation role's makina_verify session is bound to; its
+ * packet names this same catalog, so the prompt never advertises a different one.
+ * A developer gets every gate its work is accepted against, an architect every
+ * configured gate.
+ */
+function implementationChecks(context: TaskRunContext, role: "developer" | "architect"): Gate[] {
+  const { deps, task } = context
+  if (role === "architect") {
+    return architectTaskChecks(deps.plan, task, deps.config)
+  }
+  return acceptanceChecks(deps.plan, task, deps.config)
+}
+
+/** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
+async function developTask(
+  context: TaskRunContext,
+  prompt: string,
+  instructions = "",
+  titleSuffix?: string,
+): Promise<string> {
+  const { deps, checkpoint, task, tstate, worktree } = context
+  const { api, config, invokingSessionID, log, plan, root } = deps
+  const role = implementationRole(context)
+  let stage: "architect" | "develop"
+  if (role === "architect") {
+    stage = "architect"
+  } else {
+    stage = "develop"
+  }
+  const model = resolvedRoleModel(config, role)
+  if (!context.developed) {
+    context.developed = true
+    log(`task ${task.id}: developing in a ${role} subagent on ${model} — ${task.title}`)
+  }
+  tstate.stage = stage
+  tstate.implementation = { role, instructions, report: "" }
+  await saveCheckpoint(root, checkpoint)
+  await taskStage(deps, stage)
+  if (!context.developerSessionId) {
+    context.developerSessionId = await spawnTrackedSession(deps, {
+      [PARENT_ID_KEY]: invokingSessionID,
+      title: `${(role === "architect" && "Architect") || "Developer"}: ${task.file}${titleSuffix ?? ((role === "architect" && task.role !== "architect" && " — takeover") || "")}`,
+      directory: worktree,
+      permissions: implementationPermissions(role, plan, task),
+      verification: implementationChecks(context, role),
+      unrestrictedVerification: role === "architect",
+      model,
+    })
+  }
+  const reply = await promptAndExtract(
+    api,
+    context.developerSessionId,
+    prompt,
+    taskTurnOptions(deps),
+  )
+  tstate.implementation.report = reply
+  await saveCheckpoint(root, checkpoint)
+  let choice2: "Architect" | "Developer"
+  if (role === "architect") {
+    choice2 = "Architect"
+  } else {
+    choice2 = "Developer"
+  }
+  await roleMilestone(
+    api,
+    invokingSessionID,
+    `${choice2} ${task.id}:\n${excerpt(reply, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+    {
+      [CHILD_SESSION_ID_KEY]: context.developerSessionId,
+      task: task.id,
+      role,
+      stage: "result",
+    },
+  )
+  return reply
+}
+
+/** Clear the owned developer ID before best-effort removal so repeated cleanup is harmless. */
+async function removeDeveloper(context: TaskRunContext): Promise<void> {
+  if (!context.developerSessionId) {
+    return
+  }
+  const sessionId = context.developerSessionId
+  context.developerSessionId = undefined
+  await finishTrackedSession(context.deps, context.deps.invokingSessionID, sessionId)
+}
+
+/**
+ * Move the task to its next implementation stage: persist the stage (and any
+ * state the caller set beforehand) in the checkpoint before retiring the
+ * current developer session, then announce the stage.
+ */
+async function enterTaskStage(
+  state: TaskDriveState,
+  stage: TaskDriveState["stage"],
+): Promise<void> {
+  const { context } = state
+  state.stage = stage
+  context.tstate.stage = stage
+  await saveCheckpoint(context.deps.root, context.checkpoint)
+  await removeDeveloper(context)
+  await taskStage(context.deps, stage)
+}
+
+/** Architect implementation keeps its authority; a developer is confined to its task's touches. */
+function implementationPermissions(role: string, plan: Plan, task: Task): PermissionRule[] {
+  if (role === "architect") {
+    return implementingArchitectRules()
+  }
+  return developerRules(plan, task)
+}
+
+export type { WorkerReroute }
+export {
+  classifyWorkerError,
+  classifyWorkerReply,
+  developTask,
+  enterTaskStage,
+  implementationBrief,
+  implementationRole,
+  removeDeveloper,
+}

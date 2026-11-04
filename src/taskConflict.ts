@@ -1,0 +1,229 @@
+/** Plan-branch conflict replay: the conflict worker, conflict-marker checks and fresh gates and review of the merged tree. */
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { writeTaskStatus } from "./factoryContext.ts"
+import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
+import type { FactoryDeps, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
+import { lstatIfPresent } from "./fsPath.ts"
+import { gitOk } from "./git.ts"
+import { commitAll } from "./gitTree.ts"
+import { restorePlanRecord } from "./planRecord.ts"
+import { collectInstructionFiles } from "./promptsInstructions.ts"
+import { resolveConflictPacket } from "./promptsIntegration.ts"
+import { collectFailureDiagnosis, rerouteTask } from "./taskRetry.ts"
+import {
+  failureHistoryPacket,
+  rethrowIfStopping,
+  type StageAdvance,
+  type TaskDriveState,
+  type TaskLandingRun,
+  throwIfTerminal,
+} from "./taskRunState.ts"
+import {
+  classifyWorkerError,
+  classifyWorkerReply,
+  developTask,
+  implementationBrief,
+  removeDeveloper,
+  type WorkerReroute,
+} from "./taskWorker.ts"
+
+/**
+ * Git's opening and closing conflict-marker lines. A bare `=======` line is
+ * not matched on its own, because it is also a valid setext or reST heading
+ * underline in a correctly resolved file.
+ */
+const CONFLICT_MARKER_PATTERN = /^(?:<{7}|>{7})(?: |\r?$)/mu
+
+/** Git's binary heuristic: a NUL byte within this many leading bytes marks content as binary. */
+const BINARY_SNIFF_BYTES = 8000
+
+/**
+ * Conflict workers share failure-aware retries and architect ownership with
+ * ordinary implementation. One replay context, bound to the pool's real task
+ * statuses, carries the resolution through fresh gates and review.
+ */
+async function resolveTaskConflict(
+  deps: FactoryDeps,
+  options: TaskLandingRun,
+  conflicts: string[],
+): Promise<void> {
+  const { plan } = deps
+  const { checkpoint, task } = options
+  const { worktree } = checkpoint.tasks[task.id]
+  const context = await replayTaskContext(deps, options)
+  try {
+    if (!(await runConflictImplementation(context, conflicts))) {
+      return
+    }
+  } finally {
+    await removeDeveloper(context)
+  }
+  await restorePlanRecord(worktree, plan.relPath, checkpoint.planBranch)
+  await writeTaskStatus(worktree, plan, task, { status: "in_review" })
+  // commitAll's `git add -A` stages every conflicted path, which marks it resolved;
+  // conflict markers were already rejected above.
+  await commitAll(worktree, `chore: resolve plan-branch conflicts for ${task.id}`)
+  // The merge can change instruction files under the task's touches.
+  context.instructions = await collectInstructionFiles(worktree, task.touches)
+  options.onReplayAccepted?.(await verifyConflictReplay(context, options.advanceReplay))
+}
+
+/**
+ * Run one conflict worker and classify its failure as ordinary implementation
+ * does: a lost or silent session abandons the replayed merge and restarts the
+ * landing on the session-recovery budget, a terminal provider failure or a
+ * reported plan blocker goes straight to the architect, and only an ordinary
+ * failed or invalid report or leftover markers spend a developer retry.
+ * @returns True once every conflicted path is free of conflict markers.
+ */
+async function runConflictImplementation(
+  context: TaskRunContext,
+  conflicts: string[],
+): Promise<boolean> {
+  const { deps, worktree, tstate } = context
+  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate)}`
+  let reply: string
+  try {
+    reply = await developTask(
+      context,
+      packet,
+      `Resolve conflicts in ${conflicts.join(", ")}`,
+      " — conflict resolution",
+    )
+  } catch (error) {
+    await rethrowIfStopping(deps, error)
+    if (isRecoverableRoleSession(error)) {
+      // The restarted landing must find its reviewed snapshot, not a half-resolved merge.
+      await abortConflictMerge(worktree)
+      throw error
+    }
+    return rerouteConflict(context, classifyWorkerError(error, "Conflict worker failed"))
+  }
+  const reroute = classifyWorkerReply(
+    reply,
+    "Conflict worker did not return a valid implementation report.",
+  )
+  if (reroute) {
+    return rerouteConflict(context, reroute)
+  }
+  const unresolved = await conflictMarkerPaths(worktree, conflicts)
+  if (unresolved.length === 0) {
+    return true
+  }
+  const evidence = `Unresolved conflict markers remain in: ${unresolved.join(", ")}`
+  await collectFailureDiagnosis(context, evidence)
+  return rerouteConflict(context, { route: "retry", evidence })
+}
+
+/** The conflicted paths whose resolved content still carries a Git conflict marker. */
+async function conflictMarkerPaths(worktree: string, paths: string[]): Promise<string[]> {
+  const marked = await Promise.all(
+    paths.map(async (path) => {
+      if (await hasConflictMarkers(join(worktree, path))) {
+        return path
+      }
+      return ""
+    }),
+  )
+  return marked.filter(Boolean)
+}
+
+/**
+ * Scan one resolved path for conflict markers. A path resolved by deletion, or
+ * replaced by a link or directory, has no text to scan, and binary content
+ * (Git's heuristic: a NUL byte in its first {@link BINARY_SNIFF_BYTES} bytes)
+ * is never decoded as text; every other read error propagates.
+ */
+async function hasConflictMarkers(path: string): Promise<boolean> {
+  const info = await lstatIfPresent(path)
+  if (!info?.isFile()) {
+    return false
+  }
+  const content = await readFile(path)
+  if (content.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
+    return false
+  }
+  return CONFLICT_MARKER_PATTERN.test(content.toString("utf8"))
+}
+
+/** Abandon the replayed plan-branch merge; a missing merge means the checkout moved, so this fails closed. */
+async function abortConflictMerge(worktree: string): Promise<void> {
+  await gitOk(worktree, ["merge", "--abort"])
+}
+
+/**
+ * Abandon the replayed merge and send a failed conflict worker to its
+ * classified path: a structural blocker gets one architect owner without
+ * spending a developer retry, an ordinary failure spends one.
+ * @returns False, since the conflict stays unresolved; a terminal task failure throws.
+ */
+async function rerouteConflict(context: TaskRunContext, reroute: WorkerReroute): Promise<false> {
+  await abortConflictMerge(context.worktree)
+  throwIfTerminal(await rerouteTask({ context, stage: "develop", accepted: false }, reroute))
+  return false
+}
+
+/**
+ * Build the replay context for one conflict. It shares the pool's task
+ * statuses, so a failure recorded during replay is visible to the scheduler.
+ */
+async function replayTaskContext(
+  deps: FactoryDeps,
+  options: TaskRunOptions,
+): Promise<TaskRunContext> {
+  const { checkpoint, task, serialized, statuses, contract } = options
+  const tstate = checkpoint.tasks[task.id]
+  return {
+    deps,
+    checkpoint,
+    task,
+    serialized,
+    contract,
+    tstate,
+    worktree: tstate.worktree,
+    taskBranch: tstate.branch,
+    statuses,
+    developed: false,
+    instructions: await collectInstructionFiles(tstate.worktree, task.touches),
+  }
+}
+
+/**
+ * Conflict edits invalidate prior proof and acceptance; a fresh reviewer must judge the merged tree.
+ * @returns The commit the replay's independent review accepted.
+ */
+async function verifyConflictReplay(
+  context: TaskRunContext,
+  advance: StageAdvance,
+): Promise<string> {
+  const state: TaskDriveState = { context, stage: "gate", accepted: false }
+  try {
+    await verifyReplayRounds(state, advance)
+  } finally {
+    await removeDeveloper(context)
+  }
+  if (!(state.accepted && state.acceptedHead)) {
+    throw new Error("refused: conflict replay reached landing without an accepted review snapshot")
+  }
+  return state.acceptedHead
+}
+
+/**
+ * Drive the conflict-resolved tree through fresh gates and review on its own
+ * replay state, so a lost replay session restarts only that inner stage rather
+ * than the outer landing whose accepted snapshot the resolution superseded.
+ */
+async function verifyReplayRounds(state: TaskDriveState, advance: StageAdvance): Promise<void> {
+  if (state.stage === "land") {
+    return
+  }
+  const progress = await advance(
+    state,
+    "Verify and repair the merged task without repeating failed approaches.",
+  )
+  throwIfTerminal(progress)
+  return verifyReplayRounds(state, advance)
+}
+
+export { resolveTaskConflict }

@@ -5,7 +5,7 @@ import { loadCheckpoint } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import { loadPlan } from "../src/plan.ts"
-import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
+import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import { INTEGRATION_WORKTREE_PATH, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import {
   DEFAULT_DEVELOPER_ATTEMPTS,

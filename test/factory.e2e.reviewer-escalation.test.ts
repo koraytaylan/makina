@@ -1,7 +1,7 @@
 import { expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
-import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
+import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import { planBlockerReport } from "./developerReport.ts"
 import { MODELS_ALL, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"

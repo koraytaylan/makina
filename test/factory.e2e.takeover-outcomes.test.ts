@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { loadCheckpoint } from "../src/checkpoint.ts"
-import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
+import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import { failedReport } from "./developerReport.ts"
 import { sh } from "./execution.ts"
 import {

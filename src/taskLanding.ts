@@ -1,0 +1,192 @@
+/** Task landing: the persisted merge budget, the serialized plan-branch merge, its record and landed-checkout cleanup. */
+import { saveCheckpoint } from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { removeBuildDirectory } from "./execution.ts"
+import { assertOwnedBranchCheckout, writeTaskStatus } from "./factoryContext.ts"
+import type { FactoryDeps, TaskLandingOptions } from "./factoryTypes.ts"
+import { git, gitOk, shortOid } from "./git.ts"
+import { mergeBranch } from "./gitMerge.ts"
+import { branchHead } from "./gitRepository.ts"
+import { commitAll } from "./gitTree.ts"
+import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
+import { noop } from "./noop.ts"
+import { landedTaskUpdates } from "./planFrontmatter.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { roleMilestone } from "./sessions.ts"
+import { resolveTaskConflict } from "./taskConflict.ts"
+import { type TaskLandingRun, taskStage } from "./taskRunState.ts"
+
+/**
+ * Plan-branch landing attempts one task may spend, persisted as `mergeAttempts`
+ * so the budget survives checkpoint resumes; only an explicit retry of a
+ * failed task re-arms it.
+ */
+const MAX_MERGE_ATTEMPTS = 9
+
+/**
+ * Merge the task branch into the plan branch, replaying conflicts into the task
+ * worktree, within the persisted {@link MAX_MERGE_ATTEMPTS} budget. An exhausted
+ * budget, including one spent before a resume, fails closed before any further
+ * stage update, merge or conflict-resolution spend.
+ * @returns The landed task revision's short OID, or undefined once the budget is spent.
+ */
+function landTask(deps: FactoryDeps, options: TaskLandingRun): Promise<string | undefined> {
+  const { checkpoint, task } = options
+  const { root } = deps
+  const tstate = checkpoint.tasks[task.id]
+  return repeatSequentially(async () => {
+    const attempt = tstate.mergeAttempts + 1
+    if (attempt > MAX_MERGE_ATTEMPTS) {
+      return
+    }
+    tstate.stage = "land"
+    tstate.mergeAttempts = attempt
+    // Persist each attempt before performing its merge.
+    await saveCheckpoint(root, checkpoint)
+    await taskStage(deps, "land")
+    const outcome = await attemptTaskLanding(deps, options)
+    if (outcome.kind === "retry") {
+      return REPEAT
+    }
+    // Announce outside the landing chain so chat delivery never delays other landings.
+    await roleMilestone(
+      deps.api,
+      deps.invokingSessionID,
+      `Task ${task.id} landed as ${shortOid(outcome.oid)}.`,
+      { task: task.id, stage: "done", landingOid: outcome.oid },
+    )
+    return shortOid(outcome.oid)
+  })
+}
+
+/** Serialize plan-branch merges, then replay conflicts outside that queue into the task checkout. */
+async function attemptTaskLanding(
+  deps: FactoryDeps,
+  options: TaskLandingRun,
+): Promise<{ kind: "retry" } | { kind: "landed"; oid: string }> {
+  const { checkpoint, task, serialized } = options
+  const { integrationWorktree } = checkpoint
+  const { worktree } = checkpoint.tasks[task.id]
+  const oid = await serialized(async () => {
+    const taskOid = await verifiedTaskRevision(deps, options)
+    // The verified commit is merged, never the branch name, so merged_as names exactly what landed.
+    const result = await mergeBranch(integrationWorktree, taskOid, `chore: land task ${task.id}`)
+    if (result.code === 0) {
+      return finishTaskLanding(deps, options, taskOid)
+    }
+    if (result.conflicts.length === 0) {
+      // A merge Git started but refused to commit (a rejecting pre-merge-commit
+      // or commit-msg hook) leaves MERGE_HEAD and a staged merge behind; abandon
+      // it so every later landing and integration step sees a clean plan checkout.
+      await git(integrationWorktree, ["merge", "--abort"]).catch(noop)
+      throw new Error(`task landing failed: ${result.stderr || result.stdout}`)
+    }
+    await gitOk(integrationWorktree, ["merge", "--abort"])
+  })
+  if (oid) {
+    // Cleanup runs outside the landing chain so it never delays another task's landing.
+    await cleanUpLandedTask(deps, options)
+    return { kind: "landed", oid }
+  }
+  deps.log(`task ${task.id}: plan-branch landing conflicted, replaying into the task worktree`)
+  const replay = await mergeBranch(
+    worktree,
+    checkpoint.planBranch,
+    `chore: merge plan head into ${task.id}`,
+  )
+  if (replay.conflicts.length > 0) {
+    await resolveTaskConflict(deps, options, replay.conflicts)
+    return { kind: "retry" }
+  }
+  if (replay.code !== 0) {
+    // A merge refused before it started (dirty or untracked paths, a bad ref, a
+    // failing hook) is not a conflict a worker can resolve: fail closed on Git's
+    // own cause, abandoning any merge state it left so the checkout stays clean.
+    await git(worktree, ["merge", "--abort"]).catch(noop)
+    throw new Error(`task replay failed: ${replay.stderr || replay.stdout}`)
+  }
+  return { kind: "retry" }
+}
+
+/**
+ * The task revision a landing may merge: the owned task branch's head, which
+ * the task checkout must still have checked out. A checkout on another branch
+ * or a detached HEAD fails closed before any merge.
+ * @throws {Error} Naming the actual branch, or both commits when the branch
+ *   head and the checkout's HEAD differ.
+ */
+async function verifiedTaskRevision(
+  deps: FactoryDeps,
+  options: TaskLandingOptions,
+): Promise<string> {
+  const { checkpoint, task } = options
+  const { branch, worktree } = checkpoint.tasks[task.id]
+  const head = await assertOwnedBranchCheckout({
+    worktree,
+    branch,
+    subject: `task ${task.id} checkout`,
+    action: "land the task",
+  })
+  const tip = await branchHead(deps.root, branch)
+  if (tip !== head) {
+    throw new Error(
+      `refused: task ${task.id} branch ${branch} is at ${shortOid(tip)} but its checkout HEAD is ${shortOid(head)}; refusing to land the task`,
+    )
+  }
+  return tip
+}
+
+/**
+ * Record the merged task revision and done status on the plan branch and
+ * persist the matching checkpoint completion. Only this record runs inside
+ * the landing serializer; checkout cleanup follows outside it.
+ */
+async function finishTaskLanding(
+  deps: FactoryDeps,
+  options: TaskLandingOptions,
+  taskOid: string,
+): Promise<string> {
+  const { root, plan, log } = deps
+  const { checkpoint, task } = options
+  const { integrationWorktree } = checkpoint
+  const tstate = checkpoint.tasks[task.id]
+  await writeTaskStatus(integrationWorktree, plan, task, landedTaskUpdates(taskOid))
+  await commitAll(integrationWorktree, `chore: record landing of ${task.id}`)
+  tstate.stage = "done"
+  tstate.finishedAt = Date.now()
+  tstate.landingOid = taskOid
+  await saveCheckpoint(root, checkpoint)
+  log(`task ${task.id}: landed on ${checkpoint.planBranch} as ${shortOid(taskOid)}`)
+  return taskOid
+}
+
+/**
+ * Remove a landed task's checkout, branch and gate build output. Each step is
+ * attempted on its own, in order, and every failure is logged, never thrown:
+ * the landing record and checkpoint are already durable, so a cleanup failure
+ * can only leave named leftovers, which are pruned when the plan lands. A
+ * resume runs it for a landing it adopts from the crash window before the
+ * landing's checkpoint save.
+ */
+async function cleanUpLandedTask(
+  deps: FactoryDeps,
+  options: Pick<TaskLandingOptions, "checkpoint" | "task">,
+): Promise<void> {
+  const { root, log } = deps
+  const { checkpoint, task } = options
+  const { branch: taskBranch, worktree } = checkpoint.tasks[task.id]
+  const steps: CleanupStep[] = [
+    [
+      "checkout removal",
+      () => serializedWorktree(() => gitOk(root, ["worktree", "remove", "--force", worktree])),
+    ],
+    ["branch deletion", () => gitOk(root, ["branch", "-D", taskBranch])],
+    // The landed checkout is gone, so its gate build output and scratch must not outlive it.
+    ["build output cleanup", () => removeBuildDirectory(worktree)],
+  ]
+  await runCleanupSteps(steps, (label, error) =>
+    log(`task ${task.id}: landed ${label} failed: ${errorMessage(error)}`),
+  )
+}
+
+export { cleanUpLandedTask, landTask }

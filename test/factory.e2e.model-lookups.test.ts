@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
-import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
+import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import { sh } from "./execution.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import {

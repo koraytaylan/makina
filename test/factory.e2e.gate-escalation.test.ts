@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
-import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRun.ts"
+import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
   PLAN_RECORD_PATH,

@@ -1,0 +1,81 @@
+/** Settles a task that stopped or failed: its preserved work, bounded failure cause and failure records. */
+import { saveCheckpoint } from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
+import { writeTaskStatus } from "./factoryContext.ts"
+import type { TaskOutcome, TaskRunContext } from "./factoryTypes.ts"
+import { gitOk } from "./git.ts"
+import { resolveRevision } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
+import { commitAll } from "./gitTree.ts"
+import { restorePlanRecord } from "./planRecord.ts"
+import { roleMilestone } from "./sessions.ts"
+import { removeDeveloper } from "./taskWorker.ts"
+
+/**
+ * Keep a task interrupted by a run stop resumable: its persisted stage and
+ * retry budgets stay as they are, its interrupted work is preserved on the task
+ * branch, no failure record or milestone is written, and the scheduler reports
+ * the run as stopped rather than failed.
+ */
+async function stopTask(context: TaskRunContext, cause: string): Promise<TaskOutcome> {
+  const { deps, task, checkpoint, tstate } = context
+  await preserveInterruptedWork(context)
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(`task ${task.id}: stopped at ${tstate.stage} — ${cause}`)
+  return { task, ok: false, stopped: true, detail: `stopped at ${tstate.stage}: ${cause}` }
+}
+
+/**
+ * Leave an interrupted task checkout clean for an owned resume: abandon an
+ * unfinished conflict merge (landing replays it), restore the host-owned plan
+ * record, and commit any in-progress implementation work on the task branch.
+ */
+async function preserveInterruptedWork(context: TaskRunContext): Promise<void> {
+  const { deps, task, worktree } = context
+  if ((await resolveRevision(worktree, "MERGE_HEAD")) !== undefined) {
+    await gitOk(worktree, ["merge", "--abort"])
+  }
+  await restorePlanRecord(worktree, deps.plan.relPath)
+  if (!(await statusClean(worktree))) {
+    await commitAll(worktree, `chore: preserve interrupted work on task ${task.id}`)
+  }
+}
+
+/** Bound on the one-line cause a failed task keeps in its checkpoint, plan summary and log. */
+const FAILURE_SUMMARY_CHARACTERS = 400
+
+/**
+ * The one-line cause a failed task records: whitespace collapsed and bounded.
+ * A header line such as "Architect takeover failed at review:" names no cause on
+ * its own, so the summary carries the evidence that follows it.
+ */
+function failureSummary(detail: string): string {
+  return excerpt(detail.replace(/\s+/gu, " ").trim(), FAILURE_SUMMARY_CHARACTERS)
+}
+
+/** Preserve failed work, record failure in the scheduler and checkpoint, and release its developer. */
+async function failTask(context: TaskRunContext, detail: string): Promise<TaskOutcome> {
+  const { deps, task, statuses, worktree, checkpoint, tstate } = context
+  const { root, plan, log } = deps
+  statuses.set(task.id, "failed")
+  await restorePlanRecord(worktree, plan.relPath)
+  // The failure record is best-effort, but a lost one is named for the operator.
+  const recordLost = (error: unknown): void =>
+    log(`task ${task.id}: failure record not committed: ${errorMessage(error)}`)
+  await writeTaskStatus(worktree, plan, task, { status: "failed" }).catch(recordLost)
+  await commitAll(worktree, `chore: mark task ${task.id} failed`).catch(recordLost)
+  tstate.stage = "failed"
+  tstate.finishedAt = Date.now()
+  tstate.failureReason = failureSummary(detail)
+  await saveCheckpoint(root, checkpoint)
+  log(`task ${task.id}: failed — ${tstate.failureReason}`)
+  await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task.id} failed: ${detail}`, {
+    task: task.id,
+    stage: "failed",
+  })
+  await removeDeveloper(context)
+  return { task, ok: false, detail }
+}
+
+export { failTask, failureSummary, stopTask }
