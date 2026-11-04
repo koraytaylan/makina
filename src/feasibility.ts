@@ -1,16 +1,12 @@
 import { loadFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { replayPlanBlockers, runExecutionChecks, WITNESS_SCOPE } from "./executionWitness.ts"
 import { implementationAdmission } from "./feasibilityAdmission.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { PREFLIGHT_SCOPE, preflightAt } from "./feasibilityPreflight.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
 import { revParse } from "./gitRepository.ts"
-import {
-  logCheckoutCleanup,
-  replayPlanBlockers,
-  runExecutionChecks,
-  WITNESS_SCOPE,
-} from "./lifecycle.ts"
+import { logCheckoutCleanup } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { planDirPath } from "./planPaths.ts"

@@ -20,6 +20,7 @@ import {
 } from "../src/executionContract.ts"
 import { EXECUTION_SCRATCH_DIRECTORY } from "../src/executionFields.ts"
 import { parseExecutionChecks } from "../src/executionParse.ts"
+import { replayPlanBlockers, runExecutionChecks, WITNESS_SCOPE } from "../src/executionWitness.ts"
 import { MERGED_AS_KEY } from "../src/externalKeys.ts"
 import { verifyPlanningExecution, verifyRepairFeasibility } from "../src/feasibility.ts"
 import { runPlanPreflight } from "../src/feasibilityPreflight.ts"
@@ -28,14 +29,8 @@ import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
-import {
-  guardedCheckout,
-  isolatedCheckout,
-  logCheckoutCleanup,
-  replayPlanBlockers,
-  runExecutionChecks,
-  WITNESS_SCOPE,
-} from "../src/lifecycle.ts"
+import { isolatedCheckout, logCheckoutCleanup } from "../src/lifecycle.ts"
+import { guardedCheckout } from "../src/lifecycleProof.ts"
 import { noop } from "../src/noop.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan, validatePlan, withFrontmatter } from "../src/plan.ts"

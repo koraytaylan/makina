@@ -3,7 +3,8 @@ import { feasibilityIssue } from "./feasibilitySection.ts"
 import { git, gitOk } from "./git.ts"
 import { statusClean } from "./gitStatus.ts"
 import type { CleanupFailure } from "./gitWorktree.ts"
-import { guardedCheckout, logCheckoutCleanup, prove } from "./lifecycle.ts"
+import { logCheckoutCleanup } from "./lifecycle.ts"
+import { guardedCheckout, prove } from "./lifecycleProof.ts"
 import type { Plan } from "./types.ts"
 
 /** Disposable checkout scope of baseline preflight proofs. */
