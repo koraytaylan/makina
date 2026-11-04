@@ -1,0 +1,187 @@
+import type { SyntaxStyle } from "@opentui/core"
+import { onCleanup, onMount } from "solid-js"
+import { loadDashboardPlans } from "../dashboard.ts"
+import { dashboardLabelLimit } from "../dashboardLayout.ts"
+import { relocateTreeSelection, treeSelectionKey } from "../dashboardTree.ts"
+import type { DashboardPlan } from "../dashboardTypes.ts"
+import { errorMessage } from "../errorMessage.ts"
+import { ignoreRejection } from "../noop.ts"
+import { DashboardLayout } from "./tuiDashboardLayout.tsx"
+import type {
+  DashboardReload,
+  DashboardSignals,
+  MakinaDashboardProps,
+  PlanTimeline,
+} from "./tuiDashboardModel.tsx"
+import { requestDashboardStop, startDashboardRun } from "./tuiDashboardRun.tsx"
+import type { DashboardSelection } from "./tuiDashboardSelection.tsx"
+import {
+  collapseDashboardSelection,
+  createDashboardDetail,
+  expandDashboardSelection,
+} from "./tuiDashboardSelection.tsx"
+import type { DashboardTheme } from "./tuiDashboardTheme.tsx"
+import { DASHBOARD_REFRESH_INTERVAL_MS } from "./tuiDashboardTheme.tsx"
+import type { DashboardTimelineNavigation } from "./tuiDashboardTimeline.tsx"
+
+/**
+ * Build the dashboard reload: every explicit reload runs (so one issued right
+ * after a run or stop action observes that mutation), results publish in call
+ * order (an older load finishing late never replaces a newer snapshot), nothing
+ * publishes after disposal, and the selection follows its row's identity. The
+ * returned promise always fulfills: a load failure is published as the header
+ * error through `state.setError`, so callers need no refresh-failure handling.
+ */
+function dashboardReloader(options: {
+  props: MakinaDashboardProps
+  state: DashboardSignals
+  selection: DashboardSelection
+  timeline: DashboardTimelineNavigation
+}): DashboardReload {
+  const { props, state } = options
+  let issued = 0
+  let published = 0
+  let inFlight = 0
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
+  const current = (generation: number): boolean => !disposed && generation > published
+  return async ({ poll = false } = {}) => {
+    if (poll && inFlight > 0) {
+      return
+    }
+    issued += 1
+    const generation = issued
+    inFlight += 1
+    try {
+      const plans = await loadDashboardPlans(props.root)
+      if (!current(generation)) {
+        return
+      }
+      published = generation
+      publishDashboardPlans({ ...options, plans })
+      state.setError("")
+    } catch (cause) {
+      if (!current(generation)) {
+        return
+      }
+      published = generation
+      state.setError(errorMessage(cause))
+    } finally {
+      inFlight -= 1
+      if (!disposed) {
+        state.setLoading(false)
+      }
+    }
+  }
+}
+
+/**
+ * Replace the plan snapshot while keeping the user's selection on the same
+ * plan and row. A row that disappeared falls back to its plan's row; when the
+ * plan itself is gone the index is only clamped and detail-pane state is reset,
+ * so a later run action can never target a plan the user did not select.
+ */
+function publishDashboardPlans(options: {
+  plans: DashboardPlan[]
+  state: DashboardSignals
+  selection: DashboardSelection
+  timeline: DashboardTimelineNavigation
+}): void {
+  const { plans, state, selection, timeline } = options
+  const previous = treeSelectionKey(state.plans(), selection.treeItems(), state.selected())
+  const timelineItem = timeline.selected()
+  state.setPlans(plans)
+  const items = selection.treeItems()
+  const relocated = previous && relocateTreeSelection(state.plans(), items, previous)
+  if (relocated?.exact) {
+    state.setSelected(relocated.index)
+    timeline.restore(timelineItem)
+    return
+  }
+  state.setSelected(relocated?.index ?? Math.min(state.selected(), Math.max(0, items.length - 1)))
+  if (previous) {
+    state.setTimelineFile(undefined)
+    state.setTimelineSelected(0)
+    state.setFocusedPane("plans")
+  }
+}
+
+function dashboardActions(options: {
+  props: MakinaDashboardProps
+  state: DashboardSignals
+  selection: DashboardSelection
+  reload: DashboardReload
+}) {
+  const { props, state, selection, reload } = options
+  return {
+    reload,
+    expandSelected: () => expandDashboardSelection({ item: selection.activeItem(), state }),
+    collapseSelected: () =>
+      collapseDashboardSelection({
+        item: selection.activeItem(),
+        state,
+        treeItems: selection.treeItems(),
+        onClose: props.onClose,
+      }),
+    startOrResume: (plan: DashboardPlan) => startDashboardRun({ props, plan, reload }),
+    stop: (plan: DashboardPlan) => requestDashboardStop({ props, plan, reload }),
+  }
+}
+
+function renderDashboardLayout(options: {
+  props: MakinaDashboardProps
+  state: DashboardSignals
+  theme: DashboardTheme
+  syntaxStyle: SyntaxStyle
+  selection: DashboardSelection
+  views: () => PlanTimeline[]
+  timeline: DashboardTimelineNavigation
+}) {
+  const { props, state, theme, syntaxStyle, selection, views } = options
+  return (
+    <DashboardLayout
+      options={{
+        props,
+        theme,
+        syntaxStyle,
+        plans: state.plans,
+        treeItems: selection.treeItems,
+        expanded: state.expanded,
+        branches: state.branches,
+        timeline: options.timeline,
+        views,
+        activeItem: selection.activeItem,
+        selected: state.selected,
+        focusedPane: state.focusedPane,
+        setSelected: state.setSelected,
+        sidebarLabelLimit: () => dashboardLabelLimit(props.panelWidth),
+        detail: createDashboardDetail({
+          current: selection.current,
+          currentFile: selection.currentFile,
+          activeItem: selection.activeItem,
+          loading: state.loading,
+          error: state.error,
+          views,
+        }),
+        error: state.error,
+        current: selection.current,
+      }}
+    />
+  )
+}
+
+/** Start polling when mounted and clear the interval on component teardown. */
+function refreshDashboardPeriodically(reload: DashboardReload): void {
+  onMount(() => {
+    ignoreRejection(reload())
+    const timer = setInterval(
+      () => ignoreRejection(reload({ poll: true })),
+      DASHBOARD_REFRESH_INTERVAL_MS,
+    )
+    onCleanup(() => clearInterval(timer))
+  })
+}
+
+export { dashboardActions, dashboardReloader, refreshDashboardPeriodically, renderDashboardLayout }
