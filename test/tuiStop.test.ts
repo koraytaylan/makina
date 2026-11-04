@@ -20,7 +20,7 @@ import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand } from "../src/opencode/tuiStop.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
-import { stopOutcome, stopTitle } from "../src/stopControl.ts"
+import { MAX_SESSION_TITLE_LABEL, stopOutcome, stopTitle } from "../src/stopControl.ts"
 import type { Checkpoint } from "../src/types.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -579,6 +579,20 @@ test("a session without a title is named as an untitled session, never by its id
     "interrupt failed for an untitled session: an unexpected error occurred",
   )
   expect(h.dialogs[0]?.message).not.toContain("ses-u")
+})
+
+test("a multi-line session title is flattened to one bounded confirmation entry", async () => {
+  const title = `Factory\nrun ${"x".repeat(MAX_SESSION_TITLE_LABEL)}`
+  const h = await fixture({
+    sessions: [{ id: "ses-a", title, status: "running" }],
+    currentSessionID: "ses-a",
+  })
+  h.commands.get("makina.stop")?.run()
+  await within(h.completion, STOP_COMMAND)
+  const entries = (h.dialogs[0]?.message ?? "").split("\n").filter((line) => line.startsWith("- "))
+  expect(entries).toHaveLength(1)
+  expect(entries[0]).toStartWith("- Factory run x")
+  expect(entries[0]?.length).toBeLessThanOrEqual(MAX_SESSION_TITLE_LABEL + "- ".length)
 })
 
 test("a rejected interrupt is named with its cause while the other sessions still stop", async () => {

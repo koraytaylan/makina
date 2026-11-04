@@ -21,7 +21,7 @@ import {
 } from "../commandText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
-import { excerpt, printableExcerpt, printableLines } from "../excerpt.ts"
+import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
 import {
@@ -119,7 +119,7 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
   if (markers.length === 0) {
     throw new CommandRefusal("nothing-to-stop", NOTHING_LIVE_TEXT)
   }
-  const labels = markers.map((marker) => marker.label).join(", ")
+  const labels = markers.map((marker) => printableText(marker.label)).join(", ")
   if (!confirmed) {
     return `Stopping would request a stop for: ${labels}. Run /${STOP_COMMAND_NAME} ${CONFIRM_FLAG} to stop them.`
   }
@@ -130,13 +130,21 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
         (reason: unknown): PromiseSettledResult<unknown> => ({ status: "rejected", reason }),
       )
       if (result.status === "fulfilled") {
-        return { text: `stop requested for ${marker.label}`, written: true, failed: false }
+        return {
+          text: printableText(`stop requested for ${marker.label}`),
+          written: true,
+          failed: false,
+        }
       }
       if (await markerTargetEnded(marker, result)) {
-        return { text: `already finished: ${marker.label}`, written: false, failed: false }
+        return {
+          text: printableText(`already finished: ${marker.label}`),
+          written: false,
+          failed: false,
+        }
       }
       return {
-        text: `stop failed for ${marker.label}: ${stopFailureCause(result.reason)}`,
+        text: printableText(`stop failed for ${marker.label}: ${stopFailureCause(result.reason)}`),
         written: false,
         failed: true,
       }

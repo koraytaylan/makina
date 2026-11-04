@@ -20,7 +20,7 @@ import { printableExcerpt } from "./excerpt.ts"
 const MAX_LISTED_SESSIONS = 20
 
 /** The longest session title a one-line stop surface shows, in code units. */
-const MAX_SESSION_TITLE_LABEL = 80
+export const MAX_SESSION_TITLE_LABEL = 80
 
 /** A stop target that could not be enumerated; its message is already plain words, not a raw error. */
 class UnenumeratedTargetError extends Error {}
