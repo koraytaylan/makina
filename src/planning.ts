@@ -3,7 +3,6 @@ import { mkdir, readdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import { directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
-import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { CorrectablePlanningRequest } from "./correctablePlanningRequest.ts"
@@ -66,6 +65,7 @@ import {
   sessionCheckoutRoot,
   taskRoleApi,
 } from "./sessions.ts"
+import { frameRecord, snapshotEntry } from "./snapshotEntries.ts"
 import { structuredReply } from "./structuredReply.ts"
 import type { PermissionRule, Plan, ToolCalling } from "./types.ts"
 

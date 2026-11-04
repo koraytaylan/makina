@@ -3,7 +3,6 @@ import { realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { currentBranch, git, gitOk, revParse, statusClean, tryRepositoryRoot } from "./git.ts"
 import { forEachSequentially } from "./sequential.ts"
-import { sharedControlDigest } from "./sharedGitState.ts"
 import { frameRecord, type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
 
 /**
@@ -213,12 +212,9 @@ export {
   checkoutState,
   DIRTY_STREAMS,
   forceRestore,
-  frameRecord,
   frameRepository,
   frameUntrackedEntries,
   restoreCheckout,
   SNAPSHOT_DIFF,
   sameCheckout,
-  sharedControlDigest,
-  snapshotEntry,
 }

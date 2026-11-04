@@ -1,12 +1,7 @@
 import { createHash, type Hash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { isDeepStrictEqual } from "node:util"
-import {
-  frameRecord,
-  frameRepository,
-  sharedControlDigest,
-  snapshotEntry,
-} from "./checkoutSnapshot.ts"
+import { frameRepository } from "./checkoutSnapshot.ts"
 import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
@@ -49,6 +44,8 @@ import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { type PromptOptions, promptAndExtract, type SessionApi, taskRoleApi } from "./sessions.ts"
+import { sharedControlDigest } from "./sharedGitState.ts"
+import { frameRecord, snapshotEntry } from "./snapshotEntries.ts"
 import { structuredReply } from "./structuredReply.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
 import type { FactoryConfig, PermissionRule, Verdict } from "./types.ts"
