@@ -36,17 +36,18 @@ export function buildRoot(): string {
 }
 
 /**
- * Root of the cache directories Makina creates for itself, read on each call like
- * {@link buildRoot}; scratch made outside any checkout belongs under it.
+ * Root of the fixture directories Makina creates outside any checkout: `fixtures` under
+ * {@link cacheRoot}, read on each call like {@link buildRoot}. It never follows TMPDIR, because a
+ * factory role's writable TMPDIR tree would then contain its own fixtures.
  */
 export function fixtureScratchRoot(): string {
-  return join(taskScratchRoot() ?? cacheRoot(), "fixtures")
+  return join(cacheRoot(), "fixtures")
 }
 
 /**
  * The process's own TMPDIR when it is a task directory under the home cache, else undefined. A factory role's
- * shell sees the home cache read-only and its TMPDIR as a private writable tree, so test scratch (fixtures and
- * the test state home) follows TMPDIR there. Any other TMPDIR, such as /tmp, is never used.
+ * shell sees the home cache read-only and its TMPDIR as a private writable tree, so the test state home follows
+ * TMPDIR there. Any other TMPDIR, such as /tmp, is never used.
  */
 export function taskScratchRoot(
   environment: HostEnvironment = hostEnvironment(),

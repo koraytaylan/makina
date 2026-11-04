@@ -41,13 +41,13 @@ test("removing a checkout's build directory deletes its target output and tolera
   await removeBuildDirectory(root)
 })
 
-test("test fixtures follow a task TMPDIR under the home cache, and never another TMPDIR", async () => {
+test("test fixtures stay under the Makina cache whatever TMPDIR is, and the state home follows a task TMPDIR", async () => {
   const cache = join(homedir(), ".cache")
   const task = join(cache, "makina-task-probe")
   const under = await withEnv({ [TMPDIR_KEY]: task }, () =>
     Promise.resolve({ root: taskScratchRoot(), fixtures: fixtureScratchRoot() }),
   )
-  expect(under).toEqual({ root: task, fixtures: join(task, "fixtures") })
+  expect(under).toEqual({ root: task, fixtures: join(cache, "makina", "fixtures") })
   const elsewhere = await withEnv({ [TMPDIR_KEY]: "/tmp" }, () =>
     Promise.resolve({ root: taskScratchRoot(), fixtures: fixtureScratchRoot() }),
   )
