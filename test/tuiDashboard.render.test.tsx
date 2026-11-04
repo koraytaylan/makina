@@ -2,7 +2,6 @@ import { afterEach, expect, mock, setSystemTime, spyOn, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import process from "node:process"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { MarkdownRenderable, RGBA, ScrollBoxRenderable, TextRenderable } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
@@ -30,6 +29,7 @@ import {
   PROVIDER_ID_KEY,
   SESSION_ID_FIELD,
 } from "../src/externalKeys.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { noop } from "../src/noop.ts"
 import { READABLE_TOAST_DURATION_MS, RUN_ADMISSIONS_REGISTRY } from "../src/opencode/tuiCommand.ts"
@@ -268,7 +268,7 @@ function dashboardHarness(running = false) {
 }
 
 async function fixture(packets: string[] = []) {
-  const cache = process.env.TMPDIR ?? join(homedir(), ".cache")
+  const cache = hostEnvironment().TMPDIR ?? join(homedir(), ".cache")
   await mkdir(cache, { recursive: true })
   root = await mkdtemp(join(cache, "makina-dashboard-render-"))
   return addPlan(packets)

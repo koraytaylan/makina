@@ -2,7 +2,6 @@ import { afterEach, beforeEach, expect, test } from "bun:test"
 import { writeFileSync } from "node:fs"
 import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import type { Info, ToolContext } from "@opencode/plugin/promise/tool"
 import { liveApprovals } from "../src/approvalControl.ts"
 import {
@@ -43,7 +42,7 @@ import { confinesToCheckout } from "../src/roleCheckoutOnly.ts"
 import type { KeyedSerializer } from "../src/sequential.ts"
 import type { PromptInput, SessionApi } from "../src/sessions.ts"
 import type { PermissionRule } from "../src/types.ts"
-import { captureEnv } from "./env.ts"
+import { assignEnv, captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { MATH_ARCHITECTURE, MATH_TASK_PACKET, mathRepository, taskFixture } from "./planFixture.ts"
@@ -90,7 +89,7 @@ let stateHome = ""
 beforeEach(async () => {
   await mkdir(fixtureScratchRoot(), { recursive: true })
   stateHome = await realpath(await mkdtemp(join(fixtureScratchRoot(), "planning-state-")))
-  process.env.XDG_STATE_HOME = stateHome
+  assignEnv("XDG_STATE_HOME", stateHome)
 })
 
 afterEach(async () => {

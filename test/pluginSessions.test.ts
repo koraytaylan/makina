@@ -1,7 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { access, rm } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import {
@@ -20,6 +19,7 @@ import {
   TMPDIR_KEY,
 } from "../src/externalKeys.ts"
 import type { GateResult } from "../src/gates.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
@@ -60,7 +60,9 @@ test("a native plugin without session.environment starts roles and isolates real
   await finishRoleSession(h.isolated.api, "parent", id)
   await expect(access(scratch)).rejects.toThrow()
   const after = await h.hooks.shell(id, ENV_PROBE)
-  expect(after.content).toBe(`${process.env.TMPDIR ?? ""}|${process.env.CARGO_TARGET_DIR ?? ""}`)
+  expect(after.content).toBe(
+    `${hostEnvironment().TMPDIR ?? ""}|${hostEnvironment().CARGO_TARGET_DIR ?? ""}`,
+  )
 })
 
 test("compaction correlation requires the exact latest native admission and names a foreign one", async () => {
@@ -248,8 +250,8 @@ test("concurrent roles at the same checkout keep distinct scratch spaces without
   const first = await h.spawn()
   const second = await h.spawn()
   const baseline = {
-    [TMPDIR_KEY]: process.env.TMPDIR,
-    [CARGO_TARGET_DIR_KEY]: process.env.CARGO_TARGET_DIR,
+    [TMPDIR_KEY]: hostEnvironment().TMPDIR,
+    [CARGO_TARGET_DIR_KEY]: hostEnvironment().CARGO_TARGET_DIR,
   }
   const results = await Promise.all([
     h.hooks.shell(first, ENV_PROBE),
@@ -258,8 +260,8 @@ test("concurrent roles at the same checkout keep distinct scratch spaces without
   ])
   expect(results[0]?.content.split("|")[0]).not.toBe(results[1]?.content.split("|")[0])
   expect(results[2]?.content).toBe(`${baseline.TMPDIR ?? ""}|${baseline.CARGO_TARGET_DIR ?? ""}`)
-  expect(process.env.TMPDIR).toBe(baseline.TMPDIR)
-  expect(process.env.CARGO_TARGET_DIR).toBe(baseline.CARGO_TARGET_DIR)
+  expect(hostEnvironment().TMPDIR).toBe(baseline.TMPDIR)
+  expect(hostEnvironment().CARGO_TARGET_DIR).toBe(baseline.CARGO_TARGET_DIR)
 })
 
 test("role environment registrations are visible to the child's location plugin without rewriting shell input", async () => {

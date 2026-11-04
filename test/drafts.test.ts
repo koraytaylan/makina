@@ -11,7 +11,7 @@ import { fixtureScratchRoot } from "../src/execution.ts"
 import { MAKINA_DRAFTS_DIR_KEY, XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
-import { captureEnv, withEnv } from "./env.ts"
+import { assignEnv, captureEnv, withEnv } from "./env.ts"
 
 let base = ""
 const restoreEnv = captureEnv(["MAKINA_DRAFTS_DIR"])
@@ -26,7 +26,7 @@ afterEach(async () => {
 
 describe("draft staging layout", () => {
   test("draftsBase honors MAKINA_DRAFTS_DIR", () => {
-    process.env.MAKINA_DRAFTS_DIR = join(fixtureScratchRoot(), "makina-base-check")
+    assignEnv("MAKINA_DRAFTS_DIR", join(fixtureScratchRoot(), "makina-base-check"))
     expect(draftsBase()).toBe(join(fixtureScratchRoot(), "makina-base-check"))
   })
 
@@ -43,7 +43,7 @@ describe("draft staging layout", () => {
   })
 
   test("draftsDir keys per repository: readable name plus a root-path hash", () => {
-    process.env.MAKINA_DRAFTS_DIR = join(fixtureScratchRoot(), "makina-key-check")
+    assignEnv("MAKINA_DRAFTS_DIR", join(fixtureScratchRoot(), "makina-key-check"))
     const dir = draftsDir("/home/me/Workspace/my repo")
     expect(dir.startsWith(draftsBase())).toBe(true)
     expect(dir).toContain("my-repo-")
@@ -55,7 +55,7 @@ describe("draft staging layout", () => {
 
   test("listDrafts returns staged NNNN-slug names, sorted", async () => {
     base = join(fixtureScratchRoot(), `makina-drafts-list-${crypto.randomUUID()}`)
-    process.env.MAKINA_DRAFTS_DIR = base
+    assignEnv("MAKINA_DRAFTS_DIR", base)
     const root = "/repo/list-check"
     const staging = draftsDir(root)
     await mkdir(join(staging, "0005-second"), { recursive: true })
@@ -66,7 +66,7 @@ describe("draft staging layout", () => {
 
   test("listDrafts treats a missing staging area as empty but fails closed on other read errors", async () => {
     base = join(fixtureScratchRoot(), `makina-drafts-unreadable-${crypto.randomUUID()}`)
-    process.env.MAKINA_DRAFTS_DIR = base
+    assignEnv("MAKINA_DRAFTS_DIR", base)
     const root = "/repo/unreadable-check"
     expect(await listDrafts(root)).toEqual([])
     // A file where the staging directory belongs is a read failure, never "no drafts".

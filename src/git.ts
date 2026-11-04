@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto"
 import { type FileHandle, open, rm, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, posix } from "node:path"
-import process from "node:process"
 import type { Writable } from "node:stream"
 import { asRefusal } from "./errorMessage.ts"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { noop } from "./noop.ts"
 import { createSerializer, forEachSequentially } from "./sequential.ts"
 
@@ -96,8 +96,8 @@ const OPTIONAL_LOCKS_VARIABLE = "GIT_OPTIONAL_LOCKS"
  * so a concurrent read such as `git status` never takes `index.lock` to refresh
  * stat data and fails a host commit (or the user's) in the same checkout.
  */
-const gitEnvironment = (): NodeJS.ProcessEnv => ({
-  ...withoutGitOverrides(process.env),
+const gitEnvironment = (environment: HostEnvironment = hostEnvironment()): NodeJS.ProcessEnv => ({
+  ...withoutGitOverrides(environment),
   [OPTIONAL_LOCKS_VARIABLE]: "0",
 })
 

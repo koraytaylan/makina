@@ -1,18 +1,19 @@
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 
 /** The environment variable that points a role or session process at its scratch directory. */
 const TMP_VARIABLE = "TMPDIR"
 
 /** Set `name` to `value`, or delete it when `value` is undefined. */
 export function assignEnv(name: string, value: string | undefined): void {
+  const environment = hostEnvironment()
   if (value === undefined) {
-    delete process.env[name]
+    delete environment[name]
   } else {
-    process.env[name] = value
+    environment[name] = value
   }
 }
 
@@ -22,7 +23,7 @@ export function assignEnv(name: string, value: string | undefined): void {
  * as from an `afterEach` hook of a suite that sets them per test.
  */
 export function captureEnv(names: readonly string[]): () => void {
-  const previous = names.map((name) => [name, process.env[name]] as const)
+  const previous = names.map((name) => [name, hostEnvironment()[name]] as const)
   return () => {
     for (const [name, value] of previous) {
       assignEnv(name, value)

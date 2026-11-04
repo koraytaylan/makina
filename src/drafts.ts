@@ -1,8 +1,8 @@
 import { readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
-import process from "node:process"
 import { unlessMissing } from "./fsPath.ts"
 import { tryRepositoryRoot } from "./git.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { matchesPlanNumber } from "./planNumbers.ts"
 import { makinaStateHome, repoKey } from "./stateHome.ts"
@@ -12,9 +12,10 @@ import { makinaStateHome, repoKey } from "./stateHome.ts"
  * are only published under docs/plans/ by `/makina-approve legacy/<N>`;
  * current planning commits on `plans/<slug>` branches instead.
  */
-export function draftsBase(): string {
-  if (process.env.MAKINA_DRAFTS_DIR) {
-    return resolve(process.env.MAKINA_DRAFTS_DIR)
+export function draftsBase(environment: HostEnvironment = hostEnvironment()): string {
+  const override = environment.MAKINA_DRAFTS_DIR
+  if (override) {
+    return resolve(override)
   }
   return join(makinaStateHome(), "drafts")
 }

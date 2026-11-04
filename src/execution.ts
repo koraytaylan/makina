@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { CARGO_BUILD_TARGET_DIR_KEY, CARGO_TARGET_DIR_KEY, TMPDIR_KEY } from "./externalKeys.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { sha256Hex } from "./sha256.ts"
 
 /** The cache directory Makina owns under the home directory. */
@@ -47,8 +48,10 @@ export function fixtureScratchRoot(): string {
  * shell sees the home cache read-only and its TMPDIR as a private writable tree, so test scratch (fixtures and
  * the test state home) follows TMPDIR there. Any other TMPDIR, such as /tmp, is never used.
  */
-export function taskScratchRoot(): string | undefined {
-  const tmp = process.env.TMPDIR ?? ""
+export function taskScratchRoot(
+  environment: HostEnvironment = hostEnvironment(),
+): string | undefined {
+  const tmp = environment.TMPDIR ?? ""
   return tmp.startsWith(`${join(homedir(), ".cache")}/`) ? tmp : undefined
 }
 

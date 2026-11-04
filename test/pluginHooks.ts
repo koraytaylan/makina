@@ -13,6 +13,7 @@ import {
   SESSION_ID_FIELD,
   TMPDIR_KEY,
 } from "../src/externalKeys.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
@@ -38,7 +39,7 @@ function nativeShell(callbacks: Set<ShellCallback>, environments: ShellEnvironme
         cwd: input.workdir ?? process.cwd(),
         timeout: SHELL_TIMEOUT_MS,
         shell: "/bin/bash",
-        env: { ...process.env },
+        env: { ...hostEnvironment() },
       }
       await Promise.resolve()
       await Promise.all([...callbacks].map((callback) => callback(event)))

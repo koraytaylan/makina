@@ -6,6 +6,7 @@ import { StringDecoder } from "node:string_decoder"
 import { errorMessage } from "./errorMessage.ts"
 import { BASH_PROGRAM, executionEnvironment } from "./execution.ts"
 import { withoutGitOverrides } from "./git.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { loginPathVariables } from "./loginPath.ts"
 
 const MAX_OUTPUT_BYTES = 67_108_864
@@ -132,7 +133,9 @@ function executionPathVariables(): Promise<Record<string, string>> {
 }
 
 /** This process's environment without inherited Git repository, index and pathspec overrides. */
-const gitOverrideFreeEnvironment = (): NodeJS.ProcessEnv => withoutGitOverrides(process.env)
+const gitOverrideFreeEnvironment = (
+  environment: HostEnvironment = hostEnvironment(),
+): NodeJS.ProcessEnv => withoutGitOverrides(environment)
 
 /** Raw Bash exit status as Node reports it; both are null until Bash has exited. */
 interface ExitStatus {

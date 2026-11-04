@@ -26,6 +26,7 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 import { removeBuildDirectory } from "../src/execution.ts"
 import { unlessMissing, writeFileAtomic } from "../src/fsPath.ts"
 import { gitOk, revParse } from "../src/git.ts"
+import { type HostEnvironment, hostEnvironment } from "../src/hostEnvironment.ts"
 import { runShell } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 
@@ -45,14 +46,14 @@ interface SnapshotPaths {
   entryDir: string
 }
 
-function defaultPaths(): SnapshotPaths {
+function defaultPaths(environment: HostEnvironment = hostEnvironment()): SnapshotPaths {
   return {
     repository: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
     snapshotHome:
-      process.env.MAKINA_SNAPSHOT_HOME ??
+      environment.MAKINA_SNAPSHOT_HOME ??
       join(homedir(), ".local", "share", "makina", "plugin-snapshot"),
     entryDir:
-      process.env.MAKINA_PLUGIN_ENTRY_DIR ??
+      environment.MAKINA_PLUGIN_ENTRY_DIR ??
       join(homedir(), ".config", "opencode", "plugins", "makina"),
   }
 }

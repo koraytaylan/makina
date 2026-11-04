@@ -6,8 +6,8 @@ import { createHash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
-import process from "node:process"
 import { gitCommonDir } from "./git.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
 const REPOSITORY_HASH_LENGTH = 8
 
@@ -24,8 +24,12 @@ const XDG_STATE_DEFAULT: readonly string[] = [...LOCAL_TREE, "state"]
 const XDG_DATA_DEFAULT: readonly string[] = [...LOCAL_TREE, "share"]
 
 /** The XDG base directory `variable` names, or `fallback` under the home directory when unset or empty. */
-function xdgHome(variable: string, fallback: readonly string[]): string {
-  return process.env[variable] || join(homedir(), ...fallback)
+function xdgHome(
+  variable: string,
+  fallback: readonly string[],
+  environment: HostEnvironment = hostEnvironment(),
+): string {
+  return environment[variable] || join(homedir(), ...fallback)
 }
 
 /** Makina's per-user state root, honoring `XDG_STATE_HOME` and outside every repository. */

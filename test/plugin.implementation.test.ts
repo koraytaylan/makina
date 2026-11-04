@@ -44,6 +44,7 @@ import {
 } from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 import {
   ANCHOR_TITLE_SUFFIX,
   anchorTitle,
@@ -68,7 +69,7 @@ import { repositoryIdentity } from "../src/stateHome.ts"
 import type { TaskProgress } from "../src/taskOrchestrator.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { completeReport } from "./developerReport.ts"
-import { withEnv, withStateHome } from "./env.ts"
+import { assignEnv, withEnv, withStateHome } from "./env.ts"
 import { initTestRepository, removeFixtures, scratchDirectories } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { makinaHost, pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
@@ -2907,26 +2908,26 @@ test("a plan command refused before admission keeps the conversation's retained 
 
 test("the env helpers restore set and unset variables and remove the state home on failure", async () => {
   const name = "MAKINA_TEST_WITH_ENV"
-  const previousStateHome = process.env.XDG_STATE_HOME
-  process.env[name] = "original"
+  const previousStateHome = hostEnvironment().XDG_STATE_HOME
+  assignEnv(name, "original")
   let seen = ""
   try {
     await expect(
       withStateHome(COMMAND_STATE_PREFIX, (stateHome) => {
         seen = stateHome
         return withEnv({ [name]: undefined }, () => {
-          expect(process.env.XDG_STATE_HOME).toBe(stateHome)
-          expect(process.env[name]).toBeUndefined()
+          expect(hostEnvironment().XDG_STATE_HOME).toBe(stateHome)
+          expect(hostEnvironment()[name]).toBeUndefined()
           return Promise.reject(new Error("boom"))
         })
       }),
     ).rejects.toThrow("boom")
-    expect(process.env[name]).toBe("original")
-    expect(process.env.XDG_STATE_HOME).toBe(previousStateHome)
+    expect(hostEnvironment()[name]).toBe("original")
+    expect(hostEnvironment().XDG_STATE_HOME).toBe(previousStateHome)
     expect(seen).not.toBe("")
     expect(await pathPresent(seen)).toBe(false)
   } finally {
-    delete process.env[name]
+    assignEnv(name, undefined)
   }
 })
 

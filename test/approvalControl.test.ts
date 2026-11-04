@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test"
 import { mkdir, readdir, realpath, rm, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { pid } from "node:process"
 import {
   APPROVAL_STOP_REASON,
   approvalControlDir,
@@ -290,7 +291,7 @@ test("the approval directory, lock and stop marker are private to their owner", 
 test("an approval lock that names no label is listed without one", async () => {
   const dir = approvalControlDir(root)
   await mkdir(dir, { recursive: true })
-  await writeFile(join(dir, "unlabelled.lock"), `${JSON.stringify({ pid: process.pid, at: 0 })}\n`)
+  await writeFile(join(dir, "unlabelled.lock"), `${JSON.stringify({ pid, at: 0 })}\n`)
   try {
     expect(await liveApprovals(root)).toEqual([{ token: "unlabelled" }])
   } finally {

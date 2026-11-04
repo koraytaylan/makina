@@ -2,7 +2,6 @@ import { createHash } from "node:crypto"
 import type { Stats } from "node:fs"
 import { lstat, mkdir, readdir, readFile, realpath, rm, stat } from "node:fs/promises"
 import { join, resolve, sep } from "node:path"
-import process from "node:process"
 import { frameRepository } from "./checkoutSnapshot.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
@@ -14,6 +13,7 @@ import {
   writeFileAtomic,
 } from "./fsPath.ts"
 import type { GateResult } from "./gates.ts"
+import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { MAKINA_PERMISSIONS, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
@@ -635,8 +635,10 @@ async function checkoutDigest(gate: Gate, directory: string): Promise<string> {
 }
 
 /** The host environment in code-unit order, independent of the host locale. */
-function sortedProcessEnvironment(): [string, string | undefined][] {
-  return Object.entries(process.env).sort(([left], [right]) => compareCodeUnits(left, right))
+function sortedProcessEnvironment(
+  environment: HostEnvironment = hostEnvironment(),
+): [string, string | undefined][] {
+  return Object.entries(environment).sort(([left], [right]) => compareCodeUnits(left, right))
 }
 
 /**

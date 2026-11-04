@@ -68,6 +68,7 @@ Keep this table current per Change discipline.
 | Durable plugin diagnostics: resume scans, abandoned waits, marker write failures and location anchor events the conversation never sees | `src/diagnostics.ts` |
 | External record, wire, SDK, configuration and environment key spellings, each declared once as a computed-key constant | `src/externalKeys.ts` |
 | Plan toolchains declared in `PLAN.md` and their login-`PATH` check, feeding the checkout-only shell scope | `src/toolchains.ts` |
+| Host process environment, read only through one accessor and passed to readers as a defaulted parameter | `src/hostEnvironment.ts` |
 
 - Most modules have a `test/<module>.test.ts`; others are covered through other
   suites, so search `test/` for importers before assuming none exist.
@@ -96,6 +97,7 @@ requires you to search and reuse.
 | Error text and refusals | `errorMessage`, `errorCode`, `asRefusal`, `isRefusal`, `refusalReason` (`src/errorMessage.ts`) |
 | Bounded text, ordering, hashing, no-ops | `excerpt`, `codePointPrefix`, `MAX_ROLE_SUMMARY_CHARACTERS` (`src/excerpt.ts`), `isUtf8Continuation` (`src/utf8.ts`), `compareCodeUnits` (`src/compare.ts`), `sha256Hex` (`src/sha256.ts`), `noop`, `ignoreRejection` (`src/noop.ts`) |
 | Retry backoff ceiling and doubling delay | `doublingBackoffMs`, `RETRY_BACKOFF_CEILING_MS` (`src/backoff.ts`, pure, shared with the mod) |
+| Host process environment | `hostEnvironment` (`src/hostEnvironment.ts`); never spell `process.env` |
 | Process-wide state, state home, permissions, tool results | `reloadSafeRegistry` (`src/hostRegistry.ts`); `makinaStateHome`, `repoKey`, `repositoryIdentity` (`src/stateHome.ts`); `MAKINA_PERMISSIONS`, `MAKINA_TOOL_NAMESPACE`, `toolResult` (`src/permissions.ts`) |
 | Host requests and role sessions | `boundedHostRequest`, `HOST_REQUEST_TIMEOUT_MS`, `sessionCheckoutRoot` (`src/sessions.ts`); `spawnTrackedSession`, `finishTrackedSession`, `finishAfterTurn`, `runStopRequested`, `concurrentFailure` (`src/factoryContext.ts`); `readOnlyArchitectRules` (`src/verification.ts`) |
 | Claude Code MCP tool names | `src/claude/mcpToolNames.ts` (`mcpToolPrefix`; the mod, `src/claude/roleRules.ts` and packaging import it, never re-spell `mcp__`) |

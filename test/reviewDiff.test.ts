@@ -1,15 +1,16 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import { GIT_LITERAL_PATHSPECS_KEY, GIT_NOGLOB_PATHSPECS_KEY } from "../src/externalKeys.ts"
 import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
+import { hostEnvironment } from "../src/hostEnvironment.ts"
 import {
   AmbiguousReviewBaseline,
   restartTaskBranch,
   reviewBaseline,
   taskReviewDiff,
 } from "../src/reviewDiff.ts"
+import { assignEnv } from "./env.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const PLAN_PATH = "docs/plans/0001-review"
@@ -234,8 +235,10 @@ test("inherited pathspec overrides cannot leak the plan record or lockfiles into
   await write(root, "a.ts", "reviewed source\n")
   await commitAll(root, "test: record, lockfiles and source")
   await gitOk(root, ["branch", "reviewed", base])
-  const saved = Object.keys(PATHSPEC_OVERRIDES).map((name) => [name, process.env[name]] as const)
-  Object.assign(process.env, PATHSPEC_OVERRIDES)
+  const saved = Object.keys(PATHSPEC_OVERRIDES).map(
+    (name) => [name, hostEnvironment()[name]] as const,
+  )
+  Object.assign(hostEnvironment(), PATHSPEC_OVERRIDES)
   try {
     const { diff } = await taskReviewDiff(root, { planBranch: "reviewed", planPath: PLAN_PATH })
     const direct = await diffOmittingLockfiles(root, base, "HEAD", [PLAN_PATH])
@@ -247,9 +250,9 @@ test("inherited pathspec overrides cannot leak the plan record or lockfiles into
   } finally {
     for (const [name, value] of saved) {
       if (value === undefined) {
-        delete process.env[name]
+        assignEnv(name, undefined)
       } else {
-        process.env[name] = value
+        assignEnv(name, value)
       }
     }
   }

@@ -6,7 +6,6 @@ import { describe, expect, test } from "bun:test"
 import { mkdir, realpath, symlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import process from "node:process"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 import { HOST_TREES } from "../src/roleHomeTrees.ts"
@@ -42,12 +41,12 @@ describe("state home", () => {
   test("makinaStateHome honors XDG_STATE_HOME and otherwise defaults under ~/.local/state", () => {
     const restoreEnv = captureEnv(["XDG_STATE_HOME"])
     try {
-      process.env.XDG_STATE_HOME = join(fixtureScratchRoot(), "makina-xdg-check")
+      assignEnv("XDG_STATE_HOME", join(fixtureScratchRoot(), "makina-xdg-check"))
       expect(makinaStateHome()).toBe(join(fixtureScratchRoot(), "makina-xdg-check", "makina"))
       // An empty value is unset, never a relative state root.
-      process.env.XDG_STATE_HOME = ""
+      assignEnv("XDG_STATE_HOME", "")
       expect(makinaStateHome()).toBe(join(homedir(), ".local", "state", "makina"))
-      delete process.env.XDG_STATE_HOME
+      assignEnv("XDG_STATE_HOME", undefined)
       expect(makinaStateHome()).toBe(join(homedir(), ".local", "state", "makina"))
     } finally {
       restoreEnv()
