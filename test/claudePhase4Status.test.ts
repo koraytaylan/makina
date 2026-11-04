@@ -4,7 +4,7 @@ import {
   BRIDGE_STATUS_TOOL,
   MAX_STATUS_LINE_CHARACTERS,
 } from "../src/claude/bridgeProtocol.ts"
-import { commandLabel } from "../src/claude/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
@@ -48,6 +48,19 @@ type SessionEndHandler = (
 ) => Promise<unknown>
 
 /** A run snapshot in the given phase with 2 of 5 units done. */
+/** Every run state, so a per-phase claim is checked against all of them; typed to fail on a missing state. */
+const EVERY_RUN_STATE: readonly RunState[] = Object.keys({
+  running: true,
+  integrating: true,
+  stopping: true,
+  stopped: true,
+  failed: true,
+  repairing: true,
+  landed: true,
+  interrupted: true,
+  unverified: true,
+} satisfies Record<RunState, true>) as RunState[]
+
 function snapshot(
   phase: RunState,
   extra: Partial<FactoryProgressSnapshot> = {},
@@ -125,6 +138,9 @@ test("a run with an unreadable plan record is never pinned as healthy, in any ph
   expect(statusLineText(snapshot("failed", { reason: "gate failed", readError }))).toBe(
     `${PRODUCT_NAME}: failed · ${BAR} · gate failed · unreadable: ${readError}`,
   )
+  for (const phase of EVERY_RUN_STATE) {
+    expect(statusLineText(snapshot(phase, { readError }))).toContain(`unreadable: ${readError}`)
+  }
 })
 
 test("a status read without a session id rejects rather than reporting idle", async () => {
@@ -228,7 +244,7 @@ test("a refused command is toasted with its refusal text", async () => {
   expect(toasts).toEqual([refused.text])
 })
 
-test("a makina command in a factory role process is refused without reaching the engine", async () => {
+test("every makina command in a factory role process is refused without reaching the engine", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const { ctx, calls, aborts } = modContext(root, engineFor(engineBridge(root)))
@@ -243,10 +259,18 @@ test("a makina command in a factory role process is refused without reaching the
       },
     },
   }
-  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(roleCtx, { args: CONFIRM_FLAG })
-  expect(refused.text).toBe(
-    `${commandLabel(STOP_COMMAND_NAME)} runs only in the main chat, not in a factory role`,
+  const refusals = await Promise.all(
+    CLAUDE_COMMAND_CATALOG.map(async (spec) => ({
+      spec,
+      refused: await commandRunHandler(hooks, spec.name)(roleCtx, { args: CONFIRM_FLAG }),
+    })),
   )
+  expect(refusals).toHaveLength(CLAUDE_COMMAND_CATALOG.length)
+  for (const { spec, refused } of refusals) {
+    expect(refused.text).toBe(
+      `${commandLabel(spec.name)} runs only in the main chat, not in a factory role`,
+    )
+  }
   expect(calls).toEqual([])
   expect(aborts).toEqual([])
 })
