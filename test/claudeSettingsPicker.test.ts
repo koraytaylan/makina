@@ -17,6 +17,7 @@ import {
   LAND_STRATEGY_CONFIG_KEY,
 } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { LOCAL_FACTORY_SETTINGS } from "../src/git.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../src/modelPicker.ts"
 import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../src/types.ts"
@@ -313,7 +314,7 @@ test("settings the engine cannot read open no picker and say why", () =>
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(asked).toHaveLength(0)
       expect(reply.text).toContain(
-        `${commandLabel(CONFIG_COMMAND_NAME)} did not run: factory.toml is not valid TOML`,
+        `${commandLabel(CONFIG_COMMAND_NAME)} did not run: ${UNEXPECTED_FAILURE_CAUSE}`,
       )
       expect(reply.text).not.toContain("cancelled")
       expect(await readFile(settings, "utf8")).toBe("concurrency = [\n")

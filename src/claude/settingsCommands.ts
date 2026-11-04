@@ -24,6 +24,7 @@ import {
 import { editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { checkoutRoot } from "../dashboard.ts"
+import { asRefusal } from "../errorMessage.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
 import {
   argumentWords,
@@ -82,7 +83,7 @@ async function runModel(args: string, context: CommandContext): Promise<string> 
     return `Usage: ${usage}`
   }
   if (!isModelRole(role)) {
-    throw new Error(`unknown role "${role}"; roles are ${MODEL_ROLES.join(", ")}`)
+    throw new Error(asRefusal(`unknown role "${role}"; roles are ${MODEL_ROLES.join(", ")}`))
   }
   const model = modelOrNull(reference, role)
   const root = await checkoutRoot(context.projectDir)
@@ -106,7 +107,7 @@ function modelOrNull(reference: string, role: ModelRole): string | null {
 /** The reference as written when the grammar accepts it, otherwise the refusal naming the role. */
 function claudeReference(reference: string, role: ModelRole): string {
   if (parseClaudeModelReference(reference) === undefined) {
-    throw new Error(claudeModelRefusal(reference, ROLE_LABELS[role]))
+    throw new Error(asRefusal(claudeModelRefusal(reference, ROLE_LABELS[role])))
   }
   return reference
 }

@@ -5,6 +5,7 @@
  * refuse any text they do not accept.
  */
 
+import { asRefusal } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 
@@ -21,7 +22,7 @@ interface CommandContext {
 function requireNoArguments(rest: string, usage: string): void {
   if (rest !== "") {
     throw new Error(
-      `unexpected argument "${excerpt(rest, MAX_COMMAND_TEXT_CHARS)}"; usage: ${usage}`,
+      asRefusal(`unexpected argument "${excerpt(rest, MAX_COMMAND_TEXT_CHARS)}"; usage: ${usage}`),
     )
   }
 }

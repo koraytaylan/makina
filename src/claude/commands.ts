@@ -19,8 +19,9 @@ import {
   STOP_PLAN_EXAMPLE_ARGUMENT,
   SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
+import { ConfigEditError } from "../configEdit.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
-import { errorMessage, refusalReason } from "../errorMessage.ts"
+import { asRefusal, plainCauseText } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
@@ -193,7 +194,9 @@ async function runSummary(args: string, context: CommandContext): Promise<string
   const page = Number(raw)
   if (page > pages.length) {
     throw new Error(
-      `no page ${excerpt(raw, MAX_COMMAND_TEXT_CHARS)}; the last page is ${pages.length}`,
+      asRefusal(
+        `no page ${excerpt(raw, MAX_COMMAND_TEXT_CHARS)}; the last page is ${pages.length}`,
+      ),
     )
   }
   return pages[page - 1]
@@ -276,11 +279,22 @@ async function runHostCommand(
     return bridgeRefusal(
       "command-failed",
       printableExcerpt(
-        `${commandLabel(name)} did not run: ${refusalReason(errorMessage(error))}`,
+        `${commandLabel(name)} did not run: ${commandFailureCause(error)}`,
         MAX_COMMAND_TEXT_CHARS,
       ),
     )
   }
+}
+
+/**
+ * A failed command's cause for a person: a config edit's validation message is authored text, and any
+ * other failure is named in plain words.
+ */
+function commandFailureCause(error: unknown): string {
+  if (error instanceof ConfigEditError) {
+    return error.message
+  }
+  return plainCauseText(error)
 }
 
 export { NOTHING_LIVE_TEXT, runHostCommand }

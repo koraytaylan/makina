@@ -21,6 +21,7 @@ import {
   STOP_PLAN_COMMAND_TEXT,
   SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
+import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { INHERIT_MODEL } from "../src/modelPicker.ts"
 import { REPEAT, repeatSequentially } from "../src/sequential.ts"
 import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
@@ -230,7 +231,7 @@ test("a failure to reach Claude Code is shown as one printable line in the reply
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error("engine\nis gone")))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text).toBe(
-    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: engine is gone`,
+    `${commandLabel(SUMMARY_COMMAND_NAME)} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
   )
   expect(toasts).toEqual([failed.text])
 })
@@ -247,13 +248,16 @@ test("a reply the mod cannot read is shown as a failure to reach Claude Code, wi
   expect(toasts).toEqual([failed.text])
 })
 
-test("a failure to reach Claude Code is bounded to the command text limit", async () => {
+test("a long failure to reach Claude Code is never shown raw, and stays within the command text limit", async () => {
   const root = await repository(scratch)
   const longError = "e".repeat(MAX_COMMAND_TEXT_CHARS * 2)
   const { ctx, toasts } = modContext(root, () => Promise.reject(new Error(longError)))
   const failed = await commandRunHandler(captureMod(), SUMMARY_COMMAND_NAME)(ctx, { args: "" })
   expect(failed.text.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
-  expect(failed.text).toContain(`/${SUMMARY_COMMAND_NAME} did not reach Claude Code: eee`)
+  expect(failed.text).toContain(
+    `/${SUMMARY_COMMAND_NAME} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
+  )
+  expect(failed.text).not.toContain("eeee")
   expect(toasts).toHaveLength(1)
 })
 
@@ -289,7 +293,7 @@ test("a mod command shows the engine's refusal, or a failure to reach it, as its
   const unreachable = modContext(root, () => Promise.reject(new Error("engine is gone")))
   const failed = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(unreachable.ctx, { args: "" })
   expect(failed.text).toContain(
-    `/${SUMMARY_COMMAND_NAME} did not reach Claude Code: engine is gone`,
+    `/${SUMMARY_COMMAND_NAME} did not reach Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
   )
   expect(await configFile(root)).toBeUndefined()
 })
