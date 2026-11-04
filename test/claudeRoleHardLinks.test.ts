@@ -228,7 +228,7 @@ test("a state file with a name in a read-only pinned tree is not seen by the che
 })
 
 test("a protected file mask hides only its own path, so a second name for it in a writable tree is refused", async () => {
-  const { checkout, state, secret } = await layout()
+  const { checkout, secret } = await layout()
   await link(secret, join(checkout, "token-copy"))
   expect(
     await hardLinkRefusal(checkOf(checkout, { protectedPaths: [secret], stateTrees: [secret] })),

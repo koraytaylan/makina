@@ -49,8 +49,6 @@ const MAX_NAMED_WORD_CHARACTERS = 200
 const WILDCARD = /[*?[]/u
 /** Characters that separate two words in the normalised text. */
 const WORD_SEPARATOR = /[\s;&|<>=,:]+/u
-/** A character that may continue a name, so a protected path it precedes is only the tail of a longer one. */
-const NAME_TAIL_CHARACTER = /[\w.]/u
 /** The characters that continue a directory or file name, so a match ending before one is a longer name. */
 const NAME_BOUNDARY_CHARACTER = /[\w.-]/u
 /** The commands whose argument changes the directory every later word resolves against. */
