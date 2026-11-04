@@ -1,4 +1,13 @@
 import { afterAll, beforeAll } from "bun:test"
+import {
+  GIT_AUTHOR_EMAIL_KEY,
+  GIT_AUTHOR_NAME_KEY,
+  GIT_COMMITTER_EMAIL_KEY,
+  GIT_COMMITTER_NAME_KEY,
+  GIT_CONFIG_COUNT_KEY,
+  GIT_CONFIG_KEY_0_KEY,
+  GIT_CONFIG_VALUE_0_KEY,
+} from "../src/externalKeys.ts"
 import { withEnv } from "./env.ts"
 
 /**
@@ -7,13 +16,13 @@ import { withEnv } from "./env.ts"
  * Global configuration stays visible, so hooks and other settings still apply.
  */
 const HERMETIC_GIT_ENV = {
-  GIT_AUTHOR_NAME: "test",
-  GIT_AUTHOR_EMAIL: "test@example.invalid",
-  GIT_COMMITTER_NAME: "test",
-  GIT_COMMITTER_EMAIL: "test@example.invalid",
-  GIT_CONFIG_COUNT: "1",
-  GIT_CONFIG_KEY_0: "commit.gpgsign",
-  GIT_CONFIG_VALUE_0: "false",
+  [GIT_AUTHOR_NAME_KEY]: "test",
+  [GIT_AUTHOR_EMAIL_KEY]: "test@example.invalid",
+  [GIT_COMMITTER_NAME_KEY]: "test",
+  [GIT_COMMITTER_EMAIL_KEY]: "test@example.invalid",
+  [GIT_CONFIG_COUNT_KEY]: "1",
+  [GIT_CONFIG_KEY_0_KEY]: "commit.gpgsign",
+  [GIT_CONFIG_VALUE_0_KEY]: "false",
 }
 
 /**

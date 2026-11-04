@@ -14,6 +14,7 @@ import { basename, dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
+import { GIT_DIR_KEY, GIT_INDEX_FILE_KEY } from "../src/externalKeys.ts"
 import {
   acquireAll,
   branchHead,
@@ -639,7 +640,10 @@ test("only the exact root local settings file is ignored by the cleanliness chec
 test("inherited repository-locating variables cannot redirect host Git operations", async () => {
   const { root } = await repository()
   const { root: other } = await repository()
-  const redirect = { GIT_DIR: join(other, ".git"), GIT_INDEX_FILE: join(other, ".git", "index") }
+  const redirect = {
+    [GIT_DIR_KEY]: join(other, ".git"),
+    [GIT_INDEX_FILE_KEY]: join(other, ".git", "index"),
+  }
   await withEnv(redirect, async () => {
     expect((await gitOk(root, ["rev-parse", "--absolute-git-dir"])).trim()).toBe(join(root, ".git"))
     await writeFile(join(root, "b.txt"), "new\n")

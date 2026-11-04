@@ -1,4 +1,5 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import type { FactoryDeps } from "../src/factoryContext.ts"
 import { integrationGateReporter, integrationReviewReporter } from "../src/factoryReporters.ts"
 import type { GateProgress } from "../src/gates.ts"
@@ -57,7 +58,7 @@ async function fixture(): Promise<{ deps: FactoryDeps; posts: string[] }> {
     api,
     root,
     plan: { slug: SLUG } as Plan,
-    invokingSessionID: PARENT_SESSION,
+    [INVOKING_SESSION_ID_KEY]: PARENT_SESSION,
   } as FactoryDeps
   return { deps, posts }
 }

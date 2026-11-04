@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { type InitHost, moveInitializedSession } from "../src/opencode/initSession.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { moveEvents } from "./moveEvents.ts"
@@ -22,15 +23,15 @@ test("a matching durable move confirms admission despite stale metadata and unre
       queueMicrotask(() => {
         events.emit({
           type: "session.moved",
-          data: { sessionID: "other", location: { directory: TARGET } },
+          data: { [SESSION_ID_FIELD]: "other", location: { directory: TARGET } },
         })
         events.emit({
           type: "session.moved",
-          data: { sessionID: "test", location: { directory: "/wrong" } },
+          data: { [SESSION_ID_FIELD]: "test", location: { directory: "/wrong" } },
         })
         events.emit({
           type: "session.moved",
-          data: { sessionID: "test", location: { directory: TARGET } },
+          data: { [SESSION_ID_FIELD]: "test", location: { directory: TARGET } },
         })
       })
       return Promise.resolve({ directory: "/old" })
@@ -63,11 +64,11 @@ test("unrelated move events cannot confirm a move and its timeout disposes the s
     get: () => {
       events.emit({
         type: "session.moved",
-        data: { sessionID: "other", location: { directory: TARGET } },
+        data: { [SESSION_ID_FIELD]: "other", location: { directory: TARGET } },
       })
       events.emit({
         type: "session.moved",
-        data: { sessionID: "test", location: { directory: "/wrong" } },
+        data: { [SESSION_ID_FIELD]: "test", location: { directory: "/wrong" } },
       })
       return Promise.resolve({ directory: "/old" })
     },
@@ -130,7 +131,7 @@ test("a matching event is retained when emitted before move admission returns", 
     move: () => {
       events.emit({
         type: "session.moved",
-        data: { sessionID: "test", location: { directory: TARGET } },
+        data: { [SESSION_ID_FIELD]: "test", location: { directory: TARGET } },
       })
       return Promise.resolve()
     },

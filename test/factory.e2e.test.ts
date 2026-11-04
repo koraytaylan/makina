@@ -31,6 +31,14 @@ import { parseFactoryConfig } from "../src/config.ts"
 import { runTokens } from "../src/dashboard.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
+import {
+  EXECUTION_CHECKS_KEY,
+  INVOKING_SESSION_ID_KEY,
+  PARENT_ID_KEY,
+  PROVIDER_ID_KEY,
+  REVIEW_ID_KEY,
+  SESSION_ID_FIELD,
+} from "../src/externalKeys.ts"
 import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
 import { migrateLocalSettings } from "../src/factoryFinalize.ts"
 import type { ReadinessModelLookup } from "../src/feasibility.ts"
@@ -388,9 +396,9 @@ class FakeApi {
   readonly removed: string[] = []
   readonly interrupted: string[] = []
   readonly activity: Record<string, unknown>[] = []
-  readonly titles: Array<{ sessionID: string; title: string }> = []
+  readonly titles: Array<{ [SESSION_ID_FIELD]: string; title: string }> = []
   readonly moves: SessionMoveInput[] = []
-  parentModel: unknown = { providerID: "test", id: "parent-model", variant: "high" }
+  parentModel: unknown = { [PROVIDER_ID_KEY]: "test", id: "parent-model", variant: "high" }
   private readonly counts = new Map<string, number>()
   /** Overlap detector: no conversation may answer two prompts at once. */
   maxInFlight = 0
@@ -447,13 +455,13 @@ class FakeApi {
     return Promise.resolve({ id })
   }
 
-  remove(input: { sessionID: string }): Promise<void> {
+  remove(input: { [SESSION_ID_FIELD]: string }): Promise<void> {
     this.removed.push(input.sessionID)
     this.sessions.delete(input.sessionID)
     return Promise.resolve()
   }
 
-  get(input: { sessionID: string }): Promise<Record<string, unknown>> {
+  get(input: { [SESSION_ID_FIELD]: string }): Promise<Record<string, unknown>> {
     const session = this.sessions.get(input.sessionID)
     if (!session) {
       return Promise.reject(new Error(`Session.NotFoundError: ${input.sessionID} was deleted`))
@@ -479,7 +487,7 @@ class FakeApi {
     return Promise.resolve()
   }
 
-  update(input: { sessionID: string; title: string }): Promise<unknown> {
+  update(input: { [SESSION_ID_FIELD]: string; title: string }): Promise<unknown> {
     this.titles.push(input)
     return Promise.resolve(undefined)
   }
@@ -489,7 +497,7 @@ class FakeApi {
     return Promise.resolve({})
   }
 
-  interrupt(input: { sessionID: string }): Promise<unknown> {
+  interrupt(input: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
     this.interrupted.push(input.sessionID)
     this.sessions.get(input.sessionID)?.actorSignal?.abort()
     return Promise.resolve(undefined)
@@ -666,7 +674,7 @@ class FakeApi {
     )
   }
 
-  wait(input: { sessionID: string }): Promise<unknown> {
+  wait(input: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
     if (this.taskToolOwner.getStore() === input.sessionID) {
       return Promise.reject(
         new Error("task tool attempted to wait on its own running orchestrator"),
@@ -675,7 +683,7 @@ class FakeApi {
     return this.sessions.get(input.sessionID)?.actorTurn ?? Promise.resolve(undefined)
   }
 
-  context(input: { sessionID: string }): Promise<readonly unknown[]> {
+  context(input: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     const session = this.sessions.get(input.sessionID)
     if (!session) {
       // A deleted session reports the host's not-found diagnostic, like get().
@@ -832,7 +840,7 @@ async function harness(
         root,
         plan,
         config,
-        invokingSessionID: "fake-parent",
+        [INVOKING_SESSION_ID_KEY]: "fake-parent",
         toolCalling: "code-mode",
         log: (text) => logs.push(text),
         modelExists: options.modelExists,
@@ -914,9 +922,9 @@ function verdictReply(
 /** Final reviews must echo the host scope receipt embedded in their packet. */
 function finalVerdictReply(prompt: string, verdict = "ACCEPT", findings: unknown[] = []): string {
   const id = REVIEW_ID_PATTERN.exec(prompt)?.[1]
-  let choice3: Partial<{ review_id: string }>
+  let choice3: Partial<{ [REVIEW_ID_KEY]: string }>
   if (id) {
-    choice3 = { review_id: id }
+    choice3 = { [REVIEW_ID_KEY]: id }
   } else {
     choice3 = {}
   }
@@ -997,7 +1005,7 @@ test("architect-owned tasks start on the architect model and retain ownership th
   expect(firstTask.filter((entry) => String(entry.title).startsWith("Developer:"))).toHaveLength(0)
   expect(firstTask.filter((entry) => String(entry.title).startsWith("Architect:"))).toHaveLength(2)
   for (const entry of firstTask.filter((child) => String(child.title).startsWith("Architect:"))) {
-    expect(entry.model).toEqual({ providerID: "test", id: "arch-model" })
+    expect(entry.model).toEqual({ [PROVIDER_ID_KEY]: "test", id: "arch-model" })
     expect(entry.permissions).toContainEqual({ action: "*", resource: "*", effect: "allow" })
   }
   expect(firstTask.filter((entry) => String(entry.title).startsWith("Reviewer:"))).toHaveLength(1)
@@ -1039,7 +1047,7 @@ async function assignArchitect(root: string): Promise<void> {
   await writeFile(
     planFile,
     withFrontmatter(await readFile(planFile, "utf8"), {
-      execution_checks: JSON.stringify([
+      [EXECUTION_CHECKS_KEY]: JSON.stringify([
         {
           name: "architect-execution",
           operations: ["edit"],
@@ -2344,7 +2352,7 @@ test(
       root,
       plan,
       config: parseFactoryConfig('base_branch="main"'),
-      invokingSessionID: "fake-parent",
+      [INVOKING_SESSION_ID_KEY]: "fake-parent",
       toolCalling: "code-mode",
       log: noop,
     })
@@ -2820,7 +2828,7 @@ test("exhausted reviewer delivery escalates to architect and still needs a fresh
   )
   expect(reviewers).toHaveLength(2)
   for (const reviewer of reviewers) {
-    expect(reviewer.model).toEqual({ providerID: "test", id: "rev-model" })
+    expect(reviewer.model).toEqual({ [PROVIDER_ID_KEY]: "test", id: "rev-model" })
   }
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
@@ -2971,7 +2979,7 @@ test("failed baseline feasibility refuses before dispatch or repository mutation
     root,
     plan,
     config: parseFactoryConfig('base_branch="main"'),
-    invokingSessionID: "fake-parent",
+    [INVOKING_SESSION_ID_KEY]: "fake-parent",
     toolCalling: "code-mode",
     log: noop,
   })
@@ -3299,7 +3307,11 @@ test(
     })
     expect(await h.run()).toStartWith("completed:")
     const { api } = h
-    expect(api.moves).toContainEqual({ sessionID: "child-1", directory: h.root, delivery: "steer" })
+    expect(api.moves).toContainEqual({
+      [SESSION_ID_FIELD]: "child-1",
+      directory: h.root,
+      delivery: "steer",
+    })
     expect(
       api.activity.some((entry) => String(entry.text).includes("Orchestrator summary unavailable")),
     ).toBe(false)
@@ -3669,8 +3681,8 @@ test("architect takeover uses its configured model with only lifecycle and check
       String(entry.title).split(" · ")[0] === "Architect: 0101-add-math-functions — takeover",
   )
   expect(architect).toMatchObject({
-    parentID: "child-1",
-    model: { providerID: "test", id: "arch-model" },
+    [PARENT_ID_KEY]: "child-1",
+    model: { [PROVIDER_ID_KEY]: "test", id: "arch-model" },
   })
   expect(architect?.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
 })
@@ -4105,7 +4117,7 @@ function boundedReceipt(prompt: string) {
   return JSON.stringify({
     verdict: "ACCEPT",
     findings: [],
-    review_id: INTEGRATION_SCOPE_ID.exec(prompt)?.[1],
+    [REVIEW_ID_KEY]: INTEGRATION_SCOPE_ID.exec(prompt)?.[1],
     summary:
       "Reviewed concrete math module and collateral changes against INV-1/INV-2, caller boundaries and host gate evidence.",
   })
@@ -4523,7 +4535,7 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       for (const entry of h.api.created.filter((created) =>
         String(created.title).startsWith("Architect: integration review"),
       )) {
-        expect(entry.model).toEqual({ providerID: "test", id: "architect", variant: "max" })
+        expect(entry.model).toEqual({ [PROVIDER_ID_KEY]: "test", id: "architect", variant: "max" })
       }
       expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
     } else {
@@ -6102,24 +6114,24 @@ test(
         .filter((entry) => String(entry.title).includes(title))
         .map((entry) => entry.model)
     expect(modelsFor("Task orchestrator:")).toEqual([
-      { providerID: "test", id: "orchestrator-model" },
-      { providerID: "test", id: "orchestrator-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "orchestrator-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "orchestrator-model" },
     ])
     expect(modelsFor("Developer:")).toEqual([
-      { providerID: "test", id: "dev-model" },
-      { providerID: "test", id: "dev-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "dev-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "dev-model" },
     ])
     expect(modelsFor("Reviewer:")).toEqual([
-      { providerID: "test", id: "rev-model" },
-      { providerID: "test", id: "rev-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
     ])
     expect(modelsFor("Architect: integration review")).toEqual([
-      { providerID: "test", id: "arch-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "arch-model" },
     ])
     const dev = h.api.created.find(
       (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
     )
-    expect(dev).toMatchObject({ parentID: "child-1", agent: "build" })
+    expect(dev).toMatchObject({ [PARENT_ID_KEY]: "child-1", agent: "build" })
     expect(String((dev?.location as { directory?: string } | undefined)?.directory)).toContain(
       join(".makina", "factory", "0001-add-math-module", "wt", "add-math-functions"),
     )
@@ -6168,8 +6180,8 @@ test(
         .filter((entry) => String(entry.title).startsWith("Reviewer:"))
         .map((entry) => entry.model),
     ).toEqual([
-      { providerID: "test", id: "rev-model" },
-      { providerID: "test", id: "rev-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
     ])
     expect(
       h.api.created
@@ -6388,16 +6400,16 @@ test(
           .map((entry) => JSON.stringify(entry.model)),
       )
     expect(modelsFor("Task orchestrator:")).toEqual(
-      new Set([JSON.stringify({ providerID: "test", id: "orchestrator-model" })]),
+      new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "orchestrator-model" })]),
     )
     expect(modelsFor("Developer:")).toEqual(
-      new Set([JSON.stringify({ providerID: "test", id: "dev-model" })]),
+      new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "dev-model" })]),
     )
     expect(modelsFor("Reviewer:")).toEqual(
-      new Set([JSON.stringify({ providerID: "test", id: "rev-model" })]),
+      new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "rev-model" })]),
     )
     expect(modelsFor("Architect:")).toEqual(
-      new Set([JSON.stringify({ providerID: "test", id: "arch-model" })]),
+      new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "arch-model" })]),
     )
   },
   FACTORY_TEST_TIMEOUT_MS,
@@ -6563,24 +6575,15 @@ test("task orchestrators use their configured model alongside other role overrid
     String(entry.title).startsWith("Task orchestrator:"),
   )
   expect(orchestrators).toHaveLength(2)
-  expect(
-    orchestrators.every(
-      (entry) =>
-        JSON.stringify(entry.model) ===
-        JSON.stringify({ providerID: "test", id: "orchestrator-model" }),
-    ),
-  ).toBe(true)
+  const modelIs = (entry: { model?: unknown }, id: string): boolean =>
+    JSON.stringify(entry.model) === JSON.stringify({ [PROVIDER_ID_KEY]: "test", id })
+  expect(orchestrators.every((entry) => modelIs(entry, "orchestrator-model"))).toBe(true)
   const consultants = h.api.created.filter((entry) =>
     String(entry.title).startsWith("Architect: 01"),
   )
   expect(consultants).toHaveLength(2)
   expect(consultants.every((entry) => entry.parentID !== "fake-parent")).toBe(true)
-  expect(
-    consultants.every(
-      (entry) =>
-        JSON.stringify(entry.model) === JSON.stringify({ providerID: "test", id: "arch-model" }),
-    ),
-  ).toBe(true)
+  expect(consultants.every((entry) => modelIs(entry, "arch-model"))).toBe(true)
   expect(
     h.api.prompts.filter(
       (text) =>
@@ -6976,7 +6979,7 @@ async function dependencyHarness(name: string, dependency: string | undefined): 
         root,
         plan,
         config,
-        invokingSessionID: "fake-parent",
+        [INVOKING_SESSION_ID_KEY]: "fake-parent",
         toolCalling: "code-mode",
         log: noop,
       }),
@@ -9680,7 +9683,7 @@ test("a real integration review failure coinciding with a dashboard stop is name
 function failLandedCoordinatorInterrupt(h: Harness, failure: () => Error): () => boolean {
   const interrupt = h.api.interrupt.bind(h.api)
   let failed = false
-  h.api.interrupt = async (input: { sessionID: string }): Promise<unknown> => {
+  h.api.interrupt = async (input: { [SESSION_ID_FIELD]: string }): Promise<unknown> => {
     const coordinator = h.api.created.findIndex((entry) =>
       String(entry.title).startsWith("Task orchestrator: 0101-add-math-functions"),
     )

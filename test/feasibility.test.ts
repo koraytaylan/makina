@@ -10,6 +10,7 @@ import {
   slugDir,
 } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { runFactory } from "../src/factory.ts"
 import {
   configuredModelIssue,
@@ -656,7 +657,7 @@ test.each([
     plan,
     config,
     api: h.api,
-    invokingSessionID: "coordinator",
+    [INVOKING_SESSION_ID_KEY]: "coordinator",
     toolCalling: "code-mode",
     log: () => undefined,
   })
@@ -712,7 +713,7 @@ test(
       plan,
       config,
       api: h.api,
-      invokingSessionID: "coordinator",
+      [INVOKING_SESSION_ID_KEY]: "coordinator",
       toolCalling: "code-mode",
       log: () => undefined,
     })

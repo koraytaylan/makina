@@ -4,6 +4,7 @@ import { join } from "node:path"
 import process from "node:process"
 import { planBranchName, registeredTask } from "../src/checkpoint.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
@@ -49,7 +50,7 @@ async function writeCheckpoint(
       startedAt: 0,
       updatedAt: 0,
       phase: "running",
-      invokingSessionID: "session-1",
+      [INVOKING_SESSION_ID_KEY]: "session-1",
       tasks: {},
       ...overrides,
     }),
@@ -385,7 +386,7 @@ function registerNewestCheckpointTest(): void {
     await writeCheckpoint(root, "0001-old", { updatedAt: NEWER_RUN_TIME })
     await writeCheckpoint(root, "0002-new", { startedAt: NEWER_RUN_TIME, phase: "landed" })
     await writeCheckpoint(root, "0003-tie", { startedAt: NEWER_RUN_TIME, phase: "failed" })
-    await writeCheckpoint(root, "0004-other", { invokingSessionID: "another-session" })
+    await writeCheckpoint(root, "0004-other", { [INVOKING_SESSION_ID_KEY]: "another-session" })
     expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
       slug: "0003-tie",
       phase: "failed",

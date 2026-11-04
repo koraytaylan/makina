@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { REVIEW_ID_KEY } from "../src/externalKeys.ts"
 import {
   boundedIntegrationFix,
   boundedIntegrationReview,
@@ -50,7 +51,7 @@ async function fixture(packet = "source\n".repeat(MAX_INTEGRATION_PACKET_BYTES))
 }
 
 function accept(request: IntegrationReviewRequest, summary = SUMMARY) {
-  return { verdict: "ACCEPT" as const, findings: [], review_id: request.id, summary }
+  return { verdict: "ACCEPT" as const, findings: [], [REVIEW_ID_KEY]: request.id, summary }
 }
 
 test("UTF-8 partitioning preserves every byte, including long lines and multi-byte scalar boundaries", () => {
@@ -136,7 +137,7 @@ test("a receipt-bound small packet gets one direct review framed by its receipt 
       return accept(request)
     },
   )
-  expect(verdict).toMatchObject({ verdict: "ACCEPT", review_id: ID })
+  expect(verdict).toMatchObject({ verdict: "ACCEPT", [REVIEW_ID_KEY]: ID })
   expect(calls).toEqual([
     { packet: `${h.packet}\n${integrationReceiptInstructions(ID)}`, label: "final review", id: ID },
   ])
@@ -148,13 +149,16 @@ test("a receipt-bound direct review refuses an acceptance with a mismatched or m
   const h = await fixture("small final delta-closure packet")
   const input = { ...h, receiptId: ID, label: "final review" }
   await expect(
-    boundedIntegrationReview(input, (request) => ({ ...accept(request), review_id: "other" })),
+    boundedIntegrationReview(input, (request) => ({
+      ...accept(request),
+      [REVIEW_ID_KEY]: "other",
+    })),
   ).rejects.toThrow("no valid bounded scope receipt")
   await expect(
     boundedIntegrationReview(input, (request) => ({
       verdict: "ACCEPT",
       findings: [],
-      review_id: request.id,
+      [REVIEW_ID_KEY]: request.id,
     })),
   ).rejects.toThrow("no valid bounded scope receipt")
   // Without a receipt scope the direct path keeps returning the judge's verdict.
@@ -343,7 +347,7 @@ test("early and late rejections are both collected on the full snapshot with the
         findings: [
           { title: `defect-${calls}`, evidence: "Original detailed proof must not be discarded" },
         ],
-        review_id: request.id,
+        [REVIEW_ID_KEY]: request.id,
       }),
       request.id,
     )
@@ -460,7 +464,7 @@ test.each(["missing", "wrong", "oversized", "blank"])(
         }
         return {
           ...accept(request),
-          review_id: reviewId,
+          [REVIEW_ID_KEY]: reviewId,
           summary:
             new Map([
               ["oversized", "x".repeat(MAX_INTEGRATION_PACKET_BYTES)],
@@ -680,12 +684,12 @@ test("a failed batch aborts in-flight siblings, starts no new scope and keeps it
 })
 
 test("receipt parsing uses the authoritative verdict object and rejects an unbounded summary", () => {
-  const receipt = { verdict: "ACCEPT", findings: [], review_id: ID, summary: SUMMARY }
+  const receipt = { verdict: "ACCEPT", findings: [], [REVIEW_ID_KEY]: ID, summary: SUMMARY }
   const quoted = `Example: {"verdict":"ACCEPT","findings":[]}\n${JSON.stringify(receipt)}`
   expect(parseIntegrationDecision(quoted, ID)).toEqual({
     verdict: "ACCEPT",
     findings: [],
-    review_id: ID,
+    [REVIEW_ID_KEY]: ID,
     summary: SUMMARY,
   })
   expect(parseIntegrationDecision(JSON.stringify({ ...receipt, summary: "\t \n" }), ID)).toBeNull()
