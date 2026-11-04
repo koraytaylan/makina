@@ -36,6 +36,7 @@ import {
   parseWorktreeRecord,
   WORKTREE_RECORD_SEPARATOR,
 } from "./git.ts"
+import { HostSnapshotError } from "./hostSnapshotError.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
@@ -88,12 +89,6 @@ interface RepairDriverOptions {
   /** Records each worker this driver spawns, so a stop interrupts it immediately; absent records nothing. */
   tracking?: Omit<TrackedSessionDeps, "api">
 }
-
-/**
- * A host repair snapshot that could not be taken; the host's own fault, so it is
- * never reported as a role execution failure.
- */
-class HostSnapshotError extends Error {}
 
 /** Take a host repair snapshot, attributing any failure to the host rather than a role. */
 async function hostRepairSnapshot(root: string): Promise<string> {

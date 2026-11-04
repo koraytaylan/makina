@@ -69,6 +69,7 @@ Keep this table current per Change discipline.
 | External record, wire, SDK, configuration and environment key spellings, each declared once as a computed-key constant | `src/externalKeys.ts` |
 | Plan toolchains declared in `PLAN.md` and their login-`PATH` check, feeding the checkout-only shell scope | `src/toolchains.ts` |
 | Host process environment, read only through one accessor and passed to readers as a defaulted parameter | `src/hostEnvironment.ts` |
+| Typed failure classes, one class per module (lint allows one class per file) | `src/reviewDeliveryError.ts`, `src/hostSnapshotError.ts`, `src/correctablePlanningRequest.ts`, `src/claude/malformedPollReply.ts`, `src/claude/applyFailure.ts`, `src/claude/unreadableReply.ts` |
 
 - Most modules have a `test/<module>.test.ts`; others are covered through other
   suites, so search `test/` for importers before assuming none exist.

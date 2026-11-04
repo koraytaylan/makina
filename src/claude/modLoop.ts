@@ -15,6 +15,7 @@ import { doublingBackoffMs } from "../backoff.ts"
 import { errorMessage, plainCauseText } from "../errorMessage.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import { findSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
+import { ApplyFailure } from "./applyFailure.ts"
 import {
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_RETRY_BACKOFF_MS,
@@ -29,7 +30,9 @@ import {
   type HostRequest,
 } from "./bridgeProtocol.ts"
 import { parseHostPollResult, parseHostReplyResult, parseToolPayload } from "./bridgeReplies.ts"
+import { MalformedPollReply } from "./malformedPollReply.ts"
 import { PANE_TITLE } from "./paneModel.ts"
+import { UnreadableReply } from "./unreadableReply.ts"
 
 /** Delay before the next poll after `failures` consecutive failures, capped. */
 function retryDelayMs(failures: number): number {
@@ -84,23 +87,10 @@ function reportedText(text: string): string {
 }
 
 /**
- * A host_poll reply the mod cannot parse, such as Claude Code's error text for an over-limit
- * result. Its backlog returns unchanged, so only a bounded run of them is retried.
- */
-class MalformedPollReply extends Error {}
-
-/**
  * A host reply or poll the bridge refused. The connection is up when it is thrown, so the cycle reports
  * its message, which names the cause in plain words, rather than a lost connection.
  */
 class ReplyRefused extends Error {}
-
-/**
- * A request the mod could not apply on Claude's surface, or an answered host_reply it could not read.
- * Both happen after the connection is up, so the cycle reports them as what they are.
- */
-class ApplyFailure extends Error {}
-class UnreadableReply extends Error {}
 
 /**
  * The plain-words cause of each refused reply, the only text a refusal puts in the transcript: the

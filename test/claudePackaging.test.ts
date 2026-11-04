@@ -10,6 +10,7 @@ const PACKAGING_FILES = [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks
 const MOD_ENTRY = "src/claude/register.ts"
 const MOD_GRAPH_FILES = [
   "src/backoff.ts",
+  "src/claude/applyFailure.ts",
   "src/claude/bandModel.ts",
   "src/claude/bridgeProtocol.ts",
   "src/claude/bridgeReplies.ts",
@@ -17,6 +18,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/commandCatalog.ts",
   "src/claude/commandConfirm.ts",
   "src/claude/dashboardPaneView.tsx",
+  "src/claude/malformedPollReply.ts",
   "src/claude/mcpToolNames.ts",
   "src/claude/modLoop.ts",
   "src/claude/paneModel.ts",
@@ -26,6 +28,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/roleContract.ts",
   "src/claude/sessionModel.ts",
   "src/claude/settingsPicker.ts",
+  "src/claude/unreadableReply.ts",
   "src/commandText.ts",
   "src/errorMessage.ts",
   "src/excerpt.ts",

@@ -6,6 +6,7 @@ import { directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts
 import { frameRecord, snapshotEntry } from "./checkoutSnapshot.ts"
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { loadFactoryConfig } from "./config.ts"
+import { CorrectablePlanningRequest } from "./correctablePlanningRequest.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
 import {
@@ -110,12 +111,6 @@ const MAX_REPLY_EXCERPT_CHARACTERS = 2000
 function replyExcerpt(reply: string): string {
   return excerpt(reply, MAX_REPLY_EXCERPT_CHARACTERS)
 }
-
-/**
- * A bound architect's request that is rejected before admission: the architect may
- * correct it in the same session, so it never cancels the role or its batch.
- */
-class CorrectablePlanningRequest extends Error {}
 
 interface PlanningRegistry {
   owners: Map<string, Planning>

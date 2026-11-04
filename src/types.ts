@@ -1,6 +1,6 @@
 /** Shared types for the Makina factory. */
 
-import {
+import type {
   INVOKING_SESSION_ID_KEY,
   ORCHESTRATOR_SESSION_ID_KEY,
   REVIEWER_SESSION_ID_KEY,

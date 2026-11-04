@@ -84,6 +84,7 @@ import {
   reviewBriefPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
+import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import {
   AmbiguousReviewBaseline,
   restartTaskBranch,
@@ -1542,9 +1543,6 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   )
   return results
 }
-
-/** A failed model turn after successful reviewer cleanup and read-only snapshot validation. */
-class ReviewDeliveryError extends Error {}
 
 /** One independent task review: its verdict, if valid, and the snapshot it judged. */
 interface TaskReview {
