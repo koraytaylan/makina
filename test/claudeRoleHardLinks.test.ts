@@ -272,3 +272,38 @@ test("a walk over more entries than its bound refuses the start as unchecked", a
     ),
   ).rejects.toThrow("could not be checked, so the role does not start")
 })
+
+test("a read-only tree with more entries than the bound does not refuse the start", async () => {
+  const { checkout, state, cache, pinned } = await layout()
+  await writeFile(join(pinned, "one.md"), "one\n")
+  await writeFile(join(pinned, "two.md"), "two\n")
+  await writeFile(join(pinned, "three.md"), "three\n")
+  expect(
+    await hardLinkRefusal(
+      checkOf(checkout, {
+        protectedPaths: [state],
+        stateTrees: [state],
+        writableTrees: [checkout, cache],
+        unwritableTrees: [pinned],
+        maxEntries: 3,
+      }),
+    ),
+  ).toBeUndefined()
+})
+
+test("a writable tree with more entries than the bound still refuses the start as unchecked", async () => {
+  const { checkout, state, cache } = await layout()
+  await writeFile(join(cache, "one.md"), "one\n")
+  await writeFile(join(cache, "two.md"), "two\n")
+  await writeFile(join(cache, "three.md"), "three\n")
+  await expect(
+    hardLinkRefusal(
+      checkOf(checkout, {
+        protectedPaths: [state],
+        stateTrees: [state],
+        writableTrees: [checkout, cache],
+        maxEntries: 4,
+      }),
+    ),
+  ).rejects.toThrow("could not be checked, so the role does not start")
+})
