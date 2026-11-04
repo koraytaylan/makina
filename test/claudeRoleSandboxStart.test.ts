@@ -1,0 +1,115 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { existsSync } from "node:fs"
+import { realpath, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import process from "node:process"
+import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
+import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
+import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
+import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
+import { requireRoleSandbox, SANDBOX_REQUIRED_MESSAGE } from "../src/claude/roleSandboxStart.ts"
+import { roleFlags } from "../src/claude/roleSettings.ts"
+import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"
+import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
+import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { sandboxAvailable } from "../src/roleConfinement.ts"
+import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
+import { readOnlyArchitectRules } from "../src/verification.ts"
+import {
+  fixture,
+  removeRoleHookFixtures,
+  roleSpec,
+  withoutBubblewrap,
+} from "./claudeRoleHarness.ts"
+import {
+  checkout,
+  engine,
+  environmentedRole,
+  failureTextOf,
+  MAIN_SESSION,
+} from "./claudeSessionApiHarness.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("claude-role-sandbox-start-")
+
+afterEach(removeRoleHookFixtures)
+
+let unbind: (() => void) | undefined
+afterEach(() => {
+  unbind?.()
+  unbind = undefined
+})
+
+/** The engine's role runtime over the real supervisor and process factory, with `stateRoot` as its protected state. */
+function bindRealRuntime(stateRoot: string): void {
+  const runtime: ClaudeRoleRuntime = {
+    roles: createRoleSupervisor({
+      executable: ROLE_EXECUTABLE,
+      graceMs: 0,
+      createProcess: createRoleProcessFactory(roleFlags),
+    }),
+    bridge: {
+      url: `http://${LOOPBACK_HOST}:1/mcp`,
+      register: () => ({ token: "sandbox-start-token" }),
+      unregister: () => undefined,
+      close: () => Promise.resolve(),
+    },
+    stateRoot,
+    protectedPaths: [stateRoot],
+    invokeTool: () => Promise.reject(new Error("no tool is invoked in this test")),
+    mainFacts: () => undefined,
+    publish: () => undefined,
+  }
+  unbind = bindClaudeRoleRuntime(runtime)
+}
+
+/** The state a role start writes, which a refused start must leave absent. */
+const STARTED_STATE = [RULES_FILE, MCP_CONFIG_FILE, ROLE_RECORD_FILE]
+
+test("without bubblewrap a role does not start: the refusal is plain, and it writes no role state", async () => {
+  const directory = await checkout(scratch)
+  const stateRoot = join(await realpath(await scratch()), "state")
+  bindRealRuntime(stateRoot)
+  const api = engine(directory, MAIN_SESSION)
+  const sessionId = await environmentedRole(api, directory)
+  const failure = await withoutBubblewrap(() =>
+    failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
+  )
+  expect(failure).toBe(`refused: ${SANDBOX_REQUIRED_MESSAGE}`)
+  for (const name of STARTED_STATE) {
+    expect(existsSync(join(stateRoot, sessionId, name))).toBe(false)
+  }
+})
+
+test("without bubblewrap the start gate refuses a plain role and a checkout-only role alike", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const checkoutOnly = await fixture(readOnlyArchitectRules())
+  const specs = [
+    roleSpec(f, implementingArchitectRules()),
+    roleSpec(checkoutOnly, readOnlyArchitectRules()),
+  ]
+  const refusals = await withoutBubblewrap(() =>
+    Promise.all(
+      specs.map((spec) =>
+        requireRoleSandbox(spec).then(
+          () => "",
+          (error: Error) => error.message,
+        ),
+      ),
+    ),
+  )
+  expect(refusals).toEqual([
+    `refused: ${SANDBOX_REQUIRED_MESSAGE}`,
+    `refused: ${SANDBOX_REQUIRED_MESSAGE}`,
+  ])
+})
+
+describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", () => {
+  test("the start gate passes for a plain role and for a checkout-only role when bubblewrap creates their sandboxes", async () => {
+    const f = await fixture(implementingArchitectRules())
+    await requireRoleSandbox(roleSpec(f, implementingArchitectRules()))
+    const checkoutOnly = await fixture(readOnlyArchitectRules())
+    await requireRoleSandbox(roleSpec(checkoutOnly, readOnlyArchitectRules()))
+  })
+})

@@ -7,9 +7,13 @@
  * glob matches is followed where bash follows it), and the whole text is searched for a protected path a word
  * split would not show, both as written and with quotes, escapes and operators dropped.
  *
- * This is a screen, not a sandbox, and it does not close the following. Where bubblewrap is available it masks
- * the same protected paths for a command that passes the screen; the file tools never run a shell, so the
+ * This is a screen, not a boundary, and no protection depends on it. The boundary is bubblewrap: a role's shell
+ * runs only inside its sandbox, which masks the same protected paths, so a command the screen misses still
+ * cannot reach them. The screen only refuses early and in plain words. The file tools never run a shell, so the
  * screen never applies to them and they judge their own paths.
+ *
+ * The screen does not close the following. The sandbox masks the state each of them would reach, and the role start
+ * refuses a hard link from its checkout to protected state (roleHardLinks.ts), so none of them depends on the screen.
  * - A value computed at run time is unknown: command substitution output, printf or echo decoding, arithmetic,
  *   `eval` of a built string, a path a script builds in an interpreter's code from relative pieces, and a
  *   variable an earlier call of a persistent shell or the shell's own environment sets (the screen reads only
@@ -311,7 +315,7 @@ function namesPath(haystack: string, needle: string): boolean {
   for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
     const before = haystack.charAt(at - 1)
     const after = haystack.charAt(at + needle.length)
-    if (!NAME_BOUNDARY_CHARACTER.test(before) && !NAME_BOUNDARY_CHARACTER.test(after)) {
+    if (!(NAME_BOUNDARY_CHARACTER.test(before) || NAME_BOUNDARY_CHARACTER.test(after))) {
       return true
     }
   }
@@ -323,13 +327,16 @@ const CHANGE_DIRECTORY_OPTIONS: ReadonlySet<string> = new Set(["-L", "-P", "-e",
 /** One cluster of those options, such as `-LP`, which bash also accepts. */
 const CHANGE_DIRECTORY_OPTION_CLUSTER = /^-[LPe@]+$/u
 
-/** The directories a command's relative words resolve against: the checkout, then each `cd` target. */
 /**
  * The directories a command's relative words resolve against: the checkout, then each `cd` target. Returns
  * undefined when the screen cannot judge the command: more directory changes than its bases hold, or a
  * `cd` option it does not know. The caller refuses such a command rather than dropping a target.
  */
-function commandBases(words: readonly string[], cwd: string, home: string | undefined): string[] | undefined {
+function commandBases(
+  words: readonly string[],
+  cwd: string,
+  home: string | undefined,
+): string[] | undefined {
   const bases = [cwd]
   for (let index = 0; index < words.length; index += 1) {
     if (!CHANGE_DIRECTORY_COMMANDS.has(words[index] ?? "")) {
@@ -338,31 +345,47 @@ function commandBases(words: readonly string[], cwd: string, home: string | unde
     if (bases.length >= MAX_JUDGED_BASES) {
       return undefined
     }
-    let at = index + 1
-    while (at < words.length && isChangeDirectoryOption(words[at] ?? "")) {
-      at += 1
-    }
-    const target = words[at]
-    if (target === undefined) {
-      bases.push(home ?? "/")
-      continue
-    }
-    if (target === "-") {
-      bases.push("/")
-      continue
-    }
-    if (target.startsWith("-")) {
+    const added = directoriesOf(changeDirectoryTarget(words, index + 1), bases, home)
+    if (added === undefined) {
       return undefined
     }
-    if (target.startsWith("/")) {
-      bases.push(target)
-      continue
-    }
-    for (const base of [...bases]) {
-      bases.push(`${base}/${target}`)
-    }
+    bases.push(...added)
   }
   return bases
+}
+
+/** The word a `cd` names as its directory, after the options that precede it. */
+function changeDirectoryTarget(words: readonly string[], from: number): string | undefined {
+  let at = from
+  while (at < words.length && isChangeDirectoryOption(words[at] ?? "")) {
+    at += 1
+  }
+  return words[at]
+}
+
+/**
+ * The directories one `cd` target adds to the bases a command resolves against: the home directory for a bare
+ * `cd`, `/` for `-`, the target itself when absolute, else the target under each base. Undefined for an option the
+ * screen does not know, so the caller refuses the command rather than dropping a target.
+ */
+function directoriesOf(
+  target: string | undefined,
+  bases: readonly string[],
+  home: string | undefined,
+): string[] | undefined {
+  if (target === undefined) {
+    return [home ?? "/"]
+  }
+  if (target === "-") {
+    return ["/"]
+  }
+  if (target.startsWith("-")) {
+    return undefined
+  }
+  if (target.startsWith("/")) {
+    return [target]
+  }
+  return bases.map((base) => `${base}/${target}`)
 }
 
 /** Whether a word is one of the options `cd` takes before its directory. */

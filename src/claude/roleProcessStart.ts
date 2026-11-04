@@ -39,6 +39,7 @@ import {
 } from "./roleProcessRegistry.ts"
 import { attachListeners } from "./roleProcessStream.ts"
 import { rulesFileDigest } from "./roleRules.ts"
+import { requireRoleSandbox } from "./roleSandboxStart.ts"
 import {
   type ChildProcess,
   failSession,
@@ -237,6 +238,8 @@ export async function startSession(
   }
   validateSpec(spec)
   throwIfStartAborted(signal)
+  // Before any state is read or written and before any process is spawned: a role without its sandbox never runs.
+  await requireRoleSandbox(spec)
   const flags = session.flagsOf(spec)
   await readRoleRecord(spec)
   assertRoleNotLive(spec.sessionId)

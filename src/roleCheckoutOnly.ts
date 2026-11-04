@@ -255,17 +255,29 @@ export function globStaticDirectory(pattern: string): string {
 export const CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY = "role-checkout-only-sandbox"
 
 /**
+ * The probe of the checkout-only sandbox: the view {@link checkoutOnlyCommand} gives a checkout-only role's
+ * shell, which needs a process namespace and a tmpfs over the scratch root on top of the plain sandbox.
+ */
+export function checkoutOnlySandboxProbeCommand(): string {
+  return sandboxProbeCommand([
+    ...PROCESS_NAMESPACE_WORDS,
+    "--tmpfs",
+    SCRATCH_ROOT,
+    "--die-with-parent",
+  ])
+}
+
+/**
  * Whether this host can run a checkout-only role's shell (see checkoutOnlyCommand), probed once per
- * process: it needs a process namespace and a tmpfs on top of the plain sandbox. Without one a
- * checkout-only role's shell falls back to the plain sandbox where the host has it, and otherwise keeps only
- * the plain write confinement, never losing its shell; a probe whose outcome is unknown rejects instead (see
+ * process. A host without that view cannot run the role's shell as a checkout-only shell; a Claude Code role
+ * then refuses to start, and its Bash is refused. A probe whose outcome is unknown rejects instead (see
  * {@link probeSandbox}).
  */
 export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean> {
   return probeSandbox(
     checkout,
     CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY,
-    sandboxProbeCommand([...PROCESS_NAMESPACE_WORDS, "--tmpfs", SCRATCH_ROOT, "--die-with-parent"]),
+    checkoutOnlySandboxProbeCommand(),
   )
 }
 

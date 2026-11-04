@@ -5,11 +5,9 @@
  */
 
 import process, { env as processEnvironment } from "node:process"
-import { fileURLToPath } from "node:url"
-import { checkoutState } from "../checkoutSnapshot.ts"
 import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { BASH_PROGRAM, shellQuote } from "../execution.ts"
+import { BASH_PROGRAM } from "../execution.ts"
 import { existingCanonicalEntries } from "../existingPaths.ts"
 import { readBoundedStateBytes } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
@@ -37,23 +35,15 @@ import {
   type RoleRulesFile,
   ruleVerdict,
 } from "./roleRules.ts"
-import { codeRootBunCommand, HOOK_EVENT } from "./roleSettings.ts"
+import { HOOK_EVENT } from "./roleSettings.ts"
 import { protectedShellRefusal } from "./roleShellAccess.ts"
 
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
 const MAX_HOOK_INPUT_KIBIBYTES = 4096
 
-/** The program that judges the main working tree after an unsandboxed command (see roleShellGuard.ts). */
-const GUARD_PROGRAM = fileURLToPath(new URL("./roleShellGuard.ts", import.meta.url))
-
-/** The shell variables the rewritten command keeps the command's, its session's and the guard's statuses in. */
-const COMMAND_STATUS_VARIABLE = "__makina_status"
-const COMMAND_PID_VARIABLE = "__makina_pid"
-/** The shell variable the rewritten command keeps the watcher that stops the command's session in. */
-const COMMAND_WATCH_VARIABLE = "__makina_watch"
-/** The seconds between the watcher's checks that the shell which started a command is still alive. */
-const COMMAND_WATCH_INTERVAL_SECONDS = 1
-const GUARD_STATUS_VARIABLE = "__makina_guard"
+/** The refusal a Bash call gets when bubblewrap cannot create the role's sandbox: the command never runs. */
+const BASH_SANDBOX_REFUSAL =
+  "Bash cannot run for this role, because bubblewrap cannot create the sandbox its shell runs in; the command was not run"
 
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
 const RUN_IN_BACKGROUND = "run_in_background"
@@ -184,72 +174,45 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
   if (named !== undefined) {
     return refuse(named)
   }
+  const sandboxed = await roleShellCommand(command, file, file.confinement)
+  if (sandboxed === undefined) {
+    return refuse(BASH_SANDBOX_REFUSAL)
+  }
   return {
     decision: "allow",
     updatedInput: {
       ...input.toolInput,
-      command: await roleShellCommand(command, file, file.confinement),
+      command: sandboxed,
       [RUN_IN_BACKGROUND]: false,
     },
   }
 }
 
 /**
- * The sandboxed form of a confined role's Bash `command`. A checkout-only role (confinesToCheckout) gets the
- * checkout-only shell where this host can run it, which hides the home directory and the per-user and scratch
- * roots; elsewhere it gets the plain sandbox, which leaves the home directory visible. Any other confined role
- * gets the plain sandbox. Both sandboxes mask the protected state wherever it lies. Without bubblewrap the
- * command runs under the plain write confinement, guarded so a change to the main working tree is refused
- * (the role keeps its shell); its reads are not masked there, since masking needs the sandbox.
+ * The sandboxed form of a confined role's Bash `command`, or undefined when this host cannot create the sandbox
+ * the role needs, in which case the command must not run. A checkout-only role (confinesToCheckout) gets the
+ * checkout-only shell, which hides the home directory and the per-user and scratch roots; it never falls back to
+ * the plain sandbox, since that would show the home directory. Any other confined role gets the plain sandbox.
+ * Both sandboxes mask the protected state wherever it lies and give the shell its own process namespace. The
+ * static screen before this is an early refusal only; it is not what keeps the role's shell from protected state.
  */
 async function roleShellCommand(
   command: string,
   file: RoleRulesFile,
   confinement: Confinement,
-): Promise<string> {
-  if (
-    confinesToCheckout(file.rules) &&
-    (await checkoutOnlySandboxAvailable(confinement.checkout))
-  ) {
+): Promise<string | undefined> {
+  const masks = await confinementMasks(file.protectedPaths)
+  if (confinesToCheckout(file.rules)) {
+    if (!(await checkoutOnlySandboxAvailable(confinement.checkout))) {
+      return undefined
+    }
     const scope = await checkoutOnlyShellScope(confinement, processEnvironment)
-    const masks = await confinementMasks(file.protectedPaths)
     return checkoutOnlyCommand(command, BASH_PROGRAM, confinement, { ...scope, masks })
   }
-  if (await sandboxAvailable(confinement.checkout)) {
-    const masks = await confinementMasks(file.protectedPaths)
-    return confinedCommand(command, BASH_PROGRAM, confinement, masks)
+  if (!(await sandboxAvailable(confinement.checkout))) {
+    return undefined
   }
-  return guardedMainTreeCommand(command, confinement)
-}
-
-/**
- * The unsandboxed form of a role's Bash `command`: the command runs as it is, and the guard runs after it
- * with the main working tree's state recorded here, before the command starts. The command runs in its own
- * bash so an `exit` in it cannot skip the guard, and the status it returns is the status the role sees.
- * Where `setsid` exists the command leads its own session, so a process it leaves behind is not reached by
- * a signal to the shell's group. The session is therefore killed when the command returns, when the shell
- * is interrupted (TERM, INT, HUP, QUIT), and by a watcher once the shell is gone, so the command never
- * outlives the shell untracked. The command's stdin stays the shell's stdin. A checkout that is the main
- * working tree has nothing to guard.
- */
-async function guardedMainTreeCommand(command: string, confinement: Confinement): Promise<string> {
-  if (confinement.repository === confinement.checkout) {
-    return command
-  }
-  const before = await checkoutState(confinement.repository)
-  const payload = JSON.stringify({ confinement, before })
-  const guard = `(${codeRootBunCommand(GUARD_PROGRAM, [payload])})`
-  const commandLine = `${BASH_PROGRAM} -c ${shellQuote(command)}`
-  const pid = `"$${COMMAND_PID_VARIABLE}"`
-  const watchPid = `"$${COMMAND_WATCH_VARIABLE}"`
-  const killSession = `kill -KILL -- -${pid} 2>/dev/null`
-  const watchLine = `while kill -0 "$1" 2>/dev/null; do sleep ${COMMAND_WATCH_INTERVAL_SECONDS}; done; kill -KILL -- -"$2" 2>/dev/null`
-  return [
-    `if command -v setsid >/dev/null 2>&1; then setsid ${commandLine} 0<&0 & ${COMMAND_PID_VARIABLE}=$!; setsid ${BASH_PROGRAM} -c ${shellQuote(watchLine)} _ $$ ${pid} & ${COMMAND_WATCH_VARIABLE}=$!; trap ${shellQuote(killSession)} TERM INT HUP QUIT; wait ${pid}; ${COMMAND_STATUS_VARIABLE}=$?; trap - TERM INT HUP QUIT; ${killSession}; kill -KILL ${watchPid} 2>/dev/null; else ${commandLine}; ${COMMAND_STATUS_VARIABLE}=$?; fi`,
-    guard,
-    `${GUARD_STATUS_VARIABLE}=$?`,
-    `if [ "$${GUARD_STATUS_VARIABLE}" -eq 0 ]; then (exit "$${COMMAND_STATUS_VARIABLE}"); else (exit "$${GUARD_STATUS_VARIABLE}"); fi`,
-  ].join("; ")
+  return confinedCommand(command, BASH_PROGRAM, confinement, masks)
 }
 
 /**

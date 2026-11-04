@@ -256,9 +256,9 @@ export async function factoryTaskCheckoutNamed(root: string, name: string): Prom
 }
 
 /**
- * Runs `body` as a host without bubblewrap: both sandbox probes are re-run from a PATH that holds no
- * bubblewrap, and the shell's PATH holds a directory with Git alone, so the role's shell and its guard
- * still run.
+ * Runs `body` as a host without bubblewrap. The login PATH every shell uses holds Git and setsid alone, so the
+ * real probes fail: the start gate refuses a role and the hook refuses its Bash. The sandbox probes memoized for the
+ * hook are cleared for the body and restored after it.
  */
 export async function withoutBubblewrap<T>(body: () => Promise<T>): Promise<T> {
   const bare = await scratch()

@@ -1,0 +1,39 @@
+/**
+ * The start gate of a Claude Code factory role: a role starts only when bubblewrap, the real binary, can create
+ * the sandbox its shell will run in. The probe runs fresh at every start, so a host that lost bubblewrap since
+ * the last start refuses the role instead of trusting an earlier answer. A checkout-only role is probed for its
+ * checkout-only view, which is the stronger one; every other role for the plain view.
+ */
+
+import { asRefusal, errorMessage } from "../errorMessage.ts"
+import { checkoutOnlySandboxProbeCommand, confinesToCheckout } from "../roleCheckoutOnly.ts"
+import { plainSandboxProbeCommand, runSandboxProbe } from "../roleConfinement.ts"
+import type { RoleSpec } from "./roleContract.ts"
+
+/** The refusal a role gets when this host cannot create the sandbox its shell runs in. Plain text, no markup. */
+export const SANDBOX_REQUIRED_MESSAGE =
+  "bubblewrap cannot create the sandbox a factory role runs its shell in, so the role does not start; install bubblewrap and allow unprivileged user namespaces"
+
+/**
+ * Refuses the start of `spec` unless bubblewrap creates the sandbox its shell needs in the role's checkout. The
+ * check runs before the role writes any state or spawns any process; a probe whose outcome is unknown refuses
+ * the start too, since an unknown answer is not a sandbox.
+ */
+export async function requireRoleSandbox(spec: RoleSpec): Promise<void> {
+  const checkoutOnly = confinesToCheckout(spec.rules)
+  const command = checkoutOnly ? checkoutOnlySandboxProbeCommand() : plainSandboxProbeCommand()
+  let available: boolean
+  try {
+    available = await runSandboxProbe(spec.cwd, command)
+  } catch (error) {
+    throw new Error(
+      asRefusal(
+        `${SANDBOX_REQUIRED_MESSAGE}; its sandbox support could not be checked: ${errorMessage(error)}`,
+      ),
+      { cause: error },
+    )
+  }
+  if (!available) {
+    throw new Error(asRefusal(SANDBOX_REQUIRED_MESSAGE))
+  }
+}

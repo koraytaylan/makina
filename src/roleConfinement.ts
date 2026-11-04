@@ -204,7 +204,9 @@ export interface ConfinementMask {
  * repository keeps its normal access. A mask that holds the checkout or its Git
  * directory is applied before their binds, so the role still reaches its own
  * checkout through it; every other mask is applied after the binds, so it hides
- * its path even inside a writable tree.
+ * its path even inside a writable tree. The shell also gets its own process
+ * namespace and `/proc` (PROCESS_NAMESPACE_WORDS), so no process outside it is
+ * visible, and its memory, environment and descriptors cannot be read.
  */
 export function confinedCommand(
   command: string,
@@ -215,7 +217,14 @@ export function confinedCommand(
   const { repository } = confinement
   const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
   const { before, after } = confinementMaskWords(confinement, masks)
-  const words = [...repositoryBind, ...before, ...roleTreeBinds(confinement), ...after].join(" ")
+  const namespace = PROCESS_NAMESPACE_WORDS.map(shellQuote)
+  const words = [
+    ...namespace,
+    ...repositoryBind,
+    ...before,
+    ...roleTreeBinds(confinement),
+    ...after,
+  ].join(" ")
   return sandboxedShell(words, shell, command)
 }
 
@@ -264,16 +273,13 @@ export function checkoutOnlyCommand(
 }
 
 /**
- * Whether bubblewrap runs `command` from `checkout`, memoized once per process under `key` in the
- * process-wide registry. A probe that runs to its own exit and exits non-zero (bubblewrap missing or
- * forbidden) is a host without that sandbox, so the role keeps the plain write confinement. A probe the
- * host or a signal ended (a timeout, an overflow, a kill) or that never started says nothing about the
- * host: it rejects with {@link UnknownSandboxProbeError}, the rejection is not memoized, and the next call
- * probes again. A caller therefore never reads an unknown outcome as a host without the sandbox.
+ * Runs `command` from `checkout` as one fresh probe and reads whether it exits 0. A probe that runs to its own
+ * exit and exits non-zero (bubblewrap missing or forbidden) answers false. A probe the host or a signal ended
+ * (a timeout, an overflow, a kill) or that never started says nothing about the host: it rejects with
+ * {@link UnknownSandboxProbeError}, so a caller never reads an unknown outcome as a host without the sandbox.
  */
-export function probeSandbox(checkout: string, key: string, command: string): Promise<boolean> {
-  const state = reloadSafeRegistry<SandboxProbe>(key, () => ({}))
-  state.probe ??= runShell(checkout, command, undefined, SANDBOX_PROBE_TIMEOUT_MS).then(
+export function runSandboxProbe(checkout: string, command: string): Promise<boolean> {
+  return runShell(checkout, command, undefined, SANDBOX_PROBE_TIMEOUT_MS).then(
     (result) => {
       if (result.terminated === true) {
         throw new UnknownSandboxProbeError(
@@ -292,6 +298,19 @@ export function probeSandbox(checkout: string, key: string, command: string): Pr
       throw error
     },
   )
+}
+
+/**
+ * Whether bubblewrap runs `command` from `checkout`, memoized once per process under `key` in the
+ * process-wide registry. A probe that runs to its own exit and exits non-zero (bubblewrap missing or
+ * forbidden) is a host without that sandbox. A probe the host or a signal ended (a timeout, an overflow, a
+ * kill) or that never started says nothing about the host: it rejects with {@link UnknownSandboxProbeError},
+ * the rejection is not memoized, and the next call probes again. A caller therefore never reads an unknown
+ * outcome as a host without the sandbox. Each call of {@link runSandboxProbe} is a fresh probe.
+ */
+export function probeSandbox(checkout: string, key: string, command: string): Promise<boolean> {
+  const state = reloadSafeRegistry<SandboxProbe>(key, () => ({}))
+  state.probe ??= runSandboxProbe(checkout, command)
   return state.probe.catch((error: unknown) => {
     state.probe = undefined
     throw error
@@ -307,12 +326,20 @@ export function sandboxProbeCommand(words: readonly string[]): string {
 }
 
 /**
+ * The probe of the plain role sandbox: the view {@link confinedCommand} gives a role's shell, with its own
+ * process namespace and `/proc`, so a host that can build the namespace but not the mount fails here.
+ */
+export function plainSandboxProbeCommand(): string {
+  return sandboxProbeCommand([...PROCESS_NAMESPACE_WORDS, "--ro-bind", "/", "/"])
+}
+
+/**
  * Whether this host can sandbox role shells with bubblewrap, probed once per
  * process: some hosts lack it or forbid the user namespaces it needs. A probe whose outcome is unknown
  * rejects instead (see {@link probeSandbox}).
  */
 export function sandboxAvailable(checkout: string): Promise<boolean> {
-  return probeSandbox(checkout, SANDBOX_REGISTRY_KEY, sandboxProbeCommand(["--ro-bind", "/", "/"]))
+  return probeSandbox(checkout, SANDBOX_REGISTRY_KEY, plainSandboxProbeCommand())
 }
 
 export { BWRAP_PREFIX, PROCESS_NAMESPACE_WORDS, USER_RUNTIME_ROOT }
