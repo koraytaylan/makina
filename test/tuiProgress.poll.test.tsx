@@ -1,0 +1,168 @@
+import { afterEach, expect, mock, test } from "bun:test"
+import type { TestRendererSetup } from "@opentui/core/testing"
+import { testRender } from "@opentui/solid"
+import { createSignal, Show } from "solid-js"
+import { FactoryProgress } from "../src/opencode/factoryProgressView.tsx"
+import { deferredProgress, footerHarness, INITIAL_PROGRESS } from "./tuiProgressFixture.ts"
+
+let setup: TestRendererSetup | undefined
+
+afterEach(async () => {
+  await setup?.dispose().catch(() => undefined)
+  setup = undefined
+  mock.restore()
+})
+
+test("preserves the last snapshot while a poll is in flight and ignores overlapping polls", async () => {
+  const harness = footerHarness()
+  setup = await testRender(() => <FactoryProgress context={harness.context} sessionId="first" />, {
+    width: 80,
+    height: 3,
+  })
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("3/8")
+  expect(harness.load).toHaveBeenCalledWith("session-root", "first")
+
+  const pending = deferredProgress()
+  harness.load.mockReturnValueOnce(pending.promise)
+  harness.tick()
+  harness.tick()
+  await setup.renderOnce()
+  expect(harness.load).toHaveBeenCalledTimes(2)
+  expect(setup.captureCharFrame()).toContain("3/8")
+
+  pending.resolve({ ...INITIAL_PROGRESS, completed: 8, phase: "landed" })
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("8/8 · complete")
+})
+
+test("reloads session props immediately and discards a previous session's late result", async () => {
+  const harness = footerHarness()
+  const previous = deferredProgress()
+  const current = deferredProgress()
+  harness.load.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+  const [sessionId, setSessionId] = createSignal<string | undefined>("first")
+  setup = await testRender(
+    () => <FactoryProgress context={harness.context} sessionId={sessionId()} />,
+    { width: 80, height: 3 },
+  )
+  await setup.renderOnce()
+  setSessionId("second")
+  await setup.renderOnce()
+  expect(harness.load).toHaveBeenLastCalledWith("session-root", "second")
+  expect(harness.cleared).toHaveBeenCalledTimes(1)
+
+  current.resolve({ ...INITIAL_PROGRESS, completed: 8 })
+  await setup.renderOnce()
+  previous.resolve(INITIAL_PROGRESS)
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("8/8")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
+
+  setSessionId(undefined)
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).not.toContain("8/8")
+  expect(harness.cleared).toHaveBeenCalledTimes(2)
+})
+
+test("does not restore a missing session's footer when its outstanding read resolves", async () => {
+  const harness = footerHarness()
+  const pending = deferredProgress()
+  harness.load.mockReturnValueOnce(pending.promise)
+  const [sessionId, setSessionId] = createSignal<string | undefined>("first")
+  setup = await testRender(
+    () => <FactoryProgress context={harness.context} sessionId={sessionId()} />,
+    { width: 80, height: 3 },
+  )
+  await setup.renderOnce()
+  setSessionId(undefined)
+  await setup.renderOnce()
+  pending.resolve(INITIAL_PROGRESS)
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).not.toContain("3/8")
+  expect(harness.cleared).toHaveBeenCalledTimes(1)
+})
+
+test("reloads when the session directory changes and ignores the old directory's result", async () => {
+  const [directory, setDirectory] = createSignal("old-root")
+  const harness = footerHarness(directory)
+  const previous = deferredProgress()
+  const current = deferredProgress()
+  harness.load.mockReturnValueOnce(previous.promise).mockReturnValueOnce(current.promise)
+  setup = await testRender(() => <FactoryProgress context={harness.context} sessionId="first" />, {
+    width: 80,
+    height: 3,
+  })
+  await setup.renderOnce()
+  setDirectory("new-root")
+  await setup.renderOnce()
+  expect(harness.load).toHaveBeenLastCalledWith("new-root", "first")
+  current.resolve({ ...INITIAL_PROGRESS, completed: 8 })
+  await setup.renderOnce()
+  previous.resolve(INITIAL_PROGRESS)
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("8/8")
+  expect(setup.captureCharFrame()).not.toContain("3/8")
+})
+
+test("hides unavailable state after a completed read and recovers on the next poll", async () => {
+  const harness = footerHarness()
+  setup = await testRender(() => <FactoryProgress context={harness.context} sessionId="first" />, {
+    width: 80,
+    height: 3,
+  })
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("3/8")
+  harness.load.mockResolvedValueOnce(undefined)
+  harness.tick()
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).not.toContain("3/8")
+  harness.load.mockRejectedValueOnce(new Error("unavailable checkpoint"))
+  harness.tick()
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).not.toContain("3/8")
+  harness.tick()
+  await setup.renderOnce()
+  expect(setup.captureCharFrame()).toContain("3/8")
+})
+
+test("disposes polling on unmount and ignores an outstanding rejected read", async () => {
+  const harness = footerHarness()
+  const pending = deferredProgress()
+  harness.load.mockReturnValueOnce(pending.promise)
+  const [visible, setVisible] = createSignal(true)
+  setup = await testRender(
+    () => (
+      <Show when={visible()}>
+        <FactoryProgress context={harness.context} sessionId="first" />
+      </Show>
+    ),
+    { width: 80, height: 3 },
+  )
+  await setup.renderOnce()
+  setVisible(false)
+  await setup.renderOnce()
+  expect(harness.cleared).toHaveBeenCalledTimes(1)
+  harness.tick()
+  pending.reject(new Error("unavailable checkpoint"))
+  await setup.renderOnce()
+  expect(harness.load).toHaveBeenCalledTimes(1)
+  expect(setup.captureCharFrame()).not.toContain("3/8")
+})
+
+test("reads run state from the checkout root when the session opened a subdirectory", async () => {
+  const harness = footerHarness(() => "repo/packages/app")
+  harness.resolveRoot.mockImplementation(() => Promise.resolve("repo"))
+  setup = await testRender(() => <FactoryProgress context={harness.context} sessionId="first" />, {
+    width: 80,
+    height: 3,
+  })
+  await setup.renderOnce()
+  expect(harness.resolveRoot).toHaveBeenCalledWith("repo/packages/app")
+  expect(harness.load).toHaveBeenLastCalledWith("repo", "first")
+  harness.tick()
+  await setup.renderOnce()
+  // The root is resolved once per session directory, not on every poll.
+  expect(harness.resolveRoot).toHaveBeenCalledTimes(1)
+  expect(harness.load).toHaveBeenCalledTimes(2)
+})
