@@ -145,13 +145,19 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      its own bind when it is a separate directory), so it can commit and update
      refs, and edits still refuse every path inside it;
    - the protected paths are the shared role state root (every role's bridge token
-     and rules file) and the main session's bridge credential. Where bubblewrap is
-     available, a Bash call masks them, so no role can read, write or search another
-     role's state. Where bubblewrap is absent, a role's Bash runs unmasked: it can
-     read other roles' bridge tokens and rules files and write the plugin's own hook
-     code. The file tools still refuse those paths. This is a documented platform
-     limit, accepted as decided: nothing in the repository can close it without
-     bubblewrap;
+     and rules file), the main session's bridge credential, the state home and the
+     plugin's code root. Before any Bash command runs, the hook screens it
+     statically (`src/claude/roleShellAccess.ts`, over the text `src/claude/roleShellWords.ts` normalises): quotes, escapes, ANSI-C quoting,
+     known variables and a leading `~` expand as bash would, every word is resolved
+     against the checkout and each `cd` target through symbolic links, and a glob or
+     an unknown expansion counts by its literal prefix. A command that names
+     protected state, or a traversal of it, is refused before it runs. Where
+     bubblewrap is available, a Bash call also masks the same paths. Without
+     bubblewrap the screen is the only check on a role's Bash reads: it is not a
+     sandbox, and the bypasses it cannot close (computed values, files a command
+     runs, hard links made before the role started, most `/proc` entries) stay
+     open. The file tools still refuse those paths. Nothing in the repository closes
+     those bypasses without bubblewrap, as decided;
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.
    - the main working tree of a repository whose Git directory is separate is the

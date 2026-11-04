@@ -23,7 +23,7 @@ import { within } from "./timing.ts"
 
 afterEach(removeRoleHookFixtures)
 
-test("a Bash call masks role state named through a symbolic link, and the confined command still runs", async () => {
+test("a Bash call naming role state through a symbolic link is refused, and the state keeps its content", async () => {
   const base = await fixture(readOnlyArchitectRules())
   const link = join(base.root, "state-link")
   await symlink(base.stateRoot, link)
@@ -35,19 +35,8 @@ test("a Bash call masks role state named through a symbolic link, and the confin
   await writeFile(base.rulesPath, JSON.stringify(linked))
   const f = { ...base, digest: rulesFileDigest(linked) }
   const verdict = await ask(f, "Bash", { command: `cat ${f.rulesPath}; echo ran` })
-  expect(verdict.decision).toBe("allow")
-  const child = Bun.spawn([BASH_PROGRAM, "-c", String(verdict.input?.command)], {
-    cwd: f.checkout,
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  const [stdout, stderr] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ])
-  expect(await child.exited).toBe(0)
-  expect(stdout).toBe("ran\n")
-  expect(stderr).toContain("No such file")
+  expect(verdict.decision).toBe("deny")
+  expect(verdict.reason).toContain("holds role state")
   expect(await readFile(f.rulesPath, "utf8")).toBe(JSON.stringify(linked))
 })
 
@@ -62,7 +51,9 @@ test("a checkout-only role's Bash masks protected state outside the hidden roots
   const masked = { ...rulesFile, protectedPaths: [...rulesFile.protectedPaths, HOST_FILE] }
   await writeFile(base.rulesPath, JSON.stringify(masked))
   const f = { ...base, digest: rulesFileDigest(masked) }
-  const verdict = await ask(f, "Bash", { command: `cat ${HOST_FILE}; echo ran` })
+  // The command splits the host file's name with a substitution the static screen cannot judge, so the sandbox,
+  // not the screen, must hide it.
+  const verdict = await ask(f, "Bash", { command: "cat /etc/host$(echo name); echo ran" })
   expect(verdict.decision).toBe("allow")
   expect(String(verdict.input?.command)).toContain(`'--ro-bind' '/dev/null' '${HOST_FILE}'`)
   const child = Bun.spawn([BASH_PROGRAM, "-c", String(verdict.input?.command)], {

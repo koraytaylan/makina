@@ -38,6 +38,7 @@ import {
   ruleVerdict,
 } from "./roleRules.ts"
 import { codeRootBunCommand, HOOK_EVENT } from "./roleSettings.ts"
+import { protectedShellRefusal } from "./roleShellAccess.ts"
 
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
 const MAX_HOOK_INPUT_KIBIBYTES = 4096
@@ -173,6 +174,15 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
   const { command } = input.toolInput
   if (typeof command !== "string" || command.length === 0) {
     return refuse("Bash call names no command")
+  }
+  const named = await protectedShellRefusal(command, {
+    cwd: input.cwd,
+    protectedPaths: file.protectedPaths,
+    checkout: file.confinement?.checkout,
+    environment: processEnvironment,
+  })
+  if (named !== undefined) {
+    return refuse(named)
   }
   return {
     decision: "allow",

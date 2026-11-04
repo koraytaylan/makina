@@ -925,6 +925,14 @@ that needed it fails with that error, and the next one probes again. Without it
 Makina still works, with the weaker fallback that [Role confinement](#role-confinement)
 describes; on macOS and other non-Linux hosts the fallback always applies.
 
+On Claude Code, a role's Bash command is also screened before it runs. A command
+that names role state (other roles' bridge tokens and rules files, the main
+session's credential, Makina's state home or the plugin's own code), directly or
+through quotes, variables, `cd`, globs or symbolic links, is refused with
+`refused: Bash names <path>, which holds role state ...` and runs nothing. The
+screen is not a sandbox: a path computed at run time, or one a script the command
+runs names, is caught only where bubblewrap masks it.
+
 ## Factory config
 
 `.makina/factory.toml` (absent → defaults) is local repository configuration and

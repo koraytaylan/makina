@@ -226,18 +226,16 @@ test("a Bash call with no command is refused, and a write of an edit with no pat
 })
 
 describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", () => {
-  test("a confined command writes its checkout, cannot reach the repository or the masked role state", async () => {
+  test("a confined command writes its checkout and cannot reach the repository beside it", async () => {
     const f = await fixture([{ action: "*", resource: "*", effect: "allow" }])
-    const probe = join(f.stateDir, "probe.txt")
     const stray = join(f.root, "stray.txt")
     const own = join(f.checkout, "own.txt")
     const verdict = await ask(f, "Bash", {
-      command: `echo own > "${own}"; echo state > "${probe}"; echo repo > "${stray}"`,
+      command: `echo own > "${own}"; echo repo > "${stray}"`,
     })
     const result = await sh(f.checkout, String(verdict.input?.command))
     expect(result.code).not.toBe(0)
     expect(await readFile(own, "utf8")).toBe("own\n")
-    await expect(access(probe)).rejects.toThrow("ENOENT")
     await expect(access(stray)).rejects.toThrow("ENOENT")
   })
 })
