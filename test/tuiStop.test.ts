@@ -404,7 +404,11 @@ test("a plan approval proving in the background is named and receives its stop m
       currentSessionID: "ses-b",
     })
     const root = await repositoryRoot(h.root)
-    const control = await startApprovalControl(root, new AbortController().signal)
+    const control = await startApprovalControl(
+      root,
+      new AbortController().signal,
+      "plans/test-approval",
+    )
     try {
       const [approval] = await liveApprovals(root)
       if (!approval) {
@@ -413,9 +417,9 @@ test("a plan approval proving in the background is named and receives its stop m
       h.commands.get("makina.stop")?.run()
       const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
-      expect(h.dialogs[0]?.message).toContain(`plan approval ${approval.token}`)
+      expect(h.dialogs[0]?.message).toContain(`plan approval plans/test-approval`)
       expect(await Bun.file(approvalStopPath(root, approval.token)).exists()).toBe(true)
-      expect(toast.message).toContain(`stop requested for plan approval ${approval.token}`)
+      expect(toast.message).toContain(`stop requested for plan approval plans/test-approval`)
       expect(toast.variant).toBe("success")
     } finally {
       await control.dispose()
@@ -467,7 +471,11 @@ test("a live run and a background plan approval are both named in the confirmati
     })
     const root = await repositoryRoot(h.root)
     await liveRun(root, "0001-a")
-    const control = await startApprovalControl(root, new AbortController().signal)
+    const control = await startApprovalControl(
+      root,
+      new AbortController().signal,
+      "plans/test-approval",
+    )
     try {
       h.commands.get("makina.stop")?.run()
       const toast = await within(h.completion, STOP_COMMAND)
@@ -612,7 +620,11 @@ test("a plan approval that finished while the confirmation was open is reported 
       whileConfirming: () => dispose(),
     })
     const root = await repositoryRoot(h.root)
-    const control = await startApprovalControl(root, new AbortController().signal)
+    const control = await startApprovalControl(
+      root,
+      new AbortController().signal,
+      "plans/test-approval",
+    )
     dispose = () => control.dispose()
     try {
       const [approval] = await liveApprovals(root)
@@ -624,7 +636,7 @@ test("a plan approval that finished while the confirmation was open is reported 
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
       expect(toast).toEqual({
         title: "Makina stopped",
-        message: `0 session(s) interrupted immediately; already finished: plan approval ${approval.token}`,
+        message: `0 session(s) interrupted immediately; already finished: plan approval plans/test-approval`,
         variant: "success",
       })
     } finally {

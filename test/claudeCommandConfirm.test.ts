@@ -63,10 +63,10 @@ async function approvalMarkerPresent(root: string): Promise<boolean> {
 /** The label the stop names the one live plan approval by, as the engine's stop targets spell it. */
 async function approvalLabel(root: string): Promise<string> {
   const [approval] = await liveApprovals(root)
-  if (approval === undefined) {
-    throw new Error("expected a live plan approval")
+  if (approval?.label === undefined) {
+    throw new Error("expected a live plan approval with a label")
   }
-  return `plan approval ${approval.token}`
+  return `plan approval ${approval.label}`
 }
 
 /** The mod context, its hooks and the turns it aborted, for one live-approval test. */
@@ -88,6 +88,7 @@ async function liveApprovalSession(
     const control = await startApprovalControl(
       await repositoryRoot(root),
       new AbortController().signal,
+      "plans/test-approval",
     )
     try {
       await body({ ctx: fake.ctx, hooks, aborts: fake.aborts })

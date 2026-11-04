@@ -41,11 +41,17 @@ afterEach(() => {
 })
 
 test("the kill switch's stop marker aborts a registered approval and dispose releases it", async () => {
-  const control = await startApprovalControl(root, new AbortController().signal, POLLING)
+  const control = await startApprovalControl(
+    root,
+    new AbortController().signal,
+    "plans/test-approval",
+    POLLING,
+  )
   expect(approvalControlDir(root).startsWith(stateHome)).toBe(true)
   const [live, ...others] = await liveApprovals(root)
   expect(others).toEqual([])
   expect(live?.lockError).toBeUndefined()
+  expect(live?.label).toBe("plans/test-approval")
   if (!live) {
     throw new Error("registered approval is not listed")
   }
@@ -64,11 +70,11 @@ test("the kill switch's stop marker aborts a registered approval and dispose rel
 
 test("the parent signal aborts an approval, including one aborted before registration", async () => {
   const parent = new AbortController()
-  const control = await startApprovalControl(root, parent.signal, POLLING)
+  const control = await startApprovalControl(root, parent.signal, "plans/test-approval", POLLING)
   parent.abort(new Error("plugin unloaded"))
   expect((control.signal.reason as Error).message).toBe("plugin unloaded")
   await control.dispose()
-  const early = await startApprovalControl(root, parent.signal, POLLING)
+  const early = await startApprovalControl(root, parent.signal, "plans/test-approval", POLLING)
   expect(early.signal.aborted).toBe(true)
   await early.dispose()
 })
@@ -119,7 +125,7 @@ test("reaping the last dead lock leaves no empty per-repository directory", asyn
 test("a lock write racing another approval's empty-directory cleanup recreates the directory", async () => {
   const directory = approvalControlDir(root)
   let removals = 0
-  await writeApprovalLock(root, "racing", async () => {
+  await writeApprovalLock(root, "racing", "plans/test-approval", async () => {
     // A concurrent dispose removes the empty directory once, between creation and the lock write.
     if (removals === 0) {
       await rm(directory, { recursive: true })
@@ -129,27 +135,37 @@ test("a lock write racing another approval's empty-directory cleanup recreates t
   expect(removals).toBe(2)
   expect(await readdir(directory)).toEqual(["racing.lock"])
   const [live] = await liveApprovals(root)
-  expect(live).toEqual({ token: "racing" })
+  expect(live).toEqual({ token: "racing", label: "plans/test-approval" })
 })
 
 test("lock registration stops retrying a persistently removed directory and keeps other errors", async () => {
   const directory = approvalControlDir(root)
   let removals = 0
   await expect(
-    writeApprovalLock(root, "vanishing", async () => {
+    writeApprovalLock(root, "vanishing", "plans/test-approval", async () => {
       removals += 1
       await rm(directory, { recursive: true, force: true })
     }),
   ).rejects.toThrow("ENOENT")
   expect(removals).toBe(LOCK_ATTEMPTS)
-  await writeApprovalLock(root, "taken")
-  await expect(writeApprovalLock(root, "taken")).rejects.toThrow("EEXIST")
+  await writeApprovalLock(root, "taken", "plans/test-approval")
+  await expect(writeApprovalLock(root, "taken", "plans/test-approval")).rejects.toThrow("EEXIST")
 })
 
 test("a stop for an approval finished beside a live one leaves no orphan marker", async () => {
-  const finished = await startApprovalControl(root, new AbortController().signal, POLLING)
+  const finished = await startApprovalControl(
+    root,
+    new AbortController().signal,
+    "plans/test-approval",
+    POLLING,
+  )
   const [{ token }] = await liveApprovals(root)
-  const other = await startApprovalControl(root, new AbortController().signal, POLLING)
+  const other = await startApprovalControl(
+    root,
+    new AbortController().signal,
+    "plans/test-approval",
+    POLLING,
+  )
   await finished.dispose()
   await expect(requestApprovalStop(root, token)).rejects.toThrow("already finished")
   // Only the live approval's lock remains, and it was not stopped.
@@ -162,7 +178,12 @@ test("a stop for an approval finished beside a live one leaves no orphan marker"
 })
 
 test("an unverifiable stop marker fails toward stopping the approval", async () => {
-  const control = await startApprovalControl(root, new AbortController().signal, POLLING)
+  const control = await startApprovalControl(
+    root,
+    new AbortController().signal,
+    "plans/test-approval",
+    POLLING,
+  )
   const [{ token }] = await liveApprovals(root)
   // A self-referencing symlink makes stat fail with ELOOP rather than ENOENT.
   const marker = approvalStopPath(root, token)
@@ -192,7 +213,12 @@ test("approvals from every checkout of one repository share the kill switch's re
     await initTestRepository(main)
     await gitOk(main, ["commit", "-q", "--allow-empty", "-m", "chore: root"])
     await gitOk(main, ["worktree", "add", "-q", "-b", "feature", linked])
-    const control = await startApprovalControl(linked, new AbortController().signal, POLLING)
+    const control = await startApprovalControl(
+      linked,
+      new AbortController().signal,
+      "plans/test-approval",
+      POLLING,
+    )
     try {
       // The main checkout's kill switch sees and stops the linked checkout's approval.
       const [approval, ...others] = await liveApprovals(main)
@@ -216,10 +242,15 @@ test("approvals from every checkout of one repository share the kill switch's re
 
 test("dispose resolves when the lock cannot be removed, logs it and still removes the marker", async () => {
   const failures: string[] = []
-  const control = await startApprovalControl(root, new AbortController().signal, {
-    ...POLLING,
-    onCleanupFailure: (step, error) => failures.push(`${step}: ${String(error)}`),
-  })
+  const control = await startApprovalControl(
+    root,
+    new AbortController().signal,
+    "plans/test-approval",
+    {
+      ...POLLING,
+      onCleanupFailure: (step, error) => failures.push(`${step}: ${String(error)}`),
+    },
+  )
   const [{ token }] = await liveApprovals(root)
   await requestApprovalStop(root, token)
   // A non-empty directory where the lock file was makes the lock removal fail.
@@ -235,7 +266,12 @@ test("dispose resolves when the lock cannot be removed, logs it and still remove
 })
 
 test("the approval directory, lock and stop marker are private to their owner", async () => {
-  const control = await startApprovalControl(root, new AbortController().signal, POLLING)
+  const control = await startApprovalControl(
+    root,
+    new AbortController().signal,
+    "plans/test-approval",
+    POLLING,
+  )
   try {
     const [{ token }] = await liveApprovals(root)
     await requestApprovalStop(root, token)
@@ -248,5 +284,16 @@ test("the approval directory, lock and stop marker are private to their owner", 
     expect(modes.map((mode) => mode % GROUP_AND_OTHER_MODULUS)).toEqual([0, 0, 0])
   } finally {
     await control.dispose()
+  }
+})
+
+test("an approval lock that names no label is listed without one", async () => {
+  const dir = approvalControlDir(root)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, "unlabelled.lock"), `${JSON.stringify({ pid: process.pid, at: 0 })}\n`)
+  try {
+    expect(await liveApprovals(root)).toEqual([{ token: "unlabelled" }])
+  } finally {
+    await rm(dir, { recursive: true, force: true })
   }
 })

@@ -74,14 +74,20 @@ test(`a confirmed /${STOP_COMMAND_NAME} that stops one target and fails another 
   await unreadableRunState(root)
   await withStateHome("phase4-stop-partial-", async () => {
     const checkout = await repositoryRoot(root)
-    const control = await startApprovalControl(checkout, new AbortController().signal)
+    const control = await startApprovalControl(
+      checkout,
+      new AbortController().signal,
+      "plans/test-approval",
+    )
     try {
       const [approval] = await liveApprovals(checkout)
       if (!approval) {
         throw new Error("approval is not registered")
       }
       const text = textOf(await command(root, STOP_COMMAND_NAME, CONFIRM_FLAG))
-      expect(text).toContain(`stop requested for plan approval ${approval.token}`)
+      expect(approval.label).toBe("plans/test-approval")
+      expect(text).toContain("stop requested for plan approval plans/test-approval")
+      expect(text).not.toContain(approval.token)
       expect(text).toContain(UNREADABLE_RUNS_LINE)
     } finally {
       await control.dispose()
@@ -133,6 +139,7 @@ test(`a confirmed /${STOP_COMMAND_NAME} that writes a marker aborts the latest t
     const control = await startApprovalControl(
       await repositoryRoot(root),
       new AbortController().signal,
+      "plans/test-approval",
     )
     try {
       expect((await stop(modFake.ctx, { args: "" })).text).toContain("plan approval")

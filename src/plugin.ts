@@ -2541,16 +2541,19 @@ async function approvalCommand(
   try {
     lifetime.signal.throwIfAborted()
     const root = await sessionCheckoutRoot(api, input.sessionID)
+    let label: string
     // Read-only pre-selection; the approval re-selects this parsed target under its control.
     if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
       const draft = arg.slice(LEGACY_APPROVAL_PREFIX.length)
       await preselectLegacyDraft(root, draft)
       approve = (signal) => approvePlan({ root, arg: draft, log, signal })
+      label = draft
     } else {
-      selectPlanningRecord(await listPlanningRecords(root), arg)
+      const record = selectPlanningRecord(await listPlanningRecords(root), arg)
       approve = (signal) => approvePlanningBranch(root, arg, { log, signal })
+      label = record.branch
     }
-    control = await startApprovalControl(root, lifetime.signal, {
+    control = await startApprovalControl(root, lifetime.signal, label, {
       onCleanupFailure: (step, error) =>
         log(`plan approval cleanup failed (${step}): ${errorMessage(error)}`),
     })

@@ -20,7 +20,9 @@ import {
   unlessMissing,
 } from "./fsPath.ts"
 import { type CleanupFailure, runCleanupSteps } from "./git.ts"
+import { parseJsonText } from "./jsonSpans.ts"
 import { noop } from "./noop.ts"
+import { isPlainRecord } from "./record.ts"
 import { makinaStateHome, repoKey, repositoryIdentity } from "./stateHome.ts"
 
 const APPROVAL_STOP_POLL_INTERVAL_MS = 500
@@ -35,10 +37,21 @@ const APPROVAL_LOCK_ATTEMPTS = 3
 /** Abort reason recorded when the kill switch stops an approval. */
 const APPROVAL_STOP_REASON = "plan approval stopped by the Makina kill switch"
 
-/** A running approval the kill switch can stop; `lockError` marks an unverifiable lock. */
+/**
+ * A running approval the kill switch can stop. `label` names the plan branch or
+ * draft the approval was started for, read from its lock; it is absent when the lock
+ * cannot be read, and `lockError` then marks that lock as unverifiable.
+ */
 interface ApprovalStopTarget {
   token: string
+  label?: string
   lockError?: string
+}
+
+/** The state of an approval lock, with the label it names when the lock is readable. */
+interface ApprovalLock {
+  state: ApprovalLockState
+  label?: string
 }
 
 /** A registered approval's cancellation signal and its release. */
@@ -81,16 +94,19 @@ interface ApprovalControlOptions {
  * requests a stop or the parent signal aborts; callers must dispose the control
  * once the approval settles. Dispose always resolves, so a cleanup failure never
  * replaces the approval's own outcome; each failed step goes to `onCleanupFailure`.
+ * `label` names the approval for the person (its plan branch or draft) in stop outcomes;
+ * the random token identifies it only internally.
  */
 async function startApprovalControl(
   checkout: string,
   parent: AbortSignal,
+  label: string,
   options: ApprovalControlOptions = {},
 ): Promise<ApprovalControl> {
   const { pollIntervalMs = APPROVAL_STOP_POLL_INTERVAL_MS, onCleanupFailure = noop } = options
   const repository = await repositoryIdentity(checkout)
   const token = crypto.randomUUID()
-  await writeApprovalLock(repository, token)
+  await writeApprovalLock(repository, token, label)
   const controller = new AbortController()
   const onParentAbort = (): void => controller.abort(parent.reason)
   if (parent.aborted) {
@@ -131,33 +147,36 @@ async function startApprovalControl(
 
 /**
  * Create `repository`'s directory and exclusively write `token`'s lock naming this
- * process. Another approval's cleanup removes the directory whenever it is empty, so
- * an ENOENT lock write recreates it, at most {@link APPROVAL_LOCK_ATTEMPTS} times in
- * all; any other failure, including an existing lock, is rethrown at once.
- * `afterDirectory` runs between the two steps and exists only so tests can force
- * that race deterministically.
+ * process and the approval `label`. Another approval's cleanup removes the directory
+ * whenever it is empty, so an ENOENT lock write recreates it, at most
+ * {@link APPROVAL_LOCK_ATTEMPTS} times in all; any other failure, including an
+ * existing lock, is rethrown at once. `afterDirectory` runs between the two steps
+ * and exists only so tests can force that race deterministically.
  */
 async function writeApprovalLock(
   repository: string,
   token: string,
+  label: string,
   afterDirectory: () => Promise<void> = noopAsync,
-  attempt = 1,
 ): Promise<void> {
-  // Private, so other local users can neither list approvals nor plant or remove markers.
-  await mkdir(approvalControlDir(repository), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  await afterDirectory()
-  try {
-    await writeFile(
-      lockPath(repository, token),
-      `${JSON.stringify({ pid: process.pid, at: Date.now() })}\n`,
-      { flag: "wx", mode: PRIVATE_FILE_MODE },
-    )
-  } catch (error) {
-    if (!isMissingFileError(error) || attempt >= APPROVAL_LOCK_ATTEMPTS) {
-      throw error
+  const attempt = async (attemptsLeft: number): Promise<void> => {
+    // Private, so other local users can neither list approvals nor plant or remove markers.
+    await mkdir(approvalControlDir(repository), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+    await afterDirectory()
+    try {
+      await writeFile(
+        lockPath(repository, token),
+        `${JSON.stringify({ pid: process.pid, at: Date.now(), label })}\n`,
+        { flag: "wx", mode: PRIVATE_FILE_MODE },
+      )
+    } catch (error) {
+      if (!isMissingFileError(error) || attemptsLeft <= 1) {
+        throw error
+      }
+      await attempt(attemptsLeft - 1)
     }
-    await writeApprovalLock(repository, token, afterDirectory, attempt + 1)
   }
+  await attempt(APPROVAL_LOCK_ATTEMPTS)
 }
 
 function noopAsync(): Promise<void> {
@@ -183,13 +202,13 @@ async function liveApprovals(checkout: string): Promise<ApprovalStopTarget[]> {
   const probed = await Promise.all(
     tokens.map(async (token): Promise<ApprovalStopTarget | undefined> => {
       try {
-        const state = await approvalLockState(repository, token)
+        const lock = await approvalLockState(repository, token)
         // Only the owner writes its lock, so a dead owner's lock can never again be live.
-        if (state === "dead") {
+        if (lock.state === "dead") {
           await releaseApproval(repository, token, noop)
         }
-        if (state === "live") {
-          return { token }
+        if (lock.state === "live") {
+          return { token, label: lock.label }
         }
         return undefined
       } catch (error) {
@@ -259,14 +278,14 @@ function pruneApprovalDirectory(repository: string): Promise<void> {
 
 /**
  * Whether an approval lock names a running process, has vanished, or names a
- * process that no longer exists.
+ * process that no longer exists, and the approval label it records.
  * @throws {Error} When the lock's owner cannot be parsed or probed.
  */
-async function approvalLockState(repository: string, token: string): Promise<ApprovalLockState> {
+async function approvalLockState(repository: string, token: string): Promise<ApprovalLock> {
   const path = lockPath(repository, token)
   const text = await unlessMissing(readFile(path, "utf8"))
   if (text === undefined) {
-    return "vanished"
+    return { state: "vanished" }
   }
   const owner = parseLockOwner(text)
   if ("parseError" in owner) {
@@ -277,10 +296,13 @@ async function approvalLockState(repository: string, token: string): Promise<App
   if (!("pid" in owner)) {
     throw new Error(`cannot determine the owner of ${path}`)
   }
+  // The text parsed as JSON above, so it parses again.
+  const lock = parseJsonText(text)
+  const label = isPlainRecord(lock) && typeof lock.label === "string" ? lock.label : undefined
   if (pidIsLive(owner.pid)) {
-    return "live"
+    return { state: "live", label }
   }
-  return "dead"
+  return { state: "dead", label }
 }
 
 export type { ApprovalControl }

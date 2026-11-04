@@ -250,7 +250,7 @@ function runMarker(
 async function approvalMarkers(root: string): Promise<StopMarker[]> {
   try {
     return (await liveApprovals(root)).map((approval) => {
-      const label = `plan approval ${approval.token}`
+      const label = approvalLabel(approval.label)
       return {
         label,
         detail: lockDetail(label, approval.lockError),
@@ -262,6 +262,18 @@ async function approvalMarkers(root: string): Promise<StopMarker[]> {
   } catch (error) {
     return [failedMarker("plan approvals", "registry unreadable", errorMessage(error))]
   }
+}
+
+/**
+ * The person-facing name of a plan approval: the plan branch or draft it was started
+ * for, as its lock records it. A lock that names none is reported as unidentified,
+ * never by its internal token.
+ */
+function approvalLabel(label: string | undefined): string {
+  if (label === undefined) {
+    return "an unidentified plan approval"
+  }
+  return `plan approval ${label}`
 }
 
 function lockDetail(label: string, lockError: string | undefined): string {
