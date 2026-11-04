@@ -29,7 +29,7 @@
  */
 
 import { excerpt } from "../excerpt.ts"
-import { canonicalPath } from "../fsPath.ts"
+import { canonicalPath } from "../fsCanonicalPath.ts"
 import { findSequentially } from "../sequential.ts"
 import { CHANGE_DIRECTORY_COMMANDS, candidatesOf, commandBases } from "./roleShellBases.ts"
 import {

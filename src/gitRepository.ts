@@ -1,0 +1,264 @@
+import { posix } from "node:path"
+import { asRefusal } from "./errorMessage.ts"
+import { git, gitOk } from "./git.ts"
+import { exitFailure } from "./gitProcess.ts"
+import { statusClean } from "./gitStatus.ts"
+
+/** The `--git-common-dir` query every common-directory read shares, so one query serves each caller. */
+const COMMON_DIR_QUERY = ["rev-parse", "--path-format=absolute", "--git-common-dir"]
+
+/**
+ * Resolve the absolute shared (common) Git directory of the repository containing `cwd`,
+ * which every linked worktree of one repository reports identically; throws outside one.
+ */
+async function gitCommonDir(cwd: string): Promise<string> {
+  return (await gitOk(cwd, COMMON_DIR_QUERY)).trim()
+}
+
+/** Resolve a Git reference to its trimmed revision output, refusing unresolved references. */
+const revParse = (cwd: string, ref: string) =>
+  gitOk(cwd, ["rev-parse", ref]).then((out) => out.trim())
+
+/** Read the checked-out branch name; detached HEAD yields an empty string. */
+const currentBranch = (cwd: string) =>
+  gitOk(cwd, ["branch", "--show-current"]).then((out) => out.trim())
+
+/**
+ * The checkout root containing `cwd`, or undefined outside a work tree (including
+ * inside a `.git` directory or a bare repository), in one Git invocation.
+ * @throws {Error} When Git itself cannot run in `cwd`.
+ */
+async function tryRepositoryRoot(cwd: string): Promise<string | undefined> {
+  const result = await git(cwd, ["rev-parse", "--show-toplevel"])
+  const root = result.stdout.trim()
+  if (result.code === 0 && root !== "") {
+    return root
+  }
+  return undefined
+}
+
+/**
+ * Resolve an invoking directory to its checkout root, refusing non-repositories.
+ * @throws {Error} `refused: <cwd> is not a git repository` outside a work tree.
+ */
+async function repositoryRoot(cwd: string): Promise<string> {
+  const root = await tryRepositoryRoot(cwd)
+  if (root === undefined) {
+    throw new Error(`refused: ${cwd} is not a git repository`)
+  }
+  return root
+}
+
+/**
+ * The checkout that owns a directory's factory state: the main working tree that owns its shared Git directory (see
+ * mainWorktreeOf). A linked worktree (a factory task or integration checkout under `.makina/factory/<slug>/wt`)
+ * resolves to that tree; a shared directory that names no owner is refused, never answered by the linked checkout.
+ * A failed `--git-common-dir` query is Git's own failure, reported before any resolution runs.
+ * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics when Git cannot
+ * run in `cwd`, including outside any repository; `refused: <cwd> is not a git repository`
+ * when Git answers but the directory has no work tree (inside a `.git` directory or a bare repository); a refusal
+ * naming the shared directory when no main working tree owns it.
+ */
+async function owningCheckoutRoot(cwd: string): Promise<string> {
+  const result = await git(cwd, COMMON_DIR_QUERY)
+  if (result.code !== 0) {
+    throw exitFailure(COMMON_DIR_QUERY, cwd, result)
+  }
+  const common = result.stdout.trim()
+  const owner = await mainWorktreeOf(cwd, common)
+  if (owner !== undefined) {
+    return owner
+  }
+  await repositoryRoot(cwd)
+  throw unownedCommonDirectory(cwd, common)
+}
+
+/**
+ * The shared Git directory of the repository containing `cwd` together with its main working tree. The
+ * `--git-common-dir` query runs once and the owner is resolved by {@link mainWorktreeOf}, never the checkout `cwd`
+ * is in, which may be a linked worktree.
+ * @throws {Error} The `--git-common-dir` failure with Git's own diagnostics, including outside a work tree;
+ * a refusal when no main working tree owns the shared Git directory.
+ */
+async function commonDirectoryAndOwner(
+  cwd: string,
+): Promise<{ readonly common: string; readonly owner: string }> {
+  const result = await git(cwd, COMMON_DIR_QUERY)
+  if (result.code !== 0) {
+    throw exitFailure(COMMON_DIR_QUERY, cwd, result)
+  }
+  const common = result.stdout.trim()
+  const owner = await mainWorktreeOf(cwd, common)
+  if (owner === undefined) {
+    throw unownedCommonDirectory(cwd, common)
+  }
+  return { common, owner }
+}
+
+/**
+ * The main working tree that owns the shared Git directory `common`, resolved from `cwd` in order: `cwd` itself when
+ * it is that tree; else the tree `core.worktree` records, whatever the Git directory is named (a separate Git
+ * directory); else the parent of a common directory named `.git`, accepted only when that parent is a work tree
+ * whose own Git directory is `common`. Undefined when no source names an owner; callers refuse.
+ * @throws {Error} When `core.worktree` is recorded but names no work tree of `common`.
+ */
+async function mainWorktreeOf(cwd: string, common: string): Promise<string | undefined> {
+  const shared = await mainWorkTreeSharing(cwd, common)
+  if (shared !== undefined) {
+    return shared
+  }
+  const recorded = await recordedMainWorktree(cwd, common)
+  if (recorded !== undefined) {
+    return recorded
+  }
+  if (posix.basename(common) !== ".git") {
+    return undefined
+  }
+  return mainWorkTreeSharing(posix.dirname(common), common)
+}
+
+/** The refusal for a checkout whose shared Git directory names no main working tree. */
+function unownedCommonDirectory(cwd: string, common: string): Error {
+  return new Error(
+    asRefusal(`${cwd} has a separate Git directory ${common} that records no main working tree`),
+  )
+}
+
+/**
+ * The work tree `cwd` is when `cwd` is a main working tree whose own Git directory is `common`, which names it
+ * even when the Git directory's parent is not that tree (a separate Git directory named `.git`). Undefined for a
+ * linked worktree, whose Git directory lies under `common`.
+ */
+async function mainWorkTreeSharing(cwd: string, common: string): Promise<string | undefined> {
+  const inside = await git(cwd, ["rev-parse", "--is-inside-work-tree"])
+  if (inside.code !== 0 || inside.stdout.trim() !== "true") {
+    return undefined
+  }
+  const gitDir = await git(cwd, ["rev-parse", "--path-format=absolute", "--absolute-git-dir"])
+  if (gitDir.code === 0 && gitDir.stdout.trim() === common) {
+    return tryRepositoryRoot(cwd)
+  }
+  return undefined
+}
+
+/** The key Git reads for a separate Git directory's main working tree. */
+const CORE_WORKTREE_KEY = "core.worktree"
+
+/**
+ * The main working tree a shared Git directory records in `core.worktree`, or undefined when it records none. Git's
+ * worktree listing names the Git directory itself for such a repository, so this key is the only Git data naming
+ * the tree. The recorded tree is accepted only when it is a work tree whose shared Git directory is `common`.
+ * @throws {Error} `refused:` when the recorded path is not a work tree of `common`.
+ */
+async function recordedMainWorktree(cwd: string, common: string): Promise<string | undefined> {
+  const recorded = await git(cwd, ["config", "--path", "--get", CORE_WORKTREE_KEY])
+  if (recorded.code === GIT_CONFIG_UNSET_EXIT_CODE) {
+    return undefined
+  }
+  if (recorded.code !== 0) {
+    throw exitFailure(["config", "--path", "--get", CORE_WORKTREE_KEY], cwd, recorded)
+  }
+  const candidate = posix.resolve(common, recorded.stdout.trim())
+  const owner = await tryRepositoryRoot(candidate)
+  if (owner === undefined || (await git(owner, COMMON_DIR_QUERY)).stdout.trim() !== common) {
+    throw new Error(
+      asRefusal(
+        `${candidate} is recorded as the main working tree of ${common}, but is not a work tree of it`,
+      ),
+    )
+  }
+  return owner
+}
+
+/** `git config --get` reports an unset key with this exit code. */
+const GIT_CONFIG_UNSET_EXIT_CODE = 1
+
+/** `git merge-base --is-ancestor` reports a definite "not an ancestor" with this exit code. */
+const NOT_ANCESTOR_EXIT_CODE = 1
+
+/**
+ * Test Git ancestry without hiding failures: exit 0 is true, exit 1 is false,
+ * and any other exit (for example a missing or invalid object) throws with
+ * Git's diagnostics so callers still fail closed.
+ * @throws {Error} When Git cannot decide ancestry.
+ */
+async function isAncestor(cwd: string, ancestor: string, descendant: string): Promise<boolean> {
+  const args = ["merge-base", "--is-ancestor", ancestor, descendant]
+  const result = await git(cwd, args)
+  if (result.code === 0) {
+    return true
+  }
+  if (result.code === NOT_ANCESTOR_EXIT_CODE) {
+    return false
+  }
+  throw exitFailure(args, cwd, result)
+}
+
+/** A full Git object ID in either the SHA-1 (40 hex) or SHA-256 (64 hex) object format. */
+const OBJECT_ID_PATTERN = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/u
+
+/** The object id `rev` names in `cwd`, or undefined when it names no object. */
+async function resolveRevision(cwd: string, rev: string): Promise<string | undefined> {
+  const result = await git(cwd, ["rev-parse", "--verify", "--quiet", rev])
+  if (result.code === 0) {
+    return result.stdout.trim()
+  }
+  return undefined
+}
+
+/** Test a local branch reference, not a remote-tracking branch or tag. */
+async function branchExists(cwd: string, branch: string): Promise<boolean> {
+  return (await resolveRevision(cwd, `refs/heads/${branch}`)) !== undefined
+}
+
+/**
+ * Resolve a local branch to its commit by its full `refs/heads/` name, never by
+ * short name: Git resolves an ambiguous short name to a same-named tag first, so
+ * a tag could otherwise silently stand in for the branch.
+ * @throws {Error} Naming the branch when it is missing or does not name a commit.
+ */
+async function branchHead(cwd: string, branch: string): Promise<string> {
+  const ref = `refs/heads/${branch}`
+  const result = await git(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`])
+  const oid = result.stdout.trim()
+  if (result.code === 0 && OBJECT_ID_PATTERN.test(oid)) {
+    return oid
+  }
+  const refusal = [`refused: no local branch ${ref} in ${cwd}`, result.stderr.trim()]
+  throw new Error(refusal.filter(Boolean).join(": "))
+}
+
+/**
+ * Whether `dir` has `expected.branch` checked out, at commit `expected.head`
+ * when given, with a clean status ({@link statusClean}). The read-only queries
+ * run in sequence and stop at the first mismatch; a failing query rejects.
+ */
+async function checkoutAt(
+  dir: string,
+  expected: { branch: string; head?: string },
+): Promise<boolean> {
+  if ((await currentBranch(dir)) !== expected.branch) {
+    return false
+  }
+  if (expected.head !== undefined && (await revParse(dir, "HEAD")) !== expected.head) {
+    return false
+  }
+  return statusClean(dir)
+}
+
+export {
+  branchExists,
+  branchHead,
+  checkoutAt,
+  commonDirectoryAndOwner,
+  currentBranch,
+  GIT_CONFIG_UNSET_EXIT_CODE,
+  gitCommonDir,
+  isAncestor,
+  OBJECT_ID_PATTERN,
+  owningCheckoutRoot,
+  repositoryRoot,
+  resolveRevision,
+  revParse,
+  tryRepositoryRoot,
+}

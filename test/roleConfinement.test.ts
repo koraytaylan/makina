@@ -3,7 +3,8 @@ import { access, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/p
 import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
-import { commitAll, gitOk } from "../src/git.ts"
+import { gitOk } from "../src/git.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { outsideCheckoutRefusal } from "../src/roleCheckoutOnly.ts"
 import {

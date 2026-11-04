@@ -18,7 +18,7 @@ import {
   SESSION_ID_FIELD,
   TMPDIR_KEY,
 } from "../src/externalKeys.ts"
-import type { GateResult } from "../src/gates.ts"
+import type { GateResult } from "../src/gateResult.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"

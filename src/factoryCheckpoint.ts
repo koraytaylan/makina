@@ -2,7 +2,7 @@ import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./check
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { pathPresent } from "./fsPath.ts"
-import { branchExists, branchHead } from "./git.ts"
+import { branchExists, branchHead } from "./gitRepository.ts"
 import type { Checkpoint } from "./types.ts"
 
 /**

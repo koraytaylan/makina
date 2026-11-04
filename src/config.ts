@@ -7,7 +7,7 @@ import { applyGates } from "./configGates.ts"
 import { applyModels } from "./configModels.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
-import { LOCAL_FACTORY_SETTINGS } from "./git.ts"
+import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { DEFAULT_BASE_BRANCH, type FactoryConfig } from "./types.ts"
 
 /**

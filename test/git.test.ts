@@ -15,37 +15,35 @@ import { compareCodeUnits } from "../src/compare.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import { GIT_DIR_KEY, GIT_INDEX_FILE_KEY } from "../src/externalKeys.ts"
+import { acquireAll, git, gitOk } from "../src/git.ts"
 import {
-  acquireAll,
   branchHead,
   checkoutAt,
-  commitAll,
-  commitTree,
   commonDirectoryAndOwner,
-  diffNameOnly,
-  git,
   gitCommonDir,
-  gitOk,
-  hasStagedChanges,
   isAncestor,
-  LOCAL_FACTORY_SETTINGS,
-  listWorktrees,
-  mergeTree,
   owningCheckoutRoot,
-  parseWorktreeListing,
   repositoryRoot,
   resolveRevision,
   revParse,
+  tryRepositoryRoot,
+} from "../src/gitRepository.ts"
+import {
+  diffNameOnly,
+  hasStagedChanges,
+  LOCAL_FACTORY_SETTINGS,
+  statusClean,
+  uncommittedPaths,
+} from "../src/gitStatus.ts"
+import { commitAll, commitTree, mergeTree, showIfPresent, writeBlob } from "../src/gitTree.ts"
+import {
+  listWorktrees,
+  parseWorktreeListing,
   runCleanupSteps,
   serializedWorktree,
-  showIfPresent,
-  statusClean,
-  tryRepositoryRoot,
-  uncommittedPaths,
   withDisposableScratchCheckout,
   withDisposableWorktree,
-  writeBlob,
-} from "../src/git.ts"
+} from "../src/gitWorktree.ts"
 import { withEnv } from "./env.ts"
 import {
   EXECUTABLE_MODE,

@@ -6,7 +6,8 @@
  */
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { asRefusal } from "./errorMessage.ts"
-import { revParse, statusClean } from "./git.ts"
+import { revParse } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan } from "./plan.ts"
 import {

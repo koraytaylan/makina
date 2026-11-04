@@ -1,5 +1,5 @@
 import { resolve } from "node:path"
-import { canonicalPath } from "../fsPath.ts"
+import { canonicalPath } from "../fsCanonicalPath.ts"
 import { inPathTree } from "../planPaths.ts"
 import { GLOB_WILDCARD_PATTERN } from "../roleCheckoutOnly.ts"
 import { judgePath } from "./roleFilePaths.ts"

@@ -6,7 +6,7 @@ import { createHash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
-import { gitCommonDir } from "./git.ts"
+import { gitCommonDir } from "./gitRepository.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
 const REPOSITORY_HASH_LENGTH = 8

@@ -1,7 +1,9 @@
 import { createHash, type Hash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
-import { currentBranch, git, gitOk, revParse, statusClean, tryRepositoryRoot } from "./git.ts"
+import { git, gitOk } from "./git.ts"
+import { currentBranch, revParse, tryRepositoryRoot } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { frameRecord, type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
 

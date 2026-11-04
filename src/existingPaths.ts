@@ -1,5 +1,6 @@
 import type { Stats } from "node:fs"
-import { canonicalPath, lstatIfPresent } from "./fsPath.ts"
+import { canonicalPath } from "./fsCanonicalPath.ts"
+import { lstatIfPresent } from "./fsPath.ts"
 
 /** An existing path at its canonical location, with that location's own stats (links not followed). */
 interface CanonicalEntry {

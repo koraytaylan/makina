@@ -19,7 +19,7 @@ import {
   pathPresent,
   unlessMissing,
 } from "./fsPath.ts"
-import { type CleanupFailure, runCleanupSteps } from "./git.ts"
+import { type CleanupFailure, runCleanupSteps } from "./gitWorktree.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { noop } from "./noop.ts"
 import { isPlainRecord } from "./record.ts"

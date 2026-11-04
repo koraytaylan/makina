@@ -8,7 +8,9 @@ import {
   restoreCheckout,
   sameCheckout,
 } from "../src/checkoutSnapshot.ts"
-import { commitAll, gitOk, revParse } from "../src/git.ts"
+import { gitOk } from "../src/git.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
 import {
   realOrListedPath,
   sharedControlDigest,

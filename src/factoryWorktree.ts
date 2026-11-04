@@ -1,7 +1,9 @@
 import { assertOwnedBranchCheckout } from "./factoryContext.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { pathPresent } from "./fsPath.ts"
-import { branchExists, branchHead, gitOk, isAncestor, serializedWorktree, shortOid } from "./git.ts"
+import { gitOk, shortOid } from "./git.ts"
+import { branchExists, branchHead, isAncestor } from "./gitRepository.ts"
+import { serializedWorktree } from "./gitWorktree.ts"
 
 /**
  * Reuse the plan checkout or branch on resume; create them only if absent,

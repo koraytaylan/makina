@@ -14,7 +14,8 @@ import { linkedCheckoutFixture, withDashboardState } from "./dashboardFixtures.t
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-dashboard-")
-const gitModule = await import("../src/git.ts")
+const gitRepositoryModule = await import("../src/gitRepository.ts")
+const gitWorktreeModule = await import("../src/gitWorktree.ts")
 
 afterEach(() => {
   mock.restore()
@@ -77,7 +78,7 @@ test("isolates invalid planning records and never probes Git for approved batche
       join(base, "moved.json"),
       JSON.stringify({ ...batch, root: "/elsewhere", branch: "plans/moved" }),
     )
-    const probe = spyOn(gitModule, "branchExists")
+    const probe = spyOn(gitRepositoryModule, "branchExists")
 
     const plans = await loadDashboardPlans(root)
     expect(plans.map((plan) => plan.slug)).toEqual([
@@ -209,7 +210,9 @@ test("a failed worktree listing still shows shared-identity batches beside its c
     const batch = await createPlanningBranch(root, "shared", "main", [
       { slug: "shared-plan", objective: "Keyed by repository", dependsOn: [] },
     ])
-    spyOn(gitModule, "listWorktrees").mockRejectedValue(new Error("worktree listing failed"))
+    spyOn(gitWorktreeModule, "listWorktrees").mockRejectedValue(
+      new Error("worktree listing failed"),
+    )
     const plans = await loadDashboardPlans(linked)
     expect(
       plans.map((plan) => [plan.slug, plan.planningBranch, plan.invalidRecord ?? false]),

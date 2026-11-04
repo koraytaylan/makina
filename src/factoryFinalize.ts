@@ -5,7 +5,7 @@ import { assertAcceptedPlanHead, assertLandingBase, landCompletedPlan } from "./
 import { followUpEntries, lastIntegrationAction, stoppedReport } from "./factoryReport.ts"
 import { persistFailure, persistStop, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
-import { commitAll } from "./git.ts"
+import { commitAll } from "./gitTree.ts"
 import { implementInvocation } from "./permissions.ts"
 import { PLAN_ROLLUP_RECORD, PLAN_SCOPE_DOCUMENT, planStatusPath } from "./planPaths.ts"
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"

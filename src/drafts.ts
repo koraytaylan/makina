@@ -1,7 +1,7 @@
 import { readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
 import { unlessMissing } from "./fsPath.ts"
-import { tryRepositoryRoot } from "./git.ts"
+import { tryRepositoryRoot } from "./gitRepository.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { matchesPlanNumber } from "./planNumbers.ts"

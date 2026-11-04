@@ -15,20 +15,11 @@ import {
 import { implementingArchitectRules } from "./factoryRoles.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, IntegrationRound, LandingSerializer } from "./factoryTypes.ts"
-import {
-  currentBranch,
-  diffNameOnly,
-  git,
-  gitOk,
-  hasStagedChanges,
-  REGULAR_FILE_MODES,
-  revParse,
-  shortOid,
-  type TreeEntry,
-  treeEntries,
-  WITHOUT_HOOKS,
-} from "./git.ts"
-import { assertIntegrationPacket } from "./integrationReview.ts"
+import { git, gitOk, shortOid, WITHOUT_HOOKS } from "./git.ts"
+import { currentBranch, revParse } from "./gitRepository.ts"
+import { diffNameOnly, hasStagedChanges } from "./gitStatus.ts"
+import { REGULAR_FILE_MODES, type TreeEntry, treeEntries } from "./gitTree.ts"
+import { assertIntegrationPacket } from "./integrationPacket.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { loadPlan, readFrontmatter } from "./plan.ts"
 import { inPathTree, planAuthorizationPath, planAuthorizationRelPath } from "./planPaths.ts"

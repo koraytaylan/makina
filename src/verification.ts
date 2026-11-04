@@ -12,7 +12,7 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
-import type { GateResult } from "./gates.ts"
+import type { GateResult } from "./gateResult.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { parseJsonText } from "./jsonSpans.ts"

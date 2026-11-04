@@ -7,7 +7,8 @@ import {
   type PublicationProof,
 } from "./authorDraftCopy.ts"
 import { rewritePlanName } from "./authorPlanName.ts"
-import { gitOk, resolveRevision, revParse, shortOid } from "./git.ts"
+import { gitOk, shortOid } from "./git.ts"
+import { resolveRevision, revParse } from "./gitRepository.ts"
 
 /**
  * Copy, rename and commit a validated draft; returns the commit OID and throws a refusal.

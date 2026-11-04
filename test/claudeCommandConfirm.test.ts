@@ -16,7 +16,7 @@ import { CONFIRM_FLAG, MODEL_RESET_COMMAND_NAME, STOP_COMMAND_NAME } from "../sr
 import { compareCodeUnits } from "../src/compare.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { repositoryRoot } from "../src/git.ts"
+import { repositoryRoot } from "../src/gitRepository.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import {
   answerDialog,

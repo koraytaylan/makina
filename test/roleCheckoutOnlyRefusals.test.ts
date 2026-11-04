@@ -3,7 +3,8 @@ import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { isRefusal, refusalReason } from "../src/errorMessage.ts"
-import { commitAll, gitOk } from "../src/git.ts"
+import { gitOk } from "../src/git.ts"
+import { commitAll } from "../src/gitTree.ts"
 import {
   CHECKOUT_ONLY_RULE,
   checkoutOnlyRefusal,

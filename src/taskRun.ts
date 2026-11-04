@@ -40,26 +40,14 @@ import type {
   TaskRunOptions,
 } from "./factoryTypes.ts"
 import { lstatIfPresent, pathPresent } from "./fsPath.ts"
-import { type GateResult, gateBlocker, runGates } from "./gates.ts"
-import {
-  branchExists,
-  branchHead,
-  type CleanupStep,
-  commitAll,
-  diffNameOnly,
-  git,
-  gitOk,
-  isLockfile,
-  MAKINA_DIR,
-  mergeBranch,
-  resolveRevision,
-  revParse,
-  runCleanupSteps,
-  serializedWorktree,
-  shortOid,
-  statusClean,
-  uncommittedPaths,
-} from "./git.ts"
+import { type GateResult, gateBlocker } from "./gateResult.ts"
+import { runGates } from "./gates.ts"
+import { git, gitOk, shortOid } from "./git.ts"
+import { isLockfile, mergeBranch } from "./gitMerge.ts"
+import { branchExists, branchHead, resolveRevision, revParse } from "./gitRepository.ts"
+import { diffNameOnly, MAKINA_DIR, statusClean, uncommittedPaths } from "./gitStatus.ts"
+import { commitAll } from "./gitTree.ts"
+import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { dirtyPlanRecordPaths, planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"

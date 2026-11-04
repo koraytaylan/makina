@@ -2,7 +2,10 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { GIT_LITERAL_PATHSPECS_KEY, GIT_NOGLOB_PATHSPECS_KEY } from "../src/externalKeys.ts"
-import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
+import { git, gitOk } from "../src/git.ts"
+import { diffOmittingLockfiles } from "../src/gitMerge.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
 import {
   AmbiguousReviewBaseline,

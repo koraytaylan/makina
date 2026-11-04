@@ -4,7 +4,7 @@ import { implementationAdmission } from "./feasibilityAdmission.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { PREFLIGHT_SCOPE, preflightAt } from "./feasibilityPreflight.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
-import { revParse } from "./git.ts"
+import { revParse } from "./gitRepository.ts"
 import {
   logCheckoutCleanup,
   replayPlanBlockers,

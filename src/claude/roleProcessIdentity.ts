@@ -6,7 +6,7 @@
 import { join } from "node:path"
 import process from "node:process"
 import { asRefusal, errorCode } from "../errorMessage.ts"
-import { readBoundedStateFile } from "../fsPath.ts"
+import { readBoundedStateFile } from "../fsBoundedRead.ts"
 
 const PROC_ROOT = "/proc"
 /** Byte bounds for the `/proc` files read for identity; a larger file fails the read closed. */

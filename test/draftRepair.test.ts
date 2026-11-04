@@ -8,7 +8,7 @@ import {
   TRAILING_REFERENCE_PUNCTUATION,
   verifyDraftRepair,
 } from "../src/draftRepair.ts"
-import { revParse } from "../src/git.ts"
+import { revParse } from "../src/gitRepository.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,

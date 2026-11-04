@@ -9,21 +9,15 @@ import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { runPlanPreflight } from "./feasibilityPreflight.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
 import { isAbsentPathError, lstatIfPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
+import { git, gitOk, WITHOUT_HOOKS } from "./git.ts"
+import { branchExists, checkoutAt, isAncestor, resolveRevision, revParse } from "./gitRepository.ts"
+import { diffNameOnly } from "./gitStatus.ts"
 import {
-  branchExists,
-  checkoutAt,
-  diffNameOnly,
-  git,
-  gitOk,
-  isAncestor,
   listWorktrees,
   parseWorktreeListing,
-  resolveRevision,
-  revParse,
   serializedWorktree,
-  WITHOUT_HOOKS,
   withDisposableScratchCheckout,
-} from "./git.ts"
+} from "./gitWorktree.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { logCheckoutCleanup, runExecutionChecks } from "./lifecycle.ts"
 import { noop } from "./noop.ts"

@@ -2,7 +2,10 @@ import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
-import { branchHead, gitOk, hasStagedChanges, isAncestor, revParse, showIfPresent } from "./git.ts"
+import { gitOk } from "./git.ts"
+import { branchHead, isAncestor, revParse } from "./gitRepository.ts"
+import { hasStagedChanges } from "./gitStatus.ts"
+import { showIfPresent } from "./gitTree.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
 import {
   landedTaskUpdates,

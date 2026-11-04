@@ -23,15 +23,14 @@ import {
 import { implementingArchitectRules } from "./factoryRoles.ts"
 import { verifyRepairFeasibility } from "./feasibility.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import { gitOk } from "./git.ts"
+import { FACTORY_STATE_PATH, LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import {
-  FACTORY_STATE_PATH,
-  gitOk,
-  LOCAL_FACTORY_SETTINGS,
   listWorktrees,
   parseWorktreeListing,
   parseWorktreeRecord,
   WORKTREE_RECORD_SEPARATOR,
-} from "./git.ts"
+} from "./gitWorktree.ts"
 import { HostSnapshotError } from "./hostSnapshotError.ts"
 import { parseJsonText } from "./jsonSpans.ts"
 import { numericSlugWordPattern, planDirectoryPattern } from "./patterns.ts"

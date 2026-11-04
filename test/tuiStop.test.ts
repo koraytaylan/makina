@@ -23,7 +23,8 @@ import {
   INVOKING_SESSION_ID_KEY,
   SESSION_ID_FIELD,
 } from "../src/externalKeys.ts"
-import { gitOk, repositoryRoot } from "../src/git.ts"
+import { gitOk } from "../src/git.ts"
+import { repositoryRoot } from "../src/gitRepository.ts"
 import { registerStopCommand } from "../src/opencode/tuiStop.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import { MAX_SESSION_TITLE_LABEL, stopOutcome, stopTitle } from "../src/stopControl.ts"

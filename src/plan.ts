@@ -6,7 +6,7 @@ import { GATE_KEYS } from "./configGates.ts"
 import { errorCode, errorMessage } from "./errorMessage.ts"
 import { parseExecutionChecks } from "./executionParse.ts"
 import { MERGED_AS_KEY } from "./externalKeys.ts"
-import { isLockfile } from "./git.ts"
+import { isLockfile } from "./gitMerge.ts"
 import {
   frontmatterHeaderPattern,
   legacyPacketFilenamePattern,

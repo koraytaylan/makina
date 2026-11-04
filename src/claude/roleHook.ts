@@ -9,7 +9,7 @@ import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { BASH_PROGRAM } from "../execution.ts"
 import { existingCanonicalEntries } from "../existingPaths.ts"
-import { readBoundedStateBytes } from "../fsPath.ts"
+import { readBoundedStateBytes } from "../fsBoundedRead.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import {

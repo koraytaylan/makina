@@ -18,7 +18,7 @@ import {
 } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
-import { LOCAL_FACTORY_SETTINGS } from "../src/git.ts"
+import { LOCAL_FACTORY_SETTINGS } from "../src/gitStatus.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../src/modelPicker.ts"
 import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../src/types.ts"
 import {

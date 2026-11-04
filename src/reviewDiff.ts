@@ -1,18 +1,10 @@
 import { executionPath } from "./executionFields.ts"
-import {
-  branchHead,
-  commitAll,
-  commitTree,
-  diffOmittingLockfiles,
-  exitFailure,
-  git,
-  gitOk,
-  isLockfile,
-  mergeTree,
-  NO_MERGE_BASE_EXIT_CODE,
-  revParse,
-  statusClean,
-} from "./git.ts"
+import { git, gitOk } from "./git.ts"
+import { diffOmittingLockfiles, isLockfile } from "./gitMerge.ts"
+import { exitFailure } from "./gitProcess.ts"
+import { branchHead, revParse } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
+import { commitAll, commitTree, mergeTree, NO_MERGE_BASE_EXIT_CODE } from "./gitTree.ts"
 import { inPathTree, PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { foldSequentially } from "./sequential.ts"
 

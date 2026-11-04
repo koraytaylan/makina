@@ -1,6 +1,8 @@
 import { planRecordPrefix } from "./executionContract.ts"
 import { feasibilityIssue } from "./feasibilitySection.ts"
-import { type CleanupFailure, git, gitOk, statusClean } from "./git.ts"
+import { git, gitOk } from "./git.ts"
+import { statusClean } from "./gitStatus.ts"
+import type { CleanupFailure } from "./gitWorktree.ts"
 import { guardedCheckout, logCheckoutCleanup, prove } from "./lifecycle.ts"
 import type { Plan } from "./types.ts"
 

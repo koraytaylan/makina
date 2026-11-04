@@ -2,7 +2,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { STOP_COMMAND_NAME } from "../commandText.ts"
 import { plainFailureCause } from "../errorMessage.ts"
 import { SESSION_ID_FIELD } from "../externalKeys.ts"
-import { tryRepositoryRoot } from "../git.ts"
+import { tryRepositoryRoot } from "../gitRepository.ts"
 import {
   approvalMarkers,
   failedMarker,

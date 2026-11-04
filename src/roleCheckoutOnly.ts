@@ -14,7 +14,7 @@ import { basename, delimiter, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { refusalOf } from "./errorMessage.ts"
 import { existingCanonicalEntries, existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
-import { canonicalPath, canonicalPaths } from "./fsPath.ts"
+import { canonicalPath, canonicalPaths } from "./fsCanonicalPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import {
   type CheckoutOnlyShellScope,

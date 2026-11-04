@@ -4,7 +4,8 @@ import { join } from "node:path"
 import { pathToFileURL } from "node:url"
 import { installSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
 import { compareCodeUnits } from "../src/compare.ts"
-import { commitAll, revParse } from "../src/git.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 
 const fixture = scratchDirectories("makina-plugin-snapshot-")

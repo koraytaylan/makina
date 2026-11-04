@@ -3,7 +3,9 @@ import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises
 import { join } from "node:path"
 import { MERGED_AS_KEY } from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { commitAll, git, revParse } from "../src/git.ts"
+import { git } from "../src/git.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { withFrontmatter } from "../src/plan.ts"
 import {
   planRecordEntries,

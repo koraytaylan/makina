@@ -10,29 +10,28 @@ import {
 import { acquireLock } from "./checkpointLock.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { PRIVATE_FILE_MODE, pathPresent } from "./fsPath.ts"
+import { gitOk, gitOkWithInput } from "./git.ts"
 import {
   branchExists,
   branchHead,
   checkoutAt,
-  commitAll,
-  commitTree,
   currentBranch,
   gitCommonDir,
-  gitOk,
-  gitOkWithInput,
   isAncestor,
-  listWorktrees,
-  mergeTree,
-  parseWorktreeListing,
   repositoryRoot,
   revParse,
-  serializedWorktree,
+} from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
+import {
+  commitAll,
+  commitTree,
+  mergeTree,
   showIfPresent,
-  statusClean,
   type TreeEntry,
   treeEntries,
   writeBlob,
-} from "./git.ts"
+} from "./gitTree.ts"
+import { listWorktrees, parseWorktreeListing, serializedWorktree } from "./gitWorktree.ts"
 import {
   integrationEditsFingerprint,
   integrationEditsSnapshot,

@@ -11,7 +11,7 @@ import {
   STOP_PLAN_ARGUMENT_HINT,
   STOP_PLAN_COMMAND_TEXT,
 } from "../src/commandText.ts"
-import { repositoryRoot } from "../src/git.ts"
+import { repositoryRoot } from "../src/gitRepository.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import {
   captureMod,

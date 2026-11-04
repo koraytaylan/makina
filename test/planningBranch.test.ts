@@ -10,7 +10,8 @@ import { chmod, mkdir, readdir, realpath, rename, rm, symlink, writeFile } from 
 import { dirname, join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
-import { gitOk, revParse } from "../src/git.ts"
+import { gitOk } from "../src/git.ts"
+import { revParse } from "../src/gitRepository.ts"
 import {
   approvePlanningBranch,
   claimPlanningBranch,

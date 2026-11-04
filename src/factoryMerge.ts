@@ -1,14 +1,8 @@
 import { followUpSection } from "./factoryReport.ts"
 import type { IntegrationAcceptance } from "./factoryTypes.ts"
-import {
-  diffNameOnly,
-  git,
-  gitOk,
-  LOCAL_FACTORY_SETTINGS,
-  revParse,
-  shortOid,
-  WITHOUT_HOOKS,
-} from "./git.ts"
+import { git, gitOk, shortOid, WITHOUT_HOOKS } from "./git.ts"
+import { revParse } from "./gitRepository.ts"
+import { diffNameOnly, LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { noop } from "./noop.ts"
 import type { FactoryConfig, Plan, Task } from "./types.ts"
 

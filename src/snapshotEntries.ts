@@ -2,7 +2,8 @@ import { createHash, type Hash } from "node:crypto"
 import type { Stats } from "node:fs"
 import { open, readlink } from "node:fs/promises"
 import { join } from "node:path"
-import { BOUNDED_READ_FLAGS, isAbsentPathError, lstatIfPresent } from "./fsPath.ts"
+import { BOUNDED_READ_FLAGS } from "./fsBoundedRead.ts"
+import { isAbsentPathError, lstatIfPresent } from "./fsPath.ts"
 import { sha256Hex } from "./sha256.ts"
 
 const READ_CHUNK_BYTES = 65_536

@@ -2,7 +2,8 @@ import { readFile, writeFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 import { CHECKPOINT_FILE } from "./checkpoint.ts"
 import { unlessMissing } from "./fsPath.ts"
-import { FACTORY_STATE_PATH, git, LOCAL_FACTORY_SETTINGS, MAKINA_DIR } from "./git.ts"
+import { git } from "./git.ts"
+import { FACTORY_STATE_PATH, LOCAL_FACTORY_SETTINGS, MAKINA_DIR } from "./gitStatus.ts"
 import { trailingNewlinesPattern } from "./patterns.ts"
 
 const TRAILING_SLASH_PATTERN = /\/$/u

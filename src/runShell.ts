@@ -5,7 +5,7 @@ import type { Readable, Writable } from "node:stream"
 import { StringDecoder } from "node:string_decoder"
 import { errorMessage } from "./errorMessage.ts"
 import { BASH_PROGRAM, executionEnvironment } from "./execution.ts"
-import { withoutGitOverrides } from "./git.ts"
+import { withoutGitOverrides } from "./gitProcess.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 import { loginPathVariables } from "./loginPath.ts"
 

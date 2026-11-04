@@ -37,7 +37,9 @@ import {
   SESSION_ID_FIELD,
 } from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { commitAll, gitOk, revParse } from "../src/git.ts"
+import { gitOk } from "../src/git.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { anchorTitle, MAX_ANCHOR_STARTS } from "../src/opencode/locationAnchor.ts"
 import { anchorFailureNotice, setupMakina } from "../src/opencode/plugin.ts"

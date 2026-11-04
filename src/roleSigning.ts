@@ -6,7 +6,8 @@
 import { join } from "node:path"
 import process from "node:process"
 import { existingCanonicalPaths } from "./existingPaths.ts"
-import { GIT_CONFIG_UNSET_EXIT_CODE, git } from "./git.ts"
+import { git } from "./git.ts"
+import { GIT_CONFIG_UNSET_EXIT_CODE } from "./gitRepository.ts"
 import { type Confinement, USER_RUNTIME_ROOT } from "./roleConfinement.ts"
 
 /** A leading `~/` of a configured key path, which Git expands to the home directory. */

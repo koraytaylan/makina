@@ -1,4 +1,4 @@
-import { OBJECT_ID_PATTERN } from "./git.ts"
+import { OBJECT_ID_PATTERN } from "./gitRepository.ts"
 import {
   isFiniteNumber,
   isNonNegativeSafeInteger,

@@ -1,0 +1,53 @@
+import { byteBounded, lastLines } from "./gateResult.ts"
+import { runShell } from "./runShell.ts"
+import type { Gate } from "./types.ts"
+import { failureFingerprint, type GateExecution } from "./verification.ts"
+
+/**
+ * Run one gate command, rendering byte-bounded evidence and fingerprinting a failure
+ * from the line-bounded output before the byte bound applies.
+ * @throws The abort reason when `signal` aborts, so a stop is never recorded as a gate failure.
+ */
+async function runGate(
+  gate: Gate,
+  worktree: string,
+  log: (message: string) => void,
+  signal?: AbortSignal,
+): Promise<GateExecution> {
+  log(`gate '${gate.name}': started in ${worktree}`)
+  const started = Date.now()
+  const result = await runShell(worktree, gate.command, signal, gate.timeoutMs)
+  // runShell reports cancellation as exit 130; it must not consume retries or fail a task.
+  signal?.throwIfAborted()
+  const header = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}`
+  const tail = lastLines(result.output)
+  const detail = byteBounded(tail)
+  let basis: string
+  if (tail) {
+    basis = `${header}\n${tail}`
+  } else {
+    basis = header
+  }
+  let choice4: string
+  if (detail) {
+    choice4 = `${header}\n${detail}`
+  } else {
+    choice4 = header
+  }
+  let choice5: Partial<{ fingerprint: string }>
+  if (result.code === 0) {
+    choice5 = {}
+  } else {
+    choice5 = { fingerprint: failureFingerprint(basis) }
+  }
+  const evidence = {
+    passed: result.code === 0,
+    output: choice4,
+    ...choice5,
+    timedOut: result.timedOut,
+  }
+  log(`gate '${gate.name}': exit ${result.code} after ${Date.now() - started} ms`)
+  return { result: evidence, basis }
+}
+
+export { runGate }

@@ -26,7 +26,7 @@ import {
   SESSION_ID_FIELD,
 } from "./externalKeys.ts"
 import { configuredModelRefusal } from "./feasibilityModels.ts"
-import { repositoryRoot } from "./git.ts"
+import { repositoryRoot } from "./gitRepository.ts"
 import { checkoutOnlyVariables, confinesToCheckout, readableTreeRules } from "./roleCheckoutOnly.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"

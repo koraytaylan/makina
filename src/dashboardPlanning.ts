@@ -8,7 +8,7 @@ import {
 import type { DashboardPlan } from "./dashboardTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
-import { branchExists, tryRepositoryRoot } from "./git.ts"
+import { branchExists, tryRepositoryRoot } from "./gitRepository.ts"
 import {
   PLANNING_RECORD_EXTENSION,
   type PlanningRecordBase,

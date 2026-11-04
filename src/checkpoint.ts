@@ -9,7 +9,7 @@ import {
   unlessMissing,
   writeFileAtomic,
 } from "./fsPath.ts"
-import { FACTORY_STATE_PATH } from "./git.ts"
+import { FACTORY_STATE_PATH } from "./gitStatus.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
 import { createKeyedSerializer } from "./sequential.ts"

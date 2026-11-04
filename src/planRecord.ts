@@ -1,5 +1,7 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
-import { gitOk, revParse, treeEntries } from "./git.ts"
+import { gitOk } from "./git.ts"
+import { revParse } from "./gitRepository.ts"
+import { treeEntries } from "./gitTree.ts"
 import { frontmatterHeaderPattern, lineBreakPattern } from "./patterns.ts"
 import {
   type Frontmatter,

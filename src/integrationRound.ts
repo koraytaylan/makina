@@ -23,30 +23,26 @@ import {
   runStopRequested,
 } from "./factoryStop.ts"
 import type { FactoryDeps, IntegrationRound, IntegrationRoundOptions } from "./factoryTypes.ts"
-import { type GateResult, gateBlocker, runGates } from "./gates.ts"
-import {
-  changedPathListing,
-  checkoutAt,
-  currentBranch,
-  diffNameOnly,
-  diffOmittingLockfiles,
-  revParse,
-  shortOid,
-  statusClean,
-} from "./git.ts"
+import { type GateResult, gateBlocker } from "./gateResult.ts"
+import { runGates } from "./gates.ts"
+import { shortOid } from "./git.ts"
+import { diffOmittingLockfiles } from "./gitMerge.ts"
+import { checkoutAt, currentBranch, revParse } from "./gitRepository.ts"
+import { changedPathListing, diffNameOnly, statusClean } from "./gitStatus.ts"
+import { parseIntegrationDecision } from "./integrationDecision.ts"
 import { integrationFix } from "./integrationFix.ts"
+import { DIRECT_REVIEW_LABEL } from "./integrationLevel.ts"
+import { assertIntegrationPacket, integrationReceiptInstructions } from "./integrationPacket.ts"
 import {
-  assertIntegrationPacket,
   type BoundedIntegrationReviewInput,
   boundedIntegrationReview,
-  DIRECT_REVIEW_LABEL,
-  type IntegrationDecision,
-  type IntegrationReviewProgress,
-  type IntegrationReviewRequest,
-  type IntegrationReviewVerdict,
-  integrationReceiptInstructions,
-  parseIntegrationDecision,
 } from "./integrationReview.ts"
+import type {
+  IntegrationDecision,
+  IntegrationReviewProgress,
+  IntegrationReviewRequest,
+  IntegrationReviewVerdict,
+} from "./integrationReviewTypes.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { protectedRecordBlock } from "./planAmendment.ts"
 import { integrationChecks } from "./planChecks.ts"

@@ -7,17 +7,10 @@ import { migrateLocalSettings } from "./factoryLocalSettings.ts"
 import { assertLandedTree, mergePlan } from "./factoryMerge.ts"
 import { followUpReport } from "./factoryReport.ts"
 import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
-import {
-  branchHead,
-  type CleanupStep,
-  currentBranch,
-  gitOk,
-  revParse,
-  runCleanupSteps,
-  serializedWorktree,
-  shortOid,
-  statusClean,
-} from "./git.ts"
+import { gitOk, shortOid } from "./git.ts"
+import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
+import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { integrationChecks } from "./planChecks.ts"
 import type { Checkpoint, Task } from "./types.ts"
 

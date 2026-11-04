@@ -1,7 +1,7 @@
 import type { KeymapCommand } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { errorMessage } from "../errorMessage.ts"
-import { tryRepositoryRoot } from "../git.ts"
+import { tryRepositoryRoot } from "../gitRepository.ts"
 import { ignoreRejection } from "../noop.ts"
 
 /** The host location a TUI command acts on. */

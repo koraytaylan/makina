@@ -44,8 +44,10 @@ import type { FactoryDeps } from "../src/factoryTypes.ts"
 import type { ReadinessModelLookup } from "../src/feasibilityModels.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { runGates } from "../src/gates.ts"
-import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
-import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationReview.ts"
+import { gitOk, shortOid } from "../src/git.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
+import { MAX_INTEGRATION_PACKET_BYTES } from "../src/integrationPacket.ts"
 import { noop } from "../src/noop.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
 import { INTEGRATION_CHECKOUT_NAME, loadPlan, withFrontmatter } from "../src/plan.ts"
@@ -68,6 +70,10 @@ import { neutralView } from "./neutralSession.ts"
 import { required } from "./required.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
+
+const mergeModule = await import("../src/gitMerge.ts")
+const repoModule = await import("../src/gitRepository.ts")
+const statusModule = await import("../src/gitStatus.ts")
 
 /**
  * Every scenario runs real Git worktrees, merges and gates, which take several
@@ -7326,8 +7332,7 @@ test("the local settings migration never commits or rewrites a dirty base checko
   expect(await readFile(join(h.root, ".gitignore"), "utf8").catch(() => undefined)).toBe(ignore)
   expect((await gitOk(h.root, ["diff", "--cached", "--name-only"])).trim()).toBe("user-staged.txt")
   // A path staged after the clean-tree check is never swept into the migration commit.
-  const gitModule = await import("../src/git.ts")
-  const clean = spyOn(gitModule, "statusClean").mockResolvedValueOnce(true)
+  const clean = spyOn(statusModule, "statusClean").mockResolvedValueOnce(true)
   try {
     await expect(migrateLocalSettings(h.root)).rejects.toThrow(
       "refusing to commit the local settings migration: unexpected staged path(s): user-staged.txt",
@@ -7387,12 +7392,11 @@ test("a base that moves after the run pins it refuses plan-branch creation befor
     review: ACCEPT,
     integration: ACCEPT,
   })
-  const gitModule = await import("../src/git.ts")
-  const original = gitModule.branchHead
+  const original = repoModule.branchHead
   const checkpointFile = join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")
   let advanced = false
   // Once the fresh checkpoint has pinned the base, a concurrent commit moves the branch.
-  const stub = spyOn(gitModule, "branchHead").mockImplementation(async (cwd, ref) => {
+  const stub = spyOn(repoModule, "branchHead").mockImplementation(async (cwd, ref) => {
     if (!advanced && cwd === h.root && ref === "main" && (await pathPresent(checkpointFile))) {
       advanced = true
       await writeFile(join(h.root, "docs", "base-advance.md"), "unrelated base work\n")
@@ -8728,12 +8732,12 @@ test(
     })
     const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
     const gitModule = await import("../src/git.ts")
-    const originalMerge = gitModule.mergeBranch
+    const originalMerge = mergeModule.mergeBranch
     const originalGitOk = gitModule.gitOk
     let planMerges = 0
     // The first two landings of the first task conflict; each replay into the task checkout
     // reports a conflict without starting a real merge, so aborting it is a no-op.
-    const merge = spyOn(gitModule, "mergeBranch").mockImplementation((cwd, branch, message) => {
+    const merge = spyOn(mergeModule, "mergeBranch").mockImplementation((cwd, branch, message) => {
       if (cwd === integration && isTaskLandingMerge(message)) {
         planMerges += 1
         if (planMerges <= 2) {
@@ -8845,7 +8849,7 @@ const INTERRUPT_WAIT = {
   intervalMs: CANCELLATION_POLL_INTERVAL_MS,
 }
 
-type MergeBranch = typeof import("../src/git.ts")["mergeBranch"]
+type MergeBranch = typeof import("../src/gitMerge.ts")["mergeBranch"]
 
 /** A task landing merges its verified commit, not the branch name, so it is recognized by its message. */
 const isTaskLandingMerge = (message: string | undefined): boolean =>
@@ -8865,23 +8869,25 @@ async function simulateLandingConflicts(
 ): Promise<{ merges: () => number; restore: () => void }> {
   const gitModule = await import("../src/git.ts")
   const integration = join(root, INTEGRATION_WORKTREE_PATH)
-  const originalMerge = gitModule.mergeBranch
+  const originalMerge = mergeModule.mergeBranch
   const originalGitOk = gitModule.gitOk
   let merges = 0
-  const merge = spyOn(gitModule, "mergeBranch").mockImplementation(async (cwd, branch, message) => {
-    if (cwd === integration && isTaskLandingMerge(message)) {
-      merges += 1
-      await hooks.onPlanMerge?.(merges)
-      return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["bun.lock"] }
-    }
-    if (branch.startsWith("plan/")) {
-      if (hooks.replay) {
-        return hooks.replay(originalMerge, cwd, branch, message)
+  const merge = spyOn(mergeModule, "mergeBranch").mockImplementation(
+    async (cwd, branch, message) => {
+      if (cwd === integration && isTaskLandingMerge(message)) {
+        merges += 1
+        await hooks.onPlanMerge?.(merges)
+        return { code: 1, stdout: "", stderr: "CONFLICT (simulated)", conflicts: ["bun.lock"] }
       }
-      return { code: 0, stdout: "", stderr: "", conflicts: [] }
-    }
-    return originalMerge(cwd, branch, message)
-  })
+      if (branch.startsWith("plan/")) {
+        if (hooks.replay) {
+          return hooks.replay(originalMerge, cwd, branch, message)
+        }
+        return { code: 0, stdout: "", stderr: "", conflicts: [] }
+      }
+      return originalMerge(cwd, branch, message)
+    },
+  )
   // The simulated conflict leaves no merge in progress, so its abort is a no-op.
   const abort = spyOn(gitModule, "gitOk").mockImplementation((cwd, args, options) => {
     if (cwd === integration && args[0] === "merge" && args[1] === "--abort") {

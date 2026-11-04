@@ -149,7 +149,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      refuses with `No permissions to create a new namespace` (checked on this host
      with `bwrap ... -- bwrap ... -- /bin/true`). Repository tests therefore run
      host-side through `makina_verify`, whose gates run through the host's
-     `runShell` (`src/gates.ts`), and never inside a role shell.
+     `runShell` (`src/gateRun.ts`), and never inside a role shell.
    - what the sandbox enforces, and by which mechanism:
      - read-only root with declared writable trees (`src/roleConfinement.ts`,
        `src/roleCheckoutOnly.ts`): the shell's root is read-only (`--ro-bind / /`,

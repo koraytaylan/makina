@@ -7,7 +7,7 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { draftsDir } from "../src/drafts.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
-import { commitAll } from "../src/git.ts"
+import { commitAll } from "../src/gitTree.ts"
 import {
   MATH_ARCHITECTURE,
   mathRepository,

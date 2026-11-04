@@ -19,7 +19,7 @@ import type {
 } from "./dashboardTypes.ts"
 import { draftsDir } from "./drafts.ts"
 import { plainFailureCause } from "./errorMessage.ts"
-import { tryRepositoryRoot } from "./git.ts"
+import { tryRepositoryRoot } from "./gitRepository.ts"
 import { planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
 import {
   PLAN_SCOPE_DOCUMENT,

@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { DIRTY_STREAMS, frameUntrackedEntries } from "./checkoutSnapshot.ts"
-import { gitOk, porcelainPaths } from "./git.ts"
+import { gitOk } from "./git.ts"
+import { porcelainPaths } from "./gitStatus.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
 import { frameRecord } from "./snapshotEntries.ts"
 

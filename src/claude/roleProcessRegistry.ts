@@ -11,12 +11,8 @@ import { join } from "node:path"
 import process from "node:process"
 import { settleAll } from "../dispose.ts"
 import { asRefusal, errorCode } from "../errorMessage.ts"
-import {
-  PRIVATE_FILE_MODE,
-  readBoundedStateFile,
-  unlessMissing,
-  writeFileAtomic,
-} from "../fsPath.ts"
+import { readBoundedStateFile } from "../fsBoundedRead.ts"
+import { PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord, isPositiveSafeInteger } from "../record.ts"

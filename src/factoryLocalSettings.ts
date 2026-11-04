@@ -2,7 +2,8 @@ import { join } from "node:path"
 import { ensureGitignore } from "./checkpointIgnore.ts"
 import { diffPaths } from "./factoryMerge.ts"
 import { pathPresent } from "./fsPath.ts"
-import { git, gitOk, LOCAL_FACTORY_SETTINGS, MAKINA_DIR, statusClean } from "./git.ts"
+import { git, gitOk } from "./git.ts"
+import { LOCAL_FACTORY_SETTINGS, MAKINA_DIR, statusClean } from "./gitStatus.ts"
 
 /** Stop tracking local factory settings while preserving the user's working copy. */
 async function untrackFactorySettings(root: string): Promise<boolean> {

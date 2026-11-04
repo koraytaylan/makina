@@ -7,7 +7,7 @@
  */
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join } from "node:path"
-import { canonicalPath } from "./fsPath.ts"
+import { canonicalPath } from "./fsCanonicalPath.ts"
 import { inPathTree } from "./planPaths.ts"
 import type { FactoryConfig, Gate, Plan } from "./types.ts"
 

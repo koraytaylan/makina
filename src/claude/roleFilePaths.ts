@@ -1,6 +1,6 @@
 import { relative } from "node:path"
 import { env as processEnvironment } from "node:process"
-import { canonicalPath } from "../fsPath.ts"
+import { canonicalPath } from "../fsCanonicalPath.ts"
 import { inPathTree } from "../planPaths.ts"
 import { confinesToCheckout, inReadableTree, outsideCheckoutRefusal } from "../roleCheckoutOnly.ts"
 import { confinementRefusal, sharedGitRefusal } from "../roleConfinement.ts"

@@ -6,13 +6,8 @@
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
-import {
-  lstatIfPresent,
-  PRIVATE_FILE_MODE,
-  readBoundedStateFile,
-  unlessMissing,
-  writeFileAtomic,
-} from "../fsPath.ts"
+import { readBoundedStateFile } from "../fsBoundedRead.ts"
+import { lstatIfPresent, PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { isPlainRecord } from "../record.ts"
 import { CLAUDE_HOME_DIRECTORY } from "../roleHomeTrees.ts"

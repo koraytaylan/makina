@@ -46,7 +46,8 @@ import {
   REVIEWER_SESSION_ID_KEY,
 } from "../src/externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { commitAll, statusClean } from "../src/git.ts"
+import { statusClean } from "../src/gitStatus.ts"
+import { commitAll } from "../src/gitTree.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import {

@@ -6,7 +6,7 @@
 
 import { resolve } from "node:path"
 import { asRefusal } from "../errorMessage.ts"
-import { canonicalPath } from "../fsPath.ts"
+import { canonicalPath } from "../fsCanonicalPath.ts"
 import { inPathTree } from "../planPaths.ts"
 import { judgeGlob } from "./roleFileGlob.ts"
 import { judgePath } from "./roleFilePaths.ts"

@@ -11,16 +11,18 @@ import {
 } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { readBoundedStateFile } from "../src/fsBoundedRead.ts"
 import {
   canonicalPath,
   canonicalPathSync,
   canonicalPaths,
+  MAX_SYMLINK_HOPS,
+} from "../src/fsCanonicalPath.ts"
+import {
   isAbsentPathError,
   isMissingFileError,
-  MAX_SYMLINK_HOPS,
   PRIVATE_FILE_MODE,
   pathPresent,
-  readBoundedStateFile,
   unlessAbsent,
   unlessMissing,
   writeFileAtomic,

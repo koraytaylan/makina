@@ -2,19 +2,21 @@ import { expect, test } from "bun:test"
 import { readdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { REVIEW_ID_KEY } from "../src/externalKeys.ts"
+import { parseIntegrationDecision } from "../src/integrationDecision.ts"
+import { boundedIntegrationFix } from "../src/integrationFixes.ts"
+import { DIRECT_REVIEW_LABEL } from "../src/integrationLevel.ts"
 import {
-  boundedIntegrationFix,
-  boundedIntegrationReview,
-  DIRECT_REVIEW_LABEL,
-  type IntegrationReviewProgress,
-  type IntegrationReviewRequest,
   integrationReceiptInstructions,
   MAX_INTEGRATION_PACKET_BYTES,
-  parseIntegrationDecision,
   partitionIntegrationMaterial,
   RECEIPT_SUMMARY_BYTES,
   splitIntegrationMaterial,
-} from "../src/integrationReview.ts"
+} from "../src/integrationPacket.ts"
+import { boundedIntegrationReview } from "../src/integrationReview.ts"
+import type {
+  IntegrationReviewProgress,
+  IntegrationReviewRequest,
+} from "../src/integrationReviewTypes.ts"
 import { scratchDirectories } from "./execution.ts"
 import { required } from "./required.ts"
 import { within } from "./timing.ts"
