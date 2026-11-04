@@ -21,6 +21,7 @@ import {
   taskElapsedMs,
 } from "../src/dashboard.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY, MAKINA_DRAFTS_DIR_KEY } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import {
   createPlanningBranch,
@@ -61,7 +62,7 @@ function withDashboardState(label: string, body: () => Promise<void>): Promise<v
     stateBase = base
     try {
       root = await scratch()
-      return await withEnv({ MAKINA_DRAFTS_DIR: join(base, "drafts") }, body)
+      return await withEnv({ [MAKINA_DRAFTS_DIR_KEY]: join(base, "drafts") }, body)
     } finally {
       root = ""
       stateBase = ""
@@ -333,7 +334,7 @@ async function writeDashboardFixtures(
       startedAt: 0,
       updatedAt: 0,
       phase: "running",
-      invokingSessionID: "run-session",
+      [INVOKING_SESSION_ID_KEY]: "run-session",
       tasks: {
         widget: { ...registeredTask(), stage: "develop" },
       },

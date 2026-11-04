@@ -5,6 +5,7 @@ import process from "node:process"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { errorCode, errorMessage } from "../src/errorMessage.ts"
+import { HOME_KEY } from "../src/externalKeys.ts"
 import {
   boundSession,
   createRole,
@@ -79,7 +80,7 @@ async function promptedExitingRole(
   // exceed the start check's bound on this host.
   await api.environment?.({
     [SESSION_ID_FIELD]: sessionId,
-    variables: { [STUB_MODE]: "exit-on-turn", HOME: home },
+    variables: { [STUB_MODE]: "exit-on-turn", [HOME_KEY]: home },
     checkout: directory,
   })
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "task", id: "msg_1" })

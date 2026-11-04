@@ -12,6 +12,7 @@ import {
   SCRATCH_PREFIX,
   taskScratchRoot,
 } from "../src/execution.ts"
+import { TMPDIR_KEY } from "../src/externalKeys.ts"
 import { withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { required } from "./required.ts"
@@ -43,11 +44,11 @@ test("removing a checkout's build directory deletes its target output and tolera
 test("test fixtures follow a task TMPDIR under the home cache, and never another TMPDIR", async () => {
   const cache = join(homedir(), ".cache")
   const task = join(cache, "makina-task-probe")
-  const under = await withEnv({ TMPDIR: task }, () =>
+  const under = await withEnv({ [TMPDIR_KEY]: task }, () =>
     Promise.resolve({ root: taskScratchRoot(), fixtures: fixtureScratchRoot() }),
   )
   expect(under).toEqual({ root: task, fixtures: join(task, "fixtures") })
-  const elsewhere = await withEnv({ TMPDIR: "/tmp" }, () =>
+  const elsewhere = await withEnv({ [TMPDIR_KEY]: "/tmp" }, () =>
     Promise.resolve({ root: taskScratchRoot(), fixtures: fixtureScratchRoot() }),
   )
   expect(elsewhere).toEqual({ root: undefined, fixtures: join(cache, "makina", "fixtures") })

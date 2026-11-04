@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
 
 /** The environment variable that points a role or session process at its scratch directory. */
 const TMP_VARIABLE = "TMPDIR"
@@ -59,7 +60,7 @@ export async function withStateHome<T>(
   await mkdir(fixtureScratchRoot(), { recursive: true })
   const stateHome = await mkdtemp(join(fixtureScratchRoot(), prefix))
   try {
-    return await withEnv({ XDG_STATE_HOME: stateHome }, () => run(stateHome))
+    return await withEnv({ [XDG_STATE_HOME_KEY]: stateHome }, () => run(stateHome))
   } finally {
     await rm(stateHome, { recursive: true, force: true })
   }

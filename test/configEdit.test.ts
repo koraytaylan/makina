@@ -9,6 +9,7 @@ import {
   tableBoundary,
   validatedConfigValues,
 } from "../src/configEdit.ts"
+import { BASE_BRANCH_KEY, LAND_STRATEGY_KEY } from "../src/externalKeys.ts"
 
 const EXPECTED_EDITED_CONCURRENCY = 8
 const EXPECTED_VALIDATED_CONCURRENCY = 4
@@ -31,7 +32,7 @@ command = "cargo test"
 describe("factory.toml editing", () => {
   test("replaces top-level scalars in place, preserving comments and sections", () => {
     const next = applyConfigValues(WITH_EVERYTHING, {
-      base_branch: "main",
+      [BASE_BRANCH_KEY]: "main",
       concurrency: 8,
     })
     expect(next).toContain("# Factory run config for this repository.")
@@ -48,7 +49,7 @@ describe("factory.toml editing", () => {
 
   test("inserts missing top-level keys before the first table", () => {
     const text = "[caps]\ngate_iterations = 4\n"
-    const next = applyConfigValues(text, { base_branch: "main" })
+    const next = applyConfigValues(text, { [BASE_BRANCH_KEY]: "main" })
     const config = parseFactoryConfig(next)
     expect(config.baseBranch).toBe("main")
     expect(config.developerRetries).toBe(parseFactoryConfig("").developerRetries)
@@ -58,7 +59,7 @@ describe("factory.toml editing", () => {
 
   test("editedConfig refuses values that would fail validation", () => {
     expect(() => editedConfig(WITH_EVERYTHING, { concurrency: 0 })).toThrow(ConfigEditError)
-    expect(() => editedConfig(WITH_EVERYTHING, { land_strategy: "rebase" })).toThrow(
+    expect(() => editedConfig(WITH_EVERYTHING, { [LAND_STRATEGY_KEY]: "rebase" })).toThrow(
       ConfigEditError,
     )
     expect(() => editedConfig(WITH_EVERYTHING, { concurrency: 4 })).not.toThrow()
@@ -94,13 +95,13 @@ describe("factory.toml editor input validation", () => {
       { concurrency: "2" },
       { concurrency: 1.5 },
       { concurrency: Number.MAX_SAFE_INTEGER + 2 },
-      { land_strategy: "squash\n[caps]" },
-      { land_strategy: 1 },
-      { land_strategy: "constructor" },
-      { base_branch: 7 },
-      { base_branch: " " },
-      { base_branch: 'main"\n[[gates]]\nname = "pwn"\ncommand = "x"' },
-      { base_branch: "main\u007f" },
+      { [LAND_STRATEGY_KEY]: "squash\n[caps]" },
+      { [LAND_STRATEGY_KEY]: 1 },
+      { [LAND_STRATEGY_KEY]: "constructor" },
+      { [BASE_BRANCH_KEY]: 7 },
+      { [BASE_BRANCH_KEY]: " " },
+      { [BASE_BRANCH_KEY]: 'main"\n[[gates]]\nname = "pwn"\ncommand = "x"' },
+      { [BASE_BRANCH_KEY]: "main\u007f" },
     ]
     for (const values of untyped) {
       expect(() => applyConfigValues(WITH_EVERYTHING, values)).toThrow(ConfigEditError)
@@ -110,23 +111,29 @@ describe("factory.toml editor input validation", () => {
 
   test("refuses a base branch with leading or trailing whitespace", () => {
     for (const branch of [" main", "main ", "\u00a0main", " "]) {
-      expect(() => validatedConfigValues({ base_branch: branch })).toThrow(
+      expect(() => validatedConfigValues({ [BASE_BRANCH_KEY]: branch })).toThrow(
         "base_branch must not have leading or trailing whitespace",
       )
-      expect(() => editedConfig(WITH_EVERYTHING, { base_branch: branch })).toThrow(ConfigEditError)
+      expect(() => editedConfig(WITH_EVERYTHING, { [BASE_BRANCH_KEY]: branch })).toThrow(
+        ConfigEditError,
+      )
     }
   })
+})
 
+describe("factory.toml editor control characters and settings", () => {
   test("refuses control characters with the parser's own wording", () => {
     for (const branch of ["dev\u0007x", "main\u007f", "a\nb"]) {
-      expect(() => validatedConfigValues({ base_branch: branch })).toThrow(
+      expect(() => validatedConfigValues({ [BASE_BRANCH_KEY]: branch })).toThrow(
         "base_branch must not contain control characters",
       )
     }
-    expect(() => validatedConfigValues({ base_branch: "" })).toThrow(
+    expect(() => validatedConfigValues({ [BASE_BRANCH_KEY]: "" })).toThrow(
       "base_branch must not be empty",
     )
-    expect(() => validatedConfigValues({ base_branch: 7 })).toThrow("base_branch must be a string")
+    expect(() => validatedConfigValues({ [BASE_BRANCH_KEY]: 7 })).toThrow(
+      "base_branch must be a string",
+    )
   })
 
   test("refuses unknown keys and non-object settings", () => {
@@ -139,7 +146,10 @@ describe("factory.toml editor input validation", () => {
 
   test("escapes string values so they stay one TOML scalar", () => {
     const branch = 'feature/"quoted"\\slash'
-    const edited = editedConfig(WITH_EVERYTHING, { base_branch: branch, land_strategy: "merge" })
+    const edited = editedConfig(WITH_EVERYTHING, {
+      [BASE_BRANCH_KEY]: branch,
+      [LAND_STRATEGY_KEY]: "merge",
+    })
     expect(edited.config.baseBranch).toBe(branch)
     expect(edited.config.landStrategy).toBe("merge")
     expect(edited.config.gates).toEqual([{ name: "unit", command: "cargo test" }])
@@ -153,7 +163,7 @@ describe("factory.toml editor input validation", () => {
   })
 
   test("repairs an owned key whose current TOML is invalid", () => {
-    const edited = editedConfig("base_branch =\n", { base_branch: "main" })
+    const edited = editedConfig("base_branch =\n", { [BASE_BRANCH_KEY]: "main" })
     expect(edited.text).toBe('base_branch = "main"\n')
     expect(edited.config.baseBranch).toBe("main")
   })
@@ -178,7 +188,7 @@ test("a validation refusal names the config error and keeps it as the cause", ()
 describe("factory.toml editing preserves the file's own formatting", () => {
   test("edits a CRLF file in place, keeping every line ending and adding no duplicate", () => {
     const text = 'concurrency = 2\r\nbase_branch = "develop"\r\n'
-    const edited = editedConfig(text, { concurrency: 3, land_strategy: "merge" })
+    const edited = editedConfig(text, { concurrency: 3, [LAND_STRATEGY_KEY]: "merge" })
     expect(edited.text).toBe(
       'concurrency = 3\r\nbase_branch = "develop"\r\nland_strategy = "merge"\r\n',
     )
@@ -206,7 +216,7 @@ describe("factory.toml editing preserves the file's own formatting", () => {
   })
 
   test("keeps the inline comment trailing a replaced value", () => {
-    const next = applyConfigValues(WITH_EVERYTHING, { base_branch: "main" })
+    const next = applyConfigValues(WITH_EVERYTHING, { [BASE_BRANCH_KEY]: "main" })
     expect(next).toContain('base_branch = "main"   # trunk\n')
     expect(applyConfigValues("concurrency = 2 # keep two\n", { concurrency: 3 })).toBe(
       "concurrency = 3 # keep two\n",
@@ -215,12 +225,16 @@ describe("factory.toml editing preserves the file's own formatting", () => {
 
   test("a # inside a quoted value is part of the value, not a comment", () => {
     const text = 'base_branch = "team#1" # trunk\n'
-    expect(applyConfigValues(text, { base_branch: "main" })).toBe('base_branch = "main" # trunk\n')
-    expect(applyConfigValues('base_branch = "team#1"\n', { base_branch: "main" })).toBe(
+    expect(applyConfigValues(text, { [BASE_BRANCH_KEY]: "main" })).toBe(
+      'base_branch = "main" # trunk\n',
+    )
+    expect(applyConfigValues('base_branch = "team#1"\n', { [BASE_BRANCH_KEY]: "main" })).toBe(
       'base_branch = "main"\n',
     )
   })
+})
 
+describe("factory.toml editing of an empty file and insertion placement", () => {
   test("inserts into an empty file as one newline-terminated line", () => {
     expect(applyConfigValues("", { concurrency: 3 })).toBe("concurrency = 3\n")
   })
@@ -239,25 +253,25 @@ describe("factory.toml editing preserves the file's own formatting", () => {
 
 describe("factory.toml editing of multiline declarations", () => {
   test("replaces a complete multiline declaration as one line", () => {
-    expect(editedConfig('base_branch = """\nmain"""\n', { base_branch: "dev" }).text).toBe(
+    expect(editedConfig('base_branch = """\nmain"""\n', { [BASE_BRANCH_KEY]: "dev" }).text).toBe(
       'base_branch = "dev"\n',
     )
     expect(
       editedConfig("a = 1\r\nbase_branch = '''\r\nmain''' # trunk\r\nconcurrency = 2\r\n", {
-        base_branch: "dev",
+        [BASE_BRANCH_KEY]: "dev",
       }).text,
     ).toBe('a = 1\r\nbase_branch = "dev" # trunk\r\nconcurrency = 2\r\n')
   })
 
   test("a declaration that never completes before the first table fails closed", () => {
-    expect(() => editedConfig('base_branch = """\n[caps]\n"""\n', { base_branch: "dev" })).toThrow(
-      "refusing to write settings that fail validation",
-    )
+    expect(() =>
+      editedConfig('base_branch = """\n[caps]\n"""\n', { [BASE_BRANCH_KEY]: "dev" }),
+    ).toThrow("refusing to write settings that fail validation")
   })
 })
 
 test("land strategy refusals reuse the parser's shared requirement text", () => {
-  const edit = () => validatedConfigValues({ land_strategy: "rebase" })
+  const edit = () => validatedConfigValues({ [LAND_STRATEGY_KEY]: "rebase" })
   expect(edit).toThrow(ConfigEditError)
   expect(edit).toThrow(LAND_STRATEGY_REQUIREMENT)
 })
@@ -278,8 +292,10 @@ test("changedSettings reports only the settings that differ from the current con
   const config = parseFactoryConfig(
     'base_branch = "main"\nland_strategy = "squash"\nconcurrency = 2\n',
   )
-  expect(changedSettings(config, " main ", "merge", 2)).toEqual({ land_strategy: "merge" })
-  expect(changedSettings(config, "develop", "squash", null)).toEqual({ base_branch: "develop" })
+  expect(changedSettings(config, " main ", "merge", 2)).toEqual({ [LAND_STRATEGY_KEY]: "merge" })
+  expect(changedSettings(config, "develop", "squash", null)).toEqual({
+    [BASE_BRANCH_KEY]: "develop",
+  })
   const RaisedConcurrency = 3
   expect(changedSettings(config, "   ", "squash", RaisedConcurrency)).toEqual({
     concurrency: RaisedConcurrency,

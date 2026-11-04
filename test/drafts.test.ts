@@ -8,6 +8,7 @@ import { basename, dirname, join } from "node:path"
 import process from "node:process"
 import { draftsBase, draftsDir, listDrafts, matchDraftNames } from "../src/drafts.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { MAKINA_DRAFTS_DIR_KEY, XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
 import { PLAN_DOCUMENTS } from "../src/planPaths.ts"
 import { makinaStateHome, repoKey } from "../src/stateHome.ts"
 import { captureEnv, withEnv } from "./env.ts"
@@ -31,8 +32,8 @@ describe("draft staging layout", () => {
 
   test("drafts default beneath the Makina state home", async () => {
     const env = {
-      XDG_STATE_HOME: join(fixtureScratchRoot(), "makina-xdg-check"),
-      MAKINA_DRAFTS_DIR: undefined,
+      [XDG_STATE_HOME_KEY]: join(fixtureScratchRoot(), "makina-xdg-check"),
+      [MAKINA_DRAFTS_DIR_KEY]: undefined,
     }
     await withEnv(env, () => {
       expect(draftsBase()).toBe(join(makinaStateHome(), "drafts"))

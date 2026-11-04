@@ -14,6 +14,7 @@ import {
   type WaveRow,
   type WaveTask,
 } from "../src/dashboardWaves.ts"
+import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../src/externalKeys.ts"
 import { required } from "./required.ts"
 
 /** A chart row's absolute alignment spaces plus glyph run, empty for rows without a bar. */
@@ -293,8 +294,8 @@ describe("wave strings and width policy", () => {
   test("maps exactly six statuses to literal glyphs, stages, and padded lines", () => {
     expect(WAVE_STATUS_GLYPHS).toEqual({
       todo: "░",
-      in_progress: "▓",
-      in_review: "▒",
+      [IN_PROGRESS_KEY]: "▓",
+      [IN_REVIEW_KEY]: "▒",
       done: "█",
       failed: "×",
       unknown: "?",
