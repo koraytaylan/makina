@@ -215,7 +215,9 @@ test("unreadable plan, draft and planning directories stay visible beside readab
       execution: "failed",
     })
     expect(plans[0]?.checkpointError).toStartWith("published plans unreadable: ")
-    expect(plans[0]?.checkpointError).toContain("ENOTDIR")
+    expect(plans[0]?.checkpointError).toBe(
+      "published plans unreadable: a state path is not a directory",
+    )
     expect(plans[1]).toMatchObject({ title: "Planning records unreadable", invalidRecord: true })
     expect(plans[1]?.checkpointError).toStartWith("planning records unreadable: ")
     expect(plans[2]).toMatchObject({ staged: true })
@@ -245,7 +247,7 @@ async function linkedCheckoutFixture(): Promise<{ bases: string[] }> {
   return { bases }
 }
 
-test("unlistable planning directories in several checkouts name every cause in one entry", () =>
+test("unlistable planning directories in several checkouts name one plain cause in one entry", () =>
   withDashboardState("fixture", async () => {
     const { bases } = await linkedCheckoutFixture()
     // A regular file where a directory is expected fails with ENOTDIR, never ENOENT.
@@ -253,21 +255,12 @@ test("unlistable planning directories in several checkouts name every cause in o
     const plans = await loadDashboardPlans(root)
     const unreadable = plans.filter((plan) => plan.slug === "plans/planning-records")
     expect(unreadable).toHaveLength(1)
-    const causes = unreadable[0]?.checkpointError?.split("; ") ?? []
-    expect(causes).toHaveLength(bases.length)
-    expect(causes).toEqual(
-      causes.toSorted((left, right) => {
-        if (left < right) {
-          return -1
-        }
-        return 1
-      }),
+    // Identical plain causes merge into one, and no state path is shown.
+    expect(unreadable[0]?.checkpointError).toBe(
+      "planning records unreadable: a state path is not a directory",
     )
     for (const base of bases) {
-      expect(causes.some((cause) => cause.includes("ENOTDIR") && cause.includes(base))).toBe(true)
-    }
-    for (const cause of causes) {
-      expect(cause).toStartWith("planning records unreadable: ")
+      expect(unreadable[0]?.checkpointError).not.toContain(base)
     }
   }))
 
@@ -482,7 +475,7 @@ test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
       const live = await loadDashboardPlans(root)
       expect(live).toHaveLength(2)
       expect(live[1]).toMatchObject({ execution: "running", progress: "1/2 tasks" })
-      expect(live[1]?.checkpointError).toContain("invalid factory checkpoint")
+      expect(live[1]?.checkpointError).toBe("the checkpoint is invalid")
 
       await rm(join(runDir, "run.lock"))
       const plans = await loadDashboardPlans(root)
@@ -490,7 +483,7 @@ test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
       expect(plans[0]?.execution).toBe("not started")
       expect(plans[1]).toMatchObject({ execution: "failed", progress: "1/2 tasks" })
       expect(plans[1]?.checkpoint).toBeUndefined()
-      expect(plans[1]?.checkpointError).toContain("invalid factory checkpoint")
+      expect(plans[1]?.checkpointError).toBe("the checkpoint is invalid")
       expect(plans[1]?.checkpointError).not.toStartWith("Error:")
       expect(plans[1]?.tasks[0]?.status).toBe("in_progress")
     }),
@@ -780,23 +773,20 @@ describe.skipIf(RUNS_AS_ROOT)("permission-denied plan files", () => {
           ["STATUS.md", true],
           ["tasks/0101-a.md", true],
         ])
-        expect(first?.files.find((file) => file.path === "STATUS.md")?.unreadable).toContain(
-          "EACCES",
+        expect(first?.files.find((file) => file.path === "STATUS.md")?.unreadable).toBe(
+          "permission was denied",
         )
         // The status is judged from that same failed read, never a second read of STATUS.md.
-        expect(first?.status).toStartWith("unreadable (EACCES")
-        expect(first?.readError).toStartWith("plan files unreadable: ")
-        for (const path of ["notes: ", "STATUS.md: ", "tasks/0101-a.md: "]) {
-          expect(first?.readError).toContain(path)
-        }
+        expect(first?.status).toBe("unreadable (permission was denied)")
+        expect(first?.readError).toBe("could not read the plan files (permission denied)")
+        expect(first?.readError).not.toContain("EACCES")
         expect(first?.tasks.map((task) => [task.id, task.status])).toEqual([["0101-a", "unknown"]])
         // A read failure never masquerades as a checkpoint failure or a run state.
         expect(first?.checkpointError).toBeUndefined()
         expect(first?.execution).toBe("not started")
         const second = plans.get("0002-sealed")
         expect(second?.files).toEqual([])
-        expect(second?.readError).toStartWith("plan files unreadable: .: ")
-        expect(second?.readError).toContain("EACCES")
+        expect(second?.readError).toBe("could not read the plan files (permission denied)")
         expect(second?.execution).toBe("not started")
       })
     }))
@@ -807,12 +797,12 @@ describe.skipIf(RUNS_AS_ROOT)("permission-denied plan files", () => {
       await withoutAccess([join(partial, "tasks", "0101-a.md")], async () => {
         const packets = await readPlanTasks(partial)
         expect(packets.tasks.map((task) => task.filePath)).toEqual(["tasks/0101-a.md"])
-        expect(packets.readError).toStartWith("plan files unreadable: tasks/0101-a.md: ")
+        expect(packets.readError).toBe("could not read the plan files (permission denied)")
       })
       await withoutAccess([join(partial, "tasks")], async () => {
         const packets = await readPlanTasks(partial)
         expect(packets.tasks).toEqual([])
-        expect(packets.readError).toStartWith("plan files unreadable: tasks: ")
+        expect(packets.readError).toBe("could not read the plan files (permission denied)")
       })
       expect(await readPlanTasks(join(root, "missing"))).toEqual({ tasks: [] })
     }))

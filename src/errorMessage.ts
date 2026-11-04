@@ -41,6 +41,7 @@ const PLAIN_FAILURE_CAUSES: ReadonlyMap<string, string> = new Map([
   ["EIO", "the disk reported an input or output error"],
   ["ENOENT", "a state file is missing"],
   ["ELOOP", "a state file is a symbolic link"],
+  ["ENOTDIR", "a state path is not a directory"],
 ])
 
 /** The cause for a failure whose code and refusal words do not say what went wrong. */

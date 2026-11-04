@@ -1025,7 +1025,7 @@ test("a live run with an unreadable checkpoint names the unreadable record, neve
   await writeFile(join(directory, "run.lock"), "running-session")
   await renderDashboard()
   const frame = await waitFrame("Execution: running · checkpoint unreadable:")
-  expect(frame).toContain("invalid factory checkpoint")
+  expect(frame).toContain("checkpoint unreadable: the checkpoint is invalid")
   expect(frame).toContain("running · checkpoint unreadable")
 })
 

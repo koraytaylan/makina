@@ -99,7 +99,8 @@ test(`/${SUMMARY_COMMAND_NAME} warns about a plan document it cannot read and st
       expect(header).toBe("makina: idle; no run is live; 1 plan.")
       expect(plan?.startsWith(PLAN_LINE_PREFIX)).toBe(true)
       expect(plan).toContain("; run not started; progress 0/1 tasks; unreadable: ")
-      expect(plan).toContain("unreadable: plan files unreadable: PLAN.md: ")
+      expect(plan).toContain("unreadable: could not read the plan files (permission denied)")
+      expect(plan).not.toContain("PLAN.md")
       expect(extra).toBeUndefined()
     } finally {
       await chmod(planDocument, FILE_MODE)

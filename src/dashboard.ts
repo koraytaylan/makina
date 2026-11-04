@@ -14,7 +14,7 @@ import { compareCodeUnits } from "./compare.ts"
 import type { WaveTask } from "./dashboardWaves.ts"
 import { truncateReason } from "./dashboardWaves.ts"
 import { draftsDir } from "./drafts.ts"
-import { errorMessage } from "./errorMessage.ts"
+import { errorMessage, plainFailureCause } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
 import { branchExists, tryRepositoryRoot } from "./git.ts"
 import {
@@ -439,7 +439,7 @@ async function observeRunState(
   try {
     live = await runLockIsLive(root, slug)
   } catch (error) {
-    return { state: "unverified", lockError: errorMessage(error) }
+    return { state: "unverified", lockError: failureCauseText(error) }
   }
   if (live) {
     if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
@@ -509,7 +509,7 @@ async function readPlanCheckpoint(
   try {
     return { checkpoint: await loadCheckpoint(root, slug) }
   } catch (error) {
-    return { checkpointError: errorMessage(error) }
+    return { checkpointError: checkpointFailureText(error) }
   }
 }
 
@@ -637,25 +637,80 @@ function statusField(statusText: string, name: string): string {
 }
 
 /** One document's text, or why it exists but could not be read; undefined once it is gone. */
-async function readDocument(
-  path: string,
-): Promise<{ content: string; unreadable?: string } | undefined> {
+/**
+ * A failure's cause for a person: plain words for an errno code, else the error's own message.
+ */
+function failureCauseText(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+  return typeof code === "string" ? plainFailureCause(error) : errorMessage(error)
+}
+
+/**
+ * A checkpoint that cannot be read, in plain words: its parser or shape message names the state
+ * path, so only the errno words are shown.
+ */
+function checkpointFailureText(error: unknown): string {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+  return typeof code === "string" ? plainFailureCause(error) : "the checkpoint is invalid"
+}
+
+/**
+ * The kind of a plan read failure, named in plain words. The raw message is
+ * never shown: it carries the errno code and an absolute path.
+ */
+type PlanReadFailure = "permission" | "missing" | "other"
+
+/** The plain-words sentence for each kind of plan read failure. */
+const PLAN_READ_FAILURE_TEXT: Readonly<Record<PlanReadFailure, string>> = {
+  permission: "could not read the plan files (permission denied)",
+  missing: "a plan file is missing",
+  other: "could not read the plan files",
+}
+
+/** The kind of a plan read failure, from its errno code. */
+function planReadFailureOf(error: unknown): PlanReadFailure {
+  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
+  if (code === "EACCES" || code === "EPERM") {
+    return "permission"
+  }
+  if (code === "ENOENT") {
+    return "missing"
+  }
+  return "other"
+}
+
+async function readDocument(path: string): Promise<
+  | {
+      content: string
+      unreadable?: { cause: string; failure: PlanReadFailure }
+    }
+  | undefined
+> {
   try {
     return { content: await readFile(path, "utf8") }
   } catch (error) {
     if (isMissingFileError(error)) {
       return undefined
     }
-    return { content: "", unreadable: errorMessage(error) }
+    return {
+      content: "",
+      unreadable: { cause: plainFailureCause(error), failure: planReadFailureOf(error) },
+    }
   }
 }
 
-/** The plan-level summary of individual read failures, or undefined when everything was read. */
-function planReadError(failures: readonly string[]): string | undefined {
-  if (failures.length === 0) {
-    return undefined
+/**
+ * The plan-level summary of read failures in plain words, or undefined when
+ * everything was read. The most specific cause present is named: permission
+ * first, then any other read failure, then a missing file.
+ */
+function planReadError(failures: ReadonlySet<PlanReadFailure>): string | undefined {
+  for (const failure of ["permission", "other", "missing"] as const) {
+    if (failures.has(failure)) {
+      return PLAN_READ_FAILURE_TEXT[failure]
+    }
   }
-  return `plan files unreadable: ${failures.toSorted(compareCodeUnits).join("; ")}`
+  return undefined
 }
 
 /**
@@ -669,7 +724,7 @@ async function readPlanFiles(
   dir: string,
   subdirectory = "",
 ): Promise<{ files: DashboardFile[]; readError?: string }> {
-  const failures: string[] = []
+  const failures = new Set<PlanReadFailure>()
   const paths: string[] = []
   const walk = async (absolute: string, prefix: string): Promise<void> => {
     let entries: Dirent[]
@@ -677,7 +732,7 @@ async function readPlanFiles(
       entries = await readdir(absolute, { withFileTypes: true })
     } catch (error) {
       if (!isMissingFileError(error)) {
-        failures.push(`${prefix || "."}: ${errorMessage(error)}`)
+        failures.add(planReadFailureOf(error))
       }
       return
     }
@@ -707,8 +762,8 @@ async function readPlanFiles(
       if (read.unreadable === undefined) {
         return [{ path, content: read.content }]
       }
-      failures.push(`${path}: ${read.unreadable}`)
-      return [{ path, content: "", unreadable: read.unreadable }]
+      failures.add(read.unreadable.failure)
+      return [{ path, content: "", unreadable: read.unreadable.cause }]
     }),
   )
   const readError = planReadError(failures)
@@ -926,7 +981,7 @@ function unreadableDirectoryPlan(directory: UnreadableDirectory, error: unknown)
     slug: directory.slug,
     title: directory.title,
     status: directory.status,
-    reason: `${directory.label} unreadable: ${errorMessage(error)}`,
+    reason: `${directory.label} unreadable: ${failureCauseText(error)}`,
   })
 }
 

@@ -137,8 +137,7 @@ function registerUnreadablePacketTests(): void {
         const progress = await loadFactoryProgress(root, "session-1")
         expect(progress).toMatchObject({ slug, phase: "stopped", completed: 0, total: 2 })
         expect(progress?.reason).toBeUndefined()
-        expect(progress?.readError).toStartWith("plan files unreadable: tasks/0101-first.md: ")
-        expect(progress?.readError).toContain("EACCES")
+        expect(progress?.readError).toBe("could not read the plan files (permission denied)")
       } finally {
         await chmod(packet, FILE_MODE).catch(() => undefined)
       }
@@ -155,8 +154,7 @@ function registerUnreadablePacketTests(): void {
         await chmod(packet, NO_ACCESS_MODE)
         const progress = await loadFactoryProgress(root, "session-1")
         expect(progress).toMatchObject({ slug, phase: "running", completed: 0, total: 2 })
-        expect(progress?.readError).toStartWith("plan files unreadable: tasks/0101-first.md: ")
-        expect(progress?.readError).toContain("EACCES")
+        expect(progress?.readError).toBe("could not read the plan files (permission denied)")
       } finally {
         await chmod(packet, FILE_MODE).catch(() => undefined)
       }
