@@ -7,7 +7,7 @@ import { integrationFix } from "./integrationFix.ts"
 import { runIntegrationGateSweep } from "./integrationGates.ts"
 import { checkedIntegrationVerdict } from "./integrationReviewPin.ts"
 import { protectedRecordBlock } from "./planAmendment.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { Finding } from "./types.ts"
 
 /**

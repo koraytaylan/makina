@@ -7,7 +7,8 @@ import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.t
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
 import { readFrontmatter } from "./planFrontmatter.ts"
-import { isSessionLostError, roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
+import { isSessionLostError } from "./sessionFailure.ts"
 import type { Checkpoint, IntegrationProgress, Plan, TaskCheckpoint } from "./types.ts"
 
 /** Toolchain-only amendments a task may have refunded before one counts as its escalation. */

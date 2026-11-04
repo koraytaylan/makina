@@ -16,7 +16,8 @@ import { tryRepositoryRoot } from "./gitRepository.ts"
 import { validatePlan } from "./plan.ts"
 import { planningAttachments, planningCoordinator } from "./planningPrompts.ts"
 import { planRecordDir } from "./planPaths.ts"
-import { admitSessionPrompt, type PromptAttachments, type SessionApi } from "./sessions.ts"
+import { admitSessionPrompt } from "./sessionActivity.ts"
+import type { PromptAttachments, SessionApi } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** Host capabilities and objective for the main-chat planning handoff. */

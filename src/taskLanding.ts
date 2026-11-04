@@ -12,7 +12,7 @@ import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWork
 import { noop } from "./noop.ts"
 import { landedTaskUpdates } from "./planFrontmatter.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { resolveTaskConflict } from "./taskConflict.ts"
 import { type TaskLandingRun, taskStage } from "./taskRunState.ts"
 

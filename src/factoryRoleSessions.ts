@@ -1,15 +1,11 @@
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
+import { promptAndExtract } from "./promptTurn.ts"
+import { finishRoleSession } from "./roleFinish.ts"
+import { spawnSession } from "./roleSpawn.ts"
 import { SessionLostError } from "./sessionLostError.ts"
 import { SessionNoReplyError } from "./sessionNoReplyError.ts"
-import {
-  finishRoleSession,
-  type PromptOptions,
-  promptAndExtract,
-  type SessionApi,
-  type SpawnOptions,
-  spawnSession,
-} from "./sessions.ts"
+import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 import type { Plan } from "./types.ts"

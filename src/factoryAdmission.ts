@@ -11,9 +11,10 @@ import {
 import { configuredModelIssue } from "./feasibilityModels.ts"
 import { ignoreRejection } from "./noop.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
+import { resolveRoleModels } from "./roleModels.ts"
 import { parentAbortCause } from "./runControl.ts"
 import { isFatalRunFault } from "./selfRepair.ts"
-import { resolveRoleModels, roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { Plan } from "./types.ts"
 
 /** Refusal for a run whose caller was interrupted before the run was admitted. */

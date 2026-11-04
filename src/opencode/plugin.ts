@@ -14,12 +14,8 @@ import type { ReadinessModelLookup } from "../feasibilityModels.ts"
 import { ignoreRejection } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
 import { type MakinaHost, type MakinaSetupOptions, startMakina } from "../plugin.ts"
-import {
-  boundedHostRequest,
-  HOST_REQUEST_TIMEOUT_MS,
-  notifier,
-  type SessionApi,
-} from "../sessions.ts"
+import { notifier } from "../sessionActivity.ts"
+import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "../sessions.ts"
 import { moveInitializedSession } from "./initSession.ts"
 import { parseModelRef } from "./modelGrammar.ts"
 import { pluginSessions } from "./pluginSessions.ts"

@@ -18,7 +18,7 @@ import {
   integrationReviewPacket,
   judgeIntegrationScope,
 } from "./integrationScope.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { Finding, IntegrationProgress, Verdict } from "./types.ts"
 
 /**

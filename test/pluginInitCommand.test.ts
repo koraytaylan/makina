@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { INIT_COMMAND_TEXT } from "../src/commandText.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { INIT_MOVE_UNAVAILABLE_REFUSAL } from "../src/plugin.ts"
-import { NOTICE_FRAME } from "../src/sessions.ts"
+import { NOTICE_FRAME } from "../src/sessionActivity.ts"
 import { cleanUpPluginFixture, fixture, initCommandFixture, root } from "./pluginTestHarness.ts"
 
 afterEach(cleanUpPluginFixture)

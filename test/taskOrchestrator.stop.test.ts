@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { takeActivityWarnings } from "../src/sessions.ts"
+import { takeActivityWarnings } from "../src/sessionActivity.ts"
 import {
   driveTaskOrchestrator,
   executeTaskAction,

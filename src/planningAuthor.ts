@@ -12,7 +12,7 @@ import { integration, parallel } from "./planningIntegration.ts"
 import { authorPlan } from "./planningPass.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanningRun } from "./planningTypes.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { ToolCalling } from "./types.ts"
 
 /**

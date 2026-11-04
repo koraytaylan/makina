@@ -12,19 +12,17 @@ import { finishTrackedSession, settled, spawnTrackedSession } from "./factoryRol
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
+import { promptAndExtract } from "./promptTurn.ts"
 import { isPlainRecord } from "./record.ts"
+import { finishRoleSession } from "./roleFinish.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
-  finishRoleSession,
   forwardActivityWarnings,
-  type PromptOptions,
-  promptAndExtract,
   roleMilestone,
-  type SessionApi,
-  type SpawnOptions,
   taskRoleApi,
   taskSessionTitle,
-} from "./sessions.ts"
+} from "./sessionActivity.ts"
+import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
 import type { Gate, TaskCheckpoint, ToolCalling } from "./types.ts"
 import { readOnlyArchitectRules } from "./verification.ts"
 

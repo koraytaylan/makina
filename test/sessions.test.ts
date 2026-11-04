@@ -2,13 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
-import {
-  extractReplyAfter,
-  NOTICE_FRAME,
-  notifier,
-  promptAndExtract,
-  REPORT_FRAME,
-} from "../src/sessions.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { NOTICE_FRAME, notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
+import { extractReplyAfter } from "../src/turnTranscript.ts"
 import { conversation, Fake } from "./fakeSessionApi.ts"
 import { SHORT_TURN_TIMEOUT_MS } from "./sessionsHarness.ts"
 

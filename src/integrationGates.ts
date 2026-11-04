@@ -15,7 +15,7 @@ import {
 import type { IntegrationReviewVerdict } from "./integrationReviewTypes.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { formatDuration } from "./progress.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { Gate } from "./types.ts"
 
 /** Announce the gate count before the sweep and seed its activity snapshot. */

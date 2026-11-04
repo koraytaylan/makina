@@ -15,7 +15,7 @@ import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { planAuthorizationPath } from "./planPaths.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import { integrationFinalReviewPacket } from "./promptsIntegration.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { sha256Hex } from "./sha256.ts"
 
 /** Label of the fresh final delta-closure review that closes an incremental round. */

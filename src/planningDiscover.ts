@@ -9,7 +9,9 @@ import { discoveryPrompt } from "./planningPrompts.ts"
 import { role } from "./planningRole.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanningRun } from "./planningTypes.ts"
-import { resolveRoleModels, roleMilestone, sessionCheckoutRoot } from "./sessions.ts"
+import { resolveRoleModels } from "./roleModels.ts"
+import { roleMilestone } from "./sessionActivity.ts"
+import { sessionCheckoutRoot } from "./sessions.ts"
 
 /** Planning role models: packet authors run on the reviewer model, every other session on the architect model. */
 const PLANNING_ROLES = ["architect", "reviewer"] as const

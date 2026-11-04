@@ -147,7 +147,10 @@ bunx --no-install tsc --noEmit
   `src/verdict.ts`, `src/developerReport.ts`, `src/record.ts`,
   `src/errorMessage.ts`, `src/excerpt.ts`, `src/utf8.ts`, `src/compare.ts`,
   `src/sha256.ts`, `src/backoff.ts`, `src/noop.ts`, `src/hostRegistry.ts`, `src/stateHome.ts`,
-  `src/permissions.ts`, `src/sessions.ts`, `src/factoryContext.ts` (with
+  `src/permissions.ts`, `src/sessions.ts` (with `src/sessionFailure.ts`,
+  `src/sessionActivity.ts`, `src/roleModels.ts`, `src/roleSpawn.ts`,
+  `src/roleEnvironment.ts`, `src/roleFinish.ts`, `src/promptTurn.ts`,
+  `src/turnObserve.ts` and `src/turnTranscript.ts`), `src/factoryContext.ts` (with
   `src/factoryRoles.ts` and `src/factoryRoleSessions.ts`),
   `src/verification.ts`, and the TUI helpers in `src/opencode/tuiCommand.ts`,
   `src/dashboard.ts`, `src/dashboardWaves.ts` (with

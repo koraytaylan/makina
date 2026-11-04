@@ -1,0 +1,282 @@
+/** Model-silent session notices, final-report relay, role milestones, activity warnings and heartbeats. */
+
+import { SESSION_ID_FIELD } from "./externalKeys.ts"
+import { describeHostError } from "./sessionFailure.ts"
+import {
+  boundedHostRequest,
+  HOST_REQUEST_TIMEOUT_MS,
+  type PromptInput,
+  type SessionApi,
+} from "./sessions.ts"
+
+/** Frame stamped on final reports the invoking agent relays to the user. */
+const REPORT_FRAME =
+  "[makina final report — relay the report below to the user. Nothing further is requested: do not research, implement, or write anything in response.]"
+
+/** Frame stamped on command notices that are displayed without requesting model work. */
+const NOTICE_FRAME = "[makina notice — informational only; no action is requested.]"
+
+/** Frame stamped on role progress milestones published into the invoking turn. */
+const ACTIVITY_FRAME = "[makina activity — informational only; the host owns execution]"
+
+/** One framed, model-silent message for a session. */
+interface SyntheticNotice {
+  sessionId: string
+  frame: string
+  text: string
+  metadata: Record<string, string | number | boolean | null>
+}
+
+/**
+ * Publish one framed synthetic message without waking the model, bounded as a
+ * single host request. Clients display the description, not the model-facing
+ * framed text; `resume: false` prevents an idle wakeup (not later queue
+ * draining), and `steer` batches messages into the current turn.
+ */
+function sendSyntheticNotice(
+  synthetic: NonNullable<SessionApi["synthetic"]>,
+  notice: SyntheticNotice,
+  timeoutMs: number,
+): Promise<unknown> {
+  const { sessionId, frame, text, metadata } = notice
+  return boundedHostRequest(
+    (signal) =>
+      synthetic(
+        {
+          [SESSION_ID_FIELD]: sessionId,
+          text: `${frame}\n${text}`,
+          description: text,
+          metadata: { source: "makina", ...metadata },
+          delivery: "steer",
+          resume: false,
+        },
+        { signal },
+      ),
+    timeoutMs,
+  )
+}
+
+/** Final-report and notice delivery through the invoking agent without starting another unit of work. */
+interface Notifier {
+  /** Deliver a final report through the invoking agent, framed relay-only. */
+  report: (text: string, delivery?: "steer" | "queue") => Promise<void>
+  /**
+   * Display a command notice (usage, refusal, acknowledgement) without spending
+   * a model turn when the host supports synthetic messages; otherwise fall back
+   * to a framed relay prompt so the notice is never lost.
+   */
+  notice: (text: string) => Promise<void>
+}
+
+/** Bind framed report delivery to one session; delivery defaults to steering its conversation. */
+function notifier(
+  api: Pick<SessionApi, "prompt" | "synthetic">,
+  sessionId: string,
+  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
+): Notifier {
+  const report: Notifier["report"] = async (text, delivery = "steer") => {
+    await admitSessionPrompt(
+      api,
+      {
+        [SESSION_ID_FIELD]: sessionId,
+        text: `${REPORT_FRAME}\n\n${text}`,
+        delivery,
+      },
+      timeoutMs,
+    )
+  }
+  return {
+    report,
+    notice: async (text) => {
+      const synthetic = api.synthetic?.bind(api)
+      if (!synthetic) {
+        await report(text)
+        return
+      }
+      await sendSyntheticNotice(
+        synthetic,
+        { sessionId, frame: NOTICE_FRAME, text, metadata: {} },
+        timeoutMs,
+      )
+    },
+  }
+}
+
+/** Bound prompt admission without waiting for the model or its long-running tools to finish. */
+async function admitSessionPrompt(
+  api: Pick<SessionApi, "prompt">,
+  input: PromptInput,
+  timeoutMs = HOST_REQUEST_TIMEOUT_MS,
+): Promise<void> {
+  await boundedHostRequest((signal) => api.prompt(input, { signal }), timeoutMs)
+}
+
+const MAX_ACTIVITY_WARNINGS = 5
+const activityWarnings = new WeakMap<SessionApi, Map<string, Set<string>>>()
+
+/** Consume bounded, deduplicated delivery diagnostics without changing execution outcomes. */
+function takeActivityWarnings(api: SessionApi, parentId: string): string[] {
+  const sessions = activityWarnings.get(api)
+  const warnings = [...(sessions?.get(parentId) ?? [])]
+  sessions?.delete(parentId)
+  return warnings
+}
+
+/** Fold nested-task diagnostics into the main coordinator's final report. */
+function forwardActivityWarnings(api: SessionApi, childId: string, parentId: string): string[] {
+  const warnings = takeActivityWarnings(api, childId)
+  for (const warning of warnings) {
+    recordActivityWarning(api, parentId, warning)
+  }
+  return warnings
+}
+
+function recordActivityWarning(api: SessionApi, parentId: string, error: unknown): void {
+  const sessions = activityWarnings.get(api) ?? new Map<string, Set<string>>()
+  const warnings = sessions.get(parentId) ?? new Set<string>()
+  if (warnings.size < MAX_ACTIVITY_WARNINGS) {
+    warnings.add(describeHostError(error))
+  }
+  sessions.set(parentId, warnings)
+  activityWarnings.set(api, sessions)
+}
+
+/** Publish visible progress into the existing turn, never as separate queued model turns. */
+async function roleMilestone(
+  api: SessionApi,
+  parentId: string,
+  text: string,
+  metadata: Record<string, string | number | boolean | null> = {},
+): Promise<void> {
+  const synthetic = api.synthetic?.bind(api)
+  if (!synthetic) {
+    return
+  }
+  try {
+    await sendSyntheticNotice(
+      synthetic,
+      { sessionId: parentId, frame: ACTIVITY_FRAME, text, metadata },
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+  } catch (error) {
+    recordActivityWarning(api, parentId, error)
+  }
+}
+
+const MILLISECONDS_PER_SECOND = 1000
+const SECONDS_PER_MINUTE = 60
+const ACTIVITY_HEARTBEAT_MINUTES = 10
+const ACTIVITY_HEARTBEAT_MS =
+  ACTIVITY_HEARTBEAT_MINUTES * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
+/** Host progress for the tool call an activity belongs to. */
+type ProgressUpdate = (update: Record<string, unknown>) => Promise<void>
+/**
+ * Keep a long host-owned tool call observable. Progress is reported
+ * immediately; with `notify`, a visible milestone follows at each interval tick.
+ * Location liveness needs no help here: a running tool call is execution, which
+ * keeps its host location loaded.
+ */
+function startActivityHeartbeat(
+  api: SessionApi,
+  sessionId: string,
+  text: string,
+  options: {
+    intervalMs?: number
+    progress?: ProgressUpdate
+    notify?: boolean
+  } = {},
+): () => void {
+  let stopped = false
+  let reporting = false
+  const progress = (): void => {
+    options.progress?.({ status: "running", detail: text }).catch(() => undefined)
+  }
+  const tick = (): void => {
+    if (stopped) {
+      return
+    }
+    progress()
+    if (!options.notify || reporting) {
+      return
+    }
+    reporting = true
+    roleMilestone(api, sessionId, text, { action: "activity-heartbeat" })
+      .catch(() => undefined)
+      .finally(() => {
+        reporting = false
+      })
+  }
+  progress()
+  const timer = setInterval(tick, options.intervalMs ?? ACTIVITY_HEARTBEAT_MS)
+  timer.unref?.()
+  return () => {
+    if (stopped) {
+      return
+    }
+    stopped = true
+    clearInterval(timer)
+  }
+}
+
+/** Role results return through the active task tool; self-queued synthetic inputs would break its loop. */
+function taskRoleApi(api: SessionApi, orchestratorId: string): SessionApi {
+  const scoped = new Proxy(api, {
+    get(target, key) {
+      if (key === "synthetic") {
+        return (
+          input: Parameters<NonNullable<SessionApi["synthetic"]>>[0],
+          options?: { signal?: AbortSignal },
+        ) => {
+          if (input.sessionID === orchestratorId) {
+            return Promise.resolve()
+          }
+          return target.synthetic?.(input, options) ?? Promise.resolve()
+        }
+      }
+      const value: unknown = Reflect.get(target, key, target)
+      if (typeof value === "function") {
+        return value.bind(target)
+      }
+      return value
+    },
+  })
+  const warnings = activityWarnings.get(api) ?? new Map<string, Set<string>>()
+  activityWarnings.set(api, warnings)
+  activityWarnings.set(scoped, warnings)
+  return scoped
+}
+
+/** Rename a task child without allowing an activity-delivery failure to change its outcome. */
+async function taskSessionTitle(
+  api: SessionApi,
+  parentId: string,
+  sessionId: string,
+  title: string,
+): Promise<void> {
+  const update = api.update?.bind(api)
+  if (!update) {
+    return
+  }
+  try {
+    await boundedHostRequest(
+      (signal) => update({ [SESSION_ID_FIELD]: sessionId, title }, { signal }),
+      HOST_REQUEST_TIMEOUT_MS,
+    )
+  } catch (error) {
+    recordActivityWarning(api, parentId, error)
+  }
+}
+
+export type { ProgressUpdate }
+export {
+  admitSessionPrompt,
+  forwardActivityWarnings,
+  NOTICE_FRAME,
+  notifier,
+  REPORT_FRAME,
+  roleMilestone,
+  startActivityHeartbeat,
+  takeActivityWarnings,
+  taskRoleApi,
+  taskSessionTitle,
+}

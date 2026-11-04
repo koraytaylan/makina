@@ -8,7 +8,7 @@ import { recordAmendmentEscalation, refundToolchainAmendment } from "./planAmend
 import { amendWithRefund } from "./planAmendmentRun.ts"
 import { inPathTree, planAuthorizationPath } from "./planPaths.ts"
 import { planAmendmentPacket, taskPlanAmendmentPacket } from "./promptsAmendment.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type {
   Checkpoint,
   FactoryConfig,

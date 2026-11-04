@@ -17,7 +17,7 @@ import { runLockedFactory } from "./factoryLocked.ts"
 import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
-import { takeActivityWarnings } from "./sessions.ts"
+import { takeActivityWarnings } from "./sessionActivity.ts"
 import type { Checkpoint } from "./types.ts"
 
 /**

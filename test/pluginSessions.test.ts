@@ -7,7 +7,8 @@ import { PROMPT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import type { GateResult } from "../src/gateResult.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
-import { finishRoleSession, promptAndExtract } from "../src/sessions.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { finishRoleSession } from "../src/roleFinish.ts"
 import {
   CHECK_SELECTION_ERROR,
   NON_BOOLEAN_ALL_ERROR,

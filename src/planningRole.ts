@@ -6,7 +6,9 @@ import { planningPermissions } from "./planningFiles.ts"
 import { assertReviewEvidence, reviewFormatIssue } from "./planningReviewFormat.ts"
 import { type PlanningBinding, type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
-import { promptAndExtract, type SessionApi, taskRoleApi } from "./sessions.ts"
+import { promptAndExtract } from "./promptTurn.ts"
+import { taskRoleApi } from "./sessionActivity.ts"
+import type { SessionApi } from "./sessions.ts"
 
 // Bound a role reply quoted in an error; head and tail keep its opening and final status line.
 const MAX_REPLY_EXCERPT_CHARACTERS = 2000

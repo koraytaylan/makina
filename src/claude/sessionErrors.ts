@@ -3,7 +3,7 @@
  */
 
 import { asRefusal } from "../errorMessage.ts"
-import { SESSION_NOT_FOUND_CODE } from "../sessions.ts"
+import { SESSION_NOT_FOUND_CODE } from "../sessionFailure.ts"
 
 /**
  * The text every not-this-session rejection carries: notThisSession() builds its error from it, so

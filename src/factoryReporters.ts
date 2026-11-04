@@ -5,7 +5,7 @@ import { BATCH_REVIEW_LABEL } from "./integrationLevel.ts"
 import type { IntegrationReviewProgress } from "./integrationReviewTypes.ts"
 import { ignoreRejection } from "./noop.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "./progress.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 
 /** Long integration gate sweeps and reviews report progress often enough to look alive without flooding the chat. */
 const INTEGRATION_MILESTONE_INTERVAL_MS = 30_000

@@ -6,7 +6,7 @@ import type { FactoryDeps, IntegrationOutcome, IntegrationRound } from "./factor
 import { shortOid } from "./git.ts"
 import { integrationReviewRound } from "./integrationRound.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { isSessionLostError } from "./sessions.ts"
+import { isSessionLostError } from "./sessionFailure.ts"
 import type { Checkpoint, IntegrationProgress } from "./types.ts"
 
 /** Productive integration rounds beyond the configured no-progress cap remain bounded by this factor. */

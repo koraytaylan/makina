@@ -8,7 +8,8 @@ import { discover, operation } from "./planningDiscover.ts"
 import { planningAttachments } from "./planningPrompts.ts"
 import { type PlanningOwner, type PlanningState, planningRegistry } from "./planningState.ts"
 import { createKeyedSerializer } from "./sequential.ts"
-import { type PromptAttachments, roleMilestone, type SessionApi } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
+import type { PromptAttachments, SessionApi } from "./sessions.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** The `makina_plan` actions, in schema order; the single source for the tool schema and dispatch. */

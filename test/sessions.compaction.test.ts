@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import { COMPACTED_REPORT_REQUEST, promptAndExtract } from "../src/promptTurn.ts"
 import type { TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
-import { COMPACTED_REPORT_REQUEST, promptAndExtract, type SessionApi } from "../src/sessions.ts"
+import type { SessionApi } from "../src/sessions.ts"
 import { Fake } from "./fakeSessionApi.ts"
 
 /** Recorded failure shape: compaction drops the user request but retains its final answer and idle. */

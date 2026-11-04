@@ -3,8 +3,8 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
+import { selectedSessionModel } from "../src/roleModels.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { selectedSessionModel } from "../src/sessions.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
 
 const cleanups: Array<() => Promise<void>> = []

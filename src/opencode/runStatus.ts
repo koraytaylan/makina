@@ -20,7 +20,8 @@ import {
   sweepTitle,
 } from "../progress.ts"
 import { createSerializer } from "../sequential.ts"
-import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, roleMilestone } from "../sessions.ts"
+import { roleMilestone } from "../sessionActivity.ts"
+import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS } from "../sessions.ts"
 import {
   anchorTitle,
   type ExecutionHold,

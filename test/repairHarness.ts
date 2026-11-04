@@ -11,13 +11,9 @@ import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import type { RepairRole } from "../src/repairDriver.ts"
-import {
-  finishRoleSession,
-  type PromptInput,
-  type SessionApi,
-  type SpawnOptions,
-  spawnSession,
-} from "../src/sessions.ts"
+import { finishRoleSession } from "../src/roleFinish.ts"
+import { spawnSession } from "../src/roleSpawn.ts"
+import type { PromptInput, SessionApi, SpawnOptions } from "../src/sessions.ts"
 import type { Gate, PermissionRule } from "../src/types.ts"
 import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import { promptAndExtract } from "../src/promptTurn.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
-import { promptAndExtract, type SessionApi } from "../src/sessions.ts"
+import type { SessionApi } from "../src/sessions.ts"
 import { SessionTurnError } from "../src/sessionTurnError.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { CONTEXT_ERROR, HTTP_STATUS } from "./sessionsHarness.ts"

@@ -113,15 +113,17 @@ import {
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   admitSessionPrompt,
-  type CommandRequest,
-  HOST_REQUEST_TIMEOUT_MS,
-  isSessionLostError,
   notifier,
   type ProgressUpdate,
+  startActivityHeartbeat,
+} from "./sessionActivity.ts"
+import { isSessionLostError } from "./sessionFailure.ts"
+import {
+  type CommandRequest,
+  HOST_REQUEST_TIMEOUT_MS,
   type SessionApi,
   sessionCheckoutRoot,
   sessionLocation,
-  startActivityHeartbeat,
 } from "./sessions.ts"
 import { executeTaskAction, TASK_ACTION, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
 import {

@@ -9,7 +9,7 @@ import { resolveRevision } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import { removeDeveloper } from "./taskWorker.ts"
 
 /**

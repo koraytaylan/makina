@@ -1,16 +1,15 @@
 import { expect, spyOn, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { finishRoleSession } from "../src/roleFinish.ts"
+import { resolveRoleModels, selectedSessionModel } from "../src/roleModels.ts"
 import {
-  finishRoleSession,
-  promptAndExtract,
-  resolveRoleModels,
   roleMilestone,
-  type SessionApi,
-  selectedSessionModel,
   startActivityHeartbeat,
   takeActivityWarnings,
-} from "../src/sessions.ts"
+} from "../src/sessionActivity.ts"
+import type { SessionApi } from "../src/sessions.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { HEARTBEAT_QUEUE_MS, SHORT_TURN_TIMEOUT_MS } from "./sessionsHarness.ts"
 

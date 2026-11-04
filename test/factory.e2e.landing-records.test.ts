@@ -143,10 +143,10 @@ test("a task verdict recovered by the verdict retry is still reported in the mai
     integration: ACCEPT,
   })
   // Task-scoped milestones address the coordinator, whose inbox the role API keeps quiet.
-  const sessionsModule = await import("../src/sessions.ts")
-  const original = sessionsModule.roleMilestone
+  const activityModule = await import("../src/sessionActivity.ts")
+  const original = activityModule.roleMilestone
   const milestones: string[] = []
-  const spy = spyOn(sessionsModule, "roleMilestone").mockImplementation(
+  const spy = spyOn(activityModule, "roleMilestone").mockImplementation(
     (api, parentId, text, metadata) => {
       milestones.push(text)
       return original(api, parentId, text, metadata)
@@ -175,10 +175,10 @@ test("an integration verdict recovered by the verdict retry is still reported in
       return "The integration looks fine to me."
     },
   })
-  const sessionsModule = await import("../src/sessions.ts")
-  const original = sessionsModule.roleMilestone
+  const activityModule = await import("../src/sessionActivity.ts")
+  const original = activityModule.roleMilestone
   const milestones: string[] = []
-  const spy = spyOn(sessionsModule, "roleMilestone").mockImplementation(
+  const spy = spyOn(activityModule, "roleMilestone").mockImplementation(
     (api, parentId, text, metadata) => {
       milestones.push(text)
       return original(api, parentId, text, metadata)

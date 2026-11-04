@@ -3,7 +3,9 @@ import { access } from "node:fs/promises"
 import { buildDirectory } from "../src/execution.ts"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
-import { finishRoleSession, type SessionApi, spawnSession } from "../src/sessions.ts"
+import { finishRoleSession } from "../src/roleFinish.ts"
+import { spawnSession } from "../src/roleSpawn.ts"
+import type { SessionApi } from "../src/sessions.ts"
 
 describe("model id parsing", () => {
   test("keeps the full namespaced model id", () => {

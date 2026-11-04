@@ -1,15 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { configuredModelRefusal } from "../src/feasibilityModels.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
+import { finishRoleSession } from "../src/roleFinish.ts"
+import { resolveRoleModels, selectedSessionModel } from "../src/roleModels.ts"
+import { spawnSession } from "../src/roleSpawn.ts"
 import type { ModelGrammar, SessionSpec } from "../src/sessionShapes.ts"
-import {
-  finishRoleSession,
-  resolveRoleModels,
-  type SessionApi,
-  type SpawnOptions,
-  selectedSessionModel,
-  spawnSession,
-} from "../src/sessions.ts"
+import type { SessionApi, SpawnOptions } from "../src/sessions.ts"
 
 /** The session-id field the host API names in camelCase, held as a name so it is not a property key. */
 const SESSION_ID_KEY = "sessionID"

@@ -32,7 +32,7 @@ interface Recorder {
 }
 
 const factoryActivity = await import("../src/factoryActivity.ts")
-const sessions = await import("../src/sessions.ts")
+const sessionActivity = await import("../src/sessionActivity.ts")
 const restores: (() => void)[] = []
 let clock = START_MS
 
@@ -76,8 +76,8 @@ function record(): Recorder {
       return written
     },
   )
-  const { roleMilestone } = sessions
-  const milestone = spyOn(sessions, "roleMilestone").mockImplementation(
+  const { roleMilestone } = sessionActivity
+  const milestone = spyOn(sessionActivity, "roleMilestone").mockImplementation(
     (api, parentId, text, metadata) => {
       recorder.milestones.push({ text, metadata })
       const posted = roleMilestone(api, parentId, text, metadata)
@@ -211,7 +211,7 @@ test("rejected activity writes and milestone deliveries never interrupt the repo
   const activity = spyOn(factoryActivity, "writeRunActivity").mockImplementation(() =>
     reject("activity disk full"),
   )
-  const milestone = spyOn(sessions, "roleMilestone").mockImplementation(() =>
+  const milestone = spyOn(sessionActivity, "roleMilestone").mockImplementation(() =>
     reject("host unavailable"),
   )
   restores.push(

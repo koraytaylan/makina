@@ -27,7 +27,7 @@ import {
 } from "./planAmendmentJudge.ts"
 import { planAuthorizationPath } from "./planPaths.ts"
 import { amendmentCorrectionPacket } from "./promptsAmendment.ts"
-import { promptAndExtract } from "./sessions.ts"
+import { promptAndExtract } from "./promptTurn.ts"
 
 /** Run one amendment architect, refunding the spent escalation when its result was never judged. */
 async function amendWithRefund(

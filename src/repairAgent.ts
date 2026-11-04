@@ -21,13 +21,9 @@ import {
   repairRequiredTargets,
 } from "./repairDriver.ts"
 import { outcomePhase, recordOutcome, refusedRepairWithRecord, withNote } from "./repairRecord.ts"
-import {
-  admitSessionPrompt,
-  type CommandRequest,
-  resolveRoleModels,
-  type SessionApi,
-  type SpawnOptions,
-} from "./sessions.ts"
+import { resolveRoleModels } from "./roleModels.ts"
+import { admitSessionPrompt } from "./sessionActivity.ts"
+import type { CommandRequest, SessionApi, SpawnOptions } from "./sessions.ts"
 import {
   driveTaskOrchestrator,
   TASK_ACTION,

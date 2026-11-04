@@ -1,13 +1,9 @@
 import { expect, test } from "bun:test"
 import { CHILD_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
-import {
-  promptAndExtract,
-  roleMilestone,
-  type SessionApi,
-  takeActivityWarnings,
-  taskRoleApi,
-} from "../src/sessions.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { roleMilestone, takeActivityWarnings, taskRoleApi } from "../src/sessionActivity.ts"
+import type { SessionApi } from "../src/sessions.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { SHORT_TURN_TIMEOUT_MS } from "./sessionsHarness.ts"
 

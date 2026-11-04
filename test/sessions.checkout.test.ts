@@ -3,14 +3,10 @@ import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
-import {
-  promptAndExtract,
-  type SessionApi,
-  sessionCheckoutRoot,
-  sessionLocation,
-  spawnSession,
-  startActivityHeartbeat,
-} from "../src/sessions.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { spawnSession } from "../src/roleSpawn.ts"
+import { startActivityHeartbeat } from "../src/sessionActivity.ts"
+import { type SessionApi, sessionCheckoutRoot, sessionLocation } from "../src/sessions.ts"
 import { SessionTurnError } from "../src/sessionTurnError.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import { HungTurn } from "./hungTurnSession.ts"

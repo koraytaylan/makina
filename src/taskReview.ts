@@ -20,7 +20,7 @@ import { restorePlanRecord } from "./planRecord.ts"
 import { reviewBriefPacket, verdictRetryPacket } from "./promptsIntegration.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
-import { roleMilestone } from "./sessions.ts"
+import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskOrchestrator.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {

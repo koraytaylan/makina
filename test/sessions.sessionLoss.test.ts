@@ -2,16 +2,13 @@ import { describe, expect, test } from "bun:test"
 import { doublingBackoffMs, RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { finishRoleSession } from "../src/roleFinish.ts"
+import { spawnSession } from "../src/roleSpawn.ts"
+import { roleMilestone, takeActivityWarnings } from "../src/sessionActivity.ts"
+import { isSessionLostError } from "../src/sessionFailure.ts"
 import { SessionLostError } from "../src/sessionLostError.ts"
-import {
-  finishRoleSession,
-  isSessionLostError,
-  promptAndExtract,
-  roleMilestone,
-  type SessionApi,
-  spawnSession,
-  takeActivityWarnings,
-} from "../src/sessions.ts"
+import type { SessionApi } from "../src/sessions.ts"
 import { SessionTurnError } from "../src/sessionTurnError.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { HTTP_STATUS, setupApi, spawnOptions } from "./sessionsHarness.ts"
