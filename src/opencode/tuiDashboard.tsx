@@ -917,7 +917,7 @@ function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
   }
   return (
     <box flexDirection="row" paddingX={1} height={1}>
-      <text fg={theme.accent}>{"Makina"}</text>
+      <text fg={theme.accent}>Makina</text>
       <text fg={theme.muted} truncate={true}>
         {`  ${props.context.ui.format.path(props.root)}  ·  ${planCount(plans().length)}`}
       </text>
@@ -1150,7 +1150,7 @@ function DashboardTimeline(props: {
   return (
     <box flexDirection="column" flexShrink={0}>
       <Show when={view().groups.length === 0}>
-        <text fg={props.theme.fg}>{"No task packets found."}</text>
+        <text fg={props.theme.fg}>No task packets found.</text>
       </Show>
       <Show when={view().subtitle}>
         <text fg={props.theme.muted}>{view().subtitle}</text>
@@ -1193,7 +1193,7 @@ function DashboardTimeline(props: {
                 )}
               </For>
               <Show when={group.rows.some((row) => row.reasons.length > 0)}>
-                <text fg={props.theme.warning}>{"Unresolved"}</text>
+                <text fg={props.theme.warning}>Unresolved</text>
                 <For each={group.rows.filter((row) => row.reasons.length > 0)}>
                   {(row) => (
                     <text
