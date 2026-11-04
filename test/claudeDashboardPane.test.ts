@@ -317,9 +317,9 @@ test(`a /${SUMMARY_COMMAND_NAME} outside an interactive session, or with an argu
 /** Status ticks a persistent pane failure runs through before the test checks its transcript lines. */
 const PERSISTENT_FAILURE_TICKS = 10
 
-/** Transcript lines after a changed failure, and after a success re-arms the next failure. */
-const LINES_AFTER_CHANGED_FAILURE = 2
-const LINES_AFTER_REARMED_FAILURE = 3
+/** Transcript lines after a repeated failure (its plain sentence is unchanged, so none is added), and after a success re-arms the next failure. */
+const LINES_AFTER_REPEATED_FAILURE = 1
+const LINES_AFTER_REARMED_FAILURE = 2
 
 /** The MCP result an engine answer travels as: its JSON as the one text block. */
 function mcpText(value: unknown): unknown {
@@ -356,7 +356,7 @@ test("a pane whose engine read fails shows the unreadable line and logs the deta
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
     "makina: dashboard data could not be read",
   ])
-  expect(logs).toEqual([`${PRODUCT_NAME}: dashboard pane not refreshed: engine down`])
+  expect(logs).toEqual([`${PRODUCT_NAME}: the dashboard pane could not be refreshed`])
 })
 
 test("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
@@ -370,7 +370,7 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
     "makina: dashboard data could not be read",
   ])
   expect(logs).toEqual([
-    `${PRODUCT_NAME}: dashboard pane not refreshed: the dashboard request did not run: no Claude Code session id`,
+    `${PRODUCT_NAME}: the dashboard pane could not be refreshed: the dashboard request did not run: no Claude Code session id`,
   ])
   expect(logs.join("\n")).not.toContain(MOD_REQUEST_COMMAND_NAME)
 })
@@ -464,16 +464,16 @@ test("a persistent pane failure over many status ticks writes one transcript lin
   await forEachSequentially(Array.from({ length: PERSISTENT_FAILURE_TICKS }), () =>
     refreshOpenPane(ctx, signal),
   )
-  expect(logs).toEqual([`${PRODUCT_NAME}: dashboard pane not refreshed: panes down`])
+  expect(logs).toEqual([`${PRODUCT_NAME}: the dashboard pane could not be refreshed`])
   ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
   await refreshOpenPane(ctx, signal)
-  expect(logs).toHaveLength(LINES_AFTER_CHANGED_FAILURE)
+  expect(logs).toHaveLength(LINES_AFTER_REPEATED_FAILURE)
   ctx.ui.panes = () => Promise.resolve([{ id: PANE_ID, isPlaced: true }])
   await refreshOpenPane(ctx, signal)
   ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
   await refreshOpenPane(ctx, signal)
   expect(logs).toHaveLength(LINES_AFTER_REARMED_FAILURE)
-  expect(logs.at(-1)).toBe(`${PRODUCT_NAME}: dashboard pane not refreshed: panes gone`)
+  expect(logs.at(-1)).toBe(`${PRODUCT_NAME}: the dashboard pane could not be refreshed`)
 })
 
 /** The drawn run row of the numbered plan, which the draw tests build with the same overrides. */

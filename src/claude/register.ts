@@ -116,6 +116,9 @@ const DASHBOARD_PANE_OPENED_TEXT = `${PANE_TITLE} dashboard pane is open.`
 /** The line the pane shows when the engine's pane model cannot be read. */
 const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
 
+/** The transcript sentence for a pane refresh that failed; the raw error stays out of the transcript. */
+const PANE_REFRESH_FAILED_TEXT = "the dashboard pane could not be refreshed"
+
 /** What the transcript calls the pane's internal request, in place of the request command's name. */
 const PANE_REQUEST_LABEL = "the dashboard request"
 
@@ -238,18 +241,18 @@ async function readDashboardPane($: ModHookContext): Promise<string | undefined>
     const outcome = await engineCommandOutcome($, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)
     if (!outcome.ok) {
       paneHolder().state = PANE_UNREADABLE_TEXT
-      return outcome.text.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)
+      return `${PANE_REFRESH_FAILED_TEXT}: ${outcome.text.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)}`
     }
     const model = parsePaneModel(outcome.text)
     if (model === undefined) {
       paneHolder().state = PANE_UNREADABLE_TEXT
-      return "Claude Code sent dashboard data that cannot be read"
+      return `${PANE_REFRESH_FAILED_TEXT}: Claude Code sent dashboard data that cannot be read`
     }
     paneHolder().state = model
     return undefined
-  } catch (error) {
+  } catch {
     paneHolder().state = PANE_UNREADABLE_TEXT
-    return errorMessage(error)
+    return PANE_REFRESH_FAILED_TEXT
   }
 }
 
@@ -270,7 +273,7 @@ function logPaneFailure($: ModHookContext, text: string): void {
     return
   }
   holder.failure = text
-  logTranscript($, `dashboard pane not refreshed: ${reportedText(text)}`)
+  logTranscript($, reportedText(text))
 }
 
 /**
@@ -284,9 +287,9 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
       return
     }
     await refreshDashboardPane($)
-  } catch (error) {
+  } catch {
     paneHolder().state = PANE_UNREADABLE_TEXT
-    logPaneFailure($, errorMessage(error))
+    logPaneFailure($, PANE_REFRESH_FAILED_TEXT)
   }
 }
 
