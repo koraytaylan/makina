@@ -3,6 +3,8 @@
 Amendment: the host exposes `ask` (two to four options, free text under Other) and no `select`,
 so P5-D3 and P5-D4 use `ask` for each picker step. The steps and their validation are unchanged.
 
+Status: closed at 78f2ab0. Units 1 to 5 are committed. The phase closed after a narrowed closing review (functional defects, behaviour bugs and host-boundary leaks only, by the user's option 3) reported no candidates. Earlier closing rounds with the full scope found wording and literal-name items; those were fixed where confirmed and are not reopened under the narrowed scope.
+
 Status: units 1 to 4 are committed (1 pane `bb3351d`, 2 progress band `f9abae0`, 3 pickers
 `9a089e1`, 4 confirmations `6312b6a`); unit 5 (README rows, this status and the mod graph check)
 is committed with this line. The phase closes after the frozen review round under "Done means",
