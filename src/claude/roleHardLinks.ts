@@ -249,6 +249,22 @@ async function writableNames(
 }
 
 /**
+ * The refusal for a writable name of a protected file. A file of plugin code is almost always a shared inode from a
+ * Bun hard-link install of the checkout's dependencies, so its refusal names the install that avoids the link; a file
+ * of role state has no such remedy, only the removal of the name.
+ */
+function secondNameRefusal(reachable: string, file: ProtectedFile): string {
+  if (file.holdsState) {
+    return asRefusal(
+      `${reachable} is a second name for a protected file, so the role does not start; remove the name`,
+    )
+  }
+  return asRefusal(
+    `${reachable} is a second name for a protected file (plugin code), so the role does not start; install the checkout's dependencies with \`bun install --backend copyfile\`, then start the role again`,
+  )
+}
+
+/**
  * The refusal the check gives, or undefined when no writable name reaches a file the mask hides, and no file of role
  * state has a name the check cannot see.
  */
@@ -257,9 +273,7 @@ function linkVerdict(files: ReadonlyMap<string, ProtectedFile>): string | undefi
     const [reachable] = file.writable
     const outside = [...file.writable].some((path) => !file.names.has(path))
     if (reachable !== undefined && (file.masked.size > 0 || (file.holdsState && outside))) {
-      return asRefusal(
-        `${reachable} is a second name for a protected file, so the role does not start; remove the name`,
-      )
+      return secondNameRefusal(reachable, file)
     }
   }
   for (const file of files.values()) {

@@ -71,6 +71,8 @@ test("a checkout name hard linked to a file of protected state refuses the start
   )
   expect(refusal).toContain(join(checkout, "leak"))
   expect(refusal).toContain("is a second name for a protected file")
+  expect(refusal).toContain("remove the name")
+  expect(refusal).not.toContain("copyfile")
   expect(refusal).not.toContain(secret)
 })
 
@@ -173,7 +175,11 @@ test("a protected file with a normal link count is refused when a second name li
     }),
   )
   expect(refusal).toContain(join(cache, "tool-copy.js"))
-  expect(refusal).toContain("is a second name for a protected file")
+  expect(refusal).toContain("is a second name for a protected file (plugin code)")
+  expect(refusal).toContain(
+    "install the checkout's dependencies with `bun install --backend copyfile`",
+  )
+  expect(refusal?.split("\n")).toHaveLength(1)
 })
 
 test("a protected file hard linked deep inside a declared writable tree refuses the start", async () => {
