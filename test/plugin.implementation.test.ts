@@ -43,12 +43,12 @@ import { commitAll } from "../src/gitTree.ts"
 import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { anchorTitle, MAX_ANCHOR_STARTS } from "../src/opencode/locationAnchor.ts"
 import { anchorFailureNotice, setupMakina } from "../src/opencode/plugin.ts"
-import { MAX_TASK_TOUCHES } from "../src/plan.ts"
 import {
   createPlanningBranch,
   listPlanningRecords,
   savePlanningRecord,
 } from "../src/planningBranch.ts"
+import { MAX_TASK_TOUCHES } from "../src/planTaskGrain.ts"
 import {
   INIT_MOVE_UNAVAILABLE_REFUSAL,
   MAX_AUTO_RESUME_ATTEMPTS,

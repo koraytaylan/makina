@@ -7,13 +7,7 @@ import { branchHead, isAncestor, revParse } from "./gitRepository.ts"
 import { hasStagedChanges } from "./gitStatus.ts"
 import { showIfPresent } from "./gitTree.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
-import {
-  landedTaskUpdates,
-  normalizeTaskStatus,
-  packetFilenameId,
-  readFrontmatter,
-  withFrontmatter,
-} from "./plan.ts"
+import { landedTaskUpdates, readFrontmatter, withFrontmatter } from "./planFrontmatter.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
 import {
   approvedPlanRef,
@@ -24,6 +18,7 @@ import {
   restorePlanRecord,
   taskPacketDocument,
 } from "./planRecord.ts"
+import { normalizeTaskStatus, packetFilenameId } from "./planStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Checkpoint, Plan, Task } from "./types.ts"
 

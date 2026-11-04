@@ -40,7 +40,8 @@ import {
 } from "./integrationEdits.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { landedTaskUpdates, loadPlan, withFrontmatter } from "./plan.ts"
+import { loadPlan } from "./plan.ts"
+import { landedTaskUpdates, withFrontmatter } from "./planFrontmatter.ts"
 import {
   PLAN_RECORDS_ROOT,
   PLAN_ROLLUP_RECORD,

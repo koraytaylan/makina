@@ -6,7 +6,7 @@ import { pathPresent } from "../src/fsPath.ts"
 import { git } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { withFrontmatter } from "../src/plan.ts"
+import { withFrontmatter } from "../src/planFrontmatter.ts"
 import {
   planRecordEntries,
   planRecordIntegrityIssues,

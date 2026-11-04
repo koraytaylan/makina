@@ -51,7 +51,6 @@ import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWork
 import { dirtyPlanRecordPaths, planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS } from "./permissions.ts"
-import { landedTaskUpdates } from "./plan.ts"
 import { amendPlanForTask } from "./planAmendment.ts"
 import {
   acceptanceChecks,
@@ -59,6 +58,7 @@ import {
   planWideTaskChecks,
   taskChecks,
 } from "./planChecks.ts"
+import { landedTaskUpdates } from "./planFrontmatter.ts"
 import { inPathTree, PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {

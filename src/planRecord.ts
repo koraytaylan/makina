@@ -6,11 +6,9 @@ import { frontmatterHeaderPattern, lineBreakPattern } from "./patterns.ts"
 import {
   type Frontmatter,
   frontmatterKeyPattern,
-  normalizePlanStatus,
-  normalizeTaskStatus,
   readFrontmatter,
   withFrontmatterBlock,
-} from "./plan.ts"
+} from "./planFrontmatter.ts"
 import {
   PLAN_DOCUMENTS,
   PLAN_SCOPE_DOCUMENT,
@@ -19,6 +17,7 @@ import {
   TASK_PACKETS_DIRECTORY,
   taskPacketRelPath,
 } from "./planPaths.ts"
+import { normalizePlanStatus, normalizeTaskStatus } from "./planStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { documentLineEnding, factoryRunsSections } from "./status.ts"
 import type { Checkpoint, Plan, Task } from "./types.ts"

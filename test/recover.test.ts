@@ -23,7 +23,8 @@ import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
-import { loadPlan, withFrontmatter } from "../src/plan.ts"
+import { loadPlan } from "../src/plan.ts"
+import { withFrontmatter } from "../src/planFrontmatter.ts"
 import {
   preserveIntegrationEdits,
   recoverFactoryRun,

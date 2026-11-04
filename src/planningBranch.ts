@@ -23,7 +23,7 @@ import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { logCheckoutCleanup } from "./lifecycle.ts"
 import { noop } from "./noop.ts"
 import { PLAN_NUMBER_WIDTH, planDirectoryPattern } from "./patterns.ts"
-import { gatedTaskIssue, loadPlan, validatePlan } from "./plan.ts"
+import { loadPlan, validatePlan } from "./plan.ts"
 import { verificationIssue } from "./planChecks.ts"
 import {
   existingPlans,
@@ -34,6 +34,7 @@ import {
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import { PLAN_RECORDS_ROOT, planDirPath, planRecordDir, relativeInside } from "./planPaths.ts"
 import { verifyPlanRecordReadiness } from "./planRecord.ts"
+import { gatedTaskIssue } from "./planTask.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
 import { executionPathVariables } from "./runShell.ts"
 import { foldSequentially, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"

@@ -16,12 +16,7 @@ import {
   trailingLineBreaksPattern,
   trailingPeriodPattern,
 } from "./patterns.ts"
-import {
-  frontmatterFailure,
-  normalizePlanStatus,
-  readFrontmatter,
-  withFrontmatterBlock,
-} from "./plan.ts"
+import { frontmatterFailure, readFrontmatter, withFrontmatterBlock } from "./planFrontmatter.ts"
 import {
   PLAN_ROLLUP_RECORD,
   PLAN_STATUS_DOCUMENT,
@@ -31,6 +26,7 @@ import {
   plansDirPath,
   rollupPath,
 } from "./planPaths.ts"
+import { normalizePlanStatus } from "./planStatus.ts"
 import type { PlanStatus, TaskStatus } from "./types.ts"
 
 /** Columns of the roll-up table: Plan, Title, Status, Tasks, Outcome and Status doc. */

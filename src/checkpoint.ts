@@ -11,7 +11,7 @@ import {
 } from "./fsPath.ts"
 import { FACTORY_STATE_PATH } from "./gitStatus.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
-import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
+import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
 import { createKeyedSerializer } from "./sequential.ts"
 import type { Checkpoint, TaskCheckpoint } from "./types.ts"
 

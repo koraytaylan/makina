@@ -10,7 +10,7 @@ import {
 } from "./feasibilityAdmission.ts"
 import { configuredModelIssue } from "./feasibilityModels.ts"
 import { ignoreRejection } from "./noop.ts"
-import { INTEGRATION_CHECKOUT_NAME } from "./plan.ts"
+import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
 import { parentAbortCause } from "./runControl.ts"
 import { isFatalRunFault } from "./selfRepair.ts"
 import { resolveRoleModels, roleMilestone } from "./sessions.ts"
