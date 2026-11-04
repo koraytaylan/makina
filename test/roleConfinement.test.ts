@@ -256,7 +256,7 @@ test("without a sandbox, a separate-Git-directory role's write to its main worki
 
 test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
   const masks = [{ path: "/repo", kind: "directory" as const }]
-  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, masks)).toBe(
+  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
     `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })
@@ -277,15 +277,13 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
     { path: "/state/role", kind: "directory" as const },
     { path: "/state/role/bridge-token", kind: "file" as const },
   ]
-  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, masks)).toBe(
+  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
     `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
 })
 
 test("the plain sandbox probe is the view a role shell runs in, with its process namespace, and /bin/true", () => {
-  expect(plainSandboxProbeCommand()).toBe(
-    `${BWRAP_PREFIX} --unshare-pid --proc /proc --ro-bind / / -- /bin/true`,
-  )
+  expect(plainSandboxProbeCommand()).toBe(`${BWRAP_PREFIX} --unshare-pid --proc /proc -- /bin/true`)
 })
 
 test("the sandbox probes are one builder's commands: the same bubblewrap prefix and /bin/true, with the named view", () => {

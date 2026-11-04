@@ -3,10 +3,11 @@
  * tools reach nothing outside the checkout except the trees its spawn names
  * readable, and its shell runs in a bubblewrap sandbox that hides the user's home
  * and the per-user and scratch trees behind empty tmpfs roots. The system stays
- * visible and writable under those roots. The checkout, its Git directories, its
+ * visible but read-only under those roots. The checkout, its Git directories, its
  * build directory, the Git configuration, the toolchains it builds with, the
  * readable trees and, when Git there signs, the signing sockets and GnuPG home
- * are bound back over them.
+ * are bound back over them; of these only the checkout, its Git directories, the
+ * build directory, the writable toolchain trees and the GnuPG home are writable.
  */
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
@@ -22,6 +23,7 @@ import {
   probeSandbox,
   sandboxProbeCommand,
   USER_RUNTIME_ROOT,
+  type WritableScope,
 } from "./roleConfinement.ts"
 import { HOME_CONTAINERS, HOST_TREES, ROLE_EXECUTABLE } from "./roleHomeTrees.ts"
 import { signingTrees } from "./roleSigning.ts"
@@ -52,7 +54,7 @@ const SCRATCH_ROOT = "/tmp"
  * Directories, besides the user's home, a checkout-only role's shell sees empty: every per-user or
  * scratch tree, and the repository's main working tree when the role works in a linked checkout. The
  * role's own trees and `writable` build directories are bound back over them; system directories stay
- * visible and writable under the whole-filesystem bind (BWRAP_PREFIX in roleConfinement.ts).
+ * visible but read-only under the sandbox's read-only root (BWRAP_PREFIX in roleConfinement.ts).
  */
 const PRIVATE_ROOTS: readonly string[] = [
   "/home",
@@ -282,6 +284,33 @@ export function checkoutOnlySandboxAvailable(checkout: string): Promise<boolean>
 }
 
 /**
+ * What a role's sandboxed shell may write beyond its own checkout, derived from its execution `variables`:
+ * its build directory (the parent of `TMPDIR`), the writable trees of the plan's declared toolchains, the
+ * signing homes when Git there signs, and the process temporary directory as a private tmpfs. `held` keeps
+ * pinned host programs read-only inside a writable tree; `readable` is the signing material a shell reads.
+ * Every other path stays read-only under the sandbox's read-only root (roleConfinement.ts).
+ */
+export async function roleWritableScope(
+  confinement: Confinement,
+  variables: Readonly<Record<string, string | undefined>>,
+  interpreter: string = process.execPath,
+): Promise<{ scope: WritableScope; readable: string[] }> {
+  const home = variables.HOME || homedir()
+  const [toolchains, signing] = await Promise.all([
+    homeToolchains(confinement, variables, interpreter),
+    signingTrees(confinement, variables, home),
+  ])
+  return {
+    scope: {
+      writable: [...roleBuildDirectories(variables), ...toolchains.writable, ...signing.writable],
+      held: toolchains.held,
+      scratch: variables.TMPDIR || undefined,
+    },
+    readable: signing.readable,
+  }
+}
+
+/**
  * The whole shell scope of a checkout-only role whose execution variables are `variables`; their
  * `HOME`, when set, names the home directory, which the process otherwise reports.
  */
@@ -291,20 +320,16 @@ export async function checkoutOnlyShellScope(
   interpreter: string = process.execPath,
 ): Promise<CheckoutOnlyShellScope> {
   const home = variables.HOME || homedir()
-  const [hidden, toolchains, readable] = await Promise.all([
+  const [hidden, writable, readable, trees] = await Promise.all([
     checkoutOnlyHiddenRoots(confinement),
-    homeToolchains(confinement, variables, interpreter),
+    roleWritableScope(confinement, variables, interpreter),
     existingCanonicalPaths(GIT_CONFIGURATION.map((parts) => join(home, ...parts))),
-  ])
-  const [trees, signing] = await Promise.all([
     existingCanonicalPaths(roleReadable(variables)),
-    signingTrees(confinement, variables, home),
   ])
   return {
     hidden,
-    writable: [...roleBuildDirectories(variables), ...toolchains.writable, ...signing.writable],
-    readable: [...readable, ...trees, ...signing.readable],
-    held: toolchains.held,
+    ...writable.scope,
+    readable: [...readable, ...trees, ...writable.readable],
   }
 }
 

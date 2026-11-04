@@ -21,6 +21,7 @@ import {
   globStaticDirectory,
   readableTreeRules,
   roleReadable,
+  roleWritableScope,
 } from "../roleCheckoutOnly.ts"
 import {
   type CheckoutOnlyShellScope,
@@ -31,6 +32,7 @@ import {
   confinementRefusal,
   roleConfinement,
   sandboxAvailable,
+  type WritableScope,
 } from "../roleConfinement.ts"
 import type { SessionInfo, SessionSpec, TranscriptMessage, TurnOutcome } from "../sessionShapes.ts"
 import type { PromptInput, SessionApi } from "../sessions.ts"
@@ -64,6 +66,8 @@ interface RoleEnvironment {
   confinement?: Confinement
   /** Whether its shell commands run in a bubblewrap sandbox enforcing the confinement. */
   sandboxed?: boolean
+  /** What a sandboxed shell of a role not confined to its checkout may write beyond its own trees. */
+  writable?: WritableScope
   /** Tool call ids and reasoning hashes whose payloads this role's requests no longer resend. */
   clearedContext?: Set<string>
   /** Present for a role confined to its checkout (confinesToCheckout): what its shell hides and keeps. */
@@ -122,6 +126,21 @@ function environmentRegistry(): EnvironmentRegistry {
   return registry
 }
 
+/**
+ * A role shell command in its sandbox: a checkout-only role's shell in the checkout-only view, any other
+ * sandboxed confined role's in the plain view, and the command unchanged for a role without a sandbox, which
+ * keeps the plain write confinement.
+ */
+function sandboxedRoleCommand(role: RoleEnvironment, command: string, shell: string): string {
+  if (role.confinement && role.checkoutOnly?.sandboxed) {
+    return checkoutOnlyCommand(command, shell, role.confinement, role.checkoutOnly)
+  }
+  if (role.confinement && role.sandboxed) {
+    return confinedCommand(command, shell, role.confinement, role.writable)
+  }
+  return command
+}
+
 /** Adapt native sessions using supported tool/shell hooks; native SessionDomain has no environment setter. */
 async function pluginSessions(context: PluginContext): Promise<{
   api: OpenCodeSessionApi
@@ -135,16 +154,7 @@ async function pluginSessions(context: PluginContext): Promise<{
       return
     }
     Object.assign(event.env, role.variables)
-    if (role.confinement && role.checkoutOnly?.sandboxed) {
-      event.command = checkoutOnlyCommand(
-        event.command,
-        event.shell,
-        role.confinement,
-        role.checkoutOnly,
-      )
-    } else if (role.confinement && role.sandboxed) {
-      event.command = confinedCommand(event.command, event.shell, role.confinement)
-    }
+    event.command = sandboxedRoleCommand(role, event.command, event.shell)
   })
   let admissions: Awaited<ReturnType<typeof registerAdmissions>>
   try {
@@ -459,8 +469,14 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
         sandboxAvailable(input.checkout),
       ])
       let checkoutOnly: CheckoutOnlyScope | undefined
+      let writable: WritableScope | undefined
       if (input.checkoutOnly === true) {
         checkoutOnly = await checkoutOnlyScope(confinement, input.variables)
+      } else {
+        // The shell inherits the host's environment under the role's variables, as checkoutOnlyScope does.
+        writable = (
+          await roleWritableScope(confinement, { ...processEnvironment, ...input.variables })
+        ).scope
       }
       options?.signal?.throwIfAborted()
       registry.sessions.set(input.sessionID, {
@@ -469,6 +485,7 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
         confinement,
         sandboxed,
         checkoutOnly,
+        writable,
       })
     },
     clearEnvironment: (input: { sessionID: string }) => {

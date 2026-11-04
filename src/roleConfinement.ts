@@ -51,8 +51,12 @@ const PROBE_START_FAILURE_CODES: ReadonlySet<string> = new Set([
 /** The program a sandbox probe runs inside the view it names: it exits 0 when bubblewrap can make that view. */
 const PROBE_PROGRAM = "/bin/true"
 
-/** The bubblewrap words every role sandbox starts with: the whole filesystem bound writable, then each view's words. */
-const BWRAP_PREFIX = "bwrap --dev-bind / /"
+/**
+ * The bubblewrap words every role sandbox starts with: the whole filesystem bound read-only, with a fresh
+ * `/dev` so the device nodes stay writable, then each view's words. A view binds back only the trees it
+ * writes (its checkout, Git directories, build directory and declared toolchains), so nothing else is writable.
+ */
+const BWRAP_PREFIX = "bwrap --ro-bind / / --dev /dev"
 
 /** The bubblewrap words giving a shell its own process namespace and `/proc`, which only its own processes show. */
 const PROCESS_NAMESPACE_WORDS: readonly string[] = ["--unshare-pid", "--proc", "/proc"]
@@ -195,57 +199,83 @@ export interface ConfinementMask {
 }
 
 /**
- * `command` rewritten to run under bubblewrap with the repository bound
- * read-only, the role's checkout writable again and the shared Git directory
- * read-only, so no ref, object or config is writable from a linked role. A role
- * whose worktree has its own Git directory may write that directory alone. For
- * a main working tree the shared directory stays writable: through its checkout
- * when it lies inside it, else bound on its own (see bashWritesSharedGit). Everything outside the
- * repository keeps its normal access. A mask that holds the checkout or its Git
- * directory is applied before their binds, so the role still reaches its own
- * checkout through it; every other mask is applied after the binds, so it hides
- * its path even inside a writable tree. The shell also gets its own process
- * namespace and `/proc` (PROCESS_NAMESPACE_WORDS), so no process outside it is
- * visible, and its memory, environment and descriptors cannot be read.
+ * What a sandboxed shell may write beyond its role's own trees, all else being read-only: `writable` trees
+ * (the build directory and the declared toolchains' writable trees) bound back writable, `held` paths bound
+ * read-only again inside them (a pinned host program), and `scratch`, the process temporary directory, shown
+ * as an empty private tmpfs. The scratch directory lies inside a writable tree, so its tmpfs is mounted after
+ * those binds.
+ */
+export interface WritableScope {
+  writable: readonly string[]
+  held?: readonly string[]
+  scratch?: string
+}
+
+/** A sandboxed shell's scope: what it may write, and the protected-state `masks` it must not reach. */
+export interface ConfinedShellScope extends WritableScope {
+  masks?: readonly ConfinementMask[]
+}
+
+/** The scope of a sandboxed shell that may write nothing but its role's own trees. */
+export const NO_WRITABLE_SCOPE: ConfinedShellScope = { writable: [] }
+
+/** The bubblewrap words of a scope's writable, held and scratch parts, in the order they must be mounted. */
+function writableScopeWords(scope: WritableScope): string[] {
+  const writable = scope.writable.flatMap((path) => ["--bind", path, path])
+  const held = (scope.held ?? []).flatMap((path) => ["--ro-bind", path, path])
+  const scratch = scope.scratch === undefined ? [] : ["--tmpfs", scope.scratch]
+  return [...writable, ...held, ...scratch].map(shellQuote)
+}
+
+/**
+ * `command` rewritten to run under bubblewrap with the whole repository read-only, the role's checkout
+ * writable again and the shared Git directory read-only, so no ref, object or config is writable from a
+ * linked role. A role whose worktree has its own Git directory may write that directory alone. For a main
+ * working tree the shared directory stays writable: through its checkout when it lies inside it, else bound
+ * on its own (see bashWritesSharedGit). The `scope` binds back the build directory and toolchains and gives
+ * the process temporary directory a private tmpfs; everything else outside the role's trees is read-only.
+ * A mask that holds the checkout or its Git directory is applied before their binds, so the role still
+ * reaches its own checkout through it; every other mask is applied after the binds, so it hides its path
+ * even inside a writable tree. The shell also gets its own process namespace and `/proc`
+ * (PROCESS_NAMESPACE_WORDS), so no process outside it is visible, and its memory, environment and
+ * descriptors cannot be read.
  */
 export function confinedCommand(
   command: string,
   shell: string,
   confinement: Confinement,
-  masks: readonly ConfinementMask[] = [],
+  scope: ConfinedShellScope = NO_WRITABLE_SCOPE,
 ): string {
   const { repository } = confinement
   const repositoryBind = ["--ro-bind", repository, repository].map(shellQuote)
-  const { before, after } = confinementMaskWords(confinement, masks)
+  const { before, after } = confinementMaskWords(confinement, scope.masks ?? [])
   const namespace = PROCESS_NAMESPACE_WORDS.map(shellQuote)
   const words = [
     ...namespace,
     ...repositoryBind,
     ...before,
     ...roleTreeBinds(confinement),
+    ...writableScopeWords(scope),
     ...after,
   ].join(" ")
   return sandboxedShell(words, shell, command)
 }
 
 /**
- * What a checkout-only shell hides, keeps writable and keeps readable: `hidden` roots behind a tmpfs,
- * then `readable` paths bound read-only and `writable` ones (the build directory and toolchains)
- * bound back writable, after which the role's own trees are bound, and `held` paths bound read-only
- * again, so they stay read-only inside a writable tree.
+ * What a checkout-only shell hides and keeps readable: `hidden` roots behind a tmpfs and `readable` paths
+ * bound read-only. Its writable, held and scratch parts are a WritableScope, and `masks` are the protected
+ * state the shell must not reach.
  */
-export interface CheckoutOnlyShellScope {
+export interface CheckoutOnlyShellScope extends ConfinedShellScope {
   hidden: readonly string[]
-  writable: readonly string[]
   readable?: readonly string[]
-  held?: readonly string[]
-  masks?: readonly ConfinementMask[]
 }
 
 /**
- * `command` rewritten for a checkout-only role: bubblewrap shows the system read-write as before but hides every root in
- * `hidden` behind an empty tmpfs, then binds back the role's own trees and the `writable` build directories, applies the
- * protected-state `masks` as confinedCommand does, and gives the shell its own process namespace and `/proc`.
+ * `command` rewritten for a checkout-only role: bubblewrap shows the system read-only, hides every root in
+ * `hidden` behind an empty tmpfs, then binds back the role's own trees and the `scope`'s writable build
+ * directories and toolchains, applies the protected-state `masks` as confinedCommand does, and gives the
+ * shell its own process namespace and `/proc`.
  */
 export function checkoutOnlyCommand(
   command: string,
@@ -258,15 +288,12 @@ export function checkoutOnlyCommand(
     ...scope.hidden.flatMap((root) => ["--tmpfs", root]),
     ...(scope.readable ?? []).flatMap((path) => ["--ro-bind", path, path]),
   ].map(shellQuote)
-  const builds = scope.writable.flatMap((path) => ["--bind", path, path]).map(shellQuote)
-  const held = (scope.held ?? []).flatMap((path) => ["--ro-bind", path, path]).map(shellQuote)
   const { before, after } = confinementMaskWords(confinement, scope.masks ?? [])
   const all = [
     ...words,
     ...before,
     ...roleTreeBinds(confinement),
-    ...builds,
-    ...held,
+    ...writableScopeWords(scope),
     ...after,
   ].join(" ")
   return sandboxedShell(all, shell, command)
@@ -330,7 +357,7 @@ export function sandboxProbeCommand(words: readonly string[]): string {
  * process namespace and `/proc`, so a host that can build the namespace but not the mount fails here.
  */
 export function plainSandboxProbeCommand(): string {
-  return sandboxProbeCommand([...PROCESS_NAMESPACE_WORDS, "--ro-bind", "/", "/"])
+  return sandboxProbeCommand([...PROCESS_NAMESPACE_WORDS])
 }
 
 /**

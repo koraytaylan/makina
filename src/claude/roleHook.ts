@@ -16,6 +16,7 @@ import {
   checkoutOnlySandboxAvailable,
   checkoutOnlyShellScope,
   confinesToCheckout,
+  roleWritableScope,
 } from "../roleCheckoutOnly.ts"
 import {
   type Confinement,
@@ -212,7 +213,8 @@ async function roleShellCommand(
   if (!(await sandboxAvailable(confinement.checkout))) {
     return undefined
   }
-  return confinedCommand(command, BASH_PROGRAM, confinement, masks)
+  const { scope } = await roleWritableScope(confinement, processEnvironment)
+  return confinedCommand(command, BASH_PROGRAM, confinement, { ...scope, masks })
 }
 
 /**

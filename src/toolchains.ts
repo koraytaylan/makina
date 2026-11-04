@@ -73,9 +73,16 @@ const CARGO_HOMES: readonly ToolchainHome[] = [
   ["CARGO_HOME", ".cargo"],
   ["RUSTUP_HOME", ".rustup"],
 ]
-const GO_HOMES: readonly ToolchainHome[] = [["GOPATH", "go"]]
+// Go writes its module cache under GOPATH and its build cache under ~/.cache, which is a shared container
+// a sandbox binds only alone, so the build cache is named as a home of its own.
+const GO_HOMES: readonly ToolchainHome[] = [
+  ["GOPATH", "go"],
+  ["GOCACHE", join(".cache", "go-build")],
+]
 const BUN_HOMES: readonly ToolchainHome[] = [["BUN_INSTALL", ".bun"]]
 const NVM_HOMES: readonly ToolchainHome[] = [["NVM_DIR", ".nvm"]]
+// npm writes its package cache under ~/.npm, outside any toolchain tree.
+const NPM_HOMES: readonly ToolchainHome[] = [["NPM_CONFIG_CACHE", ".npm"]]
 
 /**
  * Every toolchain data home a checkout-only shell keeps beyond the `PATH`, in the order its binds are
@@ -86,6 +93,7 @@ const TOOLCHAIN_HOMES: readonly ToolchainHome[] = [
   ...GO_HOMES,
   ...BUN_HOMES,
   ...NVM_HOMES,
+  ...NPM_HOMES,
 ]
 
 /**
@@ -101,7 +109,7 @@ const PROGRAM_HOMES: ReadonlyMap<string, readonly ToolchainHome[]> = new Map([
   ["bunx", BUN_HOMES],
   ...["node", "npm", "npx", "corepack"].map((name): [string, readonly ToolchainHome[]] => [
     name,
-    NVM_HOMES,
+    [...NVM_HOMES, ...NPM_HOMES],
   ]),
 ])
 

@@ -224,7 +224,9 @@ test("the toolchain data homes a checkout-only shell keeps are one table, named 
     ["CARGO_HOME", ".cargo"],
     ["RUSTUP_HOME", ".rustup"],
     ["GOPATH", "go"],
+    ["GOCACHE", ".cache/go-build"],
     ["BUN_INSTALL", ".bun"],
     ["NVM_DIR", ".nvm"],
+    ["NPM_CONFIG_CACHE", ".npm"],
   ])
 })

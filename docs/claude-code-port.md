@@ -180,16 +180,20 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      hard link it cannot resolve is caught by the start check. The screen's misses
      are therefore closed by the enforced mechanisms, not by more matching. Its
      limits are described in that module and are not claims of the design.
-   - open limit, with its reason kept here: a Bash call may
-     write outside the repository, under the whole-filesystem bind (caches, `/tmp`
-     and the like), as before. A file of the plugin's code that has a second name
-     in such a writable path is not checked, since the code's link counts are
-     normal here (its `node_modules` are hard links of Bun's install cache, so a
-     count cannot tell a second name apart), and the role could read or write the
-     code through that name. Protected role state is checked, so no state file can
-     be reached this way. Closing the code case needs a read-only host with
-     declared writable trees, a change to every toolchain's writable set, and is a
-     decision for the owner.
+   - write boundary: the shell's root is read-only (`--ro-bind / /`), so a Bash
+     call writes only the role's checkout, its Git directory, its build directory,
+     the writable trees of the plan's declared toolchains, the GnuPG home when Git
+     signs, and a private tmpfs over its `TMPDIR` (`src/roleConfinement.ts`,
+     `src/roleCheckoutOnly.ts`). Caches and `/tmp` outside those trees are read-only.
+   - open limit, with its reason kept here: a file of the plugin's dependency tree
+     (`node_modules`, which Bun links from its install cache) has a second name in
+     the writable Bun cache (`BUN_INSTALL`, a declared toolchain's tree), so a role
+     can write that file through the second name. The start check cannot see such a
+     name, since the link counts of these files are normal, and the plugin's own
+     source files are not hard-linked. Protected role state is still checked, so no
+     state file is reached this way. Closing it needs a decision: a read-only Bun
+     cache, which blocks a role's `bun install`, or a private cache per role. Blocker:
+     owner decision.
    - over-refusal by design, not a protection gap: a name that begins with a
      protected path's name (for example a sibling `<state>-notes` directory) is
      refused with it, because the screen rejoins split words without a tail check.

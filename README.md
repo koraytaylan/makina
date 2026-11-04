@@ -913,7 +913,7 @@ Check that it can create its sandbox for your user with the exact probe Makina
 runs:
 
 ```sh
-bwrap --dev-bind / / --unshare-pid --proc /proc --ro-bind / / -- /bin/true && echo sandbox available
+bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc -- /bin/true && echo sandbox available
 ```
 
 If the probe fails although `bwrap` is installed, the host forbids the
@@ -1134,11 +1134,13 @@ Two mechanisms enforce it:
   nothing installed.
 - **Shell commands.** With bubblewrap (required on Claude Code, see
   [Recommended: bubblewrap](#recommended-bubblewrap)), each role shell command
-  runs as `bwrap --dev-bind / / --unshare-pid --proc /proc --ro-bind <repository>
+  runs as `bwrap --ro-bind / / --dev /dev --unshare-pid --proc /proc --ro-bind <repository>
   … --bind <checkout> … --ro-bind <shared Git directory> … --bind <checkout's Git
-  directory> … --die-with-parent -- <shell> -c <command>`: the whole filesystem stays as it
-  was except that the repository is mounted read-only with the role's checkout
-  writable again. For a linked worktree the shared Git directory (`.git`, or
+  directory> … --bind <build directory> … --bind <toolchain> … --tmpfs <TMPDIR>
+  … --die-with-parent -- <shell> -c <command>`: the whole filesystem is read-only,
+  and the only writable trees are the role's checkout, its Git directory, its build
+  directory, the writable trees of the plan's declared toolchains, and a private
+  tmpfs over its `TMPDIR` scratch. For a linked worktree the shared Git directory (`.git`, or
   wherever a separate Git directory keeps it) stays read-only, and only its own
   Git directory (`.git/worktrees/<name>`) is writable again; a write to the shared
   directory fails with `Read-only file system`. Git still reads history, objects
@@ -1149,10 +1151,10 @@ Two mechanisms enforce it:
   (through its checkout when it lies inside it, or by its own bind when it is
   separate), so `git commit` and ref updates work there, while its file tools
   still refuse it.
-  Build
-  directories, `TMPDIR` scratch, package caches and everything else outside the
-  repository stay writable, the shell cannot see other processes, and the network
-  and environment are unchanged.
+  Writes elsewhere, including `/tmp`, system directories and caches outside those
+  trees, fail with `Read-only file system`; a write to `TMPDIR` never reaches the
+  host. The shell cannot see other processes, and the network and environment are
+  unchanged.
 
 On OpenCode, without bubblewrap the shell is not sandboxed. Instead Makina
 fingerprints the main working tree (HEAD plus staged, unstaged and untracked
@@ -1188,11 +1190,11 @@ projects or your home directory:
   absolute pattern elsewhere is refused too. The one exception on OpenCode is
   its own saved tool-output directory, so a role can page through a truncated
   result. The role's rules also carry OpenCode's `external_directory` deny.
-- **Shell commands.** Where a role has a shell, it runs as `bwrap --dev-bind / /
-  --unshare-pid --proc /proc --tmpfs <home> --tmpfs /tmp … --ro-bind
+- **Shell commands.** Where a role has a shell, it runs as `bwrap --ro-bind / /
+  --dev /dev --unshare-pid --proc /proc --tmpfs <home> --tmpfs /tmp … --ro-bind
   <~/.gitconfig> … --bind <checkout> … --ro-bind <shared Git directory> …
   --bind <build directory> … --bind <toolchain> … --die-with-parent -- <shell>
-  -c <command>`: system directories stay visible, but your home, `/home`,
+  -c <command>`: system directories stay visible but read-only, and your home, `/home`,
   `/root`, `/tmp`, `/var/tmp`, `/mnt`, `/media`, `/srv`, `/run/user` and the
   repository's main working tree are empty, and only the checkout, its Git
   directories, its `TMPDIR` build directory, your Git configuration, the trees
@@ -1201,9 +1203,9 @@ projects or your home directory:
   program keeps the tool root of its directory and of its link's target
   (`~/.cargo` for `~/.cargo/bin/cargo`, but only `~/.local/bin` itself for
   `~/.local/bin`) and its known data homes (`RUSTUP_HOME` for the rustup
-  proxies, `GOPATH`, `BUN_INSTALL`, `NVM_DIR`). A run without declared
-  toolchains (an older plan, a repair) keeps every home `PATH` entry's tool
-  root and `CARGO_HOME`, `RUSTUP_HOME`, `GOPATH`, `BUN_INSTALL` and `NVM_DIR`.
+  proxies, `GOPATH`, `GOCACHE` for Go's build cache, `BUN_INSTALL`, `NVM_DIR`,
+  `NPM_CONFIG_CACHE` for npm's cache). A run without declared toolchains (an older
+  plan, a repair) keeps every home `PATH` entry's tool root and those homes.
   A tree that is, holds or lies inside
   OpenCode's, Makina's or Claude Code's own directories, the plugin's code or
   the repository is never bound. A toolchain tree that holds the Bun interpreter
