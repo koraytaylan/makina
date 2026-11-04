@@ -7,7 +7,12 @@
 import { asRefusal } from "../errorMessage.ts"
 
 /** Names the role process never inherits: the session marker and the API key. */
-const SCRUBBED_NAMES: ReadonlySet<string> = new Set(["CLAUDECODE", "ANTHROPIC_API_KEY", "CDPATH", "OLDPWD"])
+const SCRUBBED_NAMES: ReadonlySet<string> = new Set([
+  "CLAUDECODE",
+  "ANTHROPIC_API_KEY",
+  "CDPATH",
+  "OLDPWD",
+])
 /** Every Claude Code variable (`CLAUDE_*`) is scrubbed, so a parent session cannot leak into a role. */
 const SCRUBBED_PREFIX = "CLAUDE_"
 /** The variable through which the role-enforcement hook reads its rule file. */

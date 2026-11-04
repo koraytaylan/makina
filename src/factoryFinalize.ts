@@ -15,7 +15,6 @@ import {
 } from "./factoryContext.ts"
 import { runIntegrationRounds } from "./factoryIntegration.ts"
 import { pathPresent } from "./fsPath.ts"
-import { implementInvocation } from "./permissions.ts"
 import {
   branchHead,
   type CleanupStep,
@@ -34,6 +33,7 @@ import {
   WITHOUT_HOOKS,
 } from "./git.ts"
 import { noop } from "./noop.ts"
+import { implementInvocation } from "./permissions.ts"
 import { integrationChecks } from "./planChecks.ts"
 import {
   PLAN_ROLLUP_RECORD,
