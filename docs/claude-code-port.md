@@ -146,19 +146,27 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      The hook refuses a Bash call whose sandbox it cannot create, so no
      unsandboxed command runs and there is no fallback shell.
    - what the sandbox enforces, and by which mechanism:
-     - mount namespace (`src/roleConfinement.ts`): the repository is read-only
-       except the role's checkout, its own Git directory when linked, and, for a
-       main working tree, its shared Git directory through the checkout, as
-       before. Every protected asset is masked: the shared role state root (every
-       bridge token and rules file), the state home, the main session's bridge
-       credential and the plugin's code root. A mask is an empty tmpfs over a
-       directory or `/dev/null` over a file, applied after the role's own binds
-       unless it holds the checkout, so the masked path is not reachable.
-     - process namespace: every role shell runs with `--unshare-pid --proc /proc`,
-       so no other process's memory, environment, descriptors or file tree is
-       reachable through `/proc`, and a process outside the namespace cannot be
-       signalled from it.
-     - hard links (`src/claude/roleHardLinks.ts`): at role start a device and
+     - read-only root with declared writable trees (`src/roleConfinement.ts`,
+       `src/roleCheckoutOnly.ts`): the shell's root is read-only (`--ro-bind / /`,
+       with a fresh `/dev`), so a Bash call writes only the declared writable trees:
+       the role's checkout, its own Git directory when linked, its build directory,
+       the writable trees of the plan's declared toolchains, the GnuPG home when Git
+       signs, and a private tmpfs over its `TMPDIR`. For a main working tree, its
+       shared Git directory is writable through the checkout, as before. A pinned
+       host program inside a writable tree stays read-only, so the rest of that tree
+       stays writable. Caches and `/tmp` outside those trees are read-only.
+     - mount masks (`src/roleConfinement.ts`): every protected asset is masked: the
+       shared role state root (every bridge token and rules file), the state home,
+       the main session's bridge credential and the plugin's code root. A mask is an
+       empty tmpfs over a directory or `/dev/null` over a file, applied after the
+       role's own binds unless it holds the checkout, so the masked path is not
+       reachable.
+     - pid namespace (`src/roleConfinement.ts`): every role shell runs with
+       `--unshare-pid --proc /proc`, so no other process's memory, environment,
+       descriptors or file tree is reachable through `/proc`, and a process outside
+       the namespace cannot be signalled from it.
+     - start check over the declared writable trees (`src/claude/roleHardLinks.ts`,
+       run from `src/claude/roleProcessStart.ts`): at role start a device and
        inode walk covers every tree the role's shell can write: its checkout, its
        Git directories, the build directory, the writable trees of its declared
        toolchains and the signing home (`roleWritableScope`), and the shared Git
@@ -186,12 +194,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      hard link it cannot resolve is caught by the start check. The screen's misses
      are therefore closed by the enforced mechanisms, not by more matching. Its
      limits are described in that module and are not claims of the design.
-   - write boundary: the shell's root is read-only (`--ro-bind / /`), so a Bash
-     call writes only the role's checkout, its Git directory, its build directory,
-     the writable trees of the plan's declared toolchains, the GnuPG home when Git
-     signs, and a private tmpfs over its `TMPDIR` (`src/roleConfinement.ts`,
-     `src/roleCheckoutOnly.ts`). Caches and `/tmp` outside those trees are read-only.
-   - open decision, with its reason kept here: the plugin's dependency tree
+   - open limit, with its reason kept here: the plugin's dependency tree
      (`node_modules`, which Bun links from its install cache) is hard-linked into the
      Bun install cache (`~/.bun/install/cache`), and that cache is a writable toolchain
      tree whenever a role's declared toolchains or the default home list include Bun.
