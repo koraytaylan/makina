@@ -145,6 +145,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      message otherwise. A checkout-only role is probed for its checkout-only view.
      The hook refuses a Bash call whose sandbox it cannot create, so no
      unsandboxed command runs and there is no fallback shell.
+     A role shell cannot start a nested bubblewrap: inside a role sandbox, `bwrap`
+     refuses with `No permissions to create a new namespace` (checked on this host
+     with `bwrap ... -- bwrap ... -- /bin/true`). Repository tests therefore run
+     host-side through `makina_verify`, whose gates run through the host's
+     `runShell` (`src/gates.ts`), and never inside a role shell.
    - what the sandbox enforces, and by which mechanism:
      - read-only root with declared writable trees (`src/roleConfinement.ts`,
        `src/roleCheckoutOnly.ts`): the shell's root is read-only (`--ro-bind / /`,
@@ -202,14 +207,14 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      names) is read-only in every role shell (`readOnlyToolchainCaches` in `src/toolchains.ts`): roles do not install dependencies, and a
      write there would change every file hard-linked to it. The start check excludes it, as it does
      every held path.
-   - open limit, with its reason kept here: a checkout whose dependencies Bun hard-links from that
-     cache shares their inodes with the plugin's own `node_modules` when the plugin is linked the same
-     way. Its names are then second names for protected code in a writable tree, so the start refuses
-     it plainly and writes no state. This is the enforced outcome: a role could otherwise write a
-     dependency the plugin runs. Measured on this repository, a Bun-installed checkout is refused, and
-     the same checkout installed with `bun install --backend copyfile` starts. Making role starts work
-     on Bun-linked checkouts needs an owner decision (the install backend the checkouts and the plugin
-     use). Blocker: owner decision.
+   - install requirement for role checkouts: Bun's default `hardlink` backend links a checkout's
+     dependency files to its cache. When such a file shares an inode with the plugin's own code, which
+     happens when the plugin itself was installed with that backend, its names are second names for
+     protected code in a writable tree, so the start refuses it plainly and writes no state. The refusal
+     reads `install the checkout's dependencies with bun install --backend copyfile`. A role checkout
+     must therefore be installed with `bun install --backend copyfile`; this repository's own
+     `node_modules` already is, and starts. Checked on 2026-11-04: a hard-linked checkout starts beside
+     a copyfile plugin and is refused beside a hard-linked plugin copy.
    - over-refusal by design, not a protection gap: a name that begins with a
      protected path's name (for example a sibling `<state>-notes` directory) is
      refused with it, because the screen rejoins split words without a tail check.
@@ -349,7 +354,7 @@ Local development uses `claude --plugin-dir .`.
 Each phase is one verified, committed group. OpenCode stays green throughout.
 Phases 0 to 3 are committed and Phase 3 is closed: its remaining items are the platform
 limits listed under Known gaps, accepted as documented. Phases 4 and 5 are closed (see docs/phase4-design.md and
-docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS.md, and the approved constitution change. A Claude Code role requires bubblewrap: without it the role does not start, and its Bash never runs. The confinement section lists what the sandbox and the start checks enforce and the one limit that remains.
+docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS.md, and the approved constitution change. A Claude Code role requires bubblewrap: without it the role does not start, and its Bash never runs. The confinement section lists what the sandbox and the start checks enforce, and the install requirement for role checkouts (`bun install --backend copyfile`).
 
 0. **Spike** (throwaway, outside the repo): prove every **spike** item and each
    of the following on 2.1.312.

@@ -940,6 +940,17 @@ screen is an early refusal, not a boundary: bubblewrap masks the same paths for
 every command that passes it, and a path computed at run time, or one a script the
 command runs names, is stopped only by that mask.
 
+A Claude Code role's checkout must be installed with `bun install --backend copyfile`.
+Bun's default `hardlink` backend links dependency files to its cache, and when one of
+them shares an inode with the plugin's own code (the plugin was installed with that
+backend too), the role does not start. The refusal reads `install the checkout's
+dependencies with bun install --backend copyfile, then start the role again`. This
+repository's own `node_modules` is copyfile-installed and starts.
+
+A role shell cannot start a nested bubblewrap: inside the role's sandbox, `bwrap`
+refuses with `No permissions to create a new namespace`. Repository tests therefore
+run host-side through `makina_verify`, never inside a role shell.
+
 ## Factory config
 
 `.makina/factory.toml` (absent → defaults) is local repository configuration and
