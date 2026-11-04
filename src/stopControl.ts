@@ -86,7 +86,7 @@ function stopOutcome(
     parts.push(`interrupt failed for ${session.label}: ${session.reason}`)
   }
   for (const family of unresolved) {
-    parts.push(`session family unresolved for ${family.label}: ${family.cause}`)
+    parts.push(`sessions that could not be identified for ${family.label}: ${family.cause}`)
   }
   const failures = failedMarkers.length + failedInterrupts.length + unresolved.length
   const successes = requested.length + stopped.length
@@ -284,7 +284,7 @@ function lockDetail(label: string, lockError: string | undefined): string {
 }
 
 function familyDetail(detail: string, familyError: string): string {
-  return `${detail} (session family unresolved: ${familyError})`
+  return `${detail} (sessions could not be identified: ${familyError})`
 }
 
 /**

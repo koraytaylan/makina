@@ -311,13 +311,15 @@ test("a run family the host cannot expand still interrupts the run's invoking se
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain("Run driver (ses-run)")
   expect(h.dialogs[0]?.message).toContain(
-    "0001-a (session family unresolved: unknown session ses-run)",
+    "0001-a (sessions could not be identified: unknown session ses-run)",
   )
   expect(h.interrupts).toEqual(["ses-run"])
   // The run's role sessions could not be identified, so the stop is only partial.
   expect(toast.variant).toBe("error")
   expect(toast.title).toBe("Makina partially stopped")
-  expect(toast.message).toContain("session family unresolved for 0001-a: unknown session ses-run")
+  expect(toast.message).toContain(
+    "sessions that could not be identified for 0001-a: unknown session ses-run",
+  )
 })
 
 test("an unexpandable current session family is named as a partial stop", async () => {
@@ -331,7 +333,7 @@ test("an unexpandable current session family is named as a partial stop", async 
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.message).toContain(
-    "session family unresolved for current session: unknown session ses-a",
+    "sessions that could not be identified for current session: unknown session ses-a",
   )
 })
 
@@ -362,7 +364,7 @@ test("an unreadable checkpoint of a live run is named in the confirmation and ou
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
   expect(h.dialogs[0]?.message).toContain(
-    "0001-a (session family unresolved: refused: invalid factory checkpoint",
+    "0001-a (sessions could not be identified: refused: invalid factory checkpoint",
   )
   // The marker still fails toward stopping even though the run's sessions are unknown.
   expect(await stopRequestReason(h.root, "0001-a")).toBe(
@@ -371,7 +373,7 @@ test("an unreadable checkpoint of a live run is named in the confirmation and ou
   expect(h.interrupts).toEqual(["ses-a"])
   expect(toast.message).toContain("stop requested for 0001-a")
   expect(toast.message).toContain(
-    "session family unresolved for 0001-a: refused: invalid factory checkpoint",
+    "sessions that could not be identified for 0001-a: refused: invalid factory checkpoint",
   )
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
