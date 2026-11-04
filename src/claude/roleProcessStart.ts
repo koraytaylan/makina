@@ -4,7 +4,7 @@
 
 import { mkdir, readdir } from "node:fs/promises"
 import { homedir } from "node:os"
-import { isAbsolute, join } from "node:path"
+import { dirname, isAbsolute, join } from "node:path"
 import { env as processEnvironment } from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import {
@@ -17,6 +17,7 @@ import {
   writeFileAtomic,
 } from "../fsPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
+import { inPathTree } from "../planPaths.ts"
 import { isPlainRecord } from "../record.ts"
 import { roleWritableScope } from "../roleCheckoutOnly.ts"
 import { ownWritableTrees } from "../roleConfinement.ts"
@@ -280,12 +281,42 @@ async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
 }
 
 /**
- * Refuses the start of `spec` when a writable tree the role can reach holds a second name for a file of its protected
+ * The refusal for a writable tree of `check` (roleWritableScope's trees and the role's own) that is the filesystem root,
+ * holds the home directory or holds a protected path (role state or the plugin's code): the role's shell would then
+ * write the home or protected state itself, whatever the masks hide. Undefined when no writable tree does.
+ */
+export function writableTreeRefusal(check: LinkCheck, home: string): string | undefined {
+  for (const tree of check.writableTrees) {
+    if (dirname(tree) === tree) {
+      return asRefusal(
+        `${tree} is the filesystem root, which a role may not write, so the role does not start`,
+      )
+    }
+    if (inPathTree(home, tree)) {
+      return asRefusal(
+        `writable tree ${tree} holds the home directory ${home}, which a role may not write, so the role does not start`,
+      )
+    }
+    const protectedPath = check.protectedPaths.find((path) => inPathTree(path, tree))
+    if (protectedPath !== undefined) {
+      return asRefusal(
+        `writable tree ${tree} holds protected path ${protectedPath}, which a role may not write, so the role does not start`,
+      )
+    }
+  }
+  return undefined
+}
+
+/**
+ * Refuses the start of `spec` when a writable tree is the filesystem root, holds the home directory or protected state
+ * (writableTreeRefusal), or when a writable tree the role can reach holds a second name for a file of its protected
  * state or for its plugin code, or a file of role state has a name the check cannot see (roleHardLinks.ts). The check
  * reads only the trees, so a refused start writes nothing.
  */
-async function requireUnlinkedState(spec: RoleSpec): Promise<void> {
-  const refusal = await hardLinkRefusal(await linkCheckOf(spec))
+async function requireSafeWritableTrees(spec: RoleSpec): Promise<void> {
+  const check = await linkCheckOf(spec)
+  const home = await canonicalPath(spec.env.HOME || homedir())
+  const refusal = writableTreeRefusal(check, home) ?? (await hardLinkRefusal(check))
   if (refusal !== undefined) {
     throw new Error(refusal)
   }
@@ -318,10 +349,10 @@ export async function startSession(
   // The role's HOME is its own when it names one; the child inherits the host's otherwise.
   const configuredHome: string | undefined = spec.env.HOME
   const resuming = await transcriptPersisted(spec.sessionId, configuredHome ?? homedir())
-  // A name for a file of protected state that the role could reach (a checkout name, or one in any writable tree)
-  // would let the role change or read that state, so the start is refused here, after the record and transcript
-  // checks and before any state is written.
-  await requireUnlinkedState(spec)
+  // A writable tree that is the root, the home or protected state, or a name for a file of protected state that the
+  // role could reach (a checkout name, or one in any writable tree), would let the role change or read that state,
+  // so the start is refused here, after the record and transcript checks and before any state is written.
+  await requireSafeWritableTrees(spec)
   await mkdir(spec.stateDir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const paths = stateFiles(spec.stateDir)
   await writeFileAtomic(paths.mcp, JSON.stringify(flags.mcpConfig), { mode: PRIVATE_FILE_MODE })

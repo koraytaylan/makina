@@ -1143,7 +1143,9 @@ Two mechanisms enforce it:
   tmpfs over its `TMPDIR` scratch. A toolchain's bin directory and a pinned host
   program stay read-only wherever they lie in one of those trees, so a role cannot
   overwrite a program the host runs, and Bun's install cache (`~/.bun/install`) is
-  read-only, since roles do not install dependencies. For a linked worktree the shared Git directory (`.git`, or
+  read-only, since roles do not install dependencies. A Claude Code role does not start
+  when one of those writable trees is the filesystem root, holds the home directory or
+  holds Makina's protected state or plugin code, and the refusal names that tree. For a linked worktree the shared Git directory (`.git`, or
   wherever a separate Git directory keeps it) stays read-only, and only its own
   Git directory (`.git/worktrees/<name>`) is writable again; a write to the shared
   directory fails with `Read-only file system`. Git still reads history, objects

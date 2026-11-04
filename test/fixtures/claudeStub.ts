@@ -6,6 +6,7 @@
  * start the stub.
  */
 
+import { mkdirSync } from "node:fs"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
@@ -42,18 +43,22 @@ export async function writeClaudeLauncher(directory: string, prelude = ""): Prom
 }
 
 /**
- * A spec whose state directory and checkout live under `root`; the stub reports `root` as the cwd. Its
- * HOME is `root/home`, so the transcripts a start looks for are the test's own.
+ * A spec whose state directory and checkout live under `root`; the checkout is `root/checkout`, which the stub reports as
+ * the cwd. Its HOME is `root/home` and lies outside the checkout, as a real role's home does: an unconfined role's
+ * checkout is its only writable tree, so a checkout that held the home would be refused at start. The transcripts a
+ * start looks for are the test's own.
  */
 export function stubSpec(
   root: string,
   sessionId: string,
   { env = {}, ...overrides }: Partial<RoleSpec> = {},
 ): RoleSpec {
+  const checkout = join(root, "checkout")
+  mkdirSync(checkout, { recursive: true })
   return {
     sessionId,
     title: "stub role",
-    cwd: root,
+    cwd: checkout,
     pin: { model: "haiku", effort: "low" },
     rules: [],
     env: { [HOME_VARIABLE]: join(root, "home"), ...env },

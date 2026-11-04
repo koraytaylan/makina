@@ -88,7 +88,7 @@ test("a launched role gets the flags, checkout and scrubbed environment its spec
   const role = createRoleProcessFactory(() => stubFlags())(executable)
   await within(startRole(role, spec, NO_SIGNAL), "start")
   const launch = await launchRecord(join(root, recordPath))
-  expect(launch.cwd).toBe(root)
+  expect(launch.cwd).toBe(spec.cwd)
   expect(launch.argv).toEqual(
     expect.arrayContaining([
       "-p",

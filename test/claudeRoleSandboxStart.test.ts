@@ -122,10 +122,12 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", ()
     await link(secret, join(directory, "leak"))
     const api = engine(directory, MAIN_SESSION)
     // The role's build directory and home are its own fixtures, so the writable trees the start walks are the checkout,
-    // that build directory and the toolchain homes under that empty home, not this host's caches.
+    // that build directory and the toolchain homes under that empty home, not this host's caches. The home lies outside
+    // the build directory: a writable tree that held it would be refused before the hard-link check.
     const build = await realpath(await scratch())
+    const home = join(await realpath(await scratch()), "home")
     const sessionId = await environmentedRole(api, directory, join(build, "scratch"), {
-      HOME: join(build, "home"),
+      HOME: home,
     })
     const failure = await failureTextOf(
       api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }),

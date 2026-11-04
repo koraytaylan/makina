@@ -166,6 +166,9 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
        `--unshare-pid --proc /proc`, so no other process's memory, environment,
        descriptors or file tree is reachable through `/proc`, and a process outside
        the namespace cannot be signalled from it.
+     - writable-tree check (`writableTreeRefusal` in `src/claude/roleProcessStart.ts`): a writable tree
+       that is the filesystem root, holds the home directory or holds protected state or the plugin's code
+       refuses the start, plainly and before the hard-link walk, since the shell would write that tree itself.
      - start check over the declared writable trees (`src/claude/roleHardLinks.ts`,
        run from `src/claude/roleProcessStart.ts`): at role start a device and
        inode walk covers every tree the role's shell can write: its checkout, its
