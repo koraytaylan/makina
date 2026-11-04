@@ -10,6 +10,7 @@ import {
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "../src/commandText.ts"
+import { DEPENDS_ON_KEY, MERGED_AS_KEY, SETUP_CHECKS_KEY } from "../src/externalKeys.ts"
 import {
   approveCommandPrefixPattern,
   commandArgument,
@@ -132,7 +133,7 @@ test("an unlistable plan directory, top-level or nested, shares the unreadable m
 test("loads a valid plan and validates the DAG", async () => {
   const planDir = await makePlan([
     TASK("0101-a.md", "a"),
-    TASK("0102-b.md", "b", { depends_on: "[a]" }),
+    TASK("0102-b.md", "b", { [DEPENDS_ON_KEY]: "[a]" }),
   ])
   const plan = await loadPlan(planDir)
   expect(plan.slug).toBe("0001-test")
@@ -229,8 +230,8 @@ describe("shared mutation paths", () => {
     ["reverse", "[b]", "[]"],
   ])("accepts direct ordering in %s file order", async (_order, aDeps, bDeps) => {
     const planDir = await makePlan([
-      sharedTask("a", { depends_on: aDeps }),
-      sharedTask("b", { depends_on: bDeps }),
+      sharedTask("a", { [DEPENDS_ON_KEY]: aDeps }),
+      sharedTask("b", { [DEPENDS_ON_KEY]: bDeps }),
     ])
     expect((await validatePlan(planDir)).issues).toEqual([])
   })
@@ -238,16 +239,16 @@ describe("shared mutation paths", () => {
   test("accepts transitive ordering", async () => {
     const planDir = await makePlan([
       sharedTask("a"),
-      TASK("0102-b.md", "b", { depends_on: "[a]" }),
-      sharedTask("c", { depends_on: "[b]" }),
+      TASK("0102-b.md", "b", { [DEPENDS_ON_KEY]: "[a]" }),
+      sharedTask("c", { [DEPENDS_ON_KEY]: "[b]" }),
     ])
     expect((await validatePlan(planDir)).issues).toEqual([])
   })
 
   test("rejects unordered claims even for completed tasks", async () => {
     const planDir = await makePlan([
-      sharedTask("a", { status: "done", merged_as: '"abc123"' }),
-      sharedTask("b", { status: "done", merged_as: '"def456"' }),
+      sharedTask("a", { status: "done", [MERGED_AS_KEY]: '"abc123"' }),
+      sharedTask("b", { status: "done", [MERGED_AS_KEY]: '"def456"' }),
     ])
     expect((await validatePlan(planDir)).issues).toEqual([
       "tasks 'a' and 'b' both claim 'src/shared.rs' — two intern tasks may not list the same non-lockfile mutation path; sequence them with depends_on or split",
@@ -257,21 +258,21 @@ describe("shared mutation paths", () => {
   test("a shared prerequisite does not order sibling claims", async () => {
     const planDir = await makePlan([
       TASK("0101-base.md", "base"),
-      sharedTask("a", { depends_on: "[base]" }),
-      sharedTask("b", { depends_on: "[base]" }),
+      sharedTask("a", { [DEPENDS_ON_KEY]: "[base]" }),
+      sharedTask("b", { [DEPENDS_ON_KEY]: "[base]" }),
     ])
     expect((await validatePlan(planDir)).issues).toHaveLength(1)
   })
 
   test("invalid dependency graphs still fail closed", async () => {
     const cycle = await makePlan([
-      sharedTask("a", { depends_on: "[b]" }),
-      sharedTask("b", { depends_on: "[a]" }),
+      sharedTask("a", { [DEPENDS_ON_KEY]: "[b]" }),
+      sharedTask("b", { [DEPENDS_ON_KEY]: "[a]" }),
     ])
     await expect(loadPlan(cycle)).rejects.toThrow(CYCLE_ISSUE)
     const unknown = await makePlan([
-      sharedTask("a", { depends_on: "[nope]" }),
-      sharedTask("b", { depends_on: "[a]" }),
+      sharedTask("a", { [DEPENDS_ON_KEY]: "[nope]" }),
+      sharedTask("b", { [DEPENDS_ON_KEY]: "[a]" }),
     ])
     await expect(loadPlan(unknown)).rejects.toThrow(UNKNOWN_DEPENDENCY_ISSUE)
   })
@@ -299,14 +300,14 @@ test("refuses missing architecture declarations", async () => {
 
 test("refuses cycles", async () => {
   const planDir = await makePlan([
-    TASK("0101-a.md", "a", { depends_on: "[b]" }),
-    TASK("0102-b.md", "b", { depends_on: "[a]" }),
+    TASK("0101-a.md", "a", { [DEPENDS_ON_KEY]: "[b]" }),
+    TASK("0102-b.md", "b", { [DEPENDS_ON_KEY]: "[a]" }),
   ])
   await expect(loadPlan(planDir)).rejects.toThrow(CYCLE_ISSUE)
 })
 
 test("refuses unknown dependencies and duplicate ids", async () => {
-  const planDir = await makePlan([TASK("0101-a.md", "a", { depends_on: "[nope]" })])
+  const planDir = await makePlan([TASK("0101-a.md", "a", { [DEPENDS_ON_KEY]: "[nope]" })])
   await expect(loadPlan(planDir)).rejects.toThrow(UNKNOWN_DEPENDENCY_ISSUE)
   const planDir2 = await makePlan([TASK("0101-a.md", "a"), TASK("0102-a.md", "a")])
   await expect(loadPlan(planDir2)).rejects.toThrow(DUPLICATE_TASK_ID_ISSUE)
@@ -334,10 +335,12 @@ test("refuses filename/frontmatter id mismatch and bad status", async () => {
 })
 
 test("done tasks must carry merged_as; missing or doubled Done when refused", async () => {
-  const planDir = await makePlan([TASK("0101-a.md", "a", { status: "done", merged_as: '""' })])
+  const planDir = await makePlan([
+    TASK("0101-a.md", "a", { status: "done", [MERGED_AS_KEY]: '""' }),
+  ])
   await expect(loadPlan(planDir)).rejects.toThrow(MERGED_AS_ISSUE)
   const planDir2 = await makePlan([
-    TASK("0101-a.md", "a", { status: "done", merged_as: '"abc123"' }),
+    TASK("0101-a.md", "a", { status: "done", [MERGED_AS_KEY]: '"abc123"' }),
   ])
   const plan = await loadPlan(planDir2)
   expect(plan.tasks[0].status).toBe("done")
@@ -353,17 +356,17 @@ test("done tasks must carry merged_as; missing or doubled Done when refused", as
 
 test("landed task updates record done and a quoted landing commit that reads back exactly", () => {
   const oid = "ab".repeat(SHA1_HEX_BYTES)
-  expect(landedTaskUpdates(oid)).toEqual({ status: "done", merged_as: `"${oid}"` })
+  expect(landedTaskUpdates(oid)).toEqual({ status: "done", [MERGED_AS_KEY]: `"${oid}"` })
   const text = `---\nid: a\nstatus: todo\nmerged_as: ""\n---\n# body\n`
   const next = withFrontmatter(text, landedTaskUpdates(oid))
   expect(next).toBe(`---\nid: a\nstatus: done\nmerged_as: "${oid}"\n---\n# body\n`)
-  expect(readFrontmatter(next)?.meta).toMatchObject({ status: "done", merged_as: oid })
+  expect(readFrontmatter(next)?.meta).toMatchObject({ status: "done", [MERGED_AS_KEY]: oid })
 })
 
 describe("frontmatter updates", () => {
   test("updates fields in place", () => {
     const text = `---\nid: a\nstatus: todo\nmerged_as: ""\n---\n# body\n`
-    const next = withFrontmatter(text, { status: "done", merged_as: '"abc"' })
+    const next = withFrontmatter(text, { status: "done", [MERGED_AS_KEY]: '"abc"' })
     expect(next).toContain("status: done")
     expect(next).toContain('merged_as: "abc"')
     expect(next).not.toContain("status: todo")
@@ -373,7 +376,7 @@ describe("frontmatter updates", () => {
     const check = "printf $'a\\n' && echo $$ $& $` done"
     const body = "# body with $' and $$\n"
     const text = `---\nid: a\nstatus: todo\nchecks: [{name: unit, command: "${check}"}]\n---\n${body}`
-    const next = withFrontmatter(text, { status: "done", merged_as: '"$&$$"' })
+    const next = withFrontmatter(text, { status: "done", [MERGED_AS_KEY]: '"$&$$"' })
     expect(next).toBe(
       `---\nid: a\nstatus: done\nchecks: [{name: unit, command: "${check}"}]\nmerged_as: "$&$$"\n---\n${body}`,
     )
@@ -409,7 +412,7 @@ describe("frontmatter updates", () => {
     expect(withFrontmatter(text, { status: "done" })).toBe(
       "---\r\nid: x\r\nstatus: done\r\n---\r\nbody\r\n",
     )
-    expect(withFrontmatter(text, { merged_as: '"abc"' })).toBe(
+    expect(withFrontmatter(text, { [MERGED_AS_KEY]: '"abc"' })).toBe(
       '---\r\nid: x\r\nstatus: todo\r\nmerged_as: "abc"\r\n---\r\nbody\r\n',
     )
   })
@@ -425,7 +428,7 @@ test("a block-less document gains one host-shaped block in its own line ending",
   expect(withFrontmatterBlock("# T\nbody\n", { status: "done" }, "\n")).toBe(
     "---\nstatus: done\n---\n# T\nbody\n",
   )
-  expect(withFrontmatterBlock("# T\r\n", { status: "done", merged_as: '"a"' }, "\r\n")).toBe(
+  expect(withFrontmatterBlock("# T\r\n", { status: "done", [MERGED_AS_KEY]: '"a"' }, "\r\n")).toBe(
     '---\r\nstatus: done\r\nmerged_as: "a"\r\n---\r\n# T\r\n',
   )
   expect(withFrontmatterBlock("# T\n", {}, "\n")).toBe("# T\n")
@@ -589,9 +592,9 @@ describe("unreadable plan inputs are issues, not exceptions", () => {
 
 test("a cycle reports only its members, once", async () => {
   const planDir = await makePlan([
-    TASK("0101-c.md", "c", { depends_on: "[a]" }),
-    TASK("0102-a.md", "a", { depends_on: "[b]" }),
-    TASK("0103-b.md", "b", { depends_on: "[a]" }),
+    TASK("0101-c.md", "c", { [DEPENDS_ON_KEY]: "[a]" }),
+    TASK("0102-a.md", "a", { [DEPENDS_ON_KEY]: "[b]" }),
+    TASK("0103-b.md", "b", { [DEPENDS_ON_KEY]: "[a]" }),
   ])
   const cycles = (await validatePlan(planDir)).issues.filter((issue) => issue.includes("cycle"))
   expect(cycles).toEqual(["dependency cycle: a -> b -> a"])
@@ -667,7 +670,7 @@ describe("malformed frontmatter and proof fields", () => {
 
   test("invalid checks, setup_checks and role are reported separately", async () => {
     const planDir = await makePlan([
-      TASK("0101-a.md", "a", { checks: "[]", setup_checks: "3", role: "boss" }),
+      TASK("0101-a.md", "a", { checks: "[]", [SETUP_CHECKS_KEY]: "3", role: "boss" }),
     ])
     const { issues } = await validatePlan(planDir)
     expect(issues.filter((issue) => issue.startsWith("0101-a.md:"))).toEqual([
@@ -727,7 +730,7 @@ describe("unknown keys inside proof entries", () => {
     const planDir = await makePlan([
       TASK("0101-a.md", "a", {
         checks: '[{name: t, command: "cargo test -p a", timeout_ms: 1000, inputs: [src/**]}]',
-        setup_checks: '[{name: s, command: "cargo fetch", scopes: task}]',
+        [SETUP_CHECKS_KEY]: '[{name: s, command: "cargo fetch", scopes: task}]',
       }),
     ])
     const { issues } = await validatePlan(planDir)
@@ -749,17 +752,17 @@ describe("unknown keys inside proof entries", () => {
 })
 
 describe("document structure is read from prose, not substrings", () => {
-  const ARCHITECTURE = (invariants: string) =>
+  const architecture = (invariants: string) =>
     `# architecture\n\n${invariants}\n\n## State\n\nNone — nothing.\n\n## Untrusted inputs\n\nNone — nothing.\n`
-  const ROW = "| id | invariant |\n|---|---|\n| INV-1 | it works |"
+  const row = "| id | invariant |\n|---|---|\n| INV-1 | it works |"
 
   test.each([
-    ["an H3 heading", `### Invariants\n\n${ROW}`],
-    ["a fenced heading", `\`\`\`md\n## Invariants\n\`\`\`\n\n${ROW}`],
-    ["a longer word", `## Invariantsish\n\n${ROW}`],
+    ["an H3 heading", `### Invariants\n\n${row}`],
+    ["a fenced heading", `\`\`\`md\n## Invariants\n\`\`\`\n\n${row}`],
+    ["a longer word", `## Invariantsish\n\n${row}`],
   ])("%s does not declare Invariants", async (_label, invariants) => {
     const planDir = await makePlan([TASK("0101-a.md", "a")], {
-      architecture: ARCHITECTURE(invariants),
+      architecture: architecture(invariants),
     })
     expect((await validatePlan(planDir)).issues).toContain(
       "ARCHITECTURE.md is missing the '## Invariants' declaration",
@@ -768,14 +771,14 @@ describe("document structure is read from prose, not substrings", () => {
 
   test("invariant rows outside the Invariants section are not declarations", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a", {})], {
-      architecture: `${ARCHITECTURE(`## Invariants\n\n${ROW}`)}\n## Notes\n\n| INV-2 | elsewhere |\n`,
+      architecture: `${architecture(`## Invariants\n\n${row}`)}\n## Notes\n\n| INV-2 | elsewhere |\n`,
     })
     expect((await validatePlan(planDir)).issues).toEqual([])
   })
 
   test("a qualified section heading still declares it", async () => {
     const planDir = await makePlan([TASK("0101-a.md", "a")], {
-      architecture: ARCHITECTURE(`## Invariants (host-enforced)\n\n${ROW}`),
+      architecture: architecture(`## Invariants (host-enforced)\n\n${row}`),
     })
     expect((await validatePlan(planDir)).issues).toEqual([])
   })
@@ -849,7 +852,7 @@ describe("merged_as must be a recorded string", () => {
   test.each(["1234567", "1234e56"])(
     "an unquoted numeric-looking OID %s is refused, not silently dropped",
     async (oid) => {
-      const planDir = await makePlan([TASK("0101-a.md", "a", { merged_as: oid })])
+      const planDir = await makePlan([TASK("0101-a.md", "a", { [MERGED_AS_KEY]: oid })])
       const { plan, issues } = await validatePlan(planDir)
       expect(plan).toBeUndefined()
       expect(packetIssues(issues)).toEqual([
@@ -860,7 +863,7 @@ describe("merged_as must be a recorded string", () => {
 
   test("a numeric OID on a done task reports the type, not a missing record", async () => {
     const planDir = await makePlan([
-      TASK("0101-a.md", "a", { status: "done", merged_as: "1234567" }),
+      TASK("0101-a.md", "a", { status: "done", [MERGED_AS_KEY]: "1234567" }),
     ])
     const { issues } = await validatePlan(planDir)
     expect(packetIssues(issues)).toEqual([
@@ -869,9 +872,9 @@ describe("merged_as must be a recorded string", () => {
   })
 
   test("a bare merged_as key still means not landed", async () => {
-    const todo = await makePlan([TASK("0101-a.md", "a", { merged_as: "" })])
+    const todo = await makePlan([TASK("0101-a.md", "a", { [MERGED_AS_KEY]: "" })])
     expect((await validatePlan(todo)).issues).toEqual([])
-    const done = await makePlan([TASK("0101-a.md", "a", { status: "done", merged_as: "" })])
+    const done = await makePlan([TASK("0101-a.md", "a", { status: "done", [MERGED_AS_KEY]: "" })])
     expect(packetIssues((await validatePlan(done)).issues)).toEqual([
       "0101-a.md: status 'done' requires merged_as to record the landing commit",
     ])
@@ -881,7 +884,7 @@ describe("merged_as must be a recorded string", () => {
 test("duplicate task depends_on entries are refused", async () => {
   const planDir = await makePlan([
     TASK("0101-a.md", "a"),
-    TASK("0102-b.md", "b", { depends_on: "[a, a]" }),
+    TASK("0102-b.md", "b", { [DEPENDS_ON_KEY]: "[a, a]" }),
   ])
   const { plan, issues } = await validatePlan(planDir)
   expect(plan).toBeUndefined()
@@ -915,29 +918,27 @@ describe("a fence closes only at a matching marker run", () => {
     return (await validatePlan(planDir)).issues
   }
 
-  const DONE_LINE = `- **Done when:** ${DONE_WHEN}`
+  const doneLine = `- **Done when:** ${DONE_WHEN}`
 
   test("a ``` example inside a ```` block stays fenced", async () => {
     const example = "````md\n```md\n- **Done when:** example only\n**Steps:**\n1. fake.\n```\n````"
-    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n\n${DONE_LINE}\n`)).toEqual(
-      [],
-    )
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n\n${doneLine}\n`)).toEqual([])
     // The fenced Steps example cannot stand in for a missing prose Steps section.
-    expect(await issuesOf(`# t\n\n${example}\n\n${DONE_LINE}\n`)).toContain(
+    expect(await issuesOf(`# t\n\n${example}\n\n${doneLine}\n`)).toContain(
       "0101-a.md: missing ordered '**Steps:**'",
     )
   })
 
   test("a ``` line inside a ~~~ block, and an info-string or shorter run, stay fenced", async () => {
     const example = "~~~md\n```\n- **Done when:** example only\n~~~~\n"
-    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n${DONE_LINE}\n`)).toEqual([])
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${example}\n${doneLine}\n`)).toEqual([])
     const nested = "````md\n```ts\n```\n- **Done when:** example only\n````\n"
-    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${nested}\n${DONE_LINE}\n`)).toEqual([])
+    expect(await issuesOf(`# t\n\n**Steps:**\n1. step.\n\n${nested}\n${doneLine}\n`)).toEqual([])
   })
 
   test("an indented fence under a numbered step still opens and closes", async () => {
     const steps = "**Steps:**\n1. step.\n\n    ```sh\n    - **Done when:** example only\n    ```\n"
-    expect(await issuesOf(`# t\n\n${steps}\n${DONE_LINE}\n`)).toEqual([])
+    expect(await issuesOf(`# t\n\n${steps}\n${doneLine}\n`)).toEqual([])
   })
 })
 
@@ -954,9 +955,9 @@ describe("a multi-line frontmatter value is replaced whole", () => {
 
   test("interior blank lines are consumed only before a later indented line", () => {
     const text = "---\nmerged_as: |\n  a\n\n  b\n# note\nstatus: todo\n---\nbody"
-    const next = withFrontmatter(text, { merged_as: '"abc"' })
+    const next = withFrontmatter(text, { [MERGED_AS_KEY]: '"abc"' })
     expect(next).toBe('---\nmerged_as: "abc"\n# note\nstatus: todo\n---\nbody')
-    expect(readFrontmatter(next)?.meta).toEqual({ merged_as: "abc", status: "todo" })
+    expect(readFrontmatter(next)?.meta).toEqual({ [MERGED_AS_KEY]: "abc", status: "todo" })
   })
 })
 

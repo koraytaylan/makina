@@ -6,6 +6,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { draftsDir } from "../src/drafts.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { commitAll } from "../src/git.ts"
 import {
   MATH_ARCHITECTURE,
@@ -47,16 +48,16 @@ export const MAIN_EFFORT = "high"
 /** A preflight budget the fixture's baseline cannot meet, so feasibility refuses. */
 export const FAILING_PREFLIGHT = [{ name: "budget", command: "test 24 -ge 31" }]
 /** The main session as the SessionApi names it, shared by every call that reads or prompts it. */
-export const MAIN_SESSION_REF = { sessionID: MAIN_CHAT }
+export const MAIN_SESSION_REF = { [SESSION_ID_FIELD]: MAIN_CHAT }
 /** Core inputs that admit the planning handoff into the main chat. */
 export const PLANNING_INVOCATION = {
-  invokingSessionID: MAIN_CHAT,
+  [INVOKING_SESSION_ID_KEY]: MAIN_CHAT,
   toolCalling: "code-mode" as const,
   objective: OBJECTIVE,
 }
 /** Core inputs that run the factory from the main chat. */
 export const FACTORY_INVOCATION = {
-  invokingSessionID: MAIN_CHAT,
+  [INVOKING_SESSION_ID_KEY]: MAIN_CHAT,
   toolCalling: "code-mode" as const,
 }
 export const CORE_COMMAND_NAMES = [

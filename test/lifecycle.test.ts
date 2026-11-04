@@ -20,6 +20,7 @@ import {
   parseExecutionChecks,
   planRecordPrefix,
 } from "../src/executionContract.ts"
+import { MERGED_AS_KEY } from "../src/externalKeys.ts"
 import {
   runPlanPreflight,
   verifyPlanningExecution,
@@ -842,7 +843,7 @@ async function acceptBootstrap(root: string): Promise<string> {
     acceptedPacket,
     withFrontmatter(await readFile(acceptedPacket, "utf8"), {
       status: "done",
-      merged_as: landingOid,
+      [MERGED_AS_KEY]: landingOid,
     }),
   )
   await commitAll(path, "test: execution contract")

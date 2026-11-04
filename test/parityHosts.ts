@@ -6,6 +6,7 @@
 import { afterEach, beforeEach } from "bun:test"
 import { createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import { settleAll } from "../src/dispose.ts"
+import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { bind, type Harness, harness, unbindHarnessRuntime } from "./claudeSessionApiHarness.ts"
 import { assignEnv, captureEnv } from "./env.ts"
@@ -108,7 +109,7 @@ function openCodeHost(root: string, rejectWith?: Error): Hosted {
     get: () =>
       Promise.resolve({
         location: { directory: root },
-        model: { providerID: "test", id: "parent-model", variant: "high" },
+        model: { [PROVIDER_ID_KEY]: "test", id: "parent-model", variant: "high" },
       }),
     context: () => Promise.resolve([{ id: "m1", type: "user", text: "earlier turn" }]),
     prompt: (input: { text?: string; delivery?: unknown }) => {

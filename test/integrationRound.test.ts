@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, registeredTask } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import type { FactoryDeps, IntegrationRoundOptions } from "../src/factoryContext.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { integrationReviewRound } from "../src/integrationRound.ts"
@@ -104,7 +105,7 @@ async function unchangedPlanBranch(configText = BASE_CONFIG): Promise<{
     root,
     plan,
     config: parseFactoryConfig(configText),
-    invokingSessionID: "fake-parent",
+    [INVOKING_SESSION_ID_KEY]: "fake-parent",
     toolCalling: "code-mode",
     log: (message) => logs.push(message),
   }

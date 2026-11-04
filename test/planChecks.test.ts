@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
+import { TIMEOUT_MS_KEY } from "../src/externalKeys.ts"
 import { runGates } from "../src/gates.ts"
 import {
   acceptanceChecks,
@@ -212,7 +213,7 @@ test("malformed, no-op, duplicate and wrong-scope proof declarations fail closed
     [{ ...group }],
     [focused, focused],
     [{ ...focused, inputs: ["../outside"] }],
-    [{ ...focused, timeout_ms: 0 }],
+    [{ ...focused, [TIMEOUT_MS_KEY]: 0 }],
   ]) {
     expect(() => parsePlanChecks(checks, "task")).toThrow()
   }

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import {
   ANCHOR_FRAME,
   isAnchorTranscript,
@@ -11,7 +12,7 @@ import { pollUntil, within } from "./timing.ts"
 
 const POLLS = 200
 const POLL_MS = 5
-const PARENT_MODEL = { providerID: "test", id: "chosen" }
+const PARENT_MODEL = { [PROVIDER_ID_KEY]: "test", id: "chosen" }
 const PARENT_DIRECTORY = "/repo/parent"
 
 interface AnchorHost {
@@ -35,7 +36,7 @@ function anchorHost(options: { endEarly?: boolean; promptFailure?: Error } = {})
       created.push(input)
       return Promise.resolve({ id: `anchor-${created.length}` })
     },
-    prompt: (input: { sessionID: string; text: string }) => {
+    prompt: (input: { [SESSION_ID_FIELD]: string; text: string }) => {
       calls.push(`prompt ${input.sessionID}`)
       if (options.promptFailure) {
         return Promise.reject(options.promptFailure)
@@ -43,7 +44,7 @@ function anchorHost(options: { endEarly?: boolean; promptFailure?: Error } = {})
       queueMicrotask(() => engagements.get(input.sessionID)?.())
       return Promise.resolve({})
     },
-    wait: (input: { sessionID: string }, waitOptions?: { signal?: AbortSignal }) => {
+    wait: (input: { [SESSION_ID_FIELD]: string }, waitOptions?: { signal?: AbortSignal }) => {
       if (options.endEarly) {
         return Promise.resolve()
       }
@@ -52,16 +53,16 @@ function anchorHost(options: { endEarly?: boolean; promptFailure?: Error } = {})
         waitOptions?.signal?.addEventListener("abort", () => resolve(), { once: true })
       })
     },
-    interrupt: (input: { sessionID: string }) => {
+    interrupt: (input: { [SESSION_ID_FIELD]: string }) => {
       calls.push(`interrupt ${input.sessionID}`)
       endings.get(input.sessionID)?.()
       return Promise.resolve()
     },
-    remove: (input: { sessionID: string }) => {
+    remove: (input: { [SESSION_ID_FIELD]: string }) => {
       calls.push(`remove ${input.sessionID}`)
       return Promise.resolve()
     },
-    holdExecution: (input: { sessionID: string }) => {
+    holdExecution: (input: { [SESSION_ID_FIELD]: string }) => {
       const engaged = Promise.withResolvers<void>()
       engagements.set(input.sessionID, engaged.resolve)
       return {
@@ -80,7 +81,7 @@ function recorder() {
   const lost: string[] = []
   const failures: string[] = []
   const options: LocationAnchorOptions = {
-    parentID: "parent",
+    [PARENT_ID_KEY]: "parent",
     title: "Makina run 0001-result · keeps this location loaded",
     onHeld: (sessionId) => held.push(sessionId),
     onLost: (message) => lost.push(message),

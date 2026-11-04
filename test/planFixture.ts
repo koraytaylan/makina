@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
+import { DEPENDS_ON_KEY, INVOKING_SESSION_ID_KEY, MERGED_AS_KEY } from "../src/externalKeys.ts"
 import type { FactoryDeps } from "../src/factoryContext.ts"
 import { gitOk, revParse } from "../src/git.ts"
 import { savePlanningRecord } from "../src/planningBranch.ts"
@@ -79,10 +80,10 @@ export function packetFrontmatter(
     title: '"T"',
     workstream: '"0001"',
     kind: "task",
-    depends_on: "[]",
+    [DEPENDS_ON_KEY]: "[]",
     gated: "false",
     status: "todo",
-    merged_as: '""',
+    [MERGED_AS_KEY]: '""',
     ...overrides,
   }
   const lines = Object.entries(fields).map(([key, value]) => `${key}: ${value}`)
@@ -145,7 +146,7 @@ export function architectScopeDeps(options: {
     root,
     plan: { slug, relPath, tasks: [] } as unknown as Plan,
     config,
-    invokingSessionID: "main",
+    [INVOKING_SESSION_ID_KEY]: "main",
     toolCalling: "code-mode",
     log: (line) => logs.push(line),
     ...(signal && { signal }),
