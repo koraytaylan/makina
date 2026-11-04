@@ -145,7 +145,7 @@ function processTreeRefusal(candidate: string): string | undefined {
 /** A regular expression source for one glob component, reading `*`, `?` and a `[...]` class as bash does. */
 function componentPattern(component: string): RegExp {
   let source = ""
-  for (let i = 0; i < component.length; i++) {
+  for (let i = 0; i < component.length; i += 1) {
     const c = component.charAt(i)
     if (c === "*") {
       source += ".*"
