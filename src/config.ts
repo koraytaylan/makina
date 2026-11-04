@@ -266,7 +266,7 @@ const TASK_GRAINS = ["intern", "standard", "coarse"] as const
 function validateTaskGrainSetting(value: unknown): void {
   if (value !== undefined && !(TASK_GRAINS as readonly unknown[]).includes(value)) {
     const quoted = TASK_GRAINS.map((grain) => `'${grain}'`)
-    const listed = `${quoted.slice(0, -1).join(", ")}, or ${quoted[quoted.length - 1]}`
+    const listed = `${quoted.slice(0, -1).join(", ")}, or ${quoted.at(-1)}`
     throw new Error(`factory.toml: task_grain must be ${listed}`)
   }
 }
