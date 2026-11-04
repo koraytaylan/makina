@@ -165,6 +165,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      the role's own `/proc/self` entries other than the refused ones stay open. The
      file tools still refuse those paths. Nothing in the repository closes those
      bypasses without bubblewrap, as decided;
+   - over-refusal by design: a name that begins with a protected path's name (for example a sibling `<state>-notes` directory) is refused with it, because the squeezed text rejoins split paths without a tail check; 
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.
    - the main working tree of a repository whose Git directory is separate is the

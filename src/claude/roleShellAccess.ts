@@ -47,6 +47,8 @@ const WILDCARD = /[*?[]/u
 const WORD_SEPARATOR = /[\s;&|<>=,:]+/u
 /** A character that may continue a name, so a protected path it precedes is only the tail of a longer one. */
 const NAME_TAIL_CHARACTER = /[\w.]/u
+/** The characters that continue a directory or file name, so a match ending before one is a longer name. */
+const NAME_BOUNDARY_CHARACTER = /[\w.-]/u
 /** The commands whose argument changes the directory every later word resolves against. */
 const CHANGE_DIRECTORY_COMMANDS = new Set(["cd", "pushd"])
 /** The `/proc` entries whose children reach another process's whole file tree or its working directory. */
@@ -307,7 +309,9 @@ function namesPath(haystack: string, needle: string): boolean {
     return false
   }
   for (let at = haystack.indexOf(needle); at >= 0; at = haystack.indexOf(needle, at + 1)) {
-    if (!NAME_TAIL_CHARACTER.test(haystack.charAt(at - 1))) {
+    const before = haystack.charAt(at - 1)
+    const after = haystack.charAt(at + needle.length)
+    if (!NAME_BOUNDARY_CHARACTER.test(before) && !NAME_BOUNDARY_CHARACTER.test(after)) {
       return true
     }
   }

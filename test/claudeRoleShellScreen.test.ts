@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join, relative } from "node:path"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
+import { scrubbedEnvironment } from "../src/claude/roleEnv.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import type { PermissionRule } from "../src/types.ts"
 import {
@@ -205,6 +206,13 @@ describe("a Bash command that names protected state is refused before it runs", 
       `cd -P ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`,
     )
     expect(verdict.decision).toBe("deny")
+  })
+
+  test("a role environment never carries a cd search path or the previous directory", () => {
+    const env = scrubbedEnvironment({ PATH: "/usr/bin", CDPATH: "/state", OLDPWD: "/state" })
+    expect(env).not.toHaveProperty("CDPATH")
+    expect(env).not.toHaveProperty("OLDPWD")
+    expect(env.PATH).toBe("/usr/bin")
   })
 
   test("a combined change-directory option cluster still judges its target", async () => {
