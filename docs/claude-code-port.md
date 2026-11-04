@@ -301,7 +301,7 @@ Each phase is one verified, committed group. OpenCode stays green throughout.
 Phases 0 to 3 are committed and Phase 3 is closed: its remaining items are the platform
 limits listed under Known gaps, accepted as documented, and the bubblewrap-less limit in
 the confinement section. Phases 4 and 5 are closed (see docs/phase4-design.md and
-docs/phase5-design.md), and Phase 6 is closed with the final review recorded in this file.
+docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS.md, and the approved constitution change. Without bubblewrap, a Claude Code role's Bash is screened statically, and the bypasses that remain are listed in the confinement section, including brace expansion, which is open.
 
 0. **Spike** (throwaway, outside the repo): prove every **spike** item and each
    of the following on 2.1.312.
