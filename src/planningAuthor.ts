@@ -1,0 +1,114 @@
+/** Authoring a planning branch: the authored plans, their integration review, and the ready result and approval sentence. */
+import { directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
+import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
+import { revParse } from "./gitRepository.ts"
+import { statusClean } from "./gitStatus.ts"
+import {
+  createPlanningBranch,
+  savePlanningRecord,
+  validatePlanningRecord,
+} from "./planningBranch.ts"
+import { integration, parallel } from "./planningIntegration.ts"
+import { authorPlan } from "./planningPass.ts"
+import { type PlanningState, planningRegistry } from "./planningState.ts"
+import type { PlanningRun } from "./planningTypes.ts"
+import { roleMilestone } from "./sessions.ts"
+import type { ToolCalling } from "./types.ts"
+
+/**
+ * The approval the ready result's next step names: the `/makina-approve` command where the host
+ * registers it, and no approval command on the direct host.
+ */
+function approvalNext(toolCalling: ToolCalling, branch: string): string {
+  if (!hasApprovalCommand(toolCalling)) {
+    return directApprovalSentence(branch)
+  }
+  return `/${SUMMARY_COMMAND_NAME}; /${APPROVE_COMMAND_NAME} ${branch}`
+}
+
+/** The approval sentence of the ready milestone, with the same host split as `approvalNext`. */
+function approvalSentence(toolCalling: ToolCalling, branch: string): string {
+  if (!hasApprovalCommand(toolCalling)) {
+    return directApprovalSentence("it")
+  }
+  return `Approve with /${APPROVE_COMMAND_NAME} ${branch}`
+}
+
+/** Announce a reviewed, ready planning branch: the result names its approval step, and the milestone keeps it visible if the tool result is dropped. */
+async function announceReadyBranch(
+  state: PlanningState,
+  request: { sessionId: string; run: PlanningRun; reviewedHead: string },
+): Promise<unknown> {
+  const { sessionId, run, reviewedHead } = request
+  const result = {
+    branch: run.record.branch,
+    directory: run.record.directory,
+    plans: run.record.plans,
+    reviewedCommit: run.record.readyOid,
+    review: "ACCEPT; no medium-or-higher findings",
+    next: approvalNext(state.toolCalling, run.record.branch),
+    implemented: false,
+  }
+  // Keep the reviewed branch visible even when an outer tool wrapper drops
+  // the returned value; the host, not the model's tool call, owns the outcome.
+  await roleMilestone(
+    state.api,
+    sessionId,
+    `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. ${approvalSentence(state.toolCalling, run.record.branch)}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
+    { action: "planning-author" },
+  )
+  return result
+}
+
+async function author(
+  state: PlanningState,
+  request: { sessionId: string; run: PlanningRun; slug: string; plans: unknown },
+): Promise<unknown> {
+  const { sessionId, run, slug, plans } = request
+  const { root } = run.record
+  const { activeRepositories } = planningRegistry()
+  if (activeRepositories.has(run.repositoryKey)) {
+    throw new Error("another planning workflow is active in this repository")
+  }
+  // Unreachable today (branch-bearing runs are released below); asserts no overwrite.
+  if (run.record.branch) {
+    throw new Error(
+      `planning already attempted on ${run.record.branch}; retained work must not be overwritten`,
+    )
+  }
+  activeRepositories.add(run.repositoryKey)
+  try {
+    run.record = await createPlanningBranch(root, slug, run.config.baseBranch, plans)
+    await roleMilestone(
+      state.api,
+      sessionId,
+      `Planning on ${run.record.branch}: ${run.record.plans.length} plans; total worker concurrency ${run.config.concurrency}.`,
+    )
+    await parallel(
+      run,
+      run.record.plans.map(
+        (plan) => () => authorPlan(state, { parent: sessionId, run, plan, feedback: "" }),
+      ),
+    )
+    const reviewedHead = await integration(state, { parent: sessionId, run })
+    await validatePlanningRecord(run.record)
+    if (!(await statusClean(run.record.directory))) {
+      throw new Error("planning checkout contains uncommitted changes")
+    }
+    if ((await revParse(run.record.directory, "HEAD")) !== reviewedHead) {
+      throw new Error("planning branch changed after integration review")
+    }
+    run.record.readyOid = reviewedHead
+    await savePlanningRecord(run.record)
+    return await announceReadyBranch(state, { sessionId, run, reviewedHead })
+  } finally {
+    activeRepositories.delete(run.repositoryKey)
+    if (run.record.branch) {
+      state.runs.delete(sessionId)
+      state.requests.delete(sessionId)
+      planningRegistry().owners.delete(sessionId)
+    }
+  }
+}
+
+export { author }

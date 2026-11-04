@@ -53,12 +53,8 @@ import {
   taskPacketName,
   taskPacketRelPath,
 } from "./planPaths.ts"
-import {
-  approvedPlanRef,
-  planRecordIntegrityIssues,
-  repairedPlanDocument,
-  restorePlanRecord,
-} from "./planRecord.ts"
+import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
+import { repairedPlanDocument } from "./planRecordRepair.ts"
 import { committedTaskLanding } from "./repair.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"

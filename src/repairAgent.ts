@@ -12,7 +12,7 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
-import { repairPacket } from "./prompts.ts"
+import { repairPacket } from "./promptsRepair.ts"
 import {
   namedRepairPlans,
   RepairDriver,

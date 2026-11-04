@@ -4,20 +4,21 @@ import { join } from "node:path"
 import process from "node:process"
 import {
   architectTakeoverPacket,
-  collectInstructionFiles,
   developBriefPacket,
   developerFailurePacket,
   gateCorrectionPacket,
+} from "../src/prompts.ts"
+import { planAmendmentPacket, taskPlanAmendmentPacket } from "../src/promptsAmendment.ts"
+import { collectInstructionFiles } from "../src/promptsInstructions.ts"
+import {
   integrationBriefPacket,
   integrationFinalReviewPacket,
   integrationFixPacket,
-  planAmendmentPacket,
-  repairPacket,
   resolveConflictPacket,
   reviewBriefPacket,
-  taskPlanAmendmentPacket,
   verdictRetryPacket,
-} from "../src/prompts.ts"
+} from "../src/promptsIntegration.ts"
+import { repairPacket } from "../src/promptsRepair.ts"
 import type { Finding, Plan } from "../src/types.ts"
 import { parseVerdict } from "../src/verdict.ts"
 import { scratchDirectories } from "./execution.ts"

@@ -13,11 +13,10 @@ import {
   approvedPlanRef,
   planRecordEntries,
   planRecordIntegrityIssues,
-  progressDocument,
-  repairedPlanDocument,
   restorePlanRecord,
-  taskPacketDocument,
 } from "./planRecord.ts"
+import { progressDocument, taskPacketDocument } from "./planRecordDocuments.ts"
+import { repairedPlanDocument } from "./planRecordRepair.ts"
 import { normalizeTaskStatus, packetFilenameId } from "./planStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
 import type { Checkpoint, Plan, Task } from "./types.ts"

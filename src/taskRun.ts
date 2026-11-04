@@ -63,15 +63,16 @@ import { inPathTree, PLAN_ARCHITECTURE_DOCUMENT, PLAN_SCOPE_DOCUMENT } from "./p
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import {
   architectTakeoverPacket,
-  collectInstructionFiles,
   developBriefPacket,
   developerFailurePacket,
   gateCorrectionPacket,
-  instructionBlock,
+} from "./prompts.ts"
+import { collectInstructionFiles, instructionBlock } from "./promptsInstructions.ts"
+import {
   resolveConflictPacket,
   reviewBriefPacket,
   verdictRetryPacket,
-} from "./prompts.ts"
+} from "./promptsIntegration.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import {
   AmbiguousReviewBaseline,

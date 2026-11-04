@@ -13,7 +13,8 @@ import type { IntegrationDecision, IntegrationReviewProgress } from "./integrati
 import { judgeIntegrationScope } from "./integrationScope.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { planAuthorizationPath } from "./planPaths.ts"
-import { type InstructionFiles, integrationFinalReviewPacket } from "./prompts.ts"
+import type { InstructionFiles } from "./promptsInstructions.ts"
+import { integrationFinalReviewPacket } from "./promptsIntegration.ts"
 import { roleMilestone } from "./sessions.ts"
 import { sha256Hex } from "./sha256.ts"
 

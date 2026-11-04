@@ -1,0 +1,184 @@
+/** Discovery of a planning run: its checkout, the disposable discovery session and the operation that serializes planning work. */
+import { loadFactoryConfig } from "./config.ts"
+import { gitCommonDir, revParse } from "./gitRepository.ts"
+import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
+import { listPlanningRecords } from "./planningBranch.ts"
+import { assertDiscoveryUnchanged } from "./planningFiles.ts"
+import { PlanningPool } from "./planningPool.ts"
+import { discoveryPrompt } from "./planningPrompts.ts"
+import { role } from "./planningRole.ts"
+import { type PlanningState, planningRegistry } from "./planningState.ts"
+import type { PlanningRun } from "./planningTypes.ts"
+import { resolveRoleModels, roleMilestone, sessionCheckoutRoot } from "./sessions.ts"
+
+/** Planning role models: packet authors run on the reviewer model, every other session on the architect model. */
+const PLANNING_ROLES = ["architect", "reviewer"] as const
+
+async function discover(
+  state: PlanningState,
+  sessionId: string,
+  objective: string,
+  signal: AbortSignal,
+): Promise<unknown> {
+  if (!objective.trim()) {
+    throw new Error("objective is required")
+  }
+  const existing = state.runs.get(sessionId)
+  if (existing?.operation) {
+    throw new Error("planning operation already active in this conversation")
+  }
+  if (existing?.discovery) {
+    return existing.discovery
+  }
+  if (existing) {
+    throw new Error("discovery already completed or active; use its proposed decomposition")
+  }
+  const root = await sessionCheckoutRoot(state.api, sessionId, signal)
+  const repositoryKey = await gitCommonDir(root)
+  const { activeRepositories } = planningRegistry()
+  if (activeRepositories.has(repositoryKey)) {
+    throw new Error("another planning workflow is active in this repository")
+  }
+  activeRepositories.add(repositoryKey)
+  try {
+    const run = await prepareRun(state, { sessionId, root, repositoryKey, signal })
+    return await discoverRun(state, { sessionId, run, objective, signal })
+  } finally {
+    activeRepositories.delete(repositoryKey)
+  }
+}
+
+async function prepareRun(
+  state: PlanningState,
+  request: { sessionId: string; root: string; repositoryKey: string; signal: AbortSignal },
+): Promise<PlanningRun> {
+  const { sessionId, root, repositoryKey, signal } = request
+  const config = await loadFactoryConfig(root)
+  const models = await resolveRoleModels({
+    api: state.api,
+    sessionId,
+    roles: PLANNING_ROLES,
+    overrides: config.models,
+    // The injected lookup owns its host-request bound and honours cancellation.
+    available: (model) => state.modelExists(model, root, signal),
+  })
+  const run: PlanningRun = {
+    attachments: state.requests.get(sessionId),
+    repositoryKey,
+    record: {
+      root,
+      directory: root,
+      branch: "",
+      baseBranch: config.baseBranch,
+      baseOid: await revParse(root, `refs/heads/${config.baseBranch}`),
+      plans: [],
+    },
+    config,
+    models,
+    pool: new PlanningPool(config.concurrency),
+    packetFiles: new Set(),
+    controller: new AbortController(),
+  }
+  state.lifetime.signal.throwIfAborted()
+  state.runs.set(sessionId, run)
+  planningRegistry().owners.set(sessionId, state.owner)
+  return run
+}
+
+/** Run the discovery architect in a disposable checkout of the base, then publish its outcome to the chat. */
+async function runDiscovery(
+  state: PlanningState,
+  request: { sessionId: string; run: PlanningRun; objective: string },
+): Promise<unknown> {
+  const { sessionId, run, objective } = request
+  const { root } = run.record
+  const pending = await listPlanningRecords(root)
+  const prompt = discoveryPrompt(
+    objective,
+    // Approved batches are already published in the base this discovery reads.
+    pending
+      .filter((record) => !record.approvedOid)
+      .map((record) => ({ branch: record.branch, plans: record.plans })),
+  )
+  // Discover against the base commit the plans target, in a disposable checkout:
+  // the user's live edits are neither read nor mistaken for a discovery mutation.
+  const discovery = await isolatedCheckout(
+    root,
+    run.record.baseOid,
+    async (directory) => {
+      const reply = await role(state, sessionId, run, {
+        title: "Architect: planning discovery",
+        prompt,
+        directory,
+        forwardAttachments: true,
+      })
+      await assertDiscoveryUnchanged(directory, run.record.baseOid)
+      return reply
+    },
+    {
+      scope: "planning discovery",
+      onCleanupFailure: logCheckoutCleanup("planning discovery", state.log),
+    },
+  )
+  const result = {
+    discovery,
+    next: "Ask only for material choices; otherwise call action=author with the proposed plans.",
+  }
+  run.discovery = result
+  // An outer tool wrapper (Code Mode) cannot see a tool value the caller does not
+  // return, so publish the
+  // host-owned outcome independently of the outer tool result. A dropped return
+  // must not turn a completed discovery into a reported factory failure.
+  await roleMilestone(
+    state.api,
+    sessionId,
+    `Planning discovery completed. Host-published discovery outcome (use this if the tool result was lost or null; do not report a factory failure):\n${discovery}`,
+    { action: "planning-discovery" },
+  )
+  return result
+}
+
+async function discoverRun(
+  state: PlanningState,
+  request: { sessionId: string; run: PlanningRun; objective: string; signal: AbortSignal },
+): Promise<unknown> {
+  const { sessionId, run, objective, signal } = request
+  try {
+    return await operation(run, signal, () => runDiscovery(state, { sessionId, run, objective }))
+  } catch (error) {
+    state.runs.delete(sessionId)
+    // A begin-admitted request keeps routing here, where its attachments live, so a
+    // retried discovery forwards them; a tool-only discovery leaves no stale owner.
+    if (
+      !state.requests.has(sessionId) &&
+      planningRegistry().owners.get(sessionId) === state.owner
+    ) {
+      planningRegistry().owners.delete(sessionId)
+    }
+    throw error
+  }
+}
+
+async function operation(
+  run: PlanningRun,
+  signal: AbortSignal,
+  work: () => Promise<unknown>,
+): Promise<unknown> {
+  signal.throwIfAborted()
+  run.controller = new AbortController()
+  const abort = (): void => run.controller.abort(signal.reason)
+  signal.addEventListener("abort", abort, { once: true })
+  const running = work()
+  run.operation = running
+  try {
+    return await running
+  } catch (error) {
+    run.controller.signal.throwIfAborted()
+    throw error
+  } finally {
+    signal.removeEventListener("abort", abort)
+    run.operation = undefined
+  }
+}
+
+export { discover, operation }

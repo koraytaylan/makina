@@ -7,11 +7,8 @@ import { diffOmittingLockfiles } from "./gitMerge.ts"
 import { diffNameOnly, statusClean } from "./gitStatus.ts"
 import type { IntegrationDecision, IntegrationReviewRequest } from "./integrationReviewTypes.ts"
 import { integrationVerdict } from "./integrationVerdict.ts"
-import {
-  collectInstructionFiles,
-  type InstructionFiles,
-  integrationBriefPacket,
-} from "./prompts.ts"
+import { collectInstructionFiles, type InstructionFiles } from "./promptsInstructions.ts"
+import { integrationBriefPacket } from "./promptsIntegration.ts"
 import type { Checkpoint, Finding, Plan } from "./types.ts"
 
 /** A read-only integration reviewer changed its isolated review checkout or the pinned checkout. */

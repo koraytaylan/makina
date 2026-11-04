@@ -6,7 +6,7 @@ import { loadCheckpoint, planBranchName, saveCheckpoint, slugDir } from "../src/
 import { REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
-import { repairPacket } from "../src/prompts.ts"
+import { repairPacket } from "../src/promptsRepair.ts"
 import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
 import { planStatusError } from "../src/status.ts"
 import {
