@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
-import { MAX_GLOB_EXPANSIONS } from "../src/claude/roleFileUse.ts"
+import { MAX_GLOB_EXPANSIONS } from "../src/claude/roleFileGlob.ts"
 import {
   ask,
   DEVELOPER_RULES,

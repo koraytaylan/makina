@@ -27,7 +27,8 @@ import {
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
-import { ALLOW, decideFileUse, type HookInput, type HookVerdict, refuse } from "./roleFileUse.ts"
+import { decideFileUse } from "./roleFileUse.ts"
+import { ALLOW, type HookInput, type HookVerdict, refuse } from "./roleFileVerdict.ts"
 import {
   actionOfTool,
   BYTES_PER_KIBIBYTE,
