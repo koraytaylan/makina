@@ -13,6 +13,7 @@ import {
 import { errorMessage } from "../src/errorMessage.ts"
 import { omissionMarker } from "../src/excerpt.ts"
 import { buildDirectory, executionEnvironment, fixtureScratchRoot } from "../src/execution.ts"
+import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { currentBranch, gitOk, revParse, serializedWorktree, statusClean } from "../src/git.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
@@ -112,7 +113,7 @@ async function fixture(concurrency = 1): Promise<string> {
 
 interface FakeSession {
   id: string
-  parentID: string
+  [PARENT_ID_KEY]: string
   title: string
   directory: string
   messages: unknown[]
@@ -171,7 +172,7 @@ class PlanningApi {
     const id = crypto.randomUUID()
     this.sessions.set(id, {
       id,
-      parentID: String(input.parentID),
+      [PARENT_ID_KEY]: String(input.parentID),
       title: String(input.title),
       directory: (input.location as { directory: string }).directory,
       model: input.model,
@@ -180,13 +181,13 @@ class PlanningApi {
     })
     return Promise.resolve({ id })
   }
-  get(input: { sessionID: string }): Promise<Record<string, unknown>> {
+  get(input: { [SESSION_ID_FIELD]: string }): Promise<Record<string, unknown>> {
     return Promise.resolve({
       location: { directory: this.sessions.get(input.sessionID)?.directory ?? this.root },
-      model: { providerID: "test", id: "main", variant: "medium" },
+      model: { [PROVIDER_ID_KEY]: "test", id: "main", variant: "medium" },
     })
   }
-  move(input: { sessionID: string; directory: string }): Promise<void> {
+  move(input: { [SESSION_ID_FIELD]: string; directory: string }): Promise<void> {
     const session = this.sessions.get(input.sessionID)
     if (session) {
       session.directory = input.directory
@@ -199,7 +200,7 @@ class PlanningApi {
   remove(): Promise<void> {
     return Promise.resolve()
   }
-  async interrupt(input: { sessionID: string }): Promise<void> {
+  async interrupt(input: { [SESSION_ID_FIELD]: string }): Promise<void> {
     this.interrupted.push(input.sessionID)
     const session = this.sessions.get(input.sessionID)
     // A reviewer that edits its scope only while being interrupted, after its reply settled.
@@ -216,7 +217,7 @@ class PlanningApi {
   wait(): Promise<void> {
     return Promise.resolve()
   }
-  context(input: { sessionID: string }): Promise<readonly unknown[]> {
+  context(input: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.sessions.get(input.sessionID)?.messages ?? [])
   }
   synthetic(input: Parameters<NonNullable<SessionApi["synthetic"]>>[0]): Promise<unknown> {
@@ -717,7 +718,7 @@ test(
       true,
     )
     expect(sessions.find((session) => session.title.startsWith("Reviewer packet"))?.model).toEqual({
-      providerID: "test",
+      [PROVIDER_ID_KEY]: "test",
       id: "reviewer",
       variant: "medium",
     })
@@ -1278,7 +1279,7 @@ class LocationShapeApi extends PlanningApi {
     this.location = location
     this.legacyDirectory = legacyDirectory
   }
-  override get(input: { sessionID: string }): Promise<Record<string, unknown>> {
+  override get(input: { [SESSION_ID_FIELD]: string }): Promise<Record<string, unknown>> {
     if (input.sessionID !== this.invokingSession) {
       return super.get(input)
     }
@@ -1291,7 +1292,7 @@ class LocationShapeApi extends PlanningApi {
     return Promise.resolve({
       location: this.location,
       ...choice5,
-      model: { providerID: "test", id: "main", variant: "medium" },
+      model: { [PROVIDER_ID_KEY]: "test", id: "main", variant: "medium" },
     })
   }
 }
@@ -1848,7 +1849,7 @@ async function executeRegisteredPlan(
     throw new Error("planning tool was not registered")
   }
   const output = await tool.execute(input, {
-    sessionID: sessionId,
+    [SESSION_ID_FIELD]: sessionId,
     signal: requestSignal,
   } as ToolContext)
   if (typeof output.content !== "string") {
@@ -1875,8 +1876,18 @@ async function pluginFixture(root: string, api = new PlanningApi(root)) {
       list: () =>
         Promise.resolve({
           data: [
-            { enabled: true, providerID: "test", id: "architect", variants: [{ id: "high" }] },
-            { enabled: true, providerID: "test", id: "reviewer", variants: [{ id: "medium" }] },
+            {
+              enabled: true,
+              [PROVIDER_ID_KEY]: "test",
+              id: "architect",
+              variants: [{ id: "high" }],
+            },
+            {
+              enabled: true,
+              [PROVIDER_ID_KEY]: "test",
+              id: "reviewer",
+              variants: [{ id: "medium" }],
+            },
           ],
         }),
     },
@@ -1901,7 +1912,7 @@ test(
         throw new Error("planning commands were not registered")
       }
       await command.execute({
-        sessionID: "main",
+        [SESSION_ID_FIELD]: "main",
         prompt: { text: "Build math" },
         delivery: "steer",
       } as never)
@@ -1920,7 +1931,7 @@ test(
       )) as { branch: string }
       expect(result.branch).toBe("plans/math-tools")
       await approve.execute({
-        sessionID: "main",
+        [SESSION_ID_FIELD]: "main",
         prompt: { text: "plans/math-tools" },
         delivery: "steer",
       } as never)

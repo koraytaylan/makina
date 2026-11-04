@@ -36,6 +36,12 @@ import {
 } from "../src/commandText.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import {
+  MAKINA_DRAFTS_DIR_KEY,
+  PARENT_ID_KEY,
+  PROVIDER_ID_KEY,
+  SESSION_ID_FIELD,
+} from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import {
@@ -264,7 +270,7 @@ class CommandSessions {
   }
 
   get(
-    input: { sessionID: string },
+    input: { [SESSION_ID_FIELD]: string },
     options?: { signal?: AbortSignal },
   ): Promise<Record<string, unknown>> {
     if (input.sessionID === "parent" && this.failParentLookup) {
@@ -288,11 +294,11 @@ class CommandSessions {
     }
     return Promise.resolve({
       location: { directory: this.directories.get(input.sessionID) ?? root },
-      model: { providerID: "test", id: "chosen" },
+      model: { [PROVIDER_ID_KEY]: "test", id: "chosen" },
     })
   }
 
-  move(input: { sessionID: string; directory: string }): Promise<unknown> {
+  move(input: { [SESSION_ID_FIELD]: string; directory: string }): Promise<unknown> {
     this.directories.set(input.sessionID, input.directory)
     return Promise.resolve(undefined)
   }
@@ -301,7 +307,7 @@ class CommandSessions {
     return Promise.resolve()
   }
 
-  remove({ sessionID }: { sessionID: string }): Promise<void> {
+  remove({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<void> {
     if (!sessionID.startsWith("anchor-")) {
       return Promise.reject(new Error("completed evidence must be retained"))
     }
@@ -425,7 +431,7 @@ class CommandSessions {
       throw new Error("task tool is not registered")
     }
     const result = await this.taskTool.execute(input, {
-      sessionID: sessionId,
+      [SESSION_ID_FIELD]: sessionId,
       signal,
       progress: () => Promise.resolve(),
     } as unknown as ToolContext)
@@ -435,10 +441,10 @@ class CommandSessions {
     return JSON.parse(result.content) as TaskProgress
   }
 
-  wait({ sessionID }: { sessionID: string }): Promise<unknown> {
+  wait({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
     return this.actorTurns.get(sessionID) ?? Promise.resolve(undefined)
   }
-  context({ sessionID }: { sessionID: string }): Promise<readonly unknown[]> {
+  context({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
   }
   synthetic(input: Record<string, unknown>): Promise<unknown> {
@@ -534,7 +540,7 @@ class CommandSessions {
   /** When set, every interrupt confirmation waits for it, holding role cleanup open. */
   heldInterrupts?: Promise<void>
 
-  async interrupt({ sessionID }: { sessionID: string }): Promise<unknown> {
+  async interrupt({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
     if (sessionID.startsWith("status-")) {
       return undefined
     }
@@ -553,7 +559,7 @@ async function command(
   api: CommandSessions,
   enabled = true,
   catalog: () => Promise<unknown> = async () => ({
-    data: [{ providerID: "test", id: "chosen", enabled, variants: [] }],
+    data: [{ [PROVIDER_ID_KEY]: "test", id: "chosen", enabled, variants: [] }],
   }),
   host: { directory?: string; setup?: MakinaSetupOptions } = {},
 ) {
@@ -598,7 +604,7 @@ async function executeFactory(
   options: { input?: unknown; signal?: AbortSignal } = {},
 ): Promise<string> {
   const result = await tool.execute(options.input ?? { plan: "1" }, {
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     signal: options.signal ?? new AbortController().signal,
     progress: () => Promise.resolve(),
   } as unknown as ToolContext)
@@ -636,7 +642,7 @@ test("implementation command is recorded before returning and never waits for fa
   const api = new CommandSessions()
   const { command: implement } = await command(api)
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 1` },
     delivery: "queue",
   } as never)
@@ -644,7 +650,7 @@ test("implementation command is recorded before returning and never waits for fa
   expect(api.parentPrompts[0]).toContain('call makina_implement exactly once with {"plan":"1"}')
   expect(api.parentPrompts[0]).toContain("do not acknowledge them individually")
   expect(api.parentInputs[0]?.delivery).toBe("queue")
-  expect((await api.context({ sessionID: "parent" }))[0]).toMatchObject({ type: "user" })
+  expect((await api.context({ [SESSION_ID_FIELD]: "parent" }))[0]).toMatchObject({ type: "user" })
   expect(api.children).toEqual([])
   expect(await Bun.file(join(root, ".makina/factory/0001-result/state.json")).exists()).toBe(false)
 })
@@ -656,7 +662,7 @@ test(`${STOP_PLAN_COMMAND_TEXT.name} writes the kill-switch marker for the reque
   const release = await acquireLock(root, RESULT_SLUG)
   try {
     await stop.execute({
-      sessionID: "parent",
+      [SESSION_ID_FIELD]: "parent",
       prompt: { text: `/${STOP_PLAN_COMMAND_TEXT.name} 1` },
       delivery: "steer",
     } as never)
@@ -681,7 +687,7 @@ test(`a bare ${STOP_PLAN_COMMAND_TEXT.name} shows its usage without a host looku
   const release = await acquireLock(root, RESULT_SLUG)
   try {
     await stop.execute({
-      sessionID: "parent",
+      [SESSION_ID_FIELD]: "parent",
       prompt: { text: `/${STOP_PLAN_COMMAND_TEXT.name}` },
       delivery: "steer",
     } as never)
@@ -703,7 +709,7 @@ test(`${STOP_PLAN_COMMAND_TEXT.name} refuses when no run is active`, async () =>
   const api = new CommandSessions()
   const { stop } = await command(api)
   await stop.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: `/${STOP_PLAN_COMMAND_TEXT.name} 1` },
     delivery: "steer",
   } as never)
@@ -719,7 +725,7 @@ test("host-managed implementation tool keeps role packets out of the parent and 
   const api = new CommandSessions()
   const { command: implement, tool } = await command(api)
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: "1" },
     delivery: "queue",
   } as never)
@@ -765,7 +771,7 @@ test("visible progress during a running factory produces only its final main-cha
   const api = new CommandSessions()
   const { command: implement, tool } = await command(api)
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: "1" },
     delivery: "steer",
   } as never)
@@ -792,7 +798,7 @@ test("a failed final report delivery does not change the verified outcome", asyn
   const api = new CommandSessions()
   const { command: implement, tool } = await command(api)
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: "1" },
     delivery: "steer",
   } as never)
@@ -814,7 +820,7 @@ test("disabled inherited models refuse without spawning or mutating the reposito
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   const { command: implement, tool } = await command(api, false)
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: "1" },
     delivery: "queue",
   } as never)
@@ -869,7 +875,7 @@ test.each([
     await writeFile(join(root, ".makina/factory.toml"), config)
   }
   const result = await tool.execute({ plan }, {
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     signal: new AbortController().signal,
     progress: () => Promise.resolve(),
   } as unknown as ToolContext)
@@ -884,7 +890,7 @@ test("failed command admission cannot start a hidden factory run", async () => {
   const { command: implement } = await command(api)
   const before = await gitOk(root, ["rev-parse", "HEAD"])
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: "1" },
     delivery: "steer",
   } as never)
@@ -892,7 +898,7 @@ test("failed command admission cannot start a hidden factory run", async () => {
     "Makina implementation handoff failed: prompt admission unavailable",
   )
   expect(api.children).toEqual([])
-  expect(await api.context({ sessionID: "parent" })).toEqual([])
+  expect(await api.context({ [SESSION_ID_FIELD]: "parent" })).toEqual([])
   expect(await gitOk(root, ["rev-parse", "HEAD"])).toBe(before)
 })
 
@@ -955,9 +961,9 @@ test("a background implementation run holds a location anchor in its invoking co
   // The anchor inherits the invoking session's location and model; it names no location of its own.
   expect(api.anchors).toMatchObject([
     {
-      parentID: "parent",
+      [PARENT_ID_KEY]: "parent",
       title: anchorTitle(RESULT_SLUG),
-      model: { providerID: "test", id: "chosen" },
+      model: { [PROVIDER_ID_KEY]: "test", id: "chosen" },
     },
   ])
   expect(api.anchorInterrupts).toEqual(["anchor-1"])
@@ -1212,7 +1218,7 @@ test("a failed run is repaired automatically, resumed, and reported once, when i
       `base_branch = "main"\n${PASSING_PROOF_SETTINGS}`,
     )
     await recovery.execute({ plan: "1" }, {
-      sessionID: "parent",
+      [SESSION_ID_FIELD]: "parent",
       signal: new AbortController().signal,
       progress: () => Promise.resolve(),
     } as unknown as ToolContext)
@@ -2022,7 +2028,7 @@ test("unload keeps the worker raw-shell restriction until its aborted run has dr
   }
   try {
     const started = await plugin.tool.execute({ plan: "1" }, {
-      sessionID: "parent",
+      [SESSION_ID_FIELD]: "parent",
       signal: new AbortController().signal,
       progress: () => Promise.resolve(),
     } as unknown as ToolContext)
@@ -2388,7 +2394,7 @@ test("the implementation command refuses an unknown plan before admitting a mode
   const api = new CommandSessions()
   const { command: implement } = await command(api)
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 99` },
     delivery: "steer",
   } as never)
@@ -2403,7 +2409,7 @@ test("the implementation command refuses an invalid config or plan before admitt
   const { command: implement } = await command(api)
   const run = () =>
     implement.execute({
-      sessionID: "parent",
+      [SESSION_ID_FIELD]: "parent",
       prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 1` },
       delivery: "steer",
     } as never)
@@ -2435,7 +2441,7 @@ test("the implementation command refuses an existing unpublished directory befor
   await Promise.all(
     plans.map((plan) =>
       implement.execute({
-        sessionID: "parent",
+        [SESSION_ID_FIELD]: "parent",
         prompt: { text: `/${IMPLEMENT_COMMAND_NAME} ${plan}` },
         delivery: "steer",
       } as never),
@@ -2455,7 +2461,7 @@ test("the implementation command refuses a session outside Git before admitting 
   api.locate("parent", outside)
   const { command: implement } = await command(api)
   await implement.execute({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     prompt: { text: `/${IMPLEMENT_COMMAND_NAME} 1` },
     delivery: "steer",
   } as never)
@@ -2476,7 +2482,7 @@ async function runCommand(
   if (!definition) {
     throw new Error(`${name} is not registered`)
   }
-  await definition.execute({ sessionID: "parent", prompt, delivery: "steer" } as never)
+  await definition.execute({ [SESSION_ID_FIELD]: "parent", prompt, delivery: "steer" } as never)
 }
 
 test("bare command names report usage instead of admitting their name as an argument", async () => {
@@ -2691,7 +2697,7 @@ test("a failed approval cleanup step is logged without replacing the approval ou
 test("a legacy approval with no staged drafts reports failure, never a finished approval", async () => {
   await repository()
   await withStateHome(COMMAND_STATE_PREFIX, async (stateHome) => {
-    await withEnv({ MAKINA_DRAFTS_DIR: join(stateHome, "drafts") }, async () => {
+    await withEnv({ [MAKINA_DRAFTS_DIR_KEY]: join(stateHome, "drafts") }, async () => {
       const api = new CommandSessions()
       const logs: string[] = []
       const { commands, dispose } = await command(api, true, undefined, {
@@ -2720,7 +2726,7 @@ test("a legacy approval selection refusal is reported before anything starts or 
   await repository()
   await withStateHome(COMMAND_STATE_PREFIX, async (stateHome) => {
     const drafts = join(stateHome, "drafts")
-    await withEnv({ MAKINA_DRAFTS_DIR: drafts }, async () => {
+    await withEnv({ [MAKINA_DRAFTS_DIR_KEY]: drafts }, async () => {
       const api = new CommandSessions()
       const { commands, dispose } = await command(api)
       try {
@@ -2808,7 +2814,7 @@ test("a later plan command refused before begin keeps an admitted request's atta
     api.failParentLookup = false
     expect(planningOwnerRegistered("parent")).toBe(true)
     const output = await plan.execute({ action: "discover", objective: "add math" }, {
-      sessionID: "parent",
+      [SESSION_ID_FIELD]: "parent",
       signal: new AbortController().signal,
       progress: () => Promise.resolve(),
     } as unknown as ToolContext)
@@ -2856,7 +2862,7 @@ test("a cancelled implement or repair tool abandons a hung session lookup at onc
   const repairCall = new AbortController()
   api.hangParentLookup = () => repairCall.abort(new Error("tool call cancelled"))
   const result = await repair.execute({ plan: "1" }, {
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     signal: repairCall.signal,
     progress: () => Promise.resolve(),
   } as unknown as ToolContext)
@@ -2876,7 +2882,7 @@ test("a plan command refused before admission keeps the conversation's retained 
     input: unknown,
   ): Promise<{ ok: boolean; result?: unknown; error?: string }> => {
     const output = await plan.execute(input, {
-      sessionID: "parent",
+      [SESSION_ID_FIELD]: "parent",
       signal: new AbortController().signal,
       progress: () => Promise.resolve(),
     } as unknown as ToolContext)

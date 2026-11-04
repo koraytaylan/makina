@@ -21,6 +21,7 @@ import {
   slugDir,
 } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS, parseFactoryConfig } from "../src/config.ts"
+import { MERGED_AS_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { commitAll, gitOk, gitOkWithInput, revParse } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -65,7 +66,10 @@ const CONFLICT_REFUSAL = /refused: .*conflicts.*implementation\.ts/u
 const scratch = scratchDirectories("makina-recovery-")
 interface RepairTool {
   name: string
-  execute: (input: unknown, execution: { sessionID: string }) => Promise<{ content: string }>
+  execute: (
+    input: unknown,
+    execution: { [SESSION_ID_FIELD]: string },
+  ) => Promise<{ content: string }>
 }
 const packet = (id: string) => `---
 id: ${id}
@@ -209,7 +213,7 @@ async function completedFixture() {
   const path = join(h.path, REL, "tasks/0102-b.md")
   await writeFile(
     path,
-    withFrontmatter(await readFile(path, "utf8"), { status: "done", merged_as: landing }),
+    withFrontmatter(await readFile(path, "utf8"), { status: "done", [MERGED_AS_KEY]: landing }),
   )
   await commitAll(h.path, "chore: fixture")
   await saveCheckpoint(h.root, checkpoint)
@@ -257,7 +261,7 @@ test("read-only admission judges the admitted integration commit's records, not 
   const record = join(h.path, REL, "tasks/0102-b.md")
   await writeFile(
     record,
-    withFrontmatter(await readFile(record, "utf8"), { status: "todo", merged_as: '""' }),
+    withFrontmatter(await readFile(record, "utf8"), { status: "todo", [MERGED_AS_KEY]: '""' }),
   )
   const baseline = await verifiedExecutionBaseline(h.root, h.plan, h.config, noop)
   expect(baseline.ref).toBe(head)
@@ -773,7 +777,9 @@ const OWNERSHIP_REFUSALS: [
       const record = join(h.root, REL, "tasks/0101-a.md")
       await writeFile(
         record,
-        withFrontmatter(await readFile(record, "utf8"), { merged_as: JSON.stringify(h.oldHead) }),
+        withFrontmatter(await readFile(record, "utf8"), {
+          [MERGED_AS_KEY]: JSON.stringify(h.oldHead),
+        }),
       )
       await commitAll(h.root, "chore: fixture")
       return `refused: landing ${h.oldHead} of completed task a is not on the base`
@@ -950,7 +956,7 @@ test("the repair tool recovers the invoking session repository and returns expli
     if (!tool) {
       throw new Error("repair tool not registered")
     }
-    const execution = { sessionID: "invoking-session" }
+    const execution = { [SESSION_ID_FIELD]: "invoking-session" }
     expect(JSON.parse((await tool.execute({ plan: "4" }, execution)).content)).toMatchObject({
       ok: true,
     })
@@ -1147,7 +1153,10 @@ test.each(["unverified landing", "registered", "registered integration"])(
       const record = join(h.path, REL, "tasks/0102-b.md")
       await writeFile(
         record,
-        withFrontmatter(await readFile(record, "utf8"), { status: "done", merged_as: h.oldHead }),
+        withFrontmatter(await readFile(record, "utf8"), {
+          status: "done",
+          [MERGED_AS_KEY]: h.oldHead,
+        }),
       )
       await commitAll(h.path, "chore: fixture")
     }
@@ -1171,7 +1180,7 @@ test("recovery adopts a crash-window landing that names the task branch head", a
   const record = join(h.path, REL, "tasks/0102-b.md")
   await writeFile(
     record,
-    withFrontmatter(await readFile(record, "utf8"), { status: "done", merged_as: landing }),
+    withFrontmatter(await readFile(record, "utf8"), { status: "done", [MERGED_AS_KEY]: landing }),
   )
   await commitAll(h.path, "chore: fixture")
   expect(await recoverFactoryRun(h.root, "4")).toContain(

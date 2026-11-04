@@ -11,6 +11,14 @@ import {
 } from "../src/contextBudget.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory } from "../src/execution.ts"
+import {
+  CARGO_TARGET_DIR_KEY,
+  PARENT_ID_KEY,
+  PROMPT_ID_KEY,
+  PROVIDER_ID_KEY,
+  SESSION_ID_FIELD,
+  TMPDIR_KEY,
+} from "../src/externalKeys.ts"
 import type { GateResult } from "../src/gates.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
@@ -60,7 +68,7 @@ test("compaction correlation requires the exact latest native admission and name
   const id = await h.spawn()
   const owns = required(h.isolated.api.ownsCompactedTurn, "h isolated api ownsCompactedTurn")
   const foreign = h.isolated.api.foreignAdmission ?? (() => false)
-  const request = { sessionID: id, promptID: "request" }
+  const request = { [SESSION_ID_FIELD]: id, [PROMPT_ID_KEY]: "request" }
   const prompt = spyOn(h.native.native, "prompt").mockImplementation(
     (input) => Promise.resolve({ id: input.id }) as never,
   )
@@ -69,22 +77,22 @@ test("compaction correlation requires the exact latest native admission and name
     return Promise.resolve()
   })
   expect(owns(request)).toBe(false)
-  await h.isolated.api.prompt({ sessionID: id, id: "request", text: "repair" })
+  await h.isolated.api.prompt({ [SESSION_ID_FIELD]: id, id: "request", text: "repair" })
   await h.hooks.admit(id, "request")
   expect(owns(request)).toBe(true)
   expect(foreign(request)).toBe(false)
-  expect(owns({ sessionID: "unbound", promptID: "request" })).toBe(false)
+  expect(owns({ [SESSION_ID_FIELD]: "unbound", [PROMPT_ID_KEY]: "request" })).toBe(false)
   await h.hooks.admit(id, "interjection")
   expect(owns(request)).toBe(false)
   expect(foreign(request)).toBe(true)
-  expect(owns({ sessionID: id, promptID: "interjection" })).toBe(false)
-  await h.isolated.api.prompt({ sessionID: id, id: "request", text: "repair" })
+  expect(owns({ [SESSION_ID_FIELD]: id, [PROMPT_ID_KEY]: "interjection" })).toBe(false)
+  await h.isolated.api.prompt({ [SESSION_ID_FIELD]: id, id: "request", text: "repair" })
   expect(owns(request)).toBe(false)
-  await h.isolated.api.prompt({ sessionID: id, id: "next-request", text: "repair again" })
+  await h.isolated.api.prompt({ [SESSION_ID_FIELD]: id, id: "next-request", text: "repair again" })
   await h.hooks.admit(id, "next-request")
-  expect(owns({ sessionID: id, promptID: "next-request" })).toBe(true)
+  expect(owns({ [SESSION_ID_FIELD]: id, [PROMPT_ID_KEY]: "next-request" })).toBe(true)
   await finishRoleSession(h.isolated.api, "parent", id)
-  expect(owns({ sessionID: id, promptID: "next-request" })).toBe(false)
+  expect(owns({ [SESSION_ID_FIELD]: id, [PROMPT_ID_KEY]: "next-request" })).toBe(false)
 })
 
 test("native admission hooks recover a compacted final report through the real session adapter", async () => {
@@ -150,7 +158,7 @@ test("bound factory roles run their whole catalog but cannot launch shells or un
   )
   const verify = (input: unknown, sessionId = id) =>
     required(h.tools.get("verify"), "h tools get verify").execute(input, {
-      sessionID: sessionId,
+      [SESSION_ID_FIELD]: sessionId,
       signal: new AbortController().signal,
     } as ToolContext)
   expect((await verify({})).content).toContain("plan-wide")
@@ -191,7 +199,10 @@ test("a host failure running a role's catalog is refused as ok:false rather than
   const worker = await h.spawn(outside, [{ name: "focused", command: "true", scope: "task" }])
   // The checkout stops being a repository after the role started, so the checked sweep cannot run.
   await rm(join(outside, ".git"), { recursive: true, force: true })
-  const execution = { sessionID: worker, signal: new AbortController().signal } as ToolContext
+  const execution = {
+    [SESSION_ID_FIELD]: worker,
+    signal: new AbortController().signal,
+  } as ToolContext
   const refused = JSON.parse(
     String((await h.tools.get("verify")?.execute({ all: true }, execution))?.content),
   ) as { ok: boolean; error: string }
@@ -206,7 +217,10 @@ test("architect exemption permits real shell diagnostics and heavyweight gates w
   const worker = await h.spawn(h.root, [])
   const result = await h.hooks.shell(architect, ENV_PROBE)
   expect(result.content.split("|")[1]).toBe(join(buildDirectory(h.root), "target"))
-  const execution = { sessionID: architect, signal: new AbortController().signal } as ToolContext
+  const execution = {
+    [SESSION_ID_FIELD]: architect,
+    signal: new AbortController().signal,
+  } as ToolContext
   expect(
     (await required(h.tools.get("verify"), "h tools get verify").execute({}, execution)).content,
   ).toContain("heavy")
@@ -221,7 +235,7 @@ test("architect exemption permits real shell diagnostics and heavyweight gates w
   await expect(h.hooks.shell(worker, "true")).rejects.toThrow("cannot run raw shell")
   const refused = await required(h.tools.get("verify"), "h tools get verify").execute(
     { name: "heavy" },
-    { ...execution, sessionID: worker } as ToolContext,
+    { ...execution, [SESSION_ID_FIELD]: worker } as ToolContext,
   )
   expect(JSON.parse(String(refused.content))).toEqual({
     ok: false,
@@ -233,7 +247,10 @@ test("concurrent roles at the same checkout keep distinct scratch spaces without
   const h = await fixture()
   const first = await h.spawn()
   const second = await h.spawn()
-  const baseline = { TMPDIR: process.env.TMPDIR, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR }
+  const baseline = {
+    [TMPDIR_KEY]: process.env.TMPDIR,
+    [CARGO_TARGET_DIR_KEY]: process.env.CARGO_TARGET_DIR,
+  }
   const results = await Promise.all([
     h.hooks.shell(first, ENV_PROBE),
     h.hooks.shell(second, ENV_PROBE),
@@ -366,12 +383,12 @@ test("a rejected tool disposal still releases every hook and purges only this ad
   const owned = await pluginSessions(disposalContext(log, new Error("tool disposal failed")))
   const other = await pluginSessions(disposalContext([]))
   cleanups.push(other.dispose)
-  const variables = { TMPDIR: "/scratch/owned" }
+  const variables = { [TMPDIR_KEY]: "/scratch/owned" }
   const checkout = await committedCheckout()
-  await owned.api.environment?.({ sessionID: "owned-role", variables, checkout })
-  await owned.api.prompt({ sessionID: "owned-role", text: "work", id: "admission" })
-  await other.api.environment?.({ sessionID: "other-role", variables, checkout })
-  await other.api.prompt({ sessionID: "other-role", text: "work", id: "admission" })
+  await owned.api.environment?.({ [SESSION_ID_FIELD]: "owned-role", variables, checkout })
+  await owned.api.prompt({ [SESSION_ID_FIELD]: "owned-role", text: "work", id: "admission" })
+  await other.api.environment?.({ [SESSION_ID_FIELD]: "other-role", variables, checkout })
+  await other.api.prompt({ [SESSION_ID_FIELD]: "other-role", text: "work", id: "admission" })
   const registry = registryView()
   expect(registry.prompts.has("owned-role")).toBe(true)
 
@@ -486,7 +503,7 @@ async function holdingAdapter() {
   } as unknown as PluginContext
   const adapter = await pluginSessions(context)
   const step = (sessionId: string, messages: unknown[] = []) =>
-    contexts.map((callback) => callback({ sessionID: sessionId, messages }))
+    contexts.map((callback) => callback({ [SESSION_ID_FIELD]: sessionId, messages }))
   return { adapter, step }
 }
 
@@ -512,7 +529,7 @@ test("a factory role's requests clear old tool outputs, while other sessions' re
   const { adapter, step } = await holdingAdapter()
   cleanups.push(adapter.dispose)
   await adapter.api.environment?.({
-    sessionID: "role",
+    [SESSION_ID_FIELD]: "role",
     variables: {},
     checkout: await committedCheckout(),
   })
@@ -528,7 +545,7 @@ test("a factory role's requests clear old tool outputs, while other sessions' re
 test("a held session step stays executing until released, and the release fails it before any model request", async () => {
   const { adapter, step } = await holdingAdapter()
   cleanups.push(adapter.dispose)
-  const hold = adapter.api.holdExecution?.({ sessionID: "anchor" })
+  const hold = adapter.api.holdExecution?.({ [SESSION_ID_FIELD]: "anchor" })
   if (!hold) {
     throw new Error("the adapter offers no execution hold")
   }
@@ -571,8 +588,8 @@ test("disposing an adapter releases only its own holds", async () => {
   const owned = await holdingAdapter()
   const other = await holdingAdapter()
   cleanups.push(other.adapter.dispose)
-  const ownedHold = owned.adapter.api.holdExecution?.({ sessionID: "owned-anchor" })
-  const otherHold = other.adapter.api.holdExecution?.({ sessionID: "other-anchor" })
+  const ownedHold = owned.adapter.api.holdExecution?.({ [SESSION_ID_FIELD]: "owned-anchor" })
+  const otherHold = other.adapter.api.holdExecution?.({ [SESSION_ID_FIELD]: "other-anchor" })
   if (!(ownedHold && otherHold)) {
     throw new Error("the adapter offers no execution hold")
   }
@@ -619,9 +636,9 @@ test("the OpenCode adapter binds a create to its checkout and refuses a model Op
   expect(created.mock.calls[0]?.[0]).toMatchObject({
     title: "dev",
     agent: "build",
-    parentID: "p",
+    [PARENT_ID_KEY]: "p",
     location: { directory: "/wt" },
-    model: { providerID: "openrouter", id: "m", variant: "high" },
+    model: { [PROVIDER_ID_KEY]: "openrouter", id: "m", variant: "high" },
   })
   await expect(
     h.isolated.api.create({
@@ -648,7 +665,7 @@ test("the OpenCode adapter maps every native location shape to the neutral direc
   }
   const resolved: (string | undefined)[] = []
   await forEachSequentially(shapes, async () => {
-    resolved.push((await h.isolated.api.get({ sessionID: "x" })).directory)
+    resolved.push((await h.isolated.api.get({ [SESSION_ID_FIELD]: "x" })).directory)
   })
   expect(resolved).toEqual(["/wt/struct", "/wt/bare", "/wt/legacy"])
 })
@@ -658,9 +675,9 @@ test("the OpenCode adapter reads sessions and transcripts into the host-neutral 
   spyOn(h.native.native, "get").mockResolvedValue({
     id: "x",
     location: { directory: "/wt" },
-    model: { providerID: "openrouter", id: "m", variant: 3 },
+    model: { [PROVIDER_ID_KEY]: "openrouter", id: "m", variant: 3 },
   } as never)
-  expect(await h.isolated.api.get({ sessionID: "x" })).toEqual({
+  expect(await h.isolated.api.get({ [SESSION_ID_FIELD]: "x" })).toEqual({
     id: "x",
     directory: "/wt",
     model: undefined,
@@ -688,7 +705,7 @@ test("the OpenCode adapter reads sessions and transcripts into the host-neutral 
     { type: "unknown", id: "z" },
     { type: "idle", id: "i1", outcome: "failed", error: { type: "provider.failed" } },
   ] as never)
-  expect(await h.isolated.api.context({ sessionID: "x" })).toEqual([
+  expect(await h.isolated.api.context({ [SESSION_ID_FIELD]: "x" })).toEqual([
     { type: "user", id: "u1", text: "hi\nthere" },
     {
       type: "assistant",
@@ -749,7 +766,7 @@ test("a checkout-only role with no recorded checkout refuses its file reads rath
   try {
     const read = tools.get("read")
     expect(read).toBeDefined()
-    const execution = { sessionID: unconfinedSession }
+    const execution = { [SESSION_ID_FIELD]: unconfinedSession }
     const input = { filePath: "/elsewhere/secret.txt" }
     await expect(Promise.resolve(read?.(input, execution))).rejects.toThrow(
       "has no recorded checkout",

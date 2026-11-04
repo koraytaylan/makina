@@ -7,6 +7,12 @@ import type { SessionContext, SessionPrompt } from "@opencode/plugin/promise/ses
 import type { ShellCreateBefore } from "@opencode/plugin/promise/shell"
 import type { Info, ToolContext, ToolEditor } from "@opencode/plugin/promise/tool"
 import { STOP_PLAN_DESCRIPTION } from "../src/commandText.ts"
+import {
+  CARGO_TARGET_DIR_KEY,
+  MESSAGE_ID_KEY,
+  SESSION_ID_FIELD,
+  TMPDIR_KEY,
+} from "../src/externalKeys.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
 import type { SessionApi } from "../src/sessions.ts"
 
@@ -37,7 +43,10 @@ function nativeShell(callbacks: Set<ShellCallback>, environments: ShellEnvironme
       await Promise.resolve()
       await Promise.all([...callbacks].map((callback) => callback(event)))
       environments.push({
-        variables: { TMPDIR: event.env.TMPDIR, CARGO_TARGET_DIR: event.env.CARGO_TARGET_DIR },
+        variables: {
+          [TMPDIR_KEY]: event.env.TMPDIR,
+          [CARGO_TARGET_DIR_KEY]: event.env.CARGO_TARGET_DIR,
+        },
         input: { ...(raw as Record<string, unknown>) },
       })
       return { content: await executeShell(event) }
@@ -61,7 +70,7 @@ function nativeWrite(): MutableTool {
 
 /** The tool context a native file tool receives for a call by the role session `sessionId`. */
 function roleToolContext(sessionId: string): ToolContext {
-  return { sessionID: sessionId } as ToolContext
+  return { [SESSION_ID_FIELD]: sessionId } as ToolContext
 }
 
 function nativeRead(): MutableTool {
@@ -90,7 +99,7 @@ function nativeSteps(contexts: Set<ContextCallback>) {
     const current = { ended, end }
     steps.set(sessionId, current)
     const event = {
-      sessionID: sessionId,
+      [SESSION_ID_FIELD]: sessionId,
       messages: [{ role: "user", content: [{ type: "text", text }] }],
     } as unknown as SessionContext
     Promise.allSettled([...contexts].map(async (callback) => callback(event))).then(() => {
@@ -107,6 +116,23 @@ function nativeSteps(contexts: Set<ContextCallback>) {
   }
 }
 
+/** Adds a hook callback to the context set when its name is `context`, else to the admission set; returns its disposer. */
+function registerNativeHook(
+  admissions: Set<HookCallback>,
+  contexts: Set<HookCallback>,
+  name: string,
+  callback: HookCallback,
+) {
+  const callbacks = name === "context" ? contexts : admissions
+  callbacks.add(callback)
+  return Promise.resolve({
+    dispose: () => {
+      callbacks.delete(callback)
+      return Promise.resolve()
+    },
+  })
+}
+
 /**
  * Native-shaped session hooks: `prompt` admissions and the `context` hook of each
  * admitted prompt's step; `wait` returns only after that step ends, as the host's would.
@@ -117,26 +143,20 @@ function nativeAdmissions(native: PluginContext["session"]) {
   const steps = nativeSteps(contexts)
   const admit = async (sessionId: string, messageId: string) => {
     const event = {
-      sessionID: sessionId,
-      messageID: messageId,
+      [SESSION_ID_FIELD]: sessionId,
+      [MESSAGE_ID_KEY]: messageId,
       prompt: { text: "native admission" },
       delivery: "steer",
     } as SessionPrompt
     await Promise.all([...admissions].map((callback) => callback(event)))
   }
-  const register = (name: string, callback: HookCallback) => {
-    let callbacks = admissions as Set<HookCallback>
-    if (name === "context") {
-      callbacks = contexts as Set<HookCallback>
-    }
-    callbacks.add(callback)
-    return Promise.resolve({
-      dispose: () => {
-        callbacks.delete(callback)
-        return Promise.resolve()
-      },
-    })
-  }
+  const register = (name: string, callback: HookCallback) =>
+    registerNativeHook(
+      admissions as Set<HookCallback>,
+      contexts as Set<HookCallback>,
+      name,
+      callback,
+    )
   const session = new Proxy(native, {
     get(target, key) {
       if (key === "hook") {
@@ -154,14 +174,17 @@ function nativeAdmissions(native: PluginContext["session"]) {
         }
       }
       if (key === "wait" && !target.hook) {
-        return async (input: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+        return async (
+          input: { [SESSION_ID_FIELD]: string },
+          options?: { signal?: AbortSignal },
+        ) => {
           await steps.ended(input.sessionID)
           return target.wait(input as never, options)
         }
       }
       if (key === "interrupt" && !target.hook) {
         return (
-          input: { sessionID: string; resume: boolean },
+          input: { [SESSION_ID_FIELD]: string; resume: boolean },
           options?: { signal?: AbortSignal },
         ) => {
           steps.interrupt(input.sessionID)
@@ -257,7 +280,7 @@ function nativeShellRunner(shellTool: MutableTool) {
     options: { background?: boolean; timeout?: number } = {},
   ) => {
     const result = await shellTool.execute({ command, workdir, ...options }, {
-      sessionID: sessionId,
+      [SESSION_ID_FIELD]: sessionId,
       signal: new AbortController().signal,
     } as ToolContext)
     if (typeof result.content !== "string") {

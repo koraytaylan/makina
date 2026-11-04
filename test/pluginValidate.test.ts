@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
@@ -39,7 +40,7 @@ async function fixture(): Promise<Tool> {
   locationLookups = 0
   const { context, tools } = pluginRegistry<Tool>({
     session: {
-      get: (input: { sessionID: string }) => {
+      get: (input: { [SESSION_ID_FIELD]: string }) => {
         locationLookups += 1
         const directory = sessionLocations[input.sessionID]
         let choice: Partial<{ location: { directory: string } }>
@@ -204,7 +205,7 @@ execution_checks: ${JSON.stringify([
 }
 
 const execution = (sessionId: string) => ({
-  sessionID: sessionId,
+  [SESSION_ID_FIELD]: sessionId,
   signal: new AbortController().signal,
 })
 

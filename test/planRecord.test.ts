@@ -1,6 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { chmod, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { MERGED_AS_KEY } from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { commitAll, git, revParse } from "../src/git.ts"
 import { withFrontmatter } from "../src/plan.ts"
@@ -123,7 +124,7 @@ test("a quoted status or merged_as key rewritten to the canonical form is tolera
     await issuesAfter(
       root,
       TASK_FILE,
-      withFrontmatter(quoted, { status: "done", merged_as: '"abc"' }),
+      withFrontmatter(quoted, { status: "done", [MERGED_AS_KEY]: '"abc"' }),
     ),
   ).toEqual([])
   // Only those two keys are masked: a quoted spelling of another key stays protected.
@@ -619,7 +620,7 @@ describe("plan-record integrity: a multi-line factory-owned value", () => {
 
   test("the host's own whole-value rewrite of status and merged_as is accepted", async () => {
     const { root, approvedText } = await foldedStatusRepo()
-    const written = withFrontmatter(approvedText, { status: "done", merged_as: '"abc"' })
+    const written = withFrontmatter(approvedText, { status: "done", [MERGED_AS_KEY]: '"abc"' })
     expect(written).not.toContain("  todo")
     expect(await issuesAfter(root, TASK_FILE, written)).toEqual([])
     const repaired = repairedPlanDocument(TASK_FILE, approvedText, written, PLAN_REL)
