@@ -1,0 +1,139 @@
+import { expect, spyOn, test } from "bun:test"
+import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { gitOk } from "../src/git.ts"
+import { verifiedGate } from "../src/verification.ts"
+import { initTestRepository, scratchDirectories } from "./execution.ts"
+import {
+  execution,
+  fixture,
+  SHA256_HEX_PATTERN,
+  UNKEYABLE_INPUTS,
+  unkeyable,
+  unkeyableSweep,
+} from "./verificationFixtures.ts"
+
+const scratch = scratchDirectories("makina-proof-")
+
+test("symlink inputs cannot hide dependencies outside the declared closure", async () => {
+  const h = await fixture(scratch)
+  await symlink(join(h.root, "input"), join(h.root, "config"))
+  expect(await unkeyableSweep(h)).toEqual(unkeyable(""))
+  // The failure was neither cached nor left pending: removing the link proves it afresh.
+  await rm(join(h.root, "config"))
+  expect((await h.run())[0]?.passed).toBe(true)
+  expect(await h.count()).toBe("x")
+})
+
+test("an unkeyable declared input fails the sweep's gate after setup instead of rejecting", async () => {
+  const h = await fixture(scratch)
+  await initTestRepository(h.root)
+  await gitOk(h.root, ["add", "input"])
+  await gitOk(h.root, ["commit", "-q", "-m", "test: track unkeyable fixture"])
+  await mkdir(join(h.root, ".git", "info"), { recursive: true })
+  await writeFile(join(h.root, ".git", "info", "exclude"), "config\nsetups\nruns\n")
+  await symlink(join(h.root, "input"), join(h.root, "config"))
+  h.gate.setup = [{ name: "prepare", command: "printf s >> setups" }]
+  expect(await unkeyableSweep(h)).toEqual(unkeyable(""))
+  expect(await readFile(join(h.root, "setups"), "utf8")).toBe("s")
+})
+
+test("unkeyable inputs fail a direct proof without executing it", async () => {
+  const h = await fixture(scratch)
+  await symlink(join(h.root, "input"), join(h.root, "config"))
+  let executed = false
+  const result = await verifiedGate(h.gate, h.root, () => {
+    executed = true
+    return Promise.resolve(execution({ passed: true, output: "ran" }))
+  })
+  expect(executed).toBe(false)
+  expect(result.passed).toBe(false)
+  expect(result.output).toStartWith(UNKEYABLE_INPUTS)
+})
+
+test("input closure matching includes hidden files and rejects symlink parents", async () => {
+  const h = await fixture(scratch)
+  const other = await fixture(scratch)
+  await mkdir(join(h.root, "deps"))
+  await writeFile(join(h.root, "deps", ".hidden"), "dependency")
+  h.gate.inputs = ["input", "deps/**"]
+  await h.run()
+  await writeFile(join(h.root, "deps", ".hidden"), "changed dependency")
+  await h.run()
+  expect(await h.count()).toBe("xx")
+  await symlink(other.root, join(h.root, "linked"))
+  h.gate.inputs = ["linked/input"]
+  expect(await unkeyableSweep(h, "traverses a symlink")).toEqual(unkeyable("xx"))
+})
+
+test("a declared input turned into a symlink during execution fails that proof instead of the sweep", async () => {
+  const h = await fixture(scratch)
+  h.gate.inputs = ["input"]
+  const result = await verifiedGate(h.gate, h.root, async () => {
+    await writeFile(join(h.root, "target"), "original")
+    await rm(join(h.root, "input"))
+    await symlink("target", join(h.root, "input"))
+    return execution({ passed: true, output: "gate evidence" })
+  })
+  expect(result.passed).toBe(false)
+  expect(result.output).toStartWith("gate evidence\n")
+  expect(result.output).toContain(
+    "Declared verification inputs changed during execution: verification input 'input' is a symlink",
+  )
+  expect(result.fingerprint).toMatch(SHA256_HEX_PATTERN)
+  // The failed proof was never cached: restoring the original input proves it afresh.
+  await rm(join(h.root, "input"))
+  await writeFile(join(h.root, "input"), "original")
+  let executed = false
+  const fresh = await verifiedGate(h.gate, h.root, () => {
+    executed = true
+    return Promise.resolve(execution({ passed: true, output: "fresh proof" }))
+  })
+  expect(executed).toBe(true)
+  expect(fresh).toMatchObject({ passed: true, output: "fresh proof" })
+  expect(fresh.reused).toBeUndefined()
+})
+
+test("a declared directory input covers edits, additions and deletions beneath it", async () => {
+  const h = await fixture(scratch)
+  await mkdir(join(h.root, "dir", "nested"), { recursive: true })
+  await writeFile(join(h.root, "dir", "nested", "file"), "original")
+  h.gate.inputs = ["dir"]
+  await h.run()
+  await h.run()
+  expect(await h.count()).toBe("x")
+  await writeFile(join(h.root, "dir", "nested", "file"), "edited")
+  await h.run()
+  expect(await h.count()).toBe("xx")
+  await writeFile(join(h.root, "dir", "added"), "new")
+  await h.run()
+  expect(await h.count()).toBe("xxx")
+  await rm(join(h.root, "dir", "added"))
+  // Deletion restores the already proven edited state, so its proof is reused.
+  expect((await h.run())[0]?.reused).toBe(true)
+  await rm(join(h.root, "dir", "nested", "file"))
+  await h.run()
+  expect(await h.count()).toBe("xxxx")
+  await symlink(join(h.root, "input"), join(h.root, "dir", "linked"))
+  expect(await unkeyableSweep(h)).toEqual(unkeyable("xxxx"))
+})
+
+test("an input swapped while its proof key is computed is named by its declared path", async () => {
+  const h = await fixture(scratch)
+  const snapshotEntries = await import("../src/snapshotEntries.ts")
+  const swapped = spyOn(snapshotEntries, "hashRegularFile").mockImplementation(async (path) => {
+    throw new snapshotEntries.RegularFileMismatchError(path, await lstat(path))
+  })
+  try {
+    const failure = await verifiedGate(h.gate, h.root, () =>
+      Promise.reject(new Error("must not execute")),
+    )
+    expect(failure.passed).toBe(false)
+    expect(failure.output).toContain(
+      "verification input 'input' changed while its proof key was computed",
+    )
+    expect(failure.output).not.toContain(h.root)
+  } finally {
+    swapped.mockRestore()
+  }
+})
