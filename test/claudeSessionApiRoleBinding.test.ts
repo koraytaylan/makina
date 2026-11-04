@@ -172,6 +172,6 @@ test("a prompt whose signal aborted before it was sent starts no process and sen
         { signal: aborted.signal },
       ),
     ),
-  ).toBe(`refused: prompt to role session ${sessionId} was aborted before it was sent`)
+  ).toBe("refused: prompt to a role session was aborted before it was sent")
   expect(h.processes).toHaveLength(0)
 })

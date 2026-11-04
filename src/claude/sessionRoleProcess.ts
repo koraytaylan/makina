@@ -82,7 +82,7 @@ export async function ensureProcess(
   await runtime.roles.start(spec, signal)
   const started = runtime.roles.process(role.sessionId)
   if (started === undefined) {
-    throw refusal(`role session ${role.sessionId} exited while it started`)
+    throw refusal("a role session exited while it started")
   }
   return started
 }
@@ -100,7 +100,7 @@ export async function settleRunningTurn(role: RoleSession): Promise<void> {
     if (runningTurn(role) !== undefined) {
       throw new Error(
         asRefusal(
-          `role session ${role.sessionId} is still running its turn; interrupt it before clearing its environment`,
+          "a role session is still running its turn; interrupt it before clearing its environment",
         ),
         { cause: error },
       )

@@ -1902,7 +1902,7 @@ describe("host error diagnostics", () => {
     await roleMilestone(api, "parent", "started")
     expect(takeActivityWarnings(api, "parent")).toEqual(["provider.overloaded: busy"])
     await expect(finishRoleSession(api, "parent", "child")).rejects.toThrow(
-      "cannot confirm interruption of role session child: session.failed (HTTP 503): down",
+      "cannot confirm interruption of a role session: session.failed (HTTP 503): down",
     )
   })
 })
@@ -1983,7 +1983,7 @@ test("a clean cleanup rethrows the setup session loss unchanged", async () => {
   ).catch((error: unknown) => error)
   expect(failure).toBeInstanceOf(SessionLostError)
   // The move step's host loss is wrapped once, by spawnSession, keeping the host diagnostic as cause.
-  expect((failure as Error).message).toBe("role session child disappeared during setup")
+  expect((failure as Error).message).toBe("a role session disappeared during setup")
   expect((failure as Error).cause).toMatchObject({
     message: "Session.NotFoundError: child deleted",
   })

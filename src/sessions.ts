@@ -344,7 +344,7 @@ function asSessionLost(error: unknown, message: string): unknown {
 /** A deleted session will never answer; retrying it would only burn the transport budget. */
 function throwIfSessionLost(error: unknown, sessionId: string): void {
   if (isSessionLostError(error)) {
-    throw asSessionLost(error, `role session ${sessionId} no longer exists`)
+    throw asSessionLost(error, "a role session no longer exists")
   }
 }
 
@@ -768,7 +768,7 @@ async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<str
   try {
     await prepareRoleSession(api, { move, isolate }, options, session.id)
   } catch (error) {
-    const primary = asSessionLost(error, `role session ${session.id} disappeared during setup`)
+    const primary = asSessionLost(error, "a role session disappeared during setup")
     const cleanupFailures = await discardFailedRoleSession(api, session.id)
     if (cleanupFailures.length === 0) {
       throw primary
@@ -1026,22 +1026,17 @@ async function finishRoleSession(
 ): Promise<void> {
   await interruptRole(api, sessionId, timeoutMs)
   await disposeRoleEnvironment(api, sessionId)
-  await roleMilestone(
-    api,
-    parentId,
-    `Role session ${sessionId} finished; its transcript is retained for inspection.`,
-    {
-      childSessionID: sessionId,
-      stage: "finished",
-    },
-  )
+  await roleMilestone(api, parentId, "A role finished.", {
+    childSessionID: sessionId,
+    stage: "finished",
+  })
 }
 
 async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: number): Promise<void> {
   const interrupt = api.interrupt?.bind(api)
   if (!interrupt) {
     throw new TransientError(
-      `cannot confirm interruption of role session ${sessionId}: host cancellation is unavailable`,
+      "cannot confirm interruption of a role session: host cancellation is unavailable",
     )
   }
   try {
@@ -1056,7 +1051,7 @@ async function interruptRole(api: SessionApi, sessionId: string, timeoutMs: numb
       return
     }
     throw new TransientError(
-      `cannot confirm interruption of role session ${sessionId}: ${describeHostError(error)}`,
+      `cannot confirm interruption of a role session: ${describeHostError(error)}`,
       { cause: error },
     )
   }

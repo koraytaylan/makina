@@ -1350,7 +1350,7 @@ test("an unconfirmed coordinator finish after a landed task reaches the run inst
   }
   expect(failure).toBeInstanceOf(Error)
   expect((failure as Error).message).toContain(
-    "factory workers failed: cannot confirm interruption of role session",
+    "factory workers failed: cannot confirm interruption of a role session",
   )
   expect((failure as Error).message).toContain("coordinator cancellation unavailable")
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
@@ -9709,7 +9709,7 @@ test("a real coordinator failure beside a dashboard stop is still named as a con
   const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
   expect(checkpoint?.phase).toBe("stopped")
   expect(checkpoint?.stopReason).toStartWith(
-    "stop requested from the dashboard; concurrent failure: factory workers failed: cannot confirm interruption of role session",
+    "stop requested from the dashboard; concurrent failure: factory workers failed: cannot confirm interruption of a role session",
   )
   expect(checkpoint?.stopReason).toEndWith("host session store unavailable")
   expect(report).toContain(`reason: ${checkpoint?.stopReason};`)

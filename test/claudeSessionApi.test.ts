@@ -138,7 +138,7 @@ test("move accepts only the bound checkout and refuses any other directory witho
       api.move?.({ [SESSION_ID_FIELD]: sessionId, directory: elsewhere }) ?? Promise.resolve(),
     ),
   ).toBe(
-    `refused: role session ${sessionId} is bound to ${directory} at create and cannot move to ${elsewhere}`,
+    `refused: a role session is bound to ${directory} at create and cannot move to ${elsewhere}`,
   )
   expect((await api.get({ [SESSION_ID_FIELD]: sessionId })).directory).toBe(directory)
 })
@@ -156,7 +156,7 @@ test("environment refuses another checkout or non-string variables and stores ne
       }) ?? Promise.resolve(),
     ),
   ).toBe(
-    `refused: role session ${sessionId} is bound to ${directory}; its environment cannot name ${elsewhere}`,
+    `refused: a role session is bound to ${directory}; its environment cannot name ${elsewhere}`,
   )
   expect(
     await failureTextOf(
@@ -166,10 +166,10 @@ test("environment refuses another checkout or non-string variables and stores ne
         checkout: directory,
       }) ?? Promise.resolve(),
     ),
-  ).toBe(`refused: role session ${sessionId} environment must map names to strings`)
+  ).toBe(`refused: a role session's environment must map names to strings`)
   expect(
     await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
-  ).toBe(`refused: role session ${sessionId} has no environment; set it before prompting the role`)
+  ).toBe("refused: a role session has no environment; set it before prompting the role")
   expect(h.processes).toHaveLength(0)
 })
 

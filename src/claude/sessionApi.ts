@@ -163,7 +163,7 @@ function moveSession(context: SessionContext, sessionId: string, directory: stri
   const role = ownedRole(context, sessionId)
   if (directory !== role.checkout) {
     throw refusal(
-      `role session ${role.sessionId} is bound to ${role.checkout} at create and cannot move to ${directory}`,
+      `a role session is bound to ${role.checkout} at create and cannot move to ${directory}`,
     )
   }
 }
@@ -198,9 +198,7 @@ function promptSession(
     }
     const promptSignal = hostRequestSignal(signal)
     if (promptSignal.aborted) {
-      return Promise.reject(
-        refusal(`prompt to role session ${role.sessionId} was aborted before it was sent`),
-      )
+      return Promise.reject(refusal("prompt to a role session was aborted before it was sent"))
     }
     return promptRole(boundRuntime(), role, input, promptSignal)
   })

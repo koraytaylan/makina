@@ -39,9 +39,7 @@ test("a repeated admission of a confirmed id is not resent, and a second turn wa
   expect(h.processes[0]?.sent).toHaveLength(1)
   expect(
     await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "next", id: "msg_2" })),
-  ).toBe(
-    `refused: role session ${sessionId} is still running a turn; prompt it after the turn settles`,
-  )
+  ).toBe("refused: a role session is still running a turn; prompt it after the turn settles")
   expect(h.processes[0]?.sent).toHaveLength(1)
 })
 
@@ -52,7 +50,7 @@ test("a prompt with attachments, or to an unknown session, is refused and sends 
     await failureTextOf(
       api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_9", files: [{ path: "a" }] }),
     ),
-  ).toBe("refused: the Claude Code engine does not forward prompt attachments")
+  ).toBe("refused: Claude Code does not forward prompt attachments")
   expect(await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: UNKNOWN_SESSION, text: "x" }))).toBe(
     NOT_THIS_SESSION_REFUSAL,
   )
@@ -156,7 +154,7 @@ test("a process that exits before its turn finishes loses the turn as a lost ses
   expect(isSessionLostError(failure)).toBe(true)
   expect(isRecoverableRoleSession(failure)).toBe(true)
   expect(errorMessage(failure)).toBe(
-    `refused: role session ${sessionId} exited before its turn finished: role process exited with code 1 before its turn result`,
+    "refused: a role session exited before its turn finished: role process exited with code 1 before its turn result",
   )
   expect(await api.context({ [SESSION_ID_FIELD]: sessionId })).toEqual([
     { type: "user", id: admissionId, text: "do the task" },
@@ -181,7 +179,7 @@ test("a process failure that loses its turn names that failure in the lost-sessi
   const failure = await waiting
   expect(failure).toBeInstanceOf(SessionLostError)
   expect(errorMessage(failure)).toBe(
-    `refused: role session ${sessionId} exited before its turn finished: role init reports permission mode default, not ${ROLE_PERMISSION_MODE}`,
+    `refused: a role session exited before its turn finished: role init reports permission mode default, not ${ROLE_PERMISSION_MODE}`,
   )
 })
 

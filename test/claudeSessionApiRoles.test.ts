@@ -84,7 +84,7 @@ test(
         ),
       ),
     ).toBe(
-      `refused: role session ${sessionId} is still running its turn; interrupt it before clearing its environment`,
+      "refused: a role session is still running its turn; interrupt it before clearing its environment",
     )
     expect(
       await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
@@ -94,9 +94,7 @@ test(
     expect(h.processes[0]?.closes).toBe(1)
     expect(
       await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "x", id: "msg_2" })),
-    ).toBe(
-      `refused: role session ${sessionId} has no environment; set it before prompting the role`,
-    )
+    ).toBe("refused: a role session has no environment; set it before prompting the role")
   },
   CLEAR_TEST_TIMEOUT_MS,
 )

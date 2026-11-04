@@ -84,15 +84,11 @@ export async function promptRole(
     return { id: admissionId }
   }
   if (runningTurn(role) !== undefined) {
-    throw refusal(
-      `role session ${role.sessionId} is still running a turn; prompt it after the turn settles`,
-    )
+    throw refusal("a role session is still running a turn; prompt it after the turn settles")
   }
   const env = role.environment
   if (env === undefined) {
-    throw refusal(
-      `role session ${role.sessionId} has no environment; set it before prompting the role`,
-    )
+    throw refusal("a role session has no environment; set it before prompting the role")
   }
   const process = await ensureProcess(runtime, role, env, signal)
   // A stop that landed while the process started cancels this prompt before its turn is written.
@@ -119,9 +115,7 @@ export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<
     if (turn.error !== undefined) {
       cause = `: ${turn.error}`
     }
-    throw new SessionLostError(
-      asRefusal(`role session ${role.sessionId} exited before its turn finished${cause}`),
-    )
+    throw new SessionLostError(asRefusal(`a role session exited before its turn finished${cause}`))
   }
 }
 
@@ -145,11 +139,11 @@ export function setEnvironment(context: SessionContext, input: EnvironmentInput)
   const role = ownedRole(context, input.sessionID)
   if (input.checkout !== role.checkout) {
     throw refusal(
-      `role session ${role.sessionId} is bound to ${role.checkout}; its environment cannot name ${input.checkout}`,
+      `a role session is bound to ${role.checkout}; its environment cannot name ${input.checkout}`,
     )
   }
   if (!isStringRecord(input.variables)) {
-    throw refusal(`role session ${role.sessionId} environment must map names to strings`)
+    throw refusal(`a role session's environment must map names to strings`)
   }
   role.environment = { ...input.variables }
 }
