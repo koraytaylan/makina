@@ -189,6 +189,21 @@ describe("a Bash command that names protected state is refused before it runs", 
     expect(await Bun.file(join(f.checkout, "made.json")).exists()).toBe(false)
   })
 
+  test("a later change directory into role state is judged, not hidden behind an earlier one", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(
+      f,
+      `cd ${f.checkout} && cd ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`,
+    )
+    expect(verdict.decision).toBe("deny")
+  })
+
+  test("a command that changes directory more times than the screen judges is refused", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(f, Array.from({ length: 40 }, () => "cd .").join(" && "))
+    expect(verdict.decision).toBe("deny")
+  })
+
   test("a change directory into role state followed by a relative read is refused", async () => {
     const f = await fixture(ALLOW_ALL)
     const verdict = await bash(

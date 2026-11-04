@@ -373,11 +373,17 @@ export async function protectedShellRefusal(
     checkout,
   }
   const text = shellNormalisedText(command, options.cwd, options.environment)
-  const words = [...new Set(text.split(WORD_SEPARATOR).filter((word) => word.length > 0))]
+  const orderedWords = text.split(WORD_SEPARATOR).filter((word) => word.length > 0)
+  const changes = orderedWords.filter((word) => CHANGE_DIRECTORY_COMMANDS.has(word)).length
+  if (changes >= MAX_JUDGED_BASES) {
+    return `Bash changes directory ${changes} times, more than this role's screen judges (${MAX_JUDGED_BASES - 1})`
+  }
+  // Bases come from every word in order, so a later `cd` cannot hide behind an earlier one.
+  const bases = commandBases(orderedWords, options.cwd, options.environment.HOME)
+  const words = [...new Set(orderedWords)]
   if (words.length > MAX_JUDGED_WORDS) {
     return `Bash names ${words.length} words, more than this role's screen judges (${MAX_JUDGED_WORDS})`
   }
-  const bases = commandBases(words, options.cwd, options.environment.HOME)
   const judged = words.flatMap((word) =>
     candidatesOf(word, bases).map((candidate) => ({ word, candidate })),
   )
