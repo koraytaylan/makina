@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto"
-import { DIRTY_STREAMS, frameRecord, frameUntrackedEntries } from "./checkoutSnapshot.ts"
+import { DIRTY_STREAMS, frameUntrackedEntries } from "./checkoutSnapshot.ts"
 import { gitOk, porcelainPaths } from "./git.ts"
 import { PLAN_RECORDS_ROOT } from "./planPaths.ts"
+import { frameRecord } from "./snapshotEntries.ts"
 
 /** Status flags that list every staged, unstaged, untracked and ignored path without rename folding. */
 const RECORD_STATUS_FLAGS = [

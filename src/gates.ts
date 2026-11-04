@@ -1,5 +1,8 @@
+import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import { changedPathListing } from "./git.ts"
+import { runShell } from "./runShell.ts"
+import { findSequentially } from "./sequential.ts"
 import {
-  checkoutSnapshot,
   realOrListedPath,
   SHARED_CONTROL_CHANGE,
   type SharedGitState,
@@ -7,10 +10,7 @@ import {
   sharedGitState,
   sharedGitStateChanges,
   sharedHostScratchRoot,
-} from "./checkoutSnapshot.ts"
-import { changedPathListing } from "./git.ts"
-import { runShell } from "./runShell.ts"
-import { findSequentially } from "./sequential.ts"
+} from "./sharedGitState.ts"
 import type { Gate } from "./types.ts"
 import { isUtf8Continuation } from "./utf8.ts"
 import {

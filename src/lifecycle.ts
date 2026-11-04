@@ -1,15 +1,6 @@
 import { copyFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import {
-  realOrListedPath,
-  type SharedGitState,
-  SNAPSHOT_DIFF,
-  type SnapshotEntry,
-  sharedGitState,
-  sharedGitStateChanges,
-  sharedHostScratchRoot,
-  snapshotEntry,
-} from "./checkoutSnapshot.ts"
+import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type ExecutionBaselineOptions, executionBaselineIssues } from "./executionBaseline.ts"
@@ -26,6 +17,14 @@ import { planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
+import {
+  realOrListedPath,
+  type SharedGitState,
+  sharedGitState,
+  sharedGitStateChanges,
+  sharedHostScratchRoot,
+} from "./sharedGitState.ts"
+import { type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
 import type {
   ExecutionCheck,
   ExecutionConstraint,

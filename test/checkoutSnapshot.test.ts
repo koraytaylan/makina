@@ -4,19 +4,23 @@ import { lstat, mkdir, readdir, readFile, rename, rm, symlink, writeFile } from 
 import { dirname, join } from "node:path"
 import {
   checkoutState,
-  frameRecord,
   frameUntrackedEntries,
-  hashRegularFile,
-  RegularFileMismatchError,
-  realOrListedPath,
   restoreCheckout,
   sameCheckout,
+} from "../src/checkoutSnapshot.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
+import {
+  realOrListedPath,
   sharedControlDigest,
   sharedGitState,
   sharedGitStateChanges,
+} from "../src/sharedGitState.ts"
+import {
+  frameRecord,
+  hashRegularFile,
+  RegularFileMismatchError,
   snapshotEntry,
-} from "../src/checkoutSnapshot.ts"
-import { commitAll, gitOk, revParse } from "../src/git.ts"
+} from "../src/snapshotEntries.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import { required } from "./required.ts"
 

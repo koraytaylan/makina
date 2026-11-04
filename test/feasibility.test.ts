@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
 import { access, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { SHARED_CONTROL_CHANGE } from "../src/checkoutSnapshot.ts"
 import {
   loadCheckpoint,
   planBranchName,
@@ -28,6 +27,7 @@ import { loadPlan } from "../src/plan.ts"
 import { verifyFactoryRunRecovery } from "../src/recover.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import { SHARED_CONTROL_CHANGE } from "../src/sharedGitState.ts"
 import {
   initTestRepository,
   LOCK_SCRATCH_COMMAND,

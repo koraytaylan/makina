@@ -710,9 +710,9 @@ test("the proof cache evicts the least recently used proof, keeping frequently r
 
 test("an input swapped while its proof key is computed is named by its declared path", async () => {
   const h = await fixture()
-  const checkoutSnapshot = await import("../src/checkoutSnapshot.ts")
-  const swapped = spyOn(checkoutSnapshot, "hashRegularFile").mockImplementation(async (path) => {
-    throw new checkoutSnapshot.RegularFileMismatchError(path, await lstat(path))
+  const snapshotEntries = await import("../src/snapshotEntries.ts")
+  const swapped = spyOn(snapshotEntries, "hashRegularFile").mockImplementation(async (path) => {
+    throw new snapshotEntries.RegularFileMismatchError(path, await lstat(path))
   })
   try {
     const failure = await verifiedGate(h.gate, h.root, () =>

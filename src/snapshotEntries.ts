@@ -1,0 +1,132 @@
+import { createHash, type Hash } from "node:crypto"
+import type { Stats } from "node:fs"
+import { open, readlink } from "node:fs/promises"
+import { join } from "node:path"
+import { BOUNDED_READ_FLAGS, isAbsentPathError, lstatIfPresent } from "./fsPath.ts"
+import { sha256Hex } from "./sha256.ts"
+
+const READ_CHUNK_BYTES = 65_536
+
+/** Content-free description of one checkout entry; `digest` covers regular-file bytes or a link target. */
+interface SnapshotEntry {
+  path: string
+  kind: "missing" | "file" | "symlink" | "directory" | "special"
+  mode?: number
+  bytes?: number
+  digest?: string
+}
+
+/** Feed one length-prefixed record so adjacent streams or files can never alias one another. */
+function frameRecord(hash: Hash, value: string | Uint8Array): void {
+  let bytes: Uint8Array<ArrayBufferLike> | Buffer<ArrayBuffer>
+  if (typeof value === "string") {
+    bytes = Buffer.from(value)
+  } else {
+    bytes = value
+  }
+  hash.update(`${bytes.byteLength}:`)
+  hash.update(bytes)
+}
+
+/**
+ * Describe a checkout-relative entry without following links or blocking on
+ * special files: regular files are streamed through SHA-256 with bounded
+ * memory, links record their target, and vanished entries are recorded as
+ * missing rather than refused.
+ */
+async function snapshotEntry(root: string, path: string): Promise<SnapshotEntry> {
+  const file = join(root, path)
+  // A parent replaced by a file (`ENOTDIR`) vanished the entry just as `ENOENT` does.
+  const info = await lstatIfPresent(file)
+  if (!info) {
+    return { path, kind: "missing" }
+  }
+  if (info.isSymbolicLink()) {
+    const target = await readlink(file)
+    return { path, kind: "symlink", mode: info.mode, digest: sha256Hex(target) }
+  }
+  if (info.isDirectory()) {
+    return { path, kind: "directory", mode: info.mode }
+  }
+  if (!info.isFile()) {
+    return { path, kind: "special", mode: info.mode }
+  }
+  return regularFileEntry(file, path)
+}
+
+async function regularFileEntry(file: string, path: string): Promise<SnapshotEntry> {
+  try {
+    const { info, bytes, digest } = await hashRegularFile(file)
+    return { path, kind: "file", mode: info.mode, bytes, digest: digest.toString("hex") }
+  } catch (error) {
+    if (error instanceof RegularFileMismatchError) {
+      return { path, kind: "special", mode: error.info.mode }
+    }
+    if (isAbsentPathError(error) || (error as NodeJS.ErrnoException).code === "ELOOP") {
+      return { path, kind: "missing" }
+    }
+    throw error
+  }
+}
+
+/** The opened path no longer names a regular file, or not the expected one. */
+class RegularFileMismatchError extends Error {
+  /** Status of the handle that was actually opened. */
+  readonly info: Stats
+
+  constructor(path: string, info: Stats) {
+    super(`'${path}' is not the expected regular file`)
+    this.info = info
+  }
+}
+
+/** Status, length and SHA-256 digest of one regular file read through a single handle. */
+interface RegularFileHash {
+  info: Stats
+  bytes: number
+  digest: Buffer
+}
+
+/**
+ * Stream a regular file through SHA-256 with bounded memory, without following
+ * a final link or blocking on a FIFO: the opened handle itself must be a
+ * regular file and, when `expected` is given, the same device and inode, so a
+ * path swapped after an earlier `lstat` fails closed. `signal` is checked
+ * between chunks.
+ * @throws {RegularFileMismatchError} When the handle is not a regular file or
+ *   not the expected one.
+ * @throws The open error (for example `ENOENT`, or `ELOOP` for a link), or the
+ *   abort reason when `signal` aborts.
+ */
+async function hashRegularFile(
+  path: string,
+  options: { expected?: Stats; signal?: AbortSignal } = {},
+): Promise<RegularFileHash> {
+  const { expected, signal } = options
+  signal?.throwIfAborted()
+  const handle = await open(path, BOUNDED_READ_FLAGS)
+  try {
+    const info = await handle.stat()
+    if (
+      !info.isFile() ||
+      (expected !== undefined && (info.dev !== expected.dev || info.ino !== expected.ino))
+    ) {
+      throw new RegularFileMismatchError(path, info)
+    }
+    const hash = createHash("sha256")
+    let bytes = 0
+    const stream = handle.createReadStream({ autoClose: false, highWaterMark: READ_CHUNK_BYTES })
+    for await (const chunk of stream as AsyncIterable<Buffer>) {
+      signal?.throwIfAborted()
+      hash.update(chunk)
+      bytes += chunk.byteLength
+    }
+    signal?.throwIfAborted()
+    return { info, bytes, digest: hash.digest() }
+  } finally {
+    await handle.close()
+  }
+}
+
+export type { SnapshotEntry }
+export { frameRecord, hashRegularFile, RegularFileMismatchError, snapshotEntry }

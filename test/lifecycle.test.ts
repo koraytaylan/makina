@@ -1,13 +1,7 @@
 import { expect, setDefaultTimeout, test } from "bun:test"
 import { chmod, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import {
-  checkoutSnapshot,
-  type RegisteredWorktree,
-  type SharedGitState,
-  sharedGitStateChanges,
-  sharedHostScratchRoot,
-} from "../src/checkoutSnapshot.ts"
+import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import {
   loadCheckpoint,
   planBranchName,
@@ -50,6 +44,12 @@ import { initialPlanningIssues } from "../src/planningBranch.ts"
 import { recoverFactoryRun, verifiedExecutionBaseline } from "../src/recover.ts"
 import { RepairDriver, repairRequiredTargets, repairSnapshot } from "../src/repairDriver.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import {
+  type RegisteredWorktree,
+  type SharedGitState,
+  sharedGitStateChanges,
+  sharedHostScratchRoot,
+} from "../src/sharedGitState.ts"
 import type { Gate, Plan } from "../src/types.ts"
 import {
   bindVerification,
