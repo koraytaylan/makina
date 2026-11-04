@@ -259,7 +259,7 @@ function propagateBlocked(nodes: Node[]): void {
 function assignWaves(finished: Node[]): number {
   let waveCount = 0
   for (const node of finished) {
-    if (!(node.reasons.size > 0)) {
+    if (node.reasons.size === 0) {
       let wave = 0
       for (const dependency of node.dependencies) {
         wave = Math.max(wave, (dependency.wave ?? 0) + 1)

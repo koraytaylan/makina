@@ -56,7 +56,7 @@ function removalBounds(text: string, spans: JsonSpan[]): JsonSpan[] {
     const inside = spans.filter(
       ([start, end]) => start >= fence.contentStart && end <= fence.contentEnd,
     )
-    if (inside.length !== 0) {
+    if (inside.length > 0) {
       for (const span of inside) {
         claimed.add(span)
       }
