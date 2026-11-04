@@ -13,16 +13,20 @@ import { homedir } from "node:os"
 import { basename, delimiter, dirname, join, resolve } from "node:path"
 import process from "node:process"
 import { refusalOf } from "./errorMessage.ts"
-import { existingCanonicalEntries, existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
+import { existingCanonicalPaths, presentPaths } from "./existingPaths.ts"
 import { canonicalPath, canonicalPaths } from "./fsCanonicalPath.ts"
 import { inPathTree } from "./planPaths.ts"
+import {
+  checkoutOnlyHiddenRoots,
+  roleBuildDirectories,
+  SCRATCH_ROOT,
+} from "./roleCheckoutOnlyRoots.ts"
 import {
   type CheckoutOnlyShellScope,
   type Confinement,
   PROCESS_NAMESPACE_WORDS,
   probeSandbox,
   sandboxProbeCommand,
-  USER_RUNTIME_ROOT,
   type WritableScope,
 } from "./roleConfinement.ts"
 import { HOME_CONTAINERS, HOST_TREES, ROLE_EXECUTABLE } from "./roleHomeTrees.ts"
@@ -47,26 +51,6 @@ const GIT_CONFIGURATION: readonly string[][] = [[".gitconfig"], [".config", "git
  * live here, so a role may neither read nor write it: a rewritten hook would decide every later call.
  */
 const PLUGIN_CODE_ROOT = resolve(import.meta.dir, "..")
-
-/** The shared scratch root a role's shell sees empty, so no other process's scratch files are readable. */
-const SCRATCH_ROOT = "/tmp"
-
-/**
- * Directories, besides the user's home, a checkout-only role's shell sees empty: every per-user or
- * scratch tree, and the repository's main working tree when the role works in a linked checkout. The
- * role's own trees and `writable` build directories are bound back over them; system directories stay
- * visible but read-only under the sandbox's read-only root (BWRAP_PREFIX in roleConfinement.ts).
- */
-const PRIVATE_ROOTS: readonly string[] = [
-  "/home",
-  "/root",
-  SCRATCH_ROOT,
-  "/var/tmp",
-  "/mnt",
-  "/media",
-  "/srv",
-  USER_RUNTIME_ROOT,
-]
 
 /**
  * The host programs a checkout-only shell must never rewrite, each as its link on the role's `PATH` (or
@@ -151,26 +135,6 @@ async function homeToolchains(
     ...pinned.programs,
   ])
   return { writable: usable, held }
-}
-
-/** The private roots that exist at their canonical location, an enclosed one dropped for its encloser. */
-async function checkoutOnlyHiddenRoots(confinement: Confinement): Promise<string[]> {
-  const candidates = [homedir(), ...PRIVATE_ROOTS]
-  if (confinement.repository !== confinement.checkout) {
-    candidates.push(confinement.repository)
-  }
-  const roots = (await existingCanonicalEntries(candidates))
-    .filter(({ stats }) => stats.isDirectory())
-    .map(({ path }) => path)
-  return roots.filter((root) => !roots.some((other) => other !== root && inPathTree(root, other)))
-}
-/** The build directory a role's execution variables name, which a checkout-only shell keeps writable. */
-function roleBuildDirectories(variables: Readonly<Record<string, string | undefined>>): string[] {
-  const scratch = variables.TMPDIR
-  if (scratch === undefined || scratch === "") {
-    return []
-  }
-  return [dirname(scratch)]
 }
 
 /**
