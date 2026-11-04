@@ -675,6 +675,7 @@ async function paneCommandReply(
     return undefined
   }
   if (await openDashboardPane($)) {
+    $.ui.toast(printableExcerpt(DASHBOARD_PANE_OPENED_TEXT, TOAST_CHARACTERS))
     return DASHBOARD_PANE_OPENED_TEXT
   }
   return undefined
@@ -717,9 +718,11 @@ async function outcomeOfRun(
   return "reply" in picked ? { ok: false, text: picked.reply } : engineRun(picked.args)
 }
 
-/** The reply of a command the person cancelled at its dialog or a picker, which runs nothing. */
-function cancelledText(name: string): string {
-  return `${commandLabel(name)} cancelled; nothing changed.`
+/** The reply of a command the person cancelled at its dialog or a picker, which runs nothing, shown as a toast too. */
+function cancelledReply($: ModHookContext, name: string): string {
+  const text = `${commandLabel(name)} cancelled; nothing changed.`
+  $.ui.toast(printableExcerpt(text, TOAST_CHARACTERS))
+  return text
 }
 
 /**
@@ -736,11 +739,11 @@ async function commandRunReply(
 ): Promise<string> {
   const runArgs = await confirmedArguments($, name, args, session.interactive)
   if (runArgs === undefined) {
-    return cancelledText(name)
+    return cancelledReply($, name)
   }
   const outcome = await outcomeOfRun($, name, runArgs, session.interactive)
   if (outcome === undefined) {
-    return cancelledText(name)
+    return cancelledReply($, name)
   }
   $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
   const { confirmed } = parseConfirmation(runArgs)

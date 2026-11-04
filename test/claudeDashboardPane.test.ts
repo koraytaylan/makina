@@ -222,6 +222,7 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
     const makina = commandRunHandler(hooks, SUMMARY_COMMAND_NAME)
     expect(await makina(fake.ctx, { args: "" })).toEqual({ text: "Makina dashboard pane is open." })
     expect(opened).toEqual([{ id: PANE_ID, title: PANE_TITLE }])
+    expect(fake.toasts).toEqual([DASHBOARD_PANE_OPENED_TEXT])
     expect(DASHBOARD_PANE_OPENED_TEXT).toStartWith(`${PANE_TITLE} `)
     const draw = hooks.get("ui.render:Pane") as (
       ctx: typeof fake.ctx,

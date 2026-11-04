@@ -74,6 +74,7 @@ interface LiveSession {
   readonly ctx: ModHookContext
   readonly hooks: Map<string, unknown>
   readonly aborts: string[]
+  readonly toasts: string[]
 }
 
 /** Starts one live plan approval in `root` and a main-chat session that owns turn `TURN_ID`. */
@@ -91,7 +92,7 @@ async function liveApprovalSession(
       "plans/test-approval",
     )
     try {
-      await body({ ctx: fake.ctx, hooks, aborts: fake.aborts })
+      await body({ ctx: fake.ctx, hooks, aborts: fake.aborts, toasts: fake.toasts })
     } finally {
       await control.dispose()
     }
@@ -160,11 +161,12 @@ test(`an interactive /${STOP_COMMAND_NAME} asks, and confirming the dialog stops
 test(`a typed Stop in the /${STOP_COMMAND_NAME} dialog runs nothing, as a cancel does`, () =>
   withStateHome("claude-command-confirm-stop-typed-word-", async () => {
     const root = await repository(scratch)
-    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
+    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts, toasts }) => {
       answerDialog(ctx, ["Stop"])
       expect(await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })).toEqual({
         text: CANCELLED,
       })
+      expect(toasts).toEqual([CANCELLED])
       expect(aborts).toEqual([])
       expect(await approvalMarkerPresent(root)).toBe(false)
     })
@@ -173,10 +175,11 @@ test(`a typed Stop in the /${STOP_COMMAND_NAME} dialog runs nothing, as a cancel
 test(`cancelling the /${STOP_COMMAND_NAME} dialog writes no stop marker and aborts no turn`, () =>
   withStateHome("claude-command-confirm-stop-cancel-", async () => {
     const root = await repository(scratch)
-    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
+    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts, toasts }) => {
       const asked = answerDialog(ctx, [CANCEL_LABEL])
       const reply = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })
       expect(reply).toEqual({ text: CANCELLED })
+      expect(toasts).toEqual([CANCELLED])
       expect(asked).toHaveLength(1)
       expect(aborts).toEqual([])
       expect(await approvalMarkerPresent(root)).toBe(false)
@@ -186,11 +189,12 @@ test(`cancelling the /${STOP_COMMAND_NAME} dialog writes no stop marker and abor
 test(`dismissing the /${STOP_COMMAND_NAME} dialog writes no stop marker and aborts no turn`, () =>
   withStateHome("claude-command-confirm-stop-dismiss-", async () => {
     const root = await repository(scratch)
-    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
+    await liveApprovalSession(root, true, async ({ ctx, hooks, aborts, toasts }) => {
       answerDialog(ctx, [DISMISSED])
       expect(await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })).toEqual({
         text: CANCELLED,
       })
+      expect(toasts).toEqual([CANCELLED])
       expect(aborts).toEqual([])
       expect(await approvalMarkerPresent(root)).toBe(false)
     })
@@ -264,6 +268,7 @@ test(`cancelling the /${MODEL_RESET_COMMAND_NAME} dialog keeps every override`, 
       const asked = answerDialog(fake.ctx, [CANCEL_LABEL])
       const reply = await commandRunHandler(hooks, MODEL_RESET_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply).toEqual({ text: RESET_CANCELLED })
+      expect(fake.toasts).toEqual([RESET_CANCELLED])
       expect(asked).toHaveLength(1)
     })
     expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
