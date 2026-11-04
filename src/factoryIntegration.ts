@@ -300,7 +300,7 @@ async function recoverLostIntegrationSession(options: {
   }
   return {
     ok: false,
-    detail: `role sessions disappeared ${recoveries} consecutive times at round ${round} after all tasks were accepted; the host keeps deleting the run's sessions, so a fresh invocation or a durable host session is required`,
+    detail: `role sessions disappeared ${recoveries} consecutive times at round ${round} after all tasks were accepted; the host keeps deleting the run's sessions, so a fresh invocation is required`,
   }
 }
 

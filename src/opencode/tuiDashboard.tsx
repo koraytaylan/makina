@@ -1625,8 +1625,7 @@ async function requestDashboardStop(options: DashboardRunRequest): Promise<void>
   }
   const confirmed = await props.context.ui.dialog.confirm({
     title: `Stop ${plan.slug}?`,
-    message:
-      "Makina interrupts active role turns and gates through the host, preserves landed work, then stops.",
+    message: "Makina interrupts active work through the host, preserves landed work, then stops.",
     label: { confirm: "Stop immediately", cancel: "Keep running" },
   })
   if (!confirmed) {
@@ -1656,7 +1655,7 @@ async function requestDashboardStop(options: DashboardRunRequest): Promise<void>
   }
   props.context.ui.toast.show({
     title: "Stop requested",
-    message: `${plan.slug} interrupts active role turns and gates, then stops.`,
+    message: `${plan.slug} interrupts active work, then stops.`,
     variant: "info",
   })
   await reload()

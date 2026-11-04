@@ -2394,7 +2394,7 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
     const slug = basename(await resolvePlanDir(root, raw))
     await requestStop(root, slug, "chat")
     await notify.notice(
-      `Stop requested for ${slug}: the host interrupts active role turns and gates; landed work is preserved.`,
+      `Stop requested for ${slug}: the host interrupts active work; landed work is preserved.`,
     )
   } catch (error) {
     await notify.notice(`Makina stop failed: ${errorMessage(error)}`)

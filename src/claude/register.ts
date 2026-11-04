@@ -527,7 +527,10 @@ async function redrawAfterDelivery($: ModHookContext, signal: AbortSignal): Prom
   try {
     await redrawRunViews($, signal)
   } catch (error) {
-    logTranscript($, `the run views were not redrawn: ${reportedText(errorMessage(error))}`)
+    logTranscript(
+      $,
+      `the dashboard pane and progress band were not redrawn: ${reportedText(errorMessage(error))}`,
+    )
   }
 }
 

@@ -427,7 +427,9 @@ test("a report whose redraw throws is submitted once, logged once, and never red
       token: BRIDGE_TEST_TOKEN,
     },
   ])
-  expect(h.logs.filter((line) => line.includes("the run views were not redrawn"))).toEqual([
-    `${PRODUCT_NAME}: the run views were not redrawn: render host gone`,
+  expect(
+    h.logs.filter((line) => line.includes("the dashboard pane and progress band were not redrawn")),
+  ).toEqual([
+    `${PRODUCT_NAME}: the dashboard pane and progress band were not redrawn: render host gone`,
   ])
 })
