@@ -231,6 +231,8 @@ test("a picked land strategy is written with the two strategies as its choices",
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${LAND_STRATEGY_CONFIG_KEY} set to merge.`)
       expect(asked[1]?.options).toEqual([...LAND_STRATEGIES])
+      const text = await configFile(root)
+      expect(text === undefined ? undefined : parseFactoryConfig(text).landStrategy).toBe("merge")
     })
   }))
 
@@ -242,6 +244,8 @@ test("a picked base branch offers the default and main, and a typed branch is wr
       const reply = await commandRunHandler(hooks, CONFIG_COMMAND_NAME)(fake.ctx, { args: "" })
       expect(reply.text).toBe(`${BASE_BRANCH_CONFIG_KEY} set to release.`)
       expect(asked[1]?.options).toEqual([DEFAULT_BASE_BRANCH, ALTERNATE_BASE_BRANCH])
+      const text = await configFile(root)
+      expect(text === undefined ? undefined : parseFactoryConfig(text).baseBranch).toBe("release")
     })
   }))
 
