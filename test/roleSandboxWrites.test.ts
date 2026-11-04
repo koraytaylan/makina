@@ -3,6 +3,7 @@ import { mkdir, readdir, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM, shellQuote } from "../src/execution.ts"
+import { HOME_KEY, PATH_KEY, TMPDIR_KEY } from "../src/externalKeys.ts"
 import { checkoutOnlySandboxAvailable, checkoutOnlyShellScope } from "../src/roleCheckoutOnly.ts"
 import {
   checkoutOnlyCommand,
@@ -41,9 +42,9 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       await mkdir(bunBin, { recursive: true })
       await writeFile(join(bunBin, "bun"), "#!/bin/sh\necho pinned\n")
       const variables = {
-        HOME: home,
-        PATH: [bunBin, "/usr/bin", "/bin"].join(":"),
-        TMPDIR: scratchDirectory,
+        [HOME_KEY]: home,
+        [PATH_KEY]: [bunBin, "/usr/bin", "/bin"].join(":"),
+        [TMPDIR_KEY]: scratchDirectory,
       }
       const confinement = await roleConfinement(repository)
       const scope = await checkoutOnlyShellScope(confinement, variables)
@@ -93,9 +94,9 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       await writeFile(join(bunBin, "bun"), "#!/bin/sh\necho pinned\n")
       await writeFile(join(buildBin, "tool"), "#!/bin/sh\necho tool\n")
       const variables = {
-        HOME: home,
-        PATH: [bunBin, buildBin, "/usr/bin", "/bin"].join(":"),
-        TMPDIR: scratchDirectory,
+        [HOME_KEY]: home,
+        [PATH_KEY]: [bunBin, buildBin, "/usr/bin", "/bin"].join(":"),
+        [TMPDIR_KEY]: scratchDirectory,
       }
       const confinement = await roleConfinement(repository)
       const scope = await checkoutOnlyShellScope(confinement, variables)

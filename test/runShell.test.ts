@@ -4,6 +4,7 @@ import { access, mkdir, mkdtemp, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
+import { CARGO_TARGET_DIR_KEY, GIT_DIR_KEY, GIT_INDEX_FILE_KEY } from "../src/externalKeys.ts"
 import { GATE_TIMEOUT_RULE, isGateTimeout, runShell } from "../src/runShell.ts"
 import { withEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
@@ -184,8 +185,8 @@ test("inherited Git repository and index overrides never redirect Git inside a g
       spawnSync("git", ["init", "-q", directory], { stdio: "ignore" })
     }
     const redirect = {
-      GIT_DIR: join(foreign, ".git"),
-      GIT_INDEX_FILE: join(foreign, ".git", "index"),
+      [GIT_DIR_KEY]: join(foreign, ".git"),
+      [GIT_INDEX_FILE_KEY]: join(foreign, ".git", "index"),
     }
     const result = await withEnv(redirect, () =>
       runShell(checkout, "git rev-parse --absolute-git-dir"),
@@ -218,7 +219,7 @@ test("an unset CARGO_TARGET_DIR still builds into the checkout's own target dire
 })
 
 test("gate environments override shared Cargo targets and clean private scratch", async () => {
-  await withEnv({ CARGO_TARGET_DIR: "/shared-target" }, async () => {
+  await withEnv({ [CARGO_TARGET_DIR_KEY]: "/shared-target" }, async () => {
     const first = await runShell(process.cwd(), 'printf "%s\\n%s" "$CARGO_TARGET_DIR" "$TMPDIR"')
     const second = await runShell(process.cwd(), 'printf "%s\\n%s" "$CARGO_TARGET_DIR" "$TMPDIR"')
     const [target, scratch] = first.output.split("\n")

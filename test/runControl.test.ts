@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { stopRequestPath } from "../src/checkpoint.ts"
 import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import {
   interruptSession,
   parentAbortCause,
@@ -50,7 +51,7 @@ function monitor(
 
 function fakeApi(interrupts: string[]): SessionApi {
   return {
-    interrupt: (input: { sessionID: string }) => {
+    interrupt: (input: { [SESSION_ID_FIELD]: string }) => {
       interrupts.push(input.sessionID)
       return Promise.resolve(undefined)
     },
@@ -156,7 +157,7 @@ test("a hung host interrupt never defers aborting the run signal", async () => {
   const cancelled: string[] = []
   const logs: string[] = []
   const api = {
-    interrupt: (input: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+    interrupt: (input: { [SESSION_ID_FIELD]: string }, options?: { signal?: AbortSignal }) => {
       interrupts.push(input.sessionID)
       options?.signal?.addEventListener("abort", () => cancelled.push(input.sessionID), {
         once: true,

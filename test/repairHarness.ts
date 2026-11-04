@@ -6,6 +6,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info } from "@opencode/plugin/promise/tool"
 import { REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
@@ -29,7 +30,7 @@ interface Tool {
   name: string
   execute: (
     input: unknown,
-    execution: { sessionID: string; signal: AbortSignal; progress: () => Promise<void> },
+    execution: { [SESSION_ID_FIELD]: string; signal: AbortSignal; progress: () => Promise<void> },
   ) => Promise<{ content: string }>
 }
 
@@ -130,7 +131,7 @@ async function defaultRepairWorker(root: string, role: RepairRole): Promise<stri
 function modelInfo(directory: string): Record<string, unknown> {
   return {
     location: { directory },
-    model: { providerID: "test", id: "main", variant: "high" },
+    model: { [PROVIDER_ID_KEY]: "test", id: "main", variant: "high" },
   }
 }
 
@@ -140,7 +141,7 @@ type NativeSession = PluginContext["session"]
 function repairMockApi(root: string, state: MockRepairState, methods: object): NativeSession {
   return {
     ...methods,
-    get: ({ sessionID }: { sessionID: string }) => {
+    get: ({ sessionID }: { [SESSION_ID_FIELD]: string }) => {
       let choice2: Record<string, unknown>
       if (state.sessions.has(sessionID)) {
         choice2 = { location: { directory: state.locations.get(sessionID) ?? root } }
@@ -149,7 +150,7 @@ function repairMockApi(root: string, state: MockRepairState, methods: object): N
       }
       return Promise.resolve(choice2)
     },
-    move: ({ sessionID, directory }: { sessionID: string; directory: string }) => {
+    move: ({ sessionID, directory }: { [SESSION_ID_FIELD]: string; directory: string }) => {
       state.locations.set(sessionID, directory)
       return Promise.resolve()
     },
@@ -176,12 +177,13 @@ function repairMethodMocks(
   const prompt = mock((input: PromptInput, options?: { signal?: AbortSignal }) =>
     simulateRepairTurn(state, input, options?.signal ?? new AbortController().signal),
   )
-  const wait = mock((_input: { sessionID: string }) => Promise.resolve())
-  const interrupt = mock((_input: { sessionID: string }) => Promise.resolve())
-  const synthetic = mock((_input: { sessionID: string; text: string; description?: string }) =>
-    Promise.resolve(),
+  const wait = mock((_input: { [SESSION_ID_FIELD]: string }) => Promise.resolve())
+  const interrupt = mock((_input: { [SESSION_ID_FIELD]: string }) => Promise.resolve())
+  const synthetic = mock(
+    (_input: { [SESSION_ID_FIELD]: string; text: string; description?: string }) =>
+      Promise.resolve(),
   )
-  const contextMessages = mock(({ sessionID }: { sessionID: string }) =>
+  const contextMessages = mock(({ sessionID }: { [SESSION_ID_FIELD]: string }) =>
     Promise.resolve(messages.get(sessionID) ?? []),
   )
   return { create, prompt, wait, interrupt, synthetic, contextMessages }
@@ -248,7 +250,7 @@ function repairRegistry(api: NativeSession) {
     Promise.resolve({
       data: ["main", "orchestrator", "developer", "reviewer", "architect"].map((id) => ({
         enabled: true,
-        providerID: "test",
+        [PROVIDER_ID_KEY]: "test",
         id,
         variants: [{ id: "high" }, { id: "careful" }],
       })),
@@ -291,11 +293,11 @@ async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) 
     feedback: (sessionId = "invoking-session", signal = new AbortController().signal) =>
       required(tools.get("repair_feedback"), "tools get repair_feedback").execute(
         {},
-        { sessionID: sessionId, signal, progress: () => Promise.resolve() },
+        { [SESSION_ID_FIELD]: sessionId, signal, progress: () => Promise.resolve() },
       ),
     invoke: (text = "", delivery?: "steer" | "queue", attachments = {}) =>
       required(commands.get(REPAIR_COMMAND_NAME), "commands get REPAIR_COMMAND_NAME").execute({
-        sessionID: "invoking-session",
+        [SESSION_ID_FIELD]: "invoking-session",
         prompt: { text, ...attachments },
         delivery,
       } as CommandInvocation),

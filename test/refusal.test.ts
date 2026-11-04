@@ -13,6 +13,7 @@ import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { draftsDir } from "../src/drafts.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { INVOKING_SESSION_ID_KEY, MAKINA_DRAFTS_DIR_KEY } from "../src/externalKeys.ts"
 import { runFactory } from "../src/factory.ts"
 import { noop } from "../src/noop.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
@@ -48,7 +49,7 @@ async function treeSnapshot(root: string): Promise<string[]> {
 /** Run `body` with plan drafts staged under `base`, restoring the setting and removing `base` after. */
 async function withDraftsBase(base: string, body: (base: string) => Promise<void>): Promise<void> {
   try {
-    await withEnv({ MAKINA_DRAFTS_DIR: base }, () => body(base))
+    await withEnv({ [MAKINA_DRAFTS_DIR_KEY]: base }, () => body(base))
   } finally {
     await rm(base, { recursive: true, force: true })
   }
@@ -97,7 +98,7 @@ describe("non-repository refusals", () => {
       root,
       plan: emptyPlan(root),
       config: parseFactoryConfig(""),
-      invokingSessionID: "parent",
+      [INVOKING_SESSION_ID_KEY]: "parent",
       toolCalling: "code-mode",
       log: noop,
     })
@@ -113,7 +114,7 @@ describe("non-repository refusals", () => {
       startPlanAuthor({
         api,
         root,
-        invokingSessionID: "parent",
+        [INVOKING_SESSION_ID_KEY]: "parent",
         toolCalling: "code-mode",
         objective: "do a thing",
       }),

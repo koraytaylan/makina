@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { attemptRecordDirectory } from "../src/attemptRecord.ts"
 import { loadCheckpoint, planBranchName, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { REPAIR_COMMAND_NAME } from "../src/commandText.ts"
+import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { repairPacket } from "../src/prompts.ts"
 import { namedRepairPlans, repairPermissions } from "../src/repairDriver.ts"
@@ -110,10 +111,10 @@ test.each(["", `/${REPAIR_COMMAND_NAME}`, REPAIR_COMMAND_NAME, " /MAKINA-REPAIR 
     await h.invoke(text)
     expect(h.create).toHaveBeenCalledTimes(1)
     expect(h.create.mock.calls[0]?.[0]).toMatchObject({
-      parentID: "invoking-session",
+      [PARENT_ID_KEY]: "invoking-session",
       title: "Repair orchestrator: Makina repair · test/main#high",
       agent: "build",
-      model: { providerID: "test", id: "main", variant: "high" },
+      model: { [PROVIDER_ID_KEY]: "test", id: "main", variant: "high" },
       location: { directory: h.root },
     })
     expect(h.prompt).toHaveBeenCalledTimes(1)
@@ -181,9 +182,9 @@ test("each nested role uses its own model override, without needing an inherited
   await h.invoke()
   expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
   expect(h.create.mock.calls.map(([input]) => input?.model)).toEqual([
-    { providerID: "test", id: "orchestrator" },
-    { providerID: "test", id: "architect" },
-    { providerID: "test", id: "architect" },
+    { [PROVIDER_ID_KEY]: "test", id: "orchestrator" },
+    { [PROVIDER_ID_KEY]: "test", id: "architect" },
+    { [PROVIDER_ID_KEY]: "test", id: "architect" },
   ])
   expect(h.create.mock.calls.map(([input]) => input?.title)).toEqual([
     "Repair orchestrator: Makina repair · test/orchestrator",
@@ -414,7 +415,7 @@ test("an orchestrator can request immediate architect takeover for a deadlock, w
     "Architect review: Makina repair · test/architect#careful",
   ])
   expect(h.create.mock.calls[1]?.[0]?.model).toEqual({
-    providerID: "test",
+    [PROVIDER_ID_KEY]: "test",
     id: "architect",
     variant: "careful",
   })
@@ -1023,7 +1024,7 @@ test("only the invoking conversation can await feedback, and duplicate commands 
   ])
   expect(lastNotice(h)).toContain("already pending")
   expect(h.interrupt).not.toHaveBeenCalledWith(
-    expect.objectContaining({ sessionID: "repair-child" }),
+    expect.objectContaining({ [SESSION_ID_FIELD]: "repair-child" }),
   )
   proceed()
   expect(JSON.parse((await pending).content).ok).toBe(true)

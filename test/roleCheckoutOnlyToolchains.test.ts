@@ -3,6 +3,7 @@ import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
+import { BUN_INSTALL_CACHE_DIR_KEY, HOME_KEY, PATH_KEY, TMPDIR_KEY } from "../src/externalKeys.ts"
 import { checkoutOnlySandboxAvailable, checkoutOnlyShellScope } from "../src/roleCheckoutOnly.ts"
 import { checkoutOnlyCommand, roleConfinement } from "../src/roleConfinement.ts"
 import { runShell } from "../src/runShell.ts"
@@ -64,10 +65,10 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       await mkdir(join(home, "build", "scratch"), { recursive: true })
       await writeFile(join(bunBin, "bun"), "#!/bin/sh\necho pinned\n")
       const variables = {
-        HOME: home,
-        PATH: [bunBin, "/usr/bin"].join(":"),
-        TMPDIR: join(home, "build", "scratch"),
-        BUN_INSTALL_CACHE_DIR: relocated,
+        [HOME_KEY]: home,
+        [PATH_KEY]: [bunBin, "/usr/bin"].join(":"),
+        [TMPDIR_KEY]: join(home, "build", "scratch"),
+        [BUN_INSTALL_CACHE_DIR_KEY]: relocated,
       }
       const repository = await realpath(await scratch())
       await initTestRepository(repository)

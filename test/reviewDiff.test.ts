@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { GIT_LITERAL_PATHSPECS_KEY, GIT_NOGLOB_PATHSPECS_KEY } from "../src/externalKeys.ts"
 import { commitAll, diffOmittingLockfiles, git, gitOk, revParse } from "../src/git.ts"
 import {
   AmbiguousReviewBaseline,
@@ -217,7 +218,10 @@ test("a review diff keeps a trailing blank context line of its final hunk", asyn
 })
 
 /** Inherited variables that change how Git reads the review diff's exclusion pathspecs. */
-const PATHSPEC_OVERRIDES = { GIT_LITERAL_PATHSPECS: "1", GIT_NOGLOB_PATHSPECS: "1" } as const
+const PATHSPEC_OVERRIDES = {
+  [GIT_LITERAL_PATHSPECS_KEY]: "1",
+  [GIT_NOGLOB_PATHSPECS_KEY]: "1",
+} as const
 
 test("inherited pathspec overrides cannot leak the plan record or lockfiles into a review diff", async () => {
   const root = await repository()
