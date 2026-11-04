@@ -21,7 +21,7 @@ import { noop } from "../src/noop.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan } from "../src/plan.ts"
 import { withFrontmatter } from "../src/planFrontmatter.ts"
-import { verifiedExecutionBaseline } from "../src/recover.ts"
+import { verifiedExecutionBaseline } from "../src/recoverAdmission.ts"
 import { removeFixtures } from "./execution.ts"
 import {
   executionChecks,

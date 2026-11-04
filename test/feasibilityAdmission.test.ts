@@ -7,7 +7,7 @@ import { implementationAdmission, implementationPrecheck } from "../src/feasibil
 import { configuredModelIssue, configuredModelRefusal } from "../src/feasibilityModels.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan } from "../src/plan.ts"
-import { verifyFactoryRunRecovery } from "../src/recover.ts"
+import { verifyFactoryRunRecovery } from "../src/recoverVerify.ts"
 import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
 import { removeFixtures } from "./execution.ts"
 import {
