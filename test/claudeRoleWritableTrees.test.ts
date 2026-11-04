@@ -17,6 +17,7 @@ import {
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
+import { CARGO_HOME_KEY, HOME_KEY, MAKINA_ROLE_TOOLCHAINS_KEY } from "../src/externalKeys.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
 import {
@@ -132,9 +133,9 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))(
         const home = join(build, "home")
         const api = engine(directory, MAIN_SESSION)
         const sessionId = await environmentedRole(api, directory, join(build, "scratch"), {
-          HOME: home,
-          CARGO_HOME: home,
-          MAKINA_ROLE_TOOLCHAINS: "cargo",
+          [HOME_KEY]: home,
+          [CARGO_HOME_KEY]: home,
+          [MAKINA_ROLE_TOOLCHAINS_KEY]: "cargo",
         })
         const failure = await failureTextOf(
           api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }),

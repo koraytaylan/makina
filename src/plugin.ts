@@ -61,6 +61,7 @@ import { appendDiagnostic } from "./diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { asRefusal, errorMessage, isRefusal, refusalOf, refusalReason } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import {
   ACTIVITY_WARNINGS_PREFIX,
   type FactoryDeps,
@@ -905,7 +906,7 @@ function abortableDelay(milliseconds: number, signal: AbortSignal): Promise<void
   return delay(milliseconds, undefined, { signal }).catch(() => undefined)
 }
 
-type ResumableCheckpoint = Checkpoint & { invokingSessionID: string }
+type ResumableCheckpoint = Checkpoint & { [INVOKING_SESSION_ID_KEY]: string }
 
 /** A run's validated inputs; admission adds the run signal and the fail-closed model lookup. */
 type RunDependencies = Omit<FactoryDeps, "signal" | "modelExists">
@@ -920,9 +921,9 @@ async function runDependencies(
   context: Pick<RunDependencies, "api" | "log" | "root" | "invokingSessionID" | "toolCalling">,
   planArg: string,
 ): Promise<RunDependencies> {
-  const { api, log, root, invokingSessionID, toolCalling } = context
+  const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId, toolCalling } = context
   const { plan, config } = await loadRunTarget(root, planArg)
-  return { api, root, plan, config, invokingSessionID, log, toolCalling }
+  return { api, root, plan, config, [INVOKING_SESSION_ID_KEY]: invokingSessionId, log, toolCalling }
 }
 
 /**
@@ -949,9 +950,9 @@ async function startResumedRun(
   priorAttempts: number,
 ): Promise<Extract<ResumeOutcome, "started" | "refused" | "abandoned">> {
   const { api, log, root, slug, toolCalling } = input
-  const { invokingSessionID } = checkpoint
+  const { [INVOKING_SESSION_ID_KEY]: invokingSessionId } = checkpoint
   const dependencies = await runDependencies(
-    { api, log, root, invokingSessionID, toolCalling },
+    { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId, toolCalling },
     checkpoint.planDir,
   )
   if (checkpoint.phase === "failed") {
@@ -1189,7 +1190,7 @@ async function repairFailedRun(
   attempts: { prior: number | undefined; resumeFirst?: boolean },
 ): Promise<{ outcome: Promise<string> } | RepairEnd> {
   const { prior: priorAttempts, resumeFirst = false } = attempts
-  const { api, log, root, invokingSessionID } = deps
+  const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
   const { slug, relPath: planPath } = deps.plan
   const { lifetime, repairs } = supervision
   let release: () => Promise<void>
@@ -1217,12 +1218,12 @@ async function repairFailedRun(
       planPath,
       cause,
       repair: (instructions, signal) =>
-        repairs.repairAutomatically(root, invokingSessionID, instructions, {
+        repairs.repairAutomatically(root, invokingSessionId, instructions, {
           signal,
           tracking: trackingInto(repairSessions),
         }),
       resume: () => resumeRepairedRun(deps, supervision),
-      notice: (text) => notifier(api, invokingSessionID).notice(text),
+      notice: (text) => notifier(api, invokingSessionId).notice(text),
       log,
       signal: monitor.controller.signal,
       delay: abortableDelay,
@@ -2141,7 +2142,7 @@ async function implementTool(
         api,
         log,
         root,
-        invokingSessionID: execution.sessionID,
+        [INVOKING_SESSION_ID_KEY]: execution.sessionID,
         toolCalling: dependencies.toolCalling,
       },
       input.plan.trim(),
@@ -2438,7 +2439,7 @@ async function implementCommand(
   try {
     await admitSessionPrompt(api, {
       ...input.prompt,
-      sessionID: input.sessionID,
+      [SESSION_ID_FIELD]: input.sessionID,
       delivery: mode,
       text: `/${IMPLEMENT_COMMAND_NAME} ${raw}\n\nYou are the main coordinator for this Makina implementation; briefly acknowledge the run, then call ${implementCallName} exactly once with ${JSON.stringify({ plan: raw })}. The host owns scheduling, task orchestrators, nested developer/reviewer/architect roles, gates, commits, and landing; do not perform their work yourself or spawn alternative workers. The tool starts the run in the background and returns after admission; do not wait on it, re-call it, or start alternative work, and keep this conversation available for steering. Progress milestones are informational: do not acknowledge them individually. When the framed final report arrives, relay it without starting further work; a refused or failed outcome is not success, and do not retry automatically.`,
     })
@@ -2484,7 +2485,7 @@ async function planCommand(dependencies: PlanDependencies, input: CommandRequest
     await startPlanAuthor({
       api,
       root,
-      invokingSessionID: input.sessionID,
+      [INVOKING_SESSION_ID_KEY]: input.sessionID,
       objective,
       delivery: mode,
       attachments: input.prompt,
@@ -2577,7 +2578,7 @@ async function approvalCommand(
     lifetime.hold(
       settleApproval(dependencies, {
         approve,
-        sessionID: input.sessionID,
+        [SESSION_ID_FIELD]: input.sessionID,
         started,
         control,
       }).catch((error: unknown) =>
@@ -2592,7 +2593,7 @@ async function approvalCommand(
 interface ApprovalRequest {
   /** Publishes the target {@link approvalCommand} pre-selected, under the control's signal. */
   approve: (signal: AbortSignal) => Promise<string>
-  sessionID: string
+  [SESSION_ID_FIELD]: string
   /** The "started" notice; the outcome is delivered only after it settles, so it never precedes it. */
   started: Promise<void>
   /** Registered before the started notice; {@link settleApproval} owns and disposes it. */

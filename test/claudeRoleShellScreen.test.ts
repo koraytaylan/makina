@@ -4,6 +4,7 @@ import { basename, dirname, join, relative } from "node:path"
 import { scrubbedEnvironment } from "../src/claude/roleEnv.ts"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
+import { CDPATH_KEY, OLDPWD_KEY, PATH_KEY } from "../src/externalKeys.ts"
 import type { PermissionRule } from "../src/types.ts"
 import {
   ask,
@@ -210,7 +211,11 @@ describe("a link the command creates into role state, or a change directory into
 
 describe("the screen's change-directory handling is bounded and judged, and an ordinary change is allowed", () => {
   test("a role environment never carries a cd search path or the previous directory", () => {
-    const env = scrubbedEnvironment({ PATH: "/usr/bin", CDPATH: "/state", OLDPWD: "/state" })
+    const env = scrubbedEnvironment({
+      [PATH_KEY]: "/usr/bin",
+      [CDPATH_KEY]: "/state",
+      [OLDPWD_KEY]: "/state",
+    })
     expect(env).not.toHaveProperty("CDPATH")
     expect(env).not.toHaveProperty("OLDPWD")
     expect(env.PATH).toBe("/usr/bin")

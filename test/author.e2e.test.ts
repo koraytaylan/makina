@@ -19,6 +19,7 @@ import { approvePlan, replacePlanName, startPlanAuthor } from "../src/author.ts"
 import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
 import { assertDraftsOutsideRepository, draftsDir, listDrafts } from "../src/drafts.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { commitAll, gitOk, shortOid } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
@@ -120,7 +121,7 @@ merged_as: ""
  * spawns a session, and `seen` records the last admitted prompt.
  */
 function fakeAuthorApi(root: string, onPrompt?: (prompt: string) => Promise<void>) {
-  const seen = { prompt: "", sessionID: "", delivery: undefined as unknown }
+  const seen = { prompt: "", [SESSION_ID_FIELD]: "", delivery: undefined as unknown }
   const api = retainingSessionApi(root, {
     create: () => Promise.reject(new Error("must not spawn a session")),
     prompt: async (input) => {
@@ -231,7 +232,7 @@ test(
     await startPlanAuthor({
       api,
       root,
-      invokingSessionID: "main-1",
+      [INVOKING_SESSION_ID_KEY]: "main-1",
       toolCalling: "code-mode",
       objective: "add integer math functions with a unit suite",
     })
@@ -269,7 +270,7 @@ test("authoring uses the built-in agent without stranding activity in the idle p
   await startPlanAuthor({
     api: observed,
     root,
-    invokingSessionID: "main-1",
+    [INVOKING_SESSION_ID_KEY]: "main-1",
     toolCalling: "code-mode",
     objective: "plan",
   })
@@ -296,7 +297,7 @@ test("rejected main-chat admission creates no child or startup notice", async ()
     startPlanAuthor({
       api: observed,
       root,
-      invokingSessionID: "main-1",
+      [INVOKING_SESSION_ID_KEY]: "main-1",
       toolCalling: "code-mode",
       objective: "plan",
     }),
@@ -318,7 +319,7 @@ test(
     await startPlanAuthor({
       api,
       root,
-      invokingSessionID: "main-1",
+      [INVOKING_SESSION_ID_KEY]: "main-1",
       toolCalling: "code-mode",
       objective: "a second plan",
     })
@@ -336,7 +337,7 @@ test(
     await startPlanAuthor({
       api,
       root,
-      invokingSessionID: "main-1",
+      [INVOKING_SESSION_ID_KEY]: "main-1",
       toolCalling: "code-mode",
       objective: "a queued plan",
       delivery: "queue",

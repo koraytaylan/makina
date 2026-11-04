@@ -36,6 +36,11 @@ import {
 } from "../src/checkpoint.ts"
 import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
+import {
+  INVOKING_SESSION_ID_KEY,
+  ORCHESTRATOR_SESSION_ID_KEY,
+  REVIEWER_SESSION_ID_KEY,
+} from "../src/externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { commitAll, statusClean } from "../src/git.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -245,7 +250,7 @@ test("integration review progress survives a snapshot round trip", async () => {
   })
 })
 
-test.each([
+test.each<Record<string, unknown>>([
   { integration: { rounds: -1, stalled: 0 } },
   { integration: { rounds: 1.5, stalled: 0 } },
   { integration: { rounds: "1", stalled: 0 } },
@@ -264,8 +269,8 @@ test.each([
   { planApproved: "abc" },
   { planApproved: "A".repeat(COMMIT_OID_LENGTH) },
   { planApproved: 1 },
-  { invokingSessionID: "" },
-  { invokingSessionID: 1 },
+  { [INVOKING_SESSION_ID_KEY]: "" },
+  { [INVOKING_SESSION_ID_KEY]: 1 },
   { integration: { rounds: 1, stalled: 0, reviewedHead: "short" } },
   { integration: { rounds: 1, stalled: 0, reviewedHead: "a".repeat(COMMIT_OID_LENGTH + 1) } },
   { integration: { rounds: 1, stalled: 0, reviewedHead: "A".repeat(SHA256_OID_LENGTH) } },
@@ -283,7 +288,7 @@ test.each([
   await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })
 
-test.each([
+test.each<Record<string, unknown>>([
   { developerFailureCount: -1 },
   { developerFailureCount: "1" },
   { architectCorrections: -1 },
@@ -300,9 +305,9 @@ test.each([
   { failureReason: [] },
   { landingOid: "missing-landing" },
   { landingOid: "a".repeat(COMMIT_OID_LENGTH - 1) },
-  { reviewerSessionID: 1 },
-  { reviewerSessionID: "" },
-  { orchestratorSessionID: {} },
+  { [REVIEWER_SESSION_ID_KEY]: 1 },
+  { [REVIEWER_SESSION_ID_KEY]: "" },
+  { [ORCHESTRATOR_SESSION_ID_KEY]: {} },
 ])("malformed failure-aware checkpoint state is refused: %j", async (invalid) => {
   await fixture()
   const checkpoint = baseCheckpoint({ phase: "running" })
@@ -391,8 +396,8 @@ test("valid amendment budget, landing OIDs and session IDs survive a snapshot ro
   checkpoint.integration = { rounds: 1, stalled: 0, amendmentAttempts: 1 }
   Object.assign(taskState(checkpoint, "a"), {
     landingOid: "d".repeat(SHA256_OID_LENGTH),
-    reviewerSessionID: "reviewer",
-    orchestratorSessionID: "orchestrator",
+    [REVIEWER_SESSION_ID_KEY]: "reviewer",
+    [ORCHESTRATOR_SESSION_ID_KEY]: "orchestrator",
   })
   await saveCheckpoint(root, checkpoint)
   const loaded = await loadCheckpoint(root, "0001-a")
@@ -401,8 +406,8 @@ test("valid amendment budget, landing OIDs and session IDs survive a snapshot ro
   expect(loaded?.integration?.amendmentAttempts).toBe(1)
   expect(loaded?.tasks.a).toMatchObject({
     landingOid: "d".repeat(SHA256_OID_LENGTH),
-    reviewerSessionID: "reviewer",
-    orchestratorSessionID: "orchestrator",
+    [REVIEWER_SESSION_ID_KEY]: "reviewer",
+    [ORCHESTRATOR_SESSION_ID_KEY]: "orchestrator",
   })
 })
 

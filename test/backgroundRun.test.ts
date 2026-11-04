@@ -18,6 +18,7 @@ import {
 } from "../src/backgroundRun.ts"
 import { slugDir } from "../src/checkpoint.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
+import { XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -272,7 +273,7 @@ test("a resume marker that cannot be written leaves a durable diagnostic", async
   const root = await fixture()
   const blockedRoot = join(root, "not-a-directory")
   await writeFile(blockedRoot, "")
-  await withEnv({ XDG_STATE_HOME: state }, async () => {
+  await withEnv({ [XDG_STATE_HOME_KEY]: state }, async () => {
     const controller = new AbortController()
     const { promise: outcome, resolve: settle } = Promise.withResolvers<string>()
     trackBackgroundRun({ root: blockedRoot, slug: SLUG }, controller, outcome, { owner: OWNER })

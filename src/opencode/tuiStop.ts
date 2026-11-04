@@ -1,6 +1,7 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { STOP_COMMAND_NAME } from "../commandText.ts"
 import { plainFailureCause } from "../errorMessage.ts"
+import { SESSION_ID_FIELD } from "../externalKeys.ts"
 import { tryRepositoryRoot } from "../git.ts"
 import {
   approvalMarkers,
@@ -53,7 +54,7 @@ async function runStop(context: TuiContext): Promise<void> {
     choice = { plans: [], markers: unresolvedRoot("Makina runs") }
   }
   const { plans, markers: listingMarkers } = choice
-  const relevant = relevantSessionIDs(context, plans)
+  const relevant = relevantSessionIds(context, plans)
   const unresolved = [...unresolvedFamilies(plans), ...relevant.unresolved]
   let choice2: StopMarker[]
   if (root) {
@@ -112,7 +113,7 @@ async function settleStop(
   const markerResults = await Promise.allSettled(markers.map((marker) => marker.request()))
   const interruptResults = await Promise.allSettled(
     sessions.map((session) =>
-      context.client.session.interrupt({ sessionID: session.id, resume: false }),
+      context.client.session.interrupt({ [SESSION_ID_FIELD]: session.id, resume: false }),
     ),
   )
   const ended = await Promise.all(
@@ -147,7 +148,7 @@ async function settleStop(
  * recorded as unresolved (labelled by the run slug, or "current session") so
  * the confirmation and outcome name the sessions that could not be identified.
  */
-function relevantSessionIDs(
+function relevantSessionIds(
   context: TuiContext,
   plans: readonly StopPlan[],
 ): { ids: Set<string>; unresolved: UnresolvedFamily[] } {

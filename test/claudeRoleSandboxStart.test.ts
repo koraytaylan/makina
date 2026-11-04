@@ -12,6 +12,7 @@ import { requireRoleSandbox, SANDBOX_REQUIRED_MESSAGE } from "../src/claude/role
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
+import { HOME_KEY } from "../src/externalKeys.ts"
 import { implementingArchitectRules } from "../src/factoryContext.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
@@ -127,7 +128,7 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", ()
     const build = await realpath(await scratch())
     const home = join(await realpath(await scratch()), "home")
     const sessionId = await environmentedRole(api, directory, join(build, "scratch"), {
-      HOME: home,
+      [HOME_KEY]: home,
     })
     const failure = await failureTextOf(
       api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }),
