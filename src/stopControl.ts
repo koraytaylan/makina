@@ -20,9 +20,6 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 
 const MAX_LISTED_SESSIONS = 20
 
-/** The longest session title a one-line stop surface shows, in code units. */
-export const MAX_SESSION_TITLE_LABEL = 80
-
 /** A stop target that could not be enumerated; its message is already plain words, not a raw error. */
 class UnenumeratedTargetError extends Error {}
 
@@ -401,3 +398,6 @@ export {
   stopTitle,
   unresolvedFamilies,
 }
+
+/** The longest session title a one-line stop surface shows, in code units. */
+export const MAX_SESSION_TITLE_LABEL = 80

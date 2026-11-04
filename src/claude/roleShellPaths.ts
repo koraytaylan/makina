@@ -4,8 +4,6 @@ import { unlessAbsent } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
 import { MAX_GLOB_EXPANSIONS, MAX_NAMED_WORD_CHARACTERS } from "./roleShellLimits.ts"
 
-/** The character that opens a glob, so the text before it is the static prefix a match must start with. */
-export const WILDCARD = /[*?[]/u
 /** The `/proc` entries whose children reach another process's whole file tree or its working directory. */
 const PROCESS_TREE_COMPONENTS = new Set(["root", "cwd"])
 /** The `/proc` entries that read another process's memory, environment, mappings or threads. */
@@ -25,6 +23,57 @@ const DESCRIPTOR_PROCESS_ENTRIES = new Set(["fd", "fdinfo", "map_files"])
 const PROC_PROCESS_COMPONENT = 2
 /** The index of the `/proc/<process>/<entry>` entry's component in a path split on `/`, after the leading empty one. */
 const PROC_ENTRY_COMPONENT = 3
+
+/** A regular expression source for one glob component, reading `*`, `?` and a `[...]` class as bash does. */
+function componentPattern(component: string): RegExp {
+  let source = ""
+  for (let i = 0; i < component.length; i += 1) {
+    const c = component.charAt(i)
+    if (c === "*") {
+      source += ".*"
+    } else if (c === "?") {
+      source += "."
+    } else if (c === "[" && component.indexOf("]", i + 2) >= 0) {
+      const close = component.indexOf("]", i + 2)
+      const body = component.slice(i + 1, close)
+      source += `[${body.startsWith("!") ? `^${body.slice(1)}` : body}]`
+      i = close
+    } else {
+      source += c.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&")
+    }
+  }
+  return new RegExp(`^${source}$`, "su")
+}
+
+/** The entries of the directory a base names, or none when the base is not a directory. */
+function entriesOf(base: string): Promise<string[]> {
+  return unlessAbsent(readdir(base === "" ? "/" : base), [])
+}
+
+/**
+ * The paths one glob component extends each of `bases` to: every entry of each base that the component's pattern
+ * matches, or the component appended as written. Undefined past {@link MAX_GLOB_EXPANSIONS}.
+ */
+async function expandComponent(
+  bases: readonly string[],
+  component: string,
+): Promise<string[] | undefined> {
+  if (!WILDCARD.test(component)) {
+    const literal = bases.map((base) => `${base}/${component}`)
+    return literal.length > MAX_GLOB_EXPANSIONS ? undefined : literal
+  }
+  const pattern = componentPattern(component)
+  const listings = await Promise.all(bases.map((base) => entriesOf(base)))
+  const matched = bases.flatMap((base, index) =>
+    (listings[index] ?? [])
+      .filter((entry) => pattern.test(entry))
+      .map((entry) => `${base}/${entry}`),
+  )
+  return matched.length > MAX_GLOB_EXPANSIONS ? undefined : matched
+}
+
+/** The character that opens a glob, so the text before it is the static prefix a match must start with. */
+export const WILDCARD = /[*?[]/u
 
 /**
  * Whether a path reaches protected state: `inside` when the path lies in it (unless the state encloses the
@@ -87,27 +136,6 @@ export function processTreeRefusal(candidate: string): string | undefined {
   return undefined
 }
 
-/** A regular expression source for one glob component, reading `*`, `?` and a `[...]` class as bash does. */
-function componentPattern(component: string): RegExp {
-  let source = ""
-  for (let i = 0; i < component.length; i += 1) {
-    const c = component.charAt(i)
-    if (c === "*") {
-      source += ".*"
-    } else if (c === "?") {
-      source += "."
-    } else if (c === "[" && component.indexOf("]", i + 2) >= 0) {
-      const close = component.indexOf("]", i + 2)
-      const body = component.slice(i + 1, close)
-      source += `[${body.startsWith("!") ? `^${body.slice(1)}` : body}]`
-      i = close
-    } else {
-      source += c.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&")
-    }
-  }
-  return new RegExp(`^${source}$`, "su")
-}
-
 /**
  * Every path a glob candidate expands to on disk: each wildcard component is matched against the entries of the
  * directories the paths so far name, so a link the glob matches is followed where bash follows it; a literal
@@ -122,31 +150,4 @@ export function globExpansions(candidate: string): Promise<string[] | undefined>
     },
     Promise.resolve([root]),
   )
-}
-
-/** The entries of the directory a base names, or none when the base is not a directory. */
-function entriesOf(base: string): Promise<string[]> {
-  return unlessAbsent(readdir(base === "" ? "/" : base), [])
-}
-
-/**
- * The paths one glob component extends each of `bases` to: every entry of each base that the component's pattern
- * matches, or the component appended as written. Undefined past {@link MAX_GLOB_EXPANSIONS}.
- */
-async function expandComponent(
-  bases: readonly string[],
-  component: string,
-): Promise<string[] | undefined> {
-  if (!WILDCARD.test(component)) {
-    const literal = bases.map((base) => `${base}/${component}`)
-    return literal.length > MAX_GLOB_EXPANSIONS ? undefined : literal
-  }
-  const pattern = componentPattern(component)
-  const listings = await Promise.all(bases.map((base) => entriesOf(base)))
-  const matched = bases.flatMap((base, index) =>
-    (listings[index] ?? [])
-      .filter((entry) => pattern.test(entry))
-      .map((entry) => `${base}/${entry}`),
-  )
-  return matched.length > MAX_GLOB_EXPANSIONS ? undefined : matched
 }

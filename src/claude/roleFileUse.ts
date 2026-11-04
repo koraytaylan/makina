@@ -46,6 +46,19 @@ function pathArguments(toolName: string, input: Record<string, unknown>, cwd: st
   return named
 }
 
+/** Judges one path a file tool names: a Glob by its search and pattern, any other call as its action. */
+function judgeLocation(
+  input: HookInput,
+  file: RoleRulesFile,
+  action: string,
+  location: PathLocation,
+): Promise<HookVerdict> {
+  if (input.toolName === GLOB_TOOL) {
+    return judgeGlob(input, file, location)
+  }
+  return judgePath(input, file, action, location)
+}
+
 /**
  * Judges a read, search or edit of the file tools on every path field the call names; a Glob is also judged
  * on its pattern. Two different paths in one call must both lie inside the role's checkout, since the tool may
@@ -79,17 +92,4 @@ export async function decideFileUse(
     locations.map((location) => judgeLocation(input, file, action, location)),
   )
   return verdicts.find((verdict) => verdict.decision === "deny") ?? ALLOW
-}
-
-/** Judges one path a file tool names: a Glob by its search and pattern, any other call as its action. */
-function judgeLocation(
-  input: HookInput,
-  file: RoleRulesFile,
-  action: string,
-  location: PathLocation,
-): Promise<HookVerdict> {
-  if (input.toolName === GLOB_TOOL) {
-    return judgeGlob(input, file, location)
-  }
-  return judgePath(input, file, action, location)
 }

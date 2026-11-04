@@ -24,32 +24,8 @@ import { unlessMissing } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
 import { forEachSequentially, mapBounded, REPEAT, repeatSequentially } from "../sequential.ts"
 
-/**
- * The most directory entries one check reads, protected and writable trees together. A larger walk refuses the start
- * as unchecked, so an oversized cache can never read as clear.
- */
-export const MAX_LINK_CHECK_ENTRIES = 1_000_000
-
 /** The most entries one batch stats at once, so the walk never opens a flood of concurrent reads. */
 const MAX_CONCURRENT_STATS = 32
-
-/** What one start checks: the protected trees and the mask model the shell applies to them. */
-export interface LinkCheck {
-  /** Canonical protected paths: role state the shell masks and the plugin's code root. */
-  readonly protectedPaths: readonly string[]
-  /** The subset of `protectedPaths` that holds role state, whose files must have every name the check sees. */
-  readonly stateTrees: readonly string[]
-  /** The checkout and its Git directory: a mask holding one is applied before the binds, which re-expose them. */
-  readonly roleTrees: readonly string[]
-  /** Other trees the shell binds back after the masks (the shared Git directory, when bound). */
-  readonly boundTrees?: readonly string[]
-  /** Canonical trees the role's shell or file tools can write. */
-  readonly writableTrees: readonly string[]
-  /** Canonical trees inside a writable tree that the shell binds read-only or hides (pinned programs, scratch). */
-  readonly unwritableTrees: readonly string[]
-  /** The bound on entries read; the default is MAX_LINK_CHECK_ENTRIES. */
-  readonly maxEntries?: number
-}
 
 /** A protected path with its kind: a directory mask hides its tree, a file mask hides its own path only. */
 interface ProtectedRoot {
@@ -319,4 +295,28 @@ export async function hardLinkRefusal(check: LinkCheck): Promise<string | undefi
       { cause: error },
     )
   }
+}
+
+/**
+ * The most directory entries one check reads, protected and writable trees together. A larger walk refuses the start
+ * as unchecked, so an oversized cache can never read as clear.
+ */
+export const MAX_LINK_CHECK_ENTRIES = 1_000_000
+
+/** What one start checks: the protected trees and the mask model the shell applies to them. */
+export interface LinkCheck {
+  /** Canonical protected paths: role state the shell masks and the plugin's code root. */
+  readonly protectedPaths: readonly string[]
+  /** The subset of `protectedPaths` that holds role state, whose files must have every name the check sees. */
+  readonly stateTrees: readonly string[]
+  /** The checkout and its Git directory: a mask holding one is applied before the binds, which re-expose them. */
+  readonly roleTrees: readonly string[]
+  /** Other trees the shell binds back after the masks (the shared Git directory, when bound). */
+  readonly boundTrees?: readonly string[]
+  /** Canonical trees the role's shell or file tools can write. */
+  readonly writableTrees: readonly string[]
+  /** Canonical trees inside a writable tree that the shell binds read-only or hides (pinned programs, scratch). */
+  readonly unwritableTrees: readonly string[]
+  /** The bound on entries read; the default is MAX_LINK_CHECK_ENTRIES. */
+  readonly maxEntries?: number
 }

@@ -30,85 +30,6 @@ function settle(step: unknown): Promise<unknown> {
   return Promise.resolve(step)
 }
 
-/** Identity the scripted loops poll under. */
-export const LOOP_ID = "loop-under-test"
-
-/** A reply the scripted queue answers with: the acked result for an id. */
-export const replyResult = (id: string): Json => toolResult({ ok: true, id, status: "acked" })
-
-export interface Script {
-  readonly polls: readonly unknown[]
-  readonly replies?: readonly unknown[]
-  readonly applyFailures?: number
-  readonly tokenFailures?: number
-  /** Credentials the file holds on successive reads; past the list the bridge token is served. */
-  readonly tokens?: readonly string[]
-}
-
-/** Scripted ports; past the poll script the queue reports closed, so every loop ends. */
-export function scriptedPorts(script: Script) {
-  const polls = [...script.polls]
-  const replyScript = [...(script.replies ?? [])]
-  let applyFailures = script.applyFailures ?? 0
-  let tokenFailures = script.tokenFailures ?? 0
-  const tokens = [...(script.tokens ?? [])]
-  const log = {
-    polls: [] as HostPollArguments[],
-    replies: [] as HostReplyArguments[],
-    applied: [] as HostRequest[],
-    reports: [] as string[],
-    sleeps: [] as number[],
-    tokenReads: 0,
-  }
-  const ports: ModLoopPorts = {
-    poll: (args) => {
-      log.polls.push(args)
-      return settle(polls.shift() ?? CLOSED)
-    },
-    reply: (args) => {
-      log.replies.push(args)
-      return settle(replyScript.shift() ?? replyResult(args.id))
-    },
-    pollCompleted: () => undefined,
-    apply: (request) => {
-      if (applyFailures > 0) {
-        applyFailures -= 1
-        throw new Error("effect failed")
-      }
-      log.applied.push(request)
-      return EFFECT
-    },
-    sleep: (ms) => {
-      log.sleeps.push(ms)
-      return Promise.resolve()
-    },
-    readToken: () => {
-      log.tokenReads += 1
-      if (tokenFailures > 0) {
-        tokenFailures -= 1
-        return Promise.reject(new Error("credential missing"))
-      }
-      return Promise.resolve(tokens.shift() ?? BRIDGE_TEST_TOKEN)
-    },
-    report: (message) => {
-      log.reports.push(message)
-    },
-  }
-  return { ports, log }
-}
-
-export function run(
-  ports: ModLoopPorts,
-  controller = new AbortController(),
-  delivery = newDeliveryState(),
-): Promise<ModLoopExit> {
-  return within(
-    runModLoop({ loopId: LOOP_ID, ports, signal: controller.signal, delivery }),
-    "mod loop",
-    LOOP_TIMEOUT_MS,
-  )
-}
-
 /**
  * The answers of the status refresh's calls, which draw no scripted poll: the idle status line, and an
  * empty progress band reading (the band read asks the engine through host_command).
@@ -220,4 +141,83 @@ export async function drainStream(
     return step.value
   }
   return drainStream(stream)
+}
+
+/** Identity the scripted loops poll under. */
+export const LOOP_ID = "loop-under-test"
+
+/** A reply the scripted queue answers with: the acked result for an id. */
+export const replyResult = (id: string): Json => toolResult({ ok: true, id, status: "acked" })
+
+export interface Script {
+  readonly polls: readonly unknown[]
+  readonly replies?: readonly unknown[]
+  readonly applyFailures?: number
+  readonly tokenFailures?: number
+  /** Credentials the file holds on successive reads; past the list the bridge token is served. */
+  readonly tokens?: readonly string[]
+}
+
+/** Scripted ports; past the poll script the queue reports closed, so every loop ends. */
+export function scriptedPorts(script: Script) {
+  const polls = [...script.polls]
+  const replyScript = [...(script.replies ?? [])]
+  let applyFailures = script.applyFailures ?? 0
+  let tokenFailures = script.tokenFailures ?? 0
+  const tokens = [...(script.tokens ?? [])]
+  const log = {
+    polls: [] as HostPollArguments[],
+    replies: [] as HostReplyArguments[],
+    applied: [] as HostRequest[],
+    reports: [] as string[],
+    sleeps: [] as number[],
+    tokenReads: 0,
+  }
+  const ports: ModLoopPorts = {
+    poll: (args) => {
+      log.polls.push(args)
+      return settle(polls.shift() ?? CLOSED)
+    },
+    reply: (args) => {
+      log.replies.push(args)
+      return settle(replyScript.shift() ?? replyResult(args.id))
+    },
+    pollCompleted: () => undefined,
+    apply: (request) => {
+      if (applyFailures > 0) {
+        applyFailures -= 1
+        throw new Error("effect failed")
+      }
+      log.applied.push(request)
+      return EFFECT
+    },
+    sleep: (ms) => {
+      log.sleeps.push(ms)
+      return Promise.resolve()
+    },
+    readToken: () => {
+      log.tokenReads += 1
+      if (tokenFailures > 0) {
+        tokenFailures -= 1
+        return Promise.reject(new Error("credential missing"))
+      }
+      return Promise.resolve(tokens.shift() ?? BRIDGE_TEST_TOKEN)
+    },
+    report: (message) => {
+      log.reports.push(message)
+    },
+  }
+  return { ports, log }
+}
+
+export function run(
+  ports: ModLoopPorts,
+  controller = new AbortController(),
+  delivery = newDeliveryState(),
+): Promise<ModLoopExit> {
+  return within(
+    runModLoop({ loopId: LOOP_ID, ports, signal: controller.signal, delivery }),
+    "mod loop",
+    LOOP_TIMEOUT_MS,
+  )
 }

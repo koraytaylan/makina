@@ -162,6 +162,29 @@ function resolveProgram(name: string, path: string): string | undefined {
   // Bun's option is named after the variable it stands for.
   return Bun.which(name, Object.fromEntries([["PATH", path]])) ?? undefined
 }
+
+/** Bun's install cache under a Bun home: a checkout's installed dependencies are hard links into it. */
+const BUN_INSTALL_CACHE = "install"
+
+/**
+ * The toolchain caches a role's shell never writes: Bun's install cache under each Bun home (`BUN_INSTALL`, or
+ * `~/.bun`), and the cache directory `BUN_INSTALL_CACHE_DIR` relocates it to. A write there would change every file
+ * hard-linked to it, including the plugin's own dependencies, and roles never install dependencies. Each path is
+ * returned as named, whether or not it exists.
+ */
+export function readOnlyToolchainCaches(
+  variables: Readonly<Record<string, string | undefined>>,
+  home: string,
+): string[] {
+  const homeCaches = BUN_HOMES.map(([variable, fallback]) =>
+    join(variables[variable] || join(home, fallback), BUN_INSTALL_CACHE),
+  )
+  const relocated = variables.BUN_INSTALL_CACHE_DIR
+  return relocated ? [...homeCaches, relocated] : homeCaches
+}
+
+export { TOOLCHAIN_HOMES }
+
 /**
  * The program word each simple command of a shell `command` starts, as far as plain words show it: a
  * bare name, or a path form (kept as written, so its location can be judged). A relative path such as
@@ -295,25 +318,3 @@ export function roleToolchains(
 export function toolchainsVariable(names: readonly string[]): Record<string, string> {
   return { [ROLE_TOOLCHAINS_VARIABLE]: names.join(delimiter) }
 }
-
-/** Bun's install cache under a Bun home: a checkout's installed dependencies are hard links into it. */
-const BUN_INSTALL_CACHE = "install"
-
-/**
- * The toolchain caches a role's shell never writes: Bun's install cache under each Bun home (`BUN_INSTALL`, or
- * `~/.bun`), and the cache directory `BUN_INSTALL_CACHE_DIR` relocates it to. A write there would change every file
- * hard-linked to it, including the plugin's own dependencies, and roles never install dependencies. Each path is
- * returned as named, whether or not it exists.
- */
-export function readOnlyToolchainCaches(
-  variables: Readonly<Record<string, string | undefined>>,
-  home: string,
-): string[] {
-  const homeCaches = BUN_HOMES.map(([variable, fallback]) =>
-    join(variables[variable] || join(home, fallback), BUN_INSTALL_CACHE),
-  )
-  const relocated = variables.BUN_INSTALL_CACHE_DIR
-  return relocated ? [...homeCaches, relocated] : homeCaches
-}
-
-export { TOOLCHAIN_HOMES }

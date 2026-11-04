@@ -12,9 +12,6 @@ import {
 } from "./roleFileVerdict.ts"
 import type { RoleRulesFile } from "./roleRules.ts"
 
-/** The most plain patterns one Glob pattern's brace alternatives may stand for; more is refused, never judged in part. */
-export const MAX_GLOB_EXPANSIONS = 64
-
 /** The top-level brace alternatives after the `{` at `open`, and the index of its matching `}`; undefined when unbalanced. */
 function braceAlternatives(
   pattern: string,
@@ -86,6 +83,38 @@ function staticPrefix(pattern: string): string {
   return prefix
 }
 
+/** The searched path and the refusal an expansion that escapes it carries. */
+interface GlobExpansion {
+  readonly base: string
+  readonly path: string
+  readonly plain: string
+  readonly escapes: HookVerdict
+}
+
+/** Judges one plain pattern of a Glob: it may not climb with '..', and its static prefix must pass the rules. */
+async function judgeExpansion(
+  input: HookInput,
+  file: RoleRulesFile,
+  { base, path, plain, escapes }: GlobExpansion,
+): Promise<HookVerdict> {
+  if (plain.split("/").includes("..")) {
+    return escapes
+  }
+  const prefix = staticPrefix(plain)
+  const absolute = resolve(base, prefix)
+  const prefixed = await judgePath(input, file, "glob", { absolute, path: prefix || path })
+  if (prefixed.decision === "deny") {
+    return prefixed
+  }
+  if (!inPathTree(await canonicalPath(absolute), await canonicalPath(base))) {
+    return escapes
+  }
+  return ALLOW
+}
+
+/** The most plain patterns one Glob pattern's brace alternatives may stand for; more is refused, never judged in part. */
+export const MAX_GLOB_EXPANSIONS = 64
+
 /**
  * Judges a Glob call's searched path: the search as a search, then each plain pattern its brace alternatives
  * stand for, by the static prefix of that pattern as a path of its own. A pattern whose expansion climbs out
@@ -116,33 +145,4 @@ export async function judgeGlob(
     expansions.map((plain) => judgeExpansion(input, file, { base, path, plain, escapes })),
   )
   return verdicts.find((verdict) => verdict.decision === "deny") ?? ALLOW
-}
-
-/** The searched path and the refusal an expansion that escapes it carries. */
-interface GlobExpansion {
-  readonly base: string
-  readonly path: string
-  readonly plain: string
-  readonly escapes: HookVerdict
-}
-
-/** Judges one plain pattern of a Glob: it may not climb with '..', and its static prefix must pass the rules. */
-async function judgeExpansion(
-  input: HookInput,
-  file: RoleRulesFile,
-  { base, path, plain, escapes }: GlobExpansion,
-): Promise<HookVerdict> {
-  if (plain.split("/").includes("..")) {
-    return escapes
-  }
-  const prefix = staticPrefix(plain)
-  const absolute = resolve(base, prefix)
-  const prefixed = await judgePath(input, file, "glob", { absolute, path: prefix || path })
-  if (prefixed.decision === "deny") {
-    return prefixed
-  }
-  if (!inPathTree(await canonicalPath(absolute), await canonicalPath(base))) {
-    return escapes
-  }
-  return ALLOW
 }

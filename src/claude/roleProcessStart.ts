@@ -281,33 +281,6 @@ async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
 }
 
 /**
- * The refusal for a writable tree of `check` (roleWritableScope's trees and the role's own) that is the filesystem root,
- * holds the home directory or holds a protected path (role state or the plugin's code): the role's shell would then
- * write the home or protected state itself, whatever the masks hide. Undefined when no writable tree does.
- */
-export function writableTreeRefusal(check: LinkCheck, home: string): string | undefined {
-  for (const tree of check.writableTrees) {
-    if (dirname(tree) === tree) {
-      return asRefusal(
-        `${tree} is the filesystem root, which a role may not write, so the role does not start`,
-      )
-    }
-    if (inPathTree(home, tree)) {
-      return asRefusal(
-        `writable tree ${tree} holds the home directory ${home}, which a role may not write, so the role does not start`,
-      )
-    }
-    const protectedPath = check.protectedPaths.find((path) => inPathTree(path, tree))
-    if (protectedPath !== undefined) {
-      return asRefusal(
-        `writable tree ${tree} holds protected path ${protectedPath}, which a role may not write, so the role does not start`,
-      )
-    }
-  }
-  return undefined
-}
-
-/**
  * Refuses the start of `spec` when a writable tree is the filesystem root, holds the home directory or protected state
  * (writableTreeRefusal), or when a writable tree the role can reach holds a second name for a file of its protected
  * state or for its plugin code, or a file of role state has a name the check cannot see (roleHardLinks.ts). The check
@@ -389,4 +362,31 @@ export {
   ROLE_RECORD_FILE,
   ROLE_RECORD_MALFORMED,
   RULES_FILE,
+}
+
+/**
+ * The refusal for a writable tree of `check` (roleWritableScope's trees and the role's own) that is the filesystem root,
+ * holds the home directory or holds a protected path (role state or the plugin's code): the role's shell would then
+ * write the home or protected state itself, whatever the masks hide. Undefined when no writable tree does.
+ */
+export function writableTreeRefusal(check: LinkCheck, home: string): string | undefined {
+  for (const tree of check.writableTrees) {
+    if (dirname(tree) === tree) {
+      return asRefusal(
+        `${tree} is the filesystem root, which a role may not write, so the role does not start`,
+      )
+    }
+    if (inPathTree(home, tree)) {
+      return asRefusal(
+        `writable tree ${tree} holds the home directory ${home}, which a role may not write, so the role does not start`,
+      )
+    }
+    const protectedPath = check.protectedPaths.find((path) => inPathTree(path, tree))
+    if (protectedPath !== undefined) {
+      return asRefusal(
+        `writable tree ${tree} holds protected path ${protectedPath}, which a role may not write, so the role does not start`,
+      )
+    }
+  }
+  return undefined
 }

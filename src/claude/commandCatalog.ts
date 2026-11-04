@@ -36,7 +36,7 @@ interface ClaudeCommandSpec {
 const MODEL_COMMAND_NAME = "makina-model"
 
 /** The stop-plan description of the second host: its confirmation is a dialog first, or the confirm flag. */
-export const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every run in the checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`
+const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every run in the checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`
 
 /**
  * The name of the mod's own requests to the engine: the dashboard pane's model and the progress band's
@@ -121,6 +121,7 @@ export type { ClaudeCommandName, ClaudeCommandSpec }
 export {
   argumentWords,
   CLAUDE_COMMAND_CATALOG,
+  CLAUDE_STOP_PLAN_DESCRIPTION,
   commandLabel,
   commandUsage,
   MOD_REQUEST_COMMAND_NAME,

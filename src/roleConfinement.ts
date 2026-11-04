@@ -84,20 +84,6 @@ function roleTreeBinds(confinement: Confinement): string[] {
 }
 
 /**
- * The role's own trees the shell binds writable (roleTreeBinds): its checkout, the shared Git directory when a main
- * working tree's role writes it, and a linked worktree's own Git directory. A linked role's shared directory is
- * bound read-only, so it is not listed.
- */
-export function ownWritableTrees(confinement: Confinement): string[] {
-  const { checkout, gitDirectory, commonDirectory } = confinement
-  return [
-    checkout,
-    ...(bashWritesSharedGit(confinement) ? [commonDirectory] : []),
-    ...(gitDirectory === commonDirectory ? [] : [gitDirectory]),
-  ]
-}
-
-/**
  * The bubblewrap words of `masks`, split at the role's own trees: a mask holding the checkout or its Git
  * directory is applied before their binds (`before`), so the role still reaches them, and every other
  * mask after them (`after`), so it hides its path even inside a writable tree.
@@ -119,119 +105,6 @@ function confinementMaskWords(
 function sandboxedShell(view: string, shell: string, command: string): string {
   return `exec ${BWRAP_PREFIX} ${view} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
 }
-
-/** Process-wide registry key of the memoized sandbox probe. */
-export const SANDBOX_REGISTRY_KEY = "role-sandbox"
-
-/** The memoized answer to whether role shells can be sandboxed. */
-export interface SandboxProbe {
-  probe?: Promise<boolean>
-}
-
-/** Where a role may write: its own checkout and worktree Git directory within the read-only repository. */
-export interface Confinement {
-  /** The role's checkout, the one part of the repository it may write. */
-  checkout: string
-  /**
-   * The repository's main working tree (see commonDirectoryAndOwner), read-only except the checkout inside it.
-   */
-  repository: string
-  /** The role checkout's own Git directory, which Git updates for that checkout's index. */
-  gitDirectory: string
-  /**
-   * The shared Git directory every worktree of the repository reports (`--git-common-dir`). Read-only to
-   * the file tools and to a linked role's shell, even where the checkout is writable; a main working
-   * tree's role writes it from its shell (bashWritesSharedGit). It is the main working tree's own `.git`,
-   * or wherever a separate Git directory keeps it, inside or outside the checkout.
-   */
-  commonDirectory: string
-}
-
-/** Resolve the confinement of a role working in `checkout`. */
-export async function roleConfinement(checkout: string): Promise<Confinement> {
-  const [resolved, gitDirectory, { common, owner }] = await Promise.all([
-    realpath(checkout),
-    gitOk(checkout, ["rev-parse", "--absolute-git-dir"]).then((output) => realpath(output.trim())),
-    commonDirectoryAndOwner(checkout),
-  ])
-  const [repository, commonDirectory] = await Promise.all([realpath(owner), realpath(common)])
-  return { checkout: resolved, repository, gitDirectory, commonDirectory }
-}
-
-/**
- * The named rule for the shared Git directory of a main working tree's role: Bash may write it, so `git commit`
- * and ref updates work for the repair architect that commits there. It is bound writable through the checkout
- * when it lies inside it, and by its own bind when a separate Git directory lies outside it (roleTreeBinds).
- * The file tools still refuse every path inside it (sharedGitRefusal), so only Git writes it. A linked role's
- * shared directory stays read-only to Bash.
- */
-export function bashWritesSharedGit(confinement: Confinement): boolean {
-  return confinement.gitDirectory === confinement.commonDirectory
-}
-
-/**
- * The refusal a file-tool write to `path`, resolved against `cwd`, gets under `confinement`, or undefined when
- * the write may proceed. The shared Git directory is refused wherever it lies, even outside the repository when
- * it is separate; otherwise a path outside the repository or inside the role's checkout is allowed.
- */
-export async function confinedWriteRefusal(
-  path: string,
-  cwd: string,
-  confinement: Confinement,
-): Promise<string | undefined> {
-  const target = await canonicalPath(resolve(cwd, path))
-  if (inPathTree(target, confinement.commonDirectory)) {
-    return sharedGitRefusal(path, confinement)
-  }
-  if (inPathTree(target, confinement.checkout) || !inPathTree(target, confinement.repository)) {
-    return undefined
-  }
-  return confinementRefusal(path, confinement)
-}
-
-/** The refusal a confined role receives for a write outside its checkout. */
-export function confinementRefusal(path: string, confinement: Confinement): string {
-  return refusalOf(
-    `${path} is outside your checkout ${confinement.checkout}; a factory role writes only inside its own checkout, and the rest of the repository is read-only to it`,
-  )
-}
-
-/** The refusal a confined role receives for an edit inside the shared Git directory, which only Git writes. */
-export function sharedGitRefusal(path: string, confinement: Confinement): string {
-  return refusalOf(
-    `${path} is inside the shared Git directory ${confinement.commonDirectory}, which edit and write tools never change`,
-  )
-}
-
-/**
- * A path the sandboxed shell must not see: a directory is hidden behind an empty tmpfs, a file
- * behind /dev/null. Both must exist when the command runs.
- */
-export interface ConfinementMask {
-  readonly path: string
-  readonly kind: "directory" | "file"
-}
-
-/**
- * What a sandboxed shell may write beyond its role's own trees, all else being read-only: `writable` trees
- * (the build directory and the declared toolchains' writable trees) bound back writable, `held` paths bound
- * read-only again inside them (a pinned host program), and `scratch`, the process temporary directory, shown
- * as an empty private tmpfs. The scratch directory lies inside a writable tree, so its tmpfs is mounted after
- * those binds.
- */
-export interface WritableScope {
-  writable: readonly string[]
-  held?: readonly string[]
-  scratch?: string
-}
-
-/** A sandboxed shell's scope: what it may write, and the protected-state `masks` it must not reach. */
-export interface ConfinedShellScope extends WritableScope {
-  masks?: readonly ConfinementMask[]
-}
-
-/** The scope of a sandboxed shell that may write nothing but its role's own trees. */
-export const NO_WRITABLE_SCOPE: ConfinedShellScope = { writable: [] }
 
 /** The bubblewrap words of a scope's writable, held and scratch parts, in the order they must be mounted. */
 function writableScopeWords(scope: WritableScope): string[] {
@@ -384,3 +257,130 @@ export function sandboxAvailable(checkout: string): Promise<boolean> {
 }
 
 export { BWRAP_PREFIX, PROCESS_NAMESPACE_WORDS, USER_RUNTIME_ROOT }
+
+/**
+ * The role's own trees the shell binds writable (roleTreeBinds): its checkout, the shared Git directory when a main
+ * working tree's role writes it, and a linked worktree's own Git directory. A linked role's shared directory is
+ * bound read-only, so it is not listed.
+ */
+export function ownWritableTrees(confinement: Confinement): string[] {
+  const { checkout, gitDirectory, commonDirectory } = confinement
+  return [
+    checkout,
+    ...(bashWritesSharedGit(confinement) ? [commonDirectory] : []),
+    ...(gitDirectory === commonDirectory ? [] : [gitDirectory]),
+  ]
+}
+
+/** Process-wide registry key of the memoized sandbox probe. */
+export const SANDBOX_REGISTRY_KEY = "role-sandbox"
+
+/** The memoized answer to whether role shells can be sandboxed. */
+export interface SandboxProbe {
+  probe?: Promise<boolean>
+}
+
+/** Where a role may write: its own checkout and worktree Git directory within the read-only repository. */
+export interface Confinement {
+  /** The role's checkout, the one part of the repository it may write. */
+  checkout: string
+  /**
+   * The repository's main working tree (see commonDirectoryAndOwner), read-only except the checkout inside it.
+   */
+  repository: string
+  /** The role checkout's own Git directory, which Git updates for that checkout's index. */
+  gitDirectory: string
+  /**
+   * The shared Git directory every worktree of the repository reports (`--git-common-dir`). Read-only to
+   * the file tools and to a linked role's shell, even where the checkout is writable; a main working
+   * tree's role writes it from its shell (bashWritesSharedGit). It is the main working tree's own `.git`,
+   * or wherever a separate Git directory keeps it, inside or outside the checkout.
+   */
+  commonDirectory: string
+}
+
+/** Resolve the confinement of a role working in `checkout`. */
+export async function roleConfinement(checkout: string): Promise<Confinement> {
+  const [resolved, gitDirectory, { common, owner }] = await Promise.all([
+    realpath(checkout),
+    gitOk(checkout, ["rev-parse", "--absolute-git-dir"]).then((output) => realpath(output.trim())),
+    commonDirectoryAndOwner(checkout),
+  ])
+  const [repository, commonDirectory] = await Promise.all([realpath(owner), realpath(common)])
+  return { checkout: resolved, repository, gitDirectory, commonDirectory }
+}
+
+/**
+ * The named rule for the shared Git directory of a main working tree's role: Bash may write it, so `git commit`
+ * and ref updates work for the repair architect that commits there. It is bound writable through the checkout
+ * when it lies inside it, and by its own bind when a separate Git directory lies outside it (roleTreeBinds).
+ * The file tools still refuse every path inside it (sharedGitRefusal), so only Git writes it. A linked role's
+ * shared directory stays read-only to Bash.
+ */
+export function bashWritesSharedGit(confinement: Confinement): boolean {
+  return confinement.gitDirectory === confinement.commonDirectory
+}
+
+/**
+ * The refusal a file-tool write to `path`, resolved against `cwd`, gets under `confinement`, or undefined when
+ * the write may proceed. The shared Git directory is refused wherever it lies, even outside the repository when
+ * it is separate; otherwise a path outside the repository or inside the role's checkout is allowed.
+ */
+export async function confinedWriteRefusal(
+  path: string,
+  cwd: string,
+  confinement: Confinement,
+): Promise<string | undefined> {
+  const target = await canonicalPath(resolve(cwd, path))
+  if (inPathTree(target, confinement.commonDirectory)) {
+    return sharedGitRefusal(path, confinement)
+  }
+  if (inPathTree(target, confinement.checkout) || !inPathTree(target, confinement.repository)) {
+    return undefined
+  }
+  return confinementRefusal(path, confinement)
+}
+
+/** The refusal a confined role receives for a write outside its checkout. */
+export function confinementRefusal(path: string, confinement: Confinement): string {
+  return refusalOf(
+    `${path} is outside your checkout ${confinement.checkout}; a factory role writes only inside its own checkout, and the rest of the repository is read-only to it`,
+  )
+}
+
+/** The refusal a confined role receives for an edit inside the shared Git directory, which only Git writes. */
+export function sharedGitRefusal(path: string, confinement: Confinement): string {
+  return refusalOf(
+    `${path} is inside the shared Git directory ${confinement.commonDirectory}, which edit and write tools never change`,
+  )
+}
+
+/**
+ * A path the sandboxed shell must not see: a directory is hidden behind an empty tmpfs, a file
+ * behind /dev/null. Both must exist when the command runs.
+ */
+export interface ConfinementMask {
+  readonly path: string
+  readonly kind: "directory" | "file"
+}
+
+/**
+ * What a sandboxed shell may write beyond its role's own trees, all else being read-only: `writable` trees
+ * (the build directory and the declared toolchains' writable trees) bound back writable, `held` paths bound
+ * read-only again inside them (a pinned host program), and `scratch`, the process temporary directory, shown
+ * as an empty private tmpfs. The scratch directory lies inside a writable tree, so its tmpfs is mounted after
+ * those binds.
+ */
+export interface WritableScope {
+  writable: readonly string[]
+  held?: readonly string[]
+  scratch?: string
+}
+
+/** A sandboxed shell's scope: what it may write, and the protected-state `masks` it must not reach. */
+export interface ConfinedShellScope extends WritableScope {
+  masks?: readonly ConfinementMask[]
+}
+
+/** The scope of a sandboxed shell that may write nothing but its role's own trees. */
+export const NO_WRITABLE_SCOPE: ConfinedShellScope = { writable: [] }
