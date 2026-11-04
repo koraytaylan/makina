@@ -95,6 +95,17 @@ function canonicalRolePath(spec: RoleSpec, label: string, path: string): string 
 }
 
 /**
+ * The canonical protected paths of a role: every mask path its spec names, then the plugin's own code root. These
+ * are the trees the role's shell masks, and the trees whose inodes a checkout must not share (roleHardLinks.ts).
+ */
+function protectedRolePaths(spec: RoleSpec): string[] {
+  return [
+    ...spec.maskPaths.map((path) => canonicalRolePath(spec, "protected path", path)),
+    canonicalRolePath(spec, "plugin code root", PLUGIN_CODE_ROOT),
+  ]
+}
+
+/**
  * The claude command line parts for one role. Validates the spec first and throws a refusal for any
  * field the enforcement cannot honour, so a role never starts with rules it cannot apply.
  */
@@ -116,10 +127,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   const rulesFile = parseRoleRulesFile({
     rules: spec.rules,
     confinement: spec.confinement ?? null,
-    protectedPaths: [
-      ...spec.maskPaths.map((path) => canonicalRolePath(spec, "protected path", path)),
-      pluginCodeRoot,
-    ],
+    protectedPaths: protectedRolePaths(spec),
   })
   // The hook reads the rules file whole and refuses a larger one on every call, so a role never starts with one.
   if (Buffer.byteLength(JSON.stringify(rulesFile), "utf8") > MAX_RULES_FILE_BYTES) {
@@ -157,5 +165,6 @@ export {
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,
   HOOK_TIMEOUT_SECONDS,
+  protectedRolePaths,
   roleFlags,
 }

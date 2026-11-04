@@ -26,6 +26,7 @@ import {
   type RoleSpec,
 } from "./roleContract.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
+import { hardLinkRefusal } from "./roleHardLinks.ts"
 import { roleArguments } from "./roleProcessArguments.ts"
 import { exitedBefore, groupUngroupableError } from "./roleProcessExit.ts"
 import { processIdentity } from "./roleProcessIdentity.ts"
@@ -49,6 +50,7 @@ import {
   settlesWithin,
   TERMINATE_GRACE_MS,
 } from "./roleSession.ts"
+import { protectedRolePaths } from "./roleSettings.ts"
 
 /** The variable that turns the CLI's auto memory off for a role process, and its value to set it to. */
 const AUTO_MEMORY_VARIABLE = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
@@ -255,6 +257,12 @@ export async function startSession(
   // The role's HOME is its own when it names one; the child inherits the host's otherwise.
   const configuredHome: string | undefined = spec.env.HOME
   const resuming = await transcriptPersisted(spec.sessionId, configuredHome ?? homedir())
+  // A checkout name for a file of protected state would let the role change that state, so the start is refused
+  // here, after the record and transcript checks and before any state is written.
+  const linkRefusal = await hardLinkRefusal(spec.cwd, protectedRolePaths(spec))
+  if (linkRefusal !== undefined) {
+    throw new Error(linkRefusal)
+  }
   await mkdir(spec.stateDir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const paths = stateFiles(spec.stateDir)
   await writeFileAtomic(paths.mcp, JSON.stringify(flags.mcpConfig), { mode: PRIVATE_FILE_MODE })

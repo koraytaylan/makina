@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { realpath, writeFile } from "node:fs/promises"
+import { link, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
@@ -111,5 +111,24 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", ()
     await requireRoleSandbox(roleSpec(f, implementingArchitectRules()))
     const checkoutOnly = await fixture(readOnlyArchitectRules())
     await requireRoleSandbox(roleSpec(checkoutOnly, readOnlyArchitectRules()))
+  })
+
+  test("a checkout name linked to protected state refuses the role's start, and no role state is written", async () => {
+    const directory = await checkout(scratch)
+    const stateRoot = await realpath(await scratch())
+    bindRealRuntime(stateRoot)
+    const secret = join(stateRoot, "bridge-token")
+    await writeFile(secret, "secret\n")
+    await link(secret, join(directory, "leak"))
+    const api = engine(directory, MAIN_SESSION)
+    const sessionId = await environmentedRole(api, directory)
+    const failure = await failureTextOf(
+      api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }),
+    )
+    expect(failure).toContain("two names for one file")
+    expect(failure).toContain(join(directory, "leak"))
+    for (const name of STARTED_STATE) {
+      expect(existsSync(join(stateRoot, sessionId, name))).toBe(false)
+    }
   })
 })
