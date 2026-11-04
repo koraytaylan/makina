@@ -1,0 +1,233 @@
+/**
+ * Phase 6 parity suite, shared outcomes: the plan lifecycle scenarios of `test/factory.e2e.test.ts`
+ * and `test/author.e2e.test.ts` that both host adapters must produce identically. Every scenario runs
+ * once per host through the same core entry point, with that host's session API. No model calls and no
+ * live server; each test is bounded by its timeout. Behavior that differs by host is asserted in
+ * `test/parityDifferences.e2e.test.ts`, never skipped here.
+ */
+import { describe, expect, test } from "bun:test"
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { approvePlan, startPlanAuthor } from "../src/author.ts"
+import { loadCheckpoint } from "../src/checkpoint.ts"
+import { parseFactoryConfig } from "../src/config.ts"
+import { draftsDir, listDrafts } from "../src/drafts.ts"
+import { runFactory } from "../src/factory.ts"
+import { commitAll, gitOk, revParse } from "../src/git.ts"
+import { noop } from "../src/noop.ts"
+import { loadPlan } from "../src/plan.ts"
+import { existingPlans } from "../src/planNumbers.ts"
+import { planningCoordinator } from "../src/planningPrompts.ts"
+import { sh } from "./execution.ts"
+import {
+  DRAFT_NAME,
+  FACTORY_INVOCATION,
+  FAILING_PREFLIGHT,
+  OBJECTIVE,
+  OPENCODE,
+  PARITY_TEST_TIMEOUT_MS,
+  PLAN_RECORD,
+  PLAN_SLUG,
+  PLANNING_INVOCATION,
+  refusalOf,
+  SECOND_HOST,
+  stageDraft,
+  TAKEN_NAME,
+} from "./parityFixtures.ts"
+import { parityLifecycle } from "./parityHosts.ts"
+import { MATH_ARCHITECTURE } from "./planFixture.ts"
+
+const { hostFor, approvalRoot } = parityLifecycle()
+
+/** The plan the factory scenarios run, loaded from the host's repository. */
+async function loadedPlan(root: string) {
+  const plan = await loadPlan(join(root, PLAN_RECORD))
+  plan.relPath = PLAN_RECORD
+  return plan
+}
+
+/** Approval publishes a valid draft and refuses an invalid one; it takes no session. */
+function publishScenarios(): void {
+  test(
+    "approval publishes a staged draft under docs/plans and commits only it",
+    async () => {
+      const root = await approvalRoot()
+      await stageDraft(root, DRAFT_NAME)
+      const report = await approvePlan({ root, arg: "0004", log: noop })
+      expect(report).toContain(
+        "approved: plan 0004-add-math-functions published at docs/plans/0004-add-math-functions",
+      )
+      expect(report).toContain("implementation was not started")
+      expect(await listDrafts(root)).toEqual([])
+      expect((await sh(root, "git status --porcelain")).output.trim()).toBe("")
+      const files = await sh(root, "git show --stat --format='' HEAD")
+      expect(files.output).toContain("docs/plans/0004-add-math-functions/PLAN.md")
+      expect(files.output).not.toContain("checks/math.ts")
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
+  test(
+    "approval refuses an invalid draft fail-closed and keeps it staged",
+    async () => {
+      const root = await approvalRoot()
+      await stageDraft(root, DRAFT_NAME)
+      await rm(join(draftsDir(root), DRAFT_NAME, "STATUS.md"))
+      const before = await revParse(root, "HEAD")
+      const message = await refusalOf(approvePlan({ root, arg: "0004", log: noop }))
+      expect(message).toStartWith(
+        "refused: draft 0004-add-math-functions does not satisfy the authoring contract",
+      )
+      expect(message).toContain("missing STATUS.md")
+      expect(await revParse(root, "HEAD")).toBe(before)
+      expect(await listDrafts(root)).toEqual([DRAFT_NAME])
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** Approval selects a number: a taken number is renumbered, and an empty staging area is refused. */
+function selectScenarios(): void {
+  test(
+    "approval renumbers a draft whose number was taken since drafting",
+    async () => {
+      const root = await approvalRoot()
+      await mkdir(join(root, "docs", "plans", TAKEN_NAME), { recursive: true })
+      await writeFile(join(root, "docs", "plans", TAKEN_NAME, "PLAN.md"), "# taken\n")
+      await commitAll(root, "chore: land 0004-taken")
+      await stageDraft(root, DRAFT_NAME)
+      const report = await approvePlan({ root, arg: "0004", log: noop })
+      expect(report).toContain(
+        "approved: plan 0005-add-math-functions published at docs/plans/0005-add-math-functions",
+      )
+      expect(report).toContain("renumbered from draft 0004-add-math-functions")
+      const status = await readFile(
+        join(root, "docs", "plans", "0005-add-math-functions", "STATUS.md"),
+        "utf8",
+      )
+      expect(status).toContain("0005-add-math-functions")
+      expect(status).not.toContain("0004-add-math-functions")
+      expect(await existingPlans(root)).toEqual([TAKEN_NAME, "0005-add-math-functions"])
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
+  test(
+    "approval with nothing staged refuses and changes nothing",
+    async () => {
+      const root = await approvalRoot()
+      const before = await revParse(root, "HEAD")
+      const message = await refusalOf(approvePlan({ root, arg: "", log: noop }))
+      expect(message).toStartWith("nothing to approve")
+      expect(await revParse(root, "HEAD")).toBe(before)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** The main-chat planning handoff and its admission failure, through the host's own session API. */
+function handoffScenarios(hostName: string): void {
+  test(
+    "the planning handoff reaches the main chat without a child session, branch or commit",
+    async () => {
+      const host = await hostFor(hostName, true)
+      const head = await revParse(host.root, "HEAD")
+      await startPlanAuthor({
+        api: host.api,
+        root: host.root,
+        ...PLANNING_INVOCATION,
+      })
+      expect(host.calls.creates).toBe(0)
+      expect(host.calls.notices).toBe(0)
+      const delivered = host.mainChat().map((record) => record.text)
+      expect(delivered.join("\n")).toContain(planningCoordinator(OBJECTIVE, "code-mode"))
+      expect(delivered.join("\n")).not.toContain("git commit")
+      expect(await revParse(host.root, "HEAD")).toBe(head)
+      expect(await gitOk(host.root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
+      expect(await existingPlans(host.root)).toEqual([PLAN_SLUG])
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
+  test(
+    "a refused main-chat admission surfaces its failure with no notice and no commit",
+    async () => {
+      const host = await hostFor(hostName, true, new Error("admission failed"))
+      const head = await revParse(host.root, "HEAD")
+      const message = await refusalOf(
+        startPlanAuthor({
+          api: host.api,
+          root: host.root,
+          ...PLANNING_INVOCATION,
+        }),
+      )
+      expect(message).toBe("admission failed")
+      expect(host.calls.creates).toBe(0)
+      expect(host.calls.notices).toBe(0)
+      expect(await revParse(host.root, "HEAD")).toBe(head)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** The factory's pre-dispatch refusals: nothing is created, branched, checkpointed or mutated. */
+function refusalScenarios(hostName: string): void {
+  test(
+    "a missing task-proof route refuses before any session, branch or checkpoint",
+    async () => {
+      const host = await hostFor(hostName, false)
+      const head = await revParse(host.root, "HEAD")
+      const result = await runFactory({
+        api: host.api,
+        root: host.root,
+        plan: await loadedPlan(host.root),
+        config: parseFactoryConfig('base_branch="main"\n'),
+        ...FACTORY_INVOCATION,
+        log: noop,
+      })
+      expect(result).toContain("no approved lightweight proof")
+      expect(host.calls.creates).toBe(0)
+      expect(await revParse(host.root, "HEAD")).toBe(head)
+      expect(await loadCheckpoint(host.root, PLAN_SLUG)).toBeUndefined()
+      expect(await gitOk(host.root, ["branch", "--list", "plan/*", "task/*"])).toBe("")
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+
+  test(
+    "failed baseline feasibility refuses before dispatch or repository mutation",
+    async () => {
+      const host = await hostFor(hostName, true)
+      const head = await revParse(host.root, "HEAD")
+      const plan = await loadedPlan(host.root)
+      plan.preflightChecks = FAILING_PREFLIGHT
+      // The fixture's feasibility row, re-keyed to this plan's task and to the failing preflight check.
+      plan.architecture = MATH_ARCHITECTURE.replace(
+        "| addition |",
+        "| add-math-functions |",
+      ).replace("| baseline |", "| budget |")
+      const result = await runFactory({
+        api: host.api,
+        root: host.root,
+        plan,
+        config: parseFactoryConfig('base_branch="main"\n'),
+        ...FACTORY_INVOCATION,
+        log: noop,
+      })
+      expect(result).toContain("refused: Plan feasibility failed")
+      expect(host.calls.creates).toBe(0)
+      expect(await revParse(host.root, "HEAD")).toBe(head)
+      expect(await loadCheckpoint(host.root, PLAN_SLUG)).toBeUndefined()
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+for (const hostName of [OPENCODE, SECOND_HOST]) {
+  describe(`shared lifecycle outcomes on the ${hostName} host`, () => {
+    publishScenarios()
+    selectScenarios()
+    handoffScenarios(hostName)
+    refusalScenarios(hostName)
+  })
+}
