@@ -1,33 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { access, mkdir, readFile, realpath, symlink, writeFile } from "node:fs/promises"
+import { access, readFile, realpath, symlink } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { BASH_PROGRAM } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
-import { commitAll } from "../src/gitTree.ts"
-import { reloadSafeRegistry } from "../src/hostRegistry.ts"
-import { outsideCheckoutRefusal } from "../src/roleCheckoutOnly.ts"
-import {
-  BWRAP_PREFIX,
-  bashWritesSharedGit,
-  confinedCommand,
-  confinementRefusal,
-  ownWritableTrees,
-  plainSandboxProbeCommand,
-  SANDBOX_REGISTRY_KEY,
-  type SandboxProbe,
-  sandboxAvailable,
-  sandboxProbeCommand,
-  sharedGitRefusal,
-} from "../src/roleConfinement.ts"
-import {
-  CHECKOUT,
-  CONFINEMENT,
-  factoryTaskCheckout,
-  removeRoleHookFixtures,
-} from "./claudeRoleHarness.ts"
+import { sandboxAvailable } from "../src/roleConfinement.ts"
+import { factoryTaskCheckout, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pluginSessionsFixture } from "./repairHarness.ts"
+import { separateGitDirectoryCheckout } from "./roleConfinementCheckout.ts"
 
 const scratch = scratchDirectories("makina-role-elsewhere-")
 const cleanups: Array<() => Promise<void>> = []
@@ -61,27 +41,6 @@ test("a role's file-tool writes reach only its own checkout, never the rest of t
   await h.hooks.write(architect, elsewhere, "ok")
   expect(await readFile(elsewhere, "utf8")).toBe("ok")
 })
-
-/**
- * A repository whose Git directory lives outside its working tree (`git init --separate-git-dir`), with one
- * linked checkout under its factory state, so its shared Git directory is not named `.git`.
- */
-async function separateGitDirectoryCheckout(base: string) {
-  const main = join(base, "main")
-  const gitDir = join(base, "git-dir")
-  await mkdir(main)
-  await gitOk(main, ["init", "-q", "--separate-git-dir", gitDir])
-  await gitOk(main, ["config", "user.email", "test@example.invalid"])
-  await gitOk(main, ["config", "user.name", "test"])
-  await gitOk(main, ["config", "commit.gpgsign", "false"])
-  // Git records no main working tree for a separate Git directory; confinement needs it recorded.
-  await gitOk(main, ["config", "core.worktree", main])
-  await writeFile(join(main, "README"), "readme\n")
-  await commitAll(main, "test: init")
-  const checkout = join(main, ".makina", "factory", "plan", "wt", "task")
-  await gitOk(main, ["worktree", "add", "-q", "--detach", checkout])
-  return { main, gitDir, checkout }
-}
 
 describe.skipIf(!(await sandboxAvailable(process.cwd())))("with a bubblewrap sandbox", () => {
   test("a role's shell writes its own checkout and reads Git, but the repository is read-only", async () => {
@@ -204,133 +163,4 @@ test("a linked role's file tools refuse a separate shared Git directory, which l
     `refused: ${config} is inside the shared Git directory ${gitDir}`,
   )
   expect(await readFile(config, "utf8")).toBe(before)
-})
-
-test("the named Bash rule binds a main working tree's shared .git through its writable checkout, and no other", () => {
-  const mainTree = {
-    checkout: "/repo",
-    repository: "/repo",
-    gitDirectory: "/repo/.git",
-    commonDirectory: "/repo/.git",
-  }
-  expect(bashWritesSharedGit(mainTree)).toBe(true)
-  expect(confinedCommand(COMMAND, BASH_PROGRAM, mainTree)).toBe(
-    `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--bind' '/repo' '/repo' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
-  )
-  expect(bashWritesSharedGit(CONFINEMENT)).toBe(false)
-})
-
-test("without a sandbox, a role shell command that changed the main working tree fails", async () => {
-  const h = await fixture()
-  const checkout = await factoryTaskCheckout(h.root)
-  const probe = reloadSafeRegistry<SandboxProbe>(SANDBOX_REGISTRY_KEY, () => ({}))
-  const saved = probe.probe
-  probe.probe = Promise.resolve(false)
-  try {
-    const architect = await h.spawn(checkout, [], true)
-    await expect(
-      h.hooks.shell(architect, `printf stray > ${join(h.root, "stray")}`, checkout),
-    ).rejects.toThrow("is outside your checkout")
-    await h.hooks.shell(architect, "printf ok > inside", checkout)
-  } finally {
-    probe.probe = saved
-  }
-})
-
-test("without a sandbox, a separate-Git-directory role's write to its main working tree is detected after it runs, not prevented", async () => {
-  const h = await fixture()
-  const { main, checkout } = await separateGitDirectoryCheckout(await realpath(await scratch()))
-  const probe = reloadSafeRegistry<SandboxProbe>(SANDBOX_REGISTRY_KEY, () => ({}))
-  const saved = probe.probe
-  probe.probe = Promise.resolve(false)
-  try {
-    const architect = await h.spawn(checkout, [], true)
-    const stray = join(main, "stray")
-    await expect(h.hooks.shell(architect, `printf stray > ${stray}`, checkout)).rejects.toThrow(
-      `refused: ${main} is outside your checkout`,
-    )
-    // The limit, stated in the role's documentation: the write landed before the refusal and nothing undoes it.
-    expect(await readFile(stray, "utf8")).toBe("stray")
-  } finally {
-    probe.probe = saved
-  }
-})
-
-test("a mask holding the role's checkout is applied before the checkout's binds, so the checkout stays visible", () => {
-  const masks = [{ path: "/repo", kind: "directory" as const }]
-  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
-    `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--tmpfs' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
-  )
-})
-
-const COMMAND = "echo hi"
-/** The namespace words every plain role sandbox gives its shell: its own process namespace and `/proc`. */
-const NAMESPACE = "'--unshare-pid' '--proc' '/proc'"
-const BIND_PREFIX = `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
-
-test("without masks the confined command keeps the OpenCode form exactly", () => {
-  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT)).toBe(
-    `${BIND_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
-  )
-})
-
-test("masks hide a directory behind a tmpfs and a file behind /dev/null, after the binds", () => {
-  const masks = [
-    { path: "/state/role", kind: "directory" as const },
-    { path: "/state/role/bridge-token", kind: "file" as const },
-  ]
-  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], masks })).toBe(
-    `${BIND_PREFIX} '--tmpfs' '/state/role' '--ro-bind' '/dev/null' '/state/role/bridge-token' --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
-  )
-})
-
-test("the plain sandbox probe is the view a role shell runs in, with its process namespace, and /bin/true", () => {
-  expect(plainSandboxProbeCommand()).toBe(`${BWRAP_PREFIX} --unshare-pid --proc /proc -- /bin/true`)
-})
-
-test("the sandbox probes are one builder's commands: the same bubblewrap prefix and /bin/true, with the named view", () => {
-  expect(sandboxProbeCommand(["--ro-bind", "/", "/"])).toBe(
-    `${BWRAP_PREFIX} --ro-bind / / -- /bin/true`,
-  )
-  expect(sandboxProbeCommand(["--tmpfs", "/tmp"])).toBe(`${BWRAP_PREFIX} --tmpfs /tmp -- /bin/true`)
-})
-
-test("path-led confinement refusals keep a path that itself begins with refused:", () => {
-  const path = "refused:notes/a.md"
-  expect(confinementRefusal(path, CONFINEMENT)).toStartWith(
-    `refused: ${path} is outside your checkout ${CONFINEMENT.checkout};`,
-  )
-  expect(sharedGitRefusal(path, CONFINEMENT)).toStartWith(
-    `refused: ${path} is inside the shared Git directory`,
-  )
-  expect(outsideCheckoutRefusal(path, CONFINEMENT)).toStartWith(
-    `refused: ${path} is outside your checkout ${CONFINEMENT.checkout};`,
-  )
-})
-
-describe("ownWritableTrees", () => {
-  test("a main working tree's role writes its checkout and the shared Git directory, which is its own", () => {
-    const repository = "/repo"
-    const confinement = {
-      checkout: repository,
-      repository,
-      gitDirectory: join(repository, ".git"),
-      commonDirectory: join(repository, ".git"),
-    }
-    expect(ownWritableTrees(confinement)).toEqual([repository, join(repository, ".git")])
-  })
-
-  test("a linked role writes its checkout and its own Git directory, not the shared one", () => {
-    const repository = "/repo"
-    const confinement = {
-      checkout: "/repo-wt",
-      repository,
-      gitDirectory: join(repository, ".git", "worktrees", "wt"),
-      commonDirectory: join(repository, ".git"),
-    }
-    expect(ownWritableTrees(confinement)).toEqual([
-      "/repo-wt",
-      join(repository, ".git", "worktrees", "wt"),
-    ])
-  })
 })
