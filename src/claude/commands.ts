@@ -21,7 +21,7 @@ import {
 } from "../commandText.ts"
 import { ConfigEditError } from "../configEdit.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
-import { asRefusal, plainCauseText } from "../errorMessage.ts"
+import { asRefusal, errorMessage, plainCauseText } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
@@ -162,14 +162,32 @@ async function runStop(args: string, context: CommandContext): Promise<string> {
 }
 
 /** Requests a stop for one named run; the plan argument is required, so a bare command never stops anything. */
+/** A plan the person named that cannot be resolved is a refusal with its own cause, not an unexpected error. */
+async function planDirOrRefusal(root: string, raw: string): Promise<string> {
+  try {
+    return await resolvePlanDir(root, raw)
+  } catch (error) {
+    throw new Error(asRefusal(errorMessage(error)))
+  }
+}
+
+/** A stop request that cannot be recorded for a plan is a refusal with its own cause. */
+async function requestStopOrRefusal(root: string, slug: string): Promise<void> {
+  try {
+    await requestStop(root, slug, "chat")
+  } catch (error) {
+    throw new Error(asRefusal(errorMessage(error)))
+  }
+}
+
 async function runStopPlan(args: string, context: CommandContext): Promise<string> {
   const raw = args.trim()
   if (raw === "") {
     return `Usage: ${commandUsage(STOP_PLAN_COMMAND_TEXT.name)}, for example /${STOP_PLAN_COMMAND_TEXT.name} ${STOP_PLAN_EXAMPLE_ARGUMENT}`
   }
   const root = await checkoutRoot(context.projectDir)
-  const slug = basename(await resolvePlanDir(root, raw))
-  await requestStop(root, slug, "chat")
+  const slug = basename(await planDirOrRefusal(root, raw))
+  await requestStopOrRefusal(root, slug)
   return `Stop requested for ${slug}: active work will be interrupted and landed work is preserved.`
 }
 

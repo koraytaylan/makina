@@ -154,6 +154,8 @@ test(`/${STOP_PLAN_COMMAND_TEXT.name} for a plan that does not exist is refused 
     expect(refused.ok === false && refused.message).toContain(
       `${commandLabel(STOP_PLAN_COMMAND_TEXT.name)} did not run`,
     )
+    expect(refused.ok === false && refused.message).toContain("plan directory not found")
+    expect(refused.ok === false && refused.message).not.toContain("an unexpected error occurred")
     expect(
       await Bun.file(stopRequestPath(await repositoryRoot(root), "no-such-plan")).exists(),
     ).toBe(false)
