@@ -1368,13 +1368,11 @@ function withFrontmatter(text: string, updates: Record<string, string>): string 
     const pattern = frontmatterKeyPattern(key, "mu")
     if (frontmatter === undefined) {
       frontmatter = line
-    } else {
+    } else if (pattern.test(frontmatter)) {
       // A replacer function keeps `$` in the serialized value literal.
-      if (pattern.test(frontmatter)) {
-        frontmatter = frontmatter.replace(pattern, () => line)
-      } else {
-        frontmatter = `${frontmatter}${eol}${line}`
-      }
+      frontmatter = frontmatter.replace(pattern, () => line)
+    } else {
+      frontmatter = `${frontmatter}${eol}${line}`
     }
   }
   if (frontmatter === undefined) {
