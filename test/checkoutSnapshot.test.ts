@@ -18,6 +18,7 @@ import {
 } from "../src/checkoutSnapshot.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
+import { required } from "./required.ts"
 
 const scratchDirectory = scratchDirectories("makina-checkout-state-")
 
@@ -241,19 +242,22 @@ test("shared Git state records detached and stale worktrees and reports their ch
   const [user, detached, stale] = await Promise.all(
     ["user", "detached", "stale"].map(async (name) => join(await realOrListedPath(parent), name)),
   )
-  await gitOk(root, ["worktree", "add", "-q", "-b", "userbr", user!])
-  await gitOk(root, ["worktree", "add", "-q", "--detach", stale!])
-  await rm(stale!, { recursive: true, force: true })
+  await gitOk(root, ["worktree", "add", "-q", "-b", "userbr", required(user, "user")])
+  await gitOk(root, ["worktree", "add", "-q", "--detach", required(stale, "stale")])
+  await rm(required(stale, "stale"), { recursive: true, force: true })
   const before = await sharedGitState(root)
   expect(before.worktrees.get(real)).toEqual({ branch: "refs/heads/main", stale: false })
-  expect(before.worktrees.get(user!)).toEqual({ branch: "refs/heads/userbr", stale: false })
-  expect(before.worktrees.get(stale!)).toEqual({ stale: true })
-  await gitOk(root, ["worktree", "add", "-q", "--detach", detached!])
-  await gitOk(root, ["worktree", "remove", "--force", user!])
+  expect(before.worktrees.get(required(user, "user"))).toEqual({
+    branch: "refs/heads/userbr",
+    stale: false,
+  })
+  expect(before.worktrees.get(required(stale, "stale"))).toEqual({ stale: true })
+  await gitOk(root, ["worktree", "add", "-q", "--detach", required(detached, "detached")])
+  await gitOk(root, ["worktree", "remove", "--force", required(user, "user")])
   // Pruning the registration that was already stale at the first read is routine host cleanup.
   await gitOk(root, ["worktree", "prune"])
   const after = await sharedGitState(root)
-  expect(after.worktrees.get(detached!)).toEqual({ stale: false })
+  expect(after.worktrees.get(required(detached, "detached"))).toEqual({ stale: false })
   const scratch = join(parent, "build")
   expect(sharedGitStateChanges(before, after, real, scratch)).toEqual([
     `worktree ${detached}`,

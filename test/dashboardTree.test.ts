@@ -14,6 +14,7 @@ import {
   treeSelectionKey,
 } from "../src/dashboardTree.ts"
 import { displayWidth, TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
+import { required } from "./required.ts"
 
 const WIDTH = 80
 /** Chart-mode fallback line of a gated packet: its title and status both say gated. */
@@ -94,7 +95,7 @@ test("task hierarchy preserves duplicate occurrences, fallback groups, and sourc
   }
   const view = timelineView(owner.tasks, WIDTH)
   const option = planChildTreeOption({
-    item: headers[1]!,
+    item: required(headers[1], "headers 1"),
     plan: owner,
     view,
     branches,
@@ -107,12 +108,14 @@ test("task hierarchy preserves duplicate occurrences, fallback groups, and sourc
 test("same-named workstreams and expansion state stay isolated per plan", () => {
   const plans = [plan("one", [task("First", "Shared")]), plan("two", [task("Second", "Shared")])]
   const roots = tree(plans).filter((item) => item.kind === "tasks")
-  const branches = roots.map((item) => expand(plans[item.planIndex]!, item))
+  const branches = roots.map((item) =>
+    expand(required(plans[item.planIndex], "plans item planIndex"), item),
+  )
   const headers = tree(plans, branches).filter((item) => item.kind === "workstream")
-  branches.push(expand(plans[0]!, headers[0]!))
+  branches.push(expand(required(plans[0], "plans 0"), required(headers[0], "headers 0")))
   const items = tree(plans, branches)
   expect(items.filter((item) => item.kind === "task").map((item) => item.planIndex)).toEqual([0])
-  expect(treeParentIndex(items, headers[1]!)).toBe(
+  expect(treeParentIndex(items, required(headers[1], "headers 1"))).toBe(
     items.findIndex((item) => item.kind === "tasks" && item.planIndex === 1),
   )
   // A refresh replaces objects, not the stable branch identities.
@@ -130,16 +133,19 @@ test("empty and entirely ungrouped plans retain an expandable Tasks root", () =>
   const plans = [plan("empty", []), flat]
   const branches = tree(plans)
     .filter((item) => item.kind === "tasks")
-    .map((item) => expand(plans[item.planIndex]!, item))
+    .map((item) => expand(required(plans[item.planIndex], "plans item planIndex"), item))
   const items = tree(plans, branches)
   expect(items.filter((item) => item.kind === "workstream").map((item) => item.planIndex)).toEqual([
     1,
   ])
-  const root = items.find((item) => item.kind === "tasks" && item.planIndex === 0)!
+  const root = required(
+    items.find((item) => item.kind === "tasks" && item.planIndex === 0),
+    "items find item item kind tasks item planIndex 0",
+  )
   expect(
     planChildTreeOption({
       item: root,
-      plan: plans[0]!,
+      plan: required(plans[0], "plans 0"),
       view: timelineView([], WIDTH),
       branches,
       limit: WIDTH,
@@ -162,38 +168,49 @@ test("selection identity follows a row when plans are inserted above it", () => 
   const original = [plan("0001-a", [task("one")])]
   const before = flattenTree({
     plans: original,
-    expanded: [planIdentity(original[0]!)],
+    expanded: [planIdentity(required(original[0], "original 0"))],
     branches: [],
     views: [],
   })
   const fileIndex = before.findIndex((item) => item.kind === "file")
-  const key = treeSelectionKey(original, before, fileIndex)!
+  const key = required(
+    treeSelectionKey(original, before, fileIndex),
+    "treeSelectionKey original before fileIndex",
+  )
   const reloaded = [plan("0002-z", []), ...original]
   const after = flattenTree({
     plans: reloaded,
-    expanded: [planIdentity(original[0]!)],
+    expanded: [planIdentity(required(original[0], "original 0"))],
     branches: [],
     views: [],
   })
-  const relocated = relocateTreeSelection(reloaded, after, key)!
+  const relocated = required(
+    relocateTreeSelection(reloaded, after, key),
+    "relocateTreeSelection reloaded after key",
+  )
   expect(relocated.exact).toBe(true)
   expect(after[relocated.index]).toMatchObject({ kind: "file", planIndex: 1 })
-  expect(treeItemKey(reloaded, after[relocated.index]!)).toBe(key.item)
+  expect(treeItemKey(reloaded, required(after[relocated.index], "after relocated index"))).toBe(
+    key.item,
+  )
 })
 
 test("a vanished row falls back to its plan row and a vanished plan to nothing", () => {
   const original = [plan("0001-a", [task("one")])]
   const before = flattenTree({
     plans: original,
-    expanded: [planIdentity(original[0]!)],
+    expanded: [planIdentity(required(original[0], "original 0"))],
     branches: [],
     views: [],
   })
-  const key = treeSelectionKey(
-    original,
-    before,
-    before.findIndex((item) => item.kind === "file"),
-  )!
+  const key = required(
+    treeSelectionKey(
+      original,
+      before,
+      before.findIndex((item) => item.kind === "file"),
+    ),
+    "treeSelectionKey original before before findIndex item item kind file",
+  )
   const collapsed = [plan("0002-z", []), ...original]
   const rows = flattenTree({ plans: collapsed, expanded: [], branches: [], views: [] })
   expect(relocateTreeSelection(collapsed, rows, key)).toEqual({ index: 1, exact: false })
@@ -236,7 +253,10 @@ test("a published plan and a staged copy sharing its slug keep separate expansio
   expect(items.filter((item) => item.kind === "workstream").map((item) => item.planIndex)).toEqual([
     0,
   ])
-  const stagedRoot = items.find((item) => item.kind === "tasks" && item.planIndex === 1)!
+  const stagedRoot = required(
+    items.find((item) => item.kind === "tasks" && item.planIndex === 1),
+    "items find item item kind tasks item planIndex 1",
+  )
   const option = (owner: DashboardPlan, item: TreeItem, index: number) =>
     planChildTreeOption({ item, plan: owner, view: views[index], branches, limit: WIDTH })?.name
   expect(option(published, root, 0)).toBe("  ▾ Tasks")
@@ -254,7 +274,10 @@ test("gated packets stay listed, read as gated and are named in every task count
   const owner = plan("one", [task("Work", "Build"), gate])
   const root: TreeItem = { kind: "tasks", planIndex: 0 }
   const branches = [expand(owner, root)]
-  const header = tree([owner], branches).find((item) => item.kind === "workstream")!
+  const header = required(
+    tree([owner], branches).find((item) => item.kind === "workstream"),
+    "tree owner branches find item item kind workstream",
+  )
   branches.push(expand(owner, header))
   const items = tree([owner], branches)
   const view = timelineView(owner.tasks, WIDTH)
@@ -293,7 +316,10 @@ test("every row below a plan entry indents by its depth, and only the plan row i
   const owner = plan("depths", [task("Work", "Build")])
   const root: TreeItem = { kind: "tasks", planIndex: 0 }
   const branches = [expand(owner, root)]
-  const header = tree([owner], branches).find((item) => item.kind === "workstream")!
+  const header = required(
+    tree([owner], branches).find((item) => item.kind === "workstream"),
+    "tree owner branches find item item kind workstream",
+  )
   branches.push(expand(owner, header))
   const view = timelineView(owner.tasks, WIDTH)
   const names = tree([owner], branches).map(

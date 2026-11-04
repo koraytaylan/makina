@@ -504,6 +504,17 @@ async function receipt(
 
 type ScopeOutcome = { node: ReviewNode } | { findings: Finding[]; invalid?: boolean }
 
+/** The judgement of one scope; a missing slot means the level's judge results were not complete. */
+function requireJudgement(
+  decision: IntegrationDecision | null | undefined,
+  label: string,
+): IntegrationDecision | null {
+  if (decision === undefined) {
+    throw new Error(`Integration review ${label} has no judgement slot`)
+  }
+  return decision
+}
+
 /**
  * Classify one scope's decision: an accepted receipt, its retained rejection, or an
  * invalid delivery whose blocker finding records that its coverage is unavailable.
@@ -584,7 +595,7 @@ async function reviewLevel(
   const decisions = await judgeLevel(context, scopes, kind, concurrency)
   const outcomes = await Promise.all(
     scopes.map(({ node, label }, index) =>
-      scopeOutcome(context, node, decisions[index]!, { kind, label }),
+      scopeOutcome(context, node, requireJudgement(decisions[index], label), { kind, label }),
     ),
   )
   const accepted: ReviewNode[] = []
@@ -703,26 +714,30 @@ function synthesisNodes(
   children: ReviewNode[],
   tier: number,
 ): Promise<ReviewNode[]> {
-  const groups: ReviewNode[][] = [[]]
+  let open: ReviewNode[] = []
+  const groups: ReviewNode[][] = [open]
   let size = 0
   for (const child of children) {
     const bytes = Buffer.byteLength(child.material) + 1
     if (size + bytes > MATERIAL_BYTES) {
-      groups.push([])
+      open = []
+      groups.push(open)
       size = 0
     }
-    groups.at(-1)!.push(child)
+    open.push(child)
     size += bytes
   }
   return Promise.all(
     groups.map(async (group, index) => {
-      if (group.length === 0) {
+      const first = group[0]
+      const last = group.at(-1)
+      if (first === undefined || last === undefined) {
         throw new Error("Integration synthesis has an empty scope")
       }
       const material = group.map((child) => child.material).join("\n")
       const id = sha256Hex(JSON.stringify([context.manifest, tier, index, material]))
       const evidence = await store(context, `synthesis-${id}.jsonl`, material)
-      return { id, start: group[0]!.start, end: group.at(-1)!.end, evidence, material }
+      return { id, start: first.start, end: last.end, evidence, material }
     }),
   )
 }
@@ -745,14 +760,18 @@ async function finishReview(
   assertCoverage(accepted, 0, total)
   const parents = await synthesisNodes(context, accepted, tier)
   if (parents.length === 1) {
+    const parent = parents[0]
+    if (parent === undefined) {
+      throw new Error("Integration review synthesis has no scope")
+    }
     context.progress?.({ completed: 0, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
-    const decision = await decide(context, parents[0]!, FINAL_CROSS_CUTTING_LABEL)
+    const decision = await decide(context, parent, FINAL_CROSS_CUTTING_LABEL)
     context.progress?.({ completed: 1, total: 1, label: FINAL_CROSS_CUTTING_LABEL })
     if (decision?.verdict === "REJECT") {
-      return { verdict: "REJECT", findings: await rejectedScope(context, parents[0]!, decision) }
+      return { verdict: "REJECT", findings: await rejectedScope(context, parent, decision) }
     }
     if (decision?.verdict === "ACCEPT") {
-      await receipt(context, parents[0]!, decision)
+      await receipt(context, parent, decision)
     }
     return decision
   }

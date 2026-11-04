@@ -55,6 +55,7 @@ import { roleVerification } from "../src/verification.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures, sh } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
+import { required } from "./required.ts"
 import { runTaskModel } from "./taskModel.ts"
 import { pollUntil } from "./timing.ts"
 
@@ -4402,7 +4403,12 @@ test(
       },
       integrationFix: async ({ prompt }) => {
         expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
-        const manifest = await Bun.file(FIX_EVIDENCE_MANIFEST.exec(prompt)![1]!).json()
+        const manifest = await Bun.file(
+          required(
+            required(FIX_EVIDENCE_MANIFEST.exec(prompt), "FIX_EVIDENCE_MANIFEST exec prompt")[1],
+            "FIX_EVIDENCE_MANIFEST exec prompt 1",
+          ),
+        ).json()
         const original = await Bun.file(manifest.original.file).text()
         expect(original).toContain(late)
         expect(original).toContain("add-math-functions")
@@ -4438,7 +4444,13 @@ test(
           ],
         }),
       integrationFix: async ({ prompt }) => {
-        await rm(FIX_EVIDENCE_MANIFEST.exec(prompt)![1]!, { force: true })
+        await rm(
+          required(
+            required(FIX_EVIDENCE_MANIFEST.exec(prompt), "FIX_EVIDENCE_MANIFEST exec prompt")[1],
+            "FIX_EVIDENCE_MANIFEST exec prompt 1",
+          ),
+          { force: true },
+        )
         throw new Error("fixer turn exploded")
       },
     })
@@ -4516,7 +4528,10 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
     } else {
       expect(await revParse(h.root, "HEAD")).toBe(
-        (await loadCheckpoint(h.root, "0001-add-math-module"))!.base,
+        required(
+          await loadCheckpoint(h.root, "0001-add-math-module"),
+          "await loadCheckpoint h root 0001 add math module",
+        ).base,
       )
       expect(await Bun.file(join(h.root, "docs", "large-collateral.md")).exists()).toBe(false)
       h.api.created.forEach((entry, index) => {
@@ -4553,7 +4568,12 @@ test(
       if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) {
         return verdictReply("REJECT", [{ title: "missing collateral", severity: "major" }])
       }
-      scopes.push(INTEGRATION_SCOPE_ID.exec(prompt)![1]!)
+      scopes.push(
+        required(
+          required(INTEGRATION_SCOPE_ID.exec(prompt), "INTEGRATION_SCOPE_ID exec prompt")[1],
+          "INTEGRATION_SCOPE_ID exec prompt 1",
+        ),
+      )
       if (prompt.includes("; final cross-cutting review;")) {
         finals += 1
       }
@@ -4567,7 +4587,7 @@ test(
     expect(scopes.length).toBeGreaterThanOrEqual(1)
     expect(scopes.length).toBeLessThanOrEqual(h.config.concurrency)
     expect(finals).toBe(0)
-    const first = scopes[0]!
+    const first = required(scopes[0], "scopes 0")
     expect(await danglingReviewWorktrees(h.root)).toEqual([])
     expect(await h.run()).toStartWith("completed:")
     expect(scopes.length).toBeGreaterThan(2)
@@ -4627,7 +4647,10 @@ test(
         }
       })
       expect(await revParse(h.root, "HEAD")).toBe(
-        (await loadCheckpoint(h.root, "0001-add-math-module"))!.base,
+        required(
+          await loadCheckpoint(h.root, "0001-add-math-module"),
+          "await loadCheckpoint h root 0001 add math module",
+        ).base,
       )
       expect(await Bun.file(join(h.root, "docs", "large-collateral.md")).exists()).toBe(false)
       expect(await danglingReviewWorktrees(h.root)).toEqual([])
@@ -7618,7 +7641,7 @@ test.each(["accept", "gate-failure"])(
       },
     })
     await expect(h.run()).rejects.toThrow("simulated interrupted integration")
-    const checkpoint = (await loadCheckpoint(h.root, "0001-add-math-module"))!
+    const checkpoint = required(await loadCheckpoint(h.root, "0001-add-math-module"), "checkpoint")
     expect(checkpoint.phase).toBe("failed")
     expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
     const base = await revParse(h.root, "HEAD")

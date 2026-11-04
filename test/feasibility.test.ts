@@ -35,6 +35,7 @@ import {
   unlockScratch,
 } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
+import { required } from "./required.ts"
 
 const scratchDirectory = scratchDirectories("makina-feasibility-")
 const SLUG = "0004-target"
@@ -128,7 +129,7 @@ test("feasibility rows may omit the trailing pipe and must name tasks of the pla
       architecture: plan.architecture.replace(row, `${row}\n| retired | Old | Old | budget |`),
     }),
   ).toContain("unknown task 'retired'")
-  const done = { ...plan.tasks[0]!, id: "landed", status: "done" as const }
+  const done = { ...required(plan.tasks[0], "plan tasks 0"), id: "landed", status: "done" as const }
   expect(
     feasibilityIssue({
       ...plan,

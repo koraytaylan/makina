@@ -14,13 +14,16 @@ import {
 } from "../src/execution.ts"
 import { withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
+import { required } from "./required.ts"
 
 const scratchDirectory = scratchDirectories("makina-execution-")
 
 test("removing a checkout's build directory deletes its target output and tolerates absence", async () => {
   const root = await scratchDirectory()
   const environment = await executionEnvironment(root)
-  expect(environment.scratch).toBe(environment.variables.TMPDIR!)
+  expect(environment.scratch).toBe(
+    required(environment.variables.TMPDIR, "environment variables TMPDIR"),
+  )
   // Scratch sits where the shared-state guard recognizes host scratch: <root>/<key>/scratch-*.
   const [key, scratch] = relative(buildRoot(), environment.scratch).split(sep)
   expect(key).toMatch(BUILD_KEY)

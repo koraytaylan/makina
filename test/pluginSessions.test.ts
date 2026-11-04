@@ -27,6 +27,7 @@ import {
 } from "../src/verification.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
 import { pluginSessionsFixture, roleCheckout } from "./repairHarness.ts"
+import { required } from "./required.ts"
 import { within } from "./timing.ts"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -57,7 +58,7 @@ test("a native plugin without session.environment starts roles and isolates real
 test("compaction correlation requires the exact latest native admission and names a foreign one", async () => {
   const h = await fixture()
   const id = await h.spawn()
-  const owns = h.isolated.api.ownsCompactedTurn!
+  const owns = required(h.isolated.api.ownsCompactedTurn, "h isolated api ownsCompactedTurn")
   const foreign = h.isolated.api.foreignAdmission ?? (() => false)
   const request = { sessionID: id, promptID: "request" }
   const prompt = spyOn(h.native.native, "prompt").mockImplementation(
@@ -148,7 +149,7 @@ test("bound factory roles run their whole catalog but cannot launch shells or un
     "cannot run raw shell",
   )
   const verify = (input: unknown, sessionId = id) =>
-    h.tools.get("verify")!.execute(input, {
+    required(h.tools.get("verify"), "h tools get verify").execute(input, {
       sessionID: sessionId,
       signal: new AbortController().signal,
     } as ToolContext)
@@ -206,14 +207,22 @@ test("architect exemption permits real shell diagnostics and heavyweight gates w
   const result = await h.hooks.shell(architect, ENV_PROBE)
   expect(result.content.split("|")[1]).toBe(join(buildDirectory(h.root), "target"))
   const execution = { sessionID: architect, signal: new AbortController().signal } as ToolContext
-  expect((await h.tools.get("verify")!.execute({}, execution)).content).toContain("heavy")
-  expect((await h.tools.get("verify")!.execute({ name: "heavy" }, execution)).content).toContain(
-    "heavy-proof",
-  )
+  expect(
+    (await required(h.tools.get("verify"), "h tools get verify").execute({}, execution)).content,
+  ).toContain("heavy")
+  expect(
+    (
+      await required(h.tools.get("verify"), "h tools get verify").execute(
+        { name: "heavy" },
+        execution,
+      )
+    ).content,
+  ).toContain("heavy-proof")
   await expect(h.hooks.shell(worker, "true")).rejects.toThrow("cannot run raw shell")
-  const refused = await h.tools
-    .get("verify")!
-    .execute({ name: "heavy" }, { ...execution, sessionID: worker } as ToolContext)
+  const refused = await required(h.tools.get("verify"), "h tools get verify").execute(
+    { name: "heavy" },
+    { ...execution, sessionID: worker } as ToolContext,
+  )
   expect(JSON.parse(String(refused.content))).toEqual({
     ok: false,
     error: unapprovedGateError("heavy"),
@@ -253,7 +262,7 @@ test("an unconfirmed worker interruption retains its environment until the role 
   const h = await fixture()
   const id = await h.spawn()
   const before = await h.hooks.shell(id, ENV_PROBE)
-  const scratch = before.content.split("|")[0]!
+  const scratch = required(before.content.split("|")[0], "before content split 0")
   h.native.interrupt.mockRejectedValueOnce(new Error("interruption unavailable"))
   await expect(finishRoleSession(h.isolated.api, "parent", id)).rejects.toThrow()
   await access(scratch)

@@ -10,6 +10,7 @@ import {
   requireRepositoryRoot,
 } from "../src/opencode/tuiCommand.ts"
 import { scratchDirectories } from "./execution.ts"
+import { required } from "./required.ts"
 
 const scratch = scratchDirectories("makina-require-root-")
 
@@ -91,13 +92,13 @@ test("Makina commands register as one global layer of grouped commands that toas
     },
   ])
   expect(layers).toHaveLength(1)
-  const layer = layers[0]!()
+  const layer = required(layers[0], "layers 0")()
   expect(layer.mode).toBe("global")
   expect(layer.commands.map((command) => [command.id, command.slash, command.group])).toEqual([
     ["makina.one", { name: "makina-one" }, "Makina"],
     ["makina.two", { name: "makina-two" }, "Makina"],
   ])
-  layer.commands[1]!.run()
+  required(layer.commands[1], "layer commands 1").run()
   expect(await toasts).toEqual({ title: "Two failed", message: "bust", variant: "error" })
 })
 

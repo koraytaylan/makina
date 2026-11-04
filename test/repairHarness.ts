@@ -22,6 +22,7 @@ import { completeReport } from "./developerReport.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
+import { required } from "./required.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 interface Tool {
@@ -288,11 +289,12 @@ async function repairHarness(options: { git?: boolean; nested?: boolean } = {}) 
       await writeFile(join(root, ".makina/factory.toml"), `base_branch = "main"\n${text}`)
     },
     feedback: (sessionId = "invoking-session", signal = new AbortController().signal) =>
-      tools
-        .get("repair_feedback")!
-        .execute({}, { sessionID: sessionId, signal, progress: () => Promise.resolve() }),
+      required(tools.get("repair_feedback"), "tools get repair_feedback").execute(
+        {},
+        { sessionID: sessionId, signal, progress: () => Promise.resolve() },
+      ),
     invoke: (text = "", delivery?: "steer" | "queue", attachments = {}) =>
-      commands.get(REPAIR_COMMAND_NAME)!.execute({
+      required(commands.get(REPAIR_COMMAND_NAME), "commands get REPAIR_COMMAND_NAME").execute({
         sessionID: "invoking-session",
         prompt: { text, ...attachments },
         delivery,

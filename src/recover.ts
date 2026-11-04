@@ -305,7 +305,11 @@ function executionProgressPlan(plan: Plan, checkpoint: Checkpoint, integrated?: 
     if (integrated && (record?.status !== "done" || record.mergedAs !== progress.landingOid)) {
       throw new Error(`Saved completion for ${task.id} disagrees with integration records`)
     }
-    return { ...task, status: "done" as const, mergedAs: progress.landingOid! }
+    const landingOid = progress.landingOid
+    if (landingOid === undefined) {
+      throw new Error(`Saved completion for ${task.id} has no landing`)
+    }
+    return { ...task, status: "done" as const, mergedAs: landingOid }
   })
   return { ...plan, tasks }
 }
@@ -542,7 +546,10 @@ async function verifyContinuation(root: string, checkpoint: Checkpoint): Promise
       `Implementation cannot resume safely for ${slug}; its preserved work needs repair`,
     )
   }
-  const integration = checkouts[0]!
+  const [integration] = checkouts
+  if (integration === undefined) {
+    throw new Error(`Implementation for ${slug} has no integration checkout`)
+  }
   // Judge the admitted integration OID, never the movable plan branch name.
   const issues = await planRecordIntegrityIssues(
     root,
@@ -707,7 +714,7 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   await forEachSequentially(checkouts, (checkout) => advanceCheckout(checkout, base))
   // A verified crash-window landing is adopted as the completion the checkpoint missed.
   for (const [id, landingOid] of adopted) {
-    checkpoint.tasks[id] = { ...checkpoint.tasks[id]!, stage: "done", landingOid }
+    checkpoint.tasks[id] = { ...checkpoint.tasks[id], stage: "done", landingOid }
   }
   if (checkpoint.base !== base) {
     // A repaired baseline is a new approved contract: the previous integration
@@ -1045,11 +1052,15 @@ async function recoveryTree(
 ): Promise<string> {
   const { head, label } = source
   const { recordPath } = context
+  const recordName = recordPath.at(-1)
+  if (recordName === undefined) {
+    throw new Error("plan record path is empty")
+  }
   const aligned = await editTree(
     root,
     await revParse(root, `${head}^{tree}`),
     recordPath.slice(0, -1),
-    new Map([[recordPath.at(-1)!, { type: "tree", oid: context.records }]]),
+    new Map([[recordName, { type: "tree", oid: context.records }]]),
   )
   const parent = await commitTree(root, aligned, [head], "fix(factory): refresh recovery records")
   const merged = await mergedRecoveryTree(root, parent, base, label)
@@ -1132,6 +1143,15 @@ async function editTree(
   return writeTree(root, applyTreeEdits(entries, new Map([[name, { type: "tree", oid }]])))
 }
 
+/** The entry an edit names, located by the caller's index into the same listing. */
+function locatedEntry(entries: TreeEntry[], index: number, name: string): TreeEntry {
+  const entry = entries[index]
+  if (entry === undefined) {
+    throw new Error(`plan record path has no existing entry: ${name}`)
+  }
+  return entry
+}
+
 function applyTreeEdits(entries: TreeEntry[], edits: Map<string, TreeEdit>): TreeEntry[] {
   const result = [...entries]
   for (const [name, edit] of edits) {
@@ -1145,7 +1165,7 @@ function applyTreeEdits(entries: TreeEntry[], edits: Map<string, TreeEdit>): Tre
       }
       result.push({ mode: choice4, ...edit, path: name })
     } else {
-      const entry = result[index]!
+      const entry = locatedEntry(result, index, name)
       if (edit.type === "tree" && entry.mode !== TREE_MODE) {
         throw new Error(`refused: plan record path is not a tree: ${name}`)
       }

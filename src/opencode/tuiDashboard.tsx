@@ -137,6 +137,15 @@ function enterTimelineDetails(state: DashboardSignals): void {
   state.setFocusedPane("details")
 }
 
+/** The identity of the selected plan, which timeline navigation requires. */
+function selectedPlanIdentity(selection: DashboardSelection): string {
+  const plan = selection.current()
+  if (plan === undefined) {
+    throw new Error("Timeline navigation requires a selected plan")
+  }
+  return planIdentity(plan)
+}
+
 function dashboardTimelineNavigation(options: {
   state: DashboardSignals
   selection: DashboardSelection
@@ -144,7 +153,7 @@ function dashboardTimelineNavigation(options: {
 }) {
   const { state, selection, views } = options
   const view = () => views()[selection.activeItem()?.planIndex ?? -1]
-  const owner = () => planIdentity(selection.current()!)
+  const owner = () => selectedPlanIdentity(selection)
   const collapsed = workstreamCollapsed(state.collapsedWorkstreams, owner)
   const items = createMemo(() => timelineItems(view(), collapsed))
   const selected = createMemo(() => items()[Math.min(state.timelineSelected(), items().length - 1)])
@@ -984,7 +993,10 @@ function dashboardTreeOptions(options: {
   const { items, plans, expanded, labelLimit } = options
   return items.map((item) => {
     const limit = labelLimit()
-    const plan = plans[item.planIndex]!
+    const plan = plans[item.planIndex]
+    if (plan === undefined) {
+      throw new Error(`Dashboard plan ${item.planIndex} is missing`)
+    }
     const view = options.views[item.planIndex]
     return (
       planChildTreeOption({ item, plan, view, branches: options.branches, limit }) ??
@@ -1060,7 +1072,17 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       </Show>
       <Show when={options.activeItem()?.kind === "timeline" && !options.timeline.fileDetail()}>
         <DashboardTimeline
-          view={() => options.views()[options.activeItem()!.planIndex]!}
+          view={() => {
+            const item = options.activeItem()
+            if (item === undefined) {
+              throw new Error("Timeline view requires an active item")
+            }
+            const view = options.views()[item.planIndex]
+            if (view === undefined) {
+              throw new Error(`Timeline view ${item.planIndex} is missing`)
+            }
+            return view
+          }}
           collapsed={options.timeline.collapsed}
           theme={theme}
           selected={options.timeline.isSelected}

@@ -14,6 +14,7 @@ import {
   type WaveRow,
   type WaveTask,
 } from "../src/dashboardWaves.ts"
+import { required } from "./required.ts"
 
 /** A chart row's absolute alignment spaces plus glyph run, empty for rows without a bar. */
 const bar = (row: WaveRow) => {
@@ -339,10 +340,10 @@ describe("chart fit", () => {
       "                   ░░░",
     ])
     expect(layoutTaskWaves(chain, THREE_WAVE_THRESHOLD - 1).mode).toBe("compact")
-    const FRACTIONAL_FIT = 22.9
-    const FRACTIONAL_MISS = 21.9
-    expect(layoutTaskWaves(chain, FRACTIONAL_FIT)).toEqual(chart)
-    expect(layoutTaskWaves(chain, FRACTIONAL_MISS)).toEqual(
+    const FractionalFit = 22.9
+    const FractionalMiss = 21.9
+    expect(layoutTaskWaves(chain, FractionalFit)).toEqual(chart)
+    expect(layoutTaskWaves(chain, FractionalMiss)).toEqual(
       layoutTaskWaves(chain, THREE_WAVE_THRESHOLD - 1),
     )
   })
@@ -374,13 +375,13 @@ describe("multi-digit wave headers", () => {
 
 describe("degenerate widths", () => {
   test("normalizes degenerate widths to an identical complete compact view", () => {
-    const NEGATIVE_WIDTH = -20
-    const SUBUNIT_WIDTH = 0.5
+    const NegativeWidth = -20
+    const SubunitWidth = 0.5
     const widths = [
       0,
       1,
-      NEGATIVE_WIDTH,
-      SUBUNIT_WIDTH,
+      NegativeWidth,
+      SubunitWidth,
       Number.NaN,
       Number.POSITIVE_INFINITY,
       Number.NEGATIVE_INFINITY,
@@ -590,8 +591,8 @@ describe("timelineView", () => {
     const source = await readFile(new URL("../src/dashboardWaves.ts", import.meta.url), "utf8")
     const signature =
       "function timelineView<T extends WaveTask>(tasks: readonly T[], width: number): TimelineView<T> {"
-    const DECLARATION_PARTS = 2
-    expect(source.split(signature)).toHaveLength(DECLARATION_PARTS)
+    const DeclarationParts = 2
+    expect(source.split(signature)).toHaveLength(DeclarationParts)
     const body = source.slice(source.indexOf(signature) + signature.length)
     expect(body.match(/layoutTaskWaves\s*\(/g)).toEqual(["layoutTaskWaves("])
     expect(body.trimStart().startsWith("const view = layoutTaskWaves(tasks, width)")).toBe(true)
@@ -678,8 +679,8 @@ describe("timelineView", () => {
 
 describe("timelineView", () => {
   test("truncates named labels at 26 display columns", () => {
-    const LABEL_LIMIT = 26
-    const prefix = `${"😀".repeat((LABEL_LIMIT - 2) / 2)}x`
+    const LabelLimit = 26
+    const prefix = `${"😀".repeat((LabelLimit - 2) / 2)}x`
     const atLimit = `${prefix}A`
     const overLimit = `${prefix}AB`
     const colliding = `${prefix}AC`
@@ -690,7 +691,7 @@ describe("timelineView", () => {
     )
     expect(view.groups.map((group) => group.label)).toEqual([atLimit, `${prefix}…`, `${prefix}…`])
     expect(view.groups.map((group) => displayWidth(group.label))).toEqual(
-      names.map(() => LABEL_LIMIT),
+      names.map(() => LabelLimit),
     )
     expect(view.groups.map((group) => group.key)).toEqual(
       names.map((workstream) => JSON.stringify({ workstream })),
@@ -739,20 +740,20 @@ describe("timelineView", () => {
     timelineView([streamed("other", "unrelated", ["other"])], COMPACT_WIDTH)
     expect(timelineView(inputs, WIDE_WIDTH)).toEqual(first)
     expect(inputs).toEqual(snapshot)
-    const FRACTIONAL_FIT = 22.9
-    const FRACTIONAL_MISS = 21.9
+    const FractionalFit = 22.9
+    const FractionalMiss = 21.9
     expect(timelineView(inputs, THREE_WAVE_THRESHOLD).mode).toBe("chart")
     expect(timelineView(inputs, THREE_WAVE_THRESHOLD - 1).mode).toBe("compact")
-    expect(timelineView(inputs, FRACTIONAL_FIT)).toEqual(timelineView(inputs, THREE_WAVE_THRESHOLD))
-    expect(timelineView(inputs, FRACTIONAL_MISS)).toEqual(
+    expect(timelineView(inputs, FractionalFit)).toEqual(timelineView(inputs, THREE_WAVE_THRESHOLD))
+    expect(timelineView(inputs, FractionalMiss)).toEqual(
       timelineView(inputs, THREE_WAVE_THRESHOLD - 1),
     )
-    const NEGATIVE_WIDTH = -20
-    const SUBUNIT_WIDTH = 0.5
+    const NegativeWidth = -20
+    const SubunitWidth = 0.5
     for (const width of [
       0,
-      NEGATIVE_WIDTH,
-      SUBUNIT_WIDTH,
+      NegativeWidth,
+      SubunitWidth,
       Number.NaN,
       Number.POSITIVE_INFINITY,
       Number.NEGATIVE_INFINITY,
@@ -789,13 +790,13 @@ describe("timelineView", () => {
 })
 
 describe("wide-character chart rows", () => {
-  const CHART_WIDTH = 60
+  const ChartWidth = 60
   const titles = [
     "plain",
     "漢字 title",
-    "漢字".repeat(CHART_WIDTH),
+    "漢字".repeat(ChartWidth),
     "😀 emoji",
-    "😀".repeat(CHART_WIDTH),
+    "😀".repeat(ChartWidth),
   ]
 
   test("render every row at exactly the layout width with the full glyph run", () => {
@@ -808,7 +809,7 @@ describe("wide-character chart rows", () => {
       }
       return task(`t${index}`, choice3, title)
     })
-    const view = layoutTaskWaves(inputs, CHART_WIDTH)
+    const view = layoutTaskWaves(inputs, ChartWidth)
     expect(view.mode).toBe("chart")
     for (const row of view.waves.flat()) {
       const labelWidth = displayWidth(view.header) - displayWidth(view.header.trimStart())
@@ -817,15 +818,15 @@ describe("wide-character chart rows", () => {
       expect(displayWidth(rendered)).toBe(row.barOffset + row.glyphs.length)
       expect(rendered.endsWith(row.glyphs)).toBe(true)
     }
-    const last = view.waves.at(-1)!
-    expect(last.every((row) => displayWidth(row.label + chartBarTail(row)) === CHART_WIDTH)).toBe(
+    const last = required(view.waves.at(-1), "view waves at 1")
+    expect(last.every((row) => displayWidth(row.label + chartBarTail(row)) === ChartWidth)).toBe(
       true,
     )
   })
 
   test("rows without a bar have no tail", () => {
-    const view = layoutTaskWaves([task("x", ["missing"], "漢字")], CHART_WIDTH)
-    const row = view.unresolved[0]!
+    const view = layoutTaskWaves([task("x", ["missing"], "漢字")], ChartWidth)
+    const row = required(view.unresolved[0], "view unresolved 0")
     expect([row.barOffset, row.glyphs, chartBarTail(row)]).toEqual([0, "", ""])
   })
 })

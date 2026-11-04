@@ -15,6 +15,7 @@ import {
   splitIntegrationMaterial,
 } from "../src/integrationReview.ts"
 import { scratchDirectories } from "./execution.ts"
+import { required } from "./required.ts"
 import { within } from "./timing.ts"
 
 const LARGE_TEST_TIMEOUT_MS = 60_000
@@ -186,7 +187,10 @@ test("complete packet coverage is lossless and independently acknowledged before
   let manifestPath = ""
   const decision = await boundedIntegrationReview(h, (request) => {
     calls.push(request)
-    manifestPath = MANIFEST_PATH.exec(request.packet)![1]!
+    manifestPath = required(
+      required(MANIFEST_PATH.exec(request.packet), "MANIFEST_PATH exec request packet")[1],
+      "MANIFEST_PATH exec request packet 1",
+    )
     expect(Buffer.byteLength(request.packet)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
     expect(request.packet).toContain(`${h.base}..${h.head}`)
     expect(request.packet).toContain("Owner-authorized")
@@ -204,7 +208,7 @@ test("complete packet coverage is lossless and independently acknowledged before
   )
   for (const [index, node] of manifest.chunks.entries()) {
     expect(node.start).toBe(offset)
-    const chunk = contents[index]!
+    const chunk = required(contents[index], "contents index")
     reconstructed += chunk
     offset = node.end
     expect(Buffer.byteLength(reconstructed)).toBe(offset)
@@ -347,7 +351,18 @@ test("early and late rejections are both collected on the full snapshot with the
   expect(calls).toBe(total)
   expect(result?.findings.map((item) => item.title)).toEqual(["defect-1", `defect-${total}`])
   const reports = await Promise.all(
-    result!.findings.map((finding) => readFile(REPORT_PATH.exec(finding.note!)![1]!, "utf8")),
+    required(result, "result").findings.map((finding) =>
+      readFile(
+        required(
+          required(
+            REPORT_PATH.exec(required(finding.note, "finding note")),
+            "REPORT_PATH exec finding note",
+          )[1],
+          "REPORT_PATH exec finding note 1",
+        ),
+        "utf8",
+      ),
+    ),
   )
   expect(
     reports.every((report) =>
@@ -405,7 +420,18 @@ test("aggregated fix requests stay bounded without dropping late findings or acc
   const packet = `${h.packet}\nLAST FINDING: repair the cross-scope consumer\nALL ORIGINAL GATES REMAIN REQUIRED😀`
   const request = await boundedIntegrationFix({ ...h, packet, round: 2 })
   expect(Buffer.byteLength(request.packet)).toBeLessThanOrEqual(MAX_INTEGRATION_PACKET_BYTES)
-  const manifest = JSON.parse(await readFile(FIX_MANIFEST_PATH.exec(request.packet)![1]!, "utf8"))
+  const manifest = JSON.parse(
+    await readFile(
+      required(
+        required(
+          FIX_MANIFEST_PATH.exec(request.packet),
+          "FIX_MANIFEST_PATH exec request packet",
+        )[1],
+        "FIX_MANIFEST_PATH exec request packet 1",
+      ),
+      "utf8",
+    ),
+  )
   const chunks = await Promise.all(
     manifest.chunks.map((chunk: { file: string }) => readFile(chunk.file, "utf8")),
   )
@@ -453,7 +479,10 @@ test.each(["original", "chunk", "manifest"])(
     const h = await fixture()
     await expect(
       boundedIntegrationReview(h, async (request) => {
-        const path = MANIFEST_PATH.exec(request.packet)![1]!
+        const path = required(
+          required(MANIFEST_PATH.exec(request.packet), "MANIFEST_PATH exec request packet")[1],
+          "MANIFEST_PATH exec request packet 1",
+        )
         const manifest = JSON.parse(await readFile(path, "utf8"))
         let target: string
         if (kind === "manifest") {

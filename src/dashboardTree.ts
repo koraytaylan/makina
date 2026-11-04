@@ -147,7 +147,11 @@ function taskTree(
 ): TreeItem[] {
   const owner = planIdentity(plan)
   const root: TreeItem = { kind: "tasks", planIndex }
-  if (!branches.includes(treeBranchKey(owner, root)!)) {
+  const rootKey = treeBranchKey(owner, root)
+  if (rootKey === undefined) {
+    throw new Error("tasks tree item has no branch key")
+  }
+  if (!branches.includes(rootKey)) {
     return [root]
   }
   const files = new Map(plan.files.map((file, index) => [file.path, index]))
@@ -156,7 +160,11 @@ function taskTree(
     root,
     ...(view?.groups.flatMap((group, groupIndex): TreeItem[] => {
       const header: TreeItem = { kind: "workstream", planIndex, groupIndex, groupKey: group.key }
-      if (!branches.includes(treeBranchKey(owner, header)!)) {
+      const headerKey = treeBranchKey(owner, header)
+      if (headerKey === undefined) {
+        throw new Error("workstream tree item has no branch key")
+      }
+      if (!branches.includes(headerKey)) {
         return [header]
       }
       return [
@@ -239,7 +247,10 @@ function planChildTreeOption(options: {
   if (item.kind !== "task") {
     return undefined
   }
-  const task = plan.tasks[item.taskIndex]!
+  const task = plan.tasks[item.taskIndex]
+  if (task === undefined) {
+    throw new Error(`task index ${item.taskIndex} is outside plan ${plan.slug}`)
+  }
   return {
     name: truncateLabel(`${TASK_INDENT}${taskTitleLabel(task)}`, limit),
     description: dashboardTaskStatus(task),

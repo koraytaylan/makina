@@ -41,6 +41,7 @@ import { completeReport } from "./developerReport.ts"
 import { EXECUTABLE_MODE, initTestRepository, scratchDirectories } from "./execution.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
+import { required } from "./required.ts"
 
 /**
  * Recovery scenarios run real Git worktrees, merges and checkpoints, which take
@@ -169,7 +170,7 @@ test("recovery accepts a symlinked published plan entry and refuses a plan outsi
 test("recovers a legacy saved run, preserves history and progress, and survives normal factory record repair", async () => {
   const h = await fixture()
   expect(await recoverFactoryRun(h.root, "4")).toContain("implementation was not started")
-  const saved = (await loadCheckpoint(h.root, SLUG))!
+  const saved = required(await loadCheckpoint(h.root, SLUG), "await loadCheckpoint h root SLUG")
   expect(saved.base).toBe(h.published)
   expect(saved.tasks).toEqual(h.checkpoint.tasks)
   expect(saved.phase).toBe("failed")
@@ -182,9 +183,10 @@ test("recovers a legacy saved run, preserves history and progress, and survives 
   plan.relPath = REL
   expect(plan.tasks.find((task) => task.id === "b")?.status).toBe("todo")
   expect(await repairRunPlanRecord(h.path, plan, saved)).toEqual({ changes: [] })
-  const backup = (await readdir(slugDir(h.root, SLUG))).find((name) =>
-    name.startsWith("recovery-"),
-  )!
+  const backup = required(
+    (await readdir(slugDir(h.root, SLUG))).find((name) => name.startsWith("recovery-")),
+    "await readdir slugDir h root SLUG find name name startsWith recovery",
+  )
   expect(
     JSON.parse(await readFile(join(slugDir(h.root, SLUG), backup), "utf8")).checkpoint,
   ).toEqual(h.checkpoint)
@@ -197,7 +199,10 @@ test("recovers a legacy saved run, preserves history and progress, and survives 
 async function completedFixture() {
   const h = await fixture()
   await recoverFactoryRun(h.root, "4")
-  const checkpoint = (await loadCheckpoint(h.root, SLUG))!
+  const checkpoint = required(
+    await loadCheckpoint(h.root, SLUG),
+    "await loadCheckpoint h root SLUG",
+  )
   const landing = await revParse(h.path, "HEAD")
   checkpoint.tasks.b.stage = "done"
   checkpoint.tasks.b.landingOid = landing
@@ -423,13 +428,13 @@ test("repair preserves accepted integration work without falsely publishing it a
   const integration = await commitAll(h.path, "chore: fixture")
   await writeFile(join(h.root, REL, "tasks/0101-a.md"), packet("a"))
   const published = await commitAll(h.root, "chore: fixture")
-  h.checkpoint.tasks.a!.landingOid = accepted
+  required(h.checkpoint.tasks.a, "h checkpoint tasks a").landingOid = accepted
   await saveCheckpoint(h.root, h.checkpoint)
   await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("cannot resume safely")
 
   await recoverFactoryRun(h.root, "4")
   await verifyFactoryRunRecovery(h.root, SLUG)
-  const saved = (await loadCheckpoint(h.root, SLUG))!
+  const saved = required(await loadCheckpoint(h.root, SLUG), "await loadCheckpoint h root SLUG")
   expect(saved.tasks).toEqual(h.checkpoint.tasks)
   expect(saved.base).toBe(published)
   expect(await revParse(h.root, "HEAD")).toBe(published)
@@ -476,9 +481,9 @@ test.each(["missing OID", "unreachable OID"])(
   async (kind) => {
     const h = await fixture()
     if (kind === "missing OID") {
-      h.checkpoint.tasks.a!.landingOid = undefined
+      required(h.checkpoint.tasks.a, "h checkpoint tasks a").landingOid = undefined
     } else {
-      h.checkpoint.tasks.a!.landingOid = h.published
+      required(h.checkpoint.tasks.a, "h checkpoint tasks a").landingOid = h.published
     }
     await saveCheckpoint(h.root, h.checkpoint)
     const before = await readFile(join(slugDir(h.root, SLUG), "state.json"), "utf8")
@@ -502,7 +507,7 @@ test("continuation proof handles absent and finished runs but refuses active or 
   h.checkpoint.phase = "failed"
   await saveCheckpoint(h.root, h.checkpoint)
   await recoverFactoryRun(h.root, "4")
-  const saved = (await loadCheckpoint(h.root, SLUG))!
+  const saved = required(await loadCheckpoint(h.root, SLUG), "await loadCheckpoint h root SLUG")
   saved.integrationWorktree = h.root
   await saveCheckpoint(h.root, saved)
   await expect(verifyFactoryRunRecovery(h.root, SLUG)).rejects.toThrow("outside factory ownership")
@@ -703,7 +708,7 @@ test.each(["base", "plan", "task", "conflict", "completion", "ownership", "activ
       await commitAll(h.root, "chore: fixture")
     }
     if (kind === "completion") {
-      h.checkpoint.tasks.a!.landingOid = "not-a-commit"
+      required(h.checkpoint.tasks.a, "h checkpoint tasks a").landingOid = "not-a-commit"
     }
     if (kind === "ownership") {
       h.checkpoint.integrationWorktree = h.root
@@ -780,21 +785,26 @@ const OWNERSHIP_REFUSALS: [
       await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
       await gitOk(h.root, ["worktree", "prune"])
       const foreign = join(slugDir(h.root, SLUG), "foreign")
-      await gitOk(h.root, ["worktree", "add", foreign, h.checkpoint.tasks.b!.branch])
-      return `refused: owned branch ${h.checkpoint.tasks.b!.branch} is checked out outside its factory checkout`
+      await gitOk(h.root, [
+        "worktree",
+        "add",
+        foreign,
+        required(h.checkpoint.tasks.b, "h checkpoint tasks b").branch,
+      ])
+      return `refused: owned branch ${required(h.checkpoint.tasks.b, "h checkpoint tasks b").branch} is checked out outside its factory checkout`
     },
   ],
   [
     "a saved task checkout outside factory ownership",
     (h) => {
-      h.checkpoint.tasks.b!.worktree = h.root
+      required(h.checkpoint.tasks.b, "h checkpoint tasks b").worktree = h.root
       return "refused: saved task b is outside factory ownership"
     },
   ],
   [
     "a saved task branch outside factory ownership",
     (h) => {
-      h.checkpoint.tasks.b!.branch = "develop"
+      required(h.checkpoint.tasks.b, "h checkpoint tasks b").branch = "develop"
       return "refused: saved task b is outside factory ownership"
     },
   ],
@@ -862,7 +872,10 @@ test.each(["moved", "pinned"] as const)(
     const base = await revParse(h.root, "HEAD")
     if (state === "pinned") {
       // A run an earlier recovery left pinned to the new base without that base in its history.
-      await saveCheckpoint(h.root, { ...(await loadCheckpoint(h.root, SLUG))!, base })
+      await saveCheckpoint(h.root, {
+        ...required(await loadCheckpoint(h.root, SLUG), "await loadCheckpoint h root SLUG"),
+        base,
+      })
     }
     const trees = await Promise.all(
       [h.path, h.taskPath].map((path) => revParse(path, "HEAD^{tree}")),
@@ -871,7 +884,7 @@ test.each(["moved", "pinned"] as const)(
     await Promise.all(
       [h.path, h.taskPath].map(async (path, index) => {
         await gitOk(path, ["merge-base", "--is-ancestor", base, "HEAD"])
-        expect(await revParse(path, "HEAD^{tree}")).toBe(trees[index]!)
+        expect(await revParse(path, "HEAD^{tree}")).toBe(required(trees[index], "trees index"))
       }),
     )
     expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(base)
@@ -1019,8 +1032,8 @@ test("recovery honours an approved amendment made after tasks landed", async () 
   expect(await readFile(join(h.path, "base.ts"), "utf8")).toBe("advance the base\n")
   const records = await loadPlan(join(h.path, REL))
   expect(records.tasks.map((task) => `${task.status} ${task.mergedAs}`)).toEqual([
-    `done ${h.checkpoint.tasks.a!.landingOid}`,
-    `done ${h.checkpoint.tasks.b!.landingOid}`,
+    `done ${required(h.checkpoint.tasks.a, "h checkpoint tasks a").landingOid}`,
+    `done ${required(h.checkpoint.tasks.b, "h checkpoint tasks b").landingOid}`,
   ])
   await gitOk(h.path, ["merge-base", "--is-ancestor", amendment, "HEAD"])
   await verifyFactoryRunRecovery(h.root, SLUG)
@@ -1079,7 +1092,7 @@ test("recovery restores a plan record directory deleted in a preserved checkout"
   const records = await loadPlan(join(h.path, REL))
   expect(records.tasks.find((task) => task.id === "a")).toMatchObject({
     status: "done",
-    mergedAs: h.checkpoint.tasks.a!.landingOid,
+    mergedAs: required(h.checkpoint.tasks.a, "h checkpoint tasks a").landingOid,
   })
   expect(await readFile(join(h.path, REL, "SCOPE.md"), "utf8")).toBe("# Approved scope\n")
   expect(await readFile(join(h.path, REL, "STATUS.md"), "utf8")).toBe("# Status\n")
@@ -1121,11 +1134,14 @@ test.each(["unverified landing", "registered", "registered integration"])(
   "recovery fails closed with the actual cause for a %s checkout",
   async (kind) => {
     const h = await fixture()
-    const expected = {
-      "unverified landing": `cannot recover task b: committed done record has unverified landing OID ${h.oldHead}; it must be the head of the task branch makina/${SLUG}/b`,
-      registered: "still registered with Git",
-      "registered integration": `still registered with Git; prune the stale worktree before repair: ${h.path}`,
-    }[kind]!
+    const expected = required(
+      {
+        "unverified landing": `cannot recover task b: committed done record has unverified landing OID ${h.oldHead}; it must be the head of the task branch makina/${SLUG}/b`,
+        registered: "still registered with Git",
+        "registered integration": `still registered with Git; prune the stale worktree before repair: ${h.path}`,
+      }[kind],
+      "unverified landing cannot recover task b committed done record has unverified landing OID h oldHead it must be the head of the task branch makina SLUG b registered still registered with Git registered integration still registered with Git prune the stale worktree before repair h path kind",
+    )
     if (kind === "unverified landing") {
       // The claimed commit is reachable from the integration head but is not the task branch head.
       const record = join(h.path, REL, "tasks/0102-b.md")
@@ -1161,7 +1177,7 @@ test("recovery adopts a crash-window landing that names the task branch head", a
   expect(await recoverFactoryRun(h.root, "4")).toContain(
     `adopted verified landing(s): b at ${landing}`,
   )
-  const saved = (await loadCheckpoint(h.root, SLUG))!
+  const saved = required(await loadCheckpoint(h.root, SLUG), "await loadCheckpoint h root SLUG")
   expect(saved.tasks.b).toMatchObject({ stage: "done", landingOid: landing })
   // The landed task's branch is evidence, never advanced as pending work.
   expect(await revParse(h.root, `makina/${SLUG}/b`)).toBe(landing)
@@ -1213,7 +1229,7 @@ test("recovery creates a missing integration checkout and branch from the pinned
   await gitOk(h.root, ["worktree", "remove", "--force", h.taskPath])
   await gitOk(h.root, ["branch", "-D", `makina/${SLUG}/b`])
   const saved = h.checkpoint
-  saved.tasks = { b: saved.tasks.b! }
+  saved.tasks = { b: required(saved.tasks.b, "saved tasks b") }
   await saveCheckpoint(h.root, saved)
   const plan = await loadPlan(join(h.root, REL))
   await expect(

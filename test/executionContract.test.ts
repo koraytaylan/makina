@@ -6,6 +6,7 @@ import {
 } from "../src/executionContract.ts"
 import type { Gate, Plan, Task } from "../src/types.ts"
 import { taskFixture } from "./planFixture.ts"
+import { required } from "./required.ts"
 
 const SLUG = "0001-fixture-ownership"
 const RECORD_PREFIX = `docs/plans/${SLUG}/`
@@ -80,7 +81,7 @@ test("fixture ownership follows transitive prerequisites and tolerates unknown o
   const base = fixturePlan("src/owner.ts", "src/root.ts")
   const [owner] = base.tasks
   const task = (id: string, touch: string, dependsOn: string[]): Task => ({
-    ...owner!,
+    ...required(owner, "owner"),
     file: `0102-${id}.md`,
     id,
     touches: [touch],
@@ -91,7 +92,7 @@ test("fixture ownership follows transitive prerequisites and tolerates unknown o
   const plan: Plan = {
     ...base,
     tasks: [
-      { ...owner!, dependsOn: ["middle", "unvalidated-missing"] },
+      { ...required(owner, "owner"), dependsOn: ["middle", "unvalidated-missing"] },
       task("middle", "src/middle.ts", ["root"]),
       task("root", "src/root.ts", ["owner"]),
     ],
@@ -100,7 +101,10 @@ test("fixture ownership follows transitive prerequisites and tolerates unknown o
   // A task outside the dependency closure grants nothing.
   const unrelated: Plan = {
     ...plan,
-    tasks: [{ ...owner!, dependsOn: ["unvalidated-missing"] }, ...plan.tasks.slice(1)],
+    tasks: [
+      { ...required(owner, "owner"), dependsOn: ["unvalidated-missing"] },
+      ...plan.tasks.slice(1),
+    ],
   }
   expect(executionIssue(unrelated, RECORD_PREFIX)).toContain(OWNERSHIP_REFUSAL)
 })
@@ -116,11 +120,14 @@ function witnessPlan(
 ): Plan {
   const base = fixturePlan("src/a.ts", "src/a.ts")
   const [task] = base.tasks
-  const [check, integration] = base.executionChecks!
+  const [check, integration] = required(base.executionChecks, "base executionChecks")
   return {
     ...base,
-    tasks: [{ ...task!, role }],
-    executionChecks: [{ ...check!, role, ...witness }, integration!],
+    tasks: [{ ...required(task, "task"), role }],
+    executionChecks: [
+      { ...required(check, "check"), role, ...witness },
+      required(integration, "integration"),
+    ],
   }
 }
 

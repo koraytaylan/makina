@@ -155,10 +155,17 @@ function parseExecutionChecks(value: unknown): ExecutionCheck[] | undefined {
   if (value === undefined) {
     return undefined
   }
-  const gates = parsePlanChecks(value, "integration", "execution_checks")!
+  const gates = parsePlanChecks(value, "integration", "execution_checks")
+  if (gates === undefined) {
+    return undefined
+  }
+  const raws = value as Record<string, unknown>[]
   return gates.map((gate, index) => {
     const where = `execution_checks[${index}]`
-    const raw = (value as Record<string, unknown>[])[index]!
+    const raw = raws[index]
+    if (raw === undefined) {
+      throw new Error(`${where} has no record`)
+    }
     return located(where, () => parseExecutionCheck(gate, raw, where))
   })
 }

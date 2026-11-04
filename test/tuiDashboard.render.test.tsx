@@ -32,6 +32,7 @@ import {
   registerMakinaDashboard,
 } from "../src/opencode/tuiDashboard.tsx"
 import { type Checkpoint, DEFAULT_BASE_BRANCH, type TaskCheckpoint } from "../src/types.ts"
+import { required } from "./required.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
@@ -460,17 +461,20 @@ function runCommands(harness: ReturnType<typeof dashboardHarness>, ids: string[]
 
 /** The frame's global wave header columns and the W1 start offset they sit at. */
 function waveHeaderGeometry(frame: string): { columns: string; w1Start: number } {
-  const headerLine = frame.split("\n").find((line) => line.includes("W1") && line.includes("W2"))!
+  const headerLine = required(
+    frame.split("\n").find((line) => line.includes("W1") && line.includes("W2")),
+    "frame split n find line line includes W1 line includes W2",
+  )
   const w1Start = headerLine.indexOf("W1")
   return { columns: headerLine.slice(w1Start), w1Start }
 }
 
 /** Start offset of W1 on the frame line that carries the given wave columns. */
 function waveHeaderStart(frame: string, columns: string): number {
-  return frame
-    .split("\n")
-    .find((line) => line.includes(columns))!
-    .indexOf("W1")
+  return required(
+    frame.split("\n").find((line) => line.includes(columns)),
+    "frame split n find line line includes columns",
+  ).indexOf("W1")
 }
 
 /** Task packets whose cross-group dependencies exercise independent workstream toggles. */
@@ -1528,8 +1532,18 @@ test("a staged copy sharing a published slug expands separately and names its ap
   await fixture([packet("a", "Ash")])
   await servePlans((plans) => [
     ...plans,
-    { ...plans[0]!, staged: true, status: "Draft — staged", checkpoint: undefined },
-    { ...plans[0]!, staged: true, planningBranch: "plans/widget", checkpoint: undefined },
+    {
+      ...required(plans[0], "plans 0"),
+      staged: true,
+      status: "Draft — staged",
+      checkpoint: undefined,
+    },
+    {
+      ...required(plans[0], "plans 0"),
+      staged: true,
+      planningBranch: "plans/widget",
+      checkpoint: undefined,
+    },
   ])
   const harness = await renderDashboard()
   let frame = await waitFrame([`${SLUG} · draft`, `${SLUG} · pending`])

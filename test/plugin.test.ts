@@ -31,6 +31,7 @@ import { withEnv } from "./env.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
 import { moveEvents } from "./moveEvents.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
+import { required } from "./required.ts"
 
 let root = ""
 // The /makina-init commands create and commit to repositories of their own.
@@ -86,7 +87,7 @@ async function fixture(): Promise<ConfigTool> {
   registeredTools = tools
   registeredNamespaces = namespaces
   unload = await setupMakina(withPluginHooks(context).context)
-  const config = tools.get("config")!
+  const config = required(tools.get("config"), "tools get config")
   return (input, sessionId = "config-session") =>
     config.execute(input, { sessionID: sessionId, signal: new AbortController().signal })
 }
@@ -132,7 +133,7 @@ test("commands invoked from a subdirectory resolve the repository root", async (
     await withEnv({ MAKINA_DRAFTS_DIR: staging }, async () => {
       const dispose = await setupMakina(withPluginHooks(context).context)
       try {
-        await commands.get(PLAN_COMMAND_NAME)!.execute({
+        await required(commands.get(PLAN_COMMAND_NAME), "commands get PLAN_COMMAND_NAME").execute({
           sessionID: "test-session",
           prompt: {
             text: "review the client",
@@ -158,7 +159,7 @@ test("commands invoked from a subdirectory resolve the repository root", async (
 
 test("the planning tool heartbeat names each action instead of calling every call discovery", async () => {
   await fixture()
-  const plan = registeredTools.get("plan")!
+  const plan = required(registeredTools.get("plan"), "registeredTools get plan")
   const details = async (action: unknown): Promise<unknown[]> => {
     const updates: Record<string, unknown>[] = []
     await plan.execute(
@@ -199,7 +200,7 @@ test("the planning tool schema accepts every action the planning host implements
 
 test("the repair tool frames a missing plan and a failed session lookup as tool errors", async () => {
   await fixture()
-  const repair = registeredTools.get("repair")!
+  const repair = required(registeredTools.get("repair"), "registeredTools get repair")
   const run = async (input: unknown, sessionId: string): Promise<unknown> =>
     JSON.parse(
       (
@@ -362,7 +363,7 @@ async function initCommandFixture(mode = "success") {
   })
   const dispose = await setupMakina(withPluginHooks(context).context)
   return {
-    command: commands.get(INIT_COMMAND_TEXT.name)!,
+    command: required(commands.get(INIT_COMMAND_TEXT.name), "commands get INIT_COMMAND_TEXT name"),
     prompts,
     notices,
     moves,

@@ -26,7 +26,14 @@ import { planRecordsDirty } from "./integrationEdits.ts"
 import { noop } from "./noop.ts"
 import { pendingTasks, taskChecks } from "./planChecks.ts"
 import { foldSequentially, forEachSequentially, mapSequentially } from "./sequential.ts"
-import type { ExecutionCheck, ExecutionConstraint, FactoryConfig, Gate, Plan } from "./types.ts"
+import type {
+  ExecutionCheck,
+  ExecutionConstraint,
+  FactoryConfig,
+  Gate,
+  Plan,
+  Task,
+} from "./types.ts"
 
 /**
  * Options of {@link runExecutionChecks}; execution witnesses never accept
@@ -39,6 +46,23 @@ type ExecutionCheckOptions = Omit<ExecutionBaselineOptions, "allowPlanWorkingTre
    * gate output can still observe a leaked checkout.
    */
   onCleanupFailure?: CleanupFailure
+}
+
+/** The setup a check runs under: the integration preparation, or its first pending task's setup. */
+function setupChoice(
+  plan: Plan,
+  tasks: readonly Task[],
+  integration: boolean,
+  checkName: string,
+): Gate[] | undefined {
+  if (integration) {
+    return integrationPreparation(plan)
+  }
+  const [task] = tasks
+  if (task === undefined) {
+    throw new Error(`Execution check ${checkName} has no pending task`)
+  }
+  return task.setupChecks
 }
 
 /** Exercise pending task routes on accepted prerequisites and integration feasibility on its approved baseline, not product acceptance. */
@@ -77,12 +101,7 @@ async function runExecutionChecks(
     } else {
       witnessRef = baselineRef
     }
-    let choice: Gate[] | undefined
-    if (integration) {
-      choice = integrationPreparation(plan)
-    } else {
-      choice = tasks[0]!.setupChecks
-    }
+    const choice = setupChoice(plan, tasks, integration, check.name)
     const route: WitnessRoute = {
       check,
       setup: choice,

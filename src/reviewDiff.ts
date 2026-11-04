@@ -98,7 +98,11 @@ export async function reviewBaseline(
   const head = await revParse(worktree, input.head ?? "HEAD")
   const integration = await branchHead(worktree, planBranch)
   const bases = await mergeBases(worktree, integration, head)
-  const base = await foldSequentially(bases.slice(1), bases[0]!, (left, right) =>
+  const [firstBase] = bases
+  if (firstBase === undefined) {
+    throw new Error("Review has no merge base")
+  }
+  const base = await foldSequentially(bases.slice(1), firstBase, (left, right) =>
     mergeReviewBases(worktree, left, right, planPath),
   )
   return { head, base, bases }

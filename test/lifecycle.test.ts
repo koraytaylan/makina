@@ -68,6 +68,7 @@ import {
   unlockScratch,
 } from "./execution.ts"
 import { repairSessionHarness } from "./repairHarness.ts"
+import { required } from "./required.ts"
 
 /** Lifecycle scenarios run real repositories and worktrees; bun's 5 s default fails them on wall-clock time under a loaded host. */
 const LIFECYCLE_TEST_TIMEOUT_MS = 30_000
@@ -262,13 +263,12 @@ test("execution witnesses do not borrow hidden setup from machine-local checkout
 
 test("execution contracts cover every task and integration with matching roles and setup", async () => {
   const { plan } = await fixture()
+  const checks = required(plan.executionChecks, "plan executionChecks")
   expect(executionIssue({ ...plan, executionChecks: undefined })).toContain("execution_checks")
-  expect(executionIssue({ ...plan, executionChecks: plan.executionChecks!.slice(0, 1) })).toContain(
-    "consumer",
+  expect(executionIssue({ ...plan, executionChecks: checks.slice(0, 1) })).toContain("consumer")
+  expect(executionIssue({ ...plan, executionChecks: checks.slice(0, -1) })).toContain(
+    "$integration",
   )
-  expect(
-    executionIssue({ ...plan, executionChecks: plan.executionChecks!.slice(0, -1) }),
-  ).toContain("$integration")
   expect(
     executionIssue({ ...plan, tasks: plan.tasks.map((task) => ({ ...task, role: "developer" })) }),
   ).toContain("implementation role")
@@ -355,7 +355,10 @@ test("execution baseline sources must already exist and every gap is reported", 
   const existing = `${REL}/execution/probe.ts`
   const missing = `${REL}/execution/future.ts`
   const check = {
-    ...plan.executionChecks![1]!,
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[1],
+      "plan executionChecks 1",
+    ),
     constraints: [
       {
         task: "consumer",
@@ -372,9 +375,18 @@ test("execution baseline sources must already exist and every gap is reported", 
   )
   expect(issues.some((issue) => issue.includes("second-future.ts"))).toBe(true)
   const fixtureCheck = {
-    ...plan.executionChecks![1]!,
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[1],
+      "plan executionChecks 1",
+    ),
     fixtures: [
-      ...plan.executionChecks![1]!.fixtures!,
+      ...required(
+        required(
+          required(plan.executionChecks, "plan executionChecks")[1],
+          "plan executionChecks 1",
+        ).fixtures,
+        "plan executionChecks 1 fixtures",
+      ),
       {
         source: `${REL}/execution/missing-fixture.ts`,
         target: ".makina/lifecycle/probe/missing.ts",
@@ -391,7 +403,10 @@ test("execution baseline sources must already exist and every gap is reported", 
 test("readiness refuses missing baseline sources before running any execution gates", async () => {
   const { root, plan } = await fixture()
   const bootstrap = {
-    ...plan.executionChecks![0]!,
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[0],
+      "plan executionChecks 0",
+    ),
     constraints: [
       {
         task: "bootstrap",
@@ -406,7 +421,17 @@ test("readiness refuses missing baseline sources before running any execution ga
       root,
       {
         ...plan,
-        executionChecks: [bootstrap, plan.executionChecks![1]!, plan.executionChecks![2]!],
+        executionChecks: [
+          bootstrap,
+          required(
+            required(plan.executionChecks, "plan executionChecks")[1],
+            "plan executionChecks 1",
+          ),
+          required(
+            required(plan.executionChecks, "plan executionChecks")[2],
+            "plan executionChecks 2",
+          ),
+        ],
       },
       () => undefined,
     ),
@@ -415,68 +440,123 @@ test("readiness refuses missing baseline sources before running any execution ga
 
 test("a generic shared environment probe cannot certify distinct approved packet proofs", async () => {
   const { plan } = await fixture()
-  const check = { ...plan.executionChecks![1]!, command: "git diff --check" }
+  const check = {
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[1],
+      "plan executionChecks 1",
+    ),
+    command: "git diff --check",
+  }
   expect(
     executionIssue({
       ...plan,
-      executionChecks: [plan.executionChecks![0]!, check, plan.executionChecks![2]!],
+      executionChecks: [
+        required(
+          required(plan.executionChecks, "plan executionChecks")[0],
+          "plan executionChecks 0",
+        ),
+        check,
+        required(
+          required(plan.executionChecks, "plan executionChecks")[2],
+          "plan executionChecks 2",
+        ),
+      ],
     }),
   ).toContain("actual approved packet check")
 })
 
 test("a legacy witness cannot certify a task that declares no packet checks", async () => {
   const { plan } = await fixture()
-  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const [bootstrap, consumer, integration] = required(plan.executionChecks, "plan executionChecks")
   const tasks = plan.tasks.map((task) => {
     if (task.id === "consumer") {
       return { ...task, checks: undefined }
     }
     return task
   })
-  const probe = { ...consumer!, command: "echo ok" }
+  const probe = { ...required(consumer, "consumer"), command: "echo ok" }
   const issue = executionIssue({
     ...plan,
     tasks,
-    executionChecks: [bootstrap!, probe, integration!],
+    executionChecks: [
+      required(bootstrap, "bootstrap"),
+      probe,
+      required(integration, "integration"),
+    ],
   })
   expect(issue).toContain("actual approved packet check")
   expect(issue).toContain("source-specific constraints")
   // The unchanged command is still rejected: no packet command exists to match.
   expect(
-    executionIssue({ ...plan, tasks, executionChecks: [bootstrap!, consumer!, integration!] }),
+    executionIssue({
+      ...plan,
+      tasks,
+      executionChecks: [
+        required(bootstrap, "bootstrap"),
+        required(consumer, "consumer"),
+        required(integration, "integration"),
+      ],
+    }),
   ).toContain("actual approved packet check")
 })
 
 test("a legacy integration witness cannot certify a plan that declares no integration checks", async () => {
   const { plan } = await fixture()
-  const [bootstrap, consumer, integration] = plan.executionChecks!
-  const probe = { ...integration!, command: "echo ok" }
+  const [bootstrap, consumer, integration] = required(plan.executionChecks, "plan executionChecks")
+  const probe = { ...required(integration, "integration"), command: "echo ok" }
   const issue = executionIssue({
     ...plan,
     checks: undefined,
-    executionChecks: [bootstrap!, consumer!, probe],
+    executionChecks: [required(bootstrap, "bootstrap"), required(consumer, "consumer"), probe],
   })
   expect(issue).toContain("actual approved integration check")
   expect(issue).toContain("source-specific constraints")
   expect(
-    executionIssue({ ...plan, checks: [], executionChecks: [bootstrap!, consumer!, integration!] }),
+    executionIssue({
+      ...plan,
+      checks: [],
+      executionChecks: [
+        required(bootstrap, "bootstrap"),
+        required(consumer, "consumer"),
+        required(integration, "integration"),
+      ],
+    }),
   ).toContain("actual approved integration check")
   expect(executionIssue(plan)).toBeUndefined()
 })
 
 test("host fixture copying cannot grant exact-copy authority to a developer", async () => {
   const { plan } = await fixture()
-  const check = { ...plan.executionChecks![1]!, operations: ["copy"] as ["copy"] }
+  const check = {
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[1],
+      "plan executionChecks 1",
+    ),
+    operations: ["copy"] as ["copy"],
+  }
   expect(
     executionIssue({
       ...plan,
-      executionChecks: [plan.executionChecks![0]!, check, plan.executionChecks![2]!],
+      executionChecks: [
+        required(
+          required(plan.executionChecks, "plan executionChecks")[0],
+          "plan executionChecks 0",
+        ),
+        check,
+        required(
+          required(plan.executionChecks, "plan executionChecks")[2],
+          "plan executionChecks 2",
+        ),
+      ],
     }),
   ).toContain("assign its tasks to an architect")
   expect(
     executionIssue({
       ...plan,
-      executionChecks: plan.executionChecks!.map((entry) => ({ ...entry, operations: undefined })),
+      executionChecks: required(plan.executionChecks, "plan executionChecks").map((entry) => ({
+        ...entry,
+        operations: undefined,
+      })),
     }),
   ).toContain("authoring operations")
   expect(() =>
@@ -507,7 +587,7 @@ test("architect copy actions demonstrate byte-exact large artifact handling with
   )
   const checks = executionChecks()
   checks[1] = {
-    ...checks[1]!,
+    ...required(checks[1], "checks 1"),
     role: "architect",
     operations: ["copy", "shell"],
     command,
@@ -518,7 +598,9 @@ test("architect copy actions demonstrate byte-exact large artifact handling with
         scope: "task",
       },
     ],
-    fixtures: checks[1]!.fixtures.filter((entry) => entry.target !== "tests/consumer.test.ts"),
+    fixtures: required(checks[1], "checks 1").fixtures.filter(
+      (entry) => entry.target !== "tests/consumer.test.ts",
+    ),
   }
   const plan = await manifest(root, checks)
   expect((await verifyPlanningExecution(root, plan)).join("\n")).toContain("copy-frozen")
@@ -626,7 +708,7 @@ test("new-plan feasibility does not require future task or full integration impl
     await verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
   ).toHaveLength(PREFLIGHT_EVIDENCE + EXPECTED_EXECUTION_ROUTES)
   expect(plan.tasks.every((task) => task.status === "todo")).toBe(true)
-  const acceptance = await runGates(plan.checks!, root, () => undefined)
+  const acceptance = await runGates(required(plan.checks, "plan checks"), root, () => undefined)
   expect(acceptance[0]?.passed).toBe(false)
   expect(acceptance[0]?.output).toContain("future-integration.ts")
 })
@@ -827,20 +909,23 @@ test("integration feasibility stays on the approved baseline while pending task 
   expect(proof.join("\n")).toContain("approved integration baseline verified")
   expect(await revParse(path, "HEAD")).toBe(before)
   expect(await Bun.file(join(path, "scripts/check-integration.ts")).exists()).toBe(true)
-  const acceptance = await runGates(plan.checks!, path, () => undefined)
+  const acceptance = await runGates(required(plan.checks, "plan checks"), path, () => undefined)
   expect(acceptance[0]?.passed).toBe(false)
   await baseline.unchanged()
 })
 
 test("saved completion cannot hide a task without matching integration records and reachable landing evidence", async () => {
   const { root, path, plan } = await acceptedBaseline()
-  const checkpoint = (await loadCheckpoint(root, SLUG))!
-  checkpoint.tasks.bootstrap!.landingOid = "missing-landing"
+  const checkpoint = required(await loadCheckpoint(root, SLUG), "await loadCheckpoint root SLUG")
+  required(checkpoint.tasks.bootstrap, "checkpoint tasks bootstrap").landingOid = "missing-landing"
   await saveCheckpoint(root, checkpoint)
   await expect(
     verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"'), noop),
   ).rejects.toThrow()
-  checkpoint.tasks.bootstrap!.landingOid = await revParse(path, "HEAD")
+  required(checkpoint.tasks.bootstrap, "checkpoint tasks bootstrap").landingOid = await revParse(
+    path,
+    "HEAD",
+  )
   await saveCheckpoint(root, checkpoint)
   await expect(
     verifiedExecutionBaseline(root, plan, parseFactoryConfig('base_branch="main"'), noop),
@@ -855,8 +940,8 @@ test("readiness evidence is invalidated when saved state changes after pinning t
     parseFactoryConfig('base_branch="main"'),
     noop,
   )
-  const checkpoint = (await loadCheckpoint(root, SLUG))!
-  checkpoint.tasks.bootstrap!.developerFailureCount = 1
+  const checkpoint = required(await loadCheckpoint(root, SLUG), "await loadCheckpoint root SLUG")
+  required(checkpoint.tasks.bootstrap, "checkpoint tasks bootstrap").developerFailureCount = 1
   await saveCheckpoint(root, checkpoint)
   await expect(baseline.unchanged()).rejects.toThrow("baseline changed")
 })
@@ -872,21 +957,25 @@ test("constraint coverage and real committed sources cannot be omitted", async (
   expect(
     executionIssue({
       ...baseline.plan,
-      executionChecks: baseline.plan.executionChecks!.map((check) => {
-        if (check.tasks.includes("consumer")) {
-          return { ...check, constraints: [] }
-        }
-        return check
-      }),
+      executionChecks: required(baseline.plan.executionChecks, "baseline plan executionChecks").map(
+        (check) => {
+          if (check.tasks.includes("consumer")) {
+            return { ...check, constraints: [] }
+          }
+          return check
+        },
+      ),
     }),
   ).toContain("source-specific constraints")
-  const changed = baseline.plan.executionChecks!.map((check) => ({
-    ...check,
-    constraints: check.constraints?.map((constraint) => ({
-      ...constraint,
-      sources: ["absent-source.ts"],
-    })),
-  }))
+  const changed = required(baseline.plan.executionChecks, "baseline plan executionChecks").map(
+    (check) => ({
+      ...check,
+      constraints: check.constraints?.map((constraint) => ({
+        ...constraint,
+        sources: ["absent-source.ts"],
+      })),
+    }),
+  )
   await expect(
     runExecutionChecks(root, { ...baseline.plan, executionChecks: changed }, () => undefined, {
       baselineRef: baseline.ref,
@@ -901,17 +990,30 @@ test("grouped witnesses cannot borrow prerequisite artifacts unavailable to one 
     role: "developer" as const,
     dependsOn: [],
     setupChecks: [FROZEN],
-    checks: plan.tasks[0]!.checks,
+    checks: required(plan.tasks[0], "plan tasks 0").checks,
   }))
   const check = {
-    ...plan.executionChecks![0]!,
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[0],
+      "plan executionChecks 0",
+    ),
     role: "developer" as const,
     actions: undefined,
     operations: ["edit"] as ["edit"],
     tasks: tasks.map((task) => task.id),
   }
   expect(
-    executionIssue({ ...plan, tasks, executionChecks: [check, plan.executionChecks![2]!] }),
+    executionIssue({
+      ...plan,
+      tasks,
+      executionChecks: [
+        check,
+        required(
+          required(plan.executionChecks, "plan executionChecks")[2],
+          "plan executionChecks 2",
+        ),
+      ],
+    }),
   ).toContain("prerequisite-owned")
 })
 
@@ -922,7 +1024,11 @@ test("approved preparation also runs for an individual named task proof", async 
   await mkdir(join(root, "tests"))
   await writeFile(join(root, "tests/consumer.test.ts"), PROBE)
   const sessionId = "lifecycle-shell-free-worker"
-  bindVerification(sessionId, root, taskChecks(plan.tasks[1]!, parseFactoryConfig("")))
+  bindVerification(
+    sessionId,
+    root,
+    taskChecks(required(plan.tasks[1], "plan tasks 1"), parseFactoryConfig("")),
+  )
   try {
     expect(verificationShellRestricted(sessionId)).toBe(true)
     const policy = roleVerification(sessionId, "focused")
@@ -1002,8 +1108,9 @@ test("repair must clear the actual preserved blocker even when all prototype wit
 test("repair replays failed tasks after architect escalation without relying on a plan-blocker label", async () => {
   const { root } = await fixture()
   await savedBlocker(root)
-  const checkpoint = (await loadCheckpoint(root, SLUG))!
-  checkpoint.tasks.bootstrap!.failureReason = "Architect takeover failed at gate"
+  const checkpoint = required(await loadCheckpoint(root, SLUG), "await loadCheckpoint root SLUG")
+  required(checkpoint.tasks.bootstrap, "checkpoint tasks bootstrap").failureReason =
+    "Architect takeover failed at gate"
   await saveCheckpoint(root, checkpoint)
   await expect(
     verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
@@ -1055,25 +1162,44 @@ test("independent ACCEPT and green prototypes cannot bypass the host's original-
 test("a preserved bootstrap missing dependencies is proved with architect actions, not skipped", async () => {
   const { root } = await fixture()
   await savedBlocker(root)
-  const saved = (await loadCheckpoint(root, SLUG))!
-  await writeFile(join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"), PROBE)
-  await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
+  const saved = required(await loadCheckpoint(root, SLUG), "await loadCheckpoint root SLUG")
+  await writeFile(
+    join(
+      required(saved.tasks.bootstrap, "saved tasks bootstrap").worktree,
+      "tests/bootstrap.test.ts",
+    ),
+    PROBE,
+  )
+  await commitAll(
+    required(saved.tasks.bootstrap, "saved tasks bootstrap").worktree,
+    "test: execution contract",
+  )
   const evidence = await verifyRepairFeasibility(root, SLUG, {
     modelGrammar: OPENCODE_MODEL_GRAMMAR,
   })
   expect(evidence.join("\n")).toContain("actual task gates passed against preserved implementation")
-  expect(await Bun.file(join(saved.tasks.bootstrap!.worktree, "bun.lock")).exists()).toBe(false)
+  expect(
+    await Bun.file(
+      join(required(saved.tasks.bootstrap, "saved tasks bootstrap").worktree, "bun.lock"),
+    ).exists(),
+  ).toBe(false)
 })
 
 test("replayed task gates may write only ignored output, like the real task gate sweep", async () => {
   const { root } = await fixture()
   await savedBlocker(root)
-  const saved = (await loadCheckpoint(root, SLUG))!
+  const saved = required(await loadCheckpoint(root, SLUG), "await loadCheckpoint root SLUG")
   await writeFile(
-    join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"),
+    join(
+      required(saved.tasks.bootstrap, "saved tasks bootstrap").worktree,
+      "tests/bootstrap.test.ts",
+    ),
     `import { writeFileSync } from 'node:fs'; writeFileSync('generated.txt', 'gate output'); ${PROBE}`,
   )
-  await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
+  await commitAll(
+    required(saved.tasks.bootstrap, "saved tasks bootstrap").worktree,
+    "test: execution contract",
+  )
   await expect(
     verifyRepairFeasibility(root, SLUG, { modelGrammar: OPENCODE_MODEL_GRAMMAR }),
   ).rejects.toThrow("changed project files or Git state; gates may write only ignored output")
@@ -1195,7 +1321,10 @@ test("pending selection and applicable constraints share one definition", async 
   const proof = { name: "proof", command: "git diff --check", scope: "task" as const }
   const constraint = (task: string) => ({ task, name: task, sources: ["x"], checks: [proof] })
   const grouped = {
-    ...plan.executionChecks![1]!,
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[1],
+      "plan executionChecks 1",
+    ),
     tasks: ["bootstrap", "consumer"],
     constraints: [constraint("bootstrap"), constraint("consumer"), constraint("other")],
   }
@@ -1203,7 +1332,10 @@ test("pending selection and applicable constraints share one definition", async 
     applicableConstraints(grouped, new Set(["consumer", "other"])).map((entry) => entry.task),
   ).toEqual(["consumer"])
   const integration = {
-    ...plan.executionChecks![2]!,
+    ...required(
+      required(plan.executionChecks, "plan executionChecks")[2],
+      "plan executionChecks 2",
+    ),
     constraints: [constraint("$integration"), constraint("consumer")],
   }
   expect(
@@ -1214,19 +1346,29 @@ test("pending selection and applicable constraints share one definition", async 
 test("misspelled execution keys block readiness while the plan still loads", async () => {
   const { plan } = await fixture()
   const raw = executionChecks()
-  const misspelled = parseExecutionChecks([
-    raw[0],
-    {
-      ...raw[1],
-      constraint: [{ task: "consumer", name: "typo", sources: ["x"], checks: [] }],
-      fixtures: [{ ...raw[1]!.fixtures[0], mode: "copy" }],
-    },
-    raw[2],
-  ])!
+  const misspelled = required(
+    parseExecutionChecks([
+      raw[0],
+      {
+        ...raw[1],
+        constraint: [{ task: "consumer", name: "typo", sources: ["x"], checks: [] }],
+        fixtures: [{ ...required(raw[1], "raw 1").fixtures[0], mode: "copy" }],
+      },
+      raw[2],
+    ]),
+    "parseExecutionChecks raw 0 raw 1 constraint task consumer name typo sources x checks fixtures raw 1 fixtures 0 mode copy raw 2",
+  )
   const issue = executionIssue({ ...plan, executionChecks: misspelled })
   expect(issue).toContain("execution_checks[1].constraint")
   expect(issue).toContain("execution_checks[1].fixtures[0].mode")
-  const singular = parseExecutionChecks([raw[0], { ...raw[1], fixture: raw[1]!.fixtures }, raw[2]])!
+  const singular = required(
+    parseExecutionChecks([
+      raw[0],
+      { ...raw[1], fixture: required(raw[1], "raw 1").fixtures },
+      raw[2],
+    ]),
+    "parseExecutionChecks raw 0 raw 1 fixture raw 1 fixtures raw 2",
+  )
   expect(executionIssue({ ...plan, executionChecks: singular })).toContain(
     "execution_checks[1].fixture",
   )
@@ -1243,20 +1385,32 @@ test("misspelled execution keys block readiness while the plan still loads", asy
 
 test("integration witnesses cannot claim copy authority or seed gated-only targets", async () => {
   const { plan } = await fixture()
-  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const [bootstrap, consumer, integration] = required(plan.executionChecks, "plan executionChecks")
   const route = (check: typeof integration) => ({
     ...plan,
-    executionChecks: [bootstrap!, consumer!, check!],
+    executionChecks: [
+      required(bootstrap, "bootstrap"),
+      required(consumer, "consumer"),
+      required(check, "check"),
+    ],
   })
-  expect(executionIssue(route({ ...integration!, operations: ["edit"] }))).toBeUndefined()
-  expect(executionIssue(route({ ...integration!, operations: ["edit", "copy"] }))).toContain(
-    "cannot claim copy/shell operations",
-  )
+  expect(
+    executionIssue(route({ ...required(integration, "integration"), operations: ["edit"] })),
+  ).toBeUndefined()
+  expect(
+    executionIssue(
+      route({ ...required(integration, "integration"), operations: ["edit", "copy"] }),
+    ),
+  ).toContain("cannot claim copy/shell operations")
   const seeded = {
-    ...integration!,
+    ...required(integration, "integration"),
     fixtures: [{ source: `${REL}/execution/probe.ts`, target: "legacy/only.ts" }],
   }
-  const owner = { ...plan.tasks[1]!, id: "legacy", touches: ["legacy/only.ts"] }
+  const owner = {
+    ...required(plan.tasks[1], "plan tasks 1"),
+    id: "legacy",
+    touches: ["legacy/only.ts"],
+  }
   expect(
     executionIssue({ ...route(seeded), tasks: [...plan.tasks, { ...owner, gated: true }] }),
   ).toContain("fixture must use approved")
@@ -1272,16 +1426,23 @@ test("fixture sources come from the plan record's execution directory wherever t
   await expect(planRecordPrefix(join(root, REL), { dir: root })).rejects.toThrow(
     "inside the checkout",
   )
-  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const [bootstrap, consumer, integration] = required(plan.executionChecks, "plan executionChecks")
   const outside = {
-    ...consumer!,
+    ...required(consumer, "consumer"),
     fixtures: [{ source: `${REL}/install.ts`, target: "tests/consumer.test.ts" }],
   }
   expect(
-    executionIssue({ ...plan, executionChecks: [bootstrap!, outside, integration!] }),
+    executionIssue({
+      ...plan,
+      executionChecks: [
+        required(bootstrap, "bootstrap"),
+        outside,
+        required(integration, "integration"),
+      ],
+    }),
   ).toContain(`approved ${REL}/execution/ sources`)
   const custom = "plans/custom/"
-  const relocated = plan.executionChecks!.map((check) => ({
+  const relocated = required(plan.executionChecks, "plan executionChecks").map((check) => ({
     ...check,
     fixtures: check.fixtures?.map((entry) => ({
       ...entry,
@@ -1379,12 +1540,12 @@ test("fixtures and actions cannot replace the baseline bytes a constraint proves
   await expect(runExecutionChecks(root, plan, () => undefined)).rejects.toThrow(
     `changed constraint sources before they were proven: ${source}`,
   )
-  const seeded = plan.executionChecks!.map((check) => {
+  const seeded = required(plan.executionChecks, "plan executionChecks").map((check) => {
     if (check.name === "bootstrap-route") {
       return {
         ...check,
         actions: [INITIAL],
-        constraints: check.constraints!.map((constraint) => ({
+        constraints: required(check.constraints, "check constraints").map((constraint) => ({
           ...constraint,
           sources: ["tests/bootstrap.test.ts"],
         })),
@@ -1811,7 +1972,11 @@ test("a witness that checks out a branch itself cannot create or reset it unnoti
       ["git switch -q -c witness-created", "refs/heads/witness-created"],
     ],
     async ([command, ref]) => {
-      const branch: Gate = { name: "branch-switch", command: command!, scope: "task" }
+      const branch: Gate = {
+        name: "branch-switch",
+        command: required(command, "command"),
+        scope: "task",
+      }
       const checks = executionChecks().map((check) => {
         if (check.name === "bootstrap-route") {
           return { ...check, actions: [INITIAL, branch] }
@@ -2037,9 +2202,18 @@ test("replay and repair witness cleanup failures reach their sinks without chang
   })
   const plan = await manifest(root, checks)
   await savedBlocker(root)
-  const saved = (await loadCheckpoint(root, SLUG))!
-  await writeFile(join(saved.tasks.bootstrap!.worktree, "tests/bootstrap.test.ts"), PROBE)
-  await commitAll(saved.tasks.bootstrap!.worktree, "test: execution contract")
+  const saved = required(await loadCheckpoint(root, SLUG), "await loadCheckpoint root SLUG")
+  await writeFile(
+    join(
+      required(saved.tasks.bootstrap, "saved tasks bootstrap").worktree,
+      "tests/bootstrap.test.ts",
+    ),
+    PROBE,
+  )
+  await commitAll(
+    required(saved.tasks.bootstrap, "saved tasks bootstrap").worktree,
+    "test: execution contract",
+  )
   const config = parseFactoryConfig('base_branch="main"')
   try {
     const reported: string[] = []
@@ -2054,7 +2228,7 @@ test("replay and repair witness cleanup failures reach their sinks without chang
       modelGrammar: OPENCODE_MODEL_GRAMMAR,
     })
     expect(evidence.at(-2)).toStartWith("Original plan blocker 'bootstrap'")
-    const cleanup = evidence.at(-1)!.split("\n")
+    const cleanup = required(evidence.at(-1), "evidence at 1").split("\n")
     expect(cleanup[0]).toBe("Disposable checkout cleanup failed (proof results unchanged):")
     expect(cleanup.slice(1)).toHaveLength(2)
     for (const line of cleanup.slice(1)) {
@@ -2184,12 +2358,16 @@ for (const [edit, command, hideUntracked] of [
 
 test("execution checks cannot name unknown or gated tasks or group different preparation routes", async () => {
   const { plan } = await fixture()
-  const [bootstrap, consumer, integration] = plan.executionChecks!
+  const [bootstrap, consumer, integration] = required(plan.executionChecks, "plan executionChecks")
   const unknown = "execution check 'consumer-route' names an unknown or gated task"
   expect(
     executionIssue({
       ...plan,
-      executionChecks: [bootstrap!, { ...consumer!, tasks: ["consumer", "ghost"] }, integration!],
+      executionChecks: [
+        required(bootstrap, "bootstrap"),
+        { ...required(consumer, "consumer"), tasks: ["consumer", "ghost"] },
+        required(integration, "integration"),
+      ],
     }),
   ).toBe(unknown)
   expect(
@@ -2204,13 +2382,21 @@ test("execution checks cannot name unknown or gated tasks or group different pre
     }),
   ).toBe(unknown)
   const architects = plan.tasks.map((task) => ({ ...task, role: "architect" as const }))
-  const grouped = { ...bootstrap!, tasks: ["bootstrap", "consumer"] }
+  const grouped = { ...required(bootstrap, "bootstrap"), tasks: ["bootstrap", "consumer"] }
   expect(
-    executionIssue({ ...plan, tasks: architects, executionChecks: [grouped, integration!] }),
+    executionIssue({
+      ...plan,
+      tasks: architects,
+      executionChecks: [grouped, required(integration, "integration")],
+    }),
   ).toBe("execution check 'bootstrap-route' groups tasks with different preparation routes")
   const prepared = architects.map((task) => ({ ...task, setupChecks: [FROZEN] }))
   expect(
-    executionIssue({ ...plan, tasks: prepared, executionChecks: [grouped, integration!] }) ?? "",
+    executionIssue({
+      ...plan,
+      tasks: prepared,
+      executionChecks: [grouped, required(integration, "integration")],
+    }) ?? "",
   ).not.toContain("preparation routes")
 })
 
@@ -2221,7 +2407,7 @@ test("replay refuses a failed task whose execution route is missing", async () =
   await expect(
     replayPlanBlockers(
       root,
-      { ...plan, executionChecks: plan.executionChecks!.slice(1) },
+      { ...plan, executionChecks: required(plan.executionChecks, "plan executionChecks").slice(1) },
       config,
       quietWitness,
     ),
@@ -2242,7 +2428,10 @@ test("only authoring validation accepts uncommitted plan-owned regular files as 
     ...plan,
     executionChecks: [
       {
-        ...plan.executionChecks![1]!,
+        ...required(
+          required(plan.executionChecks, "plan executionChecks")[1],
+          "plan executionChecks 1",
+        ),
         constraints: [
           { task: "consumer", name: "draft", sources: [draft, linked, product], checks: [proof] },
         ],
@@ -2271,7 +2460,10 @@ test("authoring validation reports a source under a plan-record file as absent",
     ...plan,
     executionChecks: [
       {
-        ...plan.executionChecks![1]!,
+        ...required(
+          required(plan.executionChecks, "plan executionChecks")[1],
+          "plan executionChecks 1",
+        ),
         constraints: [
           { task: "consumer", name: "nested", sources: [nested, product], checks: [proof] },
         ],
@@ -2305,7 +2497,10 @@ test("baseline audit refuses links and directories as cited sources even in auth
     ...plan,
     executionChecks: [
       {
-        ...plan.executionChecks![1]!,
+        ...required(
+          required(plan.executionChecks, "plan executionChecks")[1],
+          "plan executionChecks 1",
+        ),
         constraints: [
           {
             task: "consumer",
