@@ -207,7 +207,15 @@ function startSummaryGrace(entry: ActiveTask): void {
   entry.summaryTimer.unref?.()
 }
 
-function taskRequest(input: unknown): { action: "advance" | "architect"; instructions: string } {
+/**
+ * The `action` values of the `task` tool: the one spelling the schema enum, the validator, the
+ * prompts and the repair prompt all share.
+ */
+const TASK_ACTION = { advance: "advance", architect: "architect" } as const
+
+type TaskAction = (typeof TASK_ACTION)[keyof typeof TASK_ACTION]
+
+function taskRequest(input: unknown): { action: TaskAction; instructions: string } {
   if (
     !isPlainRecord(input) ||
     Object.keys(input).some((key) => key !== "action" && key !== "instructions")
@@ -215,8 +223,10 @@ function taskRequest(input: unknown): { action: "advance" | "architect"; instruc
     throw new Error("refused: task requests accept only action and instructions")
   }
   const request = input as { action?: unknown; instructions?: unknown }
-  if (request.action !== "advance" && request.action !== "architect") {
-    throw new Error("refused: task action must be advance or architect")
+  if (request.action !== TASK_ACTION.advance && request.action !== TASK_ACTION.architect) {
+    throw new Error(
+      `refused: task action must be ${TASK_ACTION.advance} or ${TASK_ACTION.architect}`,
+    )
   }
   const instructions = request.instructions ?? ""
   const remedy =
@@ -239,7 +249,7 @@ async function performTaskAction(
   request: ReturnType<typeof taskRequest>,
   signal: AbortSignal,
 ): Promise<TaskProgress> {
-  if (request.action === "architect") {
+  if (request.action === TASK_ACTION.architect) {
     if (entry.driver.escalate) {
       const progress = await entry.driver.escalate(request.instructions, signal)
       entry.progress = progress
@@ -368,11 +378,11 @@ async function driveBoundTask(entry: ActiveTask) {
   const prompt =
     task.protocol ??
     `You are the task orchestrator for ${task.slug}, reporting to the main chat; own this task from start to finish in this conversation.
-Call ${taskTool} with action="advance" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
+Call ${taskTool} with action="${TASK_ACTION.advance}" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
 The tool spawns and awaits YOUR developer/reviewer children, runs gates, and lands accepted work; the main chat only schedules tasks and waits for your final report.
-Before a developer pass, optionally call ${taskTool} with action="architect" and a focused question for one read-only architecture consultation.
+Before a developer pass, optionally call ${taskTool} with action="${TASK_ACTION.architect}" and a focused question for one read-only architecture consultation.
 When a developer fails, read its reason, attempted approaches, and failed checks, then send a specific corrective direction in instructions for the fresh developer, never blindly repeat the previous request; never copy that evidence, reports, logs or code into instructions, because the host forwards the complete failure history on every retry.
-The host retains and forwards the complete failure history on every retry; stage="architect" means action="advance" delegates implementation directly to the assigned architect (from the start for architect-owned packets, immediately for reported plan/authority blockers, repeated/deadline gate failures or exhausted review delivery, or after developer retries for takeover), who must address the task itself rather than advise or spawn another developer. Architect authority permits in-scope resolution, never plan-record edits, model substitution, self-approval or gate bypass; never direct the architect to edit plan records, because the host restores them. A genuinely contradictory contract must stop with blocker: plan evidence; the host then escalates it once to a plan amendment architect and returns the task to its architect under the amended contract.
+The host retains and forwards the complete failure history on every retry; stage="architect" means action="${TASK_ACTION.advance}" delegates implementation directly to the assigned architect (from the start for architect-owned packets, immediately for reported plan/authority blockers, repeated/deadline gate failures or exhausted review delivery, or after developer retries for takeover), who must address the task itself rather than advise or spawn another developer. Architect authority permits in-scope resolution, never plan-record edits, model substitution, self-approval or gate bypass; never direct the architect to edit plan records, because the host restores them. A genuinely contradictory contract must stop with blocker: plan evidence; the host then escalates it once to a plan amendment architect and returns the task to its architect under the amended contract.
 Keep instructions to a short focus on the approved packet and actual findings, at most ${TASK_INSTRUCTIONS_LIMIT} characters; never implement, edit, run shell commands, spawn native subagents, or claim acceptance yourself.
 After done=true, report the verified outcome concisely upwards and stop; do not rerun a terminal task.
 
@@ -389,7 +399,7 @@ ${task.brief}`
   if (!entry.progress.done) {
     summary = await coordinatorTurn(
       entry,
-      `Your task is still at ${entry.progress.stage}, not finished; continue calling ${taskTool}(action="advance") until done=true, then report its verified outcome.`,
+      `Your task is still at ${entry.progress.stage}, not finished; continue calling ${taskTool}(action="${TASK_ACTION.advance}") until done=true, then report its verified outcome.`,
     )
   }
   if (!(entry.progress.done && entry.progress.outcome)) {
@@ -453,7 +463,7 @@ function coordinatorTurn(
           { cause: error },
         )
       }
-      prompt = `You made no ${taskTool} call for ${idle.limitMs} ms and were interrupted. Your task is at ${entry.progress.stage}; do not wait, poll or sleep: call ${taskTool}(action="advance") now.`
+      prompt = `You made no ${taskTool} call for ${idle.limitMs} ms and were interrupted. Your task is at ${entry.progress.stage}; do not wait, poll or sleep: call ${taskTool}(action="${TASK_ACTION.advance}") now.`
       turnAttachments = undefined
       return REPEAT
     } finally {
@@ -631,6 +641,7 @@ export {
   executeTaskAction,
   finishTaskOrchestrator,
   orchestratorStage,
+  TASK_ACTION,
   TASK_INSTRUCTIONS_LIMIT,
   TaskOrchestratorFailure,
 }

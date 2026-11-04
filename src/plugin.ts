@@ -124,7 +124,7 @@ import {
   sessionLocation,
   startActivityHeartbeat,
 } from "./sessions.ts"
-import { executeTaskAction, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
+import { executeTaskAction, TASK_ACTION, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
 import {
   type Checkpoint,
   type FactoryConfig,
@@ -2061,7 +2061,7 @@ function taskToolDefinition(api: SessionApi): MakinaTool {
     input: {
       type: "object",
       properties: {
-        action: { type: "string", enum: ["advance", "architect"] },
+        action: { type: "string", enum: [TASK_ACTION.advance, TASK_ACTION.architect] },
         instructions: {
           type: "string",
           maxLength: TASK_INSTRUCTIONS_LIMIT,
