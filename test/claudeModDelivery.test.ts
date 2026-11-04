@@ -296,6 +296,8 @@ test("a payload of no known kind is acknowledged as unrecognized, with nothing a
   ])
   expect(h.toasts).toEqual([])
   expect(h.prompts).toEqual([])
+  expect(h.requests).toEqual([])
+  expect(h.invalidations()).toBe(0)
 })
 
 test("posting facts skips an unchanged pair and retries a pair the engine refused", async () => {
