@@ -47,28 +47,6 @@ function inodeKey(stats: BigIntStats): string {
   return `${stats.dev}:${stats.ino}`
 }
 
-/**
- * The refusal for a checkout that holds a second name for a file of protected state, or undefined when no
- * non-directory entry of the checkout with several links shares its inode with a protected entry under another
- * name. `checkout` is the role's canonical checkout, and `protectedPaths` the canonical protected trees the role
- * is masked from. Nothing is written, so a refused role leaves no state behind.
- */
-export async function hardLinkRefusal(
-  checkout: string,
-  protectedPaths: readonly string[],
-): Promise<string | undefined> {
-  try {
-    return await linkRefusal(checkout, protectedPaths)
-  } catch (error) {
-    throw new Error(
-      asRefusal(
-        `the role's hard links could not be checked, so the role does not start: ${errorMessage(error)}`,
-      ),
-      { cause: error },
-    )
-  }
-}
-
 /** The refusal {@link hardLinkRefusal} gives, before its walk errors are made plain. */
 async function linkRefusal(
   checkout: string,
@@ -93,4 +71,26 @@ async function linkRefusal(
     }
   }
   return undefined
+}
+
+/**
+ * The refusal for a checkout that holds a second name for a file of protected state, or undefined when no
+ * non-directory entry of the checkout with several links shares its inode with a protected entry under another
+ * name. `checkout` is the role's canonical checkout, and `protectedPaths` the canonical protected trees the role
+ * is masked from. Nothing is written, so a refused role leaves no state behind.
+ */
+export async function hardLinkRefusal(
+  checkout: string,
+  protectedPaths: readonly string[],
+): Promise<string | undefined> {
+  try {
+    return await linkRefusal(checkout, protectedPaths)
+  } catch (error) {
+    throw new Error(
+      asRefusal(
+        `the role's hard links could not be checked, so the role does not start: ${errorMessage(error)}`,
+      ),
+      { cause: error },
+    )
+  }
 }

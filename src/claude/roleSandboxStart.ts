@@ -11,17 +11,24 @@ import { plainSandboxProbeCommand, runSandboxProbe } from "../roleConfinement.ts
 import type { RoleSpec } from "./roleContract.ts"
 
 /** The refusal a role gets when this host cannot create the sandbox its shell runs in. Plain text, no markup. */
-export const SANDBOX_REQUIRED_MESSAGE =
+const SANDBOX_REQUIRED_MESSAGE =
   "bubblewrap cannot create the sandbox a factory role runs its shell in, so the role does not start; install bubblewrap and allow unprivileged user namespaces"
+
+/** The probe a role's start runs: its checkout-only view when its rules confine it to its checkout, else the plain view. */
+function probeCommandOf(spec: RoleSpec): string {
+  if (confinesToCheckout(spec.rules)) {
+    return checkoutOnlySandboxProbeCommand()
+  }
+  return plainSandboxProbeCommand()
+}
 
 /**
  * Refuses the start of `spec` unless bubblewrap creates the sandbox its shell needs in the role's checkout. The
  * check runs before the role writes any state or spawns any process; a probe whose outcome is unknown refuses
  * the start too, since an unknown answer is not a sandbox.
  */
-export async function requireRoleSandbox(spec: RoleSpec): Promise<void> {
-  const checkoutOnly = confinesToCheckout(spec.rules)
-  const command = checkoutOnly ? checkoutOnlySandboxProbeCommand() : plainSandboxProbeCommand()
+async function requireRoleSandbox(spec: RoleSpec): Promise<void> {
+  const command = probeCommandOf(spec)
   let available: boolean
   try {
     available = await runSandboxProbe(spec.cwd, command)
@@ -37,3 +44,5 @@ export async function requireRoleSandbox(spec: RoleSpec): Promise<void> {
     throw new Error(asRefusal(SANDBOX_REQUIRED_MESSAGE))
   }
 }
+
+export { requireRoleSandbox, SANDBOX_REQUIRED_MESSAGE }
