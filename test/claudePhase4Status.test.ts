@@ -47,7 +47,6 @@ type SessionEndHandler = (
   next: (event: { readonly reason: string }) => Promise<unknown>,
 ) => Promise<unknown>
 
-/** A run snapshot in the given phase with 2 of 5 units done. */
 /** Every run state, so a per-phase claim is checked against all of them; typed to fail on a missing state. */
 const EVERY_RUN_STATE: readonly RunState[] = Object.keys({
   running: true,
@@ -61,6 +60,7 @@ const EVERY_RUN_STATE: readonly RunState[] = Object.keys({
   unverified: true,
 } satisfies Record<RunState, true>) as RunState[]
 
+/** A run snapshot in the given phase with 2 of 5 units done. */
 function snapshot(
   phase: RunState,
   extra: Partial<FactoryProgressSnapshot> = {},

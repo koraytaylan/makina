@@ -348,7 +348,7 @@ function drawPane(hooks: Map<string, unknown>, ctx: ModHookContext): Promise<unk
   return draw(ctx, { surface: "terminal", component: "Pane", requestId: PANE_ID }, passThrough)
 }
 
-test("a pane whose engine read fails shows the unreadable line and logs the detail without the request command", async () => {
+test("a pane whose engine read fails shows the unreadable line and logs only the generic line, never the request command", async () => {
   const hooks = captureMod()
   const { ctx, logs } = paneContext()
   ctx.mcp.call = () => Promise.reject(new Error("engine down"))
