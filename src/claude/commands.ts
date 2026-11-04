@@ -254,7 +254,10 @@ async function runHostCommand(
     return { ok: true, text: excerpt(printableLines(text), MAX_COMMAND_TEXT_CHARS) }
   } catch (error) {
     if (error instanceof CommandRefusal) {
-      return bridgeRefusal(error.reason, printableExcerpt(error.message, MAX_COMMAND_TEXT_CHARS))
+      return bridgeRefusal(
+        error.reason,
+        excerpt(printableLines(error.message), MAX_COMMAND_TEXT_CHARS),
+      )
     }
     return bridgeRefusal(
       "command-failed",

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
-import { mkdir, readdir, writeFile } from "node:fs/promises"
+import { mkdir, readdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
+import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
 import { stopRequestPath } from "../src/checkpoint.ts"
 import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { NOTHING_LIVE_TEXT } from "../src/claude/commands.ts"
@@ -12,6 +12,7 @@ import {
   STOP_PLAN_COMMAND_TEXT,
 } from "../src/commandText.ts"
 import { repositoryRoot } from "../src/git.ts"
+import { repositoryIdentity } from "../src/stateHome.ts"
 import {
   captureMod,
   command,
@@ -66,6 +67,37 @@ test(`a confirmed /${STOP_COMMAND_NAME} whose every marker fails is refused with
     expect(reasonOf(refused)).toBe("command-failed")
     expect(refused.ok === false && refused.message).toContain(UNREADABLE_RUNS_LINE)
     expect(refused.ok === false && refused.message).not.toContain("Role sessions honor")
+  })
+})
+
+test(`a confirmed /${STOP_COMMAND_NAME} whose targets all fail is refused with one line per failed target`, async () => {
+  const root = await repository(scratch)
+  await unreadableRunState(root)
+  await withStateHome("phase4-stop-multi-refused-", async () => {
+    const checkout = await repositoryRoot(root)
+    const control = await startApprovalControl(
+      checkout,
+      new AbortController().signal,
+      "plans/test-approval",
+    )
+    const [approval] = await liveApprovals(checkout)
+    if (!approval) {
+      throw new Error("approval is not registered")
+    }
+    // A directory where the approval's stop marker file belongs makes its write fail.
+    const markerPath = approvalStopPath(await repositoryIdentity(checkout), approval.token)
+    await mkdir(markerPath, { recursive: true })
+    try {
+      const refused = await command(root, STOP_COMMAND_NAME, CONFIRM_FLAG)
+      expect(reasonOf(refused)).toBe("command-failed")
+      const lines = refused.ok === false ? refused.message.split("\n") : []
+      expect(lines).toHaveLength(2)
+      expect(lines[0]).toStartWith(UNREADABLE_RUNS_LINE)
+      expect(lines[1]).toStartWith("stop failed for plan approval plans/test-approval: ")
+    } finally {
+      await rm(markerPath, { recursive: true, force: true })
+      await control.dispose()
+    }
   })
 })
 
