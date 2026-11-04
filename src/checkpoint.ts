@@ -363,7 +363,7 @@ async function ensureGitignore(root: string): Promise<boolean> {
   } else {
     choice4 = text.replace(trailingNewlinesPattern, "\n")
   }
-  const next = choice4 + `\n# Makina factory state and local settings\n${missing.join("\n")}\n`
+  const next = `${choice4}\n# Makina factory state and local settings\n${missing.join("\n")}\n`
   await writeFile(path, next)
   return true
 }
