@@ -158,12 +158,17 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
        reachable through `/proc`, and a process outside the namespace cannot be
        signalled from it.
      - hard links (`src/claude/roleHardLinks.ts`): at role start a device and
-       inode walk refuses the start when a non-directory entry of the checkout has
-       more than one link and shares its inode with a protected entry under another
-       name. A masked path cannot be named from inside the sandbox, so the only
-       route to protected state through a link is a link that already existed, and
-       the start check closes that case. A protected tree that cannot be walked
-       refuses the start as unchecked, never as clear.
+       inode walk refuses the start in two cases. A checkout file with more than
+       one link that shares its inode with a protected entry under another name is
+       refused. A file of role state (the state root, the state home and the bridge
+       credential) whose link count is higher than the names the walk can see (every
+       entry of the checkout and of the protected trees) is refused, since its
+       other name lies in a writable tree the sandbox cannot mask. The count is
+       exact: a state file linked to another name inside the state trees starts. A
+       masked path cannot be named from inside the sandbox, so every route to state
+       through a link is a link that already existed, and the start check closes
+       each one. A protected tree that cannot be walked refuses the start as
+       unchecked, never as clear.
      - the file tools (`src/claude/roleFileUse.ts`) run in the hook process, not in
        the sandbox, and judge their own paths: a path outside the checkout is
        refused, and protected state is refused by its canonical path.
@@ -173,11 +178,14 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      own limits are described there and are not claims of the design.
    - the remaining limit, which the start check does not cover: a Bash call may
      write outside the repository, under the whole-filesystem bind (caches, `/tmp`
-     and the like), as before. A hard link that already exists between such a
-     writable path and a file of protected state is not checked, because the walk
-     covers the checkout and the trees the role names, not the host. Closing it
-     needs a read-only host with declared writable trees, a change to every
-     toolchain's writable set, and is a decision for the owner.
+     and the like), as before. A file of the plugin's code that has a second name
+     in such a writable path is not checked, since the code's link counts are
+     normal here (its `node_modules` are hard links of Bun's install cache, so a
+     count cannot tell a second name apart), and the role could read or write the
+     code through that name. Protected role state is checked, so no state file can
+     be reached this way. Closing the code case needs a read-only host with
+     declared writable trees, a change to every toolchain's writable set, and is a
+     decision for the owner.
    - over-refusal by design: a name that begins with a protected path's name (for example a sibling `<state>-notes` directory) is refused with it, because the squeezed text rejoins split paths without a tail check; 
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.

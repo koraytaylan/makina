@@ -488,7 +488,9 @@ reviewers must check these manually:
   not start without its sandbox, and its shell never runs without one; its
   static screen of Bash commands is an early refusal only, and no protection
   depends on it. A Claude Code role also does not start while a file of its
-  checkout is a second name for a file of protected state (a hard link).
+  checkout is a second name for a file of protected state (a hard link), or while
+  a file of protected state has a name the start cannot see, in the checkout or in
+  any writable tree.
 - A new plan declares `toolchains` in `PLAN.md`; authoring and approval refuse
   a name that resolves to no program on the login `PATH` and a check whose
   program is installed under the home but undeclared, and an amendment that

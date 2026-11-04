@@ -95,12 +95,20 @@ function canonicalRolePath(spec: RoleSpec, label: string, path: string): string 
 }
 
 /**
- * The canonical protected paths of a role: every mask path its spec names, then the plugin's own code root. These
- * are the trees the role's shell masks, and the trees whose inodes a checkout must not share (roleHardLinks.ts).
+ * The canonical role state of a role: every mask path its spec names (the state root, the state home and the bridge
+ * credential). Each of its files must have every name the start check can see (roleHardLinks.ts).
+ */
+function protectedStateRolePaths(spec: RoleSpec): string[] {
+  return spec.maskPaths.map((path) => canonicalRolePath(spec, "protected path", path))
+}
+
+/**
+ * The canonical protected paths of a role: its role state, then the plugin's own code root. These are the trees the
+ * role's shell masks, and the trees whose inodes a checkout must not share (roleHardLinks.ts).
  */
 function protectedRolePaths(spec: RoleSpec): string[] {
   return [
-    ...spec.maskPaths.map((path) => canonicalRolePath(spec, "protected path", path)),
+    ...protectedStateRolePaths(spec),
     canonicalRolePath(spec, "plugin code root", PLUGIN_CODE_ROOT),
   ]
 }
@@ -166,5 +174,6 @@ export {
   HOOK_PROGRAM,
   HOOK_TIMEOUT_SECONDS,
   protectedRolePaths,
+  protectedStateRolePaths,
   roleFlags,
 }
