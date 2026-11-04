@@ -11,6 +11,7 @@ import {
   bashWritesSharedGit,
   confinedCommand,
   confinementRefusal,
+  ownWritableTrees,
   plainSandboxProbeCommand,
   SANDBOX_REGISTRY_KEY,
   type SandboxProbe,
@@ -304,4 +305,31 @@ test("path-led confinement refusals keep a path that itself begins with refused:
   expect(outsideCheckoutRefusal(path, CONFINEMENT)).toStartWith(
     `refused: ${path} is outside your checkout ${CONFINEMENT.checkout};`,
   )
+})
+
+describe("ownWritableTrees", () => {
+  test("a main working tree's role writes its checkout and the shared Git directory, which is its own", () => {
+    const repository = "/repo"
+    const confinement = {
+      checkout: repository,
+      repository,
+      gitDirectory: join(repository, ".git"),
+      commonDirectory: join(repository, ".git"),
+    }
+    expect(ownWritableTrees(confinement)).toEqual([repository, join(repository, ".git")])
+  })
+
+  test("a linked role writes its checkout and its own Git directory, not the shared one", () => {
+    const repository = "/repo"
+    const confinement = {
+      checkout: "/repo-wt",
+      repository,
+      gitDirectory: join(repository, ".git", "worktrees", "wt"),
+      commonDirectory: join(repository, ".git"),
+    }
+    expect(ownWritableTrees(confinement)).toEqual([
+      "/repo-wt",
+      join(repository, ".git", "worktrees", "wt"),
+    ])
+  })
 })

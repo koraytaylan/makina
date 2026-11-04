@@ -13,7 +13,7 @@
  * screen never applies to them and they judge their own paths.
  *
  * The screen does not close the following. The sandbox masks the state each of them would reach, and the role start
- * refuses a hard link from its checkout to protected state (roleHardLinks.ts), so none of them depends on the screen.
+ * refuses a hard link from a writable tree to protected state (roleHardLinks.ts), so none of them depends on the screen.
  * - A value computed at run time is unknown: command substitution output, printf or echo decoding, arithmetic,
  *   `eval` of a built string, a path a script builds in an interpreter's code from relative pieces, and a
  *   variable an earlier call of a persistent shell or the shell's own environment sets (the screen reads only

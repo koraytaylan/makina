@@ -121,11 +121,16 @@ describe.skipIf(!(await sandboxAvailable(process.cwd())))("under bubblewrap", ()
     await writeFile(secret, "secret\n")
     await link(secret, join(directory, "leak"))
     const api = engine(directory, MAIN_SESSION)
-    const sessionId = await environmentedRole(api, directory)
+    // The role's build directory and home are its own fixtures, so the writable trees the start walks are the checkout,
+    // that build directory and the toolchain homes under that empty home, not this host's caches.
+    const build = await realpath(await scratch())
+    const sessionId = await environmentedRole(api, directory, join(build, "scratch"), {
+      HOME: join(build, "home"),
+    })
     const failure = await failureTextOf(
       api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" }),
     )
-    expect(failure).toContain("two names for one file")
+    expect(failure).toContain("is a second name for a protected file")
     expect(failure).toContain(join(directory, "leak"))
     for (const name of STARTED_STATE) {
       expect(existsSync(join(stateRoot, sessionId, name))).toBe(false)

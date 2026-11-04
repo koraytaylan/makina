@@ -104,7 +104,7 @@ function protectedStateRolePaths(spec: RoleSpec): string[] {
 
 /**
  * The canonical protected paths of a role: its role state, then the plugin's own code root. These are the trees the
- * role's shell masks, and the trees whose inodes a checkout must not share (roleHardLinks.ts).
+ * role's shell masks, and the trees whose inodes a writable tree must not share (roleHardLinks.ts).
  */
 function protectedRolePaths(spec: RoleSpec): string[] {
   return [

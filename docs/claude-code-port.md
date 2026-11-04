@@ -159,18 +159,24 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
        reachable through `/proc`, and a process outside the namespace cannot be
        signalled from it.
      - hard links (`src/claude/roleHardLinks.ts`): at role start a device and
-       inode walk refuses the start in two cases. A checkout file with more than
-       one link that shares its inode with a protected entry under another name is
-       refused. A file of role state (the state root, the state home and the bridge
-       credential) whose link count is higher than the names the walk can see (every
-       entry of the checkout and of the protected trees) is refused, since its
-       other name lies in a writable tree the sandbox cannot mask. The count is
-       exact: a state file linked to another name inside the state trees starts. A
-       masked path cannot be named from inside the sandbox, so the only route to
-       state through a link is a hard link that already existed before the role
-       started. The inode start check covers every such pre-existing hard link to
-       protected state, so none reaches it. A protected tree that cannot be walked
-       refuses the start as unchecked, never as clear.
+       inode walk covers every tree the role's shell can write: its checkout, its
+       Git directories, the build directory, the writable trees of its declared
+       toolchains and the signing home (`roleWritableScope`), and the shared Git
+       directory when a main working tree's role writes it. It refuses the start in
+       two cases. An entry of a writable tree that shares an inode with a protected
+       file (role state or the plugin's code) under another name is refused, whatever
+       the link count, since that name is a writable second name for protected state.
+       The refusal names that writable path, and nothing else. A file of role state
+       whose link count is higher than the names the check can see has a name
+       elsewhere, which could reach it, so it is refused. The count is exact: a state
+       file linked to another name inside the protected trees starts. The mask model
+       is the shell's: a directory mask hides its whole tree, except one holding the
+       checkout or its Git directory, which re-exposes only what a bind shows; a file
+       mask hides its own path. A walk stats only regular files, is bounded by
+       `MAX_LINK_CHECK_ENTRIES` (1,000,000 entries over all trees), and streams the
+       writable trees; a larger or unreadable tree refuses the start as unchecked,
+       never as clear. On this host the full toolchain caches are about 450,000
+       entries, and a start walks them in about two seconds.
      - the file tools (`src/claude/roleFileUse.ts`) run in the hook process, not in
        the sandbox, and judge their own paths: a path outside the checkout is
        refused, and protected state is refused by its canonical path.
@@ -185,15 +191,16 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      the writable trees of the plan's declared toolchains, the GnuPG home when Git
      signs, and a private tmpfs over its `TMPDIR` (`src/roleConfinement.ts`,
      `src/roleCheckoutOnly.ts`). Caches and `/tmp` outside those trees are read-only.
-   - open limit, with its reason kept here: a file of the plugin's dependency tree
-     (`node_modules`, which Bun links from its install cache) has a second name in
-     the writable Bun cache (`BUN_INSTALL`, a declared toolchain's tree), so a role
-     can write that file through the second name. The start check cannot see such a
-     name, since the link counts of these files are normal, and the plugin's own
-     source files are not hard-linked. Protected role state is still checked, so no
-     state file is reached this way. Closing it needs a decision: a read-only Bun
-     cache, which blocks a role's `bun install`, or a private cache per role. Blocker:
-     owner decision.
+   - open decision, with its reason kept here: the plugin's dependency tree
+     (`node_modules`, which Bun links from its install cache) is hard-linked into the
+     Bun install cache (`~/.bun/install/cache`), and that cache is a writable toolchain
+     tree whenever a role's declared toolchains or the default home list include Bun.
+     The start check refuses that second name, so on a host where Bun links the
+     plugin's own `node_modules`, every such role refuses to start, plainly, and
+     writes no state. This is the enforced outcome, not a waiver. Restoring role
+     starts needs an owner decision: a read-only Bun cache, which blocks a role's
+     `bun install`, a private cache per role, or an install that copies rather than
+     links. Blocker: owner decision.
    - over-refusal by design, not a protection gap: a name that begins with a
      protected path's name (for example a sibling `<state>-notes` directory) is
      refused with it, because the screen rejoins split words without a tail check.

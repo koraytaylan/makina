@@ -84,6 +84,20 @@ function roleTreeBinds(confinement: Confinement): string[] {
 }
 
 /**
+ * The role's own trees the shell binds writable (roleTreeBinds): its checkout, the shared Git directory when a main
+ * working tree's role writes it, and a linked worktree's own Git directory. A linked role's shared directory is
+ * bound read-only, so it is not listed.
+ */
+export function ownWritableTrees(confinement: Confinement): string[] {
+  const { checkout, gitDirectory, commonDirectory } = confinement
+  return [
+    checkout,
+    ...(bashWritesSharedGit(confinement) ? [commonDirectory] : []),
+    ...(gitDirectory === commonDirectory ? [] : [gitDirectory]),
+  ]
+}
+
+/**
  * The bubblewrap words of `masks`, split at the role's own trees: a mask holding the checkout or its Git
  * directory is applied before their binds (`before`), so the role still reaches them, and every other
  * mask after them (`after`), so it hides its path even inside a writable tree.

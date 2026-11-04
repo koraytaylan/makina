@@ -1,61 +1,75 @@
 /**
- * The hard-link check of a Claude Code factory role's start. Bubblewrap masks protected state by path, so a role
- * cannot name protected state, but a name for a file of protected state that already exists outside the masks (a
- * hard link made before the role started, in the checkout or in any writable tree) reaches the same inode, and a
- * read or write through it changes or shows the state. So the start checks two things by device and inode, before
- * any state is written:
- * - a file of the checkout with more than one link that shares its inode with a protected entry under another name
- *   is refused, since that name is the checkout's own second name for protected state;
- * - a file of protected state (the state trees the role is masked from, not the plugin's code) whose link count is
- *   higher than the names the check can see (every entry of the checkout and of the protected trees) has a name
- *   elsewhere, which could reach the state, so it is refused. The count is exact: a state file linked to another
- *   state file, both inside the walked trees, is accounted for and starts.
- * Symbolic links are entries that are not followed, and directories are walked by their own names.
+ * The hard-link check of a Claude Code factory role's start. Bubblewrap hides protected state by path, and binds back
+ * only the trees a role's shell may write, so a role cannot name protected state by its own path. A second name for a
+ * protected file that already exists in a writable tree reaches the same inode, and a write through it changes the
+ * state. So the start checks, by device and inode and before any state is written:
+ * - a protected file has a name the role can reach (a name the mask does not hide, in a writable tree) while another
+ *   of its names is hidden: the reachable name is a second name for protected state, whatever the link count;
+ * - a file of role state has more names than the check can see (its protected names and its writable names), so a
+ *   name elsewhere could reach the state, and the start is refused. A writable name outside the protected trees is
+ *   such a name too.
+ * The mask model follows roleConfinement.ts: a directory mask hides its whole tree, except where a mask holds the
+ * checkout or its Git directory, which is applied before the binds, so only the names those binds re-expose stay
+ * visible. A file mask hides its own path only. A walk is bounded by MAX_LINK_CHECK_ENTRIES over all trees together,
+ * and streams the writable trees, so it keeps only the protected entries. Only regular files have an inode that holds
+ * state or code: a symbolic link is never followed, and its own inode is not a protected file, since writing through it
+ * reaches its target, which the masks already hide.
  */
 
-import type { BigIntStats } from "node:fs"
+import type { BigIntStats, Dirent } from "node:fs"
 import { lstat, readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { unlessMissing } from "../fsPath.ts"
-import { mapBounded } from "../sequential.ts"
-
-/** One non-directory entry of a walked tree: its path and its stats, taken without following a link. */
-interface WalkedEntry {
-  readonly path: string
-  readonly stats: BigIntStats
-}
-
-/** The most entries one walk stats at once, so a large tree never opens a flood of concurrent reads. */
-const MAX_CONCURRENT_STATS = 32
+import { inPathTree } from "../planPaths.ts"
+import { forEachSequentially, mapBounded, REPEAT, repeatSequentially } from "../sequential.ts"
 
 /**
- * Every non-directory entry at or under `path`, judged by its own name. A directory is walked, a symbolic link is
- * an entry and is not followed, and a path that vanishes during the walk is skipped. An unreadable directory
- * throws, so the caller refuses the start rather than judging a tree it could not see.
+ * The most directory entries one check reads, protected and writable trees together. A larger walk refuses the start
+ * as unchecked, so an oversized cache can never read as clear.
  */
-async function entriesAt(path: string): Promise<WalkedEntry[]> {
-  const stats = await unlessMissing(lstat(path, { bigint: true }))
-  if (stats === undefined) {
-    return []
-  }
-  if (!stats.isDirectory()) {
-    return [{ path, stats }]
-  }
-  const names = await unlessMissing(readdir(path), [] as string[])
-  const below = await mapBounded(names, MAX_CONCURRENT_STATS, (name) => entriesAt(join(path, name)))
-  return below.flat()
+export const MAX_LINK_CHECK_ENTRIES = 1_000_000
+
+/** The most entries one batch stats at once, so the walk never opens a flood of concurrent reads. */
+const MAX_CONCURRENT_STATS = 32
+
+/** What one start checks: the protected trees and the mask model the shell applies to them. */
+export interface LinkCheck {
+  /** Canonical protected paths: role state the shell masks and the plugin's code root. */
+  readonly protectedPaths: readonly string[]
+  /** The subset of `protectedPaths` that holds role state, whose files must have every name the check sees. */
+  readonly stateTrees: readonly string[]
+  /** The checkout and its Git directory: a mask holding one is applied before the binds, which re-expose them. */
+  readonly roleTrees: readonly string[]
+  /** Other trees the shell binds back after the masks (the shared Git directory, when bound). */
+  readonly boundTrees?: readonly string[]
+  /** Canonical trees the role's shell or file tools can write. */
+  readonly writableTrees: readonly string[]
+  /** Canonical trees inside a writable tree that the shell binds read-only or hides (pinned programs, scratch). */
+  readonly unwritableTrees: readonly string[]
+  /** The bound on entries read; the default is MAX_LINK_CHECK_ENTRIES. */
+  readonly maxEntries?: number
 }
 
-/** Each walked name once: a path reached by two of the walked trees is one name, not two. */
-function uniqueByPath(entries: readonly WalkedEntry[]): WalkedEntry[] {
-  return [...new Map(entries.map((entry) => [entry.path, entry])).values()]
+/** A protected path with its kind: a directory mask hides its tree, a file mask hides its own path only. */
+interface ProtectedRoot {
+  readonly path: string
+  readonly directory: boolean
 }
 
-/** Every entry of each tree in `trees`, each name once. */
-async function entriesUnder(trees: readonly string[]): Promise<WalkedEntry[]> {
-  const walked = await Promise.all(trees.map((tree) => entriesAt(tree)))
-  return uniqueByPath(walked.flat())
+/** One protected file: every protected name it has, the names the shell can write, and the names the mask hides. */
+interface ProtectedFile {
+  readonly nlink: bigint
+  readonly names: Set<string>
+  readonly masked: Set<string>
+  readonly writable: Set<string>
+  holdsState: boolean
+}
+
+/** The entries one check has read so far, shared by every tree of the check. */
+interface WalkBudget {
+  walked: number
+  readonly limit: number
 }
 
 /** The device and inode that identify one file, so two names for one file share a key. */
@@ -63,92 +77,226 @@ function inodeKey(stats: BigIntStats): string {
   return `${stats.dev}:${stats.ino}`
 }
 
-/** The refusal for a checkout file that is a second name for a file of protected state, or undefined when none is. */
-function checkoutLinkRefusal(
-  checkoutEntries: readonly WalkedEntry[],
-  protectedEntries: readonly WalkedEntry[],
-): string | undefined {
-  const linked = checkoutEntries.filter((entry) => entry.stats.nlink > 1n)
-  if (linked.length === 0) {
-    return undefined
+/** The roots that are not inside another root, each once: a tree reached through its enclosing root is not walked twice. */
+function outermost(paths: readonly string[]): string[] {
+  const unique = [...new Set(paths)]
+  return unique.filter((path) => !unique.some((other) => other !== path && inPathTree(path, other)))
+}
+
+/**
+ * Visits every regular file at or under `root`, judged by its own name: a directory is read, a symbolic link is never
+ * followed, and an entry that vanishes during the walk is skipped. Entry types come from the directory listing, so only
+ * a regular file is stat'ed. A tree under an excluded path is not visited. An unreadable directory throws, so the caller
+ * refuses the start rather than judge a tree it could not see.
+ */
+async function scanTree(
+  root: string,
+  excluded: readonly string[],
+  budget: WalkBudget,
+  visit: (path: string, stats: BigIntStats) => void,
+): Promise<void> {
+  const rootStats = await unlessMissing(lstat(root, { bigint: true }))
+  if (rootStats === undefined) {
+    return
   }
-  const namesByInode = new Map<string, string[]>()
-  for (const { path, stats } of linked) {
+  if (!rootStats.isDirectory()) {
+    if (rootStats.isFile()) {
+      visit(root, rootStats)
+    }
+    return
+  }
+  const scan: ScanContext = { excluded, budget, pending: [root], visit }
+  await repeatSequentially<void>(async () => {
+    const dir = scan.pending.pop()
+    if (dir === undefined) {
+      return
+    }
+    await scanDirectory(dir, scan)
+    return REPEAT
+  })
+}
+
+/** One walk's state: the trees it skips, its shared budget, the directories still to read and its visitor. */
+interface ScanContext {
+  readonly excluded: readonly string[]
+  readonly budget: WalkBudget
+  readonly pending: string[]
+  readonly visit: (path: string, stats: BigIntStats) => void
+}
+
+/**
+ * Reads one directory: its subdirectories join `pending`, and its regular files are stat'ed in bounded batches and
+ * visited. The entries count against the budget before any of them is stat'ed.
+ */
+async function scanDirectory(dir: string, scan: ScanContext): Promise<void> {
+  const entries = await unlessMissing(readdir(dir, { withFileTypes: true }), [] as Dirent[])
+  scan.budget.walked += entries.length
+  if (scan.budget.walked > scan.budget.limit) {
+    throw new Error(`the trees hold more than ${scan.budget.limit} entries`)
+  }
+  const kept = entries
+    .map((entry) => ({ entry, path: join(dir, entry.name) }))
+    .filter(({ path }) => !scan.excluded.some((tree) => inPathTree(path, tree)))
+  for (const { entry, path } of kept) {
+    if (entry.isDirectory()) {
+      scan.pending.push(path)
+    }
+  }
+  const files = kept.filter(({ entry }) => entry.isFile()).map(({ path }) => path)
+  const stats = await mapBounded(files, MAX_CONCURRENT_STATS, (path) =>
+    unlessMissing(lstat(path, { bigint: true })),
+  )
+  stats.forEach((entry, index) => {
+    const path = files[index]
+    if (path !== undefined && entry?.isFile()) {
+      scan.visit(path, entry)
+    }
+  })
+}
+
+/** The protected paths that exist, each with its kind; a missing path has no names and hides nothing. */
+async function protectedRoots(paths: readonly string[]): Promise<ProtectedRoot[]> {
+  const stats = await Promise.all(
+    [...new Set(paths)].map((path) => unlessMissing(lstat(path, { bigint: true }))),
+  )
+  return [...new Set(paths)].flatMap((path, index) => {
+    const entry = stats[index]
+    return entry === undefined ? [] : [{ path, directory: entry.isDirectory() }]
+  })
+}
+
+/**
+ * Whether the shell hides `path` behind a protected root. A file root hides its own path. A directory root that does
+ * not hold the checkout or its Git directory is applied after the binds, so it hides its whole tree. A directory root
+ * that holds one is applied before them, so only what a bind re-exposes (`exposed`) stays visible.
+ */
+function isMasked(
+  path: string,
+  roots: readonly ProtectedRoot[],
+  roleTrees: readonly string[],
+  exposed: readonly string[],
+): boolean {
+  return roots.some((root) => {
+    if (!root.directory) {
+      return path === root.path
+    }
+    if (!inPathTree(path, root.path)) {
+      return false
+    }
+    if (!roleTrees.some((tree) => inPathTree(tree, root.path))) {
+      return true
+    }
+    return !exposed.some((tree) => inPathTree(path, tree))
+  })
+}
+
+/**
+ * Walks the protected roots and records every protected file by inode: its names, which of them the mask hides, and
+ * whether it is role state.
+ */
+async function protectedFiles(
+  roots: readonly ProtectedRoot[],
+  check: LinkCheck,
+  exposed: readonly string[],
+  budget: WalkBudget,
+): Promise<Map<string, ProtectedFile>> {
+  const files = new Map<string, ProtectedFile>()
+  const record = (path: string, stats: BigIntStats): void => {
     const key = inodeKey(stats)
-    namesByInode.set(key, [...(namesByInode.get(key) ?? []), path])
+    const file: ProtectedFile = files.get(key) ?? {
+      nlink: stats.nlink,
+      names: new Set<string>(),
+      masked: new Set<string>(),
+      writable: new Set<string>(),
+      holdsState: false,
+    }
+    file.names.add(path)
+    if (isMasked(path, roots, check.roleTrees, exposed)) {
+      file.masked.add(path)
+    }
+    file.holdsState ||= check.stateTrees.some((tree) => inPathTree(path, tree))
+    files.set(key, file)
   }
-  for (const { path, stats } of protectedEntries) {
-    const names = namesByInode.get(inodeKey(stats))
-    if (names !== undefined && !names.includes(path)) {
+  await forEachSequentially(roots, (root) => scanTree(root.path, [], budget, record))
+  return files
+}
+
+/**
+ * Records, for each protected file, every name in a writable tree. The shell never reaches a file mask's own path or
+ * the tree of a directory mask that holds no role tree, so those are not walked; a writable tree is walked wholly.
+ */
+async function writableNames(
+  roots: readonly ProtectedRoot[],
+  check: LinkCheck,
+  files: ReadonlyMap<string, ProtectedFile>,
+  budget: WalkBudget,
+): Promise<void> {
+  const hiddenTrees = roots
+    .filter(
+      (root) => root.directory && !check.roleTrees.some((tree) => inPathTree(tree, root.path)),
+    )
+    .map((root) => root.path)
+  const fileRoots = new Set(roots.filter((root) => !root.directory).map((root) => root.path))
+  const excluded = [...check.unwritableTrees, ...hiddenTrees]
+  await forEachSequentially(outermost(check.writableTrees), (root) =>
+    scanTree(root, excluded, budget, (path, stats) => {
+      const file = files.get(inodeKey(stats))
+      if (file !== undefined && !fileRoots.has(path)) {
+        file.writable.add(path)
+      }
+    }),
+  )
+}
+
+/**
+ * The refusal the check gives, or undefined when no writable name reaches a file the mask hides, and no file of role
+ * state has a name the check cannot see.
+ */
+function linkVerdict(files: ReadonlyMap<string, ProtectedFile>): string | undefined {
+  for (const file of files.values()) {
+    const [reachable] = file.writable
+    const outside = [...file.writable].some((path) => !file.names.has(path))
+    if (reachable !== undefined && (file.masked.size > 0 || (file.holdsState && outside))) {
       return asRefusal(
-        `${names[0]} and ${path} are two names for one file, and ${path} holds role state, so the role does not start; replace the checkout name with a copy`,
+        `${reachable} is a second name for a protected file, so the role does not start; remove the name`,
+      )
+    }
+  }
+  for (const file of files.values()) {
+    const seen = new Set([...file.names, ...file.writable]).size
+    if (file.holdsState && file.nlink > BigInt(seen)) {
+      return asRefusal(
+        `a file of role state has ${file.nlink} names, but the check can see only ${seen} of them, so the role does not start; remove the extra name`,
       )
     }
   }
   return undefined
 }
 
-/**
- * The refusal for a file of protected state with a name the check cannot see: its link count exceeds the names the
- * checkout and the protected trees hold for its inode. Such a name lies outside everything walked, in a writable
- * tree the role's shell can reach, so the start is refused.
- */
-function stateLinkRefusal(
-  visible: readonly WalkedEntry[],
-  stateEntries: readonly WalkedEntry[],
-): string | undefined {
-  const namesSeen = new Map<string, number>()
-  for (const { stats } of visible) {
-    const key = inodeKey(stats)
-    namesSeen.set(key, (namesSeen.get(key) ?? 0) + 1)
-  }
-  for (const { path, stats } of stateEntries) {
-    if (stats.nlink > 1n && BigInt(namesSeen.get(inodeKey(stats)) ?? 0) < stats.nlink) {
-      return asRefusal(
-        `${path} holds role state and has ${stats.nlink} names, but the check can see only ${namesSeen.get(inodeKey(stats)) ?? 0} of them, so another name outside the checkout and protected state could reach it; the role does not start; remove the extra name`,
-      )
-    }
-  }
-  return undefined
+/** The refusal the check gives, or undefined when the start may proceed. */
+async function linkRefusal(check: LinkCheck): Promise<string | undefined> {
+  const budget: WalkBudget = { walked: 0, limit: check.maxEntries ?? MAX_LINK_CHECK_ENTRIES }
+  const roots = await protectedRoots(check.protectedPaths)
+  const exposed = [
+    ...check.roleTrees,
+    ...(check.boundTrees ?? []),
+    ...check.writableTrees,
+    ...check.unwritableTrees,
+  ]
+  const files = await protectedFiles(roots, check, exposed, budget)
+  await writableNames(roots, check, files, budget)
+  return linkVerdict(files)
 }
 
 /**
- * The refusal the start gets, or undefined when the checkout and the protected state hold no second name a role could
- * reach. `checkout` is the role's canonical checkout, `protectedPaths` the canonical protected trees the role is masked
- * from, and `stateTrees` the subset of them that holds role state (the rest, such as the plugin's code, are checked
- * only for names inside the checkout). Nothing is written, so a refused role leaves no state behind.
+ * The refusal the start gets, or undefined when no writable name reaches protected state and no file of role state has
+ * a name the check cannot see. Nothing is written, so a refused role leaves no state behind. A walk that cannot be
+ * completed (an unreadable tree, or more entries than the bound) refuses the start as unchecked, plainly, and never
+ * reads as clear.
  */
-async function linkRefusal(
-  checkout: string,
-  protectedPaths: readonly string[],
-  stateTrees: readonly string[],
-): Promise<string | undefined> {
-  const others = protectedPaths.filter((path) => !stateTrees.includes(path))
-  const [checkoutEntries, stateEntries, otherEntries] = await Promise.all([
-    entriesAt(checkout),
-    entriesUnder(stateTrees),
-    entriesUnder(others),
-  ])
-  const protectedEntries = uniqueByPath([...stateEntries, ...otherEntries])
-  const checkoutRefusal = checkoutLinkRefusal(checkoutEntries, protectedEntries)
-  if (checkoutRefusal !== undefined) {
-    return checkoutRefusal
-  }
-  return stateLinkRefusal(uniqueByPath([...checkoutEntries, ...protectedEntries]), stateEntries)
-}
-
-/**
- * The refusal for a checkout that holds a second name for a file of protected state, or for protected state that
- * has a name outside the checkout and the protected trees, or undefined when neither is so. See {@link linkRefusal}
- * for the arguments. Walk errors are made plain, and an unreadable tree refuses the start as unchecked.
- */
-export async function hardLinkRefusal(
-  checkout: string,
-  protectedPaths: readonly string[],
-  stateTrees: readonly string[],
-): Promise<string | undefined> {
+export async function hardLinkRefusal(check: LinkCheck): Promise<string | undefined> {
   try {
-    return await linkRefusal(checkout, protectedPaths, stateTrees)
+    return await linkRefusal(check)
   } catch (error) {
     throw new Error(
       asRefusal(
