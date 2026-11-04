@@ -1,0 +1,64 @@
+import { expect, test } from "bun:test"
+import { resolvedRoleModel } from "../src/factoryContext.ts"
+import { roleTurnOptions } from "../src/factoryRoleSessions.ts"
+import { implementingArchitectRules } from "../src/factoryRoles.ts"
+import type { FactoryConfig } from "../src/types.ts"
+import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
+
+test("the pinned orchestrator model is returned unchanged", () => {
+  const config = { models: { orchestrator: "test/orchestrator-model#high" } } as FactoryConfig
+  expect(resolvedRoleModel(config, "orchestrator")).toBe("test/orchestrator-model#high")
+})
+
+test("an unresolved orchestrator model refuses instead of passing an empty reference", () => {
+  const refusal =
+    "refused: the orchestrator model was not resolved before dispatch; a role never falls back to a catalog default"
+  expect(() => resolvedRoleModel({ models: {} } as FactoryConfig, "orchestrator")).toThrow(refusal)
+  expect(() =>
+    resolvedRoleModel({ models: { orchestrator: "" } } as FactoryConfig, "orchestrator"),
+  ).toThrow(refusal)
+})
+
+test("role turn options carry the configured retry policy and exactly the given signal", () => {
+  const deps = { config: { agentRetries: 2, agentRetryBackoffMs: 50 } as FactoryConfig }
+  const controller = new AbortController()
+  expect(roleTurnOptions(deps, controller.signal)).toEqual({
+    retries: 2,
+    backoffMs: 50,
+    signal: controller.signal,
+  })
+  // An absent scope signal must stay absent rather than fall back to another source.
+  expect(roleTurnOptions(deps, undefined).signal).toBeUndefined()
+})
+
+test("read-only architects keep verification authority but every side effect is denied after it", () => {
+  const rules = readOnlyArchitectRules()
+  expect(rules[0]).toEqual({ action: "*", resource: "*", effect: "allow" })
+  // Later rules override the allow-all, so each denial must follow it.
+  expect(rules.slice(1)).toEqual(
+    [
+      "edit",
+      "subagent",
+      "makina_implement",
+      "makina_repair",
+      "makina_repair_feedback",
+      "makina_task",
+      "makina_plan",
+      "makina_config",
+    ]
+      .map((action) => ({ action, resource: "*", effect: "deny" as const }))
+      // Last of all, nothing outside the reviewed checkout is reached.
+      .concat([{ action: "external_directory", resource: "*", effect: "deny" }]),
+  )
+  expect(READ_ONLY_ARCHITECT_DENIED_ACTIONS).toHaveLength(rules.length - 2)
+})
+
+test("implementing architects keep edit authority but never start nested lifecycle runs", () => {
+  expect(implementingArchitectRules()).toEqual([
+    { action: "*", resource: "*", effect: "allow" },
+    ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
+      (action) => ({ action, resource: "*", effect: "deny" as const }),
+    ),
+    { action: "external_directory", resource: "*", effect: "deny" },
+  ])
+})

@@ -1,0 +1,106 @@
+import { expect, test } from "bun:test"
+import { readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { loadCheckpoint } from "../src/checkpoint.ts"
+import { gitOk, shortOid } from "../src/git.ts"
+import {
+  ORCHESTRATOR_WORKTREE,
+  PLAN_RECORD_PATH,
+  REQUIRED_DELEGATE,
+  registerFactoryE2eHooks,
+} from "./factoryE2eFixtures.ts"
+import { harness } from "./factoryE2eHarness.ts"
+import { ACCEPT, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import { SHOW_UNTRACKED_FILES_KEY } from "./factoryE2eTaskHelpers.ts"
+
+registerFactoryE2eHooks()
+
+test.each([
+  { name: "untracked", command: `printf forged > ${PLAN_RECORD_PATH}/FORGED.md` },
+  {
+    name: "self-ignoring",
+    command: `printf '*\\n' > ${PLAN_RECORD_PATH}/.gitignore && printf forged > ${PLAN_RECORD_PATH}/FORGED.md`,
+  },
+])(
+  "a task gate's $name plan-record file is refused even when status hides untracked files",
+  async ({ name, command }) => {
+    const h = await harness(`hidden-record-gate-${name}`, "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    // A user's status.showUntrackedFiles=no must not hide a gate-created record from the refusal.
+    await gitOk(h.root, ["config", SHOW_UNTRACKED_FILES_KEY, "no"])
+    h.config.gates = [{ name: "record-addition", scope: "task", command }]
+    expect(await h.run()).toContain("Task gate changed the approved plan record")
+    expect(h.api.created.some((entry) => String(entry.title).startsWith("Reviewer:"))).toBe(false)
+  },
+)
+
+test("task edits between accepted review and landing cannot bypass verification", async () => {
+  const h = await harness("late-task-edit", "true", {
+    orchestrate: async ({ prompt }) => {
+      if (prompt.includes("# Current stage\nland")) {
+        const worktree = ORCHESTRATOR_WORKTREE.exec(prompt)?.[1]
+        if (!worktree) {
+          throw new Error("Missing task worktree in orchestration fixture")
+        }
+        await writeFile(join(worktree, "src/mathmod.ts"), "late unverified edit\n")
+      }
+      return JSON.stringify({ role: REQUIRED_DELEGATE.exec(prompt)?.[1] ?? "developer" })
+    },
+    develop: DEVELOP,
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toContain("Task checkout changed after review")
+  expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+})
+
+test.each(["user plan edit", "advanced base", "switched branch"])(
+  "landing preserves the checkout when implementation encounters a %s",
+  async (kind) => {
+    const h = await harness(`base-changed-${kind.replaceAll(" ", "-")}`, "true", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: async () => {
+        if (kind === "user plan edit") {
+          await writeFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "User edit: preserve me.\n")
+        } else if (kind === "advanced base") {
+          await gitOk(h.root, ["commit", "--allow-empty", "-qm", "test: user advanced base"])
+        } else {
+          await gitOk(h.root, ["switch", "-c", "user-branch"])
+        }
+        return verdictReply("ACCEPT")
+      },
+    })
+    const refusal = await h.run().catch((error: unknown) => String(error))
+    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
+    if (!checkpoint) {
+      throw new Error("missing fixture checkpoint")
+    }
+    const refusals: Record<string, string> = {
+      "user plan edit": `refused: base checkout ${h.root} has uncommitted changes`,
+      "advanced base": `refused: main moved from the run's base ${shortOid(checkpoint.base)} to `,
+      "switched branch": `refused: base checkout ${h.root} is on branch user-branch, not main`,
+    }
+    const expected = refusals[kind] ?? `unknown landing-base case ${kind}`
+    expect(refusal).toContain(expected)
+    expect(refusal).toContain("preserving user work and the unlanded plan branch")
+    expect(checkpoint.failureReason).toContain(expected)
+    if (kind === "user plan edit") {
+      expect(await readFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "utf8")).toBe(
+        "User edit: preserve me.\n",
+      )
+    }
+    if (kind === "advanced base") {
+      expect(await gitOk(h.root, ["log", "-1", "--format=%s"])).toContain("user advanced base")
+    }
+    if (kind === "switched branch") {
+      expect(await gitOk(h.root, ["branch", "--show-current"])).toBe("user-branch\n")
+    }
+    expect(checkpoint.phase).toBe("failed")
+    expect(Object.values(checkpoint.tasks).every((task) => task.stage === "done")).toBe(true)
+    expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
+  },
+)
