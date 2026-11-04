@@ -311,7 +311,11 @@ test("config tool refuses untyped values that would inject TOML tables", async (
   expect(accepted.config.gates).toEqual([{ name: "true", command: "true" }])
 })
 
-type SessionMoveInput = { [SESSION_ID_FIELD]: string; directory: string; delivery: string }
+interface SessionMoveInput {
+  [SESSION_ID_FIELD]: string
+  directory: string
+  delivery: string
+}
 
 async function initCommandFixture(mode = "success") {
   await mkdir(fixtureScratchRoot(), { recursive: true })
@@ -319,7 +323,7 @@ async function initCommandFixture(mode = "success") {
   let directory = root
   const prompts: Record<string, unknown>[] = []
   const notices: Record<string, unknown>[] = []
-  const moves: Record<string, unknown>[] = []
+  const moves: SessionMoveInput[] = []
   const events = moveEvents()
   let pending = ""
   let move: ((input: SessionMoveInput) => Promise<void>) | undefined

@@ -123,7 +123,10 @@ function registerNativeHook(
   name: string,
   callback: HookCallback,
 ) {
-  const callbacks = name === "context" ? contexts : admissions
+  let callbacks = admissions
+  if (name === "context") {
+    callbacks = contexts
+  }
   callbacks.add(callback)
   return Promise.resolve({
     dispose: () => {
