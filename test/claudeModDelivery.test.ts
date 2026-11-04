@@ -148,7 +148,7 @@ test("an apply that rejects is never acked, and the redelivered request is appli
   expect(attempts).toBe(2)
   expect(h.log.replies).toEqual([{ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN }])
   expect(h.log.reports).toEqual([
-    "Makina could not apply a request from Claude Code: prompt not accepted",
+    "Makina could not apply a request from Claude Code: an unexpected error occurred",
   ])
 })
 
@@ -377,7 +377,7 @@ test("a turn step whose facts cannot be read is shown on the transcript and neve
     }),
   ).toBe(true)
   expect(h.logs).toEqual([
-    `${PRODUCT_NAME}: could not update the role model settings: model unavailable`,
+    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
   ])
   expect(h.calls).toEqual([])
 })
@@ -409,10 +409,11 @@ test("a turn-step facts failure is logged once per run of identical failures, ag
     // A macrotask boundary lets the step's post chain settle before the next step reads the state.
     await Bun.sleep(0)
   })
+  // Each failure's raw text is deduplicated, but every line names the failure in the same plain words.
   expect(h.logs).toEqual([
-    `${PRODUCT_NAME}: could not update the role model settings: ${unavailable}`,
-    `${PRODUCT_NAME}: could not update the role model settings: ${unavailable}`,
-    `${PRODUCT_NAME}: could not update the role model settings: ${offline}`,
+    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
+    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
+    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
   ])
 })
 
@@ -445,6 +446,6 @@ test("a report whose redraw throws is submitted once, logged once, and never red
   expect(
     h.logs.filter((line) => line.includes("the dashboard pane and progress band were not redrawn")),
   ).toEqual([
-    `${PRODUCT_NAME}: the dashboard pane and progress band were not redrawn: render host gone`,
+    `${PRODUCT_NAME}: the dashboard pane and progress band were not redrawn: an unexpected error occurred`,
   ])
 })

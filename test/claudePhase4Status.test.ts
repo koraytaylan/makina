@@ -191,9 +191,9 @@ test("a status change reaches the prompt on the mod's next refresh", async () =>
   expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: running · ${BAR}`)
 })
 
-test("a status the engine cannot read is pinned as unavailable with its cause", async () => {
+test("a status the engine cannot read is pinned as unavailable in plain words", async () => {
   const statuses = await pinnedAtStart(() => Promise.reject(new Error("checkpoint is unreadable")))
-  expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: status unavailable: checkpoint is unreadable`)
+  expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: status unavailable: an unexpected error occurred`)
 })
 
 test("a host_status reply without a status line is pinned as unavailable, never as a stale line", async () => {

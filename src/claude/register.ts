@@ -11,7 +11,7 @@
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { PRODUCT_NAME, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
-import { errorMessage, refusalReason } from "../errorMessage.ts"
+import { asRefusal, errorMessage, plainCauseText, refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
@@ -178,7 +178,7 @@ async function runCommandInEngine(
     return {
       ok: false,
       text: printableExcerpt(
-        `${commandLabel(name)} did not reach Claude Code: ${errorMessage(error)}`,
+        `${commandLabel(name)} did not reach Claude Code: ${plainCauseText(error)}`,
         MAX_COMMAND_TEXT_CHARS,
       ),
     }
@@ -216,7 +216,7 @@ async function fetchStatusLine($: ModHookContext): Promise<string> {
     }
     return statusUnavailableLine(refusalReason(reply.message))
   } catch (error) {
-    return statusUnavailableLine(errorMessage(error))
+    return statusUnavailableLine(plainCauseText(error))
   }
 }
 
@@ -330,7 +330,7 @@ async function openDashboardPane($: ModHookContext): Promise<boolean> {
       return false
     }
   } catch (error) {
-    logTranscript($, `dashboard pane did not open: ${reportedText(errorMessage(error))}`)
+    logTranscript($, `dashboard pane did not open: ${plainCauseText(error)}`)
     return false
   }
   await refreshDashboardPane($)
@@ -433,7 +433,7 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
     (error: unknown) => {
       logTranscript(
         $,
-        `lost the connection to Claude Code and stopped: ${reportedText(errorMessage(error))}; reload the plugin to reconnect`,
+        `lost the connection to Claude Code and stopped: ${plainCauseText(error)}; reload the plugin to reconnect`,
       )
     },
   )
@@ -458,7 +458,7 @@ async function settleHeldPoll($: ModHookContext, signal: AbortSignal): Promise<v
       failure = REFUSED_CAUSES[reply.reason]
     }
   } catch (error) {
-    failure = reportedText(errorMessage(error))
+    failure = plainCauseText(error)
   }
   if (failure !== undefined) {
     logTranscript(
@@ -535,7 +535,7 @@ async function redrawAfterDelivery($: ModHookContext, signal: AbortSignal): Prom
   } catch (error) {
     logTranscript(
       $,
-      `the dashboard pane and progress band were not redrawn: ${reportedText(errorMessage(error))}`,
+      `the dashboard pane and progress band were not redrawn: ${plainCauseText(error)}`,
     )
   }
 }
@@ -594,7 +594,9 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
   )
   if (!reply.ok) {
     throw new Error(
-      `${PANE_TITLE} did not record the model and effort: ${REFUSED_CAUSES[reply.reason]}`,
+      asRefusal(
+        `${PANE_TITLE} did not record the model and effort: ${REFUSED_CAUSES[reply.reason]}`,
+      ),
     )
   }
   // A credential that changed during the post belongs to a newer engine, which must be told again.
@@ -620,7 +622,7 @@ function postFactsForStep($: ModHookContext, effort: string | number): void {
           return
         }
         posted.failure = text
-        logTranscript($, `could not update the role model settings: ${reportedText(text)}`)
+        logTranscript($, `could not update the role model settings: ${plainCauseText(error)}`)
       },
     ),
   )
@@ -651,11 +653,13 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
 async function readBridgeToken($: ModHookContext): Promise<string> {
   const token = (await $.fs.read(`${$.plugin.root}/${BRIDGE_TOKEN_RELATIVE_PATH}`)).trim()
   if (token === "") {
-    throw new Error("the Claude Code connection key file is empty")
+    throw new Error(asRefusal("the Claude Code connection key file is empty"))
   }
   if (token.length > MAX_BRIDGE_TOKEN_LENGTH) {
     throw new Error(
-      `the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+      asRefusal(
+        `the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+      ),
     )
   }
   return token

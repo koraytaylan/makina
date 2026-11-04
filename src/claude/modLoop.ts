@@ -12,7 +12,7 @@
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
-import { errorMessage } from "../errorMessage.ts"
+import { errorMessage, plainCauseText } from "../errorMessage.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import { findSequentially, REPEAT, repeatSequentially } from "../sequential.ts"
 import {
@@ -203,7 +203,7 @@ async function applyOnce(
     return { payload: await ports.apply(item) }
   } catch (error) {
     throw new ApplyFailure(
-      `${PANE_TITLE} could not apply a request from Claude Code: ${reportedText(errorMessage(error))}`,
+      `${PANE_TITLE} could not apply a request from Claude Code: ${plainCauseText(error)}`,
       { cause: error },
     )
   }
@@ -215,7 +215,7 @@ function parseReply(raw: unknown): HostReplyResult {
     return parseHostReplyResult(parseToolPayload(raw))
   } catch (error) {
     throw new UnreadableReply(
-      `${PANE_TITLE} could not read a reply from Claude Code: ${reportedText(errorMessage(error))}`,
+      `${PANE_TITLE} could not read a reply from Claude Code: ${plainCauseText(error)}`,
       { cause: error },
     )
   }
@@ -353,7 +353,7 @@ async function recoverFromFailure(
     failures.malformed += 1
     if (failures.malformed === MAX_MALFORMED_POLL_REPLIES) {
       options.ports.report(
-        `Claude Code sent unreadable results too many times in a row: ${reportedText(errorMessage(error))}; reload the plugin to reconnect`,
+        `Claude Code sent unreadable results too many times in a row: ${plainCauseText(error)}; reload the plugin to reconnect`,
       )
       return "malformed"
     }
@@ -372,13 +372,13 @@ async function recoverFromFailure(
     reportFailure(
       options,
       failures,
-      `Claude Code sent a connection result that could not be read: ${reportedText(errorMessage(error))}`,
+      `Claude Code sent a reply that could not be read: ${plainCauseText(error)}`,
     )
   } else {
     reportFailure(
       options,
       failures,
-      `lost the connection to Claude Code and is reconnecting in ${delay} ms: ${reportedText(errorMessage(error))}`,
+      `lost the connection to Claude Code and is reconnecting in ${delay} ms: ${plainCauseText(error)}`,
     )
   }
   await options.ports.sleep(delay, options.signal)

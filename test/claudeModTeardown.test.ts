@@ -56,7 +56,7 @@ test("a failed session-end settle is reported on the transcript", async () => {
     intervalMs: POLL_INTERVAL_MS,
   })
   expect(ctx.logs).toEqual([
-    `${PRODUCT_NAME}: could not close the connection to Claude Code as the session closed: transport gone`,
+    `${PRODUCT_NAME}: could not close the connection to Claude Code as the session closed: an unexpected error occurred`,
   ])
 })
 

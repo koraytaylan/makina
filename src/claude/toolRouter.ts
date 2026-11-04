@@ -4,7 +4,7 @@
  * session's id and signal. Each stdio loop serves through one router, and a full lane is refused at once.
  */
 
-import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal, plainCauseText } from "../errorMessage.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import type { MakinaTool } from "../plugin.ts"
 import { isPlainRecord } from "../record.ts"
@@ -143,7 +143,7 @@ async function statusResult(context: BridgeContext): Promise<HostStatusResult> {
   const queued = context.queue.status(context.commands.list())
   const statusLine = await context
     .readStatus()
-    .catch((error: unknown) => statusUnavailableLine(errorMessage(error)))
+    .catch((error: unknown) => statusUnavailableLine(plainCauseText(error)))
   return { ...queued, statusLine }
 }
 

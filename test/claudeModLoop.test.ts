@@ -13,6 +13,7 @@ import {
   REFUSED_CAUSES,
 } from "../src/claude/modLoop.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
+import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import {
   BRIDGE_TEST_TOKEN,
   CLOSED,
@@ -62,7 +63,7 @@ test("a lost reply is redelivered and re-acked without applying the effect twice
   expect(h.log.applied).toEqual([NOTICE])
   expect(h.log.replies.map((reply) => reply.payload)).toEqual([EFFECT, EFFECT])
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
-  expect(h.log.reports[0]).toContain("socket reset")
+  expect(h.log.reports[0]).toContain(`ms: ${UNEXPECTED_FAILURE_CAUSE}`)
 })
 
 test("a failed effect is never acked and is retried on the next poll", async () => {
@@ -120,7 +121,7 @@ test("a long outage writes one failure line per distinct text, while every failu
   expect(h.log.reports).toEqual(
     [...new Set(delays)].map(
       (delay) =>
-        `lost the connection to Claude Code and is reconnecting in ${delay} ms: transport down`,
+        `lost the connection to Claude Code and is reconnecting in ${delay} ms: ${UNEXPECTED_FAILURE_CAUSE}`,
     ),
   )
 })
@@ -148,8 +149,8 @@ test("a successful cycle starts a new run of failure lines, so a repeat after it
     polls: [new Error("down"), new Error("down"), pollResult([]), new Error("down"), CLOSED],
   })
   expect(await run(h.ports)).toBe("closed")
-  const first = `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: down`
-  const second = `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS * DOUBLING} ms: down`
+  const first = `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: ${UNEXPECTED_FAILURE_CAUSE}`
+  const second = `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS * DOUBLING} ms: ${UNEXPECTED_FAILURE_CAUSE}`
   expect(h.log.reports).toEqual([first, second, first])
 })
 
@@ -245,7 +246,7 @@ test("a request that fails to apply after an answered poll is reported as an app
   })
   expect(await run(h.ports)).toBe("closed")
   expect(h.log.reports).toEqual([
-    "Makina could not apply a request from Claude Code: effect failed",
+    `Makina could not apply a request from Claude Code: ${UNEXPECTED_FAILURE_CAUSE}`,
   ])
   expect(h.log.sleeps).toEqual([BRIDGE_RETRY_BACKOFF_MS])
   expect(h.log.applied).toEqual([NOTICE])
@@ -374,9 +375,9 @@ test("an answered poll that is refused or unreadable is reported as its cause, n
   expect(h.log.reports[0]).toBe(
     `Claude Code refused the connection check: ${REFUSED_CAUSES["invalid-arguments"]}`,
   )
-  expect(
-    h.log.reports[1]?.startsWith("Claude Code sent a connection result that could not be read: "),
-  ).toBe(true)
+  expect(h.log.reports[1]?.startsWith("Claude Code sent a reply that could not be read: ")).toBe(
+    true,
+  )
   expect(h.log.reports[1]).not.toContain("MCP")
   for (const report of h.log.reports) {
     expect(report).not.toContain("lost the connection")
@@ -429,13 +430,13 @@ test("a successor loop sharing the delivery state re-acks an item the first loop
   ])
 })
 
-test("a retry report bounds the failed error's text, so one long error never becomes an unbounded line", async () => {
+test("a retry report names a failure in plain words, never its raw text, however long", async () => {
   const longError = "e".repeat(MAX_REPORTED_ERROR_CHARACTERS * OVER_CAP_FACTOR)
   const h = scriptedPorts({ polls: [new Error(longError), CLOSED] })
   expect(await run(h.ports)).toBe("closed")
   const report = h.log.reports[0] ?? ""
-  expect(report.startsWith("lost the connection to Claude Code and is reconnecting in ")).toBe(true)
-  const detail = report.slice(report.indexOf(": ") + 2)
-  expect(detail.length).toBeLessThanOrEqual(MAX_REPORTED_ERROR_CHARACTERS)
-  expect(detail).toContain("characters omitted")
+  expect(report).toBe(
+    `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: ${UNEXPECTED_FAILURE_CAUSE}`,
+  )
+  expect(report).not.toContain("eeee")
 })
