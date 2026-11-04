@@ -40,6 +40,7 @@ import {
   INIT_COMMAND_TEXT,
   LAND_STRATEGY_CONFIG_KEY,
   PLAN_COMMAND_NAME,
+  PRODUCT_NAME,
   REPAIR_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
@@ -786,7 +787,7 @@ function retainedResumeAdvice(
   } else {
     spent = ` (${attempts} of ${MAX_AUTO_RESUME_ATTEMPTS} reload attempts used)`
   }
-  return `The saved run and its automatic resume are kept${spent}: the next makina load of this repository retries it once the cause above is fixed; to start it now, run ${implementInvocation(toolCalling, planDir)}.`
+  return `The saved run and its automatic resume are kept${spent}: the next ${PRODUCT_NAME} load of this repository retries it once the cause above is fixed; to start it now, run ${implementInvocation(toolCalling, planDir)}.`
 }
 
 /** Advice for an auto-resume that cleared its marker: only a manual start resumes the run. */
@@ -1304,7 +1305,7 @@ function repairRefusedAdmission(
 
 /** The notice for a refused plan whose automatic repair a host unload interrupted before any run was saved. */
 function admissionRepairUnloadedNotice(toolCalling: ToolCalling, planPath: string): string {
-  return `Makina's automatic repair of ${planPath} was interrupted by a host plugin reload before the run started; run ${implementInvocation(toolCalling, planPath)} to repair and start it again.`
+  return `The automatic repair of ${planPath} was interrupted by a host plugin reload before the run started; run ${implementInvocation(toolCalling, planPath)} to repair and start it again.`
 }
 
 /** Admit a repaired run again with its plan and settings reloaded, since the repair may have amended them. */
@@ -1344,7 +1345,7 @@ function failedRunReport(checkpoint: Checkpoint): string {
 
 /** The notice for a failed run whose automatic repair a host unload interrupted. */
 function selfRepairUnloadedNotice(planPath: string): string {
-  return `Makina's automatic repair of ${planPath} was interrupted by a host plugin reload; the next makina load of this repository continues repairing and resuming it.`
+  return `The automatic repair of ${planPath} was interrupted by a host plugin reload; the next ${PRODUCT_NAME} load of this repository continues repairing and resuming it.`
 }
 
 /**
@@ -1401,7 +1402,7 @@ function autoResumePendingNotice(
   } else {
     body = report
   }
-  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; makina keeps an automatic resume pending. If no makina load of this repository follows, run ${implementInvocation(toolCalling, planPath)} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
+  return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; ${PRODUCT_NAME} keeps an automatic resume pending. If no ${PRODUCT_NAME} load of this repository follows, run ${implementInvocation(toolCalling, planPath)} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
 }
 
 /** Why a pending admission was cancelled before the run was admitted. */
@@ -2154,7 +2155,7 @@ async function implementTool(
     if (await selfRepairIsLive(root, deps.plan.slug).catch(() => true)) {
       return failedStart(
         new Error(
-          `refused: makina is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`,
+          `refused: ${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`,
         ),
       )
     }

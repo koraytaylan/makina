@@ -7,6 +7,7 @@
 import process, { env as processEnvironment } from "node:process"
 import { fileURLToPath } from "node:url"
 import { checkoutState } from "../checkoutSnapshot.ts"
+import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
 import { BASH_PROGRAM, shellQuote } from "../execution.ts"
 import { existingCanonicalEntries } from "../existingPaths.ts"
@@ -26,7 +27,6 @@ import {
   sandboxAvailable,
 } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
-import { PANE_TITLE } from "./paneModel.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { ALLOW, decideFileUse, type HookInput, type HookVerdict, refuse } from "./roleFileUse.ts"
 import {
@@ -120,7 +120,7 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
   }
   if (sha256Hex(bytes) !== digest) {
     throw new Error(
-      asRefusal(`role rules file does not match the digest ${PANE_TITLE} sealed it with`),
+      asRefusal(`role rules file does not match the digest ${PRODUCT_NAME} sealed it with`),
     )
   }
   const value = parseJsonText(bytes.toString("utf8"))
