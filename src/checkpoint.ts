@@ -203,7 +203,7 @@ const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
 }
 
 /** Description for a legacy timestamp-only or unreadable stop request; it still stops the run. */
-const UNATTRIBUTED_STOP_SOURCE = "an unrecorded route"
+const UNATTRIBUTED_STOP_SOURCE = "an unidentified source"
 
 /** Prefix shared by every marker-driven stop reason, so the factory recognizes them all. */
 const STOP_REASON_PREFIX = "stop requested from "

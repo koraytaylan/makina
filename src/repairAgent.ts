@@ -438,7 +438,7 @@ function requiredTargetsNotice(targets: readonly string[]): string {
 function repairSpawnNotice(child: string | undefined, toolCalling: ToolCalling): string {
   if (toolCalling === "direct") {
     throw new Error(
-      "refused: this host has no repair feedback route, so no repair orchestrator can be spawned here",
+      "refused: this host has no repair feedback channel, so no repair orchestrator can be spawned here",
     )
   }
   return `A Makina repair orchestrator has been spawned (${child}); it will delegate repairs to an architect and obtain independent read-only validation from another architect. Tell the user that you will update them based on this workflow's verified feedback, then call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repairFeedback)} exactly once. Do not investigate, repair, spawn alternative workers, or start implementation yourself. Relay the host-verified outcome and remaining blockers after the tool completes; an orchestrator or worker's unsupported success claim is not acceptance. Explain plainly whether implementation can continue; do not present partial fixes as success or make the user manage checkpoints, saved baselines, or recovery internals.`

@@ -245,7 +245,7 @@ async function releaseApproval(
   await runCleanupSteps(
     [
       ["remove approval lock", () => rm(lockPath(repository, token), { force: true })],
-      ["remove stop marker", () => rm(approvalStopPath(repository, token), { force: true })],
+      ["remove stop request", () => rm(approvalStopPath(repository, token), { force: true })],
     ],
     onCleanupFailure,
   )

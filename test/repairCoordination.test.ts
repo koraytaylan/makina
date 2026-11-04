@@ -31,7 +31,7 @@ test("a Code Mode repair orchestrator keeps naming the permission-named task too
 
 test("the spawn notice names the Code Mode repair feedback tool, and the direct host is refused rather than given a tool it lacks", () => {
   expect(() => repairSpawnNotice("child-1", "direct")).toThrow(
-    "refused: this host has no repair feedback route, so no repair orchestrator can be spawned here",
+    "refused: this host has no repair feedback channel, so no repair orchestrator can be spawned here",
   )
   expect(repairSpawnNotice("child-1", "code-mode")).toContain(
     "then call makina_repair_feedback exactly once.",
