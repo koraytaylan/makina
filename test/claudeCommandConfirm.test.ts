@@ -99,7 +99,7 @@ async function liveApprovalSession(
   })
 }
 
-test("the /makina-model-reset catalog description and its dialog question state one reset scope", async () => {
+test(`the /${MODEL_RESET_COMMAND_NAME} catalog description and its dialog question state one reset scope`, async () => {
   const reset = CLAUDE_COMMAND_CATALOG.find((spec) => spec.name === MODEL_RESET_COMMAND_NAME)
   expect(reset?.description).toBe(
     "Remove every role model override so all roles inherit the main chat model.",
@@ -119,7 +119,7 @@ test("the /makina-model-reset catalog description and its dialog question state 
   ])
 })
 
-test("the /makina-stop catalog description and its dialog question state one stop scope", async () => {
+test(`the /${STOP_COMMAND_NAME} catalog description and its dialog question state one stop scope`, async () => {
   const stop = CLAUDE_COMMAND_CATALOG.find((spec) => spec.name === STOP_COMMAND_NAME)
   expect(stop?.description).toBe(
     "Stop every live Makina run and plan approval in this checkout, and abort this session's turn.",

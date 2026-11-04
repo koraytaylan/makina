@@ -35,7 +35,7 @@ test(`the stop-plan description names the /${STOP_COMMAND_NAME} confirmation of 
   expect(CONFIRM_FLAG).toBe("--yes")
 })
 
-test("the stop-plan description and the /makina-stop catalog entry state one scope, as rendered", () => {
+test(`the stop-plan description and the /${STOP_COMMAND_NAME} catalog entry state one scope, as rendered`, () => {
   expect(STOP_PLAN_DESCRIPTION).toBe(
     "Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; use /makina-stop to stop every live Makina run and plan approval in this checkout, confirmed",
   )
