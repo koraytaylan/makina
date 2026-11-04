@@ -96,11 +96,10 @@ import {
   type PromptOptions,
   promptAndExtract,
   roleMilestone,
-  SessionTurnError,
   type SpawnOptions,
-  TransientError,
   taskRoleApi,
 } from "./sessions.ts"
+import { SessionTurnError } from "./sessionTurnError.ts"
 import {
   driveTaskOrchestrator,
   finishTaskOrchestrator,
@@ -113,6 +112,7 @@ import {
 } from "./taskOrchestrator.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 import { unclaimedChanges } from "./touchClaims.ts"
+import { TransientError } from "./transientError.ts"
 import {
   DEFAULT_FINDING_SEVERITY,
   type DeveloperFailure,

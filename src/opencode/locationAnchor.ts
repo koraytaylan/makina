@@ -16,12 +16,12 @@ import { errorMessage } from "../errorMessage.ts"
 import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
 import { isPlainRecord } from "../record.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
+import { SessionInterruptedError } from "../sessionInterruptedError.ts"
 import type { SessionSpec } from "../sessionShapes.ts"
 import {
   boundedHostRequest,
   HOST_REQUEST_TIMEOUT_MS,
   type SessionApi,
-  SessionInterruptedError,
   TURN_INTERRUPTED_MESSAGE,
 } from "../sessions.ts"
 

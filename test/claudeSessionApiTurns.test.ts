@@ -5,8 +5,9 @@ import { ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { isRecoverableRoleSession } from "../src/factoryContext.ts"
+import { SessionLostError } from "../src/sessionLostError.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
-import { isSessionLostError, SessionLostError } from "../src/sessions.ts"
+import { isSessionLostError } from "../src/sessions.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import {
   assistant,

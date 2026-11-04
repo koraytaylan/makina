@@ -11,7 +11,9 @@ import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { SessionInterruptedError, SessionTurnError, TransientError } from "./sessions.ts"
+import { SessionInterruptedError } from "./sessionInterruptedError.ts"
+import { SessionTurnError } from "./sessionTurnError.ts"
+import { TransientError } from "./transientError.ts"
 
 /** Earlier attempts quoted in a repair request; older ones are summarized by count. */
 const MAX_QUOTED_ATTEMPTS = 5

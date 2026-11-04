@@ -62,7 +62,9 @@ import {
   integrationFinalReviewPacket,
   verdictRetryPacket,
 } from "./prompts.ts"
-import { roleMilestone, SessionNoReplyError, SessionTransportError } from "./sessions.ts"
+import { SessionNoReplyError } from "./sessionNoReplyError.ts"
+import { roleMilestone } from "./sessions.ts"
+import { SessionTransportError } from "./sessionTransportError.ts"
 import { sha256Hex } from "./sha256.ts"
 import type { Checkpoint, Finding, Gate, IntegrationProgress, Plan, Verdict } from "./types.ts"
 import { readOnlyArchitectRules } from "./verification.ts"

@@ -11,12 +11,10 @@ import {
   type SelfRepairOptions,
   selfRepairInstructions,
 } from "../src/selfRepair.ts"
-import {
-  SessionInterruptedError,
-  SessionNoReplyError,
-  SessionTransportError,
-  SessionTurnError,
-} from "../src/sessions.ts"
+import { SessionInterruptedError } from "../src/sessionInterruptedError.ts"
+import { SessionNoReplyError } from "../src/sessionNoReplyError.ts"
+import { SessionTransportError } from "../src/sessionTransportError.ts"
+import { SessionTurnError } from "../src/sessionTurnError.ts"
 
 const PLAN = "docs/plans/0001-result"
 /** Earlier attempts the repair request quotes in full. */

@@ -31,13 +31,11 @@ import { gitOk } from "../src/git.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import { parentAbortCause } from "../src/runControl.ts"
+import { SessionLostError } from "../src/sessionLostError.ts"
+import { SessionNoReplyError } from "../src/sessionNoReplyError.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
-import {
-  type SessionApi,
-  SessionLostError,
-  SessionNoReplyError,
-  SessionTurnError,
-} from "../src/sessions.ts"
+import type { SessionApi } from "../src/sessions.ts"
+import { SessionTurnError } from "../src/sessionTurnError.ts"
 import type { Checkpoint, FactoryConfig, Plan } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"

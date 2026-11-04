@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { SessionLostError, SessionTurnError } from "../src/sessions.ts"
+import { SessionLostError } from "../src/sessionLostError.ts"
+import { SessionTurnError } from "../src/sessionTurnError.ts"
 import { classifyWorkerError, classifyWorkerReply, failureSummary } from "../src/taskRun.ts"
 import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
 

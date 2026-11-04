@@ -29,8 +29,14 @@ import { configuredModelRefusal } from "./feasibility.ts"
 import { repositoryRoot } from "./git.ts"
 import { checkoutOnlyVariables, confinesToCheckout, readableTreeRules } from "./roleCheckoutOnly.ts"
 import { executionPathVariables } from "./runShell.ts"
+import { SessionInterruptedError } from "./sessionInterruptedError.ts"
+import { SessionLostError } from "./sessionLostError.ts"
+import { SessionNoReplyError } from "./sessionNoReplyError.ts"
 import type { ModelGrammar, SessionInfo, SessionSpec, TranscriptMessage } from "./sessionShapes.ts"
+import { SessionTransportError } from "./sessionTransportError.ts"
+import { SessionTurnError } from "./sessionTurnError.ts"
 import { newMessageTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
+import { TransientError } from "./transientError.ts"
 import type { Gate, PermissionRule } from "./types.ts"
 import { bindVerification, clearVerification } from "./verification.ts"
 
@@ -240,41 +246,6 @@ async function admitSessionPrompt(
   await boundedHostRequest((signal) => api.prompt(input, { signal }), timeoutMs)
 }
 
-/**
- * Base class for session delivery failures: bounded host-request timeouts,
- * unconfirmed interruption, retries exhausted without a usable reply, and the
- * failed-turn, lost-session, no-reply and interrupted subclasses that
- * distinguish terminal from fresh-session-recoverable outcomes.
- */
-class TransientError extends Error {}
-
-/** An explicit failed host/model turn: preserve its diagnostic without re-observing or resubmitting it. */
-class SessionTurnError extends TransientError {}
-
-/**
- * A bound role session no longer exists (the host deleted or replaced it).
- * Retrying the same conversation cannot recover it; the owning stage must
- * retry with a fresh role session instead.
- */
-class SessionLostError extends TransientError {}
-
-/**
- * A bound session stayed alive but never delivered a terminal assistant reply
- * after the configured observation retries. The conversation may still be
- * mid-tool-call, so the owning stage retries in a fresh session instead of
- * failing the whole run.
- */
-class SessionNoReplyError extends TransientError {}
-
-/**
- * A turn the provider connection failed before the model answered (DNS,
- * connect or reset, after the host's own retries). It stays a failed turn of
- * that conversation, never resubmitted there, but the owning stage restarts in
- * a fresh role session within the bounded session-recovery budget instead of
- * charging the role's attempt.
- */
-class SessionTransportError extends SessionTurnError {}
-
 /** The host error type of a provider connection failure. */
 const PROVIDER_TRANSPORT_ERROR_TYPE = "provider.transport"
 
@@ -290,9 +261,6 @@ function failedTurnError(error: unknown): SessionTurnError {
   }
   return new SessionTurnError(message)
 }
-
-/** A session turn the host cancellation interrupted: fallout of a stop, not a role failure. */
-class SessionInterruptedError extends TransientError {}
 
 /**
  * Host diagnostic shapes that mean the session itself is gone, never a generic 404.
@@ -1589,17 +1557,11 @@ export {
   resolveRoleModels,
   roleMilestone,
   SESSION_NOT_FOUND_CODE,
-  SessionInterruptedError,
-  SessionLostError,
-  SessionNoReplyError,
-  SessionTransportError,
-  SessionTurnError,
   selectedSessionModel,
   sessionCheckoutRoot,
   sessionLocation,
   spawnSession,
   startActivityHeartbeat,
-  TransientError,
   TURN_INTERRUPTED_MESSAGE,
   takeActivityWarnings,
   taskRoleApi,

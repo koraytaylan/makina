@@ -12,6 +12,8 @@ import {
 } from "../src/externalKeys.ts"
 import { isRecoverableRoleSession } from "../src/factoryContext.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
+import { SessionLostError } from "../src/sessionLostError.ts"
+import { SessionNoReplyError } from "../src/sessionNoReplyError.ts"
 import type { SessionInfo, TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
 import {
   COMPACTED_REPORT_REQUEST,
@@ -25,10 +27,6 @@ import {
   resolveRoleModels,
   roleMilestone,
   type SessionApi,
-  SessionLostError,
-  SessionNoReplyError,
-  SessionTransportError,
-  SessionTurnError,
   selectedSessionModel,
   sessionCheckoutRoot,
   sessionLocation,
@@ -37,6 +35,8 @@ import {
   takeActivityWarnings,
   taskRoleApi,
 } from "../src/sessions.ts"
+import { SessionTransportError } from "../src/sessionTransportError.ts"
+import { SessionTurnError } from "../src/sessionTurnError.ts"
 import type { TokenTotals } from "../src/tokenUsage.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
 
