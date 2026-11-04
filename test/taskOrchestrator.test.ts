@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { commitAll, gitOk, revParse, statusClean } from "../src/git.ts"
 import { startStopMonitor } from "../src/runControl.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
@@ -52,10 +53,10 @@ function fixture(
   model: (text: string, sessionId: string) => Promise<string> | string,
   worktree = "/owned/worktree",
 ) {
-  const prompts: Array<{ sessionID: string; text: string }> = []
+  const prompts: Array<{ [SESSION_ID_FIELD]: string; text: string }> = []
   const created: Record<string, unknown>[] = []
   const notices: Record<string, unknown>[] = []
-  const titles: Array<{ sessionID: string; title: string }> = []
+  const titles: Array<{ [SESSION_ID_FIELD]: string; title: string }> = []
   const interrupted: string[] = []
   const messages = new Map<string, TranscriptMessage[]>()
   const api = retainingSessionApi(worktree, {
@@ -99,7 +100,7 @@ function taskFor(api: SessionApi): TaskOrchestrator {
     brief: "Approved task and proof; work only in /owned/worktree.",
     worktree: "/owned/worktree",
     spawn: {
-      parentID: "main",
+      [PARENT_ID_KEY]: "main",
       title: "Task orchestrator: 0101-add-result",
       directory: "/stable/repository",
       model: "test/main#high",
@@ -385,7 +386,7 @@ test.each([
   {},
   { action: "land" },
   { action: "advance", instructions: 1 },
-  { action: "advance", sessionID: "some-other-task" },
+  { action: "advance", [SESSION_ID_FIELD]: "some-other-task" },
   { action: "advance", instructions: "x".repeat(OVERSIZED_INSTRUCTIONS) },
 ])("invalid task requests fail closed: %j", async (input) => {
   let advances = 0

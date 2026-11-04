@@ -5,6 +5,7 @@ import type { DialogSelectOptions, KeymapCommand, ToastOptions } from "@opencode
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { CONFIG_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
 import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "../src/config.ts"
+import { MODEL_ID_KEY, PROVIDER_ID_KEY } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { INHERIT_MODEL } from "../src/modelPicker.ts"
 import { READABLE_TOAST_DURATION_MS } from "../src/opencode/tuiCommand.ts"
@@ -13,17 +14,23 @@ import { scratchDirectories } from "./execution.ts"
 
 /** The capitalized role name every picker title and toast shows. */
 const roleLabel = (role: ModelRole) => role.charAt(0).toUpperCase() + role.slice(1)
-const CHAT_MODEL = { providerID: "example", modelID: "chat", variant: "high" }
+const CHAT_MODEL = { [PROVIDER_ID_KEY]: "example", [MODEL_ID_KEY]: "chat", variant: "high" }
 const CATALOG = [
-  { providerID: "example", id: "small", name: "Small Model", enabled: true, variants: [] },
+  { [PROVIDER_ID_KEY]: "example", id: "small", name: "Small Model", enabled: true, variants: [] },
   {
-    providerID: "openai",
+    [PROVIDER_ID_KEY]: "openai",
     id: "team/large",
     name: "Large Model",
     enabled: true,
     variants: [{ id: "low" }, { id: "high" }],
   },
-  { providerID: "example", id: "disabled", name: "Disabled Model", enabled: false, variants: [] },
+  {
+    [PROVIDER_ID_KEY]: "example",
+    id: "disabled",
+    name: "Disabled Model",
+    enabled: false,
+    variants: [],
+  },
 ]
 const WITH_MODELS = `base_branch = "main"
 [models]
@@ -203,7 +210,7 @@ test("creates a models table for a model without variants", async () => {
 test("saves a model id containing a provider tag such as ':'", async () => {
   const catalog = [
     {
-      providerID: "ollama-cloud",
+      [PROVIDER_ID_KEY]: "ollama-cloud",
       id: "deepseek-v4.1-flash:1017",
       name: "DeepSeek Flash",
       enabled: true,
@@ -219,7 +226,7 @@ test("saves a model id containing a provider tag such as ':'", async () => {
 
 test("orders picker options by code unit regardless of the host locale", async () => {
   const model = (providerId: string, id: string, name: string) => ({
-    providerID: providerId,
+    [PROVIDER_ID_KEY]: providerId,
     id,
     name,
     enabled: true,

@@ -7,6 +7,7 @@
  */
 
 import process from "node:process"
+import { PARENT_ID_KEY } from "../src/externalKeys.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import {
@@ -52,7 +53,7 @@ function boundTask(api: SessionApi): TaskOrchestrator {
     brief: "Approved task.",
     worktree: "/owned/worktree",
     spawn: {
-      parentID: "main",
+      [PARENT_ID_KEY]: "main",
       title: "Task orchestrator",
       directory: "/owned",
       model: "test/m",

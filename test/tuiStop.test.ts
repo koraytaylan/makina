@@ -17,6 +17,11 @@ import {
 import { stopRequestPath, stopRequestReason } from "../src/checkpoint.ts"
 import { STOP_COMMAND_NAME } from "../src/commandText.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import {
+  CURRENT_SESSION_ID_KEY,
+  INVOKING_SESSION_ID_KEY,
+  SESSION_ID_FIELD,
+} from "../src/externalKeys.ts"
 import { gitOk, repositoryRoot } from "../src/git.ts"
 import { registerStopCommand } from "../src/opencode/tuiStop.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
@@ -73,7 +78,7 @@ async function fixture(options: {
   git?: boolean
   /** Invoking directory overriding the fixture root, such as one that no longer exists. */
   directory?: string
-  currentSessionID?: string
+  [CURRENT_SESSION_ID_KEY]?: string
   families?: Record<string, string[]>
   /** Session ids whose family lookup throws, as a host that no longer knows them would. */
   familyThrows?: ReadonlySet<string>
@@ -115,7 +120,7 @@ async function fixture(options: {
     },
     client: {
       session: {
-        interrupt: (input: { sessionID: string }) => {
+        interrupt: (input: { [SESSION_ID_FIELD]: string }) => {
           interrupts.push(input.sessionID)
           if (options.rejectInterrupt?.has(input.sessionID)) {
             return Promise.reject(new Error(`host refused ${input.sessionID}`))
@@ -147,7 +152,7 @@ async function fixture(options: {
       router: {
         current: () => {
           if (options.currentSessionID) {
-            return { type: "session", sessionID: options.currentSessionID }
+            return { type: "session", [SESSION_ID_FIELD]: options.currentSessionID }
           }
           return { type: "home" }
         },
@@ -165,7 +170,7 @@ test("the kill switch lists running sessions and interrupts them immediately aft
       { id: "ses-b", title: "Unrelated chat", status: "running" },
       { id: "ses-c", title: "Reviewer", status: "running" },
     ],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
     families: { "ses-a": ["ses-a", "ses-c"], "ses-b": ["ses-b"] },
   })
   h.commands.get("makina.stop")?.run()
@@ -189,7 +194,7 @@ test("cancelling the confirmation stops nothing", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
     confirm: false,
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
   })
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
@@ -200,7 +205,7 @@ test("cancelling the confirmation stops nothing", async () => {
 test("reports when nothing is running", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
-    currentSessionID: "ses-b",
+    [CURRENT_SESSION_ID_KEY]: "ses-b",
   })
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
@@ -211,7 +216,7 @@ test("reports when nothing is running", async () => {
 test("writes a stop marker for a live factory run before interrupting sessions", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
   })
   const slugDir = join(h.root, ".makina", "factory", "0001-a")
   await mkdir(slugDir, { recursive: true })
@@ -228,7 +233,7 @@ test("writes a stop marker for a live factory run before interrupting sessions",
 })
 
 test("writes a stop marker for a failed run under automatic repair, which holds no run lock", async () => {
-  const h = await fixture({ sessions: [], currentSessionID: "ses-a" })
+  const h = await fixture({ sessions: [], [CURRENT_SESSION_ID_KEY]: "ses-a" })
   const slugDir = join(h.root, ".makina", "factory", "0001-a")
   await mkdir(slugDir, { recursive: true })
   await writeFile(join(slugDir, "self-repair.lock"), `${JSON.stringify({ pid: process.pid })}\n`)
@@ -244,7 +249,7 @@ test("writes a stop marker for a failed run under automatic repair, which holds 
 test("names only the Makina runs when no relevant session is running", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
-    currentSessionID: "ses-b",
+    [CURRENT_SESSION_ID_KEY]: "ses-b",
   })
   const slugDir = join(h.root, ".makina", "factory", "0001-a")
   await mkdir(slugDir, { recursive: true })
@@ -267,7 +272,7 @@ async function runCheckpoint(root: string, slug: string, invokingSessionId: stri
   const checkpoint: Checkpoint = {
     slug,
     phase: "running",
-    invokingSessionID: invokingSessionId,
+    [INVOKING_SESSION_ID_KEY]: invokingSessionId,
     planDir: join(root, "docs/plans", slug),
     baseBranch: "main",
     base: FIXTURE_BASE_OID,
@@ -288,7 +293,7 @@ test("interrupts a live run's session family outside the current session family"
       { id: "ses-role", title: "Developer", status: "running" },
       { id: "ses-other", title: "Unrelated chat", status: "running" },
     ],
-    currentSessionID: "ses-idle",
+    [CURRENT_SESSION_ID_KEY]: "ses-idle",
     families: { "ses-run": ["ses-run", "ses-role"] },
   })
   await liveRun(h.root, "0001-a")
@@ -309,7 +314,7 @@ test("a run family the host cannot expand still interrupts the run's invoking se
       { id: "ses-idle", title: "Idle chat", status: "idle" },
       { id: "ses-run", title: "Run driver", status: "running" },
     ],
-    currentSessionID: "ses-idle",
+    [CURRENT_SESSION_ID_KEY]: "ses-idle",
     familyThrows: new Set(["ses-run"]),
   })
   await liveRun(h.root, "0001-a")
@@ -332,7 +337,7 @@ test("a run family the host cannot expand still interrupts the run's invoking se
 test("an unexpandable current session family is named as a partial stop", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Current chat", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
     familyThrows: new Set(["ses-a"]),
   })
   h.commands.get("makina.stop")?.run()
@@ -347,7 +352,7 @@ test("an unexpandable current session family is named as a partial stop", async 
 test("an unlistable run state directory is named as a failed stop instead of nothing running", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
-    currentSessionID: "ses-b",
+    [CURRENT_SESSION_ID_KEY]: "ses-b",
   })
   // A file where the state directory belongs makes the listing fail with ENOTDIR.
   await mkdir(join(h.root, ".makina"), { recursive: true })
@@ -364,7 +369,7 @@ test("an unlistable run state directory is named as a failed stop instead of not
 test("an unreadable checkpoint of a live run is named in the confirmation and outcome", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
   })
   const slugDir = await liveRun(h.root, "0001-a")
   await writeFile(join(slugDir, "state.json"), "not json\n")
@@ -389,7 +394,7 @@ test("an unreadable checkpoint of a live run is named in the confirmation and ou
 test("names only the runs whose stop marker was written and the cause of each failed marker", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
   })
   await liveRun(h.root, "0001-a")
   await liveRun(h.root, "0002-b")
@@ -410,7 +415,7 @@ test("a plan approval proving in the background is named and receives its stop m
   await withStateHome(TUI_STOP_STATE_PREFIX, async () => {
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
-      currentSessionID: "ses-b",
+      [CURRENT_SESSION_ID_KEY]: "ses-b",
     })
     const root = await repositoryRoot(h.root)
     const control = await startApprovalControl(
@@ -440,7 +445,7 @@ test("an unreadable approval registry is named as a failed stop instead of nothi
   await withStateHome(TUI_STOP_STATE_PREFIX, async () => {
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
-      currentSessionID: "ses-b",
+      [CURRENT_SESSION_ID_KEY]: "ses-b",
     })
     // A file where the approval registry belongs makes its listing fail with ENOTDIR.
     const registry = approvalControlDir(await repositoryIdentity(h.root))
@@ -476,7 +481,7 @@ test("a live run and a background plan approval are both named in the confirmati
   await withStateHome(TUI_STOP_STATE_PREFIX, async () => {
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
-      currentSessionID: "ses-b",
+      [CURRENT_SESSION_ID_KEY]: "ses-b",
     })
     const root = await repositoryRoot(h.root)
     await liveRun(root, "0001-a")
@@ -502,7 +507,7 @@ test("a live run and a background plan approval are both named in the confirmati
 test("a corrupt stale run lock still receives a stop marker and never blocks interrupts", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
   })
   await liveRun(h.root, "0001-a")
   const corruptDir = join(h.root, ".makina", "factory", "0002-corrupt")
@@ -529,7 +534,7 @@ test("a corrupt stale run lock still receives a stop marker and never blocks int
 test("outside a git repository the relevant sessions are still interrupted", async () => {
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
     git: false,
   })
   h.commands.get("makina.stop")?.run()
@@ -544,7 +549,7 @@ test("a rejected repository probe still interrupts the relevant sessions and nam
   const missing = join(fixtureScratchRoot(), "makina-tui-stop-missing", "deleted-worktree")
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
     directory: missing,
   })
   h.commands.get("makina.stop")?.run()
@@ -568,7 +573,7 @@ test("a session without a title is named as an untitled session, never by its id
       { id: "ses-a", title: "Factory run", status: "running" },
       { id: "ses-u", title: "", status: "running" },
     ],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
     families: { "ses-a": ["ses-a", "ses-u"] },
     rejectInterrupt: new Set(["ses-u"]),
   })
@@ -585,7 +590,7 @@ test("a multi-line session title is flattened to one bounded confirmation entry"
   const title = `Factory\nrun ${"x".repeat(MAX_SESSION_TITLE_LABEL)}`
   const h = await fixture({
     sessions: [{ id: "ses-a", title, status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
   })
   h.commands.get("makina.stop")?.run()
   await within(h.completion, STOP_COMMAND)
@@ -601,7 +606,7 @@ test("a rejected interrupt is named with its cause while the other sessions stil
       { id: "ses-a", title: "Factory run", status: "running" },
       { id: "ses-c", title: "Reviewer", status: "running" },
     ],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
     families: { "ses-a": ["ses-a", "ses-c"] },
     rejectInterrupt: new Set(["ses-c"]),
   })
@@ -637,7 +642,7 @@ test("a run that ended while the confirmation was open is reported as already fi
   let root = ""
   const h = await fixture({
     sessions: [{ id: "ses-a", title: "Factory run", status: "running" }],
-    currentSessionID: "ses-a",
+    [CURRENT_SESSION_ID_KEY]: "ses-a",
     whileConfirming: () => rm(join(root, ".makina", "factory", "0001-a", "run.lock")),
   })
   ;({ root } = h)
@@ -658,7 +663,7 @@ test("a plan approval that finished while the confirmation was open is reported 
     let dispose: () => Promise<void> = () => Promise.resolve()
     const h = await fixture({
       sessions: [{ id: "ses-b", title: "Idle chat", status: "idle" }],
-      currentSessionID: "ses-b",
+      [CURRENT_SESSION_ID_KEY]: "ses-b",
       whileConfirming: () => dispose(),
     })
     const root = await repositoryRoot(h.root)

@@ -4,6 +4,12 @@ import { join } from "node:path"
 import { doublingBackoffMs, RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
+import {
+  CHILD_SESSION_ID_KEY,
+  PARENT_ID_KEY,
+  PROVIDER_ID_KEY,
+  SESSION_ID_FIELD,
+} from "../src/externalKeys.ts"
 import { isRecoverableRoleSession } from "../src/factoryContext.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
 import type { SessionInfo, TranscriptMessage, TurnOutcome } from "../src/sessionShapes.ts"
@@ -180,7 +186,7 @@ describe("invoking-chat notifier", () => {
     await notifier(api, "session-1").report("Makina factory report:\n\ndone", "queue")
 
     expect(prompted).toMatchObject({
-      sessionID: "session-1",
+      [SESSION_ID_FIELD]: "session-1",
       delivery: "queue",
     })
     expect(String(prompted?.text)).toStartWith(REPORT_FRAME)
@@ -221,7 +227,7 @@ describe("invoking-chat notices", () => {
     expect(prompted).toBe(false)
     expect(synthetic).toEqual([
       {
-        sessionID: "session-1",
+        [SESSION_ID_FIELD]: "session-1",
         text: `${NOTICE_FRAME}\nUsage: /${IMPLEMENT_COMMAND_NAME} <plan>`,
         description: `Usage: /${IMPLEMENT_COMMAND_NAME} <plan>`,
         metadata: { source: "makina" },
@@ -242,7 +248,7 @@ describe("invoking-chat notices", () => {
       },
     }
     await notifier(api, "session-1").notice("Stop requested")
-    expect(prompted).toMatchObject({ sessionID: "session-1", delivery: "steer" })
+    expect(prompted).toMatchObject({ [SESSION_ID_FIELD]: "session-1", delivery: "steer" })
     expect(String(prompted?.text)).toBe(`${REPORT_FRAME}\n\nStop requested`)
   })
 
@@ -1178,7 +1184,7 @@ test("a developer without a turn deadline can still be explicitly interrupted", 
     requestTimeoutMs: SHORT_TURN_TIMEOUT_MS,
   })
   const cancelled = waiting.promise.then(() =>
-    sessionApi.interrupt?.({ sessionID: "developer", resume: false }),
+    sessionApi.interrupt?.({ [SESSION_ID_FIELD]: "developer", resume: false }),
   )
   await expect(turn).rejects.toThrow("developer explicitly interrupted")
   await cancelled
@@ -1222,7 +1228,7 @@ test("task worker activity is returned via tool results instead of breaking the 
   const scoped = taskRoleApi(api, "orchestrator")
   await roleMilestone(scoped, "orchestrator", "developer finished")
   await roleMilestone(scoped, "main", "task finished")
-  await scoped.prompt({ sessionID: "developer", text: "build" })
+  await scoped.prompt({ [SESSION_ID_FIELD]: "developer", text: "build" })
   expect(messages).toHaveLength(1)
   expect(messages[0]?.sessionID).toBe("main")
   expect(api.prompts).toHaveLength(1)
@@ -1275,13 +1281,13 @@ test("role milestones steer the existing turn without queuing follow-ups or waki
       return Promise.resolve(undefined)
     },
   } as unknown as SessionApi
-  await roleMilestone(api, "parent", "review started", { childSessionID: "child" })
+  await roleMilestone(api, "parent", "review started", { [CHILD_SESSION_ID_KEY]: "child" })
   expect(messages[0]).toMatchObject({
-    sessionID: "parent",
+    [SESSION_ID_FIELD]: "parent",
     description: "review started",
     resume: false,
     delivery: "steer",
-    metadata: { childSessionID: "child", source: "makina" },
+    metadata: { [CHILD_SESSION_ID_KEY]: "child", source: "makina" },
   })
 })
 
@@ -1314,7 +1320,7 @@ test("long tool activity heartbeats report progress and milestones, never renami
   expect(messages.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
   expect(progress.length).toBeGreaterThanOrEqual(HEARTBEAT_MIN_CALLS)
   expect(messages[0]).toMatchObject({
-    sessionID: "main",
+    [SESSION_ID_FIELD]: "main",
     description: "still working",
     resume: false,
   })
@@ -1495,7 +1501,7 @@ test("stamps the delivery on every prompt when one is given", async () => {
     delivery: "queue",
   })
   expect(api.prompts[0]).toMatchObject({
-    sessionID: "s1",
+    [SESSION_ID_FIELD]: "s1",
     text: "do a thing",
     delivery: "queue",
   })
@@ -1504,21 +1510,21 @@ test("stamps the delivery on every prompt when one is given", async () => {
 describe("model id parsing", () => {
   test("keeps the full namespaced model id", () => {
     expect(parseModelRef("openrouter/meta-llama/llama-4#high")).toEqual({
-      providerID: "openrouter",
+      [PROVIDER_ID_KEY]: "openrouter",
       id: "meta-llama/llama-4",
       variant: "high",
     })
   })
   test("parses provider/model", () => {
     expect(parseModelRef("anthropic/claude-haiku-5.5")).toEqual({
-      providerID: "anthropic",
+      [PROVIDER_ID_KEY]: "anthropic",
       id: "claude-haiku-5.5",
     })
   })
 
   test("parses provider/model#variant", () => {
     expect(parseModelRef("anthropic/claude-haiku-5.5#high")).toEqual({
-      providerID: "anthropic",
+      [PROVIDER_ID_KEY]: "anthropic",
       id: "claude-haiku-5.5",
       variant: "high",
     })
@@ -1526,7 +1532,7 @@ describe("model id parsing", () => {
 
   test("keeps tag characters such as ':' in the model id", () => {
     expect(parseModelRef("ollama-cloud/deepseek-v4.1-flash:1017#max")).toEqual({
-      providerID: "ollama-cloud",
+      [PROVIDER_ID_KEY]: "ollama-cloud",
       id: "deepseek-v4.1-flash:1017",
       variant: "max",
     })
@@ -1567,7 +1573,7 @@ test("spawns a child session with the parsed model ref", async () => {
     },
   } as unknown as SessionApi
   const id = await spawnSession(api, {
-    parentID: "s1",
+    [PARENT_ID_KEY]: "s1",
     title: "dev",
     directory: "/wt",
     permissions: [],
@@ -1606,7 +1612,7 @@ test("a deleted parent session yields a durable parentless replacement child", a
       return Promise.resolve(undefined)
     },
     wait: () => Promise.resolve(undefined),
-    get: (input: { sessionID: string }) => {
+    get: (input: { [SESSION_ID_FIELD]: string }) => {
       if (input.sessionID === "lost-parent") {
         return Promise.reject(new Error("Session.NotFoundError: parent deleted"))
       }
@@ -1616,7 +1622,7 @@ test("a deleted parent session yields a durable parentless replacement child", a
     environment: () => Promise.resolve(),
   } as unknown as SessionApi
   const id = await spawnSession(api, {
-    parentID: "lost-parent",
+    [PARENT_ID_KEY]: "lost-parent",
     title: "developer",
     directory: "/wt",
     permissions: [],
@@ -1653,7 +1659,7 @@ function parentedCreateFailureApi(createFailure: Error): {
 }
 
 const lostParentSpawn = {
-  parentID: "racing-parent",
+  [PARENT_ID_KEY]: "racing-parent",
   title: "developer",
   directory: "/wt",
   permissions: [],
@@ -1697,7 +1703,7 @@ test("finishing an already-deleted role session does not mask its outcome", asyn
 
 /** Spawn options shared by the setup-failure tests. */
 const spawnOptions = {
-  parentID: "parent",
+  [PARENT_ID_KEY]: "parent",
   title: "developer",
   directory: "/wt",
   permissions: [],
@@ -1720,7 +1726,7 @@ const setupApi = (overrides: Record<string, unknown>): SessionApi =>
 test("refuses a child whose host did not apply its worktree move", async () => {
   const removed: string[] = []
   const api = setupApi({
-    remove: ({ sessionID }: { sessionID: string }) => {
+    remove: ({ sessionID }: { [SESSION_ID_FIELD]: string }) => {
       removed.push(sessionID)
       return Promise.resolve()
     },
@@ -1736,7 +1742,7 @@ test("refuses to spawn a model-less child session", async () => {
   } as unknown as SessionApi
   await expect(
     spawnSession(api, {
-      parentID: "s1",
+      [PARENT_ID_KEY]: "s1",
       title: "dev",
       directory: "/wt",
       permissions: [],
@@ -1776,11 +1782,11 @@ test("refuses a host without move support before creating a worker", async () =>
 test("optional host capabilities keep their receiver when invoked", async () => {
   class ReceiverHost extends Fake {
     readonly calls: string[] = []
-    interrupt(input: { sessionID: string }): Promise<undefined> {
+    interrupt(input: { [SESSION_ID_FIELD]: string }): Promise<undefined> {
       this.calls.push(`interrupt:${input.sessionID}`)
       return Promise.resolve(undefined)
     }
-    synthetic(input: { sessionID: string }): Promise<undefined> {
+    synthetic(input: { [SESSION_ID_FIELD]: string }): Promise<undefined> {
       this.calls.push(`synthetic:${input.sessionID}`)
       return Promise.resolve(undefined)
     }
@@ -1924,7 +1930,7 @@ test("a failed removal is reported alongside, never instead of, the setup error"
   const failure = (await spawnSession(
     setupApi({
       remove: () => Promise.reject(new Error("remove timed out")),
-      clearEnvironment: ({ sessionID }: { sessionID: string }) => {
+      clearEnvironment: ({ sessionID }: { [SESSION_ID_FIELD]: string }) => {
         cleared.push(sessionID)
         return Promise.resolve()
       },
@@ -1954,7 +1960,7 @@ test("an environment disposal failure cannot mask the setup error", async () => 
 test("setup session loss stays detectable when removal also fails", async () => {
   const failure = await spawnSession(
     setupApi({
-      get: (input: { sessionID: string }) => {
+      get: (input: { [SESSION_ID_FIELD]: string }) => {
         if (input.sessionID === "child") {
           return Promise.reject(new Error("Session.NotFoundError: child deleted"))
         }
@@ -1971,7 +1977,7 @@ test("setup session loss stays detectable when removal also fails", async () => 
 test("a clean cleanup rethrows the setup session loss unchanged", async () => {
   const failure = await spawnSession(
     setupApi({
-      get: (input: { sessionID: string }) => {
+      get: (input: { [SESSION_ID_FIELD]: string }) => {
         if (input.sessionID === "child") {
           return Promise.reject(new Error("Session.NotFoundError: child deleted"))
         }

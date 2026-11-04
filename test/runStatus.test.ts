@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import {
   clearRunActivity,
   factoryActivity,
@@ -32,46 +33,49 @@ function statusHost() {
   const calls: string[] = []
   const created: Record<string, unknown>[] = []
   const titles = new Map<string, string>()
-  const notes: { sessionID: string; text: string }[] = []
+  const notes: { [SESSION_ID_FIELD]: string; text: string }[] = []
   const engagements = new Map<string, () => void>()
   const endings = new Map<string, () => void>()
   const api = {
     get: () =>
-      Promise.resolve({ directory: "/repo/invoking", model: { providerID: "test", id: "chosen" } }),
+      Promise.resolve({
+        directory: "/repo/invoking",
+        model: { [PROVIDER_ID_KEY]: "test", id: "chosen" },
+      }),
     create: (input: Record<string, unknown>) => {
       created.push(input)
       const id = `held-${created.length}`
       titles.set(id, String(input.title))
       return Promise.resolve({ id })
     },
-    prompt: (input: { sessionID: string; text: string }) => {
+    prompt: (input: { [SESSION_ID_FIELD]: string; text: string }) => {
       calls.push(`prompt ${input.sessionID} ${input.text.split("\n")[0]}`)
       queueMicrotask(() => engagements.get(input.sessionID)?.())
       return Promise.resolve({})
     },
-    wait: (input: { sessionID: string }, options?: { signal?: AbortSignal }) =>
+    wait: (input: { [SESSION_ID_FIELD]: string }, options?: { signal?: AbortSignal }) =>
       new Promise<void>((resolve) => {
         endings.set(input.sessionID, resolve)
         options?.signal?.addEventListener("abort", () => resolve(), { once: true })
       }),
-    update: (input: { sessionID: string; title: string }) => {
+    update: (input: { [SESSION_ID_FIELD]: string; title: string }) => {
       titles.set(input.sessionID, input.title)
       return Promise.resolve({})
     },
-    synthetic: (input: { sessionID: string; text: string }) => {
-      notes.push({ sessionID: input.sessionID, text: input.text })
+    synthetic: (input: { [SESSION_ID_FIELD]: string; text: string }) => {
+      notes.push({ [SESSION_ID_FIELD]: input.sessionID, text: input.text })
       return Promise.resolve({})
     },
-    interrupt: (input: { sessionID: string }) => {
+    interrupt: (input: { [SESSION_ID_FIELD]: string }) => {
       calls.push(`interrupt ${input.sessionID}`)
       endings.get(input.sessionID)?.()
       return Promise.resolve()
     },
-    remove: (input: { sessionID: string }) => {
+    remove: (input: { [SESSION_ID_FIELD]: string }) => {
       calls.push(`remove ${input.sessionID}`)
       return Promise.resolve()
     },
-    holdExecution: (input: { sessionID: string }) => {
+    holdExecution: (input: { [SESSION_ID_FIELD]: string }) => {
       const engaged = Promise.withResolvers<void>()
       engagements.set(input.sessionID, engaged.resolve)
       return { engaged: engaged.promise, release: () => calls.push(`release ${input.sessionID}`) }
@@ -85,7 +89,7 @@ async function runStatusFixture() {
   const host = statusHost()
   const reports: string[] = []
   const stop = startRunStatus(host.api, {
-    parentID: "invoking",
+    [PARENT_ID_KEY]: "invoking",
     root,
     slug: SLUG,
     report: (message) => reports.push(message),

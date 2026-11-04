@@ -23,6 +23,13 @@ import {
   detailContentWidth,
 } from "../src/dashboardLayout.ts"
 import { TIMELINE_UNGROUPED_LABEL, truncateLabel } from "../src/dashboardWaves.ts"
+import {
+  INVOKING_SESSION_ID_KEY,
+  MODEL_ID_KEY,
+  PARENT_ID_KEY,
+  PROVIDER_ID_KEY,
+  SESSION_ID_FIELD,
+} from "../src/externalKeys.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { noop } from "../src/noop.ts"
 import { READABLE_TOAST_DURATION_MS, RUN_ADMISSIONS_REGISTRY } from "../src/opencode/tuiCommand.ts"
@@ -997,7 +1004,7 @@ test("run and stop availability follows the owner from every tree row kind", asy
     JSON.stringify({
       slug: SLUG,
       phase: "running",
-      invokingSessionID: "running-session",
+      [INVOKING_SESSION_ID_KEY]: "running-session",
       planDir: join(root, "docs/plans", SLUG),
       baseBranch: DEFAULT_BASE_BRANCH,
       base: FIXTURE_BASE_OID,
@@ -1237,7 +1244,7 @@ function runServices(harness: ReturnType<typeof dashboardHarness>): unknown[] {
     },
   })
   Object.assign(harness.context.ui, {
-    model: { current: () => ({ providerID: "provider", modelID: "model" }) },
+    model: { current: () => ({ [PROVIDER_ID_KEY]: "provider", [MODEL_ID_KEY]: "model" }) },
     tabs: { enabled: () => false },
     toast: { show: () => undefined },
   })
@@ -1455,7 +1462,7 @@ test("a failed run request releases the admission guard at once", async () => {
   harness.run("run")
   await settle()
   expect(services.created).toHaveBeenCalledTimes(2)
-  expect(services.sent).toEqual([expect.objectContaining({ sessionID: "run-session" })])
+  expect(services.sent).toEqual([expect.objectContaining({ [SESSION_ID_FIELD]: "run-session" })])
 })
 
 test("an expired admission window reuses the recorded run session instead of creating one", async () => {
@@ -1483,8 +1490,8 @@ test("an expired admission window reuses the recorded run session instead of cre
   }
   expect(services.created).toHaveBeenCalledTimes(1)
   expect(services.sent).toEqual([
-    expect.objectContaining({ sessionID: "run-session" }),
-    expect.objectContaining({ sessionID: "run-session" }),
+    expect.objectContaining({ [SESSION_ID_FIELD]: "run-session" }),
+    expect.objectContaining({ [SESSION_ID_FIELD]: "run-session" }),
   ])
 })
 
@@ -1637,7 +1644,7 @@ function ownedCheckpoint(invokingSessionId: string): Checkpoint {
   return {
     slug: SLUG,
     phase: "stopped",
-    invokingSessionID: invokingSessionId,
+    [INVOKING_SESSION_ID_KEY]: invokingSessionId,
     planDir: join(root, "docs/plans", SLUG),
     baseBranch: DEFAULT_BASE_BRANCH,
     base: FIXTURE_BASE_OID,
@@ -1655,7 +1662,7 @@ test("a fresh run creates a child session pinned to the selected model and steer
   const services = recordingRunServices(harness)
   Object.assign(harness.context.ui, {
     model: {
-      current: () => ({ providerID: "provider", modelID: "model", variant: "high" }),
+      current: () => ({ [PROVIDER_ID_KEY]: "provider", [MODEL_ID_KEY]: "model", variant: "high" }),
     },
   })
   harness.run("run")
@@ -1663,14 +1670,19 @@ test("a fresh run creates a child session pinned to the selected model and steer
   expect(services.created).toHaveBeenCalledTimes(1)
   expect(services.created.mock.calls[0] as unknown[]).toEqual([
     {
-      parentID: "dashboard",
+      [PARENT_ID_KEY]: "dashboard",
       title: `[makina] run ${SLUG}`,
       location: { directory: root },
-      model: { providerID: "provider", id: "model", variant: "high" },
+      model: { [PROVIDER_ID_KEY]: "provider", id: "model", variant: "high" },
     },
   ])
   expect(services.sent).toEqual([
-    { sessionID: "run-session", name: IMPLEMENT_COMMAND_NAME, text: SLUG, delivery: "steer" },
+    {
+      [SESSION_ID_FIELD]: "run-session",
+      name: IMPLEMENT_COMMAND_NAME,
+      text: SLUG,
+      delivery: "steer",
+    },
   ])
 })
 
@@ -1697,7 +1709,12 @@ test("a resumed run reuses the checkpoint's session and queues behind its runnin
   await settle()
   expect(services.created).not.toHaveBeenCalled()
   expect(services.sent).toEqual([
-    { sessionID: "running-session", name: IMPLEMENT_COMMAND_NAME, text: SLUG, delivery: "queue" },
+    {
+      [SESSION_ID_FIELD]: "running-session",
+      name: IMPLEMENT_COMMAND_NAME,
+      text: SLUG,
+      delivery: "queue",
+    },
   ])
   expect(services.toasts.at(-1)?.message).toStartWith(`Queued /${IMPLEMENT_COMMAND_NAME} ${SLUG}`)
 })
@@ -1722,7 +1739,7 @@ test("a resumed plan's existing checkpoint does not release the admission guard"
   await settle()
   harness.run("run")
   await settle()
-  expect(services.sent).toEqual([expect.objectContaining({ sessionID: "reused-session" })])
+  expect(services.sent).toEqual([expect.objectContaining({ [SESSION_ID_FIELD]: "reused-session" })])
   expect(services.toasts.at(-1)?.title).toBe("Makina run already requested")
   // A newer checkpoint from the requested session shows the run was admitted
   // and has since settled, so a further press requests a new run.
@@ -1755,7 +1772,7 @@ test("a checkpoint whose session is gone gets a new model-pinned session instead
   harness.run("run")
   await settle()
   expect(services.created).toHaveBeenCalledTimes(1)
-  expect(services.sent).toEqual([expect.objectContaining({ sessionID: "run-session" })])
+  expect(services.sent).toEqual([expect.objectContaining({ [SESSION_ID_FIELD]: "run-session" })])
 })
 
 test("a live run is refused without creating a session or sending a command", async () => {
@@ -1898,7 +1915,7 @@ test("a run without a selected model is refused rather than using a catalog defa
 
 interface StoredSession {
   id: string
-  parentID?: string
+  [PARENT_ID_KEY]?: string
   location: { directory: string }
   metadata?: Record<string, unknown>
 }
@@ -1925,7 +1942,7 @@ function persistedStore<T>(
 
 /** Host session lookup that rejects unknown ids like a deleted session. */
 function fetchSession(fetched: Record<string, StoredSession>) {
-  return ({ sessionID }: { sessionID: string }): Promise<StoredSession> => {
+  return ({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<StoredSession> => {
     const session = fetched[sessionID]
     if (!session) {
       return Promise.reject(new Error(`unknown session ${sessionID}`))
@@ -1974,7 +1991,7 @@ function openHarness(options: {
     },
     ui: {
       slot: () => noop,
-      model: { current: () => ({ providerID: "provider", modelID: "model" }) },
+      model: { current: () => ({ [PROVIDER_ID_KEY]: "provider", [MODEL_ID_KEY]: "model" }) },
       toast: {
         show: (toast: Record<string, unknown>) => {
           toasted.resolve(toast)
@@ -2069,7 +2086,7 @@ test("the dashboard tab prefers a listed root dashboard session over the stored 
   await fixture()
   const h = openHarness({
     listed: [
-      { id: "child", parentID: "x", location: { directory: root }, metadata: DASHBOARD_TAG },
+      { id: "child", [PARENT_ID_KEY]: "x", location: { directory: root }, metadata: DASHBOARD_TAG },
       { id: "listed-dashboard", location: { directory: root }, metadata: DASHBOARD_TAG },
     ],
     stored: { [root]: "stored-dashboard" },
@@ -2108,7 +2125,7 @@ for (const candidate of UNREUSABLE_STORED_SESSIONS) {
       title: "Makina",
       location: { directory: root },
       metadata: DASHBOARD_TAG,
-      model: { providerID: "provider", id: "model" },
+      model: { [PROVIDER_ID_KEY]: "provider", id: "model" },
     })
     expect(h.focused).toEqual(["created-dashboard"])
     expect(h.state.byRoot[root]).toBe("created-dashboard")

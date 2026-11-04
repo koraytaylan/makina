@@ -551,12 +551,12 @@ describe("status writers keep a CRLF record's line endings", () => {
 })
 
 describe("a roll-up row written without a leading pipe", () => {
-  const PIPELESS_ROW = "0001 | Add | 📋 Planned | 0/2 | out | [status](0001-add/STATUS.md)"
+  const pipelessRow = "0001 | Add | 📋 Planned | 0/2 | out | [status](0001-add/STATUS.md)"
 
   test("is located, rewritten with its plan number and Outcome kept, and read by its Status cell", async () => {
     const root = await scratch()
     await publishPlan(root, "0001-add", "---\nstatus: completed\n---\n")
-    await board(root, PIPELESS_ROW)
+    await board(root, pipelessRow)
     expect(await assessPlanCompletion(root, "0001-add")).toMatchObject({
       own: "completed",
       rollup: "todo",
@@ -633,7 +633,7 @@ describe("an unreadable or malformed completion record is named as such", () => 
 })
 
 describe("a board without a roll-up table gains one", () => {
-  const SECOND_ROW = "| 0002 | 0002-b | ✅ Complete | 1/1 | — | [status](0002-b/STATUS.md) |"
+  const secondRow = "| 0002 | 0002-b | ✅ Complete | 1/1 | — | [status](0002-b/STATUS.md) |"
 
   test("the first row starts a table after a blank line, and the next row joins it", async () => {
     const root = await scratch()
@@ -643,7 +643,7 @@ describe("a board without a roll-up table gains one", () => {
     await recordRollupRow(root, "0001-a", ROLLUP_COMPLETE, "1/1")
     await recordRollupRow(root, "0002-b", ROLLUP_COMPLETE, "1/1")
     expect(await readFile(path, "utf8")).toBe(
-      `# Plans\n\nNo plans yet.\n\n${BOARD_HEADER}${NEW_ROW}\n${SECOND_ROW}\n`,
+      `# Plans\n\nNo plans yet.\n\n${BOARD_HEADER}${NEW_ROW}\n${secondRow}\n`,
     )
   })
 
@@ -656,14 +656,14 @@ describe("a board without a roll-up table gains one", () => {
 })
 
 describe("roll-up table detection counts only inner cells", () => {
-  const NARROW_TABLE =
+  const narrowTable =
     "| Icon | Meaning | Since | Owner |\n|---|---|---|---|\n| ✅ | done | v1 | host |\n"
 
   test("a four-column legend above the roll-up table neither receives nor supplies rows", async () => {
     const root = await scratch()
     const path = join(root, "docs", "plans", "STATUS.md")
     await mkdir(join(root, "docs", "plans"), { recursive: true })
-    const legend = `${NARROW_TABLE}| 0003 | x | ✅ Complete | y |\n`
+    const legend = `${narrowTable}| 0003 | x | ✅ Complete | y |\n`
     await writeFile(path, `# Plans\n\n${legend}\n${BOARD_HEADER}${OTHER_ROW}\n`)
     await publishPlan(root, "0003-c", "---\nstatus: completed\n---\n")
     // The narrow row numbered 0003 is not a roll-up row, so the plan has none yet.
@@ -677,12 +677,12 @@ describe("roll-up table detection counts only inner cells", () => {
 })
 
 describe("an escaped pipe stays inside its roll-up cell", () => {
-  const ESCAPED_ROW = "| 0004 | A \\| B | todo | 0/1 | — | [status](0004-d/STATUS.md) |"
+  const escapedRow = "| 0004 | A \\| B | todo | 0/1 | — | [status](0004-d/STATUS.md) |"
 
   test("the row is rewritten with its title intact and read by its Status cell", async () => {
     const root = await scratch()
     await publishPlan(root, "0004-d", "---\nstatus: completed\n---\n")
-    await board(root, ESCAPED_ROW)
+    await board(root, escapedRow)
     expect(await assessPlanCompletion(root, "0004-d")).toMatchObject({
       rollup: "todo",
       completed: false,
