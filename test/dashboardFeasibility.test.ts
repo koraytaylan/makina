@@ -4,7 +4,8 @@ import {
   detailContentWidth,
   SIDEBAR_MIN_WIDTH,
 } from "../src/dashboardLayout.ts"
-import { layoutTaskWaves, type WaveTask } from "../src/dashboardWaves.ts"
+import { layoutTaskWaves } from "../src/dashboardWaves.ts"
+import type { WaveTask } from "../src/dashboardWaveTypes.ts"
 
 const TERMINAL_CLIPPED = 24
 const TERMINAL_NARROW = 40

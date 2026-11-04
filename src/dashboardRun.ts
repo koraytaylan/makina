@@ -1,0 +1,253 @@
+import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
+import { runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
+import { stopRequested } from "./checkpointStop.ts"
+import { APPROVE_COMMAND_NAME } from "./commandText.ts"
+import {
+  type DashboardPlan,
+  type ObservedRunState,
+  RUN_STATE_LABELS,
+  type RunState,
+  type RunStateLabel,
+  type TaskCompletionCounts,
+} from "./dashboardTypes.ts"
+import { truncateReason } from "./dashboardWaveLabels.ts"
+import { plainFailureCause } from "./errorMessage.ts"
+import { sumTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
+import type { Checkpoint, TaskCheckpoint } from "./types.ts"
+
+/** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
+const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
+
+/** Run states whose status names the cause (the stop, failure or lock reason), so an ended run is never unexplained. */
+const REASON_RUN_STATES: ReadonlySet<RunState> = new Set([
+  "stopped",
+  "failed",
+  "interrupted",
+  "unverified",
+])
+
+/**
+ * The one cause every TUI surface shows for a run: an unverifiable lock first,
+ * then the checkpoint's stop and failure reasons, and finally why host records
+ * (the checkpoint, or plan documents and packets) could not be read.
+ */
+function runReason(
+  lockError: string | undefined,
+  checkpoint: Pick<Checkpoint, "stopReason" | "failureReason"> | undefined,
+  readError?: string,
+): string | undefined {
+  return lockError ?? checkpoint?.stopReason ?? checkpoint?.failureReason ?? readError
+}
+
+/** Count runnable tasks complete, including landed work from an earlier run. */
+function taskCompletionCounts(
+  tasks: readonly { id: string; gated?: boolean; status?: string }[],
+  checkpointTasks: Record<string, { stage: string } | undefined>,
+): TaskCompletionCounts {
+  const runnable = tasks.filter((task) => !task.gated)
+  return {
+    completed: runnable.filter(
+      (task) => task.status === "done" || checkpointTasks[task.id]?.stage === "done",
+    ).length,
+    total: runnable.length,
+  }
+}
+
+/**
+ * Wall-clock time a task has been worked on: first start to landing or failure,
+ * or to `end` (now for a live run, the last checkpoint save otherwise) while it
+ * is unsettled. A settled task from before timing was recorded has none.
+ */
+function taskElapsedMs(state: TaskCheckpoint, end: number): number | undefined {
+  if (state.startedAt === undefined) {
+    return undefined
+  }
+  const settled = state.stage === "done" || state.stage === "failed"
+  let finish = state.finishedAt
+  if (finish === undefined && !settled) {
+    finish = end
+  }
+  if (finish === undefined) {
+    return undefined
+  }
+  return Math.max(0, finish - state.startedAt)
+}
+
+/** Wall-clock time since the run first started, to `end` (see {@link taskElapsedMs}). */
+function runElapsedMs(checkpoint: Pick<Checkpoint, "startedAt">, end: number): number {
+  return Math.max(0, end - checkpoint.startedAt)
+}
+
+/** Tokens spent by every task and by the integration roles, or undefined while none were reported. */
+function runTokens(
+  checkpoint: Pick<Checkpoint, "tasks" | "integrationTokens">,
+): TokenTotals | undefined {
+  const sum = sumTokens([
+    ...Object.values(checkpoint.tasks).map((task) => task.tokens),
+    checkpoint.integrationTokens,
+  ])
+  if (totalTokens(sum) > 0) {
+    return sum
+  }
+  return undefined
+}
+
+/**
+ * The clock end tasks are timed to (now while the run may be live, its last
+ * save otherwise) and the plan-level time and token fields of a loaded run.
+ */
+function runMetrics(
+  checkpoint: Checkpoint | undefined,
+  execution: RunStateLabel,
+): { end: number; metrics: Pick<DashboardPlan, "elapsedMs" | "tokens"> } {
+  if (!checkpoint) {
+    return { end: Date.now(), metrics: {} }
+  }
+  let end: number
+  if (executionMayBeLive(execution)) {
+    end = Date.now()
+  } else {
+    end = checkpoint.updatedAt
+  }
+  const tokens = runTokens(checkpoint)
+  return {
+    end,
+    metrics: { elapsedMs: runElapsedMs(checkpoint, end), ...(tokens && { tokens }) },
+  }
+}
+
+/**
+ * Probe the host run lock and derive the shared run state. A lock whose owner
+ * cannot be determined is reported as `unverified` with its cause rather than
+ * silently mapped to a dead run; the invoking chat's activity is never evidence.
+ */
+async function observeRunState(
+  root: string,
+  slug: string,
+  checkpoint: Checkpoint | undefined,
+): Promise<ObservedRunState> {
+  let live: boolean
+  try {
+    live = await runLockIsLive(root, slug)
+  } catch (error) {
+    return { state: "unverified", lockError: plainFailureCause(error) }
+  }
+  if (live) {
+    if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
+      return { state: "stopping" }
+    }
+    let choice9: "running" | "integrating"
+    if (checkpoint?.phase === "integrating") {
+      choice9 = "integrating"
+    } else {
+      choice9 = "running"
+    }
+    return { state: choice9 }
+  }
+  const phase = checkpoint?.phase
+  if (phase === "failed" && (await selfRepairIsLive(root, slug).catch(() => true))) {
+    if (await stopRequested(root, slug)) {
+      return { state: "stopping" }
+    }
+    return { state: "repairing" }
+  }
+  if (phase === "stopped" || phase === "failed" || phase === "landed") {
+    return { state: phase }
+  }
+  return { state: "interrupted" }
+}
+
+/** True when a run may still be active, so starting another is refused. */
+function executionMayBeLive(execution: RunStateLabel): boolean {
+  return (
+    execution === "running" ||
+    execution === "repairing" ||
+    execution === "stop requested" ||
+    execution === "lock unverified"
+  )
+}
+
+function planExecution(
+  state: RunState | undefined,
+  checkpoint: Checkpoint | undefined,
+  checkpointError: string | undefined,
+): RunStateLabel {
+  if (state === undefined) {
+    return "not started"
+  }
+  if (!checkpoint && state === "interrupted") {
+    if (checkpointError) {
+      return "failed"
+    }
+    return "not started"
+  }
+  return RUN_STATE_LABELS[state]
+}
+
+/** A stop marker is useful while a run is live or its lock owner cannot be verified. */
+function canRequestStop(plan: DashboardPlan | undefined): boolean {
+  return (
+    plan?.execution === "running" ||
+    plan?.execution === "repairing" ||
+    plan?.execution === "lock unverified"
+  )
+}
+
+/** Why `plan` cannot be run from the dashboard, or undefined when a run may be requested. */
+function runRefusal(plan: DashboardPlan): { title?: string; message: string } | undefined {
+  if (plan.staged) {
+    return { title: "Proposal not runnable", message: proposalRefusal(plan) }
+  }
+  if (plan.execution === "lock unverified") {
+    return {
+      title: "Run lock unverified",
+      message: `${plan.slug} cannot start: ${truncateReason(plan.lockError ?? "lock owner could not be verified")}`,
+    }
+  }
+  if (plan.execution === "stop requested") {
+    return { message: `${plan.slug} is stopping; wait for the stop to finish.` }
+  }
+  if (executionMayBeLive(plan.execution)) {
+    return { message: `${plan.slug} is already running.` }
+  }
+  if (plan.execution === "complete") {
+    return { title: "Nothing to run", message: `${plan.slug} has already landed.` }
+  }
+  return undefined
+}
+
+/** Name the exact approval command for a proposal, or why an invalid record cannot run. */
+function proposalRefusal(plan: DashboardPlan): string {
+  if (plan.planningBranch) {
+    return `Pending approval: run /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`
+  }
+  if (plan.checkpointError) {
+    return `Not runnable: ${truncateReason(plan.checkpointError)}`
+  }
+  return `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} ${LEGACY_APPROVAL_PREFIX}${plan.slug}`
+}
+
+/**
+ * How long a sent run request stays deduplicated while the dashboard cannot
+ * yet observe it: the queued `/makina-implement` must still reach a model turn
+ * that calls `makina_implement` and takes the run lock. Two minutes covers a
+ * queued turn behind an active one without blocking a genuine retry for long.
+ */
+const RUN_ADMISSION_GRACE_MS = 120_000
+
+export {
+  canRequestStop,
+  executionMayBeLive,
+  LIVE_RUN_STATES,
+  observeRunState,
+  planExecution,
+  REASON_RUN_STATES,
+  RUN_ADMISSION_GRACE_MS,
+  runElapsedMs,
+  runMetrics,
+  runReason,
+  runRefusal,
+  runTokens,
+  taskCompletionCounts,
+  taskElapsedMs,
+}

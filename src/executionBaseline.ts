@@ -1,9 +1,6 @@
 import { join } from "node:path"
-import {
-  applicableConstraints,
-  INTEGRATION_EXECUTION,
-  planRecordPrefix,
-} from "./executionContract.ts"
+import { applicableConstraints, planRecordPrefix } from "./executionContract.ts"
+import { INTEGRATION_EXECUTION } from "./executionFields.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { git, REGULAR_FILE_MODES, resolveRevision } from "./git.ts"
 import { pendingTasks } from "./planChecks.ts"

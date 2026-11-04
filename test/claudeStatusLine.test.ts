@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { statusUnavailableLine } from "../src/claude/bridgeProtocol.ts"
 import { statusLineText } from "../src/claude/statusLine.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
-import type { RunState } from "../src/dashboard.ts"
+import type { RunState } from "../src/dashboardTypes.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 
 /** The progress bar and count a run with two of five tasks done renders. */

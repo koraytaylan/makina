@@ -15,11 +15,11 @@ import { buildDirectory, removeBuildDirectory } from "../src/execution.ts"
 import { executionBaselineIssues } from "../src/executionBaseline.ts"
 import {
   applicableConstraints,
-  EXECUTION_SCRATCH_DIRECTORY,
   executionIssue,
-  parseExecutionChecks,
   planRecordPrefix,
 } from "../src/executionContract.ts"
+import { EXECUTION_SCRATCH_DIRECTORY } from "../src/executionFields.ts"
+import { parseExecutionChecks } from "../src/executionParse.ts"
 import { MERGED_AS_KEY } from "../src/externalKeys.ts"
 import {
   runPlanPreflight,

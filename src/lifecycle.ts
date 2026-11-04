@@ -4,12 +4,8 @@ import { SNAPSHOT_DIFF } from "./checkoutSnapshot.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { type ExecutionBaselineOptions, executionBaselineIssues } from "./executionBaseline.ts"
-import {
-  applicableConstraints,
-  executionIssue,
-  INTEGRATION_EXECUTION,
-  planRecordPrefix,
-} from "./executionContract.ts"
+import { applicableConstraints, executionIssue, planRecordPrefix } from "./executionContract.ts"
+import { INTEGRATION_EXECUTION } from "./executionFields.ts"
 import { lstatIfPresent } from "./fsPath.ts"
 import { runGates } from "./gates.ts"
 import { type CleanupFailure, git, revParse, withDisposableScratchCheckout } from "./git.ts"

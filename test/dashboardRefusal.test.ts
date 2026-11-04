@@ -1,0 +1,118 @@
+import { afterEach, expect, mock, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { requestStop } from "../src/checkpointStop.ts"
+import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
+import { checkoutRoot } from "../src/dashboard.ts"
+import { canRequestStop, runReason, runRefusal } from "../src/dashboardRun.ts"
+import type { DashboardPlan } from "../src/dashboardTypes.ts"
+import { gitOk } from "../src/git.ts"
+import { withDashboardState } from "./dashboardFixtures.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("makina-dashboard-")
+
+afterEach(() => {
+  mock.restore()
+})
+
+test("requests a safe stop only when a run lock exists", () =>
+  withDashboardState(scratch, "stop", async ({ root }) => {
+    await expect(requestStop(root, "0001-plan", "dashboard")).rejects.toThrow(
+      "no active Makina run",
+    )
+    const runDir = join(root, ".makina", "factory", "0001-plan")
+    await mkdir(runDir, { recursive: true })
+    await writeFile(join(runDir, "run.lock"), "active\n")
+    await requestStop(root, "0001-plan", "dashboard")
+    expect(await Bun.file(join(runDir, "stop.requested")).exists()).toBe(true)
+  }))
+
+test("resolves TUI locations to the checkout root and keeps other directories", () =>
+  withDashboardState(scratch, "root", async ({ root }) => {
+    const nested = join(root, "repo", "packages", "app")
+    await mkdir(nested, { recursive: true })
+    await gitOk(join(root, "repo"), ["init", "-q", "-b", "main"])
+    expect(await checkoutRoot(nested)).toBe(
+      await gitOk(nested, ["rev-parse", "--show-toplevel"]).then((out) => out.trim()),
+    )
+    expect(await checkoutRoot(nested)).toEndWith(join("repo"))
+    const outside = join(root, "outside")
+    await mkdir(outside)
+    expect(await checkoutRoot(outside)).toBe(outside)
+  }))
+
+test("a run's reason prefers the lock error, then stop, failure and checkpoint-read causes", () => {
+  const both = { stopReason: "stopped by user", failureReason: "gate failed" }
+  expect(runReason("lock unreadable", both, "checkpoint unreadable")).toBe("lock unreadable")
+  expect(runReason(undefined, both, "checkpoint unreadable")).toBe("stopped by user")
+  expect(runReason(undefined, { failureReason: "gate failed" }, "checkpoint unreadable")).toBe(
+    "gate failed",
+  )
+  expect(runReason(undefined, {}, "checkpoint unreadable")).toBe("checkpoint unreadable")
+  expect(runReason(undefined, undefined, "checkpoint unreadable")).toBe("checkpoint unreadable")
+  expect(runReason(undefined, undefined)).toBeUndefined()
+})
+
+/** A dashboard plan with the given execution state and no staged proposal, for the refusal tests. */
+function refusalPlan(
+  execution: DashboardPlan["execution"],
+  overrides: Partial<DashboardPlan> = {},
+): DashboardPlan {
+  return {
+    slug: "refusal-plan",
+    tasks: [],
+    title: "refusal-plan",
+    status: "planned",
+    progress: "ready",
+    outcome: "—",
+    scope: "Scope",
+    staged: false,
+    execution,
+    files: [],
+    ...overrides,
+  }
+}
+
+test("a dashboard run is refused with the reason for each state that cannot start one", () => {
+  expect(runRefusal(refusalPlan("not started"))).toBeUndefined()
+  expect(runRefusal(refusalPlan("lock unverified", { lockError: "owner pid unknown" }))).toEqual({
+    title: "Run lock unverified",
+    message: "refusal-plan cannot start: owner pid unknown",
+  })
+  expect(runRefusal(refusalPlan("stop requested"))).toEqual({
+    message: "refusal-plan is stopping; wait for the stop to finish.",
+  })
+  expect(runRefusal(refusalPlan("running"))).toEqual({
+    message: "refusal-plan is already running.",
+  })
+  expect(runRefusal(refusalPlan("complete"))).toEqual({
+    title: "Nothing to run",
+    message: "refusal-plan has already landed.",
+  })
+})
+
+test("a staged proposal names the exact approval command, or why its record cannot run", () => {
+  const staged = (overrides: Partial<DashboardPlan>) =>
+    runRefusal(refusalPlan("not started", { staged: true, ...overrides }))
+  expect(staged({ planningBranch: "plans/math" })).toEqual({
+    title: "Proposal not runnable",
+    message: `Pending approval: run /${APPROVE_COMMAND_NAME} plans/math`,
+  })
+  expect(staged({ checkpointError: "checkpoint is malformed" })).toEqual({
+    title: "Proposal not runnable",
+    message: "Not runnable: checkpoint is malformed",
+  })
+  expect(staged({})).toEqual({
+    title: "Proposal not runnable",
+    message: `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} legacy/refusal-plan`,
+  })
+})
+
+test("only a live, repairing or unverified run offers a stop", () => {
+  expect(canRequestStop(undefined)).toBe(false)
+  expect(canRequestStop(refusalPlan("running"))).toBe(true)
+  expect(canRequestStop(refusalPlan("repairing"))).toBe(true)
+  expect(canRequestStop(refusalPlan("lock unverified"))).toBe(true)
+  expect(canRequestStop(refusalPlan("complete"))).toBe(false)
+})

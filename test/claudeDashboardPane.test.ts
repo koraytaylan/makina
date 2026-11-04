@@ -19,7 +19,7 @@ import {
   parsePaneModel,
 } from "../src/claude/paneModel.ts"
 import { PRODUCT_NAME, SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
-import type { DashboardPlan } from "../src/dashboard.ts"
+import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { planDirPath } from "../src/planPaths.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {

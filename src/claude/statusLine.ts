@@ -5,8 +5,10 @@
  */
 
 import { PRODUCT_NAME } from "../commandText.ts"
-import { checkoutRoot, REASON_RUN_STATES, RUN_STATE_LABELS } from "../dashboard.ts"
-import { truncateReason } from "../dashboardWaves.ts"
+import { checkoutRoot } from "../dashboard.ts"
+import { REASON_RUN_STATES } from "../dashboardRun.ts"
+import { RUN_STATE_LABELS } from "../dashboardTypes.ts"
+import { truncateReason } from "../dashboardWaveLabels.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import {
   type FactoryProgressSnapshot,

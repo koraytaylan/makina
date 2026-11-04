@@ -11,7 +11,6 @@ import { registeredTask, stopRequestPath } from "../src/checkpoint.ts"
 import { acquireLock } from "../src/checkpointLock.ts"
 import { stopRequestReason } from "../src/checkpointStop.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
-import { RUN_ADMISSION_GRACE_MS } from "../src/dashboard.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -19,7 +18,9 @@ import {
   dashboardSidebarWidth,
   detailContentWidth,
 } from "../src/dashboardLayout.ts"
-import { TIMELINE_UNGROUPED_LABEL, truncateLabel } from "../src/dashboardWaves.ts"
+import { RUN_ADMISSION_GRACE_MS } from "../src/dashboardRun.ts"
+import { truncateLabel } from "../src/dashboardWaveLabels.ts"
+import { TIMELINE_UNGROUPED_LABEL } from "../src/dashboardWaves.ts"
 import {
   INVOKING_SESSION_ID_KEY,
   MODEL_ID_KEY,

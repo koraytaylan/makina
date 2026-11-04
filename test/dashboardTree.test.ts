@@ -1,5 +1,4 @@
 import { expect, test } from "bun:test"
-import type { DashboardPlan, DashboardTask } from "../src/dashboard.ts"
 import { dashboardLabelLimit, SIDEBAR_MIN_WIDTH } from "../src/dashboardLayout.ts"
 import {
   flattenTree,
@@ -13,7 +12,9 @@ import {
   treeParentIndex,
   treeSelectionKey,
 } from "../src/dashboardTree.ts"
-import { displayWidth, TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
+import type { DashboardPlan, DashboardTask } from "../src/dashboardTypes.ts"
+import { displayWidth } from "../src/dashboardWaveLabels.ts"
+import { TIMELINE_UNGROUPED_LABEL, timelineView } from "../src/dashboardWaves.ts"
 import { required } from "./required.ts"
 
 const WIDTH = 80

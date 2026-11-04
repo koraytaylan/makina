@@ -1,0 +1,164 @@
+import { afterEach, expect, mock, test } from "bun:test"
+import { mkdir, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { loadDashboardPlans } from "../src/dashboard.ts"
+import type { DashboardTask } from "../src/dashboardTypes.ts"
+import { repoKey } from "../src/stateHome.ts"
+import { withDashboardState, writeDashboardFixtures } from "./dashboardFixtures.ts"
+import { scratchDirectories } from "./execution.ts"
+
+const scratch = scratchDirectories("makina-dashboard-")
+
+afterEach(() => {
+  mock.restore()
+})
+
+test("plan status follows the frontmatter the dependency gate reads, not a stale bullet", () =>
+  withDashboardState(scratch, "status", async ({ root }) => {
+    const statuses = {
+      "0001-authored": "---\nstatus: todo\n---\n# Plan 0001 — Authored\n",
+      "0002-landed": "---\nstatus: completed\n---\n# Plan 0002 — Landed\n- **Status:** Todo.\n",
+      "0003-legacy": "# Plan 0003 — Legacy\n- **Status:** ✅ Complete\n- **Outcome:** Shipped.\n",
+      "0004-custom": "---\nstatus: Paused\n---\n# Plan 0004 — Custom\n",
+      "0005-broken": "---\n- not a mapping\n---\n# Plan 0005 — Broken\n",
+      "0006-missing": "# Plan 0006 — Missing\n",
+    }
+    await Promise.all(
+      Object.entries(statuses).map(async ([slug, text]) => {
+        await mkdir(join(root, "docs", "plans", slug), { recursive: true })
+        await writeFile(join(root, "docs", "plans", slug, "STATUS.md"), text)
+      }),
+    )
+    const plans = await loadDashboardPlans(root)
+    expect(plans.map((plan) => [plan.slug, plan.status, plan.outcome])).toEqual([
+      ["0006-missing", "—", "—"],
+      ["0005-broken", "frontmatter must be a mapping", "—"],
+      ["0004-custom", "Paused", "—"],
+      ["0003-legacy", "completed", "Shipped"],
+      ["0002-landed", "completed", "—"],
+      ["0001-authored", "todo", "—"],
+    ])
+  }))
+
+test("lists published and staged plans with task and execution status", () =>
+  withDashboardState(scratch, "fixture", async ({ root, stateBase }) => {
+    const published = join(root, "docs", "plans", "0001-add-widget")
+    const staged = join(stateBase, "drafts", repoKey(root), "0011-new-widget")
+    await writeDashboardFixtures(published, staged, root)
+
+    const plans = await loadDashboardPlans(root)
+    expect(plans.map((plan) => plan.slug)).toEqual(["0011-new-widget", "0001-add-widget"])
+    expect(plans[0]).toMatchObject({ staged: true, status: "Draft — staged" })
+    expect(plans[0]?.tasks).toEqual([
+      {
+        id: "new-widget",
+        filePath: "tasks/0101-new.md",
+        title: "Draft widget",
+        status: "todo",
+        dependsOn: [],
+      },
+    ])
+    expect(plans[1]).toMatchObject({
+      title: "Add widget",
+      status: "in_progress",
+      progress: "0/1 tasks",
+      scope: "# Plan\nBuild the widget.\n",
+      execution: "running",
+      tasks: [
+        {
+          id: "widget",
+          filePath: "tasks/0101-widget.md",
+          title: "Build widget",
+          status: "in_progress",
+          stage: "develop",
+          dependsOn: [],
+        },
+      ],
+      files: [
+        { path: "PLAN.md", content: "# Plan\nBuild the widget.\n" },
+        {
+          path: "STATUS.md",
+          content:
+            "# Plan 0001 — Add widget\n- **Status:** In progress.\n- **Progress:** 1/2 tasks.\n- **Outcome:** Pending.\n",
+        },
+        {
+          path: "tasks/0101-widget.md",
+          content: "---\nid: widget\ntitle: Build widget\nstatus: in_progress\n---\n",
+        },
+      ],
+    })
+    expect(plans[1]?.tasks[0]?.dependsOn).toEqual([])
+    expect(Object.hasOwn(plans[1]?.tasks[0] ?? {}, "workstream")).toBe(false)
+  }))
+
+const stageCases: [stage: string, status: DashboardTask["status"]][] = [
+  ["registered", "todo"],
+  ["develop", "in_progress"],
+  ["gate", "in_progress"],
+  ["review", "in_review"],
+  ["land", "in_review"],
+  ["done", "done"],
+  ["failed", "failed"],
+]
+
+test.each(stageCases)("projects checkpoint stage %s over published task status", (stage, status) =>
+  withDashboardState(scratch, "stage", async ({ root, stateBase }) => {
+    const published = join(root, "docs", "plans", "0001-add-widget")
+    await writeDashboardFixtures(
+      published,
+      join(stateBase, "drafts", repoKey(root), "0011-new-widget"),
+      root,
+    )
+    await writeFile(
+      join(published, "tasks", "0101-widget.md"),
+      '---\nid: widget\ntitle: Build widget\nstatus: todo\ndepends_on: ["known", "unknown", "", "known", " spaced "]\nworkstream: " stream "\n---\n',
+    )
+    const path = join(root, ".makina", "factory", "0001-add-widget", "state.json")
+    const checkpoint = await Bun.file(path).json()
+    checkpoint.tasks.widget.stage = stage
+    await writeFile(path, JSON.stringify(checkpoint))
+
+    const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
+    expect(plan?.tasks[0]).toMatchObject({ status, stage })
+    expect(plan?.tasks[0]).toEqual({
+      id: "widget",
+      filePath: "tasks/0101-widget.md",
+      title: "Build widget",
+      status,
+      stage,
+      dependsOn: ["known", "unknown", "", "known", " spaced "],
+      workstream: " stream ",
+    })
+    expect(plan?.progress).toBe(`${Number(stage === "done")}/1 tasks`)
+  }),
+)
+
+test.each(["{broken", '{"tasks":{"widget":{"stage":"unknown"}}}'])(
+  "isolates malformed checkpoint %s without hiding other plans",
+  (state) =>
+    withDashboardState(scratch, "invalid", async ({ root, stateBase }) => {
+      await writeDashboardFixtures(
+        join(root, "docs", "plans", "0001-add-widget"),
+        join(stateBase, "drafts", repoKey(root), "0011-new-widget"),
+        root,
+      )
+      const runDir = join(root, ".makina", "factory", "0001-add-widget")
+      await writeFile(join(runDir, "state.json"), state)
+
+      // A live lock keeps the run live: stop stays available and a duplicate start is refused.
+      const live = await loadDashboardPlans(root)
+      expect(live).toHaveLength(2)
+      expect(live[1]).toMatchObject({ execution: "running", progress: "1/2 tasks" })
+      expect(live[1]?.checkpointError).toBe("the checkpoint is invalid")
+
+      await rm(join(runDir, "run.lock"))
+      const plans = await loadDashboardPlans(root)
+      expect(plans).toHaveLength(2)
+      expect(plans[0]?.execution).toBe("not started")
+      expect(plans[1]).toMatchObject({ execution: "failed", progress: "1/2 tasks" })
+      expect(plans[1]?.checkpoint).toBeUndefined()
+      expect(plans[1]?.checkpointError).toBe("the checkpoint is invalid")
+      expect(plans[1]?.checkpointError).not.toStartWith("Error:")
+      expect(plans[1]?.tasks[0]?.status).toBe("in_progress")
+    }),
+)

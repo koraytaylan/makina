@@ -1,15 +1,11 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { RGBA } from "@opentui/core"
 import { createEffect, createSignal, onCleanup, Show } from "solid-js"
-import {
-  checkoutRoot,
-  LIVE_RUN_STATES,
-  REASON_RUN_STATES,
-  RUN_STATE_LABELS,
-  type RunState,
-} from "../dashboard.ts"
+import { checkoutRoot } from "../dashboard.ts"
+import { LIVE_RUN_STATES, REASON_RUN_STATES } from "../dashboardRun.ts"
 import { metricsLabel } from "../dashboardTaskStatus.ts"
-import { truncateReason } from "../dashboardWaves.ts"
+import { RUN_STATE_LABELS, type RunState } from "../dashboardTypes.ts"
+import { truncateReason } from "../dashboardWaveLabels.ts"
 import {
   type FactoryProgressSnapshot,
   loadFactoryProgress,

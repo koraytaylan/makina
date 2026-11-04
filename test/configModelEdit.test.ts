@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { parseFactoryConfig } from "../src/config.ts"
-import { ConfigEditError } from "../src/configEdit.ts"
+import { ConfigEditError } from "../src/configEditValues.ts"
 import { editedRoleModel } from "../src/configModelEdit.ts"
 import { MODEL_ROLES } from "../src/configModels.ts"
 

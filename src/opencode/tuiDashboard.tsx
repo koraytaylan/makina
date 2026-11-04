@@ -14,18 +14,7 @@ import {
 import { runLockIsLive } from "../checkpointLock.ts"
 import { requestStop } from "../checkpointStop.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME } from "../commandText.ts"
-import {
-  canRequestStop,
-  checkoutRoot,
-  type DashboardPlan,
-  type DashboardTask,
-  executionMayBeLive,
-  loadDashboardPlans,
-  RUN_ADMISSION_GRACE_MS,
-  runReason,
-  runRefusal,
-  sameDashboardPlans,
-} from "../dashboard.ts"
+import { checkoutRoot, loadDashboardPlans, sameDashboardPlans } from "../dashboard.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -36,6 +25,13 @@ import {
   dashboardSidebarWidth,
   detailContentWidth,
 } from "../dashboardLayout.ts"
+import {
+  canRequestStop,
+  executionMayBeLive,
+  RUN_ADMISSION_GRACE_MS,
+  runReason,
+  runRefusal,
+} from "../dashboardRun.ts"
 import {
   chartTaskStatus,
   dashboardTaskStatus,
@@ -55,15 +51,10 @@ import {
   treeParentIndex,
   treeSelectionKey,
 } from "../dashboardTree.ts"
-import {
-  chartBarTail,
-  type TimelineView,
-  timelineView,
-  truncateLabel,
-  truncateReason,
-  type WaveRow,
-  type WaveStatus,
-} from "../dashboardWaves.ts"
+import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
+import { chartBarTail, truncateLabel, truncateReason } from "../dashboardWaveLabels.ts"
+import { timelineView } from "../dashboardWaves.ts"
+import type { TimelineView, WaveRow, WaveStatus } from "../dashboardWaveTypes.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY, PARENT_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"

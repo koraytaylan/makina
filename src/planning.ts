@@ -8,11 +8,8 @@ import { loadFactoryConfig } from "./config.ts"
 import { CorrectablePlanningRequest } from "./correctablePlanningRequest.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
-import {
-  EXECUTION_DIRECTORY,
-  EXECUTION_FIXTURE_DIRECTORY,
-  planRecordPrefix,
-} from "./executionContract.ts"
+import { planRecordPrefix } from "./executionContract.ts"
+import { EXECUTION_DIRECTORY, EXECUTION_FIXTURE_DIRECTORY } from "./executionFields.ts"
 import { PARENT_ID_KEY } from "./externalKeys.ts"
 import {
   finishTrackedSession,

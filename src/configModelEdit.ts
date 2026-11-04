@@ -1,8 +1,9 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
 import { parseFactoryConfig } from "./config.ts"
+import { ConfigEditError } from "./configEditValues.ts"
+import { MODEL_ROLES, type ModelRole } from "./configModels.ts"
 import {
-  ConfigEditError,
   declarationLength,
   insertionBeforeTrailingBlanks,
   joinTomlLines,
@@ -12,8 +13,7 @@ import {
   type TomlLines,
   tableBoundary,
   trailingComment,
-} from "./configEdit.ts"
-import { MODEL_ROLES, type ModelRole } from "./configModels.ts"
+} from "./configTomlLines.ts"
 import { isPlainRecord } from "./record.ts"
 
 const modelsHeaderPattern = /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*(?:#.*)?$/u

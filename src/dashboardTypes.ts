@@ -1,0 +1,124 @@
+import type { WaveTask } from "./dashboardWaveTypes.ts"
+import type { TokenTotals } from "./tokenUsage.ts"
+import type { Checkpoint } from "./types.ts"
+
+/**
+ * Tolerant task display record; unknown status keeps malformed or historical
+ * packets visible. The loader guarantees that `dependsOn` holds the raw string
+ * dependency entries in source order (missing or non-array metadata becomes
+ * []), that `workstream` is present only for string metadata, preserved
+ * verbatim including empty or whitespace values, and that `gated` is present
+ * (true) only for legacy gated packets, which the factory never runs or counts.
+ */
+interface DashboardTask extends WaveTask {
+  /** Exact plan-relative packet path, including for duplicate or malformed IDs. */
+  filePath: string
+}
+
+/** Markdown document body paired with its plan-relative path for dashboard selection. */
+interface DashboardFile {
+  path: string
+  /** File text; empty both for an empty file and for one whose read failed (see `unreadable`). */
+  content: string
+  /** Why the file exists but could not be read, so it is never shown as merely empty. */
+  unreadable?: string
+}
+
+/**
+ * Host run state shared by the dashboard and the footer, derived from lock
+ * liveness, the checkpoint phase and the cooperative stop marker. `unverified`
+ * means a run lock exists whose owner cannot be determined; like the host's
+ * lock acquisition, displays treat it as possibly live (fail closed).
+ * `repairing` is a failed run whose automatic repair holds its self-repair lock.
+ */
+type RunState =
+  | "running"
+  | "integrating"
+  | "stopping"
+  | "stopped"
+  | "failed"
+  | "repairing"
+  | "landed"
+  | "interrupted"
+  | "unverified"
+
+/** User-facing run vocabulary; every TUI surface renders a run state through this one table. */
+const RUN_STATE_LABELS = {
+  running: "running",
+  integrating: "running",
+  stopping: "stop requested",
+  stopped: "stopped",
+  failed: "failed",
+  repairing: "repairing",
+  landed: "complete",
+  interrupted: "interrupted",
+  unverified: "lock unverified",
+} as const satisfies Record<RunState, string>
+
+/** Display label of a run state, or "not started" when no run has been observed. */
+type RunStateLabel = (typeof RUN_STATE_LABELS)[RunState] | "not started"
+
+/** Display snapshot combining plan documents, optional checkpoint state, and observed liveness. */
+interface DashboardPlan {
+  slug: string
+  title: string
+  status: string
+  progress: string
+  outcome: string
+  scope: string
+  tasks: DashboardTask[]
+  files: DashboardFile[]
+  /** True for any proposal that must be approved before it can run. */
+  staged: boolean
+  /** Pending batch's branch; approval remains an explicit command outside the dashboard. */
+  planningBranch?: string
+  /**
+   * Present (true) only on an entry standing in for unreadable host records (a
+   * planning record or a plan directory listing); it is never a proposal or a
+   * runnable plan, and `checkpointError` carries the cause.
+   */
+  invalidRecord?: true
+  checkpoint?: Checkpoint
+  /** Wall-clock time since the run first started, frozen at its last save once it is no longer live. */
+  elapsedMs?: number
+  /** Tokens spent by every task and integration role of the run, once any turn reported usage. */
+  tokens?: TokenTotals
+  /**
+   * Unreadable host state isolated to this entry: an invalid factory
+   * checkpoint, an invalid planning record, or a plan directory listing that
+   * failed (several such causes are joined when invalid-record entries merge).
+   */
+  checkpointError?: string
+  /** Why the run lock's owner could not be verified, when execution is "lock unverified". */
+  lockError?: string
+  /**
+   * Why some plan documents or directories could not be read, kept apart from
+   * `checkpointError` so an unreadable document never relabels the run state.
+   */
+  readError?: string
+  /** Runtime label inferred from locks and checkpoints, independent of document status text. */
+  execution: RunStateLabel
+}
+
+/** Completion counts for non-gated tasks, combining packet status with checkpoint state. */
+interface TaskCompletionCounts {
+  completed: number
+  total: number
+}
+
+/** Run state plus the reason a present lock could not be verified, if any. */
+interface ObservedRunState {
+  state: RunState
+  lockError?: string
+}
+
+export type {
+  DashboardFile,
+  DashboardPlan,
+  DashboardTask,
+  ObservedRunState,
+  RunState,
+  RunStateLabel,
+  TaskCompletionCounts,
+}
+export { RUN_STATE_LABELS }

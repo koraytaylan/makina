@@ -5,14 +5,13 @@ import { compareCodeUnits } from "./compare.ts"
 import {
   LIVE_RUN_STATES,
   observeRunState,
-  type RunState,
-  readPlanTasks,
   runElapsedMs,
   runReason,
   runTokens,
-  type TaskCompletionCounts,
   taskCompletionCounts,
-} from "./dashboard.ts"
+} from "./dashboardRun.ts"
+import { readPlanTasks } from "./dashboardTasks.ts"
+import type { RunState, TaskCompletionCounts } from "./dashboardTypes.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"

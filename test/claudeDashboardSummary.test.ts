@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { dashboardSummaryPages, MAX_PLAN_TITLE_CHARACTERS } from "../src/claude/dashboardSummary.ts"
 import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
-import type { DashboardPlan } from "../src/dashboard.ts"
+import type { DashboardPlan } from "../src/dashboardTypes.ts"
 
 /** Plans in the paged checkout: enough that their summary lines need more than one reply. */
 const PAGED_PLAN_COUNT = 60

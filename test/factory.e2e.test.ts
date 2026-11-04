@@ -27,7 +27,7 @@ import { requestStop } from "../src/checkpointStop.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { runTokens } from "../src/dashboard.ts"
+import { runTokens } from "../src/dashboardRun.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { buildDirectory, fixtureScratchRoot } from "../src/execution.ts"
 import {

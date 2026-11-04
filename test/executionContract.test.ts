@@ -1,9 +1,7 @@
 import { expect, test } from "bun:test"
-import {
-  EXECUTION_FIXTURE_DIRECTORY,
-  executionIssue,
-  parseExecutionChecks,
-} from "../src/executionContract.ts"
+import { executionIssue } from "../src/executionContract.ts"
+import { EXECUTION_FIXTURE_DIRECTORY } from "../src/executionFields.ts"
+import { parseExecutionChecks } from "../src/executionParse.ts"
 import type { Gate, Plan, Task } from "../src/types.ts"
 import { taskFixture } from "./planFixture.ts"
 import { required } from "./required.ts"

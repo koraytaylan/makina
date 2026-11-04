@@ -1,4 +1,4 @@
-import type { WaveStatus, WaveTask } from "./dashboardWaves.ts"
+import type { WaveStatus, WaveTask } from "./dashboardWaveTypes.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "./externalKeys.ts"
 import { formatDuration } from "./progress.ts"
 import { formatTokenTotal, type TokenTotals, totalTokens } from "./tokenUsage.ts"

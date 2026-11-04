@@ -5,7 +5,8 @@
  */
 
 import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../commandText.ts"
-import { type DashboardPlan, executionMayBeLive } from "../dashboard.ts"
+import { executionMayBeLive } from "../dashboardRun.ts"
+import type { DashboardPlan } from "../dashboardTypes.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import {
   countOf,

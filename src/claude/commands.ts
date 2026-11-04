@@ -19,7 +19,7 @@ import {
   STOP_PLAN_EXAMPLE_ARGUMENT,
   SUMMARY_COMMAND_NAME,
 } from "../commandText.ts"
-import { ConfigEditError } from "../configEdit.ts"
+import { ConfigEditError } from "../configEditValues.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { asRefusal, errorMessage, plainCauseText } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"

@@ -2,14 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { CONFIG_EDIT_KEYS } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { LAND_STRATEGY_REQUIREMENT } from "../src/configBasic.ts"
-import {
-  applyConfigValues,
-  ConfigEditError,
-  changedSettings,
-  editedConfig,
-  tableBoundary,
-  validatedConfigValues,
-} from "../src/configEdit.ts"
+import { applyConfigValues, editedConfig } from "../src/configEdit.ts"
+import { ConfigEditError, changedSettings, validatedConfigValues } from "../src/configEditValues.ts"
+import { tableBoundary } from "../src/configTomlLines.ts"
 import { BASE_BRANCH_KEY, LAND_STRATEGY_KEY } from "../src/externalKeys.ts"
 
 const EXPECTED_EDITED_CONCURRENCY = 8

@@ -6,14 +6,9 @@
  */
 
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
-import {
-  type DashboardPlan,
-  executionMayBeLive,
-  REASON_RUN_STATES,
-  RUN_STATE_LABELS,
-  runReason,
-} from "../dashboard.ts"
-import { truncateReason } from "../dashboardWaves.ts"
+import { executionMayBeLive, REASON_RUN_STATES, runReason } from "../dashboardRun.ts"
+import { type DashboardPlan, RUN_STATE_LABELS } from "../dashboardTypes.ts"
+import { truncateReason } from "../dashboardWaveLabels.ts"
 import { refusalReason } from "../errorMessage.ts"
 import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { formatDuration } from "../progress.ts"

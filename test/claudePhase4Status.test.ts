@@ -14,7 +14,7 @@ import {
   STOP_COMMAND_NAME,
   SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
-import type { RunState } from "../src/dashboard.ts"
+import type { RunState } from "../src/dashboardTypes.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
   captureMod,

@@ -5,8 +5,10 @@
  * answers the band request with the encoded model, so the mod never reads plan state itself.
  */
 
-import { checkoutRoot, executionMayBeLive, RUN_STATE_LABELS } from "../dashboard.ts"
-import { truncateReason } from "../dashboardWaves.ts"
+import { checkoutRoot } from "../dashboard.ts"
+import { executionMayBeLive } from "../dashboardRun.ts"
+import { RUN_STATE_LABELS } from "../dashboardTypes.ts"
+import { truncateReason } from "../dashboardWaveLabels.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import {
   type FactoryProgressSnapshot,

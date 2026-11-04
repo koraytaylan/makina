@@ -12,7 +12,8 @@ import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-progress-")
 // The module namespace is imported dynamically so its exports can be spied on.
-const dashboardModule = await import("../src/dashboard.ts")
+const runModule = await import("../src/dashboardRun.ts")
+const tasksModule = await import("../src/dashboardTasks.ts")
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */
 const SHA1_OID_LENGTH = 40
@@ -106,7 +107,7 @@ function registerIdentityMemoTests(): void {
     const root = await scratch()
     await writeProgressFixture(root, "0001-memo")
     await writeCheckpoint(root, "0001-memo", { phase: "stopped" })
-    const reads = spyOn(dashboardModule, "readPlanTasks")
+    const reads = spyOn(tasksModule, "readPlanTasks")
     try {
       const first = await loadFactoryProgress(root, "session-1")
       expect(await loadFactoryProgress(root, "session-1")).toEqual(first)
@@ -188,7 +189,7 @@ function registerTolerantTaskTest(): void {
 
 function registerCountingTests(): void {
   test("counts runnable tasks completed in the checkpoint and plan", () => {
-    const progress = dashboardModule.taskCompletionCounts(
+    const progress = runModule.taskCompletionCounts(
       [
         { id: "first", gated: false, status: "todo" },
         { id: "second", gated: false, status: "done" },

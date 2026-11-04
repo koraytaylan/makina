@@ -12,7 +12,7 @@ import type { ModHookContext } from "../src/claude/modTypes.js"
 import { progressBandModel, progressBandReply } from "../src/claude/progressBand.ts"
 import { progressBandHolder, refreshProgressBand } from "../src/claude/progressBandHook.ts"
 import { progressBandTree } from "../src/claude/progressBandView.tsx"
-import { RUN_STATE_LABELS, type RunState } from "../src/dashboard.ts"
+import { RUN_STATE_LABELS, type RunState } from "../src/dashboardTypes.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
   captureMod,

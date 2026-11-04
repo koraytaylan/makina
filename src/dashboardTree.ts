@@ -1,6 +1,9 @@
-import { type DashboardPlan, type DashboardTask, isTaskPacketPath } from "./dashboard.ts"
 import { dashboardTaskStatus, taskCountWithGated, taskTitleLabel } from "./dashboardTaskStatus.ts"
-import { TIMELINE_UNGROUPED_LABEL, type TimelineView, truncateLabel } from "./dashboardWaves.ts"
+import { isTaskPacketPath } from "./dashboardTasks.ts"
+import type { DashboardPlan, DashboardTask } from "./dashboardTypes.ts"
+import { truncateLabel } from "./dashboardWaveLabels.ts"
+import { TIMELINE_UNGROUPED_LABEL } from "./dashboardWaves.ts"
+import type { TimelineView } from "./dashboardWaveTypes.ts"
 
 const TREE_MARKER_EXPANDED = "▾"
 const TREE_MARKER_COLLAPSED = "▸"
