@@ -137,8 +137,9 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      an edit is refused outside the role's checkout, and inside the shared Git
      directory (`--git-common-dir`) wherever it lies, so a main working tree's
      own `.git` is never writable by an edit;
-   - a Bash call runs only inside bubblewrap, and bubblewrap is required. A role
-     does not start unless bubblewrap, the real binary, creates the sandbox its
+   - bubblewrap is required for every Claude Code role, and the namespaces and masks
+     below are the boundary: a Bash call runs only inside the sandbox they build. A
+     role does not start unless bubblewrap, the real binary, creates the sandbox its
      shell runs in: `src/claude/roleSandboxStart.ts` probes it at every start,
      before any role state is read or written, and refuses the start with a plain
      message otherwise. A checkout-only role is probed for its checkout-only view.
@@ -165,18 +166,21 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
        entry of the checkout and of the protected trees) is refused, since its
        other name lies in a writable tree the sandbox cannot mask. The count is
        exact: a state file linked to another name inside the state trees starts. A
-       masked path cannot be named from inside the sandbox, so every route to state
-       through a link is a link that already existed, and the start check closes
-       each one. A protected tree that cannot be walked refuses the start as
-       unchecked, never as clear.
+       masked path cannot be named from inside the sandbox, so the only route to
+       state through a link is a hard link that already existed before the role
+       started. The inode start check covers every such pre-existing hard link to
+       protected state, so none reaches it. A protected tree that cannot be walked
+       refuses the start as unchecked, never as clear.
      - the file tools (`src/claude/roleFileUse.ts`) run in the hook process, not in
        the sandbox, and judge their own paths: a path outside the checkout is
        refused, and protected state is refused by its canonical path.
    - the static Bash screen (`src/claude/roleShellAccess.ts`) is an early, plain
-     refusal and not a boundary. No protection depends on it: a command it misses
-     still runs only inside the sandbox, which masks the same paths. The screen's
-     own limits are described there and are not claims of the design.
-   - the remaining limit, which the start check does not cover: a Bash call may
+     refusal only, and never a boundary. No protection depends on it: a command it
+     misses still runs only inside the sandbox, which masks the same paths, and a
+     hard link it cannot resolve is caught by the start check. The screen's misses
+     are therefore closed by the enforced mechanisms, not by more matching. Its
+     limits are described in that module and are not claims of the design.
+   - open limit, with its reason kept here: a Bash call may
      write outside the repository, under the whole-filesystem bind (caches, `/tmp`
      and the like), as before. A file of the plugin's code that has a second name
      in such a writable path is not checked, since the code's link counts are
@@ -186,7 +190,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      be reached this way. Closing the code case needs a read-only host with
      declared writable trees, a change to every toolchain's writable set, and is a
      decision for the owner.
-   - over-refusal by design: a name that begins with a protected path's name (for example a sibling `<state>-notes` directory) is refused with it, because the squeezed text rejoins split paths without a tail check; 
+   - over-refusal by design, not a protection gap: a name that begins with a
+     protected path's name (for example a sibling `<state>-notes` directory) is
+     refused with it, because the screen rejoins split words without a tail check.
+     It refuses harmless calls and closes nothing, so it is kept as a known
+     usability cost.
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.
    - the main working tree of a repository whose Git directory is separate is the
