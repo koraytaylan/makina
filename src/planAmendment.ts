@@ -5,21 +5,16 @@ import { saveCheckpoint } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
+import { MAX_SCOPE_SESSION_RESTARTS, runArchitectScope } from "./factoryArchitect.ts"
+import { branchLabel, resolvedRoleModel } from "./factoryContext.ts"
 import {
-  branchLabel,
-  type FactoryDeps,
-  IntegrationReviewStoppedError,
-  type IntegrationRound,
-  implementingArchitectRules,
   isRecoverableRoleSession,
-  type LandingSerializer,
-  MAX_SCOPE_SESSION_RESTARTS,
-  resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
-  runArchitectScope,
-  runStopRequested,
-} from "./factoryContext.ts"
+} from "./factoryRoleSessions.ts"
+import { implementingArchitectRules } from "./factoryRoles.ts"
+import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
+import type { FactoryDeps, IntegrationRound, LandingSerializer } from "./factoryTypes.ts"
 import {
   currentBranch,
   diffNameOnly,

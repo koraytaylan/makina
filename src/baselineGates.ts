@@ -1,5 +1,5 @@
 import { saveCheckpoint } from "./checkpoint.ts"
-import type { TaskRunContext } from "./factoryContext.ts"
+import type { TaskRunContext } from "./factoryTypes.ts"
 import { type GateResult, runGates } from "./gates.ts"
 import { shortOid, withDisposableScratchCheckout } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"

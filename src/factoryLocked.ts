@@ -1,0 +1,197 @@
+import { join } from "node:path"
+import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./checkpoint.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
+import { initializeCheckpoint } from "./factoryCheckpoint.ts"
+import { repairFactoryPlanRecord } from "./factoryContext.ts"
+import { finalizeFactoryRun } from "./factoryFinalize.ts"
+import { lastIntegrationAction, stoppedReport } from "./factoryReport.ts"
+import {
+  concurrentFailure,
+  persistFailure,
+  persistStop,
+  runStopRequested,
+  stopCause,
+} from "./factoryStop.ts"
+import type { FactoryDeps, LandingSerializer } from "./factoryTypes.ts"
+import { registerIntegrationWorktree } from "./factoryWorktree.ts"
+import { revParse, shortOid } from "./git.ts"
+import { loadPlan } from "./plan.ts"
+import { preserveIntegrationEdits } from "./recover.ts"
+import { committedTaskLanding } from "./repair.ts"
+import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
+import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
+import { cleanUpLandedTask } from "./taskRun.ts"
+import { tokenRecorder } from "./tokenUsage.ts"
+import type { Checkpoint } from "./types.ts"
+
+/**
+ * Run under the caller's lock from the checkpoint `saved` there (undefined for
+ * a fresh run) and persist the failed phase before propagating lifecycle errors.
+ */
+async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined): Promise<string> {
+  const { root, plan, config, log } = deps
+  if (await runStopRequested(deps)) {
+    return stoppedBeforeStart(deps)
+  }
+  const { slug } = plan
+  if (saved?.phase === "landed") {
+    return `nothing to run: plan ${slug} is already landed`
+  }
+  const preserved = await preserveIntegrationEdits(root, plan, config, log)
+  if (preserved) {
+    log(
+      `Preserved unaccepted interrupted integration edits at ${preserved}; fresh integration gates and independent review remain required`,
+    )
+  }
+  const planBranch = planBranchName(slug)
+  const integrationWorktree = integrationWorktreePath(root, slug)
+  const checkpoint = await initializeCheckpoint(deps, saved, planBranch, integrationWorktree)
+  try {
+    return await runActiveFactory(deps, checkpoint, planBranch, integrationWorktree)
+  } catch (error) {
+    // The base already holds a landed plan; a late failure must never rewrite it as failed or stopped.
+    if (checkpoint.phase === "landed") {
+      throw error
+    }
+    if (await runStopRequested(deps)) {
+      const cause = await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
+      return stoppedCheckpointReport(deps, checkpoint, cause)
+    }
+    const cause = await persistFailure(
+      deps,
+      checkpoint,
+      `${errorMessage(error)}${lastIntegrationAction(checkpoint, errorMessage(error))}`,
+    )
+    let choice3: unknown
+    if (cause === errorMessage(error)) {
+      choice3 = error
+    } else {
+      choice3 = new Error(cause, { cause: error })
+    }
+    throw choice3
+  }
+}
+
+/**
+ * Name the stop observed after admission but before the locked run began
+ * (for example while the local settings migration committed on the base):
+ * a kill-switch marker or dashboard stop names its source, and only the
+ * caller's own interruption keeps the plain {@link INTERRUPTED_BEFORE_START}
+ * report, so its prefix is never repeated. No task or review work ran.
+ */
+function stoppedBeforeStart(deps: FactoryDeps): string {
+  const reason: unknown = deps.signal?.reason
+  if (
+    deps.signal?.aborted &&
+    reason instanceof Error &&
+    reason.message === INTERRUPTED_BEFORE_START
+  ) {
+    return INTERRUPTED_BEFORE_START
+  }
+  return `stopped safely before starting: ${stopCause(deps)}`
+}
+
+/** Name the stop cause, landed tasks and last integration action after an interrupted run. */
+function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint, cause: string): string {
+  const runnable = runnableTasks(deps.plan)
+  const landed = landedCount(runnable, (task) => checkpoint.tasks[task.id]?.stage === "done")
+  const progress = checkpoint.integration
+  let attempted: string
+  if (progress) {
+    attempted = `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
+  } else {
+    attempted = ""
+  }
+  return stoppedReport(deps.toolCalling, deps.plan.slug, {
+    situation: `: ${landed}/${runnable.length} task(s) landed${attempted}`,
+    cause,
+    kept: "the plan is not landed",
+    planBranch: checkpoint.planBranch,
+  })
+}
+
+async function runActiveFactory(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  planBranch: string,
+  integrationWorktree: string,
+): Promise<string> {
+  const { plan } = deps
+  await registerIntegrationWorktree(deps, planBranch, integrationWorktree, checkpoint.base)
+  await repairFactoryPlanRecord(deps, checkpoint, integrationWorktree)
+  const activePlan = await loadPlan(join(integrationWorktree, plan.relPath))
+  activePlan.relPath = plan.relPath
+  const activeDeps = {
+    ...deps,
+    plan: activePlan,
+    recordTokens: tokenRecorder(checkpoint, "integrationTokens"),
+  }
+  await adoptCommittedLandings(activeDeps, checkpoint, integrationWorktree)
+  const pool = createTaskPool(activePlan, checkpoint)
+  // Serialize only host-owned plan-branch mutations; role children have independent turns.
+  const serialized: LandingSerializer = createSerializer()
+  const contract = { plan: activePlan }
+  await runTaskWorkers(activeDeps, { pool, checkpoint, serialized, contract })
+  // A task's plan amendment moved the approved contract the integration judges.
+  return finalizeFactoryRun(
+    { ...activeDeps, plan: contract.plan },
+    {
+      ...pool,
+      checkpoint,
+      serialized,
+      planBranch,
+      integrationWorktree,
+    },
+  )
+}
+
+/**
+ * Landing commits a task's done record on the plan branch before saving its
+ * checkpoint completion, so a crash between them leaves a landing the
+ * checkpoint lacks. Under the run lock, before the task pool is built, every
+ * task the checkpoint does not mark done is judged as in-run record repair
+ * judges it ({@link committedTaskLanding}): a verified landing is adopted
+ * into the checkpoint, saved once, and its checkout cleaned up as a normal
+ * landing would, so the pool, the plan record and the checkpoint agree.
+ * @throws {Error} When a committed done record names a landing that cannot be verified.
+ */
+async function adoptCommittedLandings(
+  deps: FactoryDeps,
+  checkpoint: Checkpoint,
+  integrationWorktree: string,
+): Promise<void> {
+  const { root, plan, log } = deps
+  const head = await revParse(integrationWorktree, "HEAD")
+  const pending = plan.tasks.filter((task) => checkpoint.tasks[task.id]?.stage !== "done")
+  // Read-only Git inspection, one task at a time so a large plan spawns no burst of processes.
+  const landings = await mapSequentially(pending, async (task) => ({
+    task,
+    oid: await committedTaskLanding(
+      { worktree: integrationWorktree, checkpoint, planDir: plan.relPath, head, judge: "repair" },
+      task,
+    ),
+  }))
+  const adopted = landings.flatMap(({ task, oid }) => {
+    const entry = checkpoint.tasks[task.id]
+    if (oid && entry) {
+      return [{ task, entry, oid }]
+    }
+    return []
+  })
+  if (adopted.length === 0) {
+    return
+  }
+  for (const { task, entry, oid } of adopted) {
+    checkpoint.tasks[task.id] = { ...entry, stage: "done", landingOid: oid, finishedAt: Date.now() }
+  }
+  await saveCheckpoint(root, checkpoint)
+  await forEachSequentially(adopted, async ({ task, oid }) => {
+    log(
+      `task ${task.id}: adopted landing ${shortOid(oid)} recorded on ${checkpoint.planBranch} before its checkpoint save`,
+    )
+    await cleanUpLandedTask(deps, { checkpoint, task })
+  })
+}
+
+export { runLockedFactory }

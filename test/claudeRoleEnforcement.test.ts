@@ -8,7 +8,7 @@ import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStateFiles
 import { MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
 import { HOOK_PROGRAM } from "../src/claude/roleSettings.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
-import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import {

@@ -16,29 +16,29 @@ import { CHILD_SESSION_ID_KEY, INVOKING_SESSION_ID_KEY, PARENT_ID_KEY } from "./
 import {
   assertOwnedBranchCheckout,
   branchLabel,
-  concurrentFailure,
-  developerRules,
-  type FactoryDeps,
+  resolvedRoleModel,
+  writeTaskStatus,
+} from "./factoryContext.ts"
+import {
   finishAfterTurn,
   finishTrackedSession,
-  implementingArchitectRules,
   isRecoverableRoleSession,
   MAX_ROLE_SESSION_RECOVERIES,
   promptVerdictWithFormatRetry,
-  resolvedRoleModel,
-  reviewerRules,
   roleSessionLossLabel,
   roleTurnOptions,
-  runStopRequested,
   settled,
   spawnTrackedSession,
-  stopCause,
-  type TaskLandingOptions,
-  type TaskOutcome,
-  type TaskRunContext,
-  type TaskRunOptions,
-  writeTaskStatus,
-} from "./factoryContext.ts"
+} from "./factoryRoleSessions.ts"
+import { developerRules, implementingArchitectRules, reviewerRules } from "./factoryRoles.ts"
+import { concurrentFailure, runStopRequested, stopCause } from "./factoryStop.ts"
+import type {
+  FactoryDeps,
+  TaskLandingOptions,
+  TaskOutcome,
+  TaskRunContext,
+  TaskRunOptions,
+} from "./factoryTypes.ts"
 import { lstatIfPresent, pathPresent } from "./fsPath.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {

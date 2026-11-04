@@ -3,30 +3,27 @@ import { mkdir, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, planBranchName, slugDir } from "../src/checkpoint.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { clearRunActivity, writeRunActivity } from "../src/factoryActivity.ts"
+import { MAX_SCOPE_SESSION_RESTARTS, runArchitectScope } from "../src/factoryArchitect.ts"
+import { repairFactoryPlanRecord, resolvedRoleModel } from "../src/factoryContext.ts"
+import { compactFindings, PRIOR_FINDING_NOTE_LIMIT } from "../src/factoryFindings.ts"
 import {
-  clearRunActivity,
-  compactFindings,
-  concurrentFailure,
-  developerRules,
-  type FactoryDeps,
   finishAfterTurn,
-  IntegrationReviewStoppedError,
-  implementingArchitectRules,
-  interruptedCause,
   isRecoverableRoleSession,
-  MAX_SCOPE_SESSION_RESTARTS,
-  PRIOR_FINDING_NOTE_LIMIT,
-  persistStop,
   promptVerdictWithFormatRetry,
-  repairFactoryPlanRecord,
-  resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
-  runArchitectScope,
   settled,
+} from "../src/factoryRoleSessions.ts"
+import { developerRules, implementingArchitectRules } from "../src/factoryRoles.ts"
+import {
+  concurrentFailure,
+  IntegrationReviewStoppedError,
+  interruptedCause,
+  persistStop,
   stopCause,
-  writeRunActivity,
-} from "../src/factoryContext.ts"
+} from "../src/factoryStop.ts"
+import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"

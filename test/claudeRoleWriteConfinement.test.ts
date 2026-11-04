@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { access, readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import {
   ask,
   FILE_PATH,

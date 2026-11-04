@@ -1,20 +1,17 @@
 import { join } from "node:path"
 import { planBranchName, reviewEvidenceDir } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
+import { publishProgress } from "./factoryActivity.ts"
+import { MAX_SCOPE_SESSION_RESTARTS, runArchitectScope } from "./factoryArchitect.ts"
+import { assertOwnedBranchCheckout, resolvedRoleModel } from "./factoryContext.ts"
 import {
-  assertOwnedBranchCheckout,
-  type FactoryDeps,
-  IntegrationReviewStoppedError,
-  implementingArchitectRules,
   isRecoverableRoleSession,
-  MAX_SCOPE_SESSION_RESTARTS,
-  publishProgress,
-  resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
-  runArchitectScope,
-  runStopRequested,
-} from "./factoryContext.ts"
+} from "./factoryRoleSessions.ts"
+import { implementingArchitectRules } from "./factoryRoles.ts"
+import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
+import type { FactoryDeps } from "./factoryTypes.ts"
 import { commitAll, revParse, statusClean } from "./git.ts"
 import { boundedIntegrationFix } from "./integrationReview.ts"
 import { restorePlanRecord } from "./planRecord.ts"

@@ -4,7 +4,7 @@ import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
-import { developerRules, implementingArchitectRules, reviewerRules } from "../src/factoryContext.ts"
+import { developerRules, implementingArchitectRules, reviewerRules } from "../src/factoryRoles.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import {
   CHECKOUT_ONLY_RULE,

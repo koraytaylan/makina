@@ -1,11 +1,6 @@
 import { settleAll } from "./dispose.ts"
-import {
-  type FactoryDeps,
-  runStopRequested,
-  type TaskOutcome,
-  type TaskPoolContext,
-  type TaskPoolState,
-} from "./factoryContext.ts"
+import { runStopRequested } from "./factoryStop.ts"
+import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from "./factoryTypes.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
 import type { Checkpoint, Plan, Task, TaskStatus } from "./types.ts"

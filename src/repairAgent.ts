@@ -7,8 +7,8 @@ import {
   finishTrackedSession,
   spawnTrackedSession,
   type TrackedSessionDeps,
-} from "./factoryContext.ts"
-import type { ReadinessModelLookup } from "./feasibility.ts"
+} from "./factoryRoleSessions.ts"
+import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { PlanningRecord } from "./planningTypes.ts"

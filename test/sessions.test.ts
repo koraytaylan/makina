@@ -10,7 +10,7 @@ import {
   PROVIDER_ID_KEY,
   SESSION_ID_FIELD,
 } from "../src/externalKeys.ts"
-import { isRecoverableRoleSession } from "../src/factoryContext.ts"
+import { isRecoverableRoleSession } from "../src/factoryRoleSessions.ts"
 import { OPENCODE_MODEL_GRAMMAR, parseModelRef } from "../src/opencode/modelGrammar.ts"
 import { SessionLostError } from "../src/sessionLostError.ts"
 import { SessionNoReplyError } from "../src/sessionNoReplyError.ts"

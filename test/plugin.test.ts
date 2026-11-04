@@ -19,7 +19,7 @@ import {
   SESSION_ID_FIELD,
 } from "../src/externalKeys.ts"
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
-import { manualResumeAdvice } from "../src/factoryFinalize.ts"
+import { manualResumeAdvice } from "../src/factoryReport.ts"
 import { gitOk } from "../src/git.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"

@@ -21,11 +21,8 @@ import {
 import { EXECUTION_SCRATCH_DIRECTORY } from "../src/executionFields.ts"
 import { parseExecutionChecks } from "../src/executionParse.ts"
 import { MERGED_AS_KEY } from "../src/externalKeys.ts"
-import {
-  runPlanPreflight,
-  verifyPlanningExecution,
-  verifyRepairFeasibility,
-} from "../src/feasibility.ts"
+import { verifyPlanningExecution, verifyRepairFeasibility } from "../src/feasibility.ts"
+import { runPlanPreflight } from "../src/feasibilityPreflight.ts"
 import { lstatIfPresent } from "../src/fsPath.ts"
 import { runGates } from "../src/gates.ts"
 import { commitAll, gitOk, revParse } from "../src/git.ts"

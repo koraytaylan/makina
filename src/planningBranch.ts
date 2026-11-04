@@ -6,7 +6,8 @@ import { loadFactoryConfig } from "./config.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
-import { feasibilityIssue, runPlanPreflight } from "./feasibility.ts"
+import { runPlanPreflight } from "./feasibilityPreflight.ts"
+import { feasibilityIssue } from "./feasibilitySection.ts"
 import { isAbsentPathError, lstatIfPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import {
   branchExists,

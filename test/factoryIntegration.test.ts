@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
-import type { IntegrationRound } from "../src/factoryContext.ts"
 import { settleFixProgress } from "../src/factoryIntegration.ts"
+import type { IntegrationRound } from "../src/factoryTypes.ts"
 import type { IntegrationProgress } from "../src/types.ts"
 
 type FixRound = Extract<IntegrationRound, { kind: "fix" }>

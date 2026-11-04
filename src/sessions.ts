@@ -25,7 +25,7 @@ import {
   PROMPT_ID_KEY,
   SESSION_ID_FIELD,
 } from "./externalKeys.ts"
-import { configuredModelRefusal } from "./feasibility.ts"
+import { configuredModelRefusal } from "./feasibilityModels.ts"
 import { repositoryRoot } from "./git.ts"
 import { checkoutOnlyVariables, confinesToCheckout, readableTreeRules } from "./roleCheckoutOnly.ts"
 import { executionPathVariables } from "./runShell.ts"

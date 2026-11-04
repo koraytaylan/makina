@@ -16,12 +16,13 @@ import { PARENT_ID_KEY } from "./externalKeys.ts"
 import {
   finishAfterTurn,
   finishTrackedSession,
-  implementingArchitectRules,
   settled,
   spawnTrackedSession,
   type TrackedSessionDeps,
-} from "./factoryContext.ts"
-import { type ReadinessModelLookup, verifyRepairFeasibility } from "./feasibility.ts"
+} from "./factoryRoleSessions.ts"
+import { implementingArchitectRules } from "./factoryRoles.ts"
+import { verifyRepairFeasibility } from "./feasibility.ts"
+import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import {
   FACTORY_STATE_PATH,
   gitOk,

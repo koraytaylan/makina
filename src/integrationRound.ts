@@ -7,25 +7,22 @@ import {
 } from "./checkoutSnapshot.ts"
 import { reviewEvidenceDir, reviewReceiptLedgerPath, saveCheckpoint } from "./checkpoint.ts"
 import { CHILD_SESSION_ID_KEY } from "./externalKeys.ts"
+import { publishProgress } from "./factoryActivity.ts"
+import { MAX_SCOPE_SESSION_RESTARTS, runArchitectScope } from "./factoryArchitect.ts"
+import { repairFactoryPlanRecord, resolvedRoleModel } from "./factoryContext.ts"
+import { blockingFindings, compactFindings } from "./factoryFindings.ts"
+import { integrationGateReporter, integrationReviewReporter } from "./factoryReporters.ts"
 import {
-  blockingFindings,
-  compactFindings,
-  concurrentFailure,
-  type FactoryDeps,
-  IntegrationReviewStoppedError,
-  type IntegrationRound,
-  type IntegrationRoundOptions,
-  MAX_SCOPE_SESSION_RESTARTS,
   promptVerdictWithFormatRetry,
-  publishProgress,
-  repairFactoryPlanRecord,
-  resolvedRoleModel,
   roleSessionLossLabel,
   roleTurnOptions,
-  runArchitectScope,
+} from "./factoryRoleSessions.ts"
+import {
+  concurrentFailure,
+  IntegrationReviewStoppedError,
   runStopRequested,
-} from "./factoryContext.ts"
-import { integrationGateReporter, integrationReviewReporter } from "./factoryReporters.ts"
+} from "./factoryStop.ts"
+import type { FactoryDeps, IntegrationRound, IntegrationRoundOptions } from "./factoryTypes.ts"
 import { type GateResult, gateBlocker, runGates } from "./gates.ts"
 import {
   changedPathListing,

@@ -38,9 +38,10 @@ import {
   REVIEW_ID_KEY,
   SESSION_ID_FIELD,
 } from "../src/externalKeys.ts"
-import { type FactoryDeps, LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
-import { migrateLocalSettings } from "../src/factoryFinalize.ts"
-import type { ReadinessModelLookup } from "../src/feasibility.ts"
+import { LOCK_RELEASE_FAILED_PREFIX, runFactory } from "../src/factory.ts"
+import { migrateLocalSettings } from "../src/factoryLocalSettings.ts"
+import type { FactoryDeps } from "../src/factoryTypes.ts"
+import type { ReadinessModelLookup } from "../src/feasibilityModels.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { runGates } from "../src/gates.ts"
 import { commitAll, gitOk, revParse, shortOid } from "../src/git.ts"
@@ -9511,7 +9512,7 @@ test("a live run lock refuses before any preflight or execution witness runs", a
     review: ACCEPT,
     integration: ACCEPT,
   })
-  const feasibility = await import("../src/feasibility.ts")
+  const feasibility = await import("../src/feasibilityAdmission.ts")
   const readiness = spyOn(feasibility, "implementationAdmission")
   const release = await acquireLock(h.root, "0001-add-math-module")
   try {

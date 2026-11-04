@@ -15,8 +15,9 @@ import {
   finishTrackedSession,
   spawnTrackedSession,
   type TrackedSessionDeps,
-} from "./factoryContext.ts"
-import { type ReadinessModelLookup, verifyPlanningExecution } from "./feasibility.ts"
+} from "./factoryRoleSessions.ts"
+import { verifyPlanningExecution } from "./feasibility.ts"
+import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { lstatIfPresent, unlessMissing } from "./fsPath.ts"
 import { gitCommonDir, gitOk, revParse, statusClean, WITHOUT_HOOKS } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"

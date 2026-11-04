@@ -1,7 +1,7 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
-import type { FactoryDeps } from "../src/factoryContext.ts"
 import { integrationGateReporter, integrationReviewReporter } from "../src/factoryReporters.ts"
+import type { FactoryDeps } from "../src/factoryTypes.ts"
 import type { GateProgress } from "../src/gates.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -31,7 +31,7 @@ interface Recorder {
   pending: Promise<unknown>[]
 }
 
-const factoryContext = await import("../src/factoryContext.ts")
+const factoryActivity = await import("../src/factoryActivity.ts")
 const sessions = await import("../src/sessions.ts")
 const restores: (() => void)[] = []
 let clock = START_MS
@@ -67,8 +67,8 @@ async function fixture(): Promise<{ deps: FactoryDeps; posts: string[] }> {
 function record(): Recorder {
   const recorder: Recorder = { activities: [], milestones: [], pending: [] }
   const now = spyOn(Date, "now").mockImplementation(() => clock)
-  const { writeRunActivity } = factoryContext
-  const activity = spyOn(factoryContext, "writeRunActivity").mockImplementation(
+  const { writeRunActivity } = factoryActivity
+  const activity = spyOn(factoryActivity, "writeRunActivity").mockImplementation(
     (owner, snapshot) => {
       recorder.activities.push(snapshot)
       const written = writeRunActivity(owner, snapshot)
@@ -208,7 +208,7 @@ test("rejected activity writes and milestone deliveries never interrupt the repo
     rejections.push(rejection)
     return rejection
   }
-  const activity = spyOn(factoryContext, "writeRunActivity").mockImplementation(() =>
+  const activity = spyOn(factoryActivity, "writeRunActivity").mockImplementation(() =>
     reject("activity disk full"),
   )
   const milestone = spyOn(sessions, "roleMilestone").mockImplementation(() =>

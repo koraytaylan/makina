@@ -7,16 +7,11 @@ import { requestStop } from "../src/checkpointStop.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { runFactory } from "../src/factory.ts"
-import {
-  configuredModelIssue,
-  configuredModelRefusal,
-  feasibilityIssue,
-  implementationAdmission,
-  implementationPrecheck,
-  runPlanPreflight,
-  verifyPlanningExecution,
-  verifyRepairFeasibility,
-} from "../src/feasibility.ts"
+import { verifyPlanningExecution, verifyRepairFeasibility } from "../src/feasibility.ts"
+import { implementationAdmission, implementationPrecheck } from "../src/feasibilityAdmission.ts"
+import { configuredModelIssue, configuredModelRefusal } from "../src/feasibilityModels.ts"
+import { runPlanPreflight } from "../src/feasibilityPreflight.ts"
+import { feasibilityIssue } from "../src/feasibilitySection.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan } from "../src/plan.ts"

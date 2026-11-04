@@ -7,12 +7,8 @@ import {
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { CHILD_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
-import {
-  branchLabel,
-  finishTrackedSession,
-  settled,
-  spawnTrackedSession,
-} from "./factoryContext.ts"
+import { branchLabel } from "./factoryContext.ts"
+import { finishTrackedSession, settled, spawnTrackedSession } from "./factoryRoleSessions.ts"
 import { shortOid } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"

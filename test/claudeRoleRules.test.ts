@@ -28,7 +28,7 @@ import {
   HOOK_TIMEOUT_SECONDS,
   roleFlags,
 } from "../src/claude/roleSettings.ts"
-import { implementingArchitectRules } from "../src/factoryContext.ts"
+import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import { MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import { PLUGIN_CODE_ROOT } from "../src/roleCheckoutOnly.ts"
 import type { PermissionRule } from "../src/types.ts"

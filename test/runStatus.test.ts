@@ -5,7 +5,7 @@ import {
   factoryActivity,
   observeRunActivity,
   writeRunActivity,
-} from "../src/factoryContext.ts"
+} from "../src/factoryActivity.ts"
 import {
   ANCHOR_FRAME,
   anchorTitle,

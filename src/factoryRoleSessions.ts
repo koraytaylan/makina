@@ -1,0 +1,195 @@
+import { errorMessage } from "./errorMessage.ts"
+import type { FactoryDeps } from "./factoryTypes.ts"
+import { SessionLostError } from "./sessionLostError.ts"
+import { SessionNoReplyError } from "./sessionNoReplyError.ts"
+import {
+  finishRoleSession,
+  type PromptOptions,
+  promptAndExtract,
+  type SessionApi,
+  type SpawnOptions,
+  spawnSession,
+} from "./sessions.ts"
+import { SessionTransportError } from "./sessionTransportError.ts"
+import type { TokenTotals } from "./tokenUsage.ts"
+import type { Plan } from "./types.ts"
+
+/**
+ * Task-level budget of fresh-session restarts for lost or silent role sessions
+ * and coordinators: it accumulates across stages and survives checkpoint
+ * resumes (persisted as `transientRetries`), and only an explicit retry of a
+ * failed task resets it. A lost host session is not a code failure.
+ * `factoryIntegration.ts` reuses the same value for the run-level integration
+ * `sessionRecoveries` budget, which is persisted in the checkpoint's
+ * integration progress but bounds only consecutive session losses within one
+ * invocation: a successful round resets it, and so does each fresh invocation
+ * (`initializeCheckpoint` in `factoryCheckpoint.ts`).
+ */
+const MAX_ROLE_SESSION_RECOVERIES = 3
+
+/**
+ * Prompt retry policy for a role turn: the configured transient retries and
+ * backoff, cancelled by exactly the given signal. Callers pass their own signal
+ * source (task, run or scope signal) explicitly so stop semantics never change
+ * implicitly; an absent signal stays absent.
+ */
+function roleTurnOptions(
+  deps: Pick<FactoryDeps, "config" | "recordTokens">,
+  signal: AbortSignal | undefined,
+): PromptOptions {
+  let choice: Partial<{ onUsage: (tokens: TokenTotals) => void }>
+  if (deps.recordTokens) {
+    choice = { onUsage: deps.recordTokens }
+  } else {
+    choice = {}
+  }
+  return {
+    retries: deps.config.agentRetries,
+    backoffMs: deps.config.agentRetryBackoffMs,
+    signal,
+    ...choice,
+  }
+}
+
+/** A settled promise's value, or its rejection as data. */
+type Settled<T> = { value: T } | { error: unknown }
+
+/**
+ * Capture a promise's rejection as data, so a rejected `undefined` still reads
+ * as a failure and the caller decides cleanup ordering and error precedence.
+ */
+async function settled<T>(work: Promise<T>): Promise<Settled<T>> {
+  try {
+    return { value: await work }
+  } catch (error) {
+    return { error }
+  }
+}
+
+/** Host states that require a fresh role conversation rather than another turn on the dead one. */
+function isRecoverableRoleSession(error: unknown): boolean {
+  return (
+    error instanceof SessionLostError ||
+    error instanceof SessionNoReplyError ||
+    error instanceof SessionTransportError
+  )
+}
+
+/**
+ * How a recoverable role session was lost, worded for logs and chat milestones:
+ * a session that answered without assistant text is distinguished from one the
+ * host no longer has.
+ */
+function roleSessionLossLabel(error: unknown): string {
+  if (error instanceof SessionTransportError) {
+    return "lost its provider connection"
+  }
+  if (error instanceof SessionNoReplyError) {
+    return "produced no assistant reply"
+  }
+  return "disappeared"
+}
+
+/**
+ * One review conversation's verdict with its single bounded format correction:
+ * prompt `packet` and parse the reply; when it does not parse, prompt
+ * `retryPacket` once in the same session and parse that reply. A parsed
+ * verdict, from either reply, is passed through `announce`.
+ * @returns The announced verdict, or null when neither reply parses.
+ * @throws Any prompt failure unchanged, including {@link SessionNoReplyError}
+ *   and {@link SessionLostError}, so the caller keeps its session recovery.
+ */
+async function promptVerdictWithFormatRetry<T>(
+  api: SessionApi,
+  sessionId: string,
+  turn: {
+    packet: string
+    retryPacket: string
+    options: PromptOptions
+    parse: (text: string) => T | null
+    announce: (verdict: T) => Promise<T>
+  },
+): Promise<T | null> {
+  const { packet, retryPacket, options, parse, announce } = turn
+  const first = parse(await promptAndExtract(api, sessionId, packet, options))
+  if (first !== null) {
+    return announce(first)
+  }
+  const retried = parse(await promptAndExtract(api, sessionId, retryPacket, options))
+  if (retried === null) {
+    return null
+  }
+  return announce(retried)
+}
+
+/** The session API and stop-monitor registration that tracked role sessions need. */
+type TrackedSessionDeps = Pick<FactoryDeps, "api" | "trackSession" | "untrackSession">
+
+/**
+ * Spawn a role session and register it for immediate host interruption on stop. A run's role keeps
+ * its current plan's declared toolchains in its shell unless the spawn names its own.
+ */
+async function spawnTrackedSession(
+  deps: TrackedSessionDeps & { plan?: Pick<Plan, "toolchains"> },
+  options: SpawnOptions,
+): Promise<string> {
+  const toolchains = options.toolchains ?? deps.plan?.toolchains
+  const id = await spawnSession(deps.api, { ...options, toolchains })
+  deps.trackSession?.(id)
+  return id
+}
+
+/**
+ * Finish a role session after its host turn is cancelled, unregistering it only
+ * once the finish is confirmed; an unconfirmed finish stays tracked so a later
+ * stop still interrupts a session that may be running.
+ */
+async function finishTrackedSession(
+  deps: TrackedSessionDeps,
+  parentId: string,
+  sessionId: string,
+): Promise<void> {
+  await finishRoleSession(deps.api, parentId, sessionId)
+  deps.untrackSession?.(sessionId)
+}
+
+/**
+ * Finish and unregister a role session after its turn has already settled,
+ * without letting a cleanup failure hide the turn's own cause. A successful
+ * finish leaves `outcome` for the caller to judge; a failed finish after a
+ * successful turn rethrows the cleanup error unchanged; when both failed, an
+ * `AggregateError` names the turn failure first and the cleanup failure second.
+ * The aggregate deliberately carries no `cause`, so an unconfirmed finish is
+ * never classified as a recoverable session loss through its turn error.
+ */
+async function finishAfterTurn(
+  deps: TrackedSessionDeps,
+  parentId: string,
+  sessionId: string,
+  outcome: Settled<unknown>,
+): Promise<void> {
+  const cleanup = await settled(finishTrackedSession(deps, parentId, sessionId))
+  if (!("error" in cleanup)) {
+    return
+  }
+  if (!("error" in outcome)) {
+    throw cleanup.error
+  }
+  throw new AggregateError(
+    [outcome.error, cleanup.error],
+    `${errorMessage(outcome.error)}\nRole cleanup also failed: ${errorMessage(cleanup.error)}`,
+  )
+}
+
+export type { TrackedSessionDeps }
+export {
+  finishAfterTurn,
+  finishTrackedSession,
+  isRecoverableRoleSession,
+  MAX_ROLE_SESSION_RECOVERIES,
+  promptVerdictWithFormatRetry,
+  roleSessionLossLabel,
+  roleTurnOptions,
+  settled,
+  spawnTrackedSession,
+}

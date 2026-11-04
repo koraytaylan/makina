@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { configuredModelRefusal } from "../src/feasibility.ts"
+import { configuredModelRefusal } from "../src/feasibilityModels.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import type { ModelGrammar, SessionSpec } from "../src/sessionShapes.ts"
 import {

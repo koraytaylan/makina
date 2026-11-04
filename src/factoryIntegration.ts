@@ -1,13 +1,8 @@
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import {
-  type FactoryDeps,
-  type IntegrationOutcome,
-  type IntegrationRound,
-  MAX_ROLE_SESSION_RECOVERIES,
-  runStopRequested,
-  stopCause,
-} from "./factoryContext.ts"
+import { MAX_ROLE_SESSION_RECOVERIES } from "./factoryRoleSessions.ts"
+import { runStopRequested, stopCause } from "./factoryStop.ts"
+import type { FactoryDeps, IntegrationOutcome, IntegrationRound } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
 import { integrationReviewRound } from "./integrationRound.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"

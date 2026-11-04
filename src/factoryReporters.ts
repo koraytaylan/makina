@@ -1,9 +1,5 @@
-import {
-  type ActivityInput,
-  type FactoryDeps,
-  factoryActivity,
-  writeRunActivity,
-} from "./factoryContext.ts"
+import { type ActivityInput, factoryActivity, writeRunActivity } from "./factoryActivity.ts"
+import type { FactoryDeps } from "./factoryTypes.ts"
 import type { GateProgress } from "./gates.ts"
 import { BATCH_REVIEW_LABEL, type IntegrationReviewProgress } from "./integrationReview.ts"
 import { ignoreRejection } from "./noop.ts"

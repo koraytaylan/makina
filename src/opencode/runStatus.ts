@@ -10,7 +10,7 @@
 
 import { errorMessage } from "../errorMessage.ts"
 import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
-import { observeRunActivity } from "../factoryContext.ts"
+import { observeRunActivity } from "../factoryActivity.ts"
 import { ignoreRejection } from "../noop.ts"
 import {
   type FactoryActivity,

@@ -61,15 +61,15 @@ import { executionBaselineIssues } from "./executionBaseline.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import {
   ACTIVITY_WARNINGS_PREFIX,
-  type FactoryDeps,
   type FactoryStart,
-  INTERRUPTED_BEFORE_START,
   LOCK_RELEASE_FAILED_PREFIX,
   startFactory,
 } from "./factory.ts"
-import { interruptedCause, STOP_CAUSE_SUFFIX_SEPARATOR } from "./factoryContext.ts"
-import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryFinalize.ts"
-import type { ReadinessModelLookup } from "./feasibility.ts"
+import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
+import { manualResumeAdvice, STOPPED_REPORT_SEPARATOR } from "./factoryReport.ts"
+import { interruptedCause, STOP_CAUSE_SUFFIX_SEPARATOR } from "./factoryStop.ts"
+import type { FactoryDeps } from "./factoryTypes.ts"
+import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { unlessAbsent } from "./fsPath.ts"
 import { owningCheckoutRoot, repositoryRoot, tryRepositoryRoot } from "./git.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
