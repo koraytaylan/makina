@@ -377,6 +377,7 @@ test("an answered poll that is refused or unreadable is reported as its cause, n
   expect(
     h.log.reports[1]?.startsWith("Claude Code sent a connection result that could not be read: "),
   ).toBe(true)
+  expect(h.log.reports[1]).not.toContain("MCP")
   for (const report of h.log.reports) {
     expect(report).not.toContain("lost the connection")
   }

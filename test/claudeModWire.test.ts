@@ -234,7 +234,7 @@ test("host_reply results are acked or refused, and tool results carry one JSON t
   )
   expect(() => parseToolPayload({ content: [{ type: "image" }] })).toThrow(TypeError)
   expect(() => parseToolPayload({ content: [{ type: "text", text: "not json" }] })).toThrow(
-    "malformed MCP tool result: its text is not JSON",
+    "a result whose text is not JSON",
   )
 })
 

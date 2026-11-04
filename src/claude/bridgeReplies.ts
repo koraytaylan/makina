@@ -137,15 +137,15 @@ function parseHostStatusLine(value: unknown): HostStatusLine {
 /** Extracts the JSON payload from an MCP tool result's first text content block. */
 function parseToolPayload(result: unknown): unknown {
   if (!(isPlainRecord(result) && Array.isArray(result.content))) {
-    throw new TypeError("malformed MCP tool result")
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   const [first] = result.content
   if (!isPlainRecord(first) || first.type !== "text" || typeof first.text !== "string") {
-    throw new TypeError("malformed MCP tool result")
+    throw new TypeError(MALFORMED_REPLY_TEXT)
   }
   const payload = parseJsonText(first.text)
   if (payload === undefined) {
-    throw new TypeError("malformed MCP tool result: its text is not JSON")
+    throw new TypeError("a result whose text is not JSON")
   }
   return payload
 }
