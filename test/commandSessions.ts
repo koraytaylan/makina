@@ -1,11 +1,16 @@
-import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
-import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
+import type { Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import { PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { ANCHOR_TITLE_SUFFIX } from "../src/opencode/locationAnchor.ts"
 import type { MakinaTool } from "../src/plugin.ts"
-import type { TaskProgress } from "../src/taskOrchestrator.ts"
-import { runTaskModel } from "./taskModel.ts"
+import { TaskActors } from "./commandSessionActors.ts"
+import { scriptedDeveloperReply } from "./commandSessionDeveloper.ts"
+import { ACTIVITY_FRAME_PREFIX, REPAIR_ROLE_TITLES } from "./commandSessionTitles.ts"
+import {
+  awaitNoticeContaining,
+  awaitReport,
+  awaitReportContaining,
+  lastNoticeText,
+} from "./commandSessionWaits.ts"
 
 export class CommandSessions {
   /** The fixture root of the test that created this session. */
@@ -56,8 +61,7 @@ export class CommandSessions {
   taskTool?: ToolInfo | MakinaTool
   private readonly turns = new Map<string, unknown[]>([["parent", []]])
   private readonly directories = new Map<string, string>()
-  private readonly actorTurns = new Map<string, Promise<void>>()
-  private readonly actorSignals = new Map<string, AbortController>()
+  private readonly actors = new TaskActors(() => this.taskTool)
 
   /** Place a session in another folder, such as one outside Git. */
   locate(sessionId: string, directory: string): void {
@@ -105,17 +109,11 @@ export class CommandSessions {
     if (input.sessionID === "parent" && this.parentDeleted) {
       return Promise.reject(new Error("Session.NotFoundError: parent"))
     }
-    let hang: (() => void) | undefined
-    if (input.sessionID === "parent") {
-      hang = this.hangParentLookup
-    } else {
-      hang = undefined
-    }
-    if (hang) {
+    if (input.sessionID === "parent" && this.hangParentLookup) {
       const signal = options?.signal
       return new Promise((_resolve, reject) => {
         signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
-        hang()
+        this.hangParentLookup?.()
       })
     }
     return Promise.resolve({
@@ -188,21 +186,13 @@ export class CommandSessions {
       text.startsWith("You are the task orchestrator") ||
       String(creation.title).startsWith(REPAIR_ORCHESTRATOR_TITLE)
     ) {
-      return this.admitTaskActor(sessionId, text, String(input.id), messages)
+      return this.actors.admit(sessionId, text, String(input.id), messages)
     }
     let reply = await this.repairReply(String(creation.title))
     if (text.startsWith("You are the factory developer")) {
       await this.onDevelop?.()
-      await mkdir(join(directory, "src"), { recursive: true })
-      await writeFile(join(directory, "src/result.ts"), "export const result = true\n")
+      reply = await scriptedDeveloperReply(directory)
       this.onDevelop?.()
-      reply = JSON.stringify({
-        status: "COMPLETE",
-        summary: "Created src/result.ts; test -f src/result.ts pending host execution.",
-        attempted: ["Created src/result.ts for the configured host proof"],
-        reason: "",
-        failed: [],
-      })
     }
     const id = String(input.id)
     messages.push({ id, type: "user", content: [{ type: "text", text }] })
@@ -223,52 +213,8 @@ export class CommandSessions {
     return Promise.resolve('{"verdict":"ACCEPT","findings":[]}')
   }
 
-  private admitTaskActor(
-    sessionId: string,
-    text: string,
-    id: string,
-    messages: unknown[],
-  ): Promise<unknown> {
-    messages.push({ id, type: "user", content: [{ type: "text", text }] })
-    const controller = new AbortController()
-    this.actorSignals.set(sessionId, controller)
-    const turn = runTaskModel({
-      sessionId,
-      prompt: text,
-      signal: controller.signal,
-      invoke: (owner, request, signal) => this.invokeTaskTool(owner, request, signal),
-    }).then((reply) => {
-      messages.push({
-        id: `${id}-reply`,
-        type: "assistant",
-        content: [{ type: "text", text: reply }],
-      })
-    })
-    this.actorTurns.set(sessionId, turn)
-    return Promise.resolve({ id })
-  }
-
-  private async invokeTaskTool(
-    sessionId: string,
-    input: unknown,
-    signal: AbortSignal,
-  ): Promise<TaskProgress> {
-    if (!this.taskTool) {
-      throw new Error("task tool is not registered")
-    }
-    const result = await this.taskTool.execute(input, {
-      [SESSION_ID_FIELD]: sessionId,
-      signal,
-      progress: () => Promise.resolve(),
-    } as unknown as ToolContext)
-    if (typeof result.content !== "string") {
-      throw new Error("expected task progress")
-    }
-    return JSON.parse(result.content) as TaskProgress
-  }
-
   wait({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<unknown> {
-    return this.actorTurns.get(sessionID) ?? Promise.resolve(undefined)
+    return this.actors.turn(sessionID)
   }
   context({ sessionID }: { [SESSION_ID_FIELD]: string }): Promise<readonly unknown[]> {
     return Promise.resolve(this.turns.get(sessionID) ?? [])
@@ -310,58 +256,22 @@ export class CommandSessions {
 
   /** Await a framed final report containing `text`, delivered by background work when it settles. */
   waitForReportContaining(text: string): Promise<string> {
-    const delivered = this.reports.find((report) => report.includes(text))
-    if (delivered !== undefined) {
-      return Promise.resolve(delivered)
-    }
-    return new Promise((resolve) => {
-      const wait = (report: string): void => {
-        if (report.includes(text)) {
-          resolve(report)
-        } else {
-          this.reportWaiters.push(wait)
-        }
-      }
-      this.reportWaiters.push(wait)
-    })
+    return awaitReportContaining(this.reports, this.reportWaiters, text)
   }
 
   /** The displayed text of the latest parent-conversation notice. */
   lastNotice(): string | undefined {
-    const notices = this.notices.filter((notice) => notice.sessionID === "parent")
-    const last = notices.at(-1)
-    if (last === undefined) {
-      return undefined
-    }
-    return String(last.description)
+    return lastNoticeText(this.notices)
   }
 
   /** Await a parent-conversation command notice whose displayed text contains `text`. */
   waitForNoticeContaining(text: string): Promise<Record<string, unknown>> {
-    const matching = () =>
-      this.notices.find(
-        (notice) => notice.sessionID === "parent" && String(notice.description).includes(text),
-      )
-    return new Promise((resolve) => {
-      const check = (): void => {
-        const found = matching()
-        if (found) {
-          resolve(found)
-        } else {
-          this.noticeWaiters.push(check)
-        }
-      }
-      check()
-    })
+    return awaitNoticeContaining(this.notices, this.noticeWaiters, text)
   }
 
   /** Await the framed final report delivered after a background run settles. */
   waitForReport(): Promise<string> {
-    const last = this.reports.at(-1)
-    if (last !== undefined) {
-      return Promise.resolve(last)
-    }
-    return new Promise((resolve) => this.reportWaiters.push(resolve))
+    return awaitReport(this.reports, this.reportWaiters)
   }
   /** When set, every interrupt confirmation waits for it, holding role cleanup open. */
   heldInterrupts?: Promise<void>
@@ -375,7 +285,7 @@ export class CommandSessions {
       return undefined
     }
     this.interrupted.push(sessionID)
-    this.actorSignals.get(sessionID)?.abort()
+    this.actors.abort(sessionID)
     await this.heldInterrupts
     return undefined
   }
@@ -384,13 +294,4 @@ export class CommandSessions {
 /** Title of the coordinator every repair, automatic or requested, spawns. */
 export const REPAIR_ORCHESTRATOR_TITLE = "Repair orchestrator: Makina repair"
 
-/** Title prefixes of the repair roles the coordinator drives; the host appends the model. */
-export const REPAIR_ROLE_TITLES = [
-  ["Architect: Makina repair", "architect"],
-  ["Architect review: Makina repair", "reviewer"],
-] as const
-
 export const RESULT_SLUG = "0001-result"
-
-/** Model-facing frame that opens every informational activity milestone. */
-export const ACTIVITY_FRAME_PREFIX = "[makina activity"
