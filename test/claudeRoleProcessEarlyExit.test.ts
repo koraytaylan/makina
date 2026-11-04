@@ -22,37 +22,46 @@ const scratch = scratchDirectories("claude-role-early-exit-")
 const EARLY_EXIT_STARTS = 30
 const START_WAIT_MS = 10_000
 const EARLY_EXIT_LAUNCHER = "#!/bin/sh\nexit 1\n"
+/**
+ * Bound on the whole test: each start walks the plugin's own tree for its hard links (about 2 seconds for every start
+ * on a checkout with installed dependencies), so the default five seconds cannot hold the repeated starts.
+ */
+const EARLY_EXIT_TEST_TIMEOUT_MS = 30_000
 /** The refusals an early exit can name: its exit before the identity or the start, or a closed stdin once it exited. */
 const EARLY_EXIT_REFUSAL = /^refused: role (process exited|stdin is closed)/
 
 afterEach(closeStartedRoles)
 
-test("a role process that exits at once is refused each time without staying live or leaving a pid record", async () => {
-  const root = await realpath(await scratch())
-  const executable = join(root, ROLE_EXECUTABLE)
-  await writeFile(executable, EARLY_EXIT_LAUNCHER)
-  await chmod(executable, EXECUTABLE_MODE)
-  const spec = stubSpec(root, SESSION_ID)
-  const factory = createRoleProcessFactory(() => stubFlags())
+test(
+  "a role process that exits at once is refused each time without staying live or leaving a pid record",
+  async () => {
+    const root = await realpath(await scratch())
+    const executable = join(root, ROLE_EXECUTABLE)
+    await writeFile(executable, EARLY_EXIT_LAUNCHER)
+    await chmod(executable, EXECUTABLE_MODE)
+    const spec = stubSpec(root, SESSION_ID)
+    const factory = createRoleProcessFactory(() => stubFlags())
 
-  await repeatSequentially(async (attempt) => {
-    const role = factory(executable)
-    const message = await within(
-      startRole(role, spec, NO_SIGNAL).then(
-        () => "started",
-        (error: unknown) => errorMessage(error),
-      ),
-      `start ${attempt}`,
-      START_WAIT_MS,
-    )
-    // Every start of a process that exited is refused; a repeated start must not be refused as already live.
-    expect(message).toMatch(EARLY_EXIT_REFUSAL)
-    expect(message).not.toContain("already live")
-    expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
-    expect(() => assertRoleNotLive(SESSION_ID)).not.toThrow()
-    if (attempt + 1 >= EARLY_EXIT_STARTS) {
-      return
-    }
-    return REPEAT
-  })
-})
+    await repeatSequentially(async (attempt) => {
+      const role = factory(executable)
+      const message = await within(
+        startRole(role, spec, NO_SIGNAL).then(
+          () => "started",
+          (error: unknown) => errorMessage(error),
+        ),
+        `start ${attempt}`,
+        START_WAIT_MS,
+      )
+      // Every start of a process that exited is refused; a repeated start must not be refused as already live.
+      expect(message).toMatch(EARLY_EXIT_REFUSAL)
+      expect(message).not.toContain("already live")
+      expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
+      expect(() => assertRoleNotLive(SESSION_ID)).not.toThrow()
+      if (attempt + 1 >= EARLY_EXIT_STARTS) {
+        return
+      }
+      return REPEAT
+    })
+  },
+  EARLY_EXIT_TEST_TIMEOUT_MS,
+)

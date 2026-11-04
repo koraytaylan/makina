@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
+import { existsSync } from "node:fs"
 import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
@@ -15,7 +16,6 @@ import { ROLE_CLOSE_GRACE_MS } from "../src/claude/sessionRoleProcess.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
-  ABORT_AFTER_MS,
   CLOSE_GRACE_MS,
   COMPACT_PRE_TOKENS,
   closeStartedRoles,
@@ -37,10 +37,13 @@ import { TMP_VARIABLE } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { STUB_MODE, STUB_RECORD } from "./fixtures/claudeStubNames.ts"
-import { within } from "./timing.ts"
+import { pollUntil, within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-role-process-")
 afterEach(closeStartedRoles)
+
+/** How long the silent start waits for its pid record: 10 ms a poll, so ten seconds for the start checks and spawn. */
+const STARTED_POLLS = { attempts: 1000, intervalMs: 10 }
 
 test("close on an idle role ends the process on stdin close with exit code 0", async () => {
   const { role } = await startStub(scratch)
@@ -234,7 +237,12 @@ test("a start cancelled while the process is silent fails the process", async ()
     spec,
     controller.signal,
   )
-  setTimeout(() => controller.abort(new Error("cancelled start")), ABORT_AFTER_MS)
+  // The abort waits for the process's pid record, which is written once it is spawned and identified: a fixed delay can
+  // land in the start checks before the spawn instead, since those walk the plugin's tree and can take longer.
+  expect(
+    await pollUntil(() => existsSync(join(spec.stateDir, PID_RECORD_FILE)), STARTED_POLLS),
+  ).toBe(true)
+  controller.abort(new Error("cancelled start"))
   await expect(within(starting, "cancelled start")).rejects.toThrow("cancelled start")
   expect(await treeSnapshot(spec.stateDir)).not.toContain(PID_RECORD_FILE)
 })

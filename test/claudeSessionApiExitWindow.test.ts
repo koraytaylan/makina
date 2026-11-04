@@ -72,11 +72,14 @@ async function reapHolders(holders: string): Promise<void> {
 async function promptedExitingRole(
   api: Parameters<typeof createRole>[0],
   directory: string,
+  home: string,
 ): Promise<string> {
   const sessionId = await createRole(api, directory)
+  // The role's home is the fixture's own: the host's home would make its toolchains writable trees whose entries
+  // exceed the start check's bound on this host.
   await api.environment?.({
     [SESSION_ID_FIELD]: sessionId,
-    variables: { [STUB_MODE]: "exit-on-turn" },
+    variables: { [STUB_MODE]: "exit-on-turn", HOME: home },
     checkout: directory,
   })
   await api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "task", id: "msg_1" })
@@ -90,7 +93,7 @@ test(
     const { holders, real } = await holdingRoles(root)
     try {
       const { h, directory, api } = await boundSession(scratch, real)
-      const sessionId = await promptedExitingRole(api, directory)
+      const sessionId = await promptedExitingRole(api, directory, join(root, "home"))
       const handle = h.runtime.roles.process(sessionId)
       expect(await pollUntil(() => handle?.exiting() === true, WINDOW_POLLS)).toBe(true)
       // The exit is signalled and unrecorded, so there is no turn to interrupt: the interrupt returns.
@@ -118,7 +121,7 @@ test(
     const { holders, real } = await holdingRoles(root)
     try {
       const { h, directory, api } = await boundSession(scratch, real)
-      const sessionId = await promptedExitingRole(api, directory)
+      const sessionId = await promptedExitingRole(api, directory, join(root, "home"))
       const handle = h.runtime.roles.process(sessionId)
       expect(await pollUntil(() => handle?.exiting() === true, WINDOW_POLLS)).toBe(true)
       const prompt = api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "second", id: "msg_2" })
