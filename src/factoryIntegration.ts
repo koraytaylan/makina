@@ -77,7 +77,7 @@ function settleFixProgress(
     if (best === undefined || count < best) {
       progress.stalled = 0
     } else {
-      progress.stalled = progress.stalled + 1
+      progress.stalled += 1
     }
   }
   if (best === undefined) {
