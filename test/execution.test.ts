@@ -1,14 +1,18 @@
 import { expect, test } from "bun:test"
 import { access, writeFile } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join, relative, sep } from "node:path"
 import {
   BUILD_KEY,
   buildDirectory,
   buildRoot,
   executionEnvironment,
+  fixtureScratchRoot,
   removeBuildDirectory,
   SCRATCH_PREFIX,
+  taskScratchRoot,
 } from "../src/execution.ts"
+import { withEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratchDirectory = scratchDirectories("makina-execution-")
@@ -31,4 +35,17 @@ test("removing a checkout's build directory deletes its target output and tolera
   await removeBuildDirectory(root)
   await expect(access(buildDirectory(root))).rejects.toThrow()
   await removeBuildDirectory(root)
+})
+
+test("test fixtures follow a task TMPDIR under the home cache, and never another TMPDIR", async () => {
+  const cache = join(homedir(), ".cache")
+  const task = join(cache, "makina-task-probe")
+  const under = await withEnv({ TMPDIR: task }, () =>
+    Promise.resolve({ root: taskScratchRoot(), fixtures: fixtureScratchRoot() }),
+  )
+  expect(under).toEqual({ root: task, fixtures: join(task, "fixtures") })
+  const elsewhere = await withEnv({ TMPDIR: "/tmp" }, () =>
+    Promise.resolve({ root: taskScratchRoot(), fixtures: fixtureScratchRoot() }),
+  )
+  expect(elsewhere).toEqual({ root: undefined, fixtures: join(cache, "makina", "fixtures") })
 })

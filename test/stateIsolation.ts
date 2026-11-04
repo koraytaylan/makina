@@ -7,13 +7,15 @@
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { taskScratchRoot } from "../src/execution.ts"
 
 const SECONDS_PER_MINUTE = 60
 const MILLISECONDS_PER_SECOND = 1000
 const MINUTES_PER_HOUR = 60
 /** Test homes older than an hour belong to finished processes. */
 const STALE_MS = MINUTES_PER_HOUR * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
-const cache = join(homedir(), ".cache", "makina-test-state")
+/** The state homes live under the process's task scratch (see taskScratchRoot), else the home cache. */
+const cache = join(taskScratchRoot() ?? join(homedir(), ".cache"), "makina-test-state")
 mkdirSync(cache, { recursive: true })
 for (const name of readdirSync(cache)) {
   const path = join(cache, name)

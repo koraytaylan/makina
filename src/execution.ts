@@ -38,7 +38,17 @@ export function buildRoot(): string {
  * {@link buildRoot}; scratch made outside any checkout belongs under it.
  */
 export function fixtureScratchRoot(): string {
-  return join(cacheRoot(), "fixtures")
+  return join(taskScratchRoot() ?? cacheRoot(), "fixtures")
+}
+
+/**
+ * The process's own TMPDIR when it is a task directory under the home cache, else undefined. A factory role's
+ * shell sees the home cache read-only and its TMPDIR as a private writable tree, so test scratch (fixtures and
+ * the test state home) follows TMPDIR there. Any other TMPDIR, such as /tmp, is never used.
+ */
+export function taskScratchRoot(): string | undefined {
+  const tmp = process.env.TMPDIR ?? ""
+  return tmp.startsWith(`${join(homedir(), ".cache")}/`) ? tmp : undefined
 }
 
 /** Stable per-checkout artifacts shared by its sequential developer, gate, and reviewer. */
