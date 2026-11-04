@@ -6,7 +6,7 @@
 
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { BAND_REQUEST_ARGUMENT, type BandReading, parseBandReading } from "./bandModel.ts"
-import type { ModHookContext, ModOn } from "./modTypes.js"
+import type { ModOn } from "./modTypes.js"
 import { progressBandTree } from "./progressBandView.tsx"
 
 /** Registry name of the progress band state the band's render hook draws, shared by the status tick. */

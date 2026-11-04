@@ -16,7 +16,6 @@ import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
-import { isPlainRecord } from "../record.ts"
 import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
