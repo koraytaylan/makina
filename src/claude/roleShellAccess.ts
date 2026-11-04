@@ -316,36 +316,54 @@ function namesPath(haystack: string, needle: string): boolean {
 
 /** The options `cd` takes before its directory: physical, logical, error and extended-attribute modes, and the end of options. */
 const CHANGE_DIRECTORY_OPTIONS: ReadonlySet<string> = new Set(["-L", "-P", "-e", "-@", "--"])
+/** One cluster of those options, such as `-LP`, which bash also accepts. */
+const CHANGE_DIRECTORY_OPTION_CLUSTER = /^-[LPe@]+$/u
 
 /** The directories a command's relative words resolve against: the checkout, then each `cd` target. */
-function commandBases(words: readonly string[], cwd: string, home: string | undefined): string[] {
+/**
+ * The directories a command's relative words resolve against: the checkout, then each `cd` target. Returns
+ * undefined when the screen cannot judge the command: more directory changes than its bases hold, or a
+ * `cd` option it does not know. The caller refuses such a command rather than dropping a target.
+ */
+function commandBases(words: readonly string[], cwd: string, home: string | undefined): string[] | undefined {
   const bases = [cwd]
-  words.forEach((word, index) => {
-    if (!CHANGE_DIRECTORY_COMMANDS.has(word) || bases.length >= MAX_JUDGED_BASES) {
-      return
+  for (let index = 0; index < words.length; index += 1) {
+    if (!CHANGE_DIRECTORY_COMMANDS.has(words[index] ?? "")) {
+      continue
+    }
+    if (bases.length >= MAX_JUDGED_BASES) {
+      return undefined
     }
     let at = index + 1
-    while (at < words.length && CHANGE_DIRECTORY_OPTIONS.has(words[at] ?? "")) {
+    while (at < words.length && isChangeDirectoryOption(words[at] ?? "")) {
       at += 1
     }
     const target = words[at]
     if (target === undefined) {
       bases.push(home ?? "/")
-      return
+      continue
+    }
+    if (target === "-") {
+      bases.push("/")
+      continue
     }
     if (target.startsWith("-")) {
-      bases.push("/")
-      return
+      return undefined
     }
     if (target.startsWith("/")) {
       bases.push(target)
-      return
+      continue
     }
     for (const base of [...bases]) {
       bases.push(`${base}/${target}`)
     }
-  })
+  }
   return bases
+}
+
+/** Whether a word is one of the options `cd` takes before its directory. */
+function isChangeDirectoryOption(word: string): boolean {
+  return CHANGE_DIRECTORY_OPTIONS.has(word) || CHANGE_DIRECTORY_OPTION_CLUSTER.test(word)
 }
 
 /** The paths one word may resolve to: itself when absolute, else the word against each base. */
@@ -387,6 +405,9 @@ export async function protectedShellRefusal(
   }
   // Bases come from every word in order, so a later `cd` cannot hide behind an earlier one.
   const bases = commandBases(orderedWords, options.cwd, options.environment.HOME)
+  if (bases === undefined) {
+    return `Bash changes directory in a way this role's screen cannot judge (at most ${MAX_JUDGED_BASES} directories, and only the cd options it knows)`
+  }
   const words = [...new Set(orderedWords)]
   if (words.length > MAX_JUDGED_WORDS) {
     return `Bash names ${words.length} words, more than this role's screen judges (${MAX_JUDGED_WORDS})`

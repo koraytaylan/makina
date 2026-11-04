@@ -207,6 +207,25 @@ describe("a Bash command that names protected state is refused before it runs", 
     expect(verdict.decision).toBe("deny")
   })
 
+  test("a combined change-directory option cluster still judges its target", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(f, `cd -LP ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`)
+    expect(verdict.decision).toBe("deny")
+  })
+
+  test("a change-directory sequence that overflows the screen's bases is refused, not partly judged", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const steps = Array.from({ length: 6 }, () => "cd sub").join(" && ")
+    const verdict = await bash(f, `${steps} && cat ../../${relative(f.checkout, f.stateDir)}/${ruleName(f)}`)
+    expect(verdict.decision).toBe("deny")
+  })
+
+  test("an ordinary change into a checkout subdirectory is still allowed", async () => {
+    const f = await fixture(ALLOW_ALL)
+    const verdict = await bash(f, "cd sub && ls")
+    expect(verdict.decision).toBe("allow")
+  })
+
   test("a command that changes directory more times than the screen judges is refused", async () => {
     const f = await fixture(ALLOW_ALL)
     const verdict = await bash(f, Array.from({ length: 40 }, () => "cd .").join(" && "))
