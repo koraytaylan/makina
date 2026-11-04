@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join, relative } from "node:path"
-import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { scrubbedEnvironment } from "../src/claude/roleEnv.ts"
+import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import type { PermissionRule } from "../src/types.ts"
 import {
@@ -182,7 +182,9 @@ describe("a Bash command that names protected state is refused before it runs", 
       expect(String(verdict.reason)).toContain("role state")
     }
   })
+})
 
+describe("a link the command creates into role state, or a change directory into it, is judged", () => {
   test("a link the command creates into role state is refused when it is named", async () => {
     const f = await fixture(ALLOW_ALL)
     const verdict = await bash(f, `ln -s ${f.rulesPath} made.json && cat made.json`)
@@ -201,13 +203,12 @@ describe("a Bash command that names protected state is refused before it runs", 
 
   test("a change directory with an option word before its target still judges that target", async () => {
     const f = await fixture(ALLOW_ALL)
-    const verdict = await bash(
-      f,
-      `cd -P ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`,
-    )
+    const verdict = await bash(f, `cd -P ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`)
     expect(verdict.decision).toBe("deny")
   })
+})
 
+describe("the screen's change-directory handling is bounded and judged, and an ordinary change is allowed", () => {
   test("a role environment never carries a cd search path or the previous directory", () => {
     const env = scrubbedEnvironment({ PATH: "/usr/bin", CDPATH: "/state", OLDPWD: "/state" })
     expect(env).not.toHaveProperty("CDPATH")
@@ -217,14 +218,20 @@ describe("a Bash command that names protected state is refused before it runs", 
 
   test("a combined change-directory option cluster still judges its target", async () => {
     const f = await fixture(ALLOW_ALL)
-    const verdict = await bash(f, `cd -LP ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`)
+    const verdict = await bash(
+      f,
+      `cd -LP ${relative(f.checkout, f.stateDir)} && cat ${ruleName(f)}`,
+    )
     expect(verdict.decision).toBe("deny")
   })
 
   test("a change-directory sequence that overflows the screen's bases is refused, not partly judged", async () => {
     const f = await fixture(ALLOW_ALL)
     const steps = Array.from({ length: 6 }, () => "cd sub").join(" && ")
-    const verdict = await bash(f, `${steps} && cat ../../${relative(f.checkout, f.stateDir)}/${ruleName(f)}`)
+    const verdict = await bash(
+      f,
+      `${steps} && cat ../../${relative(f.checkout, f.stateDir)}/${ruleName(f)}`,
+    )
     expect(verdict.decision).toBe("deny")
   })
 
