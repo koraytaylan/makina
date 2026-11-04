@@ -154,10 +154,17 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      protected state, or a traversal of it, is refused before it runs. Where
      bubblewrap is available, a Bash call also masks the same paths. Without
      bubblewrap the screen is the only check on a role's Bash reads: it is not a
-     sandbox, and the bypasses it cannot close (computed values, files a command
-     runs, hard links made before the role started, most `/proc` entries) stay
-     open. The file tools still refuse those paths. Nothing in the repository closes
-     those bypasses without bubblewrap, as decided;
+     sandbox. Its judgement also expands a glob against the directories it names, so
+     a link a wildcard matches is judged where it leads; it judges a word before the
+     whole text, and it rejoins a path that quotes or operators split; and it refuses
+     a `/proc` root or cwd at any depth, another process's memory, environment and
+     mappings, and any process's descriptors. The bypasses it still cannot close are
+     computed values, a path an interpreter builds from relative pieces, files a
+     command runs, hard links made before the role started, and a recursive search or
+     copy that follows a link already in the checkout (`find -L`, `grep -R`, `tar -h`);
+     the role's own `/proc/self` entries other than the refused ones stay open. The
+     file tools still refuse those paths. Nothing in the repository closes those
+     bypasses without bubblewrap, as decided;
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.
    - the main working tree of a repository whose Git directory is separate is the
