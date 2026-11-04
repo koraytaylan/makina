@@ -4,21 +4,11 @@ import {
   BRIDGE_STATUS_TOOL,
   MAX_STATUS_LINE_CHARACTERS,
 } from "../src/claude/bridgeProtocol.ts"
-import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/claude/commandCatalog.ts"
-import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
-import type { ModHookContext } from "../src/claude/modTypes.js"
 import { IDLE_STATUS_LINE, readStatusLine, statusLineText } from "../src/claude/statusLine.ts"
-import {
-  CONFIRM_FLAG,
-  PRODUCT_NAME,
-  STOP_COMMAND_NAME,
-  SUMMARY_COMMAND_NAME,
-} from "../src/commandText.ts"
+import { PRODUCT_NAME } from "../src/commandText.ts"
 import type { RunState } from "../src/dashboardTypes.ts"
-import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 import {
   captureMod,
-  commandRunHandler,
   engineBridge,
   engineFor,
   modContext,
@@ -27,9 +17,15 @@ import {
   type SessionStartHandler,
 } from "./claudeBridgeHarness.ts"
 import { toolResult } from "./claudeMcpHarness.ts"
+import {
+  pinnedAtStart,
+  type SessionEndHandler,
+  snapshot,
+  waitForStatuses,
+} from "./claudePhase4StatusFixtures.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
-import { pollUntil, within } from "./timing.ts"
+import { within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-phase4-status-")
 
@@ -37,15 +33,6 @@ const scratch = scratchDirectories("claude-phase4-status-")
 const BAR = "████░░░░░░ 2/5"
 /** A cause longer than the status line can carry, so the bound must cut it. */
 const LONG_CAUSE_CHARACTERS = 1000
-/** Attempts and spacing of the bounded wait for the mod's background refresh. */
-const STATUS_WAIT = { attempts: 400, intervalMs: 5 }
-
-/** The session-end handler the mod registered, typed as the loader calls it. */
-type SessionEndHandler = (
-  ctx: ModHookContext,
-  event: { readonly reason: string },
-  next: (event: { readonly reason: string }) => Promise<unknown>,
-) => Promise<unknown>
 
 /** Every run state, so a per-phase claim is checked against all of them; typed to fail on a missing state. */
 const EVERY_RUN_STATE: readonly RunState[] = Object.keys({
@@ -59,37 +46,6 @@ const EVERY_RUN_STATE: readonly RunState[] = Object.keys({
   interrupted: true,
   unverified: true,
 } satisfies Record<RunState, true>) as RunState[]
-
-/** A run snapshot in the given phase with 2 of 5 units done. */
-function snapshot(
-  phase: RunState,
-  extra: Partial<FactoryProgressSnapshot> = {},
-): FactoryProgressSnapshot {
-  return { slug: "phase4-status-run", phase, completed: 2, total: 5, ...extra }
-}
-
-/** Waits until the mod has pinned at least `count` status lines; throws if the refresh never lands. */
-async function waitForStatuses(statuses: readonly unknown[], count: number): Promise<void> {
-  if (!(await pollUntil(() => statuses.length >= count, STATUS_WAIT))) {
-    throw new Error(`the mod pinned fewer than ${count} status lines`)
-  }
-}
-
-/**
- * Starts a main-chat mod whose engine reads `readStatus`, waits for its first refresh, and returns
- * the status lines it pinned. The mod is registered fresh, so its session.start always runs.
- */
-async function pinnedAtStart(
-  readStatus: () => Promise<string>,
-): Promise<readonly (string | undefined)[]> {
-  const root = await repository(scratch)
-  const bridge = { ...engineBridge(root), readStatus }
-  const { ctx, statuses } = modContext(root, engineFor(bridge))
-  const start = captureMod().get("session.start") as SessionStartHandler
-  await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
-  await waitForStatuses(statuses, 1)
-  return statuses
-}
 
 test("the status line shows an idle session when it has no run", () => {
   expect(statusLineText(undefined)).toBe(IDLE_STATUS_LINE)
@@ -120,7 +76,7 @@ test("a status line whose cause is zero-width marks is still bounded to the brid
   const readError = `a${"\u0301".repeat(LONG_CAUSE_CHARACTERS)}`
   const line = statusLineText(snapshot("running", { readError }))
   expect(line.length).toBeLessThanOrEqual(MAX_STATUS_LINE_CHARACTERS)
-  const statuses = await pinnedAtStart(() => Promise.resolve(line))
+  const statuses = await pinnedAtStart(scratch, () => Promise.resolve(line))
   expect(statuses.at(-1)).toBe(line)
 })
 
@@ -156,23 +112,27 @@ test("a session with no checkpoint reads the idle status line from the engine", 
 })
 
 test("the mod pins the idle line the engine reports at session start", async () => {
-  const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(undefined)))
+  const statuses = await pinnedAtStart(scratch, () => Promise.resolve(statusLineText(undefined)))
   expect(statuses.at(-1)).toBe(IDLE_STATUS_LINE)
 })
 
 test("the mod pins the running line the engine reports", async () => {
-  const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(snapshot("running"))))
+  const statuses = await pinnedAtStart(scratch, () =>
+    Promise.resolve(statusLineText(snapshot("running"))),
+  )
   expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: running · ${BAR}`)
 })
 
 test("the mod pins the stop-requested line the engine reports", async () => {
-  const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(snapshot("stopping"))))
+  const statuses = await pinnedAtStart(scratch, () =>
+    Promise.resolve(statusLineText(snapshot("stopping"))),
+  )
   expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: stop requested · ${BAR}`)
 })
 
 test("the mod pins the failed line the engine reports, with its cause", async () => {
   const failed = snapshot("failed", { reason: "gate failed" })
-  const statuses = await pinnedAtStart(() => Promise.resolve(statusLineText(failed)))
+  const statuses = await pinnedAtStart(scratch, () => Promise.resolve(statusLineText(failed)))
   expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: failed · ${BAR} · gate failed`)
 })
 
@@ -192,7 +152,9 @@ test("a status change reaches the prompt on the mod's next refresh", async () =>
 })
 
 test("a status the engine cannot read is pinned as unavailable in plain words", async () => {
-  const statuses = await pinnedAtStart(() => Promise.reject(new Error("checkpoint is unreadable")))
+  const statuses = await pinnedAtStart(scratch, () =>
+    Promise.reject(new Error("checkpoint is unreadable")),
+  )
   expect(statuses.at(-1)).toBe(`${PRODUCT_NAME}: status unavailable: an unexpected error occurred`)
 })
 
@@ -222,119 +184,4 @@ test("ending the session clears the pinned status line", async () => {
   const end = hooks.get("session.end") as SessionEndHandler
   await within(end(ctx, { reason: "exit" }, passThrough), "session end")
   expect(statuses.at(-1)).toBeUndefined()
-})
-
-test("a command result is toasted with the text the person reads", async () => {
-  const root = await repository(scratch)
-  const hooks = captureMod()
-  const { ctx, toasts } = modContext(root, engineFor(engineBridge(root)))
-  const result = await commandRunHandler(hooks, SUMMARY_COMMAND_NAME)(ctx, { args: "" })
-  expect(result).toEqual({ text: NO_PLANS_TEXT })
-  expect(toasts).toEqual([NO_PLANS_TEXT])
-})
-
-test("a refused command is toasted with its refusal text", async () => {
-  const root = await repository(scratch)
-  const hooks = captureMod()
-  const { ctx, toasts } = modContext(root, engineFor(engineBridge(root)))
-  const refused = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, {
-    args: `--now ${CONFIRM_FLAG}`,
-  })
-  expect(refused.text).toContain("unexpected argument")
-  expect(toasts).toEqual([refused.text])
-})
-
-test("every makina command in a factory role process is refused without reaching the engine", async () => {
-  const root = await repository(scratch)
-  const hooks = captureMod()
-  const { ctx, calls, aborts } = modContext(root, engineFor(engineBridge(root)))
-  const roleCtx = {
-    ...ctx,
-    env: {
-      get: (name: string) => {
-        if (name === "MAKINA_ROLE_RULES") {
-          return Promise.resolve("sealed")
-        }
-        return Promise.resolve(undefined)
-      },
-    },
-  }
-  const refusals = await Promise.all(
-    CLAUDE_COMMAND_CATALOG.map(async (spec) => ({
-      spec,
-      refused: await commandRunHandler(hooks, spec.name)(roleCtx, { args: CONFIRM_FLAG }),
-    })),
-  )
-  expect(refusals).toHaveLength(CLAUDE_COMMAND_CATALOG.length)
-  for (const { spec, refused } of refusals) {
-    expect(refused.text).toBe(
-      `${commandLabel(spec.name)} runs only in the main chat, not in a factory role`,
-    )
-  }
-  expect(calls).toEqual([])
-  expect(aborts).toEqual([])
-})
-
-test("a status refresh still in flight when the session ends never pins its line after the end", async () => {
-  const root = await repository(scratch)
-  let release: (line: string) => void = () => undefined
-  const pending = new Promise<string>((resolve) => {
-    release = resolve
-  })
-  const { ctx, statuses } = modContext(
-    root,
-    engineFor({ ...engineBridge(root), readStatus: () => pending }),
-  )
-  const hooks = captureMod()
-  const start = hooks.get("session.start") as SessionStartHandler
-  const end = hooks.get("session.end") as SessionEndHandler
-  await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
-  await within(end(ctx, { reason: "exit" }, passThrough), "session end")
-  release(statusLineText(snapshot("running")))
-  await within(new Promise<void>((resolve) => setTimeout(resolve, 0)), "in-flight refresh settles")
-  expect(statuses.at(-1)).toBeUndefined()
-})
-
-test("a status timer started after the session ended is cancelled at once", async () => {
-  const root = await repository(scratch)
-  const hooks = captureMod()
-  const { ctx } = modContext(root, engineFor(engineBridge(root)))
-  let created = 0
-  let cancelled = 0
-  let releaseRoles: (value: string | undefined) => void = () => undefined
-  const roleRules = new Promise<string | undefined>((resolve) => {
-    releaseRoles = resolve
-  })
-  // Only the first read, the start's, waits; the session end's read answers at once.
-  let reads = 0
-  const gated = {
-    ...ctx,
-    env: {
-      get: () => {
-        reads += 1
-        if (reads === 1) {
-          return roleRules
-        }
-        return Promise.resolve(undefined)
-      },
-    },
-    clock: {
-      ...ctx.clock,
-      every: () => {
-        created += 1
-        return {
-          cancel: () => {
-            cancelled += 1
-          },
-        }
-      },
-    },
-  }
-  const start = hooks.get("session.start") as SessionStartHandler
-  const end = hooks.get("session.end") as SessionEndHandler
-  const started = start(gated, { cwd: root, isInteractive: false }, passThrough)
-  await within(end(gated, { reason: "exit" }, passThrough), "session end")
-  releaseRoles(undefined)
-  await within(started, "session start")
-  expect({ created, cancelled }).toEqual({ created: 1, cancelled: 1 })
 })
