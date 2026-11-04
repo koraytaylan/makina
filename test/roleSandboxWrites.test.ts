@@ -28,7 +28,7 @@ function hostEntries(path: string): Promise<string[]> {
 describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
   "a checkout-only role's shell writes only its declared trees, in the real sandbox",
   () => {
-    test("the checkout, build directory, toolchain cache and process temporary directory are writable, the temporary directory privately; a system path and the home are not persisted", async () => {
+    test("the checkout, build directory and process temporary directory are writable, the temporary directory privately, while the Bun install cache is read-only; a system path and the home are not persisted", async () => {
       const home = await realpath(await scratch())
       const repository = await realpath(await scratch())
       await initTestRepository(repository)
@@ -59,7 +59,7 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
         repository,
         checkoutOnlyCommand(script, BASH_PROGRAM, confinement, scope),
       )
-      for (const label of ["checkout", "build", "cache", "temporary", "home"]) {
+      for (const label of ["checkout", "build", "temporary", "home"]) {
         expect(run.output).toContain(`${label}-written`)
       }
       // The read-only system root refuses the write; the home is a private tmpfs, so its write never persists.
@@ -67,7 +67,9 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
       expect(run.output).not.toContain("system-written")
       expect(await hostEntries(repository)).toContain("probe.txt")
       expect(await hostEntries(build)).toContain("probe.txt")
-      expect(await hostEntries(cache)).toContain("probe.txt")
+      expect(run.output).toContain("cache-refused")
+      expect(run.output).not.toContain("cache-written")
+      expect(await hostEntries(cache)).toEqual([])
       expect(await hostEntries(scratchDirectory)).toEqual([])
       expect(await hostEntries(home)).not.toContain("private-probe.txt")
     })

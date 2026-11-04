@@ -296,4 +296,21 @@ export function toolchainsVariable(names: readonly string[]): Record<string, str
   return { [ROLE_TOOLCHAINS_VARIABLE]: names.join(delimiter) }
 }
 
+/** Bun's install cache under a Bun home: a checkout's installed dependencies are hard links into it. */
+const BUN_INSTALL_CACHE = "install"
+
+/**
+ * The toolchain caches a role's shell never writes: Bun's install cache under each Bun home (`BUN_INSTALL`, or
+ * `~/.bun`). A write there would change every file hard-linked to it, including the plugin's own dependencies,
+ * and roles never install dependencies. Each path is returned as named, whether or not it exists.
+ */
+export function readOnlyToolchainCaches(
+  variables: Readonly<Record<string, string | undefined>>,
+  home: string,
+): string[] {
+  return BUN_HOMES.map(([variable, fallback]) =>
+    join(variables[variable] || join(home, fallback), BUN_INSTALL_CACHE),
+  )
+}
+
 export { TOOLCHAIN_HOMES }

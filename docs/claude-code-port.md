@@ -195,16 +195,18 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      hard link it cannot resolve is caught by the start check. The screen's misses
      are therefore closed by the enforced mechanisms, not by more matching. Its
      limits are described in that module and are not claims of the design.
-   - open limit, with its reason kept here: the plugin's dependency tree
-     (`node_modules`, which Bun links from its install cache) is hard-linked into the
-     Bun install cache (`~/.bun/install/cache`), and that cache is a writable toolchain
-     tree whenever a role's declared toolchains or the default home list include Bun.
-     The start check refuses that second name, so on a host where Bun links the
-     plugin's own `node_modules`, every such role refuses to start, plainly, and
-     writes no state. This is the enforced outcome, not a waiver. Restoring role
-     starts needs an owner decision: a read-only Bun cache, which blocks a role's
-     `bun install`, a private cache per role, or an install that copies rather than
-     links. Blocker: owner decision.
+   - the Bun install cache (`~/.bun/install`, or `BUN_INSTALL`'s) is read-only in every role shell
+     (`readOnlyToolchainCaches` in `src/toolchains.ts`): roles do not install dependencies, and a
+     write there would change every file hard-linked to it. The start check excludes it, as it does
+     every held path.
+   - open limit, with its reason kept here: a checkout whose dependencies Bun hard-links from that
+     cache shares their inodes with the plugin's own `node_modules` when the plugin is linked the same
+     way. Its names are then second names for protected code in a writable tree, so the start refuses
+     it plainly and writes no state. This is the enforced outcome: a role could otherwise write a
+     dependency the plugin runs. Measured on this repository, a Bun-installed checkout is refused, and
+     the same checkout installed with `bun install --backend copyfile` starts. Making role starts work
+     on Bun-linked checkouts needs an owner decision (the install backend the checkouts and the plugin
+     use). Blocker: owner decision.
    - over-refusal by design, not a protection gap: a name that begins with a
      protected path's name (for example a sibling `<state>-notes` directory) is
      refused with it, because the screen rejoins split words without a tail check.

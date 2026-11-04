@@ -1142,7 +1142,8 @@ Two mechanisms enforce it:
   directory, the writable trees of the plan's declared toolchains, and a private
   tmpfs over its `TMPDIR` scratch. A toolchain's bin directory and a pinned host
   program stay read-only wherever they lie in one of those trees, so a role cannot
-  overwrite a program the host runs. For a linked worktree the shared Git directory (`.git`, or
+  overwrite a program the host runs, and Bun's install cache (`~/.bun/install`) is
+  read-only, since roles do not install dependencies. For a linked worktree the shared Git directory (`.git`, or
   wherever a separate Git directory keeps it) stays read-only, and only its own
   Git directory (`.git/worktrees/<name>`) is writable again; a write to the shared
   directory fails with `Read-only file system`. Git still reads history, objects

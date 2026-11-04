@@ -28,6 +28,7 @@ import {
 import { HOME_CONTAINERS, HOST_TREES, ROLE_EXECUTABLE } from "./roleHomeTrees.ts"
 import { signingTrees } from "./roleSigning.ts"
 import {
+  readOnlyToolchainCaches,
   roleToolchains,
   TOOLCHAIN_HOMES,
   toolchainPaths,
@@ -94,8 +95,8 @@ async function pinnedHostPrograms(
  * tool root (the entry without its `bin`, or the entry itself inside a shared container such as `~/.local`) and
  * the named toolchain homes (`CARGO_HOME`, `RUSTUP_HOME`, ...). A tree that is, holds or lies inside a host's own
  * tree, the plugin's code or the repository is never kept. `held` lists the paths that stay read-only wherever
- * roleWritableScope finds them inside a tree the shell writes: each program's bin directory and the directory and
- * file of each pinned host program (see pinnedHostPrograms).
+ * roleWritableScope finds them inside a tree the shell writes: each program's bin directory, the Bun install cache
+ * (readOnlyToolchainCaches) and the directory and file of each pinned host program (see pinnedHostPrograms).
  */
 async function homeToolchains(
   confinement: Confinement,
@@ -144,6 +145,7 @@ async function homeToolchains(
   )
   const held = await existingCanonicalPaths([
     ...binDirs,
+    ...readOnlyToolchainCaches(variables, home),
     ...pinned.links.map((path) => dirname(path)),
     ...pinned.programs.map((path) => dirname(path)),
     ...pinned.programs,

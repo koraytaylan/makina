@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { mkdir, readdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { BASH_PROGRAM } from "../src/execution.ts"
@@ -13,7 +13,7 @@ const scratch = scratchDirectories("makina-role-toolchain-")
 describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
   "a pinned interpreter inside a writable toolchain tree, in the checkout-only sandbox",
   () => {
-    test("Bun's package cache stays writable while the pinned interpreter and its directory are read-only", async () => {
+    test("Bun's install cache is read-only while the pinned interpreter and its directory are read-only", async () => {
       const home = await realpath(await scratch())
       const bunBin = join(home, ".bun", "bin")
       const cache = join(home, ".bun", "install", "cache")
@@ -41,7 +41,9 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
         repository,
         checkoutOnlyCommand(script, BASH_PROGRAM, confinement, scope),
       )
-      expect(run.output).toContain("cache-written")
+      expect(run.output).toContain("cache-refused")
+      expect(run.output).not.toContain("cache-written")
+      expect(await readdir(cache)).toEqual([])
       expect(run.output).toContain("interpreter-held")
       expect(run.output).toContain("interpreter-kept")
       expect(run.output).not.toContain("interpreter-replaced")
