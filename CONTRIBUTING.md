@@ -476,21 +476,29 @@ reviewers must check these manually:
   repository.
 - Every factory role (planning roles, developers, reviewers, architects, the
   task orchestrator and the repair coordinator, architect and reviewer) reaches
-  only its own checkout and the trees its spawn names readable: its rules end with a blanket `external_directory`
-  deny, both hosts refuse every file-tool path outside the checkout, and its
-  shell runs in a bubblewrap sandbox that hides the home directory, every
-  per-user and scratch root, the repository's main working tree and other
-  processes, binding back only the checkout, its Git directories, its build
-  directory, the Git configuration, the plan's declared toolchains and, when Git
-  there signs, what signing needs, never a tree of OpenCode, Makina or Claude
-  Code itself; where that sandbox is unavailable an OpenCode role's shell keeps
-  the plain write confinement, never losing the shell. A Claude Code role does
-  not start without its sandbox, and its shell never runs without one; its
-  static screen of Bash commands is an early refusal only, and no protection
-  depends on it. A Claude Code role also does not start while a file of its
-  checkout is a second name for a file of protected state (a hard link), or while
-  a file of protected state has a name the start cannot see, in the checkout or in
-  any writable tree.
+  only its own checkout and the trees its spawn names readable: its rules end
+  with a blanket `external_directory` deny, both hosts refuse every file-tool
+  path outside the checkout, and its shell runs in a bubblewrap sandbox. On
+  OpenCode, where no sandbox is available, a role's shell keeps the plain write
+  confinement and never loses the shell. On Claude Code, bubblewrap is required
+  for every factory role without exception: a role does not start unless the
+  real bubblewrap binary creates its sandbox, and its shell never runs without
+  one. In that sandbox the shell's root is read-only (`--ro-bind / /`), and only
+  the declared writable trees are writable: the checkout, its Git directories,
+  its build directory, the writable trees of the plan's declared toolchains and,
+  when Git there signs, the signing home. Toolchain bin directories and the Bun
+  install cache stay read-only even inside a writable tree. The sandbox masks the
+  home directory, every per-user and scratch root, the repository's main working
+  tree, other processes and every protected asset (the shared role state root with every
+  bridge token and rules file, the state home, the main session's bridge
+  credential and the plugin's code root),
+  and it never binds a tree of OpenCode, Makina or Claude Code itself. The start
+  check refuses any writable name for protected state: a role does not start
+  while a writable tree holds the filesystem root, the home directory or
+  protected state, while an entry of a writable tree shares an inode with a
+  protected file under another name, or while a protected file has a name the
+  check cannot see. The static screen of Bash commands is an early, plain
+  refusal only and never a boundary; no protection depends on it.
 - A new plan declares `toolchains` in `PLAN.md`; authoring and approval refuse
   a name that resolves to no program on the login `PATH` and a check whose
   program is installed under the home but undeclared, and an amendment that
