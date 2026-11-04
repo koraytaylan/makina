@@ -135,7 +135,7 @@ test("the /makina-stop catalog description and its dialog question state one sto
   expect(questions).toEqual(["Stop every live Makina run and plan approval in this checkout?"])
 })
 
-test("the catalog marks exactly the two destructive commands with the --yes flag", () => {
+test(`the catalog marks exactly the two destructive commands with the ${CONFIRM_FLAG} flag`, () => {
   const destructive = CLAUDE_COMMAND_CATALOG.filter((spec) =>
     spec.argumentHint?.includes(CONFIRM_FLAG),
   )
@@ -195,7 +195,7 @@ test(`dismissing the /${STOP_COMMAND_NAME} dialog writes no stop marker and abor
     })
   }))
 
-test(`without a dialog, /${STOP_COMMAND_NAME} names what it would stop and runs only with --yes`, () =>
+test(`without a dialog, /${STOP_COMMAND_NAME} names what it would stop and runs only with ${CONFIRM_FLAG}`, () =>
   withStateHome("claude-command-confirm-stop-headless-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, false, async ({ ctx, hooks, aborts }) => {
@@ -213,7 +213,7 @@ test(`without a dialog, /${STOP_COMMAND_NAME} names what it would stop and runs 
     })
   }))
 
-test(`a typed --yes in an interactive session runs /${STOP_COMMAND_NAME} without asking`, () =>
+test(`a typed ${CONFIRM_FLAG} in an interactive session runs /${STOP_COMMAND_NAME} without asking`, () =>
   withStateHome("claude-command-confirm-stop-typed-", async () => {
     const root = await repository(scratch)
     await liveApprovalSession(root, true, async ({ ctx, hooks, aborts }) => {
@@ -268,7 +268,7 @@ test(`cancelling the /${MODEL_RESET_COMMAND_NAME} dialog keeps every override`, 
     expect((await loadFactoryConfig(root)).models.reviewer).toBe("haiku#low")
   }))
 
-test(`without a dialog, /${MODEL_RESET_COMMAND_NAME} names the reset and runs only with --yes`, () =>
+test(`without a dialog, /${MODEL_RESET_COMMAND_NAME} names the reset and runs only with ${CONFIRM_FLAG}`, () =>
   withStateHome("claude-command-confirm-reset-headless-", async () => {
     const root = await repository(scratch)
     await command(root, MODEL_COMMAND_NAME, OVERRIDE)

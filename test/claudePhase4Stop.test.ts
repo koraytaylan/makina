@@ -44,7 +44,7 @@ async function unreadableRunState(root: string): Promise<void> {
   await writeFile(join(root, ".makina", "factory"), "not a directory\n")
 }
 
-test(`/${STOP_COMMAND_NAME} with nothing live is refused as nothing-to-stop, with or without --yes`, async () => {
+test(`/${STOP_COMMAND_NAME} with nothing live is refused as nothing-to-stop, with or without ${CONFIRM_FLAG}`, async () => {
   const root = await repository(scratch)
   await withStateHome("phase4-stop-empty-", async () => {
     const [plain, confirmed] = await Promise.all([
