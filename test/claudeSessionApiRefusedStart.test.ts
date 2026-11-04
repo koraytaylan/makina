@@ -60,7 +60,7 @@ test("an interrupt after a start refused before its spawn is a no-op, not a refu
   await writeFile(join(stateDir, ROLE_RECORD_FILE), JSON.stringify({ sessionId: OTHER_SESSION_ID }))
   expect(
     await failureTextOf(api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })),
-  ).toBe(`refused: state directory belongs to role session ${OTHER_SESSION_ID}`)
+  ).toBe("refused: state directory belongs to another role session")
   const interrupted = await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false }).then(
     () => "resolved",
     (error: unknown) => errorMessage(error),

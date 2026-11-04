@@ -45,7 +45,7 @@ test("a state directory that belongs to another session is refused and left unch
     JSON.stringify({ sessionId: OTHER_SESSION_ID }),
   )
   expect(await startRejection(root, spec)).toBe(
-    `refused: state directory belongs to role session ${OTHER_SESSION_ID}`,
+    "refused: state directory belongs to another role session",
   )
   expect(await treeSnapshot(spec.stateDir)).toEqual([ROLE_RECORD_FILE])
   expect(await readFile(join(spec.stateDir, ROLE_RECORD_FILE), "utf8")).toBe(
@@ -119,11 +119,11 @@ test("a turn whose init offers a denied tool fails and kills the process", async
 })
 
 test("a turn whose init reports another session fails", async () => {
-  const { role, spec } = await startStub(scratch, {
+  const { role } = await startStub(scratch, {
     [STUB_INIT]: `{"session_id":"${OTHER_SESSION_ID}"}`,
   })
   const turn = await runTurn(role, "admission-1", "task")
-  expect(turn.error).toBe(`role init reports session ${OTHER_SESSION_ID}, not ${spec.sessionId}`)
+  expect(turn.error).toBe("role init reports a different session")
 })
 
 test("a turn whose init reports another checkout fails", async () => {
@@ -198,7 +198,7 @@ test("a role whose exit left its group unsignalable stays tracked through the re
   await within(handle.send("admission-1", "task", NO_SIGNAL), "send")
   await within(handle.exited.catch(noop), "exit")
   await expect(supervisor.start(spec, NO_SIGNAL)).rejects.toThrow(
-    `refused: role ${SESSION_ID} exited, but its process group could not be signalled; it stays tracked and cannot start again`,
+    "refused: a role exited, but its process group could not be signalled; it stays tracked and cannot start again",
   )
   expect(supervisor.process(SESSION_ID)).toBe(handle)
   expect(supervisor.handles(SESSION_ID)).toHaveLength(1)
@@ -230,7 +230,7 @@ test("a role whose exit could not remove its pid record stays tracked and refuse
   await within(handle.send("admission-1", "task", NO_SIGNAL), "send")
   await within(handle.exited.catch(noop), "exit")
   await expect(supervisor.start(spec, NO_SIGNAL)).rejects.toThrow(
-    `refused: role ${SESSION_ID} exited, but its pid record could not be removed; it stays tracked and cannot start again`,
+    "refused: a role exited, but its pid record could not be removed; it stays tracked and cannot start again",
   )
   expect(supervisor.process(SESSION_ID)).toBe(handle)
   expect(supervisor.handles(SESSION_ID)).toHaveLength(1)

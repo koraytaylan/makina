@@ -63,7 +63,7 @@ test("a role whose close failed hands back no process, so a start is refused wit
   expect((await failureOf(supervisor.end("reused"))).message).toBe("EPERM")
   expect(supervisor.process("reused")).toBeUndefined()
   expect((await failureOf(supervisor.start(lifecycleRoleSpec("reused"), signal()))).message).toBe(
-    "refused: role reused failed to close; end it before starting it again",
+    "refused: a role failed to close; end it before starting it again",
   )
   expect(fake.made).toHaveLength(1)
 })
@@ -104,12 +104,12 @@ test("an exit that rejects after its close failed leaves the role ungroupable, s
   await within(supervisor.start(lifecycleRoleSpec("stuck"), signal()), LABEL)
   expect((await failureOf(supervisor.end("stuck"))).message).toBe("did not exit after SIGKILL")
   expect((await failureOf(supervisor.start(lifecycleRoleSpec("stuck"), signal()))).message).toBe(
-    "refused: role stuck failed to close; end it before starting it again",
+    "refused: a role failed to close; end it before starting it again",
   )
   fake.made[0]?.crash(groupFailure)
   await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
   expect((await failureOf(supervisor.start(lifecycleRoleSpec("stuck"), signal()))).message).toBe(
-    "refused: role stuck exited, but its process group could not be signalled; it stays tracked and cannot start again",
+    "refused: a role exited, but its process group could not be signalled; it stays tracked and cannot start again",
   )
   expect((await failureOf(supervisor.end("stuck"))).message).toBe(groupFailure.message)
   expect(supervisor.process("stuck")).toBeDefined()

@@ -16,16 +16,15 @@ const MAX_CONCURRENT_ROLE_PROCESSES = 20
 /** The message of a start refused because every role process slot is taken. */
 const ROLE_CAP_MESSAGE = `${MAX_CONCURRENT_ROLE_PROCESSES} role processes are already running; wait for one to finish`
 
-/** The refusal for a start whose session is still tracked, named by the state that tracks it. */
-const TRACKED_ROLE_REFUSALS: Record<RoleState, (sessionId: string) => string> = {
-  running: (sessionId) => `role ${sessionId} is already running`,
-  closing: (sessionId) => `role ${sessionId} is still closing; wait for it to finish`,
-  "close-failed": (sessionId) =>
-    `role ${sessionId} failed to close; end it before starting it again`,
-  "exited-ungroupable": (sessionId) =>
-    `role ${sessionId} exited, but its process group could not be signalled; it stays tracked and cannot start again`,
-  "exit-unrecorded": (sessionId) =>
-    `role ${sessionId} exited, but its pid record could not be removed; it stays tracked and cannot start again`,
+/** The refusal for a start whose session is still tracked, named by the state that tracks it; no session id, since refusals reach a person. */
+const TRACKED_ROLE_REFUSALS: Record<RoleState, string> = {
+  running: "a role is already running",
+  closing: "a role is still closing; wait for it to finish",
+  "close-failed": "a role failed to close; end it before starting it again",
+  "exited-ungroupable":
+    "a role exited, but its process group could not be signalled; it stays tracked and cannot start again",
+  "exit-unrecorded":
+    "a role exited, but its pid record could not be removed; it stays tracked and cannot start again",
 }
 
 /**
@@ -35,7 +34,7 @@ const TRACKED_ROLE_REFUSALS: Record<RoleState, (sessionId: string) => string> = 
 function admitRole(live: ReadonlyMap<string, LiveRole>, sessionId: string): void {
   const tracked = live.get(sessionId)
   if (tracked !== undefined) {
-    throw new Error(asRefusal(TRACKED_ROLE_REFUSALS[tracked.state](sessionId)))
+    throw new Error(asRefusal(TRACKED_ROLE_REFUSALS[tracked.state]))
   }
   if (live.size >= MAX_CONCURRENT_ROLE_PROCESSES) {
     throw new Error(asRefusal(ROLE_CAP_MESSAGE))

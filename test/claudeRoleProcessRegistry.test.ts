@@ -74,7 +74,7 @@ test("a second live role for the same session is refused and the first stays tra
   const second = fakeRole(first.sessionId)
   track(first)
   expect(() => trackRoleProcess(second)).toThrow(
-    `refused: a role process is already live for session ${first.sessionId}`,
+    "refused: a role process is already live for this session",
   )
   untrackRoleProcess(second)
   expect(() => trackRoleProcess(fakeRole(first.sessionId))).toThrow("already live")

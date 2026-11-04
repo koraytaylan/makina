@@ -10,7 +10,7 @@ import type { RoleInitLine } from "./roleStream.ts"
 /** Reasons a stream init does not match the role; undefined when it is acceptable. */
 function initProblem(init: RoleInitLine, spec: RoleSpec, flags: RoleFlags): string | undefined {
   if (init.sessionId !== spec.sessionId) {
-    return `role init reports session ${init.sessionId}, not ${spec.sessionId}`
+    return "role init reports a different session"
   }
   if (init.cwd !== spec.cwd) {
     return `role init reports cwd ${init.cwd}, not the role checkout`

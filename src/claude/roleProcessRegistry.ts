@@ -62,7 +62,7 @@ function pidRecordPath(stateDir: string): string {
 /** Refuses a session that already has a live role process; the one refusal text for both the start check and the record step. */
 function assertRoleNotLive(sessionId: string): void {
   if (liveRegistry().has(sessionId)) {
-    throw new Error(asRefusal(`a role process is already live for session ${sessionId}`))
+    throw new Error(asRefusal("a role process is already live for this session"))
   }
 }
 

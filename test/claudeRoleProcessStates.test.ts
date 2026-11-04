@@ -110,7 +110,7 @@ test("a start of a session still closing is refused until its close settles", as
   await supervisor.start(lifecycleRoleSpec("reused"), signal())
   const ending = supervisor.end("reused")
   const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("reused"), signal()))
-  expect(refusal.message).toBe("refused: role reused is still closing; wait for it to finish")
+  expect(refusal.message).toBe("refused: a role is still closing; wait for it to finish")
   gated.release()
   await within(ending, LABEL)
   await within(supervisor.start(lifecycleRoleSpec("reused"), signal()), LABEL)
@@ -200,7 +200,7 @@ test("a start of a role whose exit rejected is refused without relaunching it, a
   await new Promise((resolve) => setTimeout(resolve, SETTLE_MS))
   const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("exited"), signal()))
   expect(refusal.message).toBe(
-    "refused: role exited exited, but its process group could not be signalled; it stays tracked and cannot start again",
+    "refused: a role exited, but its process group could not be signalled; it stays tracked and cannot start again",
   )
   expect(fake.made).toHaveLength(1)
   expect(supervisor.process("exited")).toBe(handle)
@@ -271,9 +271,7 @@ test("a start of a role whose close failed is refused until an end settles that 
   await within(supervisor.start(lifecycleRoleSpec("held-start"), signal()), LABEL)
   expect((await failureOf(supervisor.end("held-start"))).message).toBe("EPERM")
   const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("held-start"), signal()))
-  expect(refusal.message).toBe(
-    "refused: role held-start failed to close; end it before starting it again",
-  )
+  expect(refusal.message).toBe("refused: a role failed to close; end it before starting it again")
   expect(fake.made).toHaveLength(1)
   expect(supervisor.process("held-start")).toBeUndefined()
   await within(supervisor.end("held-start"), LABEL)

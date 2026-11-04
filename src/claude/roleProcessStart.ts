@@ -164,7 +164,7 @@ async function readRoleRecord(spec: RoleSpec): Promise<void> {
     throw new Error(asRefusal(ROLE_RECORD_MALFORMED))
   }
   if (record.sessionId !== spec.sessionId) {
-    throw new Error(asRefusal(`state directory belongs to role session ${record.sessionId}`))
+    throw new Error(asRefusal("state directory belongs to another role session"))
   }
 }
 

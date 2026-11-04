@@ -59,7 +59,7 @@ test("a second start of a live session is refused before any process spawns", as
   const supervisor = supervisorOver(roles.create)
   await within(supervisor.start(lifecycleRoleSpec("dup"), signal()), LABEL)
   const refusal = await failureOf(supervisor.start(lifecycleRoleSpec("dup"), signal()))
-  expect(refusal.message).toBe("refused: role dup is already running")
+  expect(refusal.message).toBe("refused: a role is already running")
   expect(roles.made).toHaveLength(1)
   expect(supervisor.process("dup")).toBeDefined()
   await within(supervisor.drain(), LABEL)
