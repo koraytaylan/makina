@@ -14,6 +14,7 @@ import {
   stopRequestReason,
 } from "../src/checkpoint.ts"
 import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
+import { RUN_ADMISSION_GRACE_MS } from "../src/dashboard.ts"
 import {
   DASHBOARD_DETAIL_ID,
   DASHBOARD_SIDEBAR_ID,
@@ -33,11 +34,8 @@ import { hostEnvironment } from "../src/hostEnvironment.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { noop } from "../src/noop.ts"
 import { READABLE_TOAST_DURATION_MS, RUN_ADMISSIONS_REGISTRY } from "../src/opencode/tuiCommand.ts"
-import {
-  MakinaDashboard,
-  RUN_ADMISSION_GRACE_MS,
-  registerMakinaDashboard,
-} from "../src/opencode/tuiDashboard.tsx"
+import { MakinaDashboard } from "../src/opencode/tuiDashboard.tsx"
+import { registerMakinaDashboard } from "../src/opencode/tuiDashboardRegister.tsx"
 import { type Checkpoint, DEFAULT_BASE_BRANCH, type TaskCheckpoint } from "../src/types.ts"
 import { required } from "./required.ts"
 

@@ -26,7 +26,7 @@ import {
   requireRepositoryRoot,
   showCancelledToast,
 } from "./tuiCommand.ts"
-import { registerMakinaDashboard } from "./tuiDashboard.tsx"
+import { registerMakinaDashboard } from "./tuiDashboardRegister.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
 import { registerStopCommand } from "./tuiStop.ts"

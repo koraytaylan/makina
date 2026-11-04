@@ -1089,7 +1089,16 @@ function proposalRefusal(plan: DashboardPlan): string {
   return `Legacy draft pending approval: run /${APPROVE_COMMAND_NAME} ${LEGACY_APPROVAL_PREFIX}${plan.slug}`
 }
 
+/**
+ * How long a sent run request stays deduplicated while the dashboard cannot
+ * yet observe it: the queued `/makina-implement` must still reach a model turn
+ * that calls `makina_implement` and takes the run lock. Two minutes covers a
+ * queued turn behind an active one without blocking a genuine retry for long.
+ */
+const RUN_ADMISSION_GRACE_MS = 120_000
+
 export type { DashboardPlan, DashboardTask, RunState, TaskCompletionCounts }
+
 export {
   canRequestStop,
   checkoutRoot,
@@ -1099,6 +1108,7 @@ export {
   loadDashboardPlans,
   observeRunState,
   REASON_RUN_STATES,
+  RUN_ADMISSION_GRACE_MS,
   RUN_STATE_LABELS,
   readPlanTasks,
   runElapsedMs,

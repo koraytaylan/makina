@@ -12,9 +12,11 @@ import {
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { PROVIDER_ID_KEY } from "../externalKeys.ts"
 import { INHERIT_MODEL, ROLE_LABELS, searchModelOptions } from "../modelPicker.ts"
+import type { ModelRef } from "./modelGrammar.ts"
 import {
   invokingLocation,
   type MakinaCommandSpec,
+  READABLE_TOAST_DURATION_MS,
   registerMakinaCommands,
   requireRepositoryRoot,
   showCancelledToast,
@@ -201,3 +203,32 @@ async function pickVariant(
 }
 
 export { registerRoleModelPickers }
+
+/** The model the host has selected right now as a session model reference, when one is complete. */
+export function selectedModelRef(context: TuiContext): ModelRef | undefined {
+  const current = context.ui.model.current()
+  if (!(current?.providerID && current.modelID)) {
+    return undefined
+  }
+  if (current.variant === undefined) {
+    return { [PROVIDER_ID_KEY]: current.providerID, id: current.modelID }
+  }
+  return {
+    [PROVIDER_ID_KEY]: current.providerID,
+    id: current.modelID,
+    variant: current.variant,
+  }
+}
+
+/**
+ * Refuse a session creation that has no selected model, for long enough to
+ * read the reason; every refusal of the same kind stays on screen alike.
+ */
+export function showModelRequiredToast(context: TuiContext, message: string): void {
+  context.ui.toast.show({
+    title: "Select a model first",
+    message,
+    variant: "error",
+    duration: READABLE_TOAST_DURATION_MS,
+  })
+}

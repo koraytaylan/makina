@@ -12,12 +12,7 @@ import {
   Show,
 } from "solid-js"
 import { requestStop, runLockIsLive } from "../checkpoint.ts"
-import {
-  APPROVE_COMMAND_NAME,
-  IMPLEMENT_COMMAND_NAME,
-  PLAN_COMMAND_NAME,
-  SUMMARY_COMMAND_NAME,
-} from "../commandText.ts"
+import { APPROVE_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME } from "../commandText.ts"
 import {
   canRequestStop,
   checkoutRoot,
@@ -25,6 +20,7 @@ import {
   type DashboardTask,
   executionMayBeLive,
   loadDashboardPlans,
+  RUN_ADMISSION_GRACE_MS,
   runReason,
   runRefusal,
   sameDashboardPlans,
@@ -68,29 +64,25 @@ import {
   type WaveStatus,
 } from "../dashboardWaves.ts"
 import { errorMessage } from "../errorMessage.ts"
-import {
-  IN_PROGRESS_KEY,
-  IN_REVIEW_KEY,
-  PARENT_ID_KEY,
-  PROVIDER_ID_KEY,
-  SESSION_ID_FIELD,
-} from "../externalKeys.ts"
+import { IN_PROGRESS_KEY, IN_REVIEW_KEY, PARENT_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection } from "../noop.ts"
 import { formatTokenBreakdown } from "../tokenUsage.ts"
-import type { ModelRef } from "./modelGrammar.ts"
 import {
   invokingLocation,
   READABLE_TOAST_DURATION_MS,
   RUN_ADMISSIONS_REGISTRY,
-  registerMakinaCommands,
 } from "./tuiCommand.ts"
+import { selectedModelRef, showModelRequiredToast } from "./tuiModel.ts"
 
 const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 /** Sidebar suffix for a plan still on an unapproved planning branch. */
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const PLAN_ENTRY_INVALID_SUFFIX = " · invalid"
+const DASHBOARD_TITLE = "Makina"
+const NO_TASK_PACKETS_LABEL = "No task packets found."
+const UNRESOLVED_LABEL = "Unresolved"
 const DASHBOARD_FOOTER_HINT =
   "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · r refresh · esc/q close"
 
@@ -384,39 +376,11 @@ function unreadableRecordPart(readError: string | undefined): string[] {
 }
 
 /**
- * Refuse a session creation that has no selected model, for long enough to
- * read the reason; every refusal of the same kind stays on screen alike.
- */
-function showModelRequiredToast(context: TuiContext, message: string): void {
-  context.ui.toast.show({
-    title: "Select a model first",
-    message,
-    variant: "error",
-    duration: READABLE_TOAST_DURATION_MS,
-  })
-}
-
-/**
  * The TUI's selected model as a session-create model ref, or undefined when
  * nothing is selected. Sessions makina creates are pinned to it: a model-less
  * session is resolved by the host to an arbitrary catalog default the user
  * never chose.
  */
-function selectedModelRef(context: TuiContext): ModelRef | undefined {
-  const current = context.ui.model.current()
-  if (!(current?.providerID && current.modelID)) {
-    return undefined
-  }
-  if (current.variant === undefined) {
-    return { [PROVIDER_ID_KEY]: current.providerID, id: current.modelID }
-  }
-  return {
-    [PROVIDER_ID_KEY]: current.providerID,
-    id: current.modelID,
-    variant: current.variant,
-  }
-}
-
 /** Repository and owning session context for a full-screen dashboard panel. */
 interface MakinaDashboardProps {
   root: string
@@ -904,14 +868,14 @@ interface DashboardLayoutOptions {
   current: () => DashboardPlan | undefined
 }
 
-function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
-  const { theme } = options
+function DashboardLayout(layoutProps: { options: DashboardLayoutOptions }) {
+  const { theme } = layoutProps.options
   return (
     <box flexDirection="column" width="100%" height="100%" backgroundColor={theme.background}>
-      <DashboardHeader options={options} />
+      <DashboardHeader options={layoutProps.options} />
       <box flexDirection="row" flexGrow={1} minHeight={1}>
-        <DashboardPlanTree options={options} />
-        <DashboardDetailPane options={options} />
+        <DashboardPlanTree options={layoutProps.options} />
+        <DashboardDetailPane options={layoutProps.options} />
       </box>
       <DashboardFooter theme={theme} />
     </box>
@@ -923,17 +887,17 @@ function DashboardLayout({ options }: { options: DashboardLayoutOptions }) {
  * a plan is selected, so a stale snapshot never reads as current; with no plan
  * selected the detail pane already shows the failure instead.
  */
-function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
-  const { props, theme, plans } = options
+function DashboardHeader(layoutProps: { options: DashboardLayoutOptions }) {
+  const { props, theme, plans } = layoutProps.options
   const refreshError = () => {
-    if (options.current()) {
-      return options.error()
+    if (layoutProps.options.current()) {
+      return layoutProps.options.error()
     }
     return ""
   }
   return (
     <box flexDirection="row" paddingX={1} height={1}>
-      <text fg={theme.accent}>Makina</text>
+      <text fg={theme.accent}>{DASHBOARD_TITLE}</text>
       <text fg={theme.muted} truncate={true}>
         {`  ${props.context.ui.format.path(props.root)}  ·  ${planCount(plans().length)}`}
       </text>
@@ -948,12 +912,13 @@ function DashboardHeader({ options }: { options: DashboardLayoutOptions }) {
   )
 }
 
-function DashboardPlanTree({ options }: { options: DashboardLayoutOptions }) {
-  const { plans, treeItems, expanded, selected, setSelected, sidebarLabelLimit, theme } = options
+function DashboardPlanTree(layoutProps: { options: DashboardLayoutOptions }) {
+  const { plans, treeItems, expanded, selected, setSelected, sidebarLabelLimit, theme } =
+    layoutProps.options
   return (
     <box
       id={DASHBOARD_SIDEBAR_ID}
-      width={dashboardSidebarWidth(options.props.panelWidth)}
+      width={dashboardSidebarWidth(layoutProps.options.props.panelWidth)}
       flexShrink={0}
       backgroundColor={theme.raised}
     >
@@ -963,8 +928,8 @@ function DashboardPlanTree({ options }: { options: DashboardLayoutOptions }) {
           items: treeItems(),
           plans: plans(),
           expanded: expanded(),
-          branches: options.branches(),
-          views: options.views(),
+          branches: layoutProps.options.branches(),
+          views: layoutProps.options.views(),
           labelLimit: sidebarLabelLimit,
         })}
         focused={false}
@@ -1045,10 +1010,10 @@ function planEntrySuffix(plan: DashboardPlan): string {
   return PLAN_ENTRY_DRAFT_SUFFIX
 }
 
-function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
-  const { theme, syntaxStyle, focusedPane, detail } = options
+function DashboardDetailPane(layoutProps: { options: DashboardLayoutOptions }) {
+  const { theme, syntaxStyle, focusedPane, detail } = layoutProps.options
   let scroll: ScrollBoxRenderable | undefined
-  useTimelineSelection(options, () => scroll)
+  useTimelineSelection(layoutProps.options, () => scroll)
   return (
     <scrollbox
       ref={(node: ScrollBoxRenderable) => {
@@ -1056,18 +1021,20 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
       }}
       id={DASHBOARD_DETAIL_ID}
       flexGrow={1}
-      focused={focusedPane() === "details" && !options.timeline.browsing()}
+      focused={focusedPane() === "details" && !layoutProps.options.timeline.browsing()}
       stickyStart="top"
       paddingLeft={DETAIL_PADDING_LEFT}
       paddingRight={DETAIL_PADDING_RIGHT}
     >
       <markdown
-        content={options.timeline.fileDetail() ?? detail()}
+        content={layoutProps.options.timeline.fileDetail() ?? detail()}
         syntaxStyle={syntaxStyle}
         fg={theme.fg}
         width="100%"
       />
-      <Show when={options.activeItem()?.kind === "plan" && options.current()}>
+      <Show
+        when={layoutProps.options.activeItem()?.kind === "plan" && layoutProps.options.current()}
+      >
         {(plan) => (
           <markdown
             content={`## Scope\n${plan().scope.trim() || "No PLAN.md available."}`}
@@ -1077,22 +1044,27 @@ function DashboardDetailPane({ options }: { options: DashboardLayoutOptions }) {
           />
         )}
       </Show>
-      <Show when={options.activeItem()?.kind === "timeline" && !options.timeline.fileDetail()}>
+      <Show
+        when={
+          layoutProps.options.activeItem()?.kind === "timeline" &&
+          !layoutProps.options.timeline.fileDetail()
+        }
+      >
         <DashboardTimeline
           view={() => {
-            const item = options.activeItem()
+            const item = layoutProps.options.activeItem()
             if (item === undefined) {
               throw new Error("Timeline view requires an active item")
             }
-            const view = options.views()[item.planIndex]
+            const view = layoutProps.options.views()[item.planIndex]
             if (view === undefined) {
               throw new Error(`Timeline view ${item.planIndex} is missing`)
             }
             return view
           }}
-          collapsed={options.timeline.collapsed}
+          collapsed={layoutProps.options.timeline.collapsed}
           theme={theme}
-          selected={options.timeline.isSelected}
+          selected={layoutProps.options.timeline.isSelected}
         />
       </Show>
     </scrollbox>
@@ -1179,7 +1151,7 @@ function DashboardTimeline(props: {
   return (
     <box flexDirection="column" flexShrink={0}>
       <Show when={view().groups.length === 0}>
-        <text fg={props.theme.fg}>No task packets found.</text>
+        <text fg={props.theme.fg}>{NO_TASK_PACKETS_LABEL}</text>
       </Show>
       <Show when={view().subtitle}>
         <text fg={props.theme.muted}>{view().subtitle}</text>
@@ -1222,7 +1194,7 @@ function DashboardTimeline(props: {
                 )}
               </For>
               <Show when={group.rows.some((row) => row.reasons.length > 0)}>
-                <text fg={props.theme.warning}>Unresolved</text>
+                <text fg={props.theme.warning}>{UNRESOLVED_LABEL}</text>
                 <For each={group.rows.filter((row) => row.reasons.length > 0)}>
                   {(row) => (
                     <text
@@ -1242,10 +1214,10 @@ function DashboardTimeline(props: {
   )
 }
 
-function DashboardFooter({ theme }: { theme: DashboardTheme }) {
+function DashboardFooter(footerProps: { theme: DashboardTheme }) {
   return (
     <box height={1} paddingX={1}>
-      <text fg={theme.muted}>{DASHBOARD_FOOTER_HINT}</text>
+      <text fg={footerProps.theme.muted}>{DASHBOARD_FOOTER_HINT}</text>
     </box>
   )
 }
@@ -1423,14 +1395,6 @@ function dashboardNavigationCommands(options: DashboardKeyOptions) {
     },
   ]
 }
-
-/**
- * How long a sent run request stays deduplicated while the dashboard cannot
- * yet observe it: the queued `/makina-implement` must still reach a model turn
- * that calls `makina_implement` and takes the run lock. Two minutes covers a
- * queued turn behind an active one without blocking a genuine retry for long.
- */
-const RUN_ADMISSION_GRACE_MS = 120_000
 
 /** The checkpoint identity a run request was sent against, to tell a new checkpoint from it. */
 interface CheckpointIdentity {
@@ -1721,155 +1685,4 @@ function DashboardPanel(props: Omit<MakinaDashboardProps, "root">) {
   )
 }
 
-/** Register the dashboard panel and command; return panel-slot cleanup, not session deletion. */
-function registerMakinaDashboard(context: TuiContext): () => void {
-  const panelName = "makina-dashboard"
-  const [dashboardSessions, saveDashboardSessions] = context.storage.store<{
-    byRoot: Record<string, string>
-  }>("makina.dashboard.sessions.v1", {
-    initial: { byRoot: {} },
-  })
-  const unregister = context.ui.slot({
-    append: "session.panel",
-    render: (panel) => (
-      <Show when={panel.name === panelName}>
-        <DashboardPanel
-          sessionID={panel.sessionID}
-          panelWidth={panel.width}
-          onClose={() => {
-            panel.close()
-            if (context.ui.tabs.enabled()) {
-              context.ui.tabs.close(panel.sessionID)
-            }
-          }}
-          context={context}
-        />
-      </Show>
-    ),
-  })
-  registerMakinaCommands(context, [
-    {
-      id: "makina.dashboard.open",
-      title: "Open Makina dashboard",
-      slash: SUMMARY_COMMAND_NAME,
-      failureTitle: "Could not open Makina",
-      run: (current) =>
-        openDashboardTab(current, panelName, dashboardSessions, saveDashboardSessions),
-    },
-  ])
-  return unregister
-}
-
-/** Reuse a repository's tagged dashboard session before creating one and persist its identity. */
-async function openDashboardTab(
-  context: TuiContext,
-  panelName: string,
-  dashboardSessions: { byRoot: Record<string, string> },
-  saveDashboardSessions: (
-    mutation: (draft: { byRoot: Record<string, string> }) => void,
-  ) => Promise<void>,
-): Promise<void> {
-  const invoking = invokingLocation(context)
-  const location = { ...invoking, directory: await checkoutRoot(invoking.directory) }
-  let session = findActiveDashboardSession(context, location.directory)
-  if (!session) {
-    session = await findStoredDashboardSession(
-      context,
-      location.directory,
-      dashboardSessions.byRoot[location.directory],
-    )
-  }
-  if (!session) {
-    session = await createDashboardSession(context, location)
-    if (!session) {
-      return
-    }
-  }
-  await saveDashboardSessions((draft) => {
-    draft.byRoot[location.directory] = session.id
-  })
-
-  if (context.ui.tabs.enabled()) {
-    context.ui.tabs.open(session.id)
-    context.ui.tabs.focus(session.id)
-  } else {
-    context.ui.router.navigate({ type: "session", [SESSION_ID_FIELD]: session.id })
-  }
-
-  showDashboardPanel(context, panelName, session.id)
-}
-
-/** Session metadata key that tags the one Makina dashboard session of a directory. */
-const DASHBOARD_SESSION_METADATA_KEY = "makina.dashboard"
-
-/** Whether a session is a Makina dashboard session bound to `directory`. */
-function isDashboardSession(
-  session: { location: { directory: string }; metadata?: Record<string, unknown> } | undefined,
-  directory: string,
-): boolean {
-  return (
-    session?.location.directory === directory &&
-    session.metadata?.[DASHBOARD_SESSION_METADATA_KEY] === true
-  )
-}
-
-function findActiveDashboardSession(context: TuiContext, directory: string) {
-  return context.data.session
-    .list()
-    .find((candidate) => !candidate.parentID && isDashboardSession(candidate, directory))
-}
-
-async function findStoredDashboardSession(
-  context: TuiContext,
-  directory: string,
-  storedId: string | undefined,
-) {
-  if (!storedId) {
-    return
-  }
-  const session = await context.client.session
-    .get({ [SESSION_ID_FIELD]: storedId })
-    .catch(() => undefined)
-  if (isDashboardSession(session, directory)) {
-    return session
-  }
-}
-
-/**
- * Create the tagged dashboard session pinned to the selected model, or refuse
- * without one. A creation failure propagates to the command's own failure
- * toast ("Could not open Makina") rather than being reported twice.
- */
-function createDashboardSession(context: TuiContext, location: { directory: string }) {
-  const model = selectedModelRef(context)
-  if (!model) {
-    showModelRequiredToast(
-      context,
-      "Makina refuses to create a dashboard session without a selected model.",
-    )
-    return Promise.resolve(undefined)
-  }
-  return context.client.session.create({
-    title: "Makina",
-    location,
-    metadata: { [DASHBOARD_SESSION_METADATA_KEY]: true },
-    model,
-  })
-}
-
-function showDashboardPanel(context: TuiContext, panelName: string, sessionId: string): void {
-  const activePanel = context.ui.panel.current()
-  if (activePanel?.name === panelName && activePanel.sessionID === sessionId) {
-    return
-  }
-  if (!context.ui.panel.open(panelName, { presentation: "fullscreen" })) {
-    context.ui.toast.show({
-      title: "Could not open Makina",
-      message: "The session panel is unavailable in this view.",
-      variant: "warning",
-    })
-  }
-}
-
-export type { MakinaDashboardProps }
-export { MakinaDashboard, RUN_ADMISSION_GRACE_MS, registerMakinaDashboard }
+export { DashboardPanel, MakinaDashboard }
