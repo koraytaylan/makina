@@ -470,7 +470,10 @@ reviewers must check these manually:
   refuse a path elsewhere in the repository, and its shell runs in a bubblewrap
   sandbox with the repository read-only except that checkout and its own Git
   directory; where no sandbox is available, a shell command that changed the
-  repository's main working tree fails instead.
+  repository's main working tree fails instead. On Claude Code the same sandbox
+  is required: a role does not start, and its shell never runs, unless bubblewrap
+  creates the sandbox, and the role's file tools refuse a path elsewhere in the
+  repository.
 - Every factory role (planning roles, developers, reviewers, architects, the
   task orchestrator and the repair coordinator, architect and reviewer) reaches
   only its own checkout and the trees its spawn names readable: its rules end with a blanket `external_directory`
@@ -480,8 +483,12 @@ reviewers must check these manually:
   processes, binding back only the checkout, its Git directories, its build
   directory, the Git configuration, the plan's declared toolchains and, when Git
   there signs, what signing needs, never a tree of OpenCode, Makina or Claude
-  Code itself; where that sandbox is unavailable its shell keeps the plain write
-  confinement, never losing the shell.
+  Code itself; where that sandbox is unavailable an OpenCode role's shell keeps
+  the plain write confinement, never losing the shell. A Claude Code role does
+  not start without its sandbox, and its shell never runs without one; its
+  static screen of Bash commands is an early refusal only, and no protection
+  depends on it. A Claude Code role also does not start while a file of its
+  checkout is a second name for a file of protected state (a hard link).
 - A new plan declares `toolchains` in `PLAN.md`; authoring and approval refuse
   a name that resolves to no program on the login `PATH` and a check whose
   program is installed under the home but undeclared, and an amendment that

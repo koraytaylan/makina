@@ -137,34 +137,47 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      an edit is refused outside the role's checkout, and inside the shared Git
      directory (`--git-common-dir`) wherever it lies, so a main working tree's
      own `.git` is never writable by an edit;
-   - a Bash call runs under bubblewrap with the repository read-only except the
-     role's own checkout, the role's own Git directory when it is a linked
-     worktree, and with the protected paths masked; for a linked role the shared
-     Git directory is read-only, while a main-tree role's shared Git directory is
-     writable by the named rule `bashWritesSharedGit` (through its checkout, or by
-     its own bind when it is a separate directory), so it can commit and update
-     refs, and edits still refuse every path inside it;
-   - the protected paths are the shared role state root (every role's bridge token
-     and rules file), the main session's bridge credential, the state home and the
-     plugin's code root. Before any Bash command runs, the hook screens it
-     statically (`src/claude/roleShellAccess.ts`, over the text `src/claude/roleShellWords.ts` normalises): quotes, escapes, ANSI-C quoting,
-     known variables and a leading `~` expand as bash would, every word is resolved
-     against the checkout and each `cd` target through symbolic links, and a glob or
-     an unknown expansion counts by its literal prefix. A command that names
-     protected state, or a traversal of it, is refused before it runs. Where
-     bubblewrap is available, a Bash call also masks the same paths. Without
-     bubblewrap the screen is the only check on a role's Bash reads: it is not a
-     sandbox. Its judgement also expands a glob against the directories it names, so
-     a link a wildcard matches is judged where it leads; it judges a word before the
-     whole text, and it rejoins a path that quotes or operators split; and it refuses
-     a `/proc` root or cwd at any depth, another process's memory, environment and
-     mappings, and any process's descriptors. The bypasses it still cannot close are
-     computed values, a path an interpreter builds from relative pieces, files a
-     command runs, hard links made before the role started, and a recursive search or
-     copy that follows a link already in the checkout (`find -L`, `grep -R`, `tar -h`);
-     the role's own `/proc/self` entries other than the refused ones stay open. The
-     file tools still refuse those paths. Nothing in the repository closes those
-     bypasses without bubblewrap, as decided;
+   - a Bash call runs only inside bubblewrap, and bubblewrap is required. A role
+     does not start unless bubblewrap, the real binary, creates the sandbox its
+     shell runs in: `src/claude/roleSandboxStart.ts` probes it at every start,
+     before any role state is read or written, and refuses the start with a plain
+     message otherwise. A checkout-only role is probed for its checkout-only view.
+     The hook refuses a Bash call whose sandbox it cannot create, so no
+     unsandboxed command runs and there is no fallback shell.
+   - what the sandbox enforces, and by which mechanism:
+     - mount namespace (`src/roleConfinement.ts`): the repository is read-only
+       except the role's checkout, its own Git directory when linked, and, for a
+       main working tree, its shared Git directory through the checkout, as
+       before. Every protected asset is masked: the shared role state root (every
+       bridge token and rules file), the state home, the main session's bridge
+       credential and the plugin's code root. A mask is an empty tmpfs over a
+       directory or `/dev/null` over a file, applied after the role's own binds
+       unless it holds the checkout, so the masked path is not reachable.
+     - process namespace: every role shell runs with `--unshare-pid --proc /proc`,
+       so no other process's memory, environment, descriptors or file tree is
+       reachable through `/proc`, and a process outside the namespace cannot be
+       signalled from it.
+     - hard links (`src/claude/roleHardLinks.ts`): at role start a device and
+       inode walk refuses the start when a non-directory entry of the checkout has
+       more than one link and shares its inode with a protected entry under another
+       name. A masked path cannot be named from inside the sandbox, so the only
+       route to protected state through a link is a link that already existed, and
+       the start check closes that case. A protected tree that cannot be walked
+       refuses the start as unchecked, never as clear.
+     - the file tools (`src/claude/roleFileUse.ts`) run in the hook process, not in
+       the sandbox, and judge their own paths: a path outside the checkout is
+       refused, and protected state is refused by its canonical path.
+   - the static Bash screen (`src/claude/roleShellAccess.ts`) is an early, plain
+     refusal and not a boundary. No protection depends on it: a command it misses
+     still runs only inside the sandbox, which masks the same paths. The screen's
+     own limits are described there and are not claims of the design.
+   - the remaining limit, which the start check does not cover: a Bash call may
+     write outside the repository, under the whole-filesystem bind (caches, `/tmp`
+     and the like), as before. A hard link that already exists between such a
+     writable path and a file of protected state is not checked, because the walk
+     covers the checkout and the trees the role names, not the host. Closing it
+     needs a read-only host with declared writable trees, a change to every
+     toolchain's writable set, and is a decision for the owner.
    - over-refusal by design: a name that begins with a protected path's name (for example a sibling `<state>-notes` directory) is refused with it, because the squeezed text rejoins split paths without a tail check; 
    - a call no rule covers is denied, and an unreadable or unsealed rules file
      fails closed.
@@ -299,9 +312,8 @@ Local development uses `claude --plugin-dir .`.
 
 Each phase is one verified, committed group. OpenCode stays green throughout.
 Phases 0 to 3 are committed and Phase 3 is closed: its remaining items are the platform
-limits listed under Known gaps, accepted as documented, and the bubblewrap-less limit in
-the confinement section. Phases 4 and 5 are closed (see docs/phase4-design.md and
-docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS.md, and the approved constitution change. Without bubblewrap, a Claude Code role's Bash is screened statically, and the bypasses that remain are listed in the confinement section, including brace expansion, which is open.
+limits listed under Known gaps, accepted as documented. Phases 4 and 5 are closed (see docs/phase4-design.md and
+docs/phase5-design.md). Phase 6 is in place: the parity suite, README and AGENTS.md, and the approved constitution change. A Claude Code role requires bubblewrap: without it the role does not start, and its Bash never runs. The confinement section lists what the sandbox and the start checks enforce and the one limit that remains.
 
 0. **Spike** (throwaway, outside the repo): prove every **spike** item and each
    of the following on 2.1.312.
@@ -354,8 +366,7 @@ refusal, the config diff and the picker data are host-neutral in core
 (`src/stopControl.ts`, `src/dashboard.ts`, `src/configEdit.ts`,
 `src/modelPicker.ts`); `concurrency` above the host's subagent ceiling is refused
 at config parse; a role's shell and reads cannot reach another role's state or the
-bridge credential when bubblewrap is available (without it, see the limit in the
-confinement section); a role's rules are sealed by digest; a dead engine's roles are
+bridge credential, because bubblewrap is required: a role without it does not start; a role's rules are sealed by digest; a dead engine's roles are
 reaped and a live engine's are not; a start after drain is refused; a late
 interrupt success no longer kills a role, and a late refusal fails it closed; an end or drain that meets a role
 already closing waits for that close, which still counts against the role cap, and a

@@ -878,7 +878,8 @@ unloads it, which aborts active runs, saves their checkpoints and leaves a resum
 marker, so the next session adopts and resumes them. Each factory role runs as a
 headless `claude -p` process in its own checkout, so `claude` must be on `PATH`
 for runs to start. Roles are confined as [Role confinement](#role-confinement)
-describes; bubblewrap, below, is the sandbox that Claude Code roles use as well.
+describes. Claude Code roles also need bubblewrap, below: a role does not start
+without it.
 
 The commands and their Claude Code behaviour are in the [Commands](#commands)
 table and the paragraphs after it. `/makina-init` scaffolds and commits, then asks
@@ -896,7 +897,11 @@ and pickers draw only in an interactive session: `claude -p` shows text only, an
 
 On Linux, install [bubblewrap](https://github.com/containers/bubblewrap)
 (`bwrap`) so factory roles' shell commands are sandboxed to their own checkout
-(see [Role confinement](#role-confinement)):
+(see [Role confinement](#role-confinement)). Claude Code factory roles require it:
+a role probes bubblewrap at every start, and a role that cannot create its sandbox
+does not start, with the refusal `bubblewrap cannot create the sandbox a factory
+role runs its shell in, so the role does not start; ...`, so no Bash command of a
+role runs without it:
 
 ```sh
 sudo apt install bubblewrap   # Debian, Ubuntu
@@ -908,7 +913,7 @@ Check that it can create its sandbox for your user with the exact probe Makina
 runs:
 
 ```sh
-bwrap --dev-bind / / --ro-bind / / -- /bin/true && echo sandbox available
+bwrap --dev-bind / / --unshare-pid --proc /proc --ro-bind / / -- /bin/true && echo sandbox available
 ```
 
 If the probe fails although `bwrap` is installed, the host forbids the
@@ -922,16 +927,18 @@ once per OpenCode process and remembers the answer across plugin reloads, so
 restart OpenCode after installing or enabling bubblewrap. A probe the host ends
 early (its 10-second bound, or a spawn failure) is not remembered: the role shell
 that needed it fails with that error, and the next one probes again. Without it
-Makina still works, with the weaker fallback that [Role confinement](#role-confinement)
-describes; on macOS and other non-Linux hosts the fallback always applies.
+on OpenCode Makina still works, with the weaker fallback that [Role
+confinement](#role-confinement) describes; on macOS and other non-Linux hosts the
+fallback always applies. A Claude Code role has no fallback: it does not start.
 
 On Claude Code, a role's Bash command is also screened before it runs. A command
 that names role state (other roles' bridge tokens and rules files, the main
 session's credential, Makina's state home or the plugin's own code), directly or
-through quotes, variables, `cd`, globs or symbolic links, is refused with
+through quotes, variables, `cd`, globs or symbolic links, is refused early with
 `refused: Bash names <path>, which holds role state ...` and runs nothing. The
-screen is not a sandbox: a path computed at run time, or one a script the command
-runs names, is caught only where bubblewrap masks it.
+screen is an early refusal, not a boundary: bubblewrap masks the same paths for
+every command that passes it, and a path computed at run time, or one a script the
+command runs names, is stopped only by that mask.
 
 ## Factory config
 
@@ -1125,11 +1132,11 @@ Two mechanisms enforce it:
   wherever a separate Git directory keeps it), with `refused: <path> is inside
   the shared Git directory <directory>`, so only Git writes it. This needs
   nothing installed.
-- **Shell commands.** With bubblewrap available (see
+- **Shell commands.** With bubblewrap (required on Claude Code, see
   [Recommended: bubblewrap](#recommended-bubblewrap)), each role shell command
-  runs as `bwrap --dev-bind / / --ro-bind <repository> … --bind <checkout> …
-  --ro-bind <shared Git directory> … --bind <checkout's Git directory> …
-  --die-with-parent -- <shell> -c <command>`: the whole filesystem stays as it
+  runs as `bwrap --dev-bind / / --unshare-pid --proc /proc --ro-bind <repository>
+  … --bind <checkout> … --ro-bind <shared Git directory> … --bind <checkout's Git
+  directory> … --die-with-parent -- <shell> -c <command>`: the whole filesystem stays as it
   was except that the repository is mounted read-only with the role's checkout
   writable again. For a linked worktree the shared Git directory (`.git`, or
   wherever a separate Git directory keeps it) stays read-only, and only its own
@@ -1144,36 +1151,29 @@ Two mechanisms enforce it:
   still refuse it.
   Build
   directories, `TMPDIR` scratch, package caches and everything else outside the
-  repository stay writable, and the network, processes and environment are
-  unchanged.
+  repository stay writable, the shell cannot see other processes, and the network
+  and environment are unchanged.
 
-Without bubblewrap the shell is not sandboxed. Instead Makina fingerprints
-the main working tree (HEAD plus staged, unstaged and untracked files; ignored
-paths such as `.makina/` are not covered) before and after each role shell
-command; when it changed, the command fails with the same `refused: …` message
-after it ran. For a Claude Code role Makina then restores the tree to its state
-before the command, when it was clean before; a tree already dirty beforehand is
-left as the command left it. An OpenCode role is told to restore what it wrote
-itself. Where `setsid` is available, a Claude Code role's command runs in its own
-session, which Makina kills when the command returns, before it checks the tree,
-so a background process the command started cannot change the tree afterwards.
-That session is also killed when the shell is interrupted or killed, so an aborted
-command does not keep running, and the command keeps the shell's stdin. A
-process that leaves that session itself is not reached. A HEAD that moved while the command ran is a commit the host landed, so
-it is never reverted and the command is not refused for it. This detects rather
-than prevents, and cannot see ignored paths or other worktrees, so a missed
-restore still leaves the next run refusing a dirty tree.
+On OpenCode, without bubblewrap the shell is not sandboxed. Instead Makina
+fingerprints the main working tree (HEAD plus staged, unstaged and untracked
+files; ignored paths such as `.makina/` are not covered) before and after each
+role shell command; when it changed, the command fails with the same `refused: …`
+message after it ran. An OpenCode role is told to restore what it wrote itself.
+A HEAD that moved while the command ran is a commit the host landed, so it is never
+reverted and the command is not refused for it. This detects rather than prevents,
+and cannot see ignored paths or other worktrees, so a missed restore still leaves
+the next run refusing a dirty tree. A Claude Code role does not start without
+bubblewrap, so it never runs an unsandboxed shell.
 A role whose directory is not a Git checkout cannot have its confinement
 resolved, so that role session fails to start.
 A repository whose Git directory is separate from its working tree (`git init
 --separate-git-dir`) must record that working tree in `core.worktree` (`git config
 core.worktree <main working tree>`): Git records no main working tree for such a
 repository otherwise, so its linked roles refuse to start with the name of the
-missing `core.worktree`, and nothing is guessed. Without bubblewrap, a write a role
-makes to that main working tree is detected after its command runs, not prevented:
-the command fails with the refusal. A Claude Code role's write is then restored by
-Makina when the tree was clean before the command; an OpenCode role's file stays
-written, and that role must restore it.
+missing `core.worktree`, and nothing is guessed. On OpenCode without bubblewrap, a
+write a role makes to that main working tree is detected after its command runs,
+not prevented: the command fails with the refusal, and the role's file stays
+written, so that role must restore it.
 
 Every factory role (planning roles, developers, reviewers, architects, the task
 orchestrator and the repair coordinator, architect and reviewer) is confined
@@ -1215,9 +1215,10 @@ projects or your home directory:
   checkout signs commits or tags, the shell also keeps what signing needs: the
   GnuPG home and the agent's `/run/user/<uid>/gnupg` socket directory for
   OpenPGP, or the `SSH_AUTH_SOCK` socket and the signing key file for SSH.
-  Without a bubblewrap that can create a process namespace, the shell keeps the
-  plain write confinement above instead, so an architect never loses its shell;
-  its file tools stay confined either way.
+  On OpenCode, without a bubblewrap that can create a process namespace, the shell
+  keeps the plain write confinement above instead, so an architect never loses its
+  shell; a Claude Code architect does not start without it. Its file tools stay
+  confined either way.
 
 Confinement is a guardrail against a model working in the wrong place, not a
 security boundary: every role keeps the network, and planning roles keep web
