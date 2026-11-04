@@ -144,7 +144,7 @@ async function ensureDirectory(path: string): Promise<void> {
       throw error
     }
     if (!(await lstat(path)).isDirectory()) {
-      throw new Error(`refused: ${path} is not a directory`)
+      throw new Error(`refused: ${path} is not a directory`, { cause: error })
     }
   }
 }
@@ -158,7 +158,7 @@ async function createFile(path: string, text: string): Promise<string> {
       throw error
     }
     if (!(await lstat(path)).isFile()) {
-      throw new Error(`refused: ${path} is not a regular file`)
+      throw new Error(`refused: ${path} is not a regular file`, { cause: error })
     }
     return "preserved (already exists)"
   }

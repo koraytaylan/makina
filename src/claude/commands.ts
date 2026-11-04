@@ -167,7 +167,7 @@ async function planDirOrRefusal(root: string, raw: string): Promise<string> {
   try {
     return await resolvePlanDir(root, raw)
   } catch (error) {
-    throw new Error(asRefusal(errorMessage(error)))
+    throw new Error(asRefusal(errorMessage(error)), { cause: error })
   }
 }
 
@@ -176,7 +176,7 @@ async function requestStopOrRefusal(root: string, slug: string): Promise<void> {
   try {
     await requestStop(root, slug, "chat")
   } catch (error) {
-    throw new Error(asRefusal(errorMessage(error)))
+    throw new Error(asRefusal(errorMessage(error)), { cause: error })
   }
 }
 
