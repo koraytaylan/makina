@@ -776,7 +776,17 @@ async function spawnSession(api: SessionApi, options: SpawnOptions): Promise<str
     // Name the actual setup failure first; the cause chain keeps session-loss
     // detection, and the leaked-child failures stay reported rather than swallowed.
     const message = describeHostError(primary)
-    throw new AggregateError([primary, ...cleanupFailures], message, { cause: primary })
+    // Biome's useErrorCause ignores the options argument of AggregateError, so the
+    // cause is defined as the same non-enumerable own property the options set.
+    throw Object.defineProperty(
+      new AggregateError([primary, ...cleanupFailures], message),
+      "cause",
+      {
+        value: primary,
+        writable: true,
+        configurable: true,
+      },
+    )
   }
   return session.id
 }

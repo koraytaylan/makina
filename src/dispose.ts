@@ -89,7 +89,17 @@ export async function failAfterCleanup(
   try {
     await disposeInOrder(steps, label)
   } catch (cleanup) {
-    throw new AggregateError([error, cleanup], errorMessage(error), { cause: error })
+    // Biome's useErrorCause ignores the options argument of AggregateError, so the
+    // cause is defined as the same non-enumerable own property the options set.
+    throw Object.defineProperty(
+      new AggregateError([error, cleanup], errorMessage(error)),
+      "cause",
+      {
+        value: error,
+        writable: true,
+        configurable: true,
+      },
+    )
   }
   throw error
 }
