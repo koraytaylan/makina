@@ -10,11 +10,12 @@ import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/fac
 import { manualResumeAdvice } from "../src/factoryReport.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
 import {
+  admissionRepairUnloadedNotice,
+  autoResumePendingNotice,
   clearedResumeAdvice,
   heldResumeAdvice,
   retainedResumeAdvice,
-} from "../src/pluginResumeAdvice.ts"
-import { admissionRepairUnloadedNotice, autoResumePendingNotice } from "../src/pluginSelfRepair.ts"
+} from "../src/plugin.ts"
 import type { ToolCalling } from "../src/types.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { cleanUpPluginFixture } from "./pluginTestHarness.ts"

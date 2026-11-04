@@ -13,7 +13,7 @@ import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
-import { MAX_AUTO_RESUME_ATTEMPTS } from "../src/pluginContract.ts"
+import { MAX_AUTO_RESUME_ATTEMPTS } from "../src/plugin.ts"
 import { bindVerification, clearVerification } from "../src/verification.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
