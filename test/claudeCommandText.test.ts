@@ -28,9 +28,9 @@ test("the shared kill-switch and settings command names keep the spelling both h
   expect(MODEL_RESET_COMMAND_NAME).toBe("makina-model-reset")
 })
 
-test(`the stop-plan description names the /${STOP_COMMAND_NAME} confirmation of the second host: a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise`, () => {
+test(`the stop-plan description says it needs no confirmation and names the /${STOP_COMMAND_NAME} dialog or ${CONFIRM_FLAG} of the second host`, () => {
   expect(CLAUDE_STOP_PLAN_DESCRIPTION).toBe(
-    `${STOP_PLAN_DESCRIPTION} with a dialog first in an interactive session, ${CONFIRM_FLAG} otherwise.`,
+    `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every run in the checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`,
   )
   expect(CONFIRM_FLAG).toBe("--yes")
 })
