@@ -9,7 +9,7 @@ import { RULES_FILE } from "../src/claude/roleProcessStart.ts"
 import { rulesFileDigest } from "../src/claude/roleRules.ts"
 import type { Session } from "../src/claude/roleSession.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
-import { BASH_PROGRAM } from "../src/execution.ts"
+import { BASH_PROGRAM, cacheRoot } from "../src/execution.ts"
 import { commitAll, gitOk } from "../src/git.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
 import { LOGIN_PATH_REGISTRY_KEY } from "../src/loginPath.ts"
@@ -106,8 +106,14 @@ export function liveSession(childStdin: unknown): Session {
   })
 }
 
-/** Make a fresh role hook fixture directory under the Makina fixtures root. */
-export const scratch = scratchInto(roleHookDirectories, "makina-role-hook-")
+/**
+ * Make a fresh role hook fixture directory under the Makina cache's fixtures root. It is not the process TMPDIR
+ * root (fixtureScratchRoot follows TMPDIR): a role's shell mounts an empty tmpfs over its own TMPDIR, which would
+ * hide the fixture's main working tree and checkout from the sandboxed command under test.
+ */
+export const scratch = scratchInto(roleHookDirectories, "makina-role-hook-", () =>
+  join(cacheRoot(), "fixtures"),
+)
 /** Remove every role hook fixture made so far, with its build directories. */
 export const removeRoleHookFixtures = (): Promise<void> =>
   removeFixtures(roleHookDirectories.splice(0))

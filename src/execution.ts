@@ -4,7 +4,7 @@ import { join, resolve } from "node:path"
 import { sha256Hex } from "./sha256.ts"
 
 /** The cache directory Makina owns under the home directory. */
-function cacheRoot(): string {
+export function cacheRoot(): string {
   return join(homedir(), ".cache", "makina")
 }
 

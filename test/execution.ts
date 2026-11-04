@@ -64,12 +64,16 @@ export function scratchDirectories(prefix: string): () => Promise<string> {
  * register one at import time: Bun evaluates a shared module once per process, so only
  * the first test file to import it would get the `afterEach`, and every later file's
  * fixtures would leak. Each test file that makes fixtures drains the list in its own
- * `afterEach`.
+ * `afterEach`. `root` names the parent directory, read on each call; it defaults to {@link fixtureScratchRoot}.
  */
-export function scratchInto(directories: string[], prefix: string): () => Promise<string> {
+export function scratchInto(
+  directories: string[],
+  prefix: string,
+  root: () => string = fixtureScratchRoot,
+): () => Promise<string> {
   return async () => {
-    await mkdir(fixtureScratchRoot(), { recursive: true })
-    const directory = await mkdtemp(join(fixtureScratchRoot(), prefix))
+    await mkdir(root(), { recursive: true })
+    const directory = await mkdtemp(join(root(), prefix))
     directories.push(directory)
     return directory
   }
