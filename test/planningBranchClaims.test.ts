@@ -1,14 +1,11 @@
 /**
- * Planning branch records, numbering and approval landing against real Git
- * fixtures: repository-wide records across linked worktrees, unrecorded-branch
- * cleanup, strict record reading, hook-proof approval commits and exact
- * branch-name collision detection, hookless planning worktrees and canonical
- * planning-home checks. No model calls, no OpenCode server.
+ * Planning branch claims, numbering and approval landing against real Git fixtures:
+ * unrecorded-branch cleanup, exact branch-name collision detection, and hook-proof
+ * approval commits.
  */
-import { afterEach, beforeEach, expect, test } from "bun:test"
+import { expect, test } from "bun:test"
 import { chmod, mkdir, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
-import { compareCodeUnits } from "../src/compare.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
@@ -19,49 +16,21 @@ import {
   listPlanningRecords,
   PLANNING_RECORD_EXTENSION,
   planningDirectory,
-  readPlanningRecord,
-  savePlanningRecord,
-  selectPlanningRecord,
 } from "../src/planningBranch.ts"
-import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
-import { assignEnv, captureEnv } from "./env.ts"
-import { removeFixtures, scratchInto } from "./execution.ts"
-import { mathRepository, reviewedBatch } from "./planFixture.ts"
+import { assignEnv } from "./env.ts"
+import { scratchInto } from "./execution.ts"
+import { reviewedBatch } from "./planFixture.ts"
 
-const TEST_TIMEOUT_MS = 60_000
-const EXECUTABLE_HOOK_MODE = 0o755
-const mathCore: PlanBrief = {
-  slug: "math-core",
-  objective: "Provide integer addition",
-  dependsOn: [],
-}
-const restoreEnv = captureEnv(["XDG_STATE_HOME"])
-const cleanup: string[] = []
+import {
+  cleanup,
+  EXECUTABLE_HOOK_MODE,
+  fixture,
+  mathCore,
+  registerPlanningBranchFixtures,
+  TEST_TIMEOUT_MS,
+} from "./planningBranchFixture.ts"
 
-beforeEach(async () => {
-  const stateHome = await realpath(await scratchInto(cleanup, "planning-branch-state-")())
-  assignEnv("XDG_STATE_HOME", stateHome)
-})
-
-afterEach(async () => {
-  restoreEnv()
-  await removeFixtures(cleanup.splice(0))
-})
-
-/** A committed repository on `main` whose execution witness needs the seeded fixture. */
-async function fixture(): Promise<string> {
-  const root = await realpath(await scratchInto(cleanup, "planning-branch-")())
-  await mathRepository(root, 'base_branch = "main"\n')
-  return root
-}
-
-/** A linked worktree of `root` on its own branch, removed with the fixture. */
-async function linkedWorktree(root: string): Promise<string> {
-  const linked = `${root}-linked`
-  cleanup.push(linked)
-  await gitOk(root, ["worktree", "add", "-q", "-b", "feature", linked])
-  return linked
-}
+registerPlanningBranchFixtures()
 
 test(
   "approval commits without repository hooks and lands exactly the reviewed plan trees",
@@ -236,117 +205,4 @@ test("a failed attach removes only the branch this attempt claimed", async () =>
   await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow()
   expect(await revParse(root, "refs/heads/plans/math-tools")).toBe(baseOid)
   expect((await gitOk(root, ["branch", "--list", "plans/*"])).trim()).toBe("plans/math-tools")
-})
-
-test("a non-directory plan records root is refused naming its exact component", async () => {
-  const root = await fixture()
-  await writeFile(join(root, "docs"), "not a directory\n")
-  await gitOk(root, ["add", "docs"])
-  await gitOk(root, ["commit", "-qm", "chore: docs file"])
-  await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow(
-    "unsafe planning directory: docs",
-  )
-  await gitOk(root, ["rm", "-q", "docs"])
-  await mkdir(join(root, "docs"))
-  await writeFile(join(root, "docs", "plans"), "not a directory\n")
-  await gitOk(root, ["add", "docs/plans"])
-  await gitOk(root, ["commit", "-qm", "chore: plans file"])
-  await expect(createPlanningBranch(root, "math-tools", "main", [mathCore])).rejects.toThrow(
-    "unsafe planning directory: docs/plans",
-  )
-  expect(await gitOk(root, ["branch", "--list", "plans/*"])).toBe("")
-})
-
-test("corrupt or malformed planning records fail closed naming the file", async () => {
-  const root = await fixture()
-  const record = await createPlanningBranch(root, "math-tools", "main", [mathCore])
-  const base = planningDirectory(root)
-  const file = join(base, `math-tools${PLANNING_RECORD_EXTENSION}`)
-  await writeFile(file, "{")
-  await expect(listPlanningRecords(root)).rejects.toThrow(
-    `invalid planning record math-tools${PLANNING_RECORD_EXTENSION}: `,
-  )
-  await writeFile(file, JSON.stringify({ ...record, plans: null }))
-  await expect(listPlanningRecords(root)).rejects.toThrow("plans is not an array")
-  await writeFile(file, JSON.stringify({ ...record, plans: [{ ...record.plans[0], slug: "x" }] }))
-  await expect(listPlanningRecords(root)).rejects.toThrow("is not a numbered plan slug")
-  await writeFile(
-    file,
-    JSON.stringify({ ...record, plans: [{ ...record.plans[0], slug: "../x" }] }),
-  )
-  await expect(listPlanningRecords(root)).rejects.toThrow("is not a numbered plan slug")
-  await writeFile(file, "null")
-  await expect(listPlanningRecords(root)).rejects.toThrow("record is not an object")
-  await writeFile(file, JSON.stringify({ ...record, readyOid: 1 }))
-  await expect(
-    readPlanningRecord(root, base, `math-tools${PLANNING_RECORD_EXTENSION}`),
-  ).rejects.toThrow("readyOid is not a string")
-  await writeFile(file, JSON.stringify({ ...record, repository: "/elsewhere" }))
-  await expect(listPlanningRecords(root)).rejects.toThrow("does not match its location")
-  await writeFile(file, JSON.stringify(record))
-  expect(await listPlanningRecords(root)).toEqual([record])
-})
-
-test(
-  "batches from linked worktrees reserve numbers, stay visible and approve from the main checkout",
-  async () => {
-    const root = await fixture()
-    const linked = await linkedWorktree(root)
-    const fromLinked = await createPlanningBranch(linked, "linked-math", "main", [mathCore])
-    expect(fromLinked.root).toBe(linked)
-    expect(fromLinked.repository).toBe(root)
-    expect(fromLinked.directory.startsWith(planningDirectory(root))).toBe(true)
-    const fromMain = await createPlanningBranch(root, "main-math", "main", [
-      { ...mathCore, slug: "math-ui" },
-    ])
-    expect(fromMain.plans.map((plan) => plan.slug)).toEqual(["0002-math-ui"])
-    const listings = await Promise.all([root, linked].map(listPlanningRecords))
-    for (const listing of listings) {
-      expect(listing.map((record) => record.branch).toSorted(compareCodeUnits)).toEqual([
-        "plans/linked-math",
-        "plans/main-math",
-      ])
-    }
-
-    const reviewed = await reviewedBatch(fromLinked)
-    expect(selectPlanningRecord(await listPlanningRecords(root), "0001").branch).toBe(
-      reviewed.branch,
-    )
-    // The authoring checkout is gone; the main checkout holding the base still approves.
-    await gitOk(root, ["worktree", "remove", "--force", linked])
-    const report = await approvePlanningBranch(root, "0001")
-    expect(report).toContain(`Approved ${reviewed.branch}`)
-    expect(await revParse(root, "HEAD:docs/plans/0001-math-core")).toBe(
-      await revParse(root, `${reviewed.readyOid}:docs/plans/0001-math-core`),
-    )
-  },
-  TEST_TIMEOUT_MS,
-)
-
-test("records saved per linked checkout before repository keying stay visible to numbering", async () => {
-  const root = await fixture()
-  const linked = await linkedWorktree(root)
-  // A legacy record: keyed by the linked checkout and naming only its root.
-  const legacyBase = planningDirectory(linked)
-  const directory = join(legacyBase, "legacy-math")
-  await mkdir(legacyBase, { recursive: true })
-  const baseOid = await revParse(root, "refs/heads/main")
-  await gitOk(root, ["worktree", "add", "-q", "-b", "plans/legacy-math", directory, baseOid])
-  const legacy: PlanningRecord = {
-    branch: "plans/legacy-math",
-    root: linked,
-    directory,
-    baseBranch: "main",
-    baseOid,
-    plans: [{ ...mathCore, slug: "0001-math-core" }],
-  }
-  await savePlanningRecord(legacy)
-  expect(await listPlanningRecords(root)).toEqual([legacy])
-  // Its authoring checkout is gone; its planning worktree still locates the record.
-  await gitOk(root, ["worktree", "remove", "--force", linked])
-  expect(await listPlanningRecords(root)).toEqual([legacy])
-  const next = await createPlanningBranch(root, "main-math", "main", [
-    { ...mathCore, slug: "math-ui" },
-  ])
-  expect(next.plans.map((plan) => plan.slug)).toEqual(["0002-math-ui"])
 })
