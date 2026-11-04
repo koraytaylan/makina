@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rm, stat, utimes, writeFile } from "node:fs/pro
 import { join } from "node:path"
 import process from "node:process"
 import { planBranchName, registeredTask } from "../src/checkpoint.ts"
+import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
 import { writeFactoryActivity } from "../src/progress.ts"
 import type { Checkpoint } from "../src/types.ts"
@@ -362,12 +363,12 @@ function registerLockProgressTests(): void {
     await writeFile(lock, JSON.stringify({ pid: DEAD_PID }))
     await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
     expect((await loadFactoryProgress(root, "session-1"))?.phase).toBe("interrupted")
-    // An unverifiable owner is reported with its cause, like the host's refusal to acquire it.
+    // An unverifiable owner is reported in plain words, never the lock path or the parser text.
     await writeFile(lock, JSON.stringify({ owner: "unknown" }))
     await utimes(lock, OLD_LOCK_TIME, OLD_LOCK_TIME)
     const unverified = await loadFactoryProgress(root, "session-1")
     expect(unverified?.phase).toBe("unverified")
-    expect(unverified?.reason).toContain("cannot determine owner")
+    expect(unverified?.reason).toBe(UNEXPECTED_FAILURE_CAUSE)
   })
 }
 

@@ -439,7 +439,7 @@ async function observeRunState(
   try {
     live = await runLockIsLive(root, slug)
   } catch (error) {
-    return { state: "unverified", lockError: failureCauseText(error) }
+    return { state: "unverified", lockError: plainFailureCause(error) }
   }
   if (live) {
     if (checkpoint?.phase === "stopping" || (await stopRequested(root, slug))) {
@@ -634,15 +634,6 @@ function planStatusLabel(record: PlanStatusRecord): string {
 function statusField(statusText: string, name: string): string {
   const match = statusText.match(new RegExp(`^- \\*\\*${name}:\\*\\*\\s*(.+)$`, "mu"))
   return match?.[1]?.trim().replace(trailingPeriodPattern, "") ?? "—"
-}
-
-/** One document's text, or why it exists but could not be read; undefined once it is gone. */
-/**
- * A failure's cause for a person: plain words for an errno code, else the error's own message.
- */
-function failureCauseText(error: unknown): string {
-  const code = (error as NodeJS.ErrnoException | null | undefined)?.code
-  return typeof code === "string" ? plainFailureCause(error) : errorMessage(error)
 }
 
 /**
@@ -981,7 +972,7 @@ function unreadableDirectoryPlan(directory: UnreadableDirectory, error: unknown)
     slug: directory.slug,
     title: directory.title,
     status: directory.status,
-    reason: `${directory.label} unreadable: ${failureCauseText(error)}`,
+    reason: `${directory.label} unreadable: ${plainFailureCause(error)}`,
   })
 }
 

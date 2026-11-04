@@ -20,6 +20,7 @@ import {
   taskCompletionCounts,
   taskElapsedMs,
 } from "../src/dashboard.ts"
+import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import {
   createPlanningBranch,
@@ -279,7 +280,9 @@ test("a failed worktree listing still shows shared-identity batches beside its c
       ["plans/planning-records", undefined, true],
       [batch.plans[0]?.slug, batch.branch, false],
     ])
-    expect(plans[0]?.checkpointError).toBe("planning records unreadable: worktree listing failed")
+    expect(plans[0]?.checkpointError).toBe(
+      `planning records unreadable: ${UNEXPECTED_FAILURE_CAUSE}`,
+    )
   }))
 
 test("same-named invalid planning records in two checkouts name both causes in one entry", () =>
@@ -635,7 +638,7 @@ describe("task timing", () => {
   })
 })
 
-test("reports an unverifiable lock owner with its cause instead of a dead run", () =>
+test("reports an unverifiable lock owner in plain words instead of a dead run", () =>
   withDashboardState("fixture", async () => {
     const runDir = await useDashboardFixtures()
     const lock = join(runDir, "run.lock")
@@ -643,7 +646,7 @@ test("reports an unverifiable lock owner with its cause instead of a dead run", 
     await utimes(lock, STALE_LOCK_TIME, STALE_LOCK_TIME)
     const [, plan] = await loadDashboardPlans(root)
     expect(plan?.execution).toBe("lock unverified")
-    expect(plan?.lockError).toContain("cannot determine owner")
+    expect(plan?.lockError).toBe(UNEXPECTED_FAILURE_CAUSE)
   }))
 
 test("shows a pending stop marker as stop requested while the lock is live", () =>

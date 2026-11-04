@@ -60,12 +60,26 @@ const plainFailureCause = (error: unknown): string => {
   )
 }
 
+/**
+ * A failure's cause in plain words for a person: a host refusal's own reason (its `refused:` word
+ * stripped), else plainFailureCause. A raw message is never returned for any other error.
+ */
+const plainCauseText = (error: unknown): string => {
+  const message = errorMessage(error)
+  if (isRefusal(message)) {
+    return refusalReason(message)
+  }
+  return plainFailureCause(error)
+}
+
 export {
   asRefusal,
   errorCode,
   errorMessage,
   isRefusal,
+  plainCauseText,
   plainFailureCause,
   refusalOf,
   refusalReason,
+  UNEXPECTED_FAILURE_CAUSE,
 }
