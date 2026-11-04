@@ -130,11 +130,14 @@ interface PaneHolder {
 }
 
 /**
- * The facts last posted to the engine, as the key that identifies them. `failure` is the text of the
- * last failed turn-step post logged, cleared by a success, so a run of identical failures writes one line.
+ * The facts last posted to the engine, as the key that identifies them, and the bridge credential they
+ * were posted under: a new credential is a restarted engine that holds none of them. `failure` is the
+ * text of the last failed turn-step post logged, cleared by a success, so a run of identical failures
+ * writes one line.
  */
 interface PostedFacts {
   key: string | undefined
+  token: string | undefined
   failure: string | undefined
 }
 
@@ -142,7 +145,7 @@ interface PostedFacts {
 function postedFacts(): PostedFacts {
   return reloadSafeRegistry(
     FACTS_REGISTRY_NAME,
-    (): PostedFacts => ({ key: undefined, failure: undefined }),
+    (): PostedFacts => ({ key: undefined, token: undefined, failure: undefined }),
   )
 }
 
@@ -574,11 +577,15 @@ async function deliverKnownRequest(
 async function postFacts($: ModHookContext, effort: string | number): Promise<void> {
   const facts = { model: await $.session.model(), effort: String(effort) }
   const key = JSON.stringify([facts.model, facts.effort])
+  const token = await readBridgeToken($)
   const posted = postedFacts()
+  if (posted.token !== token) {
+    posted.key = undefined
+    posted.token = token
+  }
   if (posted.key === key) {
     return
   }
-  const token = await readBridgeToken($)
   const reply = parseHostFactsResult(
     parseToolPayload(await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token })),
   )
@@ -587,7 +594,10 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
       `${PANE_TITLE} did not record the model and effort: ${REFUSED_CAUSES[reply.reason]}`,
     )
   }
-  posted.key = key
+  // A credential that changed during the post belongs to a newer engine, which must be told again.
+  if (posted.token === token) {
+    posted.key = key
+  }
 }
 
 /**

@@ -329,6 +329,21 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
   expect(refused.calls).toHaveLength(2)
 })
 
+test("posting facts tells a restarted engine under a new credential the unchanged pair again", async () => {
+  const model = `claude-restart-${crypto.randomUUID()}`
+  const restartedToken = "bridge-token-restarted"
+  const h = deliveryHarness({ model: () => Promise.resolve(model) })
+  await postFacts(h.$, "medium")
+  await postFacts(h.$, "medium")
+  expect(h.calls).toHaveLength(1)
+  h.$.fs.read = () => Promise.resolve(`${restartedToken}\n`)
+  await postFacts(h.$, "medium")
+  expect(h.calls).toHaveLength(2)
+  expect(h.calls[1]?.args).toEqual({ model, effort: "medium", token: restartedToken })
+  await postFacts(h.$, "medium")
+  expect(h.calls).toHaveLength(2)
+})
+
 test("the turn.step hook is an async generator, the only form the host loader accepts for a streaming event", () => {
   expect(turnStepHandler().constructor.name).toBe("AsyncGeneratorFunction")
 })
