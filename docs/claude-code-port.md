@@ -198,8 +198,8 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      hard link it cannot resolve is caught by the start check. The screen's misses
      are therefore closed by the enforced mechanisms, not by more matching. Its
      limits are described in that module and are not claims of the design.
-   - the Bun install cache (`~/.bun/install`, or `BUN_INSTALL`'s) is read-only in every role shell
-     (`readOnlyToolchainCaches` in `src/toolchains.ts`): roles do not install dependencies, and a
+   - the Bun install cache (`~/.bun/install`, or `BUN_INSTALL`'s, and the directory `BUN_INSTALL_CACHE_DIR`
+     names) is read-only in every role shell (`readOnlyToolchainCaches` in `src/toolchains.ts`): roles do not install dependencies, and a
      write there would change every file hard-linked to it. The start check excludes it, as it does
      every held path.
    - open limit, with its reason kept here: a checkout whose dependencies Bun hard-links from that

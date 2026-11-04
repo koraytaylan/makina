@@ -1142,7 +1142,8 @@ Two mechanisms enforce it:
   directory, the writable trees of the plan's declared toolchains, and a private
   tmpfs over its `TMPDIR` scratch. A toolchain's bin directory and a pinned host
   program stay read-only wherever they lie in one of those trees, so a role cannot
-  overwrite a program the host runs, and Bun's install cache (`~/.bun/install`) is
+  overwrite a program the host runs, and Bun's install cache (`~/.bun/install`, or the
+  directory `BUN_INSTALL_CACHE_DIR` names) is
   read-only, since roles do not install dependencies. A Claude Code role does not start
   when one of those writable trees is the filesystem root, holds the home directory or
   holds Makina's protected state or plugin code, and the refusal names that tree. For a linked worktree the shared Git directory (`.git`, or

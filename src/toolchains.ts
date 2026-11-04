@@ -301,16 +301,19 @@ const BUN_INSTALL_CACHE = "install"
 
 /**
  * The toolchain caches a role's shell never writes: Bun's install cache under each Bun home (`BUN_INSTALL`, or
- * `~/.bun`). A write there would change every file hard-linked to it, including the plugin's own dependencies,
- * and roles never install dependencies. Each path is returned as named, whether or not it exists.
+ * `~/.bun`), and the cache directory `BUN_INSTALL_CACHE_DIR` relocates it to. A write there would change every file
+ * hard-linked to it, including the plugin's own dependencies, and roles never install dependencies. Each path is
+ * returned as named, whether or not it exists.
  */
 export function readOnlyToolchainCaches(
   variables: Readonly<Record<string, string | undefined>>,
   home: string,
 ): string[] {
-  return BUN_HOMES.map(([variable, fallback]) =>
+  const homeCaches = BUN_HOMES.map(([variable, fallback]) =>
     join(variables[variable] || join(home, fallback), BUN_INSTALL_CACHE),
   )
+  const relocated = variables.BUN_INSTALL_CACHE_DIR
+  return relocated ? [...homeCaches, relocated] : homeCaches
 }
 
 export { TOOLCHAIN_HOMES }

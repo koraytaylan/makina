@@ -51,3 +51,36 @@ describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
     })
   },
 )
+
+describe.skipIf(!(await checkoutOnlySandboxAvailable(process.cwd())))(
+  "a relocated Bun install cache in the checkout-only sandbox",
+  () => {
+    test("the cache BUN_INSTALL_CACHE_DIR names stays read-only inside Bun's writable tree", async () => {
+      const home = await realpath(await scratch())
+      const bunBin = join(home, ".bun", "bin")
+      const relocated = join(home, ".bun", "relocated-cache")
+      await mkdir(bunBin, { recursive: true })
+      await mkdir(relocated, { recursive: true })
+      await mkdir(join(home, "build", "scratch"), { recursive: true })
+      await writeFile(join(bunBin, "bun"), "#!/bin/sh\necho pinned\n")
+      const variables = {
+        HOME: home,
+        PATH: [bunBin, "/usr/bin"].join(":"),
+        TMPDIR: join(home, "build", "scratch"),
+        BUN_INSTALL_CACHE_DIR: relocated,
+      }
+      const repository = await realpath(await scratch())
+      await initTestRepository(repository)
+      const confinement = await roleConfinement(repository)
+      const scope = await checkoutOnlyShellScope(confinement, variables)
+      const script = `printf cached > ${join(relocated, "probe")} && echo cache-written || echo cache-refused`
+      const run = await runShell(
+        repository,
+        checkoutOnlyCommand(script, BASH_PROGRAM, confinement, scope),
+      )
+      expect(run.output).toContain("cache-refused")
+      expect(run.output).not.toContain("cache-written")
+      expect(await readdir(relocated)).toEqual([])
+    })
+  },
+)
