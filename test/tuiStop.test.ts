@@ -37,13 +37,13 @@ const TUI_STOP_STATE_PREFIX = "makina-tui-stop-state-"
 /** One day: backdates a lock well past the factory's 30-minute stale age so its owner must be parsed. */
 const STALE_LOCK_AGE_MS = 86_400_000
 const FAILED_MARKER_PATTERN = /stop request failed for 0002-b: an unexpected error occurred/u
-const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: an unexpected error occurred\)/u
+const UNREADABLE_STATE_DETAIL = /Makina runs \(state unreadable: a state path is not a directory\)/u
 const UNREADABLE_STATE_OUTCOME =
-  /stop request failed for Makina runs: state unreadable: an unexpected error occurred/u
+  /stop request failed for Makina runs: state unreadable: a state path is not a directory/u
 const UNREADABLE_REGISTRY_DETAIL =
-  /plan approvals \(registry unreadable: an unexpected error occurred\)/u
+  /plan approvals \(registry unreadable: a state path is not a directory\)/u
 const UNREADABLE_REGISTRY_OUTCOME =
-  /stop request failed for plan approvals: registry unreadable: an unexpected error occurred/u
+  /stop request failed for plan approvals: registry unreadable: a state path is not a directory/u
 
 const scratch = scratchDirectories("makina-tui-stop-")
 
