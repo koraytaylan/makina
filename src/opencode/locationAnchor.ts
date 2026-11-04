@@ -13,6 +13,7 @@
  */
 
 import { errorMessage } from "../errorMessage.ts"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
 import { isPlainRecord } from "../record.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
 import type { SessionSpec } from "../sessionShapes.ts"
@@ -68,7 +69,7 @@ async function anchorOnce(
   signal: AbortSignal,
 ): Promise<void> {
   const { id, held } = await openHeldSession(api, hold, {
-    parentID: options.parentID,
+    [PARENT_ID_KEY]: options.parentID,
     title: options.title,
     frame: ANCHOR_FRAME,
     report: options.onLost,
@@ -91,7 +92,7 @@ function executionEnded(api: SessionApi, sessionId: string, signal: AbortSignal)
   const abort = (): void => controller.abort()
   signal.addEventListener("abort", abort, { once: true })
   return Promise.race([
-    api.wait({ sessionID: sessionId }, { signal: controller.signal }),
+    api.wait({ [SESSION_ID_FIELD]: sessionId }, { signal: controller.signal }),
     new Promise<never>((_resolve, reject) => {
       controller.signal.addEventListener(
         "abort",
@@ -119,7 +120,8 @@ export async function releaseHeldSession(
   try {
     if (interrupt) {
       await boundedHostRequest(
-        (request) => interrupt({ sessionID: sessionId, resume: false }, { signal: request }),
+        (request) =>
+          interrupt({ [SESSION_ID_FIELD]: sessionId, resume: false }, { signal: request }),
         HOST_REQUEST_TIMEOUT_MS,
       )
     }
@@ -132,7 +134,7 @@ export async function releaseHeldSession(
   }
   try {
     await boundedHostRequest(
-      (request) => api.remove({ sessionID: sessionId }, { signal: request }),
+      (request) => api.remove({ [SESSION_ID_FIELD]: sessionId }, { signal: request }),
       HOST_REQUEST_TIMEOUT_MS,
     )
   } catch (error) {
@@ -153,7 +155,7 @@ export async function openHeldSession(
   api: OpenCodeSessionApi,
   hold: NonNullable<OpenCodeSessionApi["holdExecution"]>,
   options: {
-    parentID: string
+    [PARENT_ID_KEY]: string
     title: string
     frame: string
     report: (message: string) => void
@@ -164,7 +166,7 @@ export async function openHeldSession(
   // The anchor takes the parent's bound checkout and model, so its turn resolves the same model;
   // without a parent model the host default applies, as the OpenCode adapter maps an empty model.
   const parent = await boundedHostRequest(
-    (request) => api.get({ sessionID: parentID }, { signal: request }),
+    (request) => api.get({ [SESSION_ID_FIELD]: parentID }, { signal: request }),
     HOST_REQUEST_TIMEOUT_MS,
     undefined,
     signal,
@@ -185,10 +187,11 @@ export async function openHeldSession(
     undefined,
     signal,
   )
-  const held = hold({ sessionID: id })
+  const held = hold({ [SESSION_ID_FIELD]: id })
   try {
     await boundedHostRequest(
-      (request) => api.prompt({ sessionID: id, text: `${frame}\n${title}` }, { signal: request }),
+      (request) =>
+        api.prompt({ [SESSION_ID_FIELD]: id, text: `${frame}\n${title}` }, { signal: request }),
       HOST_REQUEST_TIMEOUT_MS,
       undefined,
       signal,
@@ -238,12 +241,12 @@ export interface OpenCodeSessionApi extends SessionApi {
    * host's `context` hook, before any model request, until released; the hold
    * then fails that step, so no request is ever sent.
    */
-  holdExecution?: (input: { sessionID: string }) => ExecutionHold
+  holdExecution?: (input: { [SESSION_ID_FIELD]: string }) => ExecutionHold
 }
 
 export interface LocationAnchorOptions {
   /** The invoking session; the anchor inherits its location and model. */
-  parentID: string
+  [PARENT_ID_KEY]: string
   title: string
   /** Told each time an anchor's step is held, so the hold is observable. */
   onHeld: (sessionId: string) => void

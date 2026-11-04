@@ -4,12 +4,13 @@
  * module is the one place that splits the reference into OpenCode's record.
  */
 
+import { PROVIDER_ID_KEY } from "../externalKeys.ts"
 import { modelReferencePattern } from "../patterns.ts"
 import type { ModelGrammar } from "../sessionShapes.ts"
 
 /** A parsed `provider/model[#variant]` reference, as OpenCode's session-create model field. */
 export interface ModelRef {
-  providerID: string
+  [PROVIDER_ID_KEY]: string
   id: string
   variant?: string
 }
@@ -24,9 +25,9 @@ export function parseModelRef(model: string): ModelRef {
   const rest = model.slice(slash + 1)
   const [id, variant] = rest.split("#", 2)
   if (variant) {
-    return { providerID: providerId, id, variant }
+    return { [PROVIDER_ID_KEY]: providerId, id, variant }
   }
-  return { providerID: providerId, id }
+  return { [PROVIDER_ID_KEY]: providerId, id }
 }
 
 /** The OpenCode grammar core consults for role models, the main chat's selection and refusals. */

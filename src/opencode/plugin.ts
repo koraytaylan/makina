@@ -9,6 +9,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { STOP_PLAN_DESCRIPTION } from "../commandText.ts"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { errorMessage } from "../errorMessage.ts"
+import { PARENT_ID_KEY } from "../externalKeys.ts"
 import type { ReadinessModelLookup } from "../feasibility.ts"
 import { ignoreRejection } from "../noop.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
@@ -61,7 +62,7 @@ function openCodeHost(
       const { slug, relPath: planPath } = plan
       const notify = notifier(api, invokingSessionID)
       return startRunStatus(api, {
-        parentID: invokingSessionID,
+        [PARENT_ID_KEY]: invokingSessionID,
         root,
         slug,
         report: (message) => appendDiagnostic(`run status for ${slug}: ${message}`),

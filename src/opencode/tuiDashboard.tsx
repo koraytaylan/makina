@@ -68,6 +68,13 @@ import {
   type WaveStatus,
 } from "../dashboardWaves.ts"
 import { errorMessage } from "../errorMessage.ts"
+import {
+  IN_PROGRESS_KEY,
+  IN_REVIEW_KEY,
+  PARENT_ID_KEY,
+  PROVIDER_ID_KEY,
+  SESSION_ID_FIELD,
+} from "../externalKeys.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection } from "../noop.ts"
 import { formatTokenBreakdown } from "../tokenUsage.ts"
@@ -401,10 +408,10 @@ function selectedModelRef(context: TuiContext): ModelRef | undefined {
     return undefined
   }
   if (current.variant === undefined) {
-    return { providerID: current.providerID, id: current.modelID }
+    return { [PROVIDER_ID_KEY]: current.providerID, id: current.modelID }
   }
   return {
-    providerID: current.providerID,
+    [PROVIDER_ID_KEY]: current.providerID,
     id: current.modelID,
     variant: current.variant,
   }
@@ -413,7 +420,7 @@ function selectedModelRef(context: TuiContext): ModelRef | undefined {
 /** Repository and owning session context for a full-screen dashboard panel. */
 interface MakinaDashboardProps {
   root: string
-  sessionID: string
+  [SESSION_ID_FIELD]: string
   panelWidth: number
   onClose: () => void
   context: TuiContext
@@ -1162,8 +1169,8 @@ function DashboardTimeline(props: {
   const { view } = props
   const colors: Record<WaveStatus, RGBA | string> = {
     todo: props.theme.muted,
-    in_progress: props.theme.accent,
-    in_review: props.theme.info,
+    [IN_PROGRESS_KEY]: props.theme.accent,
+    [IN_REVIEW_KEY]: props.theme.info,
     done: props.theme.success,
     failed: props.theme.error,
     unknown: props.theme.warning,
@@ -1570,7 +1577,7 @@ async function requestDashboardRun(
       delivery = "steer"
     }
     await props.context.client.session.command({
-      sessionID: sessionId,
+      [SESSION_ID_FIELD]: sessionId,
       name: IMPLEMENT_COMMAND_NAME,
       text: plan.slug,
       delivery,
@@ -1632,7 +1639,7 @@ async function runSessionId(
     return undefined
   }
   const created = await props.context.client.session.create({
-    parentID: props.sessionID,
+    [PARENT_ID_KEY]: props.sessionID,
     title: `[makina] run ${plan.slug}`,
     location: { directory: props.root },
     model,
@@ -1786,7 +1793,7 @@ async function openDashboardTab(
     context.ui.tabs.open(session.id)
     context.ui.tabs.focus(session.id)
   } else {
-    context.ui.router.navigate({ type: "session", sessionID: session.id })
+    context.ui.router.navigate({ type: "session", [SESSION_ID_FIELD]: session.id })
   }
 
   showDashboardPanel(context, panelName, session.id)
@@ -1820,7 +1827,9 @@ async function findStoredDashboardSession(
   if (!storedId) {
     return
   }
-  const session = await context.client.session.get({ sessionID: storedId }).catch(() => undefined)
+  const session = await context.client.session
+    .get({ [SESSION_ID_FIELD]: storedId })
+    .catch(() => undefined)
   if (isDashboardSession(session, directory)) {
     return session
   }

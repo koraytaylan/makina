@@ -9,6 +9,7 @@
  */
 
 import { errorMessage } from "../errorMessage.ts"
+import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
 import { observeRunActivity } from "../factoryContext.ts"
 import { ignoreRejection } from "../noop.ts"
 import {
@@ -54,7 +55,7 @@ interface Sweep {
 /** Start one sweep's held status session, or nothing when the host cannot hold one or it fails to start. */
 async function startSweepSession(
   api: OpenCodeSessionApi,
-  options: { parentID: string; title: string; report: (message: string) => void },
+  options: { [PARENT_ID_KEY]: string; title: string; report: (message: string) => void },
 ): Promise<HeldStatusSession | undefined> {
   const hold = api.holdExecution?.bind(api)
   if (!hold) {
@@ -181,7 +182,7 @@ class RunStatus {
       }
       try {
         await boundedHostRequest(
-          (signal) => update({ sessionID: sessionId, title }, { signal }),
+          (signal) => update({ [SESSION_ID_FIELD]: sessionId, title }, { signal }),
           HOST_REQUEST_TIMEOUT_MS,
         )
       } catch (error) {
@@ -198,7 +199,7 @@ class RunStatus {
       startedAt: next.startedAt,
       steps: [],
       session: startSweepSession(this.api, {
-        parentID: this.options.parentID,
+        [PARENT_ID_KEY]: this.options.parentID,
         title: sweepTitle(this.options.slug, next, Date.now()),
         report: this.options.report,
       }),

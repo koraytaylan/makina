@@ -10,6 +10,7 @@ import {
   writeFactoryConfigText,
 } from "../config.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
+import { PROVIDER_ID_KEY } from "../externalKeys.ts"
 import { INHERIT_MODEL, ROLE_LABELS, searchModelOptions } from "../modelPicker.ts"
 import {
   invokingLocation,
@@ -22,7 +23,7 @@ import {
 /** The documented model catalog fields needed by the role picker. */
 interface CatalogModel {
   id: string
-  providerID: string
+  [PROVIDER_ID_KEY]: string
   name: string
   enabled: boolean
   variants: readonly { id: string }[]

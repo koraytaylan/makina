@@ -1,5 +1,6 @@
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { errorMessage } from "../errorMessage.ts"
+import { SESSION_ID_FIELD } from "../externalKeys.ts"
 import { boundedHostRequest, HOST_REQUEST_TIMEOUT_MS, type SessionApi } from "../sessions.ts"
 
 /** The host session API with its `move` capability, bound and known present. */
@@ -51,8 +52,8 @@ async function applyMove(
 ): Promise<void> {
   const { api, move } = host
   const { sessionId, directory } = target
-  await move({ sessionID: sessionId, directory, delivery: "steer" }, { signal })
-  const info = await api.get({ sessionID: sessionId }, { signal })
+  await move({ [SESSION_ID_FIELD]: sessionId, directory, delivery: "steer" }, { signal })
+  const info = await api.get({ [SESSION_ID_FIELD]: sessionId }, { signal })
   if (info.directory === directory) {
     return
   }

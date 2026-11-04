@@ -8,6 +8,7 @@ import { checkoutSnapshot } from "../checkoutSnapshot.ts"
 import { clearOldContext } from "../contextBudget.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { refusalOf } from "../errorMessage.ts"
+import { PROMPT_ID_KEY, REQUEST_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { noop } from "../noop.ts"
 import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
@@ -100,7 +101,7 @@ interface HeldExecution {
 interface EnvironmentRegistry {
   sessions: Map<string, RoleEnvironment>
   execution: AsyncLocalStorage<RoleEnvironment | undefined>
-  prompts: Map<string, { requestID?: string; observed: Set<string> }>
+  prompts: Map<string, { [REQUEST_ID_KEY]?: string; observed: Set<string> }>
   holds: Map<string, HeldExecution & { release: () => void }>
 }
 
@@ -456,7 +457,7 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
   return {
     environment: async (
       input: {
-        sessionID: string
+        [SESSION_ID_FIELD]: string
         variables: Record<string, string>
         checkout: string
         checkoutOnly?: boolean
@@ -488,7 +489,7 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
         writable,
       })
     },
-    clearEnvironment: (input: { sessionID: string }) => {
+    clearEnvironment: (input: { [SESSION_ID_FIELD]: string }) => {
       if (registry.sessions.get(input.sessionID)?.owner === owner) {
         registry.sessions.delete(input.sessionID)
         registry.prompts.delete(input.sessionID)
@@ -537,11 +538,11 @@ function neutralSessionMembers(native: PluginContext["session"]) {
       const created = await native.create(input as Parameters<typeof native.create>[0], options)
       return created
     },
-    get: async (input: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+    get: async (input: { [SESSION_ID_FIELD]: string }, options?: { signal?: AbortSignal }) => {
       const record: unknown = await native.get(input, options)
       return sessionInfoOf(input.sessionID, record)
     },
-    context: async (input: { sessionID: string }, options?: { signal?: AbortSignal }) => {
+    context: async (input: { [SESSION_ID_FIELD]: string }, options?: { signal?: AbortSignal }) => {
       const messages: unknown = await native.context(input, options)
       return transcriptOf(messages)
     },
@@ -565,7 +566,7 @@ function sessionAdapter(
   return new Proxy(context.session, {
     get(target, key) {
       if (key === "ownsCompactedTurn") {
-        return (input: { sessionID: string; promptID: string }) => {
+        return (input: { [SESSION_ID_FIELD]: string; [PROMPT_ID_KEY]: string }) => {
           const admission = registry.prompts.get(input.sessionID)
           return (
             registry.sessions.has(input.sessionID) &&
@@ -578,7 +579,8 @@ function sessionAdapter(
         return foreignAdmission(registry)
       }
       if (key === "holdExecution") {
-        return (input: { sessionID: string }) => holdExecution(registry, owner, input.sessionID)
+        return (input: { [SESSION_ID_FIELD]: string }) =>
+          holdExecution(registry, owner, input.sessionID)
       }
       if (key === "prompt") {
         return (input: PromptInput, options?: { signal?: AbortSignal }) => {
@@ -586,7 +588,10 @@ function sessionAdapter(
             registry.sessions.has(input.sessionID) &&
             registry.prompts.get(input.sessionID)?.requestID !== input.id
           ) {
-            registry.prompts.set(input.sessionID, { requestID: input.id, observed: new Set() })
+            registry.prompts.set(input.sessionID, {
+              [REQUEST_ID_KEY]: input.id,
+              observed: new Set(),
+            })
           }
           return target.prompt(input as Parameters<typeof target.prompt>[0], options)
         }
