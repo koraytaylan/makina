@@ -14,15 +14,10 @@ import {
   MODEL_RESET_COMMAND_NAME,
   RESET_SCOPE_TEXT,
 } from "../commandText.ts"
-import {
-  loadFactoryConfig,
-  MODEL_ROLES,
-  type ModelRole,
-  readFactoryConfigText,
-  writeFactoryConfigText,
-} from "../config.ts"
+import { loadFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "../config.ts"
 import { editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
+import { MODEL_ROLES, type ModelRole } from "../configModels.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"

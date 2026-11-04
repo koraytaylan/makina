@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import { parseGate } from "./config.ts"
+import { parseGate } from "./configGates.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryConfig, Gate, Plan, Task } from "./types.ts"
 

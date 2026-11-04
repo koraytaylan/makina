@@ -12,11 +12,8 @@ import {
   parseHostReplyResult,
   parseToolPayload,
 } from "../src/claude/bridgeReplies.ts"
-import {
-  BRIDGE_DENY_MESSAGE,
-  pluginMcpToolName,
-  SUPERSEDED_LOOP_TEXT,
-} from "../src/claude/register.ts"
+import { SUPERSEDED_LOOP_TEXT } from "../src/claude/modBridge.ts"
+import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/modSupport.ts"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"

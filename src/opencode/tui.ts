@@ -10,12 +10,8 @@ import {
   CONFIG_COMMAND_NAME,
   LAND_STRATEGY_CONFIG_KEY,
 } from "../commandText.ts"
-import {
-  isLandStrategy,
-  parseFactoryConfig,
-  readFactoryConfigText,
-  writeFactoryConfigText,
-} from "../config.ts"
+import { parseFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "../config.ts"
+import { isLandStrategy } from "../configBasic.ts"
 import { type ConfigValues, changedSettings, editedConfig } from "../configEdit.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { isPositiveSafeInteger } from "../record.ts"

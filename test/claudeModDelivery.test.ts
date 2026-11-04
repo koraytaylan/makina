@@ -9,17 +9,13 @@ import {
   type HostRequest,
   MAX_PAYLOAD_BYTES,
 } from "../src/claude/bridgeProtocol.ts"
+import { applyRequest, MAX_DROP_REASON_CHARACTERS, MOD_HANDLER } from "../src/claude/modBridge.ts"
+import { postFacts } from "../src/claude/modFacts.ts"
 import { REFUSED_CAUSES } from "../src/claude/modLoopDelivery.ts"
+import { refreshStatus } from "../src/claude/modStatus.ts"
+import { MAX_TRANSCRIPT_LINE_CHARACTERS } from "../src/claude/modSupport.ts"
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
-import {
-  applyRequest,
-  MAX_DROP_REASON_CHARACTERS,
-  MAX_TRANSCRIPT_LINE_CHARACTERS,
-  MOD_HANDLER,
-  postFacts,
-  refreshStatus,
-  register,
-} from "../src/claude/register.ts"
+import { register } from "../src/claude/register.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import { excerpt } from "../src/excerpt.ts"

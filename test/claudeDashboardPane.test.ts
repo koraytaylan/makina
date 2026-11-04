@@ -6,6 +6,8 @@ import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridg
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { dashboardPaneTree } from "../src/claude/dashboardPaneView.tsx"
+import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
+import { DASHBOARD_PANE_OPENED_TEXT, refreshOpenPane } from "../src/claude/modPane.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import {
   encodePaneModel,
@@ -16,12 +18,6 @@ import {
   PANE_TITLE,
   parsePaneModel,
 } from "../src/claude/paneModel.ts"
-import {
-  applyRequest,
-  DASHBOARD_PANE_OPENED_TEXT,
-  MOD_HANDLER,
-  refreshOpenPane,
-} from "../src/claude/register.ts"
 import { PRODUCT_NAME, SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardPlan } from "../src/dashboard.ts"
 import { planDirPath } from "../src/planPaths.ts"

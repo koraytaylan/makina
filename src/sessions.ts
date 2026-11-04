@@ -15,7 +15,7 @@
 
 import { setTimeout as delay } from "node:timers/promises"
 import { doublingBackoffMs } from "./backoff.ts"
-import type { ModelRole } from "./config.ts"
+import type { ModelRole } from "./configModels.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment } from "./execution.ts"

@@ -50,9 +50,9 @@ import {
   loadFactoryConfig,
   parseFactoryConfig,
   readFactoryConfig,
-  setHostConcurrencyCeiling,
   writeFactoryConfigText,
 } from "./config.ts"
+import { setHostConcurrencyCeiling } from "./configBasic.ts"
 import { editedConfig } from "./configEdit.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"

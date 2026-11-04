@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
-import { MODEL_ROLES, type ModelRole, parseFactoryConfig } from "./config.ts"
+import { parseFactoryConfig } from "./config.ts"
 import {
   ConfigEditError,
   declarationLength,
@@ -13,6 +13,7 @@ import {
   tableBoundary,
   trailingComment,
 } from "./configEdit.ts"
+import { MODEL_ROLES, type ModelRole } from "./configModels.ts"
 import { isPlainRecord } from "./record.ts"
 
 const modelsHeaderPattern = /^\s*\[\s*(?:models|"models"|'models')\s*\]\s*(?:#.*)?$/u

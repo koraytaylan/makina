@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import type { RoleEvent } from "../src/claude/roleContract.ts"
-import { MAX_ROLE_PROCESS_TEXT_CHARACTERS, recordEvent } from "../src/claude/roleSession.ts"
+import { MAX_ROLE_PROCESS_TEXT_CHARACTERS } from "../src/claude/roleSession.ts"
+import { recordEvent } from "../src/claude/roleSessionRecords.ts"
 import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
 import { omissionMarker } from "../src/excerpt.ts"
 import { emptyTokens } from "../src/tokenUsage.ts"

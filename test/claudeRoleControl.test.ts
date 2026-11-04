@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { MAX_ABANDONED_CONTROL_REQUESTS, sendControl } from "../src/claude/roleSession.ts"
+import { MAX_ABANDONED_CONTROL_REQUESTS } from "../src/claude/roleSession.ts"
+import { sendControl } from "../src/claude/roleSessionWrites.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {
   drainingStdin,

@@ -1,0 +1,88 @@
+import { isPlainRecord } from "./record.ts"
+import { GATE_TIMEOUT_RULE, isGateTimeout } from "./runShell.ts"
+import type { FactoryConfig } from "./types.ts"
+
+/** Every field {@link parseGate} reads from a gate entry; any other key is ignored by it. */
+const GATE_KEYS = ["name", "command", "scope", "inputs", "timeout_ms"] as const
+
+/** Validate a shell gate before binding it to host-owned execution. */
+function parseGate(
+  gate: unknown,
+  index: number,
+  where = "factory.toml: gates",
+): FactoryConfig["gates"][number] {
+  if (!isPlainRecord(gate)) {
+    throw new Error(`${where}[${index}] must be a table`)
+  }
+  const { name, command, timeout_ms: timeoutMs, scope, inputs } = gate
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new Error(`${where}[${index}] needs a non-empty name`)
+  }
+  if (typeof command !== "string" || command.trim() === "") {
+    throw new Error(`${where}[${index}] needs a non-empty command`)
+  }
+  // A shell command cannot carry a NUL byte: the spawn would settle it as exit 127
+  // at gate time, so the malformed gate is refused when the config loads instead.
+  if (command.includes("\0")) {
+    throw new Error(`${where}[${index}] (${name}) command must not contain a NUL byte`)
+  }
+  if (timeoutMs !== undefined && !isGateTimeout(timeoutMs)) {
+    throw new Error(`${where}[${index}].timeout_ms ${GATE_TIMEOUT_RULE}`)
+  }
+  validateGateScope(scope, index, where)
+  if (inputs !== undefined && !validGateInputs(inputs)) {
+    throw new Error(
+      `${where}[${index}].inputs must be non-empty repo-relative globs without parent traversal`,
+    )
+  }
+  return {
+    name,
+    command,
+    ...(timeoutMs !== undefined && { timeoutMs }),
+    ...(scope !== undefined && { scope }),
+    ...(inputs !== undefined && { inputs: inputs as string[] }),
+  }
+}
+
+function validateGateScope(
+  scope: unknown,
+  index: number,
+  where: string,
+): asserts scope is "task" | "integration" | undefined {
+  if (scope !== undefined && scope !== "task" && scope !== "integration") {
+    throw new Error(`${where}[${index}].scope must be task or integration`)
+  }
+}
+
+const PARENT_INPUT_PATTERN = /(?:^|[/{,])\.\.(?:[/},]|$)/u
+
+function validGateInputs(inputs: unknown): inputs is string[] {
+  return (
+    Array.isArray(inputs) &&
+    inputs.length > 0 &&
+    inputs.every(
+      (input) =>
+        typeof input === "string" &&
+        input.trim() !== "" &&
+        !input.startsWith("/") &&
+        !PARENT_INPUT_PATTERN.test(input) &&
+        !input.includes("\\") &&
+        !input.startsWith("!"),
+    )
+  )
+}
+
+function applyGates(value: unknown, config: FactoryConfig): void {
+  if (value === undefined) {
+    return
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error("factory.toml: [[gates]] must be a non-empty array")
+  }
+  config.gates = value.map((gate, index) => parseGate(gate, index))
+  if (new Set(config.gates.map((gate) => gate.name)).size !== config.gates.length) {
+    throw new Error("factory.toml: gates must have unique names")
+  }
+}
+
+export { applyGates, GATE_KEYS, parseGate }

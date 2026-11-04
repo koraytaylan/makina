@@ -15,16 +15,14 @@ import { untrackRoleProcess } from "./roleProcessRegistry.ts"
 import {
   type ChildProcess,
   ControlRefusedError,
-  failSession,
   MAX_ROLE_STREAM_LINE_BYTES,
   NEWLINE,
-  recordEvent,
   type Session,
   STREAM_DRAIN_MS,
-  signalGroupRecorded,
   type Turn,
   type TurnResult,
 } from "./roleSession.ts"
+import { failSession, recordEvent, signalGroupRecorded } from "./roleSessionRecords.ts"
 import {
   parseRoleStreamLine,
   type RoleControlLine,

@@ -9,7 +9,7 @@ import type {
   RoleSpec,
   TurnEvent,
 } from "../src/claude/roleContract.ts"
-import { untilAborted } from "../src/claude/roleSession.ts"
+import { untilAborted } from "../src/claude/roleSessionWrites.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 
 /** The exit code of a process the engine killed with SIGKILL. */

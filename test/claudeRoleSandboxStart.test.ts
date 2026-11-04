@@ -7,7 +7,11 @@ import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
-import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
+import {
+  MCP_CONFIG_FILE,
+  ROLE_RECORD_FILE,
+  RULES_FILE,
+} from "../src/claude/roleProcessStateFiles.ts"
 import { requireRoleSandbox, SANDBOX_REQUIRED_MESSAGE } from "../src/claude/roleSandboxStart.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"

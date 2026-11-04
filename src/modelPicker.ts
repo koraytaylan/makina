@@ -3,7 +3,7 @@
  * names a role by, and the case-insensitive search over the options a picker offers.
  */
 
-import type { ModelRole } from "./config.ts"
+import type { ModelRole } from "./configModels.ts"
 
 /** The picker value that restores a role to the invoking chat's model. */
 export const INHERIT_MODEL = "inherit"

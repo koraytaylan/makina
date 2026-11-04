@@ -6,7 +6,7 @@ import { parseHostCommandResult, parseToolPayload } from "../src/claude/bridgeRe
 import { commandLabel } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
-import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/register.ts"
+import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/modSupport.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
 import {
   APPROVE_COMMAND_NAME,

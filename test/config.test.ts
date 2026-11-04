@@ -3,16 +3,18 @@ import { chmod, mkdir, readdir, readFile, rm, stat, symlink, writeFile } from "n
 import { join } from "node:path"
 import {
   factoryConfigPath,
-  isLandStrategy,
-  LAND_STRATEGY_REQUIREMENT,
   loadFactoryConfig,
   PERMISSION_MODULUS,
   parseFactoryConfig,
-  parseGate,
   readFactoryConfigText,
-  setHostConcurrencyCeiling,
   writeFactoryConfigText,
 } from "../src/config.ts"
+import {
+  isLandStrategy,
+  LAND_STRATEGY_REQUIREMENT,
+  setHostConcurrencyCeiling,
+} from "../src/configBasic.ts"
+import { parseGate } from "../src/configGates.ts"
 import { GATE_TIMEOUT_RULE } from "../src/runShell.ts"
 import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../src/types.ts"
 import { scratchDirectories } from "./execution.ts"

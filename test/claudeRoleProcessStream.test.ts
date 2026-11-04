@@ -8,7 +8,11 @@ import {
   readPidRecord,
   reapRecordedRoleProcess,
 } from "../src/claude/roleProcessRegistry.ts"
-import { MCP_CONFIG_FILE, ROLE_RECORD_FILE, RULES_FILE } from "../src/claude/roleProcessStart.ts"
+import {
+  MCP_CONFIG_FILE,
+  ROLE_RECORD_FILE,
+  RULES_FILE,
+} from "../src/claude/roleProcessStateFiles.ts"
 import {
   MAX_ROLE_STREAM_LINE_BYTES,
   MAX_ROLE_TURN_BYTES,

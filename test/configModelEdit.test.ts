@@ -1,7 +1,8 @@
 import { expect, test } from "bun:test"
-import { MODEL_ROLES, parseFactoryConfig } from "../src/config.ts"
+import { parseFactoryConfig } from "../src/config.ts"
 import { ConfigEditError } from "../src/configEdit.ts"
 import { editedRoleModel } from "../src/configModelEdit.ts"
+import { MODEL_ROLES } from "../src/configModels.ts"
 
 const editedArchitectModel = (text: string, model: string | null) =>
   editedRoleModel(text, "architect", model)

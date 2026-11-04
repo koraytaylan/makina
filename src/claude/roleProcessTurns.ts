@@ -8,22 +8,17 @@ import type { TurnEvent } from "./roleContract.ts"
 import { removePidRecord } from "./roleProcessRegistry.ts"
 import {
   ControlRefusedError,
-  failSession,
   type JsonRecord,
   MAX_ROLE_TURN_BYTES,
   ROLE_CONTROL_TIMEOUT_MS,
-  requireLive,
   type Session,
-  sendControl,
-  settlesWithin,
-  signalGroupRecorded,
   TERMINATE_GRACE_MS,
   type Turn,
-  untilAborted,
   WIRE_PARENT_TOOL_USE_ID,
   WIRE_SESSION_ID,
-  writeWithDeadline,
 } from "./roleSession.ts"
+import { failSession, requireLive, signalGroupRecorded } from "./roleSessionRecords.ts"
+import { sendControl, settlesWithin, untilAborted, writeWithDeadline } from "./roleSessionWrites.ts"
 
 function newTurn(admissionId: string, eventStart: number): Turn {
   let settle: (event: TurnEvent) => void = () => undefined

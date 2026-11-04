@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util"
-import { GATE_KEYS } from "./config.ts"
+import { GATE_KEYS } from "./configGates.ts"
 import { parsePlanChecks, pendingTasks } from "./planChecks.ts"
 import { PLAN_RECORDS_ROOT, planRecordDir, planRecordRelPath } from "./planPaths.ts"
 import { isPlainRecord } from "./record.ts"

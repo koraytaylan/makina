@@ -14,7 +14,7 @@ import type {
 import { ROLE_CAP_MESSAGE } from "../src/claude/roleProcessAdmission.ts"
 import { createRoleSupervisor, type RoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
-import { untilAborted } from "../src/claude/roleSession.ts"
+import { untilAborted } from "../src/claude/roleSessionWrites.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"

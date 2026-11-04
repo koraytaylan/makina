@@ -12,8 +12,8 @@ import {
   MCP_CONFIG_FILE,
   ROLE_RECORD_FILE,
   RULES_FILE,
-  writableTreeRefusal,
-} from "../src/claude/roleProcessStart.ts"
+} from "../src/claude/roleProcessStateFiles.ts"
+import { writableTreeRefusal } from "../src/claude/roleProcessWritable.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"

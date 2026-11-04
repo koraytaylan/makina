@@ -6,12 +6,12 @@ import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { ROLE_SETTING_SOURCES } from "../src/claude/roleProcessArguments.ts"
 import { processIdentity } from "../src/claude/roleProcessIdentity.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
+import { AUTO_MEMORY_VARIABLE } from "../src/claude/roleProcessStart.ts"
 import {
-  AUTO_MEMORY_VARIABLE,
   MAX_ROLE_RECORD_BYTES,
   ROLE_RECORD_FILE,
   RULES_FILE,
-} from "../src/claude/roleProcessStart.ts"
+} from "../src/claude/roleProcessStateFiles.ts"
 import { MAX_ABANDONED_CONTROL_REQUESTS, ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"

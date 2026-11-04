@@ -2,26 +2,12 @@
  * Starts one role process: validates the spec, writes its state files and record, spawns the claude command line and runs the initialize handshake.
  */
 
-import { mkdir, readdir } from "node:fs/promises"
+import { mkdir } from "node:fs/promises"
 import { homedir } from "node:os"
-import { dirname, isAbsolute, join } from "node:path"
+import { isAbsolute } from "node:path"
 import { env as processEnvironment } from "node:process"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import {
-  canonicalPath,
-  lstatIfPresent,
-  PRIVATE_DIRECTORY_MODE,
-  PRIVATE_FILE_MODE,
-  readBoundedStateFile,
-  unlessMissing,
-  writeFileAtomic,
-} from "../fsPath.ts"
-import { parseJsonText } from "../jsonSpans.ts"
-import { inPathTree } from "../planPaths.ts"
-import { isPlainRecord } from "../record.ts"
-import { roleWritableScope } from "../roleCheckoutOnly.ts"
-import { ownWritableTrees } from "../roleConfinement.ts"
-import { CLAUDE_HOME_DIRECTORY } from "../roleHomeTrees.ts"
+import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "../fsPath.ts"
 import { spawnRoleProcess } from "../runShell.ts"
 import {
   ROLE_SESSION_ID_PATTERN,
@@ -29,13 +15,7 @@ import {
   type RoleFlags,
   type RoleSpec,
 } from "./roleContract.ts"
-import {
-  ROLE_RULES_DIGEST_VARIABLE,
-  ROLE_RULES_VARIABLE,
-  roleEnvironment,
-  scrubbedEnvironment,
-} from "./roleEnv.ts"
-import { hardLinkRefusal, type LinkCheck } from "./roleHardLinks.ts"
+import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE, roleEnvironment } from "./roleEnv.ts"
 import { roleArguments } from "./roleProcessArguments.ts"
 import { exitedBefore, groupUngroupableError } from "./roleProcessExit.ts"
 import { processIdentity } from "./roleProcessIdentity.ts"
@@ -47,39 +27,29 @@ import {
   trackRoleProcess,
   writePidRecord,
 } from "./roleProcessRegistry.ts"
+import {
+  readRoleRecord,
+  stateFiles,
+  transcriptPersisted,
+  writeRoleRecord,
+} from "./roleProcessStateFiles.ts"
 import { attachListeners } from "./roleProcessStream.ts"
+import { requireSafeWritableTrees } from "./roleProcessWritable.ts"
 import { rulesFileDigest } from "./roleRules.ts"
 import { requireRoleSandbox } from "./roleSandboxStart.ts"
 import {
   type ChildProcess,
-  failSession,
   ROLE_START_TIMEOUT_MS,
   type Session,
-  sendControl,
-  settlesWithin,
   TERMINATE_GRACE_MS,
 } from "./roleSession.ts"
-import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
+import { failSession } from "./roleSessionRecords.ts"
+import { sendControl, settlesWithin } from "./roleSessionWrites.ts"
 
 /** The variable that turns the CLI's auto memory off for a role process, and its value to set it to. */
 const AUTO_MEMORY_VARIABLE = "CLAUDE_CODE_DISABLE_AUTO_MEMORY"
 
 const AUTO_MEMORY_OFF = "1"
-
-const MCP_CONFIG_FILE = "mcp.json"
-
-const RULES_FILE = "rules.json"
-
-/** The directory of Claude's per-project transcripts under its configuration directory. */
-const CLAUDE_PROJECTS_DIRECTORY = "projects"
-const TRANSCRIPT_SUFFIX = ".jsonl"
-
-const ROLE_RECORD_FILE = "role.json"
-/** Largest role record read back: the record is a few keys, so this bound only refuses a runaway file. */
-const MAX_ROLE_RECORD_BYTES = 65_536
-
-/** The refusal for a state directory whose role record lacks a string session id or a boolean turn marker. */
-const ROLE_RECORD_MALFORMED = "role record in the state directory is malformed"
 
 /**
  * The refusal for a child without a pid. Node reports why a spawn failed (a missing executable, a nonexistent
@@ -151,56 +121,6 @@ function validateSpec(spec: RoleSpec): void {
   }
 }
 
-function stateFiles(stateDir: string) {
-  return {
-    mcp: join(stateDir, MCP_CONFIG_FILE),
-    rules: join(stateDir, RULES_FILE),
-    role: join(stateDir, ROLE_RECORD_FILE),
-  }
-}
-
-/**
- * Checks the state directory's record, if any: it must name this session. A record naming another
- * session refuses the start before anything is written.
- */
-async function readRoleRecord(spec: RoleSpec): Promise<void> {
-  const text = await readBoundedStateFile(stateFiles(spec.stateDir).role, MAX_ROLE_RECORD_BYTES)
-  if (text === undefined) {
-    return
-  }
-  const record = parseJsonText(text)
-  if (record === undefined) {
-    throw new Error(asRefusal("role record in the state directory is not JSON"))
-  }
-  if (!isPlainRecord(record) || typeof record.sessionId !== "string") {
-    throw new Error(asRefusal(ROLE_RECORD_MALFORMED))
-  }
-  if (record.sessionId !== spec.sessionId) {
-    throw new Error(asRefusal("state directory belongs to another role session"))
-  }
-}
-
-/**
- * Whether Claude persisted the session's transcript in any project directory under the home's
- * configuration. Claude refuses `--session-id` for an id whose transcript exists and `--resume` for one
- * without, so the transcript alone decides the flag. An unreadable directory refuses the start.
- */
-async function transcriptPersisted(sessionId: string, home: string): Promise<boolean> {
-  const projects = join(home, CLAUDE_HOME_DIRECTORY, CLAUDE_PROJECTS_DIRECTORY)
-  try {
-    const names = await unlessMissing(readdir(projects), [])
-    const stats = await Promise.all(
-      names.map((name) => lstatIfPresent(join(projects, name, `${sessionId}${TRANSCRIPT_SUFFIX}`))),
-    )
-    return stats.some((stat) => stat?.isFile() === true)
-  } catch (error) {
-    throw new Error(
-      asRefusal(`role transcripts under ${projects} could not be read: ${errorMessage(error)}`),
-      { cause: error },
-    )
-  }
-}
-
 /** Refuses a start whose signal aborted, before any process is spawned. */
 function throwIfStartAborted(signal: AbortSignal): void {
   if (signal.aborted) {
@@ -230,76 +150,7 @@ function spawnChild(
   }
 }
 
-/** Writes the state directory's record of the session it belongs to, before the state it names changes. */
-function writeRoleRecord(spec: RoleSpec): Promise<void> {
-  return writeFileAtomic(
-    stateFiles(spec.stateDir).role,
-    JSON.stringify({ sessionId: spec.sessionId }),
-    { mode: PRIVATE_FILE_MODE },
-  )
-}
-
-/**
- * The link check of `spec`, in the mask model the role's shell runs under (roleConfinement.ts): its protected trees, the
- * checkout and Git directory a mask may hold, the shared Git directory the shell binds back, and every tree the shell can
- * write. The writable trees are its own (ownWritableTrees) and the scope's (the build directory, declared toolchains,
- * signing home); the scope's pinned programs and scratch directory are read-only or hidden under the shell. The hook
- * derives the scope from the same variables: the scrubbed host environment under the role's own. A role with no
- * confinement can write only its checkout.
- */
-async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
-  const protectedPaths = protectedRolePaths(spec)
-  const stateTrees = protectedStateRolePaths(spec)
-  if (spec.confinement === undefined) {
-    const checkout = await canonicalPath(spec.cwd)
-    return {
-      protectedPaths,
-      stateTrees,
-      roleTrees: [checkout],
-      writableTrees: [checkout],
-      unwritableTrees: [],
-    }
-  }
-  const variables = { ...scrubbedEnvironment(processEnvironment), ...spec.env }
-  const { scope } = await roleWritableScope(spec.confinement, variables)
-  const { checkout, gitDirectory, commonDirectory } = spec.confinement
-  const writable = [...ownWritableTrees(spec.confinement), ...scope.writable]
-  const unwritable = [
-    ...(scope.held ?? []),
-    ...[scope.scratch].filter((path) => path !== undefined),
-  ]
-  const canonical = (paths: readonly string[]) =>
-    Promise.all(paths.map((path) => canonicalPath(path)))
-  return {
-    protectedPaths,
-    stateTrees,
-    roleTrees: await canonical([checkout, gitDirectory]),
-    boundTrees: await canonical([commonDirectory]),
-    writableTrees: await canonical(writable),
-    unwritableTrees: await canonical(unwritable),
-  }
-}
-
-/**
- * Refuses the start of `spec` when a writable tree is the filesystem root, holds the home directory or protected state
- * (writableTreeRefusal), or when a writable tree the role can reach holds a second name for a file of its protected
- * state or for its plugin code, or a file of role state has a name the check cannot see (roleHardLinks.ts). The check
- * reads only the trees, so a refused start writes nothing.
- */
-async function requireSafeWritableTrees(spec: RoleSpec): Promise<void> {
-  const check = await linkCheckOf(spec)
-  const home = await canonicalPath(spec.env.HOME || homedir())
-  const refusal = writableTreeRefusal(check, home) ?? (await hardLinkRefusal(check))
-  if (refusal !== undefined) {
-    throw new Error(refusal)
-  }
-}
-
-export async function startSession(
-  session: Session,
-  spec: RoleSpec,
-  signal: AbortSignal,
-): Promise<void> {
+async function startSession(session: Session, spec: RoleSpec, signal: AbortSignal): Promise<void> {
   if (session.spec !== undefined) {
     throw new Error(asRefusal(`role process for ${session.spec.sessionId} was already started`))
   }
@@ -354,39 +205,4 @@ export async function startSession(
   }
 }
 
-export {
-  AUTO_MEMORY_VARIABLE,
-  CLAUDE_PROJECTS_DIRECTORY,
-  MAX_ROLE_RECORD_BYTES,
-  MCP_CONFIG_FILE,
-  ROLE_RECORD_FILE,
-  ROLE_RECORD_MALFORMED,
-  RULES_FILE,
-}
-
-/**
- * The refusal for a writable tree of `check` (roleWritableScope's trees and the role's own) that is the filesystem root,
- * holds the home directory or holds a protected path (role state or the plugin's code): the role's shell would then
- * write the home or protected state itself, whatever the masks hide. Undefined when no writable tree does.
- */
-export function writableTreeRefusal(check: LinkCheck, home: string): string | undefined {
-  for (const tree of check.writableTrees) {
-    if (dirname(tree) === tree) {
-      return asRefusal(
-        `${tree} is the filesystem root, which a role may not write, so the role does not start`,
-      )
-    }
-    if (inPathTree(home, tree)) {
-      return asRefusal(
-        `writable tree ${tree} holds the home directory ${home}, which a role may not write, so the role does not start`,
-      )
-    }
-    const protectedPath = check.protectedPaths.find((path) => inPathTree(path, tree))
-    if (protectedPath !== undefined) {
-      return asRefusal(
-        `writable tree ${tree} holds protected path ${protectedPath}, which a role may not write, so the role does not start`,
-      )
-    }
-  }
-  return undefined
-}
+export { AUTO_MEMORY_VARIABLE, startSession }

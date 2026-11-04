@@ -1,12 +1,8 @@
 import { isDeepStrictEqual } from "node:util"
 import { parse } from "smol-toml"
 import { CONCURRENCY_CONFIG_KEY, CONFIG_EDIT_KEYS } from "./commandText.ts"
-import {
-  baseBranchProblem,
-  isLandStrategy,
-  LAND_STRATEGY_REQUIREMENT,
-  parseFactoryConfig,
-} from "./config.ts"
+import { parseFactoryConfig } from "./config.ts"
+import { baseBranchProblem, isLandStrategy, LAND_STRATEGY_REQUIREMENT } from "./configBasic.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { BASE_BRANCH_KEY, LAND_STRATEGY_KEY } from "./externalKeys.ts"
 import { tomlTableHeaderPattern } from "./patterns.ts"

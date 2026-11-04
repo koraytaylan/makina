@@ -3,7 +3,7 @@ import { BRIDGE_REPLY_TOOL, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtoc
 import type { ClaudeHostParts, CreateClaudeHost } from "../src/claude/contract.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
-import { MOD_HANDLER } from "../src/claude/register.ts"
+import { MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { BRIDGE_TOOL_DEFINITIONS, NO_SESSION_MESSAGE } from "../src/claude/toolRouter.ts"
 import { asRefusal } from "../src/errorMessage.ts"
 import {

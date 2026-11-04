@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { CONFIG_EDIT_KEYS } from "../src/commandText.ts"
-import { LAND_STRATEGY_REQUIREMENT, parseFactoryConfig } from "../src/config.ts"
+import { parseFactoryConfig } from "../src/config.ts"
+import { LAND_STRATEGY_REQUIREMENT } from "../src/configBasic.ts"
 import {
   applyConfigValues,
   ConfigEditError,

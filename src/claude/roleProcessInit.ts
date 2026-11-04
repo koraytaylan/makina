@@ -4,7 +4,8 @@
 
 import { isPlainRecord } from "../record.ts"
 import { CONTEXT_WINDOW_SUFFIX, type RoleFlags, type RoleSpec } from "./roleContract.ts"
-import { failSession, type JsonRecord, ROLE_PERMISSION_MODE, type Session } from "./roleSession.ts"
+import { type JsonRecord, ROLE_PERMISSION_MODE, type Session } from "./roleSession.ts"
+import { failSession } from "./roleSessionRecords.ts"
 import type { RoleInitLine } from "./roleStream.ts"
 
 /** Reasons a stream init does not match the role; undefined when it is acceptable. */

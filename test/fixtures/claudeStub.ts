@@ -17,7 +17,7 @@ import {
   LOOPBACK_HOST,
 } from "../../src/claude/bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "../../src/claude/roleContract.ts"
-import { CLAUDE_PROJECTS_DIRECTORY } from "../../src/claude/roleProcessStart.ts"
+import { CLAUDE_PROJECTS_DIRECTORY } from "../../src/claude/roleProcessStateFiles.ts"
 import { CROSS_SESSION_INBOUND } from "../../src/claude/roleSettings.ts"
 import { CLAUDE_HOME_DIRECTORY, ROLE_EXECUTABLE } from "../../src/roleHomeTrees.ts"
 import { EXECUTABLE_MODE } from "../execution.ts"
