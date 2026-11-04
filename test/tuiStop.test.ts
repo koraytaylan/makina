@@ -165,8 +165,9 @@ test("the kill switch lists running sessions and interrupts them immediately aft
   })
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
-  expect(h.dialogs[0]?.message).toContain("Factory run (ses-a)")
-  expect(h.dialogs[0]?.message).toContain("Reviewer (ses-c)")
+  expect(h.dialogs[0]?.message).toContain("- Factory run\n")
+  expect(h.dialogs[0]?.message).toContain("- Reviewer")
+  expect(h.dialogs[0]?.message).not.toContain("ses-a")
   expect(h.dialogs[0]?.message).not.toContain("Unrelated chat")
   expect(h.dialogs[0]?.title).toBe("Stop 2 relevant running session(s)?")
   expect(h.commands.get("makina.stop")?.title).toBe("Makina stop relevant sessions and runs")
@@ -289,7 +290,8 @@ test("interrupts a live run's session family outside the current session family"
   await runCheckpoint(h.root, "0001-a", "ses-run")
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
-  expect(h.dialogs[0]?.message).toContain("Developer (ses-role)")
+  expect(h.dialogs[0]?.message).toContain("- Developer")
+  expect(h.dialogs[0]?.message).not.toContain("ses-role")
   expect(h.dialogs[0]?.message).not.toContain("Unrelated chat")
   expect(h.interrupts).toEqual(["ses-role"])
   expect(toast.message).toBe("1 session(s) interrupted immediately; stop requested for 0001-a")
@@ -309,7 +311,7 @@ test("a run family the host cannot expand still interrupts the run's invoking se
   await runCheckpoint(h.root, "0001-a", "ses-run")
   h.commands.get("makina.stop")?.run()
   const toast = await within(h.completion, STOP_COMMAND)
-  expect(h.dialogs[0]?.message).toContain("Run driver (ses-run)")
+  expect(h.dialogs[0]?.message).toContain("- Run driver")
   expect(h.dialogs[0]?.message).toContain(
     "0001-a (sessions could not be identified: unknown session ses-run)",
   )
@@ -419,9 +421,9 @@ test("a plan approval proving in the background is named and receives its stop m
       h.commands.get("makina.stop")?.run()
       const toast = await within(h.completion, STOP_COMMAND)
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
-      expect(h.dialogs[0]?.message).toContain(`plan approval plans/test-approval`)
+      expect(h.dialogs[0]?.message).toContain("plan approval plans/test-approval")
       expect(await Bun.file(approvalStopPath(root, approval.token)).exists()).toBe(true)
-      expect(toast.message).toContain(`stop requested for plan approval plans/test-approval`)
+      expect(toast.message).toContain("stop requested for plan approval plans/test-approval")
       expect(toast.variant).toBe("success")
     } finally {
       await control.dispose()
@@ -555,6 +557,23 @@ test("a rejected repository probe still interrupts the relevant sessions and nam
   expect(toast.message).toContain("stop request failed for plan approvals: repository unresolved: ")
 })
 
+test("a session without a title is named as an untitled session, never by its id", async () => {
+  const h = await fixture({
+    sessions: [
+      { id: "ses-a", title: "Factory run", status: "running" },
+      { id: "ses-u", title: "", status: "running" },
+    ],
+    currentSessionID: "ses-a",
+    families: { "ses-a": ["ses-a", "ses-u"] },
+    rejectInterrupt: new Set(["ses-u"]),
+  })
+  h.commands.get("makina.stop")?.run()
+  const toast = await within(h.completion, STOP_COMMAND)
+  expect(h.dialogs[0]?.message).toContain("- an untitled session")
+  expect(toast.message).toContain("interrupt failed for an untitled session: host refused ses-u")
+  expect(h.dialogs[0]?.message).not.toContain("ses-u")
+})
+
 test("a rejected interrupt is named with its cause while the other sessions still stop", async () => {
   const h = await fixture({
     sessions: [
@@ -572,7 +591,7 @@ test("a rejected interrupt is named with its cause while the other sessions stil
     "ses-c",
   ])
   expect(toast.message).toContain("1 session(s) interrupted immediately")
-  expect(toast.message).toContain("interrupt failed for Reviewer (ses-c): host refused ses-c")
+  expect(toast.message).toContain("interrupt failed for Reviewer: host refused ses-c")
   expect(toast.title).toBe("Makina partially stopped")
   expect(toast.variant).toBe("error")
 })
@@ -638,7 +657,8 @@ test("a plan approval that finished while the confirmation was open is reported 
       expect(h.dialogs[0]?.title).toBe("Stop 1 plan approval(s)?")
       expect(toast).toEqual({
         title: "Makina stopped",
-        message: `0 session(s) interrupted immediately; already finished: plan approval plans/test-approval`,
+        message:
+          "0 session(s) interrupted immediately; already finished: plan approval plans/test-approval",
         variant: "success",
       })
     } finally {

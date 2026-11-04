@@ -119,12 +119,11 @@ function rejectedOperations(
   })
 }
 
-function sessionLabel(session: { id: string; title?: string }): string {
-  const title = session.title?.trim()
-  if (title) {
-    return `${title} (${session.id})`
-  }
-  return session.id
+/** A session's title for a person to read; the random session id is never shown. */
+const UNTITLED_SESSION_LABEL = "an untitled session"
+
+function sessionLabel(session: { title?: string }): string {
+  return session.title?.trim() || UNTITLED_SESSION_LABEL
 }
 
 function unresolvedFamilies(plans: readonly StopPlan[]): UnresolvedFamily[] {
