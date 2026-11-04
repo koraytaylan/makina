@@ -1,5 +1,4 @@
-
-import { existsSync, readdirSync, } from "node:fs"
+import { existsSync, readdirSync } from "node:fs"
 import { CommandSessions } from "./commandSessions.ts"
 
 /** Records the approval locks present at the instant the "started" notice reaches the host. */
