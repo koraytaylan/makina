@@ -262,9 +262,11 @@ export async function hardLinkRefusal(check: LinkCheck): Promise<string | undefi
 
 /**
  * The most directory entries one check reads, protected and writable trees together. A larger walk refuses the start
- * as unchecked, so an oversized cache can never read as clear.
+ * as unchecked, so an oversized cache can never read as clear. A role with no declared toolchains (planning, a plan
+ * approved before toolchains) writes every home toolchain, which on a developer machine holds well over a million
+ * entries (1.7 million, walked in 9.5 s, on 2026-11-05).
  */
-export const MAX_LINK_CHECK_ENTRIES = 1_000_000
+export const MAX_LINK_CHECK_ENTRIES = 10_000_000
 
 /** What one start checks: the protected trees and the mask model the shell applies to them. */
 export interface LinkCheck {

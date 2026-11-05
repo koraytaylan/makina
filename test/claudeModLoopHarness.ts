@@ -18,6 +18,7 @@ import {
   BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
   CLOSED,
+  connectedServer,
   EFFECT,
   type Json,
   toolResult,
@@ -42,6 +43,29 @@ const STATUS_REFRESH_REPLIES: Readonly<Record<string, Json>> = {
   [BRIDGE_STATUS_TOOL]: toolResult({ ok: true, statusLine: IDLE_STATUS_LINE }),
   [BRIDGE_COMMAND_TOOL]: toolResult({ ok: true, text: "" }),
   [BRIDGE_HELLO_TOOL]: toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }),
+}
+
+/**
+ * The scripted engine call of hookContext: the status refresh's tools answer at once unrecorded, a reply is acked,
+ * and every other call takes the next scripted poll answer.
+ */
+function scriptedCall(
+  queue: Json[],
+  calls: { readonly server: string; readonly tool: string; readonly args: Json }[],
+  replies: Json[],
+) {
+  return (server: string, tool: string, args: Json): Promise<Json> => {
+    const unscripted = STATUS_REFRESH_REPLIES[tool]
+    if (unscripted !== undefined) {
+      return Promise.resolve(unscripted)
+    }
+    calls.push({ server, tool, args })
+    if (tool === BRIDGE_REPLY_TOOL) {
+      replies.push(args)
+      return Promise.resolve(toolResult({ ok: true, id: String(args.id), status: "acked" }))
+    }
+    return Promise.resolve(queue.shift() ?? CLOSED)
+  }
 }
 
 /** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */
@@ -77,20 +101,7 @@ export function hookContext(
       // The status refresh's periodic tick; never fired here, so `timers` keeps only the backoffs.
       every: () => ({ cancel: () => undefined }),
     },
-    mcp: {
-      call: (server: string, tool: string, args: Json) => {
-        const unscripted = STATUS_REFRESH_REPLIES[tool]
-        if (unscripted !== undefined) {
-          return Promise.resolve(unscripted)
-        }
-        calls.push({ server, tool, args })
-        if (tool === BRIDGE_REPLY_TOOL) {
-          replies.push(args)
-          return Promise.resolve(toolResult({ ok: true, id: String(args.id), status: "acked" }))
-        }
-        return Promise.resolve(queue.shift() ?? CLOSED)
-      },
-    },
+    mcp: { connect: connectedServer, call: scriptedCall(queue, calls, replies) },
     ui: {
       log: (text: string) => logs.push(text),
       ask: () => Promise.reject(new Error("no dialog answered in this test")),

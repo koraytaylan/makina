@@ -34,13 +34,14 @@ const CANCEL_LABEL = "Cancel"
 
 /**
  * The confirm labels. The host's ask answers with the pick or with typed text alike, so a label a
- * person might type would confirm by typing. Each label joins its two words with a no-break space,
- * which the person does not type, so only the pick of its option confirms; a typed "Stop" or "Reset"
- * runs nothing.
+ * person might type would confirm by typing. Each label ends in a check mark, which the person does
+ * not type and the host returns unchanged (it turns a no-break space into a plain space, so spacing
+ * cannot mark a pick), so only the pick of its option confirms; a typed "Stop runs" or "Reset" runs
+ * nothing.
  */
-const STOP_CONFIRM_LABEL = "Stop\u00a0runs"
-const RESET_CONFIRM_LABEL = "Reset\u00a0models"
-const APPROVE_CONFIRM_LABEL = "Approve\u00a0it"
+const STOP_CONFIRM_LABEL = "Stop runs \u2713"
+const RESET_CONFIRM_LABEL = "Reset models \u2713"
+const APPROVE_CONFIRM_LABEL = "Approve it \u2713"
 
 /** The dialogs, keyed by the destructive command each one guards. */
 const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirmation>([

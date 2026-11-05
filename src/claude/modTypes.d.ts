@@ -74,9 +74,18 @@ interface ModPlugin {
   readonly root: string
 }
 
-/** MCP services: `call` invokes a tool on a plugin-shipped server and resolves with its MCP result. */
+/**
+ * MCP services: `call` invokes a tool on a plugin-shipped server and resolves with its MCP result;
+ * `connect` resolves once a server the plugin's manifest lists has joined the session, or says why not.
+ */
 interface ModMcp {
   call: (server: string, tool: string, args: Record<string, unknown>) => Promise<unknown>
+  connect: (
+    server: string,
+  ) => Promise<
+    | { readonly isConnected: true; readonly server: string }
+    | { readonly isConnected: false; readonly reason: string; readonly message: string }
+  >
 }
 
 /** A node of the platform's render tree: an element the mod drew, or text. */

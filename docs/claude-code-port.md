@@ -190,10 +190,12 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
        is the shell's: a directory mask hides its whole tree, except one holding the
        checkout or its Git directory, which re-exposes only what a bind shows; a file
        mask hides its own path. A walk stats only regular files, is bounded by
-       `MAX_LINK_CHECK_ENTRIES` (1,000,000 entries over all trees), and streams the
-       writable trees; a larger or unreadable tree refuses the start as unchecked,
-       never as clear. On this host the full toolchain caches are about 450,000
-       entries, and a start walks them in about two seconds.
+       `MAX_LINK_CHECK_ENTRIES` (10,000,000 entries over all trees), and streams the
+       writable trees, which it walks only when a protected file has a name the
+       protected walk did not see; a larger or unreadable tree refuses the start as
+       unchecked, never as clear. A role with no declared toolchains (planning, a
+       plan approved before toolchains) writes every home toolchain: on the
+       development host that is about 1.7 million entries, walked in 9.5 s.
      - the file tools (`src/claude/roleFileUse.ts`) run in the hook process, not in
        the sandbox, and judge their own paths: a path outside the checkout is
        refused, and protected state is refused by its canonical path.

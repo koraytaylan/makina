@@ -150,8 +150,16 @@ function bridgeInstance(): BridgeInstance {
   )
 }
 
-/** Asks this session's engine, through host_hello, which instance names its credential file, and caches it. */
+/**
+ * Asks this session's engine, through host_hello, which instance names its credential file, and caches it. The
+ * engine's server joins the session after the mod's session.start, so the server is connected first: a call before
+ * that finds no tool, and a server that cannot connect is refused with its reason.
+ */
 async function learnBridgeInstance($: ModHookContext): Promise<string> {
+  const connected = await $.mcp.connect(MAKINA_MCP_SERVER)
+  if (!connected.isConnected) {
+    throw new Error(asRefusal(`the ${PRODUCT_NAME} server did not connect: ${connected.message}`))
+  }
   const instance = parseHostHelloInstance(
     parseToolPayload(await $.mcp.call(serverName($), BRIDGE_HELLO_TOOL, {})),
   )

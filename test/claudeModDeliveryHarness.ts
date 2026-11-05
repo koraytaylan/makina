@@ -11,6 +11,7 @@ import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
   BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
+  connectedServer,
   type Json,
   toolResult,
 } from "./claudeMcpHarness.ts"
@@ -47,6 +48,7 @@ export function deliveryHarness(
       every: () => ({ cancel: () => undefined }),
     },
     mcp: {
+      connect: connectedServer,
       call: (server: string, tool: string, args: Json) => {
         if (tool === BRIDGE_HELLO_TOOL) {
           return Promise.resolve(toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }))

@@ -99,6 +99,13 @@ function toolResult(value: Json): Json {
   return { content: [{ type: "text", text: JSON.stringify(value) }], isError: false }
 }
 
+/** A fake `$.mcp.connect` whose server is always connected, under its own name. */
+function connectedServer(
+  server: string,
+): Promise<{ readonly isConnected: true; readonly server: string }> {
+  return Promise.resolve({ isConnected: true, server })
+}
+
 /**
  * Wraps a fake engine's MCP call so host_hello answers the fixture instance, as every engine answers it without a
  * credential; every other call reaches `call`.
@@ -197,6 +204,7 @@ export {
   CLOSED,
   CORE_TOOL_NAMES,
   CREDENTIAL_ROOT_VARIABLE,
+  connectedServer,
   EFFECT,
   fixtureTool,
   framedInput,

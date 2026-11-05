@@ -16,7 +16,13 @@ import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { type BridgeContext, routeCall } from "../src/claude/toolRouter.ts"
 import { factoryConfigPath } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
-import { BRIDGE_TEST_INSTANCE, BRIDGE_TEST_TOKEN, signal, toolResult } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_INSTANCE,
+  BRIDGE_TEST_TOKEN,
+  connectedServer,
+  signal,
+  toolResult,
+} from "./claudeMcpHarness.ts"
 import { initTestRepository } from "./execution.ts"
 
 /** Handlers the mod registers, typed as the loader calls them. */
@@ -150,6 +156,7 @@ export function modContext(
       },
     },
     mcp: {
+      connect: connectedServer,
       call: (_server: string, tool: string, args: Record<string, unknown>) => {
         calls.push(tool)
         return engine(tool, args)

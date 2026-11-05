@@ -123,3 +123,13 @@ test(`the /${APPROVE_COMMAND_NAME} dialog names the typed target, or the only pe
     "Approve plans/widgets and squash-merge it into the configured base branch?",
   ])
 })
+
+test("each confirm label carries a check mark, so a typed label without it confirms nothing", async () => {
+  for (const label of [APPROVE_CONFIRM_LABEL]) {
+    expect(label.endsWith(" ✓")).toBe(true)
+  }
+  const $ = {
+    ui: { ask: () => Promise.resolve(APPROVE_CONFIRM_LABEL.replace(" ✓", "")) },
+  } as unknown as ModHookContext
+  expect(await confirmedArguments($, APPROVE_COMMAND_NAME, "plans/widgets", true)).toBeUndefined()
+})

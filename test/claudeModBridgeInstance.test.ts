@@ -7,7 +7,7 @@ import {
 import { callBridgeTool, readBridgeToken } from "../src/claude/modSupport.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { registryKey } from "../src/hostRegistry.ts"
-import { BRIDGE_TEST_INSTANCE, toolResult } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_INSTANCE, connectedServer, toolResult } from "./claudeMcpHarness.ts"
 
 /** The instance a restarted engine answers with. */
 const RESTARTED_INSTANCE = "4243-cccccccccccccccccccccccccccccccc"
@@ -18,6 +18,7 @@ function instanceContext(files: Map<string, string>, engine: { instance: string 
   const $ = {
     plugin: { name: "makina", root: "/plugin/root" },
     mcp: {
+      connect: connectedServer,
       call: (_server: string, tool: string) => {
         if (tool === BRIDGE_HELLO_TOOL) {
           hellos.push(engine.instance)
@@ -86,4 +87,16 @@ test("an unauthorized refusal drops the cached instance, so the next read asks h
 test("a host_hello answer that is not an instance is refused before any file is read", async () => {
   const { $ } = instanceContext(new Map(), { instance: "../../etc/passwd" })
   await expect(readBridgeToken($)).rejects.toThrow("a result in an unexpected shape")
+})
+
+test("the mod connects its engine's server before host_hello, and a server that cannot connect is refused with its reason", async () => {
+  const { $, hellos } = instanceContext(new Map(), { instance: BRIDGE_TEST_INSTANCE })
+  const connects: string[] = []
+  $.mcp.connect = (server) => {
+    connects.push(server)
+    return Promise.resolve({ isConnected: false, reason: "failed", message: "the server exited" })
+  }
+  await expect(readBridgeToken($)).rejects.toThrow("did not connect: the server exited")
+  expect(connects).toEqual(["makina"])
+  expect(hellos).toEqual([])
 })
