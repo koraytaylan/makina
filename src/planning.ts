@@ -4,6 +4,7 @@ import type { TrackedSessionDeps } from "./factoryRoleSessions.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { author } from "./planningAuthor.ts"
 import { boundAction } from "./planningBound.ts"
+import { type DirectPlanningRequest, runDirectPlanning } from "./planningDirect.ts"
 import { discover, operation } from "./planningDiscover.ts"
 import { planningAttachments } from "./planningPrompts.ts"
 import { type PlanningOwner, type PlanningState, planningRegistry } from "./planningState.ts"
@@ -87,6 +88,19 @@ class Planning implements PlanningOwner {
       planningRegistry().owners.delete(sessionId)
     }
   }
+  /**
+   * Start host-driven planning for a conversation and return its settlement, which never rejects.
+   * @throws {Error} At once, before any work, when this conversation already plans or the planner unloaded.
+   */
+  planDirectly(request: DirectPlanningRequest): Promise<void> {
+    this.state.lifetime.signal.throwIfAborted()
+    const { sessionId } = request
+    const owner = planningRegistry().owners.get(sessionId)
+    if ((owner && owner !== this) || this.state.runs.has(sessionId)) {
+      throw new Error("refused: planning is already active in this conversation")
+    }
+    return runDirectPlanning(this.state, request)
+  }
   /** Execute only main-chat discovery/authoring or the bound architect's packet/retire/checkpoint operation. */
   async execute(sessionId: string, raw: unknown, signal: AbortSignal): Promise<unknown> {
     this.state.lifetime.signal.throwIfAborted()
@@ -108,7 +122,7 @@ class Planning implements PlanningOwner {
     }
     try {
       if (input.action === ("discover" satisfies PlanningAction)) {
-        return await discover(this.state, sessionId, input.objective ?? "", signal)
+        return await discover(this.state, sessionId, { objective: input.objective ?? "", signal })
       }
       if (input.action === ("author" satisfies PlanningAction)) {
         const run = this.state.runs.get(sessionId)

@@ -106,7 +106,10 @@ export class PlanningApi extends PlanningApiState {
       if (this.controls.has("mutateDiscovery")) {
         await writeFile(join(session.directory, "stray.txt"), "discovery must stay read-only")
       }
-      return "Two plans: math-core owns addition; math-ui consumes it; no material user decision needed."
+      return (
+        this.discoveryReplies.shift() ??
+        "Two plans: math-core owns addition; math-ui consumes it; no material user decision needed."
+      )
     }
     if (session.title.startsWith("Reviewer packet author:")) {
       const match = packetPathPattern.exec(text)

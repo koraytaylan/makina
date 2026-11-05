@@ -5,9 +5,12 @@ import { promptAndExtract } from "../src/promptTurn.ts"
 import { finishRoleSession } from "../src/roleFinish.ts"
 import { resolveRoleModels, selectedSessionModel } from "../src/roleModels.ts"
 import {
+  framedKind,
+  notifier,
   roleMilestone,
   startActivityHeartbeat,
   takeActivityWarnings,
+  unframed,
 } from "../src/sessionActivity.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { Fake } from "./fakeSessionApi.ts"
@@ -235,4 +238,21 @@ test("stamps the delivery on every prompt when one is given", async () => {
     text: "do a thing",
     delivery: "queue",
   })
+})
+
+test("the frame classifier names each sent frame and recovers its body exactly", async () => {
+  const sent: string[] = []
+  const record = (input: { text?: string }) => {
+    sent.push(String(input.text))
+    return Promise.resolve({})
+  }
+  const api = { prompt: record, synthetic: record } as unknown as SessionApi
+  const body = "line one\n\nline two"
+  await notifier(api, "main").report(body)
+  await notifier(api, "main").notice(body)
+  await roleMilestone(api, "main", body)
+  expect(sent.map(framedKind)).toEqual(["report", "notice", "activity"])
+  expect(sent.map(unframed)).toEqual([body, body, body])
+  expect(framedKind(body)).toBeUndefined()
+  expect(unframed(body)).toBe(body)
 })

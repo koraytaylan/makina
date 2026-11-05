@@ -1,6 +1,7 @@
 import { abortBackgroundRuns, drainBackgroundRuns } from "./backgroundRun.ts"
 import { setHostConcurrencyCeiling } from "./configBasic.ts"
 import { appendDiagnostic } from "./diagnostics.ts"
+import { directWorkflows } from "./directWorkflows.ts"
 import { disposeInOrder, failAfterCleanup } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { ignoreRejection, noop } from "./noop.ts"
@@ -90,9 +91,9 @@ async function startMakina(
     keepRunLocationLoaded: host.keepRunLocationLoaded,
     toolCalling: toolCallingOf(host),
   }
-  let tools: Awaited<ReturnType<MakinaHost["registerTools"]>>
+  let registered: Awaited<ReturnType<typeof registerWorkflows>>
   try {
-    tools = await registerWorkflows(host, workflows)
+    registered = await registerWorkflows(host, workflows)
   } catch (error) {
     // No disposer reaches the host on failure, so release everything built so far here.
     lifetime.end()
@@ -117,9 +118,11 @@ async function startMakina(
     // The tools go only after the drain, so no in-flight run loses its tool mid-settle.
     await disposeInOrder(
       [
+        // Every held direct workflow settled above, so no start reaches an unloading instance.
+        () => Promise.resolve(registered.unbindDirect()),
         () => chat.dispose(),
         () => drainBackgroundRuns(lifetime),
-        () => tools.dispose(),
+        () => registered.tools.dispose(),
         () => sessions.dispose(),
       ],
       PLUGIN_CLEANUP_LABEL,
@@ -139,22 +142,27 @@ function holdAutoResume(scope: AutoResumeScope, log: Log): void {
 }
 
 /**
- * Register the server tools, then the commands, and return the tools' disposer for unload. When the
- * commands fail, the already-installed tools are removed before the failure propagates, so a
- * failed setup leaves no Makina tool behind.
+ * Register the server tools, then the commands, then bind the direct workflows of a host that
+ * takes them, and return the tools' disposer and the unbind for unload. When a later step fails,
+ * the already-installed tools are removed before the failure propagates, so a failed setup leaves
+ * no Makina tool behind.
  * @throws {unknown} The registration failure, or it aggregated with a failed tool removal.
  */
 async function registerWorkflows(
   host: MakinaHost,
   workflows: PluginWorkflows,
-): Promise<Awaited<ReturnType<MakinaHost["registerTools"]>>> {
+): Promise<{
+  tools: Awaited<ReturnType<MakinaHost["registerTools"]>>
+  unbindDirect: () => void
+}> {
   const tools = await host.registerTools(makinaTools(workflows, toolCallingOf(host)))
   try {
     await host.registerCommands(makinaCommands(workflows, host))
+    const unbindDirect = host.bindDirectWorkflows?.(directWorkflows(workflows)) ?? noop
+    return { tools, unbindDirect }
   } catch (error) {
     return failAfterCleanup(error, [() => tools.dispose()], PLUGIN_CLEANUP_LABEL)
   }
-  return tools
 }
 
 export { startMakina }

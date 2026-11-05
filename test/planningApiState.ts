@@ -24,6 +24,8 @@ export class PlanningApiState {
   packetStarted?: (sessionId: string) => Promise<void>
   duplicatePacketResults: PromiseSettledResult<unknown>[] = []
   holdDiscovery?: () => Promise<void>
+  /** Replies the next discovery turns give, in order, before the default prose decomposition. */
+  readonly discoveryReplies: string[] = []
   correctionStarted?: () => void
   holdCorrection?: () => Promise<void>
   invalidRequests?: (sessionId: string) => Promise<void>

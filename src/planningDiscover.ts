@@ -5,6 +5,7 @@ import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { assertDiscoveryUnchanged } from "./planningFiles.ts"
 import { PlanningPool } from "./planningPool.ts"
 import { discoveryPrompt } from "./planningPrompts.ts"
+import type { DiscoveryOptions } from "./planningProposal.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
 import { role } from "./planningRole.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
@@ -16,12 +17,16 @@ import { sessionCheckoutRoot } from "./sessions.ts"
 /** Planning role models: packet authors run on the reviewer model, every other session on the architect model. */
 const PLANNING_ROLES = ["architect", "reviewer"] as const
 
+/**
+ * Run discovery for a conversation's objective, or return the discovery it already completed.
+ * `request.format` asks the discovery architect for the structured proposal instead of prose.
+ */
 async function discover(
   state: PlanningState,
   sessionId: string,
-  objective: string,
-  signal: AbortSignal,
+  request: { readonly objective: string; readonly signal: AbortSignal } & DiscoveryOptions,
 ): Promise<unknown> {
+  const { objective, signal, format } = request
   if (!objective.trim()) {
     throw new Error("objective is required")
   }
@@ -37,14 +42,25 @@ async function discover(
   }
   const root = await sessionCheckoutRoot(state.api, sessionId, signal)
   const repositoryKey = await gitCommonDir(root)
+  return await withRepositoryGuard(repositoryKey, async () => {
+    const run = await prepareRun(state, { sessionId, root, repositoryKey, signal })
+    return await discoverRun(state, { sessionId, run, objective, signal, format })
+  })
+}
+
+/**
+ * Hold the repository's planning guard for `work`, so no other planning workflow in the same
+ * repository runs meanwhile; a held guard refuses at once.
+ * @throws {Error} When another planning workflow holds the repository.
+ */
+async function withRepositoryGuard<T>(repositoryKey: string, work: () => Promise<T>): Promise<T> {
   const { activeRepositories } = planningRegistry()
   if (activeRepositories.has(repositoryKey)) {
     throw new Error("another planning workflow is active in this repository")
   }
   activeRepositories.add(repositoryKey)
   try {
-    const run = await prepareRun(state, { sessionId, root, repositoryKey, signal })
-    return await discoverRun(state, { sessionId, run, objective, signal })
+    return await work()
   } finally {
     activeRepositories.delete(repositoryKey)
   }
@@ -90,9 +106,9 @@ async function prepareRun(
 /** Run the discovery architect in a disposable checkout of the base, then publish its outcome to the chat. */
 async function runDiscovery(
   state: PlanningState,
-  request: { sessionId: string; run: PlanningRun; objective: string },
-): Promise<unknown> {
-  const { sessionId, run, objective } = request
+  request: { sessionId: string; run: PlanningRun; objective: string } & DiscoveryOptions,
+): Promise<{ discovery: string; next: string }> {
+  const { sessionId, run, objective, format } = request
   const { root } = run.record
   const pending = await listPlanningRecords(root)
   const prompt = discoveryPrompt(
@@ -101,6 +117,7 @@ async function runDiscovery(
     pending
       .filter((record) => !record.approvedOid)
       .map((record) => ({ branch: record.branch, plans: record.plans })),
+    { format },
   )
   // Discover against the base commit the plans target, in a disposable checkout:
   // the user's live edits are neither read nor mistaken for a discovery mutation.
@@ -127,6 +144,13 @@ async function runDiscovery(
     next: "Ask only for material choices; otherwise call action=author with the proposed plans.",
   }
   run.discovery = result
+  // The host itself reads a structured proposal, so only its completion is shown.
+  if (format === "structured") {
+    await roleMilestone(state.api, sessionId, "Planning discovery completed.", {
+      action: "planning-discovery",
+    })
+    return result
+  }
   // An outer tool wrapper (Code Mode) cannot see a tool value the caller does not
   // return, so publish the
   // host-owned outcome independently of the outer tool result. A dropped return
@@ -142,11 +166,18 @@ async function runDiscovery(
 
 async function discoverRun(
   state: PlanningState,
-  request: { sessionId: string; run: PlanningRun; objective: string; signal: AbortSignal },
+  request: {
+    sessionId: string
+    run: PlanningRun
+    objective: string
+    signal: AbortSignal
+  } & DiscoveryOptions,
 ): Promise<unknown> {
-  const { sessionId, run, objective, signal } = request
+  const { sessionId, run, objective, signal, format } = request
   try {
-    return await operation(run, signal, () => runDiscovery(state, { sessionId, run, objective }))
+    return await operation(run, signal, () =>
+      runDiscovery(state, { sessionId, run, objective, format }),
+    )
   } catch (error) {
     state.runs.delete(sessionId)
     // A begin-admitted request keeps routing here, where its attachments live, so a
@@ -161,11 +192,11 @@ async function discoverRun(
   }
 }
 
-async function operation(
+async function operation<T>(
   run: PlanningRun,
   signal: AbortSignal,
-  work: () => Promise<unknown>,
-): Promise<unknown> {
+  work: () => Promise<T>,
+): Promise<T> {
   signal.throwIfAborted()
   run.controller = new AbortController()
   const abort = (): void => run.controller.abort(signal.reason)
@@ -183,4 +214,4 @@ async function operation(
   }
 }
 
-export { discover, operation }
+export { discover, operation, runDiscovery, withRepositoryGuard }

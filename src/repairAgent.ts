@@ -80,14 +80,18 @@ class RepairAgents {
    * Run one repair for a failed implementation run without the main chat: the
    * coordinator is spawned under `parentId` and driven here exactly as
    * `feedback` drives it, so only host-verified acceptance resolves. `signal`
-   * (a stop or unload) cancels the repair.
+   * (a stop or unload) cancels the repair. Its sessions record into `tracking`,
+   * by default the tracking of the repairs a chat starts.
    * @throws {Error} When a repair is already pending in that conversation, or the repair did not close.
    */
   async repairAutomatically(
     root: string,
     parentId: string,
     instructions: string,
-    { signal, tracking }: { readonly signal: AbortSignal; readonly tracking: RepairTracking },
+    {
+      signal,
+      tracking = this.chatTracking,
+    }: { readonly signal: AbortSignal; readonly tracking?: RepairTracking },
   ): Promise<string> {
     this.shutdown.signal.throwIfAborted()
     if (this.runs.has(parentId)) {
@@ -117,6 +121,11 @@ class RepairAgents {
     } finally {
       signal.removeEventListener("abort", cancel)
     }
+  }
+
+  /** Whether a repair is pending in the conversation, which refuses another one there. */
+  isPending(parentId: string): boolean {
+    return this.runs.has(parentId)
   }
 
   /** Drive the scoped orchestration loop; only host-verified reviewer acceptance can return success. */

@@ -2,6 +2,7 @@
 import { realpath } from "node:fs/promises"
 import { resolve } from "node:path"
 import type { Checkpoint } from "./checkpointTypes.ts"
+import type { DirectWorkflows } from "./directWorkflows.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
@@ -80,6 +81,11 @@ interface MakinaHost {
   readonly resumesSavedRuns?: boolean
   /** The most concurrent subagents the host runs; `concurrency` above it is refused. Absent means no ceiling. */
   readonly concurrencyCeiling?: number
+  /**
+   * Receive the workflows this host starts from its own commands, without the model; the returned
+   * unbind runs on unload, after every held workflow settled. Absent, nothing is bound.
+   */
+  readonly bindDirectWorkflows?: (direct: DirectWorkflows) => () => void
   /** Keep a background run's invoking location loaded until the returned release settles. */
   readonly keepRunLocationLoaded?: (
     run: Pick<RunDependencies, "invokingSessionID" | "log" | "plan" | "root">,

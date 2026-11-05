@@ -241,4 +241,4 @@ function startedRunText(planPath: string, toolCalling: ToolCalling): string {
   return `Makina implementation started in the background for ${planPath}; ${progress}. The verified final report will arrive in this conversation when the run settles.`
 }
 
-export { implementToolDefinition, startedRunText }
+export { implementTool, implementToolDefinition, startedRunText }

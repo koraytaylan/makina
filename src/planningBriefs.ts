@@ -118,4 +118,4 @@ function numberPlanBriefs(input: unknown, reserved: string[]): PlanBrief[] {
 }
 
 export type { ReservedPlanName }
-export { numberPlanBriefs, reservedPlanNames, validatePlanningSlug }
+export { numberPlanBriefs, planBrief, reservedPlanNames, validatePlanningSlug }

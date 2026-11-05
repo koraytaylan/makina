@@ -19,6 +19,30 @@ const NOTICE_FRAME = "[makina notice — informational only; no action is reques
 /** Frame stamped on role progress milestones published into the invoking turn. */
 const ACTIVITY_FRAME = "[makina activity — informational only; the host owns execution]"
 
+/** Which frame a delivered message carries: a final report, a command notice or a role milestone. */
+type FramedKind = "report" | "notice" | "activity"
+
+/** Each frame with the exact separator its sender writes between the frame and the body. */
+const FRAME_PREFIXES: readonly (readonly [FramedKind, string])[] = [
+  ["report", `${REPORT_FRAME}\n\n`],
+  ["notice", `${NOTICE_FRAME}\n`],
+  ["activity", `${ACTIVITY_FRAME}\n`],
+]
+
+/** The frame a delivered message starts with, or undefined for a message without one. */
+function framedKind(text: string): FramedKind | undefined {
+  return FRAME_PREFIXES.find(([, prefix]) => text.startsWith(prefix))?.[0]
+}
+
+/** The body of a framed message, exactly as its sender passed it; a message without a frame is returned unchanged. */
+function unframed(text: string): string {
+  const prefix = FRAME_PREFIXES.find(([, candidate]) => text.startsWith(candidate))?.[1]
+  if (prefix === undefined) {
+    return text
+  }
+  return text.slice(prefix.length)
+}
+
 /** One framed, model-silent message for a session. */
 interface SyntheticNotice {
   sessionId: string
@@ -267,10 +291,11 @@ async function taskSessionTitle(
   }
 }
 
-export type { ProgressUpdate }
+export type { FramedKind, ProgressUpdate }
 export {
   admitSessionPrompt,
   forwardActivityWarnings,
+  framedKind,
   NOTICE_FRAME,
   notifier,
   REPORT_FRAME,
@@ -279,4 +304,5 @@ export {
   takeActivityWarnings,
   taskRoleApi,
   taskSessionTitle,
+  unframed,
 }

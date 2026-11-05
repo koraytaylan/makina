@@ -7,7 +7,7 @@ import { integration, parallel } from "./planningIntegration.ts"
 import { authorPlan } from "./planningPass.ts"
 import { savePlanningRecord } from "./planningRecords.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
-import type { PlanningRun } from "./planningTypes.ts"
+import type { PlanningRecord, PlanningRun } from "./planningTypes.ts"
 import { validatePlanningRecord } from "./planningValidation.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 
@@ -19,6 +19,11 @@ function approvalNext(branch: string): string {
 /** The approval sentence of the ready milestone, naming the same command as `approvalNext`. */
 function approvalSentence(branch: string): string {
   return `Approve with /${APPROVE_COMMAND_NAME} ${branch}`
+}
+
+/** The summary of a reviewed, ready planning branch: its reviewed head, its plans and its approval step. */
+function readyBranchSummary(record: PlanningRecord, reviewedHead: string): string {
+  return `Planning branch ${record.branch} is ready at ${reviewedHead} with ${record.plans.length} plan(s); reviewed with no medium-or-higher findings. ${approvalSentence(record.branch)}. Plans: ${record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`
 }
 
 /** Announce a reviewed, ready planning branch: the result names its approval step, and the milestone keeps it visible if the tool result is dropped. */
@@ -38,12 +43,9 @@ async function announceReadyBranch(
   }
   // Keep the reviewed branch visible even when an outer tool wrapper drops
   // the returned value; the host, not the model's tool call, owns the outcome.
-  await roleMilestone(
-    state.api,
-    sessionId,
-    `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. ${approvalSentence(run.record.branch)}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
-    { action: "planning-author" },
-  )
+  await roleMilestone(state.api, sessionId, readyBranchSummary(run.record, reviewedHead), {
+    action: "planning-author",
+  })
   return result
 }
 
@@ -98,4 +100,4 @@ async function author(
   }
 }
 
-export { author }
+export { author, readyBranchSummary }
