@@ -43,7 +43,7 @@ export async function waitForStatuses(statuses: readonly unknown[], count: numbe
  */
 export async function pinnedAtStart(
   scratch: () => Promise<string>,
-  readStatus: () => Promise<string>,
+  readStatus: () => Promise<string | undefined>,
 ): Promise<readonly (string | undefined)[]> {
   const root = await repository(scratch)
   const bridge = { ...engineBridge(root), readStatus }

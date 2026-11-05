@@ -12,7 +12,6 @@ import { runHostCommand } from "../src/claude/commands.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
-import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { type BridgeContext, routeCall } from "../src/claude/toolRouter.ts"
 import { factoryConfigPath } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
@@ -53,7 +52,7 @@ export function engineBridge(projectDir: string, token = BRIDGE_TEST_TOKEN): Bri
     commands: createCommandRegistry(),
     facts: createMainSessionFacts(),
     command: { projectDir },
-    readStatus: () => Promise.resolve(IDLE_STATUS_LINE),
+    readStatus: () => Promise.resolve(undefined),
   }
 }
 
@@ -145,6 +144,7 @@ export function modContext(
   const calls: string[] = []
   const statuses: (string | undefined)[] = []
   const toasts: string[] = []
+  const logs: { readonly text: string; readonly to: "transcript" | "debug" }[] = []
   const periodic: { readonly ms: number; readonly fire: () => void }[] = []
   const ctx: ModHookContext = {
     plugin: { name: "makina", root },
@@ -163,7 +163,9 @@ export function modContext(
       },
     },
     ui: {
-      log: () => undefined,
+      log: (text: string, options: { readonly to: "transcript" | "debug" }) => {
+        logs.push({ text, to: options.to })
+      },
       ask: () => Promise.reject(new Error("no dialog answered in this test")),
       toast: (text: string) => {
         toasts.push(text)
@@ -199,7 +201,7 @@ export function modContext(
       },
     },
   }
-  return { ctx, registered, aborts, calls, statuses, toasts, periodic }
+  return { ctx, registered, aborts, calls, statuses, toasts, logs, periodic }
 }
 
 /** The engine a mod reaches over the bridge: host_poll is answered closed, every other call runs through the router. */

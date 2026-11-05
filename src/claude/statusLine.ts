@@ -16,23 +16,21 @@ import {
 } from "../factoryProgress.ts"
 import { MAX_STATUS_LINE_CHARACTERS } from "./bridgeProtocol.ts"
 
-/** Status line of a session with no run to show. */
-const IDLE_STATUS_LINE = "idle"
-
 /** Separator between the parts of a status line. */
 const STATUS_SEPARATOR = " · "
 
 /**
- * The status line for one session's latest run, or the idle line when it has none. A run in a
+ * The status line for one session's latest run, or undefined when it has none, so the mod clears
+ * the status instead of pinning an idle line. A run in a
  * reason state (stopped, failed, interrupted, unverified) names its cause after its progress.
  * Counts from an unreadable plan record are qualified in every phase, never pinned as healthy. The
  * line is bounded by length, since the bridge refuses a longer one and display-width caps let
  * zero-width marks through. Its control characters are made printable, so it stays one line
  * whatever the run's error text holds.
  */
-function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
+function statusLineText(progress: FactoryProgressSnapshot | undefined): string | undefined {
   if (progress === undefined) {
-    return IDLE_STATUS_LINE
+    return undefined
   }
   const parts = [RUN_STATE_LABELS[progress.phase], renderProgress(progress)]
   if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
@@ -45,10 +43,13 @@ function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
 }
 
 /**
- * Reads the status line for the session's checkout. A session id is required to find its run, so
- * without one the read rejects rather than reporting idle.
+ * Reads the status line for the session's checkout, undefined when it has no run. A session id is
+ * required to find its run, so without one the read rejects rather than reporting no run.
  */
-async function readStatusLine(projectDir: string, sessionId: string | undefined): Promise<string> {
+async function readStatusLine(
+  projectDir: string,
+  sessionId: string | undefined,
+): Promise<string | undefined> {
   if (sessionId === undefined) {
     throw new Error("no Claude Code session id to find this session's run")
   }
@@ -56,4 +57,4 @@ async function readStatusLine(projectDir: string, sessionId: string | undefined)
   return statusLineText(await loadFactoryProgress(root, sessionId))
 }
 
-export { IDLE_STATUS_LINE, readStatusLine, statusLineText }
+export { readStatusLine, statusLineText }

@@ -72,8 +72,8 @@ test("every makina command in a factory role process is refused without reaching
 
 test("a status refresh still in flight when the session ends never pins its line after the end", async () => {
   const root = await repository(scratch)
-  let release: (line: string) => void = () => undefined
-  const pending = new Promise<string>((resolve) => {
+  let release: (line: string | undefined) => void = () => undefined
+  const pending = new Promise<string | undefined>((resolve) => {
     release = resolve
   })
   const { ctx, statuses } = modContext(

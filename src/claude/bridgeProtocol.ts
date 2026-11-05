@@ -180,8 +180,14 @@ interface HostQueueStatus {
   readonly commands: readonly HostCommandEntry[]
 }
 
-/** Result of host_status: the queue's share plus the one-line status the mod pins under the prompt. */
-type HostStatusResult = (HostQueueStatus & { readonly statusLine: string }) | BridgeRefusal
+/**
+ * Result of host_status: the queue's share plus the one-line status the mod pins under the prompt.
+ * A null line clears the status: there is no run to show, or, with `unavailable` set, the engine
+ * could not read the run's state and `unavailable` says why.
+ */
+type HostStatusResult =
+  | (HostQueueStatus & { readonly statusLine: string | null; readonly unavailable?: string })
+  | BridgeRefusal
 
 /** Most characters a status line carries over the bridge; the engine bounds it before it is sent. */
 const MAX_STATUS_LINE_CHARACTERS = 300

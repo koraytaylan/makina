@@ -19,8 +19,14 @@ import {
   MAX_STATUS_LINE_CHARACTERS,
 } from "./bridgeProtocol.ts"
 
-/** The status line host_status answers with, or the refusal that replaced it. */
-type HostStatusLine = { readonly ok: true; readonly statusLine: string } | BridgeRefusal
+/**
+ * What host_status answers: the status line (undefined when there is no run to show), the reason
+ * the engine could not read the run's state, or the refusal that replaced both.
+ */
+type HostStatusLine =
+  | { readonly ok: true; readonly statusLine: string | undefined }
+  | { readonly ok: true; readonly unavailable: string }
+  | BridgeRefusal
 
 /** What an unreadable result says in the transcript; the person never sees the tool name it came from. */
 const MALFORMED_REPLY_TEXT = "a result in an unexpected shape"
@@ -143,20 +149,32 @@ function isUnauthorizedPayload(value: unknown): boolean {
   return isPlainRecord(value) && value.ok === false && value.reason === "unauthorized"
 }
 
-/** Validates host_status's raw result down to the status line the mod pins; throws on any other shape. */
+/** Whether a host_status field is a string within the status line bound. */
+function isStatusText(value: unknown): value is string {
+  return typeof value === "string" && value.length <= MAX_STATUS_LINE_CHARACTERS
+}
+
+/**
+ * Validates host_status's raw result down to the status line the mod pins, or the unavailable text
+ * that comes with no line; throws on any other shape, including a line and an unavailable text
+ * together.
+ */
 function parseHostStatusLine(value: unknown): HostStatusLine {
   const envelope = parseBridgeEnvelope(value)
   if ("refusal" in envelope) {
     return envelope.refusal
   }
   const { success } = envelope
-  if (
-    typeof success.statusLine !== "string" ||
-    success.statusLine.length > MAX_STATUS_LINE_CHARACTERS
-  ) {
-    throw new TypeError(MALFORMED_REPLY_TEXT)
+  if (success.statusLine === null && success.unavailable === undefined) {
+    return { ok: true, statusLine: undefined }
   }
-  return { ok: true, statusLine: success.statusLine }
+  if (success.statusLine === null && isStatusText(success.unavailable)) {
+    return { ok: true, unavailable: success.unavailable }
+  }
+  if (isStatusText(success.statusLine) && success.unavailable === undefined) {
+    return { ok: true, statusLine: success.statusLine }
+  }
+  throw new TypeError(MALFORMED_REPLY_TEXT)
 }
 
 /** Extracts the JSON payload from an MCP tool result's first text content block. */

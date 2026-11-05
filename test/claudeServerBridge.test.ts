@@ -15,7 +15,6 @@ import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
 import { createMainSessionFacts, UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
-import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
 import { PLAN_COMMAND_NAME, STOP_COMMAND_NAME } from "../src/commandText.ts"
 import {
@@ -56,7 +55,7 @@ function bridgeCall(
     commands,
     facts: createMainSessionFacts(),
     command: { projectDir: "/unused-by-this-test" },
-    readStatus: () => Promise.resolve(IDLE_STATUS_LINE),
+    readStatus: () => Promise.resolve(undefined),
   }
   return routeCall(
     context,

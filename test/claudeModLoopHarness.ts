@@ -13,7 +13,6 @@ import { type ModLoopExit, runModLoop } from "../src/claude/modLoop.ts"
 import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelivery.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
-import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import {
   BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
@@ -40,7 +39,7 @@ function settle(step: unknown): Promise<unknown> {
  * empty progress band reading (the band read asks the engine through host_command).
  */
 const STATUS_REFRESH_REPLIES: Readonly<Record<string, Json>> = {
-  [BRIDGE_STATUS_TOOL]: toolResult({ ok: true, statusLine: IDLE_STATUS_LINE }),
+  [BRIDGE_STATUS_TOOL]: toolResult({ ok: true, statusLine: null }),
   [BRIDGE_COMMAND_TOOL]: toolResult({ ok: true, text: "" }),
   [BRIDGE_HELLO_TOOL]: toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }),
 }

@@ -71,8 +71,11 @@ interface BridgeContext {
   readonly facts: MainSessionFactsStore
   /** Where a host_command runs: the directory the engine was launched in. */
   readonly command: CommandContext
-  /** Reads the one-line status the mod pins under the prompt; a rejection is shown as unavailable. */
-  readonly readStatus: () => Promise<string>
+  /**
+   * Reads the one-line status the mod pins under the prompt, undefined when there is no run to show;
+   * a rejection is answered as unavailable.
+   */
+  readonly readStatus: () => Promise<string | undefined>
 }
 
 /** The state a core tool call reads: the installed tools and this session's id and signal. */
@@ -148,16 +151,22 @@ function commandResult(context: BridgeContext, args: unknown): Promise<HostComma
 }
 
 /**
- * host_status: the queue's depth and the commands the core holds, plus the status line. A status
- * read that fails is answered as the unavailable line with its reason, never as a refusal, so the
- * mod still shows what the engine could not read.
+ * host_status: the queue's depth and the commands the core holds, plus the status line, null when
+ * there is no run to show. A status read that fails is answered with no line and the unavailable
+ * text with its reason, never as a refusal, so the mod can still record what the engine could not
+ * read.
  */
 async function statusResult(context: BridgeContext): Promise<HostStatusResult> {
   const queued = context.queue.status(context.commands.list())
-  const statusLine = await context
-    .readStatus()
-    .catch((error: unknown) => statusUnavailableLine(plainCauseText(error)))
-  return { ...queued, statusLine }
+  try {
+    return { ...queued, statusLine: (await context.readStatus()) ?? null }
+  } catch (error) {
+    return {
+      ...queued,
+      statusLine: null,
+      unavailable: statusUnavailableLine(plainCauseText(error)),
+    }
+  }
 }
 
 /** Runs one bridge call; past host_hello, the token is checked before any argument is parsed or state read. */

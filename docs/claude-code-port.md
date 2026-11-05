@@ -262,22 +262,29 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      A role is offered only the bridge tools its rules allow.
    - **Main session to engine.** The mod loops `host_poll` (a bounded long-poll
      under `HOST_REQUEST_TIMEOUT_MS`) and acknowledges with `host_reply`. The
-     engine queues main-session prompts as `report` payloads (the mod submits them,
-     starting a turn when idle and queuing otherwise) and notices as `notice`
-     payloads (transcript and toast, no turn). A queue refusal returns to the core
+     engine sorts main-session messages by their frame: a final report is a
+     `summary` payload (a system row in the conversation plus a toast, no turn), a
+     notice is a `notice` payload (a toast), a role milestone goes to the pane's
+     recent events and a `ui.refresh`, and planning decisions are a `question`
+     payload the mod asks in dialogs. Any other main-session prompt stays a `report`
+     payload, which the mod submits as a turn. A queue refusal returns to the core
      as that refusal. `host_facts` reports the main session's model and effort.
 
-7. **Reports and notices map to their exact semantics.**
-   - `Notifier.report` uses `$.prompt.submit` with `REPORT_FRAME`. It starts a
-     turn when the session is idle and queues otherwise, matching OpenCode's
-     `steer`/`queue`.
-   - `Notifier.notice` uses `$.ui.log` and a toast, which never starts a model
-     turn. This is stricter than today's synthetic message and still satisfies
+7. **Reports and notices never start a model turn.**
+   - `Notifier.report` (`REPORT_FRAME`) becomes a summary: `$.session.append`
+     adds it to the conversation as a system row the model does not read, with a
+     toast of its first line. If the append fails, the summary is written to the
+     transcript instead, so it is never lost.
+   - `Notifier.notice` is a toast, and a role milestone only goes to the pane's
+     recent events; both are kept among the recent events. This still satisfies
      "command refusals are host notices".
 8. **Commands split by whether they need the model.**
-   - `/makina-plan`, `/makina-implement` and `/makina-repair` are plugin
-     commands (markdown) that record the request in the main chat; the model
-     then calls the MCP tool, as today.
+   - `/makina-plan`, `/makina-implement` and `/makina-repair` are mod commands
+     that start the work directly through the core's direct workflows
+     (`MakinaHost.bindDirectWorkflows`), with no model turn. Each prints one
+     start line and, in an interactive session, opens the dashboard pane.
+     Planning decisions are asked in dialogs. The main model can still call the
+     same work through the MCP tools.
    - `/makina-init`, `/makina-stop`, `/makina-stop-plan`, `/makina-config`,
      the model pickers, `/makina-model-reset` and `/makina` are mod commands
      (`$.command.register` with `command.run` returning `{ text }`), so no
@@ -302,10 +309,10 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
     | OpenCode surface | Claude Code construct |
     | --- | --- |
     | `/makina` dashboard page | mod Pane (`$.ui.open`), keyboard-driven, with the same panels and keys |
-    | progress footer slot | AbovePrompt band plus `$.ui.status` |
+    | progress footer slot | AbovePrompt band plus `$.ui.status`, cleared when the session has no run |
     | `ui.dialog.confirm` (kill switch, dashboard stop) | `$.ui.ask` with two options |
-    | `ui.dialog.select` model and variant pickers | pane list picker; `$.ui.ask` caps at 4 options, so it is used only for the effort choice |
-    | `ui.dialog.prompt` (base branch, concurrency) | `$.ui.ask` "Other" free text, validated by the existing config editor |
+    | `ui.dialog.select` model and variant pickers | a picker per role on the `Makina settings` panel that bare `/makina-config` and bare `/makina-model` open |
+    | `ui.dialog.prompt` (base branch, concurrency) | a text field on the same panel, saved through the existing config editor |
     | `ui.toast` | `$.ui.toast` |
 
 11. **Stop maps onto process control.**
@@ -342,7 +349,8 @@ exports:
 - `hooks/hooks.json` with `{ "modules": ["../src/claude/register.ts"] }`, or a
   copy under `claude/` if module paths must stay inside the hooks folder
   (**spike**).
-- `commands/makina-{plan,implement,repair}.md`.
+- No markdown commands: every command, `/makina-plan`, `/makina-implement` and
+  `/makina-repair` included, is a mod command.
 
 State keeps using `makinaStateHome()`; `${CLAUDE_PLUGIN_DATA}` is not needed.
 `bun run deploy` names the committed snapshot in `env.CLAUDE_CODE_PLUGIN_DIRS` of
@@ -492,6 +500,6 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
    and the hook's marker never fired, so it would remove role enforcement. Blocker:
    Claude Code platform.
 
-Phases 4 and 5 are not part of Phase 3: the mod's commands, reports and stop
-surfaces, and the dashboard pane, progress band and pickers, remain to be built on
-the engine delivered here.
+The mod's commands, reports and stop surfaces, the dashboard pane, the progress
+band and the settings panel are built on this engine; the README's Claude Code
+sections describe how they behave.
