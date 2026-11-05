@@ -9,7 +9,8 @@ import {
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
-import { createPlanningBranch, savePlanningRecord } from "../src/planningBranch.ts"
+import { createPlanningBranch } from "../src/planningBranch.ts"
+import { savePlanningRecord } from "../src/planningRecords.ts"
 import { type CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   AUTO_RESUME_POLL_MS,

@@ -7,7 +7,8 @@ import { draftsDir, listDrafts } from "../src/drafts.ts"
 import { gitOk, shortOid } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { existingPlans } from "../src/planNumbers.ts"
-import { createPlanningBranch, savePlanningRecord } from "../src/planningBranch.ts"
+import { createPlanningBranch } from "../src/planningBranch.ts"
+import { savePlanningRecord } from "../src/planningRecords.ts"
 import {
   AUTHORING_TEST_TIMEOUT_MS,
   declarePreflight,

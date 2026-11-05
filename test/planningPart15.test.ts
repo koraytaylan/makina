@@ -9,18 +9,19 @@ import { revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
+import { approvePlanningBranch } from "../src/planningApproval.ts"
 import {
-  approvePlanningBranch,
   listPlanningRecords,
   planningRecordAtLocation,
   savePlanningRecord,
-} from "../src/planningBranch.ts"
+} from "../src/planningRecords.ts"
 import type { PlanBrief } from "../src/planningTypes.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { mathRepository } from "./planFixture.ts"
-import { PlanningApi, signal } from "./planningApi.ts"
+import { PlanningApi } from "./planningApi.ts"
+import { signal } from "./planningApiState.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 /** A well-formed object id that no fixture repository contains. */

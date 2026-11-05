@@ -7,7 +7,8 @@ import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
 import { existingPlans, parsePlanNumber } from "../src/planNumbers.ts"
-import { createPlanningBranch, listPlanningRecords } from "../src/planningBranch.ts"
+import { createPlanningBranch } from "../src/planningBranch.ts"
+import { listPlanningRecords } from "../src/planningRecords.ts"
 import {
   ARCHITECTURE,
   AUTHORING_TEST_TIMEOUT_MS,

@@ -5,7 +5,7 @@ import type { DashboardPlan } from "./dashboardTypes.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { isMissingFileError } from "./fsPath.ts"
 import { planDirectoryPattern } from "./patterns.ts"
-import { PLANNING_RECORD_EXTENSION } from "./planningBranch.ts"
+import { PLANNING_RECORD_EXTENSION } from "./planningRecords.ts"
 
 /** Entry identity and labels for a directory whose listing failed for a reason other than absence. */
 interface UnreadableDirectory {

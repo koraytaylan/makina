@@ -8,16 +8,16 @@ import { join } from "node:path"
 import { compareCodeUnits } from "../src/compare.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
+import { approvePlanningBranch } from "../src/planningApproval.ts"
+import { createPlanningBranch } from "../src/planningBranch.ts"
 import {
-  approvePlanningBranch,
-  createPlanningBranch,
   listPlanningRecords,
   PLANNING_RECORD_EXTENSION,
   planningDirectory,
   readPlanningRecord,
   savePlanningRecord,
   selectPlanningRecord,
-} from "../src/planningBranch.ts"
+} from "../src/planningRecords.ts"
 import type { PlanningRecord } from "../src/planningTypes.ts"
 import { reviewedBatch } from "./planFixture.ts"
 

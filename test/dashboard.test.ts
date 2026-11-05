@@ -4,11 +4,8 @@ import { dirname, join } from "node:path"
 import { loadDashboardPlans } from "../src/dashboard.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { gitOk } from "../src/git.ts"
-import {
-  createPlanningBranch,
-  planningDirectory,
-  savePlanningRecord,
-} from "../src/planningBranch.ts"
+import { createPlanningBranch } from "../src/planningBranch.ts"
+import { planningDirectory, savePlanningRecord } from "../src/planningRecords.ts"
 import { repoKey } from "../src/stateHome.ts"
 import { linkedCheckoutFixture, withDashboardState } from "./dashboardFixtures.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"

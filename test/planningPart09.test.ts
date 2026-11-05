@@ -4,14 +4,15 @@ import { join } from "node:path"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
-import { listPlanningRecords } from "../src/planningBranch.ts"
+import { listPlanningRecords } from "../src/planningRecords.ts"
 import { assertReviewEvidence } from "../src/planningReviewFormat.ts"
 import type { PlanBrief } from "../src/planningTypes.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { mathRepository } from "./planFixture.ts"
-import { EMPTY_PLANNING_REVIEW, PlanningApi, signal } from "./planningApi.ts"
+import { PlanningApi } from "./planningApi.ts"
+import { EMPTY_PLANNING_REVIEW, signal } from "./planningApiState.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 const roots: string[] = []

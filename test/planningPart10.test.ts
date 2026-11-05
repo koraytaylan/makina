@@ -6,13 +6,15 @@ import { gitOk } from "../src/git.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
-import { listPlanningRecords, numberPlanBriefs } from "../src/planningBranch.ts"
+import { numberPlanBriefs } from "../src/planningBriefs.ts"
+import { listPlanningRecords } from "../src/planningRecords.ts"
 import type { PlanBrief } from "../src/planningTypes.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { mathRepository } from "./planFixture.ts"
-import { PlanningApi, signal } from "./planningApi.ts"
+import { PlanningApi } from "./planningApi.ts"
+import { signal } from "./planningApiState.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 const worktreeEntryPattern = /^worktree /gmu

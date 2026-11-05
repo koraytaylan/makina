@@ -7,17 +7,16 @@ import { revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
-import {
-  approvePlanningBranch,
-  initialPlanningIssues,
-  listPlanningRecords,
-} from "../src/planningBranch.ts"
+import { approvePlanningBranch } from "../src/planningApproval.ts"
+import { listPlanningRecords } from "../src/planningRecords.ts"
 import type { PlanBrief } from "../src/planningTypes.ts"
+import { initialPlanningIssues } from "../src/planningValidation.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { mathRepository, taskFixture } from "./planFixture.ts"
-import { PlanningApi, signal } from "./planningApi.ts"
+import { PlanningApi } from "./planningApi.ts"
+import { signal } from "./planningApiState.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 const roots: string[] = []

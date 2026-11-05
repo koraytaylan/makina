@@ -9,14 +9,13 @@ import { dirname, join } from "node:path"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
+import { approvePlanningBranch } from "../src/planningApproval.ts"
+import { claimPlanningBranch, createPlanningBranch } from "../src/planningBranch.ts"
 import {
-  approvePlanningBranch,
-  claimPlanningBranch,
-  createPlanningBranch,
   listPlanningRecords,
   PLANNING_RECORD_EXTENSION,
   planningDirectory,
-} from "../src/planningBranch.ts"
+} from "../src/planningRecords.ts"
 import { assignEnv } from "./env.ts"
 import { scratchInto } from "./execution.ts"
 import { reviewedBatch } from "./planFixture.ts"

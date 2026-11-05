@@ -3,15 +3,13 @@ import { directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
-import {
-  createPlanningBranch,
-  savePlanningRecord,
-  validatePlanningRecord,
-} from "./planningBranch.ts"
+import { createPlanningBranch } from "./planningBranch.ts"
 import { integration, parallel } from "./planningIntegration.ts"
 import { authorPlan } from "./planningPass.ts"
+import { savePlanningRecord } from "./planningRecords.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanningRun } from "./planningTypes.ts"
+import { validatePlanningRecord } from "./planningValidation.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { ToolCalling } from "./types.ts"
 

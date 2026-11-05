@@ -7,13 +7,15 @@ import { statusClean } from "../src/gitStatus.ts"
 import { serializedWorktree } from "../src/gitWorktree.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
-import { listPlanningRecords, withApprovalCheckout } from "../src/planningBranch.ts"
+import { withApprovalCheckout } from "../src/planningApprovalChecks.ts"
+import { listPlanningRecords } from "../src/planningRecords.ts"
 import type { PlanBrief } from "../src/planningTypes.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { mathRepository } from "./planFixture.ts"
-import { PlanningApi, signal } from "./planningApi.ts"
+import { PlanningApi } from "./planningApi.ts"
+import { signal } from "./planningApiState.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 /** Long enough for an unserialized worktree add to have started running the approval work. */

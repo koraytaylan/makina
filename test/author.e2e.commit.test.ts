@@ -8,7 +8,7 @@ import { gitOk, shortOid } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
 import { validatePlan } from "../src/plan.ts"
 import { existingPlans } from "../src/planNumbers.ts"
-import { planningDirectory } from "../src/planningBranch.ts"
+import { planningDirectory } from "../src/planningRecords.ts"
 import {
   ARCHITECTURE,
   AUTHORING_TEST_TIMEOUT_MS,

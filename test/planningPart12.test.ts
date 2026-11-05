@@ -7,20 +7,21 @@ import { revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
+import { approvePlanningBranch } from "../src/planningApproval.ts"
+import { PlanningPool } from "../src/planningPool.ts"
 import {
-  approvePlanningBranch,
   listPlanningRecords,
-  sameDependencies,
   savePlanningRecord,
   selectPlanningRecord,
-} from "../src/planningBranch.ts"
-import { PlanningPool } from "../src/planningPool.ts"
+} from "../src/planningRecords.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
+import { sameDependencies } from "../src/planningValidation.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { mathRepository } from "./planFixture.ts"
-import { PlanningApi, signal } from "./planningApi.ts"
+import { PlanningApi } from "./planningApi.ts"
+import { signal } from "./planningApiState.ts"
 
 const TEST_TIMEOUT_MS = 30_000
 const SHA1_HEX_LENGTH = 40

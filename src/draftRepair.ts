@@ -10,13 +10,10 @@ import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { planDirectoryPattern } from "./patterns.ts"
 import { loadPlan } from "./plan.ts"
-import {
-  listPlanningRecords,
-  proveApprovalReadiness,
-  savePlanningRecord,
-  validatePlanningRecord,
-} from "./planningBranch.ts"
+import { proveApprovalReadiness } from "./planningApprovalChecks.ts"
+import { listPlanningRecords, savePlanningRecord } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
+import { validatePlanningRecord } from "./planningValidation.ts"
 import { planDirPath } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 

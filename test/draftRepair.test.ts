@@ -9,11 +9,8 @@ import {
   verifyDraftRepair,
 } from "../src/draftRepair.ts"
 import { revParse } from "../src/gitRepository.ts"
-import {
-  createPlanningBranch,
-  listPlanningRecords,
-  savePlanningRecord,
-} from "../src/planningBranch.ts"
+import { createPlanningBranch } from "../src/planningBranch.ts"
+import { listPlanningRecords, savePlanningRecord } from "../src/planningRecords.ts"
 import type { PlanBrief, PlanningRecord } from "../src/planningTypes.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
 import { completeReport } from "./developerReport.ts"

@@ -5,7 +5,7 @@ import { DEPENDS_ON_KEY, INVOKING_SESSION_ID_KEY, MERGED_AS_KEY } from "../src/e
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
-import { savePlanningRecord } from "../src/planningBranch.ts"
+import { savePlanningRecord } from "../src/planningRecords.ts"
 import type { PlanningRecord } from "../src/planningTypes.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import type { Plan, Task } from "../src/types.ts"

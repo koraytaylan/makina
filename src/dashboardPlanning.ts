@@ -15,7 +15,7 @@ import {
   planningDirectory,
   planningRecordBases,
   readPlanningRecord,
-} from "./planningBranch.ts"
+} from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { repositoryIdentity } from "./stateHome.ts"
 

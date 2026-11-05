@@ -9,12 +9,9 @@ import { revParse } from "./gitRepository.ts"
 import { PLAN_NUMBER_WIDTH } from "./patterns.ts"
 import { validatePlan } from "./plan.ts"
 import { existingPlans, nextPlanNumber, parsePlanNumber } from "./planNumbers.ts"
-import {
-  listPlanningRecords,
-  proveApprovalReadiness,
-  reservedPlanNames,
-  withApprovalCheckout,
-} from "./planningBranch.ts"
+import { proveApprovalReadiness, withApprovalCheckout } from "./planningApprovalChecks.ts"
+import { reservedPlanNames } from "./planningBriefs.ts"
+import { listPlanningRecords } from "./planningRecords.ts"
 import { relativeInside } from "./planPaths.ts"
 
 /** Where a validated legacy draft is copied and committed in the user's checkout. */
