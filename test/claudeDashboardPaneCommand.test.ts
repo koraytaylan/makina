@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
@@ -33,6 +33,9 @@ import { pinHermeticGitIdentity } from "./init.ts"
 pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-dashboard-pane-")
+
+// The run-event ring is process-wide, and other suites in the same process leave events in it.
+beforeEach(clearRunEvents)
 
 /** The session the planning-phase test asks for its pane as. */
 const PANE_SESSION_ID = "ses_pane"
