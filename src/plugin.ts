@@ -33,10 +33,13 @@ function chatWorkflows(host: MakinaHost, log: Log) {
   const chatSessions = new Set<string>()
   const tracking = trackingInto(chatSessions)
   const repairs = new RepairAgents(
-    host.sessions.api,
-    host.modelExists,
+    {
+      api: host.sessions.api,
+      modelExists: host.modelExists,
+      toolCalling: toolCallingOf(host),
+      drivesStages: host.drivesStages,
+    },
     tracking,
-    toolCallingOf(host),
   )
   const planning = new Planning(host.sessions.api, host.modelExists, log, {
     toolCalling: toolCallingOf(host),
@@ -58,6 +61,26 @@ function chatWorkflows(host: MakinaHost, log: Log) {
   }
 }
 
+/** Bind what the tools, commands and auto-resume of one plugin instance run through. */
+function pluginWorkflows(
+  host: MakinaHost,
+  chat: Pick<PluginWorkflows, "repairs" | "planning">,
+  lifetime: PluginLifetime,
+  log: Log,
+): PluginWorkflows {
+  return {
+    api: host.sessions.api,
+    log,
+    modelExists: host.modelExists,
+    repairs: chat.repairs,
+    planning: chat.planning,
+    lifetime,
+    keepRunLocationLoaded: host.keepRunLocationLoaded,
+    toolCalling: toolCallingOf(host),
+    drivesStages: host.drivesStages,
+  }
+}
+
 /** Interrupts each session still recorded after its owner's teardown; a session its finish released is gone. */
 function interruptLiveSessions(api: SessionApi, sessions: Set<string>, log: Log): Promise<void> {
   return Promise.all(
@@ -73,24 +96,14 @@ async function startMakina(
   host: MakinaHost,
   options: MakinaSetupOptions = {},
 ): Promise<() => Promise<void>> {
-  const { sessions, modelExists } = host
-  const { api } = sessions
+  const { sessions } = host
   setHostConcurrencyCeiling(host.concurrencyCeiling)
   const { autoResumeLockWait = DEFAULT_LOCK_WAIT } = options
   const log: Log = options.log ?? appendDiagnostic
   const chat = chatWorkflows(host, log)
   // Unload aborts pending admissions and deferred auto-resume waits, then waits for them.
   const lifetime = new PluginLifetime()
-  const workflows: PluginWorkflows = {
-    api,
-    log,
-    modelExists,
-    repairs: chat.repairs,
-    planning: chat.planning,
-    lifetime,
-    keepRunLocationLoaded: host.keepRunLocationLoaded,
-    toolCalling: toolCallingOf(host),
-  }
+  const workflows = pluginWorkflows(host, chat, lifetime, log)
   let registered: Awaited<ReturnType<typeof registerWorkflows>>
   try {
     registered = await registerWorkflows(host, workflows)

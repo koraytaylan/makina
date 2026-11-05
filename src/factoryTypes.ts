@@ -18,7 +18,13 @@ interface FactoryDeps {
   toolCalling: ToolCalling
   /** Present only in the host-owned execution context of one task. */
   taskOrchestrator?: TaskOrchestrator
-  /** Cancellation of the currently executing task-orchestrator tool. */
+  /** The host drives each task's stages itself: no coordinator session, and no orchestrator model. */
+  drivesStages?: true
+  /** The task id, in the task-scoped copy of a run whose host drives its stages. */
+  drivenTask?: string
+  /** Receives each stage a host-driven task enters, then its outcome. */
+  onTaskStage?: (event: TaskStageEvent) => void
+  /** Cancellation of the running task stage: the task tool call, or the host's stage drive. */
   taskSignal?: AbortSignal
   /** Run cancellation: dashboard stop, plugin unload, or caller interruption. */
   signal?: AbortSignal
@@ -35,6 +41,15 @@ interface FactoryDeps {
    * the host silently substitute an arbitrary model from the catalog.
    */
   modelExists?: ReadinessModelLookup
+}
+
+/** One stage a host-driven task reached; `note` qualifies it, as a retry or round count does. */
+interface TaskStageEvent {
+  plan: string
+  task: string
+  stage: string
+  note?: string
+  at: number
 }
 
 /** Task-level success or failure returned to the scheduler with a reportable explanation. */
@@ -186,4 +201,5 @@ export type {
   TaskPoolState,
   TaskRunContext,
   TaskRunOptions,
+  TaskStageEvent,
 }

@@ -1,4 +1,4 @@
-/** One task's run under its task orchestrator: coordinator start and replacement, and the task's verified outcome. */
+/** One task's run under its task orchestrator or its host's own stage drive: coordinator start and replacement, and the task's verified outcome. */
 import { join } from "node:path"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -32,6 +32,7 @@ import {
 import { finishTaskOrchestrator } from "./taskOrchestratorReport.ts"
 import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
 import { prepareTask } from "./taskPrepare.ts"
+import { driveHostStages, finishHostStages } from "./taskStages.ts"
 import { removeDeveloper } from "./taskWorker.ts"
 
 /** One task through develop → gates → review → land within its retry and merge budgets. */
@@ -45,7 +46,7 @@ async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<Task
   let summary = "Task orchestration could not finish."
   const orchestration: { driven?: boolean } = {}
   try {
-    const result = await driveFreshOrchestrators(context, orchestration)
+    const result = await driveTask(context, orchestration)
     if (result.cleanupError !== undefined) {
       // A verified failure keeps its recorded cause; only a landed task fails closed below.
       if (result.outcome.ok || context.tstate.stage !== "failed") {
@@ -88,8 +89,25 @@ async function runTask(deps: FactoryDeps, options: TaskRunOptions): Promise<Task
         }
         await finishTaskOrchestrator(context.deps.taskOrchestrator, outcome, summary)
       }
+      await finishHostStages(context, outcome)
     }
   }
+}
+
+/**
+ * Drive the task to a verified outcome: through the host's own stages, with its role children
+ * parented on the invoking chat, or through a coordinator.
+ */
+function driveTask(
+  context: TaskRunContext,
+  orchestration: { driven?: boolean },
+): Promise<TaskDriveResult> {
+  if (!context.deps.drivesStages) {
+    return driveFreshOrchestrators(context, orchestration)
+  }
+  context.deps = { ...context.deps, drivenTask: context.task.id }
+  const signal = context.deps.signal ?? new AbortController().signal
+  return driveHostStages(createTaskDriver(context), signal)
 }
 
 /**

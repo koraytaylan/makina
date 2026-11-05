@@ -1,6 +1,7 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdir, mkdtemp } from "node:fs/promises"
 import { join } from "node:path"
+import { readAutoResumeMarker } from "../src/backgroundRun.ts"
 import { acquireSelfRepairLock } from "../src/checkpointLock.ts"
 import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import type { DirectWorkflows } from "../src/directWorkflows.ts"
@@ -10,7 +11,8 @@ import { startMakina } from "../src/plugin.ts"
 import type { MakinaHost } from "../src/pluginContract.ts"
 import { REPORT_FRAME } from "../src/sessionActivity.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
+import { CommandSessions, REPAIR_ORCHESTRATOR_TITLE, RESULT_SLUG } from "./commandSessions.ts"
+import { completeReport } from "./developerReport.ts"
 import { removeFixtures } from "./execution.ts"
 import { neutralView } from "./neutralSession.ts"
 import { mathRepository } from "./planFixture.ts"
@@ -23,6 +25,8 @@ import {
   repository,
   root,
 } from "./pluginImplementationHarness.ts"
+import { eventually, unloadFixtureRun } from "./pluginImplementationScenarios.ts"
+import { ACCEPT_REPAIR } from "./repairSessionHarness.ts"
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 const planningRoots: string[] = []
@@ -32,12 +36,17 @@ afterEach(async () => {
 })
 
 /** A plugin instance over `api` whose host binds the direct workflows, recording each unbind. */
-async function directInstance(api: SessionApi, directory: string) {
+async function directInstance(
+  api: SessionApi,
+  directory: string,
+  capabilities: Partial<MakinaHost> = {},
+) {
   const { host, tools } = makinaHost(api, directory)
   const bound: DirectWorkflows[] = []
   const events: string[] = []
   const unload = await startMakina({
     ...host,
+    ...capabilities,
     bindDirectWorkflows: (workflows) => {
       bound.push(workflows)
       return () => {
@@ -182,4 +191,62 @@ test("a failed direct binding removes the installed tools and fails the setup", 
   }
   await expect(startMakina(failing)).rejects.toThrow("binding unavailable")
   expect(tools.size).toBe(0)
+})
+
+const HOST_DRIVEN = { toolCalling: "direct", drivesStages: true } as const
+const TASK_ORCHESTRATOR_TITLE = "Task orchestrator"
+
+/** Role children a host that drives its stages must never create: coordinators, or any child off the conversation. */
+function strayRoles(api: CommandSessions): Record<string, unknown>[] {
+  return api.children.filter(
+    (child) =>
+      child.parentID !== "parent" ||
+      [TASK_ORCHESTRATOR_TITLE, REPAIR_ORCHESTRATOR_TITLE].some((title) =>
+        String(child.title).startsWith(title),
+      ),
+  )
+}
+
+test("a host that drives its stages implements a plan with no coordinator and no task tool call", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const { direct } = await directInstance(neutralView(api), root, HOST_DRIVEN)
+  const started = await direct.startImplementation({ sessionId: "parent", plan: "1" })
+  expect(started.started).toBe(true)
+  await api.waitForReportContaining("completed: plan 0001-result")
+  expect(api.children.length).toBeGreaterThan(0)
+  expect(strayRoles(api)).toEqual([])
+})
+
+test("a host that drives its stages resumes an unloaded run with no coordinator", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const first = await directInstance(neutralView(api), root, HOST_DRIVEN)
+  api.onDevelop = unloadFixtureRun
+  await first.direct.startImplementation({ sessionId: "parent", plan: "1" })
+  expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) !== undefined)).toBe(true)
+  await first.dispose()
+  api.onDevelop = undefined
+  await directInstance(neutralView(api), root, HOST_DRIVEN)
+  await api.waitForReportContaining("completed: plan 0001-result")
+  expect(strayRoles(api)).toEqual([])
+})
+
+test("a host that drives its stages repairs with no coordinator and reports the verified outcome", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const { direct } = await directInstance(neutralView(api), root, HOST_DRIVEN)
+  api.repairWorker = (role) => {
+    if (role === "reviewer") {
+      return Promise.resolve(
+        JSON.stringify({ ...JSON.parse(ACCEPT_REPAIR), targets: [RESULT_SLUG] }),
+      )
+    }
+    return Promise.resolve(completeReport("Repaired"))
+  }
+  const started = await direct.startRepair({ sessionId: "parent", target: RESULT_SLUG })
+  expect(started.started).toBe(true)
+  const report = await api.waitForReportContaining("independently verified")
+  expect(report).toContain("Targeted plans repaired")
+  expect(strayRoles(api)).toEqual([])
 })

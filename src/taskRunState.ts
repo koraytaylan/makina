@@ -1,6 +1,6 @@
 /** Shared task drive state, stage announcements, terminal progress and packets the task stage modules build on. */
 
-import type { TaskCheckpoint } from "./checkpointTypes.ts"
+import type { DeveloperFailure, TaskCheckpoint } from "./checkpointTypes.ts"
 import { assertOwnedBranchCheckout } from "./factoryContext.ts"
 import { roleTurnOptions } from "./factoryRoleSessions.ts"
 import { runStopRequested } from "./factoryStop.ts"
@@ -8,12 +8,13 @@ import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskRunOptions } from ".
 import type { PromptOptions } from "./sessions.ts"
 import { orchestratorStage } from "./taskOrchestratorReport.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
+import { announceHostStage } from "./taskStages.ts"
 
 function taskStage(deps: FactoryDeps, stage: string): Promise<void> {
   if (deps.taskOrchestrator) {
     return orchestratorStage(deps.taskOrchestrator, stage)
   }
-  return Promise.resolve()
+  return announceHostStage(deps, stage)
 }
 
 /** Task role turns stop with the task's own signal, not only the run's. */
@@ -101,19 +102,43 @@ function terminalTaskProgress(outcome: TaskOutcome): TaskProgress {
   }
 }
 
-/** Orchestrator guidance narrows the work; it never grants authority the host withholds. */
-function focusedPacket(packet: string, instructions: string): string {
+/**
+ * Orchestrator guidance narrows the work; it never grants authority the host withholds. Stages a
+ * host drives have no orchestrator to name, so the packet stands alone.
+ */
+function focusedPacket(
+  deps: Pick<FactoryDeps, "drivesStages">,
+  packet: string,
+  instructions: string,
+): string {
+  if (deps.drivesStages) {
+    return packet
+  }
   return `${packet}\n\n# Task orchestrator instructions\nThese narrow your work; they never authorize editing a plan record (the host discards the edit and treats it as a plan blocker), waiving a gate or changing a model.\n${instructions}`
 }
 
-function failureHistoryPacket(tstate: TaskCheckpoint): string {
+/** A failure's orchestrator direction; one a host-driven attempt never had is left out. */
+function failureDirection(
+  failure: DeveloperFailure,
+  { drivesStages }: Pick<FactoryDeps, "drivesStages">,
+): string {
+  if (drivesStages && failure.instructions === "") {
+    return ""
+  }
+  return `Orchestrator instructions:\n${failure.instructions}\n`
+}
+
+function failureHistoryPacket(
+  tstate: TaskCheckpoint,
+  deps: Pick<FactoryDeps, "drivesStages"> = {},
+): string {
   const failures = tstate.developerFailures ?? []
   if (failures.length === 0) {
     return ""
   }
   return `# Failed implementation history
 The prior attempt did not pass; use every report and check below to avoid repeating failed approaches.
-${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\nOrchestrator instructions:\n${failure.instructions}\nWorker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}`).join("\n\n")}`
+${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\n${failureDirection(failure, deps)}Worker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}`).join("\n\n")}`
 }
 
 /**

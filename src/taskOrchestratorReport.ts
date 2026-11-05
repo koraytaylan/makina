@@ -48,4 +48,4 @@ async function finishTaskOrchestrator(
   )
 }
 
-export { finishTaskOrchestrator, orchestratorStage }
+export { finishTaskOrchestrator, orchestratorStage, outcomeStage }

@@ -1,4 +1,4 @@
-/** Repair admission: settle a run's settings, pinned models and host-owned scope, then spawn its coordinator. */
+/** Repair admission: settle a run's settings, pinned models and host-owned scope, then spawn any coordinator. */
 import { loadFactoryConfig } from "./config.ts"
 import { draftRepairScope } from "./draftRepair.ts"
 import { asRefusal } from "./errorMessage.ts"
@@ -16,22 +16,36 @@ import type { SessionApi } from "./sessions.ts"
 
 const ROLES = ["orchestrator", "architect"] as const satisfies readonly RepairModelRole[]
 
+/** A host that drives its own stages runs no coordinator, so it pins no orchestrator model. */
+const HOST_DRIVEN_ROLES = ["architect"] as const satisfies readonly RepairModelRole[]
+
 /**
- * Settle `run`'s settings, models, scope and spawn options, then spawn its coordinator under
- * `parentId`; a run cancelled meanwhile finishes the coordinator again before rethrowing.
+ * Settle `run`'s settings, models and scope. Unless the host drives its stages, then settle the
+ * coordinator's spawn options and spawn it under `parentId`; a run cancelled meanwhile finishes
+ * the coordinator again before rethrowing.
  * @throws {Error} When the scope is refused (recorded durably), or the run was cancelled.
  */
 async function admitRepairRun(
-  deps: { readonly api: SessionApi; readonly modelExists: ReadinessModelLookup },
+  deps: {
+    readonly api: SessionApi
+    readonly modelExists: ReadinessModelLookup
+    readonly drivesStages?: true
+  },
   parentId: string,
   run: RepairRun,
 ): Promise<void> {
   const config = await loadFactoryConfig(run.root)
+  let roles: readonly RepairModelRole[]
+  if (deps.drivesStages) {
+    roles = HOST_DRIVEN_ROLES
+  } else {
+    roles = ROLES
+  }
   // Review passes run on the architect model; the factory reviewer override does not apply.
   const models = await resolveRoleModels({
     api: deps.api,
     sessionId: parentId,
-    roles: ROLES,
+    roles,
     overrides: config.models,
     available: (model) => deps.modelExists(model, run.root, run.cancellation.signal),
   })
@@ -52,6 +66,10 @@ async function admitRepairRun(
     run.toolchains = await repairToolchains(checkoutOf(run), run.targets)
   } catch (error) {
     throw await refusedRepairWithRecord(run.root, { request: run.prompt.text }, error)
+  }
+  if (deps.drivesStages) {
+    run.cancellation.signal.throwIfAborted()
+    return
   }
   run.spawn = {
     [PARENT_ID_KEY]: parentId,

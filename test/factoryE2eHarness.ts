@@ -115,6 +115,9 @@ export async function harness(
     packetProofs?: boolean
     modelExists?: FactoryDeps["modelExists"]
     signal?: AbortSignal
+    /** Run as a host that drives its own task stages, with no coordinator. */
+    drivesStages?: true
+    onTaskStage?: FactoryDeps["onTaskStage"]
     /** Adjust the loaded plan in memory before the run sees it. */
     editPlan?: (plan: Plan) => void
   } = {},
@@ -153,6 +156,8 @@ export async function harness(
         log: (text) => logs.push(text),
         modelExists: options.modelExists,
         signal: options.signal,
+        drivesStages: options.drivesStages,
+        onTaskStage: options.onTaskStage,
       }),
   }
 }

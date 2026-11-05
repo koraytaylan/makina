@@ -81,6 +81,11 @@ interface MakinaHost {
    * prompt role sessions sets this false, so it never takes over a run it cannot drive; undefined means true.
    */
   readonly resumesSavedRuns?: boolean
+  /**
+   * This direct-calling host drives task and repair stages itself, with no coordinator model: the
+   * core advances each driver in a loop. Absent, a coordinator session drives them.
+   */
+  readonly drivesStages?: true
   /** The most concurrent subagents the host runs; `concurrency` above it is refused. Absent means no ceiling. */
   readonly concurrencyCeiling?: number
   /**
@@ -111,6 +116,8 @@ interface PluginWorkflows {
   keepRunLocationLoaded: MakinaHost["keepRunLocationLoaded"]
   /** How the host's model calls the core tools, which shapes the advice the run notices give. */
   toolCalling: ToolCalling
+  /** The host's own stage drive, bound to every run. */
+  drivesStages: MakinaHost["drivesStages"]
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -133,7 +140,14 @@ interface MakinaSetupOptions {
 
 type AutoResumeScope = Pick<
   PluginWorkflows,
-  "api" | "modelExists" | "log" | "lifetime" | "repairs" | "keepRunLocationLoaded" | "toolCalling"
+  | "api"
+  | "modelExists"
+  | "log"
+  | "lifetime"
+  | "repairs"
+  | "keepRunLocationLoaded"
+  | "toolCalling"
+  | "drivesStages"
 > & {
   /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
   directory: string | undefined

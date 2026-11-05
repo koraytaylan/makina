@@ -29,7 +29,7 @@ import {
 } from "./taskRunState.ts"
 import { implementationRole, removeDeveloper } from "./taskWorker.ts"
 
-/** Only the task-orchestrator's native tool invokes these transitions; the main scheduler waits. */
+/** Only the task-orchestrator's native tool or the host's own stage drive invokes these transitions; the main scheduler waits. */
 function createTaskDriver(context: TaskRunContext): TaskDriver {
   const state: TaskDriveState = {
     context,

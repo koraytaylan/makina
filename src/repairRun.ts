@@ -1,8 +1,8 @@
-/** One admitted repair's state: its request, coordinator, settled inputs, tracking and cancellation. */
+/** One admitted repair's state: its request, any coordinator, settled inputs, tracking and cancellation. */
 import type { TrackedSessionDeps } from "./factoryRoleSessions.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import type { RepairDriver } from "./repairDriver.ts"
-import type { RepairModelRole } from "./repairRoles.ts"
+import type { RepairModels } from "./repairRoles.ts"
 import type { CommandRequest, SessionApi, SpawnOptions } from "./sessions.ts"
 import type { FactoryConfig } from "./types.ts"
 
@@ -17,23 +17,32 @@ interface RepairRun {
   prompt: CommandRequest["prompt"]
   tracking: RepairTracking
   config?: FactoryConfig
-  models?: Record<RepairModelRole, string>
+  models?: RepairModels
   /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
   targets?: string[]
   /** The unapproved planning batch repaired in place of published plans, fixed at admission. */
   draft?: PlanningRecord
   /** The toolchains every repair role's shell keeps: the targets' declared ones, fixed at admission. */
   toolchains?: string[]
+  /** The coordinator's spawn; a repair whose host drives its stages has none, and no `child`. */
   spawn?: SpawnOptions
   driver?: RepairDriver
 }
 
-/** A run whose admission settled every input the orchestration loop needs. */
-type AdmittedRun = RepairRun & Required<Pick<RepairRun, "config" | "models" | "spawn" | "targets">>
+/** A run whose admission settled every input its repair driver needs. */
+type AdmittedRun = RepairRun & Required<Pick<RepairRun, "config" | "models" | "targets">>
 
-/** Whether admission settled every orchestration input of `run`. */
+/** An admitted run with a live coordinator session to drive it. */
+type CoordinatedRun = AdmittedRun & Required<Pick<RepairRun, "child" | "spawn">>
+
+/** Whether admission settled every driver input of `run`. */
 function admitted(run: RepairRun | undefined): run is AdmittedRun {
-  return Boolean(run?.config && run.models && run.spawn && run.targets)
+  return Boolean(run?.config && run.models && run.targets)
+}
+
+/** Whether a coordinator session drives `run`. */
+function coordinated(run: AdmittedRun): run is CoordinatedRun {
+  return Boolean(run.child && run.spawn)
 }
 
 /** The checkout repair roles work in: the planning batch's own checkout, else the invoking root. */
@@ -46,5 +55,5 @@ function repairRunDeps(api: SessionApi, run: RepairRun): TrackedSessionDeps {
   return { api, ...run.tracking }
 }
 
-export type { AdmittedRun, RepairRun, RepairTracking }
-export { admitted, checkoutOf, repairRunDeps }
+export type { AdmittedRun, CoordinatedRun, RepairRun, RepairTracking }
+export { admitted, checkoutOf, coordinated, repairRunDeps }

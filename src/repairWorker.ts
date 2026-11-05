@@ -29,11 +29,21 @@ interface RepairWorkerContext {
   readonly gates: Gate[]
   /** The toolchains the worker's shell keeps; absent keeps every home toolchain. */
   readonly toolchains?: readonly string[]
+  /** No coordinator drives this repair, so the prompt carries no focus section. */
+  readonly drivesStages?: true
   readonly brief: string
   readonly turns: PromptOptions
   readonly history: readonly string[]
   readonly report: string | undefined
   readonly children: Set<string>
+}
+
+/** The coordinator's focus for one worker prompt; a repair the host drives has none. */
+function focusSection(context: RepairWorkerContext, instructions: string): string {
+  if (context.drivesStages) {
+    return ""
+  }
+  return `# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n`
 }
 
 /** Run one tracked worker turn and return its (possibly format-corrected) reply. */
@@ -62,7 +72,7 @@ async function runRepairWorker(
       const reply = await promptAndExtract(
         deps.api,
         id,
-        `${brief}\n\n# Accumulated failure history\n${context.history.join("\n\n") || "None."}\n\n# Latest worker report\n${context.report ?? "None."}\n\n# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n${roleContract(role)}`,
+        `${brief}\n\n# Accumulated failure history\n${context.history.join("\n\n") || "None."}\n\n# Latest worker report\n${context.report ?? "None."}\n\n${focusSection(context, instructions)}${roleContract(role)}`,
         { ...turns, signal },
       )
       return await correctRepairReport(context, { id, role }, reply, signal)

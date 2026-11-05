@@ -14,6 +14,9 @@ type RepairRole = "orchestrator" | "reviewer" | "architect"
  */
 type RepairModelRole = "orchestrator" | "architect"
 
+/** A run's pinned repair models; a repair whose host drives its stages pins no orchestrator. */
+type RepairModels = Partial<Record<RepairModelRole, string>> & { architect: string }
+
 /**
  * Repair coordinators may only read and call makina_task to delegate: every action is denied
  * first, then read-only inspection and the host tool wrapper that carries makina_task are
@@ -71,5 +74,5 @@ Architect output schema: {"status":"COMPLETE"|"FAILED","summary":"targeted plans
 Return only JSON with status (COMPLETE or FAILED), summary (targeted plans, actual changes, commits, original refusal check and proof results), attempted (nonempty list of approaches/commands), reason (empty only for COMPLETE), and failed (nonempty failed proofs/blockers for FAILED, otherwise []); COMPLETE is only a worker claim and must still pass independent review.`
 }
 
-export type { RepairModelRole, RepairRole }
+export type { RepairModelRole, RepairModels, RepairRole }
 export { repairPermissions, roleContract }

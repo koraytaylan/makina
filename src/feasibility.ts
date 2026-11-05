@@ -19,6 +19,8 @@ interface RepairFeasibilityOptions {
   readonly signal?: AbortSignal
   readonly modelExists?: ReadinessModelLookup
   readonly modelGrammar: ModelGrammar
+  /** The host drives its stages, so the configured model check leaves out the orchestrator. */
+  readonly drivesStages?: true
 }
 
 /**
@@ -32,7 +34,7 @@ interface RepairFeasibilityOptions {
 async function verifyRepairFeasibility(
   root: string,
   slug: string,
-  { signal, modelExists, modelGrammar }: RepairFeasibilityOptions,
+  { signal, modelExists, modelGrammar, drivesStages }: RepairFeasibilityOptions,
 ): Promise<string[]> {
   const plan = await loadPlan(planDirPath(root, slug))
   const waiting = await unfinishedDependencyEvidence(root, plan.slug, plan.dependsOn)
@@ -47,6 +49,7 @@ async function verifyRepairFeasibility(
       signal,
       modelExists,
       modelGrammar,
+      drivesStages,
       requireFeasibilityForSavedRun: true,
     })
     if (outcome.kind === "refused") {

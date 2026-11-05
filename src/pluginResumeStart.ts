@@ -92,10 +92,10 @@ async function startResumedRun(
   checkpoint: ResumableCheckpoint,
   priorAttempts: number,
 ): Promise<Extract<ResumeOutcome, "started" | "refused" | "abandoned">> {
-  const { api, log, root, slug, toolCalling } = input
+  const { api, log, root, slug, toolCalling, drivesStages } = input
   const { [INVOKING_SESSION_ID_KEY]: invokingSessionId } = checkpoint
   const dependencies = await runDependencies(
-    { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId, toolCalling },
+    { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId, toolCalling, drivesStages },
     checkpoint.planDir,
   )
   if (checkpoint.phase === "failed") {

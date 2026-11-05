@@ -10,7 +10,7 @@ import type { PlanningRecord } from "./planningTypes.ts"
 import { RepairLedger } from "./repairLedger.ts"
 import { recoverRepairBaselines, verifyRepairTargets } from "./repairProofs.ts"
 import { INVALID_REPAIR_REPORT, judgeReview } from "./repairReview.ts"
-import type { RepairModelRole } from "./repairRoles.ts"
+import type { RepairModels } from "./repairRoles.ts"
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
 import { taskRoleApi } from "./sessionActivity.ts"
@@ -25,7 +25,7 @@ interface RepairDriverOptions {
   parentId: string
   brief: string
   config: FactoryConfig
-  models: Record<RepairModelRole, string>
+  models: RepairModels
   turns: PromptOptions
   modelExists?: ReadinessModelLookup
   /**
@@ -44,6 +44,11 @@ interface RepairDriverOptions {
   toolchains?: readonly string[]
   /** Records each worker this driver spawns, so a stop interrupts it immediately; absent records nothing. */
   tracking?: Omit<TrackedSessionDeps, "api">
+  /**
+   * The host drives this repair with no coordinator: `parentId` is the invoking conversation,
+   * which keeps the role milestones a coordinator never sees.
+   */
+  drivesStages?: true
 }
 
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
@@ -65,7 +70,11 @@ class RepairDriver implements TaskDriver {
   constructor(options: RepairDriverOptions) {
     this.options = options
     this.required = [...new Set(options.requiredTargets)]
-    this.api = taskRoleApi(options.api, options.parentId)
+    if (options.drivesStages) {
+      this.api = options.api
+    } else {
+      this.api = taskRoleApi(options.api, options.parentId)
+    }
     this.ledger = new RepairLedger(options.config)
   }
 
@@ -74,7 +83,7 @@ class RepairDriver implements TaskDriver {
     return this.options.draft?.directory ?? this.options.root
   }
 
-  /** Only the bound orchestrator advances workers; success requires a fresh, unchanged review snapshot. */
+  /** Only the bound orchestrator or the host's stage drive advances workers; success requires a fresh, unchanged review snapshot. */
   async advance(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
     if (this.ledger.terminal) {
       return this.ledger.terminal
@@ -256,6 +265,7 @@ class RepairDriver implements TaskDriver {
       model: models.architect,
       gates: config.gates,
       toolchains: this.options.toolchains,
+      drivesStages: this.options.drivesStages,
       brief,
       turns,
       history: this.ledger.history,

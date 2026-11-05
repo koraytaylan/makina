@@ -26,8 +26,10 @@ async function advanceTaskImplementation(
   state: TaskDriveState,
   instructions: string,
 ): Promise<TaskProgress> {
+  const { context } = state
   const prompt = focusedPacket(
-    `${implementationBrief(state.context)}\n\n${failureHistoryPacket(state.context.tstate)}`,
+    context.deps,
+    `${implementationBrief(context)}\n\n${failureHistoryPacket(context.tstate, context.deps)}`,
     instructions,
   )
   const turn = await implementationTurn(state, prompt, instructions)

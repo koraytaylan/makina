@@ -240,7 +240,11 @@ function taskReviewPacket(context: TaskRunContext, diff: string, instructions: s
   const evidence =
     context.gatesOutput ||
     "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when."
-  return focusedPacket(`${packet}\n\n# Host task gate evidence\n${evidence}`, instructions)
+  return focusedPacket(
+    context.deps,
+    `${packet}\n\n# Host task gate evidence\n${evidence}`,
+    instructions,
+  )
 }
 
 function rejectionChecklist(verdict: Verdict): string {

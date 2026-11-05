@@ -7,7 +7,6 @@ import {
 } from "./backgroundRun.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
-import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { type FactoryStart, startFactory } from "./factory.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
@@ -25,12 +24,15 @@ import type { FactoryConfig, Plan } from "./types.ts"
  * @throws {Error} A `refused:` error for every {@link loadRunTarget} failure.
  */
 async function runDependencies(
-  context: Pick<RunDependencies, "api" | "log" | "root" | "invokingSessionID" | "toolCalling">,
+  context: Pick<
+    RunDependencies,
+    "api" | "log" | "root" | "invokingSessionID" | "toolCalling" | "drivesStages"
+  >,
   planArg: string,
 ): Promise<RunDependencies> {
-  const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId, toolCalling } = context
+  const { root } = context
   const { plan, config } = await loadRunTarget(root, planArg)
-  return { api, root, plan, config, [INVOKING_SESSION_ID_KEY]: invokingSessionId, log, toolCalling }
+  return { ...context, plan, config }
 }
 
 /** Result of {@link admitBackgroundRun}; a started or cancelled-but-admitted run is already tracked. */

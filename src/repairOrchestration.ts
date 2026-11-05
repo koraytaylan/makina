@@ -5,7 +5,7 @@ import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import { repairPacket } from "./promptsRepair.ts"
 import { codeModeCallRule, ruleLine } from "./promptsRules.ts"
 import { RepairDriver } from "./repairDriver.ts"
-import { type AdmittedRun, checkoutOf } from "./repairRun.ts"
+import { type AdmittedRun, type CoordinatedRun, checkoutOf } from "./repairRun.ts"
 import type { SessionApi } from "./sessions.ts"
 import { TASK_ACTION, type TaskOrchestrator, type TaskProgress } from "./taskOrchestratorTypes.ts"
 import type { ToolCalling } from "./types.ts"
@@ -71,14 +71,15 @@ interface RepairOrchestrationDeps {
   readonly api: SessionApi
   readonly modelExists: ReadinessModelLookup
   readonly toolCalling: ToolCalling
+  readonly drivesStages?: true
 }
 
-/** Bind this run's host repair driver and the coordinator loop that advances its coordinator `child`. */
-function bindRepairOrchestration(
+/** Bind this run's host repair driver, its workers parented on `parentId`. */
+function bindRepairDriver(
   deps: RepairOrchestrationDeps,
   run: AdmittedRun,
-  { parentId, child, signal }: { parentId: string; child: string; signal: AbortSignal },
-): { driver: RepairDriver; task: TaskOrchestrator } {
+  { parentId, signal }: { parentId: string; signal: AbortSignal },
+) {
   const packet = repairPacket({
     root: checkoutOf(run),
     instructions: commandArgument(run.prompt.text, repairCommandPrefixPattern),
@@ -100,7 +101,7 @@ function bindRepairOrchestration(
   const driver = new RepairDriver({
     api: deps.api,
     root: run.root,
-    parentId: child,
+    parentId,
     brief,
     config: run.config,
     models: run.models,
@@ -110,8 +111,23 @@ function bindRepairOrchestration(
     draft: run.draft,
     toolchains: run.toolchains,
     tracking: run.tracking,
+    drivesStages: deps.drivesStages,
   })
   run.driver = driver
+  return { driver, packet, notice, brief, turns }
+}
+
+/** Bind this run's host repair driver and the coordinator loop that advances its coordinator. */
+function bindRepairOrchestration(
+  deps: RepairOrchestrationDeps,
+  run: CoordinatedRun,
+  { parentId, signal }: { parentId: string; signal: AbortSignal },
+): { driver: RepairDriver; task: TaskOrchestrator } {
+  const { child } = run
+  const { driver, packet, notice, brief, turns } = bindRepairDriver(deps, run, {
+    parentId: child,
+    signal,
+  })
   const task: TaskOrchestrator = {
     api: deps.api,
     id: child,
@@ -135,4 +151,4 @@ function bindRepairOrchestration(
 }
 
 export type { RepairOrchestrationDeps }
-export { bindRepairOrchestration, repairOrchestration, repairSpawnNotice }
+export { bindRepairDriver, bindRepairOrchestration, repairOrchestration, repairSpawnNotice }

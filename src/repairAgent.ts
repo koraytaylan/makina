@@ -1,23 +1,34 @@
-/** Visible repair orchestrators: admission, the feedback loop, failure recording and run cleanup. */
+/** Repairs a chat or a failed run starts: admission, their coordinator or host-driven stages, failure recording and run cleanup. */
 import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { finishTrackedSession } from "./factoryRoleSessions.ts"
-import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { admitRepairRun } from "./repairAdmission.ts"
 import {
+  bindRepairDriver,
   bindRepairOrchestration,
   type RepairOrchestrationDeps,
   repairSpawnNotice,
 } from "./repairOrchestration.ts"
 import { outcomePhase, recordOutcome, withNote } from "./repairRecord.ts"
-import { admitted, type RepairRun, type RepairTracking, repairRunDeps } from "./repairRun.ts"
+import {
+  type AdmittedRun,
+  admitted,
+  coordinated,
+  type RepairRun,
+  type RepairTracking,
+  repairRunDeps,
+} from "./repairRun.ts"
 import { admitSessionPrompt } from "./sessionActivity.ts"
-import type { CommandRequest, SessionApi } from "./sessions.ts"
-import { driveTaskOrchestrator, TaskOrchestratorFailure } from "./taskOrchestrator.ts"
-import type { ToolCalling } from "./types.ts"
+import type { CommandRequest } from "./sessions.ts"
+import {
+  driveTaskOrchestrator,
+  type TaskDriveResult,
+  TaskOrchestratorFailure,
+} from "./taskOrchestrator.ts"
+import { driveHostStages } from "./taskStages.ts"
 
-/** Visible repair orchestrators, with host-owned nested roles and independent acceptance. */
+/** Repairs under a visible orchestrator or the host's own stage drive, with host-owned nested roles and independent acceptance. */
 class RepairAgents {
   private readonly runs = new Map<string, RepairRun>()
   /** The API, model lookup and tool spelling every run is admitted and orchestrated through. */
@@ -25,14 +36,9 @@ class RepairAgents {
   private readonly shutdown = new AbortController()
   private readonly chatTracking: RepairTracking
 
-  /** `chatTracking` records the sessions of repairs a chat command starts; `toolCalling` names their tools. */
-  constructor(
-    api: SessionApi,
-    modelExists: ReadinessModelLookup,
-    chatTracking: RepairTracking,
-    toolCalling: ToolCalling,
-  ) {
-    this.deps = { api, modelExists, toolCalling }
+  /** `chatTracking` records the sessions of repairs a chat command starts. */
+  constructor(deps: RepairOrchestrationDeps, chatTracking: RepairTracking) {
+    this.deps = deps
     this.chatTracking = chatTracking
   }
 
@@ -77,7 +83,7 @@ class RepairAgents {
   }
 
   /**
-   * Run one repair for a failed implementation run without the main chat: the
+   * Run one repair for a failed implementation run without the main chat: any
    * coordinator is spawned under `parentId` and driven here exactly as
    * `feedback` drives it, so only host-verified acceptance resolves. `signal`
    * (a stop or unload) cancels the repair. Its sessions record into `tracking`,
@@ -128,21 +134,19 @@ class RepairAgents {
     return this.runs.has(parentId)
   }
 
-  /** Drive the scoped orchestration loop; only host-verified reviewer acceptance can return success. */
+  /** Drive the repair's stages; only host-verified reviewer acceptance can return success. */
   async feedback(parentId: string, signal: AbortSignal): Promise<string> {
     const run = this.runs.get(parentId)
-    const child = run?.child
-    if (!(child && admitted(run))) {
+    if (!(admitted(run) && (this.deps.drivesStages || coordinated(run)))) {
       throw new Error("refused: this conversation has no admitted repair subagent")
     }
     if (run.busy) {
       throw new Error("refused: repair feedback is already being awaited")
     }
     run.busy = true
-    const { driver, task } = bindRepairOrchestration(this.deps, run, { parentId, child, signal })
-    let result: Awaited<ReturnType<typeof driveTaskOrchestrator>>
+    let result: TaskDriveResult
     try {
-      result = await driveTaskOrchestrator(task, driver)
+      result = await this.driveStages(parentId, run, signal)
     } catch (caught) {
       throw await this.orchestrationFailure(parentId, run, caught)
     }
@@ -172,7 +176,8 @@ class RepairAgents {
         new Error(`${result.outcome.detail}${late}${recorded}`),
       )
     }
-    const verified = `${result.outcome.detail}\n${result.summary}${late}${recorded}`
+    const report = [result.outcome.detail, result.summary].filter(Boolean).join("\n")
+    const verified = `${report}${late}${recorded}`
     // Cleanup failure cannot retract a host-verified repair, but it is reported, never swallowed.
     try {
       await this.cancelRun(parentId, run)
@@ -180,6 +185,20 @@ class RepairAgents {
       return `${verified}\nRepair session cleanup could not be confirmed: ${errorMessage(cleanup)}`
     }
     return verified
+  }
+
+  /** Advance the run's driver to its terminal outcome through its coordinator, or else the host's own loop. */
+  private driveStages(
+    parentId: string,
+    run: AdmittedRun,
+    signal: AbortSignal,
+  ): Promise<TaskDriveResult> {
+    if (coordinated(run)) {
+      const { driver, task } = bindRepairOrchestration(this.deps, run, { parentId, signal })
+      return driveTaskOrchestrator(task, driver)
+    }
+    const { driver, turns } = bindRepairDriver(this.deps, run, { parentId, signal })
+    return driveHostStages(driver, turns.signal)
   }
 
   /**

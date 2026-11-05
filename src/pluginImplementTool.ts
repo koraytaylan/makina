@@ -53,7 +53,14 @@ const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_ST
 /** Host capabilities the implementation tool binds to each run. */
 type ImplementDependencies = Pick<
   PluginWorkflows,
-  "modelExists" | "log" | "api" | "lifetime" | "repairs" | "keepRunLocationLoaded" | "toolCalling"
+  | "modelExists"
+  | "log"
+  | "api"
+  | "lifetime"
+  | "repairs"
+  | "keepRunLocationLoaded"
+  | "toolCalling"
+  | "drivesStages"
 >
 
 /**
@@ -90,6 +97,7 @@ async function implementTool(
         root,
         [INVOKING_SESSION_ID_KEY]: execution.sessionID,
         toolCalling: dependencies.toolCalling,
+        drivesStages: dependencies.drivesStages,
       },
       input.plan.trim(),
     )

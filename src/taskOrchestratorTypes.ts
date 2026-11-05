@@ -66,7 +66,7 @@ interface TaskProgress {
   outcome?: { ok: boolean; detail: string }
 }
 
-/** The task's host-owned state machine; only its bound orchestrator may advance it. */
+/** The task's host-owned state machine; only its bound orchestrator or the host's stage drive may advance it. */
 interface TaskDriver {
   initial: TaskProgress
   advance: (instructions: string, signal: AbortSignal) => Promise<TaskProgress>
