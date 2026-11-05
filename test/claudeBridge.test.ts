@@ -142,11 +142,11 @@ describe("host_command refusals name the command and the cause", () => {
       parseHostCommandArguments({ ...valid, args: "x".repeat(MAX_COMMAND_ARGS_LENGTH + 1) }),
     ).toEqual({
       refusal: "invalid-arguments",
-      message: `refused: makina /${CONFIG_COMMAND_NAME} arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
+      message: `refused: /${CONFIG_COMMAND_NAME} arguments are longer than ${MAX_COMMAND_ARGS_LENGTH} characters; nothing ran`,
     })
     expect(parseHostCommandArguments({ ...valid, args: 5 })).toEqual({
       refusal: "invalid-arguments",
-      message: `refused: makina /${CONFIG_COMMAND_NAME} arguments are invalid; nothing ran`,
+      message: `refused: /${CONFIG_COMMAND_NAME} arguments are invalid; nothing ran`,
     })
   })
 })
