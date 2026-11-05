@@ -13,6 +13,7 @@ import {
   IMPLEMENT_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
 } from "../src/commandText.ts"
 import type { DirectWorkflows } from "../src/directWorkflows.ts"
 import { commitAll } from "../src/gitTree.ts"
@@ -75,6 +76,40 @@ test("each direct command returns its start's one line, starting its workflow fo
     { kind: "repair", sessionId: SESSION, target: "" },
     { kind: "repair", sessionId: SESSION, target: PLAN_SLUG },
   ])
+})
+
+test("an admitted implementation or repair answers one short line instead of the start's own text", async () => {
+  const root = await scratch()
+  await planRepository(root, true)
+  bindRecording({ content: "Makina implementation started in the background ...", started: true })
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "1")).toEqual({
+    ok: true,
+    text: `Implementing ${PLAN_SLUG}; /${STOP_PLAN_COMMAND_TEXT.name} 1 stops it.`,
+  })
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "")).toEqual({
+    ok: true,
+    text: `Implementing ${PLAN_SLUG}; /${STOP_PLAN_COMMAND_TEXT.name} 1 stops it.`,
+  })
+  expect(await run(root, REPAIR_COMMAND_NAME, ` ${PLAN_SLUG} `)).toEqual({
+    ok: true,
+    text: `Repairing ${PLAN_SLUG}; its verified outcome arrives as a summary.`,
+  })
+  expect(await run(root, REPAIR_COMMAND_NAME, "")).toEqual({
+    ok: true,
+    text: "Repairing every plan with an unfinished run; its verified outcome arrives as a summary.",
+  })
+})
+
+test("a refused start keeps its full refusal text as the command's refusal", async () => {
+  const root = await scratch()
+  await planRepository(root, true)
+  const refusal = "Makina factory refused to start: the run lock is held by another run"
+  bindRecording({ content: refusal, failed: true })
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "1")).toEqual({
+    ok: false,
+    reason: "command-failed",
+    message: refusal,
+  })
 })
 
 test("each direct command refuses without the main chat's session id, and starts nothing", async () => {

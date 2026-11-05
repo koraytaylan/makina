@@ -6,11 +6,17 @@
  * inheritance and the report all name.
  */
 
-import { IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME, REPAIR_COMMAND_NAME } from "../commandText.ts"
+import {
+  IMPLEMENT_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
+  STOP_PLAN_COMMAND_TEXT,
+} from "../commandText.ts"
 import { compareCodeUnits } from "../compare.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { runRefusal } from "../dashboardRun.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
+import { parsePlanNumber } from "../planNumbers.ts"
 import { loadRunTarget } from "../pluginAdmission.ts"
 import type { MakinaToolResult } from "../pluginContract.ts"
 import type { PlanStatus } from "../types.ts"
@@ -42,14 +48,24 @@ function requireSessionId(context: CommandContext, name: string): string {
 }
 
 /**
- * The start's line.
+ * The start's reply: `line` once the start admitted its background work, or the start's own text for
+ * any other outcome it reports (such as an automatic repair it handed the start to).
  * @throws {CommandRefusal} With the start's own text when it was refused.
  */
-function startedLine(result: MakinaToolResult): string {
+function startedLine(result: MakinaToolResult, line = result.content): string {
   if (result.failed === true) {
     throw new CommandRefusal("command-failed", result.content)
   }
+  if (result.started === true) {
+    return line
+  }
   return result.content
+}
+
+/** The one line of an admitted implementation run: the plan, and the command that stops it at once. */
+function implementingLine(slug: string): string {
+  const stopTarget = parsePlanNumber(slug) ?? slug
+  return `Implementing ${slug}; /${STOP_PLAN_COMMAND_TEXT.name} ${stopTarget} stops it.`
 }
 
 /** Starts host-driven planning of the objective; its decisions are asked through the mod. */
@@ -111,6 +127,26 @@ async function implementChoicesReply(context: CommandContext): Promise<string> {
 }
 
 /**
+ * The slug of the plan an implementation would run, checked read-only (path, settings, publication
+ * and the plan itself).
+ * @throws {CommandRefusal} Naming the cause, when the target cannot be loaded.
+ */
+async function runTargetSlug(root: string, plan: string): Promise<string> {
+  const loaded = await loadRunTarget(root, plan).then(
+    (target): { readonly slug: string } | { readonly refused: string } => ({
+      slug: target.plan.slug,
+    }),
+    (error: unknown) => ({
+      refused: `Makina implementation refused: ${refusalReason(errorMessage(error))}`,
+    }),
+  )
+  if ("refused" in loaded) {
+    throw new CommandRefusal("command-failed", loaded.refused)
+  }
+  return loaded.slug
+}
+
+/**
  * Starts the implementation run of one published plan, or bare, of the one plan waiting to be
  * implemented. The plan is checked read-only first (path, settings, publication and the plan
  * itself), so a refused target starts nothing.
@@ -120,20 +156,22 @@ async function runImplement(args: string, context: CommandContext): Promise<stri
   const direct = boundDirectWorkflows()
   const root = await checkoutRoot(context.projectDir)
   const plan = args.trim() || (await waitingPlan(root))
-  const refused = await loadRunTarget(root, plan).then(
-    () => undefined,
-    (error: unknown) => `Makina implementation refused: ${refusalReason(errorMessage(error))}`,
-  )
-  if (refused !== undefined) {
-    throw new CommandRefusal("command-failed", refused)
-  }
-  return startedLine(await direct.startImplementation({ sessionId, plan }))
+  const slug = await runTargetSlug(root, plan)
+  return startedLine(await direct.startImplementation({ sessionId, plan }), implementingLine(slug))
 }
 
-/** Starts a repair of the named plans, or of every plan with an unfinished run when none is named. */
+/**
+ * Starts a repair of the named plans, or of every plan with an unfinished run when none is named,
+ * and answers one line naming what it repairs.
+ */
 async function runRepair(args: string, context: CommandContext): Promise<string> {
   const sessionId = requireSessionId(context, REPAIR_COMMAND_NAME)
-  return startedLine(await boundDirectWorkflows().startRepair({ sessionId, target: args.trim() }))
+  const target = args.trim()
+  const scope = target || "every plan with an unfinished run"
+  return startedLine(
+    await boundDirectWorkflows().startRepair({ sessionId, target }),
+    `Repairing ${scope}; its verified outcome arrives as a summary.`,
+  )
 }
 
 export { DIRECT_COMMAND_NAMES, implementChoicesReply, runImplement, runPlan, runRepair }

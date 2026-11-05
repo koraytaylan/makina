@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test"
 import { startPlanAuthor } from "../src/author.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
-import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
+import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
@@ -137,7 +137,7 @@ function commandDifferences(): void {
 /** A bare implement: OpenCode answers its usage; the second host starts the one plan waiting. */
 function bareImplementDifference(): void {
   test(
-    "a bare implement: OpenCode answers its usage and starts nothing; the second host starts the one plan waiting",
+    "a bare implement: OpenCode answers its usage and starts nothing; the second host starts the one plan waiting and answers one line",
     async () => {
       const opencode = await hostFor(OPENCODE, true)
       const notices: unknown[] = []
@@ -171,7 +171,7 @@ function bareImplementDifference(): void {
         startRepair: () => Promise.reject(new Error("no repair in this test")),
         startImplementation: (start) => {
           starts.push(start)
-          return Promise.resolve({ content: "started" })
+          return Promise.resolve({ content: "started", started: true as const })
         },
         planningStatus: () => undefined,
       })
@@ -181,7 +181,10 @@ function bareImplementDifference(): void {
           IMPLEMENT_COMMAND_NAME,
           "",
         )
-        expect(result.ok).toBe(true)
+        expect(result).toEqual({
+          ok: true,
+          text: `Implementing ${PLAN_SLUG}; /${STOP_PLAN_COMMAND_TEXT.name} 1 stops it.`,
+        })
       } finally {
         unbind()
       }

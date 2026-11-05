@@ -19,11 +19,13 @@ type Log = (message: string) => void
 
 /**
  * A tool's answer to the model. `failed` marks a start that was refused or failed, so a host can
- * flag the answer as an error; a report or a successful admission never sets it.
+ * flag the answer as an error; a report or a successful admission never sets it. `started` marks a
+ * start that admitted background work, so a host can announce it in its own words.
  */
 interface MakinaToolResult {
   readonly content: string
   readonly failed?: true
+  readonly started?: true
 }
 
 /** One model-facing tool; the host adds its namespace and permission wiring. */

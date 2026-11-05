@@ -148,7 +148,7 @@ function startAdmittedRun(
       break
   }
   deliverRunReport(deps, admission.outcome, dependencies, 0)
-  return { content: startedRunText(planPath, dependencies.toolCalling) }
+  return { content: startedRunText(planPath, dependencies.toolCalling), started: true }
 }
 
 /** Frames a result under the plan's report heading. */

@@ -130,7 +130,7 @@ async function startRepair(
   if (target !== "") {
     scope = target
   }
-  return { content: `Makina repair started for ${scope}.` }
+  return { content: `Makina repair started for ${scope}.`, started: true }
 }
 
 /**

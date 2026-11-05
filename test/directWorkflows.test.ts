@@ -65,6 +65,7 @@ test("a direct implementation start returns once admitted and the run reports wh
   api.taskTool = tools.get("task")
   const started = await direct.startImplementation({ sessionId: "parent", plan: "1" })
   expect(started.failed).toBeUndefined()
+  expect(started.started).toBe(true)
   expect(started.content).toStartWith("Makina implementation started in the background for")
   expect(await api.waitForReportContaining("completed: plan 0001-result")).toStartWith(REPORT_FRAME)
 })
@@ -98,6 +99,7 @@ test("a second direct repair in the conversation is refused, and unload drains t
   }
   expect(await direct.startRepair({ sessionId: "parent", target: RESULT_SLUG })).toEqual({
     content: `Makina repair started for ${RESULT_SLUG}.`,
+    started: true,
   })
   await spawned.promise
   expect(await direct.startRepair({ sessionId: "parent", target: RESULT_SLUG })).toEqual({
