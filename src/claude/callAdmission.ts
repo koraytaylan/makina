@@ -13,12 +13,12 @@ const MAX_CORE_CALLS_IN_FLIGHT = 8
 /** host_poll calls held at once; each waits out its bounded poll window. */
 const MAX_POLL_CALLS_IN_FLIGHT = 4
 
-/** host_reply and host_status calls at once; each settles at once, so this bounds only a runaway caller. */
+/** Bridge calls other than host_poll at once; this bounds only a runaway caller. */
 const MAX_BRIDGE_CALLS_IN_FLIGHT = 64
 
 type CallLane = "core" | "poll" | "bridge"
 
-/** The limit of each lane; the bridge lane keeps quick replies and status reads from queueing behind core work. */
+/** The limit of each lane; the bridge lane keeps quick bridge calls from queueing behind core work. */
 const LANE_LIMITS: Readonly<Record<CallLane, number>> = {
   core: MAX_CORE_CALLS_IN_FLIGHT,
   poll: MAX_POLL_CALLS_IN_FLIGHT,

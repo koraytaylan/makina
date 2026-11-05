@@ -10,7 +10,7 @@ import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 /** The pane width the draw tests lay out for, and the narrow one the cut test uses. */
 const COLUMNS = 40
 const NARROW_COLUMNS = 10
-/** The status tick count the spinner test draws at. */
+/** The refresh tick count the spinner test draws at. */
 const FRAME = 3
 
 /** The header lines of an idle pane, before its summary line. */

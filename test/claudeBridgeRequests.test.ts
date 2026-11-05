@@ -9,7 +9,7 @@ import {
   MAX_PLANNING_DECISIONS,
   MIN_DECISION_OPTIONS,
 } from "../src/planningQuestion.ts"
-import { closeQueues, created } from "./claudeBridgeQueueHarness.ts"
+import { closeQueues, created, queuedCount } from "./claudeBridgeQueueHarness.ts"
 
 afterEach(closeQueues)
 
@@ -90,5 +90,5 @@ test("a question payload with a missing, extra or malformed field, or past a bou
       reason: "invalid-arguments",
     })
   }
-  expect(queue.status([]).queued).toBe(0)
+  expect(queuedCount()).toBe(0)
 })

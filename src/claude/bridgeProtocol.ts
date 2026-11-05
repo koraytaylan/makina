@@ -1,11 +1,8 @@
 /**
  * Pure wire contract between the Claude Code mod and the MCP engine's bridge
- * queue: types, named caps and refusal reasons. Its one import is the pure
- * `printableExcerpt` text helper from `excerpt.ts`, so the mod can still load this
- * module inside Claude's hook loader.
+ * queue: types, named caps and refusal reasons. It imports nothing, so the mod
+ * can load this module inside Claude's hook loader.
  */
-
-import { printableExcerpt } from "../excerpt.ts"
 
 /**
  * Longest a held host_poll waits before returning empty. Session exit waits for an in-flight host_poll,
@@ -166,48 +163,11 @@ interface HostHelloResult {
   readonly instance: string
 }
 
-/** A command the core registered on this engine, as host_status lists it. */
-interface HostCommandEntry {
-  readonly name: string
-  readonly description: string
-}
-
-/** The queue's share of host_status: its depth, whether it is closed, and the commands the core holds. */
-interface HostQueueStatus {
-  readonly ok: true
-  readonly queued: number
-  readonly closed: boolean
-  readonly commands: readonly HostCommandEntry[]
-}
-
-/**
- * Result of host_status: the queue's share plus the one-line status the mod pins under the prompt.
- * A null line clears the status: there is no run to show, or, with `unavailable` set, the engine
- * could not read the run's state and `unavailable` says why.
- */
-type HostStatusResult =
-  | (HostQueueStatus & { readonly statusLine: string | null; readonly unavailable?: string })
-  | BridgeRefusal
-
-/** Most characters a status line carries over the bridge; the engine bounds it before it is sent. */
-const MAX_STATUS_LINE_CHARACTERS = 300
-
-/**
- * The status line that says the engine could not read the run's state, with the cause after a colon;
- * bounded to the status line size, so the mod and the engine both pin the same text.
- */
-function statusUnavailableLine(cause: string): string {
-  return printableExcerpt(`status unavailable: ${cause}`, MAX_STATUS_LINE_CHARACTERS)
-}
-
 /** Name of the held-poll bridge tool; its calls get their own admission lane. */
 const BRIDGE_POLL_TOOL = "host_poll"
 
 /** Name of the reply bridge tool that acks one request by id. */
 const BRIDGE_REPLY_TOOL = "host_reply"
-
-/** Name of the status bridge tool that reports the queue and held commands. */
-const BRIDGE_STATUS_TOOL = "host_status"
 
 /** Name of the facts bridge tool through which the mod posts the main session's model and effort. */
 const BRIDGE_FACTS_TOOL = "host_facts"
@@ -222,7 +182,6 @@ const BRIDGE_HELLO_TOOL = "host_hello"
 const BRIDGE_TOOL_NAMES = [
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
-  BRIDGE_STATUS_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_COMMAND_TOOL,
   BRIDGE_HELLO_TOOL,
@@ -263,16 +222,13 @@ export type {
   BridgeRefusalReason,
   BridgeToolName,
   CommandRequest,
-  HostCommandEntry,
   HostCommandResult,
   HostHelloResult,
   HostPollArguments,
   HostPollResult,
-  HostQueueStatus,
   HostReplyArguments,
   HostReplyResult,
   HostRequest,
-  HostStatusResult,
   PollRequest,
   ReplyRequest,
 }
@@ -288,7 +244,6 @@ export {
   BRIDGE_REFUSAL_REASONS,
   BRIDGE_REPLY_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
-  BRIDGE_STATUS_TOOL,
   BRIDGE_TOKEN_DIRECTORY,
   BRIDGE_TOOL_NAMES,
   bridgeRefusal,
@@ -304,8 +259,6 @@ export {
   MAX_POLL_BYTES,
   MAX_POLL_ITEMS,
   MAX_SETTLED_IDS,
-  MAX_STATUS_LINE_CHARACTERS,
   POLL_REPLY_ENVELOPE_BYTES,
   ROLE_SESSION_HEADER,
-  statusUnavailableLine,
 }

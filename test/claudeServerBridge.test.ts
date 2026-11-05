@@ -1,12 +1,11 @@
 import { expect, test } from "bun:test"
 import { Readable } from "node:stream"
-import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
 import {
+  BRIDGE_COMMAND_TOOL,
   BRIDGE_HELLO_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REPLY_TOOL,
-  BRIDGE_STATUS_TOOL,
 } from "../src/claude/bridgeProtocol.ts"
 import { createBridgeQueue } from "../src/claude/bridgeQueue.ts"
 import { createCommandRegistry } from "../src/claude/commandRegistry.ts"
@@ -55,7 +54,6 @@ function bridgeCall(
     commands,
     facts: createMainSessionFacts(),
     command: { projectDir: "/unused-by-this-test" },
-    readStatus: () => Promise.resolve(undefined),
   }
   return routeCall(
     context,
@@ -64,9 +62,9 @@ function bridgeCall(
   )
 }
 
-test("host_status with a missing token is refused and never reads the queue", async () => {
+test("host_command with a missing token is refused and never reads the queue", async () => {
   const { queue, calls } = fakeQueue()
-  const result = await bridgeCall(queue, BRIDGE_STATUS_TOOL, {})
+  const result = await bridgeCall(queue, BRIDGE_COMMAND_TOOL, { name: PLAN_COMMAND_NAME, args: "" })
   expect(result.isError).toBe(true)
   expect(textOf(result)).toEqual({
     ok: false,
@@ -106,18 +104,6 @@ test("host_reply with a wrong token is refused and acks nothing", async () => {
   expect(result.isError).toBe(true)
   expect(textOf(result)).toMatchObject({ ok: false, reason: "unauthorized" })
   expect(calls).toEqual([])
-})
-
-test("host_status with the right token reports the commands the core registered", async () => {
-  const { queue } = fakeQueue()
-  const commands = createCommandRegistry()
-  commands.register([
-    { name: PLAN_COMMAND_NAME, description: "plan", execute: () => Promise.resolve() },
-  ])
-  const result = await bridgeCall(queue, BRIDGE_STATUS_TOOL, { token: BRIDGE_TEST_TOKEN }, commands)
-  expect(result.isError).toBe(false)
-  const expected: HostCommandEntry[] = [{ name: PLAN_COMMAND_NAME, description: "plan" }]
-  expect(textOf(result)).toMatchObject({ ok: true, queued: 0, closed: false, commands: expected })
 })
 
 test("a duplicate command is refused and the registry keeps the first entry", () => {

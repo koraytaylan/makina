@@ -16,6 +16,8 @@ import {
   NOTHING,
   newQueue,
   okOrThrow,
+  queueClosed,
+  queuedCount,
   SECOND_ID,
   SHORT_WAIT_MS,
   seedItem,
@@ -102,7 +104,7 @@ describe("at-least-once delivery", () => {
       "poll",
     )
     expect(items).toHaveLength(MAX_POLL_ITEMS)
-    expect(okOrThrow(queue.status([]), "status").queued).toBe(MAX_POLL_ITEMS + 1)
+    expect(queuedCount()).toBe(MAX_POLL_ITEMS + 1)
   })
 })
 
@@ -139,12 +141,12 @@ describe("reply refusals", () => {
     const queue = newQueue()
     seedItem(FIRST_ID, null)
     expect(queue.reply({ id: UNISSUED_ID, payload: null })).toMatchObject({ reason: "unknown-id" })
-    expect(okOrThrow(queue.status([]), "status").queued).toBe(1)
+    expect(queuedCount()).toBe(1)
   })
 })
 
 describe("close", () => {
-  test("close discards unacked items, and afterwards polls, replies and status show the closed state", async () => {
+  test("close discards unacked items, and afterwards polls, replies and the queue state show the closed state", async () => {
     const queue = newQueue()
     seedItem(FIRST_ID, null)
     await queue.close()
@@ -155,12 +157,7 @@ describe("close", () => {
     })
     expect(queue.reply({ id: FIRST_ID, payload: null })).toMatchObject({ reason: "closed" })
     expect(queue.reply({ id: UNISSUED_ID, payload: null })).toMatchObject({ reason: "closed" })
-    expect(queue.status([{ name: "stop", description: "stops" }])).toEqual({
-      ok: true,
-      queued: 0,
-      closed: true,
-      commands: [{ name: "stop", description: "stops" }],
-    })
+    expect({ queued: queuedCount(), closed: queueClosed() }).toEqual({ queued: 0, closed: true })
     await queue.close()
   })
 })

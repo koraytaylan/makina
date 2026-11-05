@@ -9,7 +9,7 @@ import { codePointPrefix } from "../excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import type { PaneTally, PaneTask, PaneTaskStatus } from "./paneModel.ts"
 
-/** The spinner's frames; the status tick advances it one frame per refresh. */
+/** The spinner's frames; the refresh tick advances it one frame per refresh. */
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const
 
 /** The mark a cut row ends with. */

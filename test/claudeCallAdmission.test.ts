@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import {
+  BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
-  BRIDGE_STATUS_TOOL,
 } from "../src/claude/bridgeProtocol.ts"
 import {
   createCallAdmission,
@@ -14,13 +14,13 @@ import {
 const CORE_LIMIT = MAX_CORE_CALLS_IN_FLIGHT
 const POLL_LIMIT = MAX_POLL_CALLS_IN_FLIGHT
 
-test("a full core lane refuses the next core call, while bridge replies and status still pass", () => {
+test("a full core lane refuses the next core call, while bridge replies and facts posts still pass", () => {
   const admission = createCallAdmission()
   const releases = Array.from({ length: CORE_LIMIT }, () => admission.admit("makina_plan"))
   expect(releases.every((release) => release !== undefined)).toBe(true)
   expect(admission.admit("makina_implement")).toBeUndefined()
   expect(admission.admit(BRIDGE_REPLY_TOOL)).toBeFunction()
-  expect(admission.admit(BRIDGE_STATUS_TOOL)).toBeFunction()
+  expect(admission.admit(BRIDGE_FACTS_TOOL)).toBeFunction()
 })
 
 test("a poll lane admits host_poll calls up to its own limit, apart from the core lane", () => {

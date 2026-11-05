@@ -12,7 +12,7 @@ import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/ses
 import { asRefusal, errorMessage } from "../src/errorMessage.ts"
 import { END_CUT_MARK } from "../src/excerpt.ts"
 import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
-import { okOrThrow } from "./claudeBridgeQueueHarness.ts"
+import { queuedCount } from "./claudeBridgeQueueHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 import { harness } from "./claudeSessionApiHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -56,11 +56,6 @@ async function engineSession(): Promise<{
   })
   const projectDir = await scratch()
   return { queue, api: createClaudeSessionApi({ sessionId: MAIN_SESSION, projectDir }).api }
-}
-
-/** The number of requests the queue still holds unacked. */
-function queuedCount(queue: BridgeProducer): number {
-  return okOrThrow(queue.status([]), "status").queued
 }
 
 /**
@@ -108,7 +103,7 @@ async function deliverAll(
   let replyFailures = failReplies
   const ports: ModLoopPorts = {
     poll: async (args) => {
-      if (queuedCount(queue) === 0) {
+      if (queuedCount() === 0) {
         await queue.close()
       }
       return mcpTextResult(
@@ -184,7 +179,7 @@ test("a final report is shown once on the transcript as its summary and starts n
   expect(mod.toasts).toEqual(["final report"])
   expect(applied).toEqual([{ kind: "summary", text: "final report" }])
   expect(replyAttempts).toBe(2)
-  expect(queuedCount(queue)).toBe(0)
+  expect(queuedCount()).toBe(0)
 })
 
 test("a final report over the bridge bound is shortened with an omission marker and still shown once", async () => {
@@ -220,14 +215,14 @@ test("a report sent after the bridge closed is refused, and nothing is queued or
     refusal = errorMessage(error)
   }
   expect(refusal).toContain("the connection to Claude Code is closed")
-  expect(queuedCount(queue)).toBe(0)
+  expect(queuedCount()).toBe(0)
   const mod = recordingMod()
   expect((await deliverAll(queue, mod)).exit).toBe("closed")
   expect(mod.prompts).toEqual([])
 })
 
 test("a notice for a session that is neither the main session nor a role is refused, and nothing is queued", async () => {
-  const { queue, api } = await engineSession()
+  const { api } = await engineSession()
   let refusal = ""
   try {
     await notifier(api, "ses_stranger").notice("stray")
@@ -235,5 +230,5 @@ test("a notice for a session that is neither the main session nor a role is refu
     refusal = errorMessage(error)
   }
   expect(refusal).toContain("session is not this Claude Code session")
-  expect(queuedCount(queue)).toBe(0)
+  expect(queuedCount()).toBe(0)
 })

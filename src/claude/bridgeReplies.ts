@@ -16,17 +16,7 @@ import {
   type HostPollResult,
   type HostReplyResult,
   type HostRequest,
-  MAX_STATUS_LINE_CHARACTERS,
 } from "./bridgeProtocol.ts"
-
-/**
- * What host_status answers: the status line (undefined when there is no run to show), the reason
- * the engine could not read the run's state, or the refusal that replaced both.
- */
-type HostStatusLine =
-  | { readonly ok: true; readonly statusLine: string | undefined }
-  | { readonly ok: true; readonly unavailable: string }
-  | BridgeRefusal
 
 /** What an unreadable result says in the transcript; the person never sees the tool name it came from. */
 const MALFORMED_REPLY_TEXT = "a result in an unexpected shape"
@@ -149,34 +139,6 @@ function isUnauthorizedPayload(value: unknown): boolean {
   return isPlainRecord(value) && value.ok === false && value.reason === "unauthorized"
 }
 
-/** Whether a host_status field is a string within the status line bound. */
-function isStatusText(value: unknown): value is string {
-  return typeof value === "string" && value.length <= MAX_STATUS_LINE_CHARACTERS
-}
-
-/**
- * Validates host_status's raw result down to the status line the mod pins, or the unavailable text
- * that comes with no line; throws on any other shape, including a line and an unavailable text
- * together.
- */
-function parseHostStatusLine(value: unknown): HostStatusLine {
-  const envelope = parseBridgeEnvelope(value)
-  if ("refusal" in envelope) {
-    return envelope.refusal
-  }
-  const { success } = envelope
-  if (success.statusLine === null && success.unavailable === undefined) {
-    return { ok: true, statusLine: undefined }
-  }
-  if (success.statusLine === null && isStatusText(success.unavailable)) {
-    return { ok: true, unavailable: success.unavailable }
-  }
-  if (isStatusText(success.statusLine) && success.unavailable === undefined) {
-    return { ok: true, statusLine: success.statusLine }
-  }
-  throw new TypeError(MALFORMED_REPLY_TEXT)
-}
-
 /** Extracts the JSON payload from an MCP tool result's first text content block. */
 function parseToolPayload(result: unknown): unknown {
   if (!(isPlainRecord(result) && Array.isArray(result.content))) {
@@ -200,6 +162,5 @@ export {
   parseHostHelloInstance,
   parseHostPollResult,
   parseHostReplyResult,
-  parseHostStatusLine,
   parseToolPayload,
 }

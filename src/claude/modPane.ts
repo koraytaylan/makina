@@ -17,7 +17,7 @@ import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
-/** Registry name of the pane state the dashboard render hook draws, shared by the command and the status tick. */
+/** Registry name of the pane state the dashboard render hook draws, shared by the command and the refresh tick. */
 const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPane"
 
 /** The line /makina answers once the dashboard pane is drawn. */
@@ -35,7 +35,7 @@ const PANE_REQUEST_LABEL = "the dashboard request"
 /**
  * The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane.
  * `failure` is the text of the last failure the pane logged, cleared by a success, so a run of identical
- * failures on the status tick writes one debug line. `frame` counts status ticks, and picks the
+ * failures on the refresh tick writes one debug line. `frame` counts refresh ticks, and picks the
  * spinner frame the pane draws.
  */
 interface PaneHolder {
@@ -44,7 +44,7 @@ interface PaneHolder {
   frame: number
 }
 
-/** The shared pane state the render hook draws and the command and status tick fill. */
+/** The shared pane state the render hook draws and the command and refresh tick fill. */
 function paneHolder(): PaneHolder {
   return reloadSafeRegistry(
     DASHBOARD_PANE_REGISTRY_NAME,
@@ -161,7 +161,7 @@ async function paneCommandReply(
   return undefined
 }
 
-/** Advances the pane's spinner one frame; the status tick calls it once per tick. */
+/** Advances the pane's spinner one frame; the refresh tick calls it once per tick. */
 function advancePaneSpinner(): void {
   paneHolder().frame += 1
 }

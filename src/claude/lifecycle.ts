@@ -34,7 +34,6 @@ import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
 import { createMainSessionFacts, type MainSessionFactsStore } from "./roleRegistry.ts"
 import { removeOrphanState } from "./roleStateOwner.ts"
 import { bindClaudeRoleRuntime } from "./sessionApi.ts"
-import { readStatusLine } from "./statusLine.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
 import { callCoreTool, type RouterContext, serverRouter } from "./toolRouter.ts"
@@ -174,7 +173,6 @@ function routerContext(
       commands: parts.commands,
       facts,
       command: { projectDir: config.projectDir, sessionId: config.sessionId },
-      readStatus: () => readStatusLine(config.projectDir, config.sessionId),
     },
     admission: createCallAdmission(),
   }

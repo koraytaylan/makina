@@ -7,7 +7,6 @@ import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_HELLO_TOOL,
   BRIDGE_REPLY_TOOL,
-  BRIDGE_STATUS_TOOL,
 } from "../src/claude/bridgeProtocol.ts"
 import { type ModLoopExit, runModLoop } from "../src/claude/modLoop.ts"
 import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelivery.ts"
@@ -35,17 +34,16 @@ function settle(step: unknown): Promise<unknown> {
 }
 
 /**
- * The answers of the status refresh's calls, which draw no scripted poll: the idle status line, and an
- * empty progress band reading (the band read asks the engine through host_command).
+ * The answers of the refresh tick's calls, which draw no scripted poll: an empty progress band reading
+ * (the band read asks the engine through host_command).
  */
-const STATUS_REFRESH_REPLIES: Readonly<Record<string, Json>> = {
-  [BRIDGE_STATUS_TOOL]: toolResult({ ok: true, statusLine: null }),
+const REFRESH_TICK_REPLIES: Readonly<Record<string, Json>> = {
   [BRIDGE_COMMAND_TOOL]: toolResult({ ok: true, text: "" }),
   [BRIDGE_HELLO_TOOL]: toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }),
 }
 
 /**
- * The scripted engine call of hookContext: the status refresh's tools answer at once unrecorded, a reply is acked,
+ * The scripted engine call of hookContext: the refresh tick's tools answer at once unrecorded, a reply is acked,
  * and every other call takes the next scripted poll answer.
  */
 function scriptedCall(
@@ -54,7 +52,7 @@ function scriptedCall(
   replies: Json[],
 ) {
   return (server: string, tool: string, args: Json): Promise<Json> => {
-    const unscripted = STATUS_REFRESH_REPLIES[tool]
+    const unscripted = REFRESH_TICK_REPLIES[tool]
     if (unscripted !== undefined) {
       return Promise.resolve(unscripted)
     }
@@ -101,7 +99,7 @@ export function hookContext(
           },
         }
       },
-      // The status refresh's periodic tick; never fired here, so `timers` keeps only the backoffs.
+      // The refresh tick's period; never fired here, so `timers` keeps only the backoffs.
       every: () => ({ cancel: () => undefined }),
     },
     mcp: { connect: connectedServer, call: scriptedCall(queue, calls, replies) },

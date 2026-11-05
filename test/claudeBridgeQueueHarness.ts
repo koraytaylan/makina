@@ -12,6 +12,12 @@ import { registryKey, reloadSafeRegistry } from "../src/hostRegistry.ts"
 
 const QUEUE_KEY = registryKey(BRIDGE_QUEUE_REGISTRY_NAME)
 const host = globalThis as typeof globalThis & Record<symbol, unknown>
+
+/** The shared queue state, as every queue handle reads it. */
+function queueState() {
+  return reloadSafeRegistry(BRIDGE_QUEUE_REGISTRY_NAME, createState)
+}
+
 /** Prefix of the queue ids the suite seeds, standing in for the id a producer would issue. */
 export const NONCE = "testnonce"
 export const LOOP = "loop"
@@ -44,7 +50,17 @@ export function newQueue(): BridgeQueue {
 
 /** Adds an unacked item the way a producer would, so the delivery and ack paths have one to carry. */
 export function seedItem(id: string, payload: BridgeJson): void {
-  reloadSafeRegistry(BRIDGE_QUEUE_REGISTRY_NAME, createState).unacked.set(id, { id, payload })
+  queueState().unacked.set(id, { id, payload })
+}
+
+/** The number of requests the queue still holds unacked, read from its shared state without a poll. */
+export function queuedCount(): number {
+  return queueState().unacked.size
+}
+
+/** Whether the shared queue state is closed. */
+export function queueClosed(): boolean {
+  return queueState().closed
 }
 
 /** Unwraps a bridge result, failing the test with `what` and the refusal reason when it was refused. */

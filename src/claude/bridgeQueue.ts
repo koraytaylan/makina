@@ -134,12 +134,6 @@ function createBridgeQueue(): BridgeProducer {
   return {
     poll: (args: PollRequest, cancel: AbortSignal) => poll(state, args, cancel),
     reply: (args) => reply(state, args),
-    status: (commands) => ({
-      ok: true,
-      queued: state.unacked.size,
-      closed: state.closed,
-      commands: [...commands],
-    }),
     enqueue: (payload) => enqueue(state, payload),
     close: () => {
       if (!state.closed) {

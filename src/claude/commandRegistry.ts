@@ -1,7 +1,7 @@
 /**
  * Holds the commands the core registers on the Claude Code engine. A batch is
  * validated whole before it is stored, a duplicate name is refused rather than
- * overwritten, and host_status lists only the name and description of each
+ * overwritten, and the listing gives only the name and description of each
  * entry. The mod registers its own catalog (commandCatalog.ts) with Claude Code,
  * not these entries.
  */

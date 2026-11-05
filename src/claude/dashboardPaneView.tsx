@@ -5,7 +5,7 @@
 /**
  * The drawing of the dashboard pane (P5-D1, P5-D7): the mod's ui.render hook for the Pane component
  * returns this tree, built from the element table the platform hands the hook. The tree shows a
- * header with the run state (a spinner while work is active, advanced by the status tick), the live
+ * header with the run state (a spinner while work is active, advanced by the refresh tick), the live
  * runs, a progress bar and tally of their tasks, then the RUNNING, WAITING and DONE task groups and
  * the PLANNING, PLANS and RECENT sections, and a footer naming the stop command. Before the first
  * model arrives, or when reading it failed, the tree shows that state in one line instead.
@@ -32,7 +32,7 @@ import { PANE_TITLE, type PaneModel, type PaneSection, type PaneTask } from "./p
 /** What the pane holds: its model, the line naming why no model is shown, or nothing yet. */
 type PaneState = PaneModel | string | undefined
 
-/** How the pane is drawn this time: the status tick's refresh count and the body's width in cells. */
+/** How the pane is drawn this time: the refresh tick's count and the body's width in cells. */
 interface PaneView {
   readonly frame: number
   readonly columns: number

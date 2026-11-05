@@ -1,13 +1,11 @@
 import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_HELLO_TOOL,
-  BRIDGE_STATUS_TOOL,
   type BridgeJson,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
-import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
   BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
@@ -45,7 +43,7 @@ function newRecords() {
 
 type Records = ReturnType<typeof newRecords>
 
-/** The engine calls: hello answers the test instance, host_command and host_status their scripted results. */
+/** The engine calls: hello answers the test instance, host_command its scripted results. */
 function recordingMcp(records: Records, options: HarnessOptions) {
   return {
     connect: connectedServer,
@@ -60,9 +58,6 @@ function recordingMcp(records: Records, options: HarnessOptions) {
         if (answer !== undefined) {
           return Promise.resolve(toolResult(answer))
         }
-      }
-      if (tool === BRIDGE_STATUS_TOOL) {
-        return Promise.resolve(toolResult({ ok: true, statusLine: STATUS_LINE }))
       }
       return Promise.resolve(toolResult({ ok: true, changed: true }))
     },
@@ -111,9 +106,6 @@ export type TurnStepHandler = (
   event: { readonly effort: string },
   next: (event: { readonly effort: string }) => AsyncGenerator<unknown, unknown, undefined>,
 ) => AsyncGenerator<unknown, unknown, undefined>
-
-/** The status line host_status answers with in these tests, which a status tick must pin. */
-export const STATUS_LINE = `${PRODUCT_NAME}: 1 plan, idle`
 
 /** A signal that stays live for the whole test, as the loop passes its session signal to applyRequest. */
 export const LIVE_SIGNAL = new AbortController().signal

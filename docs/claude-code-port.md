@@ -39,7 +39,7 @@ OpenCode-specific (see Known gaps).
 ```text
 Claude Code session
 ├─ mod (src/claude/register.ts)  thin host adapter, no Node APIs
-│   ├─ commands, panes, band, status line, toasts, dialogs
+│   ├─ commands, panes, band, toasts, dialogs
 │   ├─ role control: interrupt and stop markers for engine-spawned roles
 │   ├─ tool.call hook: per-role permission enforcement
 │   └─ bridge client ── $.mcp.call("makina", "host_*") ──┐
@@ -310,7 +310,7 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
     | OpenCode surface | Claude Code construct |
     | --- | --- |
     | `/makina` dashboard page | mod Pane (`$.ui.open`), keyboard-driven, with the same panels and keys |
-    | progress footer slot | AbovePrompt band plus `$.ui.status`, cleared when the session has no run |
+    | progress footer slot | AbovePrompt band, drawn only while a run is live; no `$.ui.status` line, since Claude Code draws a plugin status as a pinned notice |
     | `ui.dialog.confirm` (kill switch, dashboard stop) | `$.ui.ask` with two options |
     | `ui.dialog.select` model and variant pickers | a picker per role on the `Makina settings` panel that bare `/makina-config` and bare `/makina-model` open |
     | `ui.dialog.prompt` (base branch, concurrency) | a text field on the same panel, saved through the existing config editor |
@@ -487,7 +487,7 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
    plugin never overwrite each other's credential. The main model can read these
    files; roles cannot. Blocker: Claude Code mod API.
 5. **Advertised bridge tools.** `tools/list` advertises `host_poll`, `host_reply`,
-   `host_status`, `host_facts`, `host_command` and `host_hello`. The mod API cannot hide a tool, so the
+   `host_facts`, `host_command` and `host_hello`. The mod API cannot hide a tool, so the
    `tool.call` deny and the credential are the only gates. Blocker: Claude Code mod
    API.
 6. **Credential read bound.** `$.fs.read` takes no limit and the mod API has no

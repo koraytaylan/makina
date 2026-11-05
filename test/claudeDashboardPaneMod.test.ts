@@ -6,7 +6,7 @@ import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
 import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { refreshOpenPane } from "../src/claude/modPane.ts"
-import { refreshStatus } from "../src/claude/modStatus.ts"
+import { refreshTick } from "../src/claude/modStatus.ts"
 import type { ModHookContext, ModUiRender } from "../src/claude/modTypes.js"
 import { SPINNER } from "../src/claude/paneDraw.ts"
 import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/claude/paneModel.ts"
@@ -186,7 +186,7 @@ test("a ui.refresh whose pane re-read is refused redraws the bounded unreadable 
   ])
 })
 
-test("a persistent pane failure over many status ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
+test("a persistent pane failure over many refresh ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
   const { signal } = new AbortController()
   const { ctx, logs, transcript } = paneContext()
   const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
@@ -222,7 +222,7 @@ function emptyBar(drawn: string[]): string | undefined {
   return drawn.find((line) => EMPTY_BAR_LINE.test(line))
 }
 
-test("each status tick moves an active pane's spinner one frame, and the hook lays the pane out at the body's width", async () => {
+test("each refresh tick moves an active pane's spinner one frame, and the hook lays the pane out at the body's width", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
   const running = planFixture({ execution: "running", tasks: [dashboardTask()] })
@@ -231,9 +231,9 @@ test("each status tick moves an active pane's spinner one frame, and the hook la
     [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
   })
   const { signal } = new AbortController()
-  await refreshStatus(ctx, signal)
+  await refreshTick(ctx, signal)
   const [, before] = drawnText(await drawPane(hooks, ctx))
-  await refreshStatus(ctx, signal)
+  await refreshTick(ctx, signal)
   const [, after] = drawnText(await drawPane(hooks, ctx))
   const frame = SPINNER.findIndex((spin) => before === `${spin} running`)
   expect(frame).toBeGreaterThanOrEqual(0)

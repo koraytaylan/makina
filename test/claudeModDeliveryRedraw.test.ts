@@ -2,9 +2,9 @@ import { expect, test } from "bun:test"
 import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import type { HostRequest } from "../src/claude/bridgeProtocol.ts"
 import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
-import { refreshStatus } from "../src/claude/modStatus.ts"
+import { refreshTick } from "../src/claude/modStatus.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, pollResult } from "./claudeMcpHarness.ts"
-import { delivered, deliveryHarness, LIVE_SIGNAL, STATUS_LINE } from "./claudeModDeliveryHarness.ts"
+import { delivered, deliveryHarness, LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
 import { run, scriptedPorts } from "./claudeModLoopHarness.ts"
 
 test.each([
@@ -22,10 +22,10 @@ test.each([
   },
 )
 
-test("a status tick pins its line, re-reads the progress band and invalidates the render hook once", async () => {
+test("a refresh tick pins no status, re-reads the progress band and invalidates the render hook once", async () => {
   const h = deliveryHarness()
-  await refreshStatus(h.$, LIVE_SIGNAL)
-  expect(h.statuses).toEqual([STATUS_LINE])
+  await refreshTick(h.$, LIVE_SIGNAL)
+  expect(h.statuses).toEqual([])
   expect(h.requests).toEqual([BAND_REQUEST_ARGUMENT])
   expect(h.invalidations()).toBe(1)
 })

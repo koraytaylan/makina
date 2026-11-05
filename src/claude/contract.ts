@@ -5,9 +5,7 @@
 
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../pluginContract.ts"
 import type {
-  HostCommandEntry,
   HostPollResult,
-  HostQueueStatus,
   HostReplyResult,
   PollRequest,
   ReplyRequest,
@@ -98,7 +96,7 @@ interface ClaudeHostParts {
   readonly host: MakinaHost
   /** Tools installed through registerTools, in registration order; the router lists and calls these. */
   readonly tools: () => readonly MakinaTool[]
-  /** Commands the core registered on this engine, listed by host_status; the mod does not register them. */
+  /** Commands the core registered on this engine; the mod does not register them. */
   readonly commands: CommandRegistry
 }
 
@@ -114,18 +112,22 @@ interface BridgeQueue {
   poll: (args: PollRequest, cancel: AbortSignal) => Promise<HostPollResult>
   /** Acks one queued id; refuses a closed queue or an unknown id. The router validates the arguments first. */
   reply: (args: ReplyRequest) => HostReplyResult
-  /** Snapshot for host_status. */
-  status: (commands: readonly HostCommandEntry[]) => HostQueueStatus
   /** Unload: resolves the held poll with closed:true and discards the queue. */
   close: () => Promise<void>
+}
+
+/** A command the core registered on the engine, by its name and description. */
+interface CommandEntry {
+  readonly name: string
+  readonly description: string
 }
 
 /** Registry for the commands the core registers on the Claude Code engine. */
 interface CommandRegistry {
   /** Stores commands; a duplicate name is refused, never overwritten or dropped. */
   register: (commands: readonly MakinaCommand[]) => void
-  /** Entries exposed over host_status. */
-  list: () => readonly HostCommandEntry[]
+  /** The stored commands' names and descriptions, in registration order. */
+  list: () => readonly CommandEntry[]
   /** The stored command of `name`, which a mod command may run on the core's behalf; undefined when none. */
   find: (name: string) => MakinaCommand | undefined
 }

@@ -1,6 +1,6 @@
 /**
  * The mod's side of the progress band (P5-D2): the state its render hook draws, the read that fills
- * it on the status tick, and the hook itself. The read asks the engine for the band request, so the
+ * it on the refresh tick, and the hook itself. The read asks the engine for the band request, so the
  * mod never reads plan state; a failed read is an unavailable band, never a stale one drawn as current.
  */
 
@@ -9,7 +9,7 @@ import { BAND_REQUEST_ARGUMENT, type BandReading, parseBandReading } from "./ban
 import type { ModOn } from "./modTypes.js"
 import { progressBandTree } from "./progressBandView.tsx"
 
-/** Registry name of the progress band state the band's render hook draws, shared by the status tick. */
+/** Registry name of the progress band state the band's render hook draws, shared by the refresh tick. */
 const PROGRESS_BAND_REGISTRY_NAME = "claudeProgressBand"
 
 /** The band state holder: the registry keeps it across reloads, so a reloaded module still draws the band. */
@@ -26,7 +26,7 @@ interface BandAnswer {
 /** Asks the engine for one /makina argument and returns its answer; the mod supplies the bridge call. */
 type AskEngine = (args: string) => Promise<BandAnswer>
 
-/** The shared band state the render hook draws and the status tick fills. */
+/** The shared band state the render hook draws and the refresh tick fills. */
 function progressBandHolder(): BandHolder {
   return reloadSafeRegistry(PROGRESS_BAND_REGISTRY_NAME, (): BandHolder => ({ state: undefined }))
 }

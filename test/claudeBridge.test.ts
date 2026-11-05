@@ -31,6 +31,8 @@ import {
   OVERSIZE_LOOP_ID_LENGTH,
   okOrThrow,
   QUOTED_E_ACUTE_BYTES,
+  queueClosed,
+  queuedCount,
   seedItem,
   UNCANCELLED,
 } from "./claudeBridgeQueueHarness.ts"
@@ -154,7 +156,7 @@ describe("queue lifecycle", () => {
     const predecessor = newQueue()
     await predecessor.close()
     const successor = newQueue()
-    expect(successor.status([])).toMatchObject({ ok: true, closed: false, queued: 0 })
+    expect({ queued: queuedCount(), closed: queueClosed() }).toEqual({ queued: 0, closed: false })
     seedItem(FIRST_ID, { text: "after the predecessor" })
     const { items } = okOrThrow(
       await successor.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED),
@@ -189,6 +191,6 @@ describe("queue lifecycle", () => {
     seedItem(FIRST_ID, "shared")
     const { items } = okOrThrow(await reader.poll({ waitMs: 0, loopId: LOOP }, UNCANCELLED), "poll")
     expect(items.map((item) => item.id)).toEqual([FIRST_ID])
-    expect(writer.status([]).ok).toBe(true)
+    expect(writer.reply({ id: FIRST_ID, payload: null })).toEqual(acked(FIRST_ID))
   })
 })

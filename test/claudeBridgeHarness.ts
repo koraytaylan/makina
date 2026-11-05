@@ -52,7 +52,6 @@ export function engineBridge(projectDir: string, token = BRIDGE_TEST_TOKEN): Bri
     commands: createCommandRegistry(),
     facts: createMainSessionFacts(),
     command: { projectDir },
-    readStatus: () => Promise.resolve(undefined),
   }
 }
 

@@ -1,5 +1,5 @@
 import process from "node:process"
-import type { HostPollResult, HostQueueStatus } from "../src/claude/bridgeProtocol.ts"
+import type { HostPollResult } from "../src/claude/bridgeProtocol.ts"
 import type { BridgeProducer } from "../src/claude/bridgeQueue.ts"
 import type {
   ClaudeEngineConfig,
@@ -62,11 +62,6 @@ function fakeQueue(events: string[] = []): { queue: BridgeProducer; calls: strin
     reply: (args) => {
       calls.push(`reply:${args.id}`)
       return { ok: true, id: args.id, status: "acked" }
-    },
-    status: (commands) => {
-      calls.push("status")
-      const result: HostQueueStatus = { ok: true, queued: 0, closed: false, commands }
-      return result
     },
     close: () => {
       events.push("queue.close")

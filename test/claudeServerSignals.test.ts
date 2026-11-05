@@ -4,9 +4,9 @@ import { join } from "node:path"
 import process from "node:process"
 import type { Subprocess } from "bun"
 import {
+  BRIDGE_FACTS_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
-  BRIDGE_STATUS_TOOL,
   BRIDGE_TOKEN_DIRECTORY,
   bridgeTokenRelativePath,
 } from "../src/claude/bridgeProtocol.ts"
@@ -28,7 +28,7 @@ const SESSION_VARIABLE = "CLAUDE_CODE_SESSION_ID"
 const STATE_HOME_VARIABLE = "XDG_STATE_HOME"
 const INITIALIZE_ID = 1
 const POLL_ID = 2
-const STATUS_ID = 3
+const FACTS_ID = 3
 const scratch = scratchDirectories("claude-signal-")
 
 /** The server's stdout as its newline-framed lines, as the MCP client reads them. */
@@ -131,15 +131,15 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
           arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "signal-loop", token },
         },
       })
-      // Stdin is read in order, so the status reply proves the poll line was read before the signal.
+      // Stdin is read in order, so the facts reply proves the poll line was read before the signal.
       send({
         jsonrpc: "2.0",
-        id: STATUS_ID,
+        id: FACTS_ID,
         method: "tools/call",
-        params: { name: BRIDGE_STATUS_TOOL, arguments: { token } },
+        params: { name: BRIDGE_FACTS_TOOL, arguments: { token } },
       })
       const answered: string[] = []
-      await within(replyWithId(replies, STATUS_ID, answered), "status reply", REPLY_TIMEOUT_MS)
+      await within(replyWithId(replies, FACTS_ID, answered), "facts reply", REPLY_TIMEOUT_MS)
       server.kill(signal)
       await within(drain(replies, answered), "replies after the signal", REPLY_TIMEOUT_MS)
       expect(await within(server.exited, "server exit", REPLY_TIMEOUT_MS)).toBe(0)

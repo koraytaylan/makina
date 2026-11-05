@@ -4,7 +4,7 @@
  * session's id and signal. Each stdio loop serves through one router, and a full lane is refused at once.
  */
 
-import { asRefusal, errorMessage, isRefusal, plainCauseText } from "../errorMessage.ts"
+import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import type { MakinaTool } from "../pluginContract.ts"
 import { isPlainRecord } from "../record.ts"
@@ -21,7 +21,6 @@ import {
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REPLY_TOOL,
-  BRIDGE_STATUS_TOOL,
   type BridgeRefusalReason,
   type BridgeToolName,
   bridgeRefusal,
@@ -29,8 +28,6 @@ import {
   type HostHelloResult,
   type HostPollResult,
   type HostReplyResult,
-  type HostStatusResult,
-  statusUnavailableLine,
 } from "./bridgeProtocol.ts"
 import type { CallAdmission } from "./callAdmission.ts"
 import type { CommandContext } from "./commandSupport.ts"
@@ -71,11 +68,6 @@ interface BridgeContext {
   readonly facts: MainSessionFactsStore
   /** Where a host_command runs: the directory the engine was launched in. */
   readonly command: CommandContext
-  /**
-   * Reads the one-line status the mod pins under the prompt, undefined when there is no run to show;
-   * a rejection is answered as unavailable.
-   */
-  readonly readStatus: () => Promise<string | undefined>
 }
 
 /** The state a core tool call reads: the installed tools and this session's id and signal. */
@@ -115,7 +107,6 @@ const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     ["waitMs", "loopId"],
   ),
   bridgeTool(BRIDGE_REPLY_TOOL, { id: { type: "string" }, payload: {} }, ["id", "payload"]),
-  bridgeTool(BRIDGE_STATUS_TOOL, {}, []),
   bridgeTool(BRIDGE_FACTS_TOOL, { model: { type: "string" }, effort: { type: "string" } }, [
     "model",
     "effort",
@@ -150,25 +141,6 @@ function commandResult(context: BridgeContext, args: unknown): Promise<HostComma
   )
 }
 
-/**
- * host_status: the queue's depth and the commands the core holds, plus the status line, null when
- * there is no run to show. A status read that fails is answered with no line and the unavailable
- * text with its reason, never as a refusal, so the mod can still record what the engine could not
- * read.
- */
-async function statusResult(context: BridgeContext): Promise<HostStatusResult> {
-  const queued = context.queue.status(context.commands.list())
-  try {
-    return { ...queued, statusLine: (await context.readStatus()) ?? null }
-  } catch (error) {
-    return {
-      ...queued,
-      statusLine: null,
-      unavailable: statusUnavailableLine(plainCauseText(error)),
-    }
-  }
-}
-
 /** Runs one bridge call; past host_hello, the token is checked before any argument is parsed or state read. */
 function bridgeResult(
   context: BridgeContext,
@@ -181,16 +153,12 @@ function bridgeResult(
   | HostFactsResult
   | HostHelloResult
   | Promise<HostPollResult>
-  | Promise<HostCommandResult>
-  | Promise<HostStatusResult> {
+  | Promise<HostCommandResult> {
   if (name === BRIDGE_HELLO_TOOL) {
     return { ok: true, instance: context.instance }
   }
   if (!tokenMatches(args, context.token)) {
     return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
-  }
-  if (name === BRIDGE_STATUS_TOOL) {
-    return statusResult(context)
   }
   if (name === BRIDGE_FACTS_TOOL) {
     return context.facts.record(args, context.token)

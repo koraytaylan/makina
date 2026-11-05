@@ -7,7 +7,14 @@ import {
   type EnqueueResult,
 } from "../src/claude/bridgeQueue.ts"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
-import { AWAIT_MS, closeQueues, created, UNCANCELLED } from "./claudeBridgeQueueHarness.ts"
+import {
+  AWAIT_MS,
+  closeQueues,
+  created,
+  queueClosed,
+  queuedCount,
+  UNCANCELLED,
+} from "./claudeBridgeQueueHarness.ts"
 import { within } from "./timing.ts"
 
 /** Loop identity the held polls use. */
@@ -39,11 +46,6 @@ function acceptedId(result: EnqueueResult): string {
   return result.id
 }
 
-/** The queued count the status tool reports, read without a poll. */
-function queuedCount(queue: BridgeProducer): number {
-  return queue.status([]).queued
-}
-
 test("enqueue: a queued notice is delivered by the held poll at once, under its id", async () => {
   const queue = openProducer()
   const held = queue.poll({ waitMs: BRIDGE_POLL_WAIT_MS, loopId: LOOP }, UNCANCELLED)
@@ -66,7 +68,7 @@ test("enqueue: a ui.refresh still unacked coalesces into its id, and a refresh a
     id: firstId,
     status: "coalesced",
   })
-  expect(queuedCount(queue)).toBe(1)
+  expect(queuedCount()).toBe(1)
   queue.reply({ id: firstId, payload: null })
   const after = queue.enqueue({ kind: "ui.refresh" })
   expect(acceptedId(after)).not.toBe(firstId)
@@ -82,7 +84,7 @@ test("enqueue: other kinds never coalesce, and each queued request gets its own 
   ]
   expect(new Set(ids).size).toBe(ids.length)
   expect(ids.every((id) => isQueueId(id))).toBe(true)
-  expect(queuedCount(queue)).toBe(ids.length)
+  expect(queuedCount()).toBe(ids.length)
 })
 
 test("enqueue: a payload that is not a known kind is refused as invalid-arguments, and nothing is queued", () => {
@@ -102,7 +104,7 @@ test("enqueue: a payload that is not a known kind is refused as invalid-argument
       message: UNKNOWN_KIND_MESSAGE,
     })
   }
-  expect(queuedCount(queue)).toBe(0)
+  expect(queuedCount()).toBe(0)
 })
 
 test("enqueue: a payload over the byte cap is refused as payload-too-large, and the queue is unchanged", () => {
@@ -113,7 +115,7 @@ test("enqueue: a payload over the byte cap is refused as payload-too-large, and 
     reason: "payload-too-large",
     message: `host request payload exceeds ${MAX_PAYLOAD_BYTES} bytes`,
   })
-  expect(queuedCount(queue)).toBe(1)
+  expect(queuedCount()).toBe(1)
 })
 
 test("enqueue: a closed queue refuses as closed, and nothing is queued", async () => {
@@ -124,7 +126,7 @@ test("enqueue: a closed queue refuses as closed, and nothing is queued", async (
     reason: "closed",
     message: CLOSED_MESSAGE,
   })
-  expect(queue.status([])).toMatchObject({ ok: true, queued: 0, closed: true })
+  expect({ queued: queuedCount(), closed: queueClosed() }).toEqual({ queued: 0, closed: true })
 })
 
 test("replies: a repeat reply is already-acked, and a reply after close is refused as closed", async () => {

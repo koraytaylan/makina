@@ -45,7 +45,7 @@ test("session.start runs the bridge loop on the plugin server and shows each not
   })
   expect(delivered).toBe(true)
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: BRIDGE_POLL_TOOL })
-  // The status refresh reads the same credential on its own tick, so the reads may repeat; every
+  // The refresh tick reads the same credential on its own tick, so the reads may repeat; every
   // read must be the token and no other file.
   expect(new Set(ctx.reads)).toEqual(
     new Set([`/plugin/root/${bridgeTokenRelativePath(BRIDGE_TEST_INSTANCE)}`]),

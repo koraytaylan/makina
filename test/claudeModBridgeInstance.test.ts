@@ -1,7 +1,7 @@
 import { beforeEach, expect, test } from "bun:test"
 import {
+  BRIDGE_FACTS_TOOL,
   BRIDGE_HELLO_TOOL,
-  BRIDGE_STATUS_TOOL,
   bridgeTokenRelativePath,
 } from "../src/claude/bridgeProtocol.ts"
 import { callBridgeTool, readBridgeToken } from "../src/claude/modSupport.ts"
@@ -78,7 +78,7 @@ test("an unauthorized refusal drops the cached instance, so the next read asks h
   const engine = { instance: BRIDGE_TEST_INSTANCE }
   const { $, hellos } = instanceContext(files, engine)
   const token = await readBridgeToken($)
-  await callBridgeTool($, BRIDGE_STATUS_TOOL, { token })
+  await callBridgeTool($, BRIDGE_FACTS_TOOL, { token })
   engine.instance = RESTARTED_INSTANCE
   expect(await readBridgeToken($)).toBe("token-two")
   expect(hellos).toEqual([BRIDGE_TEST_INSTANCE, RESTARTED_INSTANCE])

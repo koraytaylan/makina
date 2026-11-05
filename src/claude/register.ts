@@ -6,7 +6,8 @@
  * Claude's surface: reports are submitted as prompts, notices are toasts, activity goes to the
  * debug log, summaries are written on the transcript (after the reply of a makina command
  * that is running), planning questions are asked in dialogs, command results are toasted, the
- * engine's status line is pinned under the prompt, and every decision stays in the engine. This
+ * pane and the progress band refresh once a second, no status is pinned under the prompt (a line an
+ * earlier version pinned is cleared at session start), and every decision stays in the engine. This
  * module is loaded by Claude's own loader, so it imports only relative modules and type
  * declarations; the hooks it registers live in the modules beside it (modSupport, modPane,
  * modStatus, modFacts, modBridge, modQuestions and modCommands).
@@ -16,7 +17,7 @@ import { settleHeldPoll, startLoop } from "./modBridge.ts"
 import { type MainSession, registerCommandRuns, registerCommands } from "./modCommands.ts"
 import { postFactsForStep } from "./modFacts.ts"
 import { registerDashboardPane } from "./modPane.ts"
-import { startStatusRefresh } from "./modStatus.ts"
+import { startRefreshTick } from "./modStatus.ts"
 import { BRIDGE_DENY_MESSAGE, isBridgeTool, isMainChatSession } from "./modSupport.ts"
 import type { Register } from "./modTypes.js"
 import { registerProgressBand } from "./progressBandHook.ts"
@@ -33,9 +34,11 @@ export const register: Register = (on) => {
       started = true
       if (await isMainChatSession($)) {
         session.interactive = e.isInteractive
+        // Claude Code draws a plugin status as a pinned notice, so none is shown; this clears an earlier version's line.
+        $.ui.status(undefined)
         startLoop($, unload.signal)
         registerCommands($)
-        startStatusRefresh($, unload.signal)
+        startRefreshTick($, unload.signal)
       }
     }
     return next(e)
@@ -48,7 +51,6 @@ export const register: Register = (on) => {
   on("session.end", async ($, e, next) => {
     unload.abort()
     if (await isMainChatSession($)) {
-      $.ui.status(undefined)
       settleHeldPoll($, unload.signal)
     }
     return next(e)

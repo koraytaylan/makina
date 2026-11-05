@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test"
 import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
-import { statusLineText } from "../src/claude/statusLine.ts"
 import { CONFIRM_FLAG, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import {
   captureMod,
@@ -13,7 +12,7 @@ import {
   repository,
   type SessionStartHandler,
 } from "./claudeBridgeHarness.ts"
-import { type SessionEndHandler, snapshot } from "./claudePhase4StatusFixtures.ts"
+import type { SessionEndHandler } from "./claudePhase4StatusFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -70,27 +69,7 @@ test("every makina command in a factory role process is refused without reaching
   expect(aborts).toEqual([])
 })
 
-test("a status refresh still in flight when the session ends never pins its line after the end", async () => {
-  const root = await repository(scratch)
-  let release: (line: string | undefined) => void = () => undefined
-  const pending = new Promise<string | undefined>((resolve) => {
-    release = resolve
-  })
-  const { ctx, statuses } = modContext(
-    root,
-    engineFor({ ...engineBridge(root), readStatus: () => pending }),
-  )
-  const hooks = captureMod()
-  const start = hooks.get("session.start") as SessionStartHandler
-  const end = hooks.get("session.end") as SessionEndHandler
-  await within(start(ctx, { cwd: root, isInteractive: false }, passThrough), "session start")
-  await within(end(ctx, { reason: "exit" }, passThrough), "session end")
-  release(statusLineText(snapshot("running")))
-  await within(new Promise<void>((resolve) => setTimeout(resolve, 0)), "in-flight refresh settles")
-  expect(statuses.at(-1)).toBeUndefined()
-})
-
-test("a status timer started after the session ended is cancelled at once", async () => {
+test("a refresh timer started after the session ended is cancelled at once", async () => {
   const root = await repository(scratch)
   const hooks = captureMod()
   const { ctx } = modContext(root, engineFor(engineBridge(root)))
