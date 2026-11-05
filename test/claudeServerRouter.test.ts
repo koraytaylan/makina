@@ -66,6 +66,23 @@ test("the router lists the bridge tools first, then the core tools the host regi
   await finish()
 })
 
+test("every listed tool requires each field once and declares it, so Claude Code keeps the tool", async () => {
+  const { router, finish } = await routedLifecycle(coreHost([]), "session-7")
+  for (const { name, inputSchema } of router.list()) {
+    const schema = inputSchema as { properties?: Record<string, unknown>; required?: string[] }
+    const required = schema.required ?? []
+    expect({ name, required: [...new Set(required)] }).toEqual({ name, required })
+    expect({
+      name,
+      undeclared: required.filter((field) => !(field in (schema.properties ?? {}))),
+    }).toEqual({
+      name,
+      undeclared: [],
+    })
+  }
+  await finish()
+})
+
 test("a core tool call without a session id is refused through the router", async () => {
   const { router, tools, finish } = await routedLifecycle(coreHost([]), undefined)
   const [first] = tools().map((tool) => tool.name)

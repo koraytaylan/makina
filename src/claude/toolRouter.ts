@@ -109,11 +109,10 @@ const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   ),
   bridgeTool(BRIDGE_REPLY_TOOL, { id: { type: "string" }, payload: {} }, ["id", "payload"]),
   bridgeTool(BRIDGE_STATUS_TOOL, {}, []),
-  bridgeTool(
-    BRIDGE_FACTS_TOOL,
-    { model: { type: "string" }, effort: { type: "string" }, token: { type: "string" } },
-    ["model", "effort", "token"],
-  ),
+  bridgeTool(BRIDGE_FACTS_TOOL, { model: { type: "string" }, effort: { type: "string" } }, [
+    "model",
+    "effort",
+  ]),
   bridgeTool(BRIDGE_COMMAND_TOOL, { name: { type: "string" }, args: { type: "string" } }, [
     "name",
     "args",
