@@ -2,13 +2,13 @@
  * A role's process lifecycle in the Claude Code session API: starting its process through the supervisor, finding the live one, waiting out a running turn, closing its processes and removing its state directory.
  */
 
-import { mkdir, rm } from "node:fs/promises"
+import { rm } from "node:fs/promises"
 import { join } from "node:path"
 import { disposeInOrder, settleAll } from "../dispose.ts"
 import { asRefusal } from "../errorMessage.ts"
-import { PRIVATE_DIRECTORY_MODE } from "../fsPath.ts"
 import { ROLE_CLEANUP_LABEL, type RoleProcess, type RoleSpec } from "./roleContract.ts"
 import { bridgeToolNamesOf } from "./roleRules.ts"
+import { makeOwnedStateDirectory } from "./roleStateOwner.ts"
 import { refusal } from "./sessionErrors.ts"
 import type { ClaudeRoleRuntime, RoleSession } from "./sessionState.ts"
 import { hasExited, runningTurn } from "./sessionTranscript.ts"
@@ -116,7 +116,8 @@ export async function ensureProcess(
   role.stateDir = stateDir
   // Set before the start settles, so an interrupt or close that lands during the start reaches its process.
   role.roles = runtime.roles
-  await mkdir(stateDir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  // Made with its owner recorded, so a later engine can tell this directory from one a dead engine left.
+  await makeOwnedStateDirectory(stateDir)
   const spec: RoleSpec = {
     sessionId: role.sessionId,
     title: role.title,

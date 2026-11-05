@@ -36,7 +36,7 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
 /** Bounded drain a repeated stop signal allows the unload before the process exits regardless. */
 const REPEATED_STOP_DRAIN_MS = 5000
 
-/** Directory under the state home whose per-role subdirectories hold role pid records. */
+/** Directory under the state home whose per-role subdirectories hold each role's private state: its owner, pid and role records, rules file and MCP config. */
 const ROLE_STATE_DIRECTORY = "claude-roles"
 
 /**

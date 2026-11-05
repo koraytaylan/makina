@@ -80,14 +80,19 @@ function untrackRoleProcess(role: RoleProcess): void {
  * owner identity is read from /proc at write time, so a later engine can tell a live owner from a dead one.
  */
 async function writePidRecord(stateDir: string, record: Omit<PidRecord, "owner">): Promise<void> {
+  const owner = await engineOwner()
+  await writeFileAtomic(pidRecordPath(stateDir), JSON.stringify({ ...record, owner }), {
+    mode: PRIVATE_FILE_MODE,
+  })
+}
+
+/** This engine process as an owner of role state, its identity read from /proc. */
+async function engineOwner(): Promise<OwnerRecord> {
   const self = await processIdentity(process.pid)
   if (self === undefined) {
     throw new Error(asRefusal("Claude Code process has no identity to record its roles under"))
   }
-  const owner: OwnerRecord = { pid: process.pid, startTime: self.startTime }
-  await writeFileAtomic(pidRecordPath(stateDir), JSON.stringify({ ...record, owner }), {
-    mode: PRIVATE_FILE_MODE,
-  })
+  return { pid: process.pid, startTime: self.startTime }
 }
 
 /** Removes the pid record; a failed removal is refused naming the record and its errno, with the record kept. */
@@ -266,10 +271,14 @@ function groupSettles(pgid: number): Promise<boolean> {
   })
 }
 
+export type { OwnerRecord }
 export {
   assertRoleNotLive,
+  engineOwner,
+  isOwnerRecord,
   killOwnedRoleGroups,
   MAX_PID_RECORD_BYTES,
+  ownerIsLive,
   PID_RECORD_FILE,
   readPidRecord,
   reapRecordedRoleProcess,

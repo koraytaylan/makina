@@ -19,7 +19,7 @@ import {
 import { PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { signalProcessGroup, spawnRoleProcess } from "../src/runShell.ts"
 import { DEAD_PID } from "./claudeRoleLifecycleFixtures.ts"
-import { childExit, OCTAL_MODE_BITS } from "./claudeRoleProcessHarness.ts"
+import { childExit, OCTAL_MODE_BITS, sleeper } from "./claudeRoleProcessHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 import { within } from "./timing.ts"
 
@@ -59,14 +59,6 @@ afterEach(() => {
 function track(role: RoleProcess): void {
   trackRoleProcess(role)
   trackedRoles.push(role)
-}
-
-/** A sleeping process whose command line carries `sessionId`, spawned through the production spawner. */
-function sleeper(sessionId: string, cwd: string) {
-  return spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", sessionId], {
-    cwd,
-    env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
-  })
 }
 
 test("a second live role for the same session is refused and the first stays tracked", () => {

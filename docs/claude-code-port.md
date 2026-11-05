@@ -106,6 +106,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    - Each pid record names the engine that started the role. A later engine reaps
      a record only when that owner is dead, so a second session never signals
      another session's live roles.
+   - Each role's state directory records its owning engine (`owner.json`,
+     `src/claude/roleStateOwner.ts`). An engine removes its roles' directories
+     when it unloads, and a later engine removes a directory only after reaping
+     its process and only when that owner is dead; a directory whose owner is
+     live, unknown or unreadable is kept.
    - Mapping to `SessionApi`:
 
      | Operation | Mechanism |

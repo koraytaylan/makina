@@ -19,7 +19,7 @@ export interface ClaudeRoleRuntime {
   /** Starts, ends and records every role process; the engine's single owner of role processes. */
   readonly roles: RoleSupervisor
   readonly bridge: RoleBridge
-  /** Absolute parent of each role's private state directory, which holds its role record, rules file and MCP config (that config carries the role's bridge token). */
+  /** Absolute parent of each role's private state directory, which holds its owner record, role record, rules file and MCP config (that config carries the role's bridge token). */
   readonly stateRoot: string
   /**
    * Absolute paths no role may read, write or reach through its shell: the state root, which holds
@@ -52,7 +52,7 @@ export interface ClaudeSessionConfig {
 /** The SessionApi plus the teardown the engine runs when its instance unloads. */
 export interface ClaudeSessionHost {
   readonly api: ClaudeSessionApi
-  /** Closes every role process and drops its bridge registration; state directories stay for inspection. */
+  /** Closes every role process, drops its bridge registration and removes its state directory once its close succeeded. */
   readonly dispose: () => Promise<void>
 }
 

@@ -1,7 +1,8 @@
 import { afterEach, expect, test } from "bun:test"
-import { stat } from "node:fs/promises"
+import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { OWNER_RECORD_FILE } from "../src/claude/roleStateOwner.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "../src/claude/sessionModel.ts"
@@ -79,7 +80,7 @@ test("update retitles a role that get then reports, and refuses an empty title w
   ).toBe("refused: a session title must be a non-empty string")
 })
 
-test("dispose closes every live role process and unregisters each role, leaving its state directory", async () => {
+test("dispose closes every live role process, unregisters each role and removes its state directory", async () => {
   const h = await harness(scratch)
   bind(h)
   const directory = await checkout(scratch)
@@ -98,7 +99,27 @@ test("dispose closes every live role process and unregisters each role, leaving 
   expect(await failureTextOf(host.api.get({ [SESSION_ID_FIELD]: second }))).toBe(
     NOT_THIS_SESSION_REFUSAL,
   )
-  expect((await stat(join(h.stateRoot, first))).isDirectory()).toBe(true)
+  expect(existsSync(join(h.stateRoot, first))).toBe(false)
+})
+
+test("dispose keeps the state directory of a role whose close failed, with its owner record, so a later engine still reaps its process", async () => {
+  const h = await harness(scratch)
+  bind(h)
+  const directory = await checkout(scratch)
+  const host = createClaudeSessionApi({ sessionId: MAIN_SESSION, projectDir: directory })
+  const sessionId = await createRole(host.api as Api, directory)
+  await host.api.environment?.({
+    [SESSION_ID_FIELD]: sessionId,
+    variables: { [TMP_VARIABLE]: "/x" },
+    checkout: directory,
+  })
+  await host.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })
+  const [process] = h.processes
+  if (process !== undefined) {
+    process.failClose = new Error("close failed")
+  }
+  await expect(host.dispose()).rejects.toThrow("close failed")
+  expect(existsSync(join(h.stateRoot, sessionId, OWNER_RECORD_FILE))).toBe(true)
 })
 
 test("bindClaudeRoleRuntime unbinds only the runtime it bound, so a successor is never cleared", async () => {

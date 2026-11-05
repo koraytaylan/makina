@@ -68,6 +68,9 @@ export const SETTLE_MS = 20
 /** A pid no live process has, so a stale record can never name a running process. */
 export const DEAD_PID = 2_147_483_646
 
+/** An owner engine that is no live process. */
+export const DEAD_OWNER = { pid: DEAD_PID, startTime: "1" }
+
 /** How one fake role process behaves: its start and close failures. */
 export interface FakeRoleOptions {
   readonly startError?: Error
@@ -211,7 +214,7 @@ export function recordText(
   pid: number,
   startTime: string,
   sessionId: string,
-  owner: { pid: number; startTime: string } = { pid: DEAD_PID, startTime: "1" },
+  owner: { pid: number; startTime: string } = DEAD_OWNER,
 ): string {
   return JSON.stringify({ pid, startTime, sessionId, owner })
 }

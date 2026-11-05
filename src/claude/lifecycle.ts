@@ -32,6 +32,7 @@ import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
 import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
 import { createMainSessionFacts, type MainSessionFactsStore } from "./roleRegistry.ts"
+import { removeOrphanState } from "./roleStateOwner.ts"
 import { bindClaudeRoleRuntime } from "./sessionApi.ts"
 import { readStatusLine } from "./statusLine.ts"
 import { untilStopped } from "./stopInput.ts"
@@ -42,18 +43,27 @@ import { callCoreTool, type RouterContext, serverRouter } from "./toolRouter.ts"
 const SERVER_CLEANUP_LABEL = "claude server"
 
 /**
- * Reaps every role state directory's recorded process at engine start, before any saved run is adopted.
- * A record that cannot be verified is logged and kept; the other records are still reaped.
+ * Reaps every role state directory's recorded process at engine start, before any saved run is adopted, and
+ * removes the directories a dead engine owned. A record that cannot be verified is logged and kept, with its
+ * directory; the other records are still reaped.
  */
 async function reapOrphanRoles(stateRoot: string): Promise<void> {
   const entries = (await unlessMissing(readdir(stateRoot, { withFileTypes: true }))) ?? []
   await forEachSequentially(
     entries.filter((entry) => entry.isDirectory()),
     (entry) =>
-      reapRecordedRoleProcess(join(stateRoot, entry.name)).catch((error: unknown) =>
+      reapOrphanRole(join(stateRoot, entry.name)).catch((error: unknown) =>
         appendDiagnostic(`role state ${entry.name} could not be reaped: ${errorMessage(error)}`),
       ),
   )
+}
+
+/** Reaps a role process a dead engine left, then removes its state directory when that engine owned it. */
+async function reapOrphanRole(stateDir: string): Promise<void> {
+  if ((await reapRecordedRoleProcess(stateDir)) === "owned") {
+    return
+  }
+  await removeOrphanState(stateDir)
 }
 
 /** Everything a server lifecycle needs beyond the config and the bridge queue. */
@@ -61,7 +71,7 @@ interface ClaudeServerDeps {
   readonly createHost: CreateClaudeHost
   /** The MCP stdio loop; it serves framed lines through the router until input ends or the signal aborts. */
   readonly serve: typeof serveMcp
-  /** Directory whose per-role subdirectories hold the pid records reaped before adoption; absent reaps nothing. */
+  /** Directory whose per-role subdirectories hold the pid records reaped, and the dead engines' directories removed, before adoption; absent reaps nothing. */
   readonly roleStateRoot?: string
   /** The main session's bridge credential file, which role shells and reads must never reach. */
   readonly credentialPath?: string

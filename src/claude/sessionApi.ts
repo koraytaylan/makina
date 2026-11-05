@@ -23,7 +23,7 @@ import {
   MODEL_EFFORT_SEPARATOR,
   parseClaudeModelReference,
 } from "./sessionModel.ts"
-import { closeRole } from "./sessionRoleProcess.ts"
+import { closeRole, removeStateDirectory } from "./sessionRoleProcess.ts"
 import {
   clearRoleEnvironment,
   interruptRoleTurn,
@@ -292,9 +292,15 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
     dispose: () => {
       const owned = [...context.roles.values()]
       context.roles.clear()
-      return settleAll(owned.map(closeRole), `${ROLE_CLEANUP_LABEL} unload failed`)
+      return settleAll(owned.map(closeAndRemoveRole), `${ROLE_CLEANUP_LABEL} unload failed`)
     },
   }
+}
+
+/** Closes a role at unload and removes its state directory once the close succeeded, as a removal does. */
+async function closeAndRemoveRole(role: RoleSession): Promise<void> {
+  await closeRole(role)
+  await removeStateDirectory(role, true)
 }
 
 /** The SessionApi this engine serves; roles are bound to their checkout at create. */

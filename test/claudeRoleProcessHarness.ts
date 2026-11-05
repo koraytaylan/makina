@@ -13,7 +13,7 @@ import type { GroupSignal } from "../src/claude/roleSession.ts"
 import { settleAll } from "../src/dispose.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { unlessMissing } from "../src/fsPath.ts"
-import { signalProcessGroup } from "../src/runShell.ts"
+import { signalProcessGroup, spawnRoleProcess } from "../src/runShell.ts"
 import { TMP_VARIABLE } from "./env.ts"
 import { stubFlags, stubSpec, writeClaudeLauncher } from "./fixtures/claudeStub.ts"
 import { within } from "./timing.ts"
@@ -149,6 +149,14 @@ const FLOOD_TEST_TIMEOUT_MS = 60_000
 
 const ESCALATION_TEST_TIMEOUT_MS = 20_000
 
+/** A sleeping process whose command line carries `sessionId`, spawned through the production spawner. */
+function sleeper(sessionId: string, cwd: string) {
+  return spawnRoleProcess("/bin/sh", ["-c", "sleep 30; :", sessionId], {
+    cwd,
+    env: Object.fromEntries([["PATH", "/usr/bin:/bin"]]),
+  })
+}
+
 export {
   ABANDON_AFTER_MS,
   ABORT_AFTER_MS,
@@ -168,6 +176,7 @@ export {
   PATH_VARIABLE,
   runTurn,
   SHORT_GRACE_MS,
+  sleeper,
   startRejection,
   startRole,
   startStub,
