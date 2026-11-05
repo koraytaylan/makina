@@ -3,14 +3,9 @@ import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
-import {
-  assessPlanCompletion,
-  planStatusError,
-  ROLLUP_COMPLETE,
-  readPlanStatusMarker,
-  readPlanStatusRecord,
-  recordRollupRow,
-} from "../src/status.ts"
+import { readPlanStatusMarker, readPlanStatusRecord } from "../src/status.ts"
+import { assessPlanCompletion, planStatusError } from "../src/statusDependencies.ts"
+import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
 import { scratchDirectories } from "./execution.ts"
 import { BOARD_HEADER, board, NO_ACCESS_MODE, publishPlan } from "./statusHarness.ts"
 

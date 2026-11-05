@@ -11,7 +11,7 @@ import { noop } from "./noop.ts"
 import { loadPlan } from "./plan.ts"
 import { planDirPath } from "./planPaths.ts"
 import type { ModelGrammar } from "./sessionShapes.ts"
-import { unfinishedDependencyEvidence } from "./status.ts"
+import { unfinishedDependencyEvidence } from "./statusDependencies.ts"
 import type { Plan } from "./types.ts"
 
 /** Host inputs of a repair feasibility check: cancellation, the catalog lookup and the grammar. */

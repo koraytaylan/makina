@@ -3,14 +3,13 @@ import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import {
-  assessPlanCompletion,
-  ROLLUP_COMPLETE,
   readPlanStatusMarker,
   readPlanStatusRecord,
   recordPlanRun,
-  recordRollupRow,
   writeStatusMarker,
 } from "../src/status.ts"
+import { assessPlanCompletion } from "../src/statusDependencies.ts"
+import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
 import { scratchDirectories } from "./execution.ts"
 import { BOARD_HEADER, board, publishPlan } from "./statusHarness.ts"
 

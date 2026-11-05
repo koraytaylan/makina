@@ -3,6 +3,7 @@ import { STOP_COMMAND_NAME } from "../commandText.ts"
 import { plainFailureCause } from "../errorMessage.ts"
 import { SESSION_ID_FIELD } from "../externalKeys.ts"
 import { tryRepositoryRoot } from "../gitRepository.ts"
+import { sessionLabel, stopMessage, stopOutcome, stopTitle } from "../stopControl.ts"
 import {
   approvalMarkers,
   failedMarker,
@@ -11,13 +12,9 @@ import {
   runMarker,
   type StopMarker,
   type StopPlan,
-  sessionLabel,
-  stopMessage,
-  stopOutcome,
-  stopTitle,
   type UnresolvedFamily,
   unresolvedFamilies,
-} from "../stopControl.ts"
+} from "../stopTargets.ts"
 import { invokingLocation, registerMakinaCommands } from "./tuiCommand.ts"
 
 /**

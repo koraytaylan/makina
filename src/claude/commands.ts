@@ -25,13 +25,8 @@ import { asRefusal, errorMessage, plainCauseText } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
-import {
-  approvalMarkers,
-  liveFactoryPlans,
-  markerTargetEnded,
-  runMarker,
-  stopFailureCause,
-} from "../stopControl.ts"
+import { stopFailureCause } from "../stopControl.ts"
+import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopTargets.ts"
 import { BAND_REQUEST_ARGUMENT } from "./bandModel.ts"
 import {
   type BridgeRefusalReason,

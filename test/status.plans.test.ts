@@ -1,15 +1,9 @@
 import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import {
-  assessPlanCompletion,
-  planStatusError,
-  ROLLUP_COMPLETE,
-  readPlanStatusMarker,
-  recordPlanRun,
-  recordRollupRow,
-  writeStatusMarker,
-} from "../src/status.ts"
+import { readPlanStatusMarker, recordPlanRun, writeStatusMarker } from "../src/status.ts"
+import { assessPlanCompletion, planStatusError } from "../src/statusDependencies.ts"
+import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
 import { scratchDirectories } from "./execution.ts"
 import { board, publishPlan } from "./statusHarness.ts"
 

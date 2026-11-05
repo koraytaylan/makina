@@ -6,7 +6,7 @@ import { attemptRecordDirectory } from "../src/attemptRecord.ts"
 import { REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
-import { planStatusError } from "../src/status.ts"
+import { planStatusError } from "../src/statusDependencies.ts"
 import {
   roleVerification,
   verificationBound,

@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { factoryRunsSections, recordPlanRun, recordRollupRow } from "../src/status.ts"
+import { factoryRunsSections, recordPlanRun } from "../src/status.ts"
+import { recordRollupRow } from "../src/statusRollup.ts"
 import { scratchDirectories } from "./execution.ts"
 
 /** The runs section after a second entry joins the approved first one. */
