@@ -24,10 +24,13 @@ function mainChatOnlyRefusal(name: string): string {
   return `${commandLabel(name)} runs only in the main chat, not in a factory role`
 }
 
-/** Lists every mod command with Claude Code. The listing is best-effort: a refusal is ignored, and the command runs stay registered. */
+/**
+ * Lists every mod command with Claude Code, passing only the fields Claude Code takes. The listing is
+ * best-effort: a refusal is ignored, and the command runs stay registered.
+ */
 function registerCommands($: ModHookContext): void {
-  for (const spec of CLAUDE_COMMAND_CATALOG) {
-    ignoreRejection($.command.register({ ...spec }))
+  for (const { name, description, argumentHint } of CLAUDE_COMMAND_CATALOG) {
+    ignoreRejection($.command.register({ name, description, argumentHint }))
   }
 }
 

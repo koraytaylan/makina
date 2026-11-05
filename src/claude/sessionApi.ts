@@ -7,14 +7,13 @@
 
 import { randomUUID } from "node:crypto"
 import { settleAll } from "../dispose.ts"
-import { excerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { createKeyedSerializer } from "../sequential.ts"
 import type { SessionInfo, SessionSpec, TranscriptMessage } from "../sessionShapes.ts"
 import { HOST_REQUEST_TIMEOUT_MS, type PromptInput, type SessionApi } from "../sessions.ts"
 import { encodedByteLength } from "./bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
-import type { HostRequestPayload } from "./bridgeRequests.ts"
+import { deliverMainPrompt, deliverNotice, type PublishToMod } from "./mainSessionDelivery.ts"
 import { type MainSessionFacts, ROLE_CLEANUP_LABEL } from "./roleContract.ts"
 import { attempt, notThisSession, refusal } from "./sessionErrors.ts"
 import {
@@ -93,24 +92,10 @@ function mainModel(facts: MainSessionFacts | undefined): string | undefined {
 }
 
 /**
- * Shortens text the mod will show or submit until its payload of `kind` fits the bridge bound. Over-limit
- * text keeps its head and tail around an omission marker; the limit shrinks by the encoded-to-characters
- * ratio, since JSON escaping can make the payload larger than its character count.
+ * Queues one payload for the mod through the bound runtime, refusing a payload over the bridge bound
+ * before it reaches the queue.
  */
-function fitPayloadText(kind: "report" | "notice", text: string): string {
-  let limit = text.length
-  let fitted = text
-  let bytes = encodedByteLength({ kind, text: fitted })
-  while (bytes > MAX_PAYLOAD_BYTES) {
-    limit = Math.min(limit - 1, Math.floor((limit * MAX_PAYLOAD_BYTES) / bytes))
-    fitted = excerpt(text, limit)
-    bytes = encodedByteLength({ kind, text: fitted })
-  }
-  return fitted
-}
-
-/** Queues one payload, refusing a payload over the bridge bound before it reaches the queue. */
-function publishPayload(payload: HostRequestPayload, label: string): void {
+const publishToMod: PublishToMod = (payload, label) => {
   const bytes = encodedByteLength(payload)
   if (bytes > MAX_PAYLOAD_BYTES) {
     throw refusal(`${label} is ${bytes} bytes, over the ${MAX_PAYLOAD_BYTES} byte payload limit`)
@@ -184,11 +169,7 @@ function promptSession(
     throw refusal("Claude Code does not forward prompt attachments")
   }
   if (isMainSession(context, input.sessionID)) {
-    // The mod submits a report as a prompt: it starts a turn when the chat is idle and queues otherwise.
-    publishPayload(
-      { kind: "report", text: fitPayloadText("report", input.text) },
-      "the main session prompt",
-    )
+    deliverMainPrompt(input.text, publishToMod)
     return Promise.resolve(undefined)
   }
   const role = ownedRole(context, input.sessionID)
@@ -213,10 +194,7 @@ function notifySession(
   if (!(isMainSession(context, input.sessionID) || context.roles.has(input.sessionID))) {
     throw notThisSession()
   }
-  // The mod shows a notice on the transcript and as a toast; it starts no model turn. The description
-  // is the text a person reads, so the model-facing frame stays out of the transcript.
-  const shown = input.description ?? input.text
-  publishPayload({ kind: "notice", text: fitPayloadText("notice", shown) }, "the notice")
+  deliverNotice(input, publishToMod)
 }
 
 function waitSession(
@@ -306,4 +284,4 @@ async function closeAndRemoveRole(role: RoleSession): Promise<void> {
 /** The SessionApi this engine serves; roles are bound to their checkout at create. */
 export type ClaudeSessionApi = SessionApi & { readonly bindsCheckoutAtCreate: true }
 
-export { bindClaudeRoleRuntime, createClaudeSessionApi }
+export { bindClaudeRoleRuntime, createClaudeSessionApi, publishToMod }

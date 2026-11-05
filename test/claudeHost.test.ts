@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { boundDirectWorkflows } from "../src/claude/directBinding.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcessAdmission.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
@@ -34,13 +35,10 @@ import { retainingSessionApi } from "./sessionApi.ts"
 
 const scratch = scratchDirectories("claude-host-")
 
-/** The commands the core registers, in registration order. */
+/** The core commands the engine registers, in registration order: all but those it runs directly. */
 const CORE_COMMAND_NAMES = [
   INIT_COMMAND_TEXT.name,
-  IMPLEMENT_COMMAND_NAME,
-  PLAN_COMMAND_NAME,
   APPROVE_COMMAND_NAME,
-  REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT.name,
 ]
 
@@ -152,7 +150,7 @@ test("the core registers every tool before every command, and each keyed tool is
   }
 })
 
-test("the engine serves the core tools, including verify, and lists every core command for host_status", async () => {
+test("the engine serves the core tools, including verify, and lists every core command it does not run directly for host_status", async () => {
   const root = await scratch()
   const parts = createClaudeHost(engineConfig(root, SESSION_ID))
   const unload = await withStateHome("claude-host-state-", () =>
@@ -257,4 +255,26 @@ test("the engine's plan tool and planning prompt name direct MCP calls, never th
 test("the Claude host declares its role-process cap as the concurrent subagent ceiling", () => {
   const { host } = createClaudeHost(engineConfig("/repo"))
   expect(host.concurrencyCeiling).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
+})
+
+test("the engine binds the core's direct workflows while it is loaded and unbinds them on unload", async () => {
+  const root = await scratch()
+  const parts = createClaudeHost(engineConfig(root, SESSION_ID))
+  const unload = await withStateHome("claude-host-direct-", () =>
+    startMakina(parts.host, { log: () => undefined }),
+  )
+  try {
+    expect(boundDirectWorkflows().planningStatus(SESSION_ID)).toBeUndefined()
+    const listed = parts.commands.list().map((entry) => entry.name)
+    expect(
+      [IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME, REPAIR_COMMAND_NAME].filter((name) =>
+        listed.includes(name),
+      ),
+    ).toEqual([])
+  } finally {
+    await unload()
+  }
+  expect(() => boundDirectWorkflows()).toThrow(
+    "refused: Makina is not loaded in this session, so nothing was started",
+  )
 })

@@ -2,12 +2,15 @@ import { expect, test } from "bun:test"
 import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import { isWithinPayloadBound } from "../src/claude/bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
+import { PLAN_CANCEL_REQUEST } from "../src/claude/bridgeRequests.ts"
 import { applyRequest, MAX_DROP_REASON_CHARACTERS, MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { MAX_TRANSCRIPT_LINE_CHARACTERS } from "../src/claude/modSupport.ts"
 import { excerpt } from "../src/excerpt.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, NOTICE, pollResult } from "./claudeMcpHarness.ts"
 import { delivered, deliveryHarness, LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
 import { run, scriptedPorts } from "./claudeModLoopHarness.ts"
+import { POLL } from "./claudeRoleLifecycleFixtures.ts"
+import { pollUntil } from "./timing.ts"
 
 test("an apply that rejects is never acked, and the redelivered request is applied again", async () => {
   const h = scriptedPorts({ polls: [pollResult([NOTICE]), pollResult([NOTICE]), CLOSED] })
@@ -131,5 +134,31 @@ test("an activity is shown on the transcript only and redraws once, and a ui.ref
   expect(h.requests).toEqual([BAND_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
   expect(h.logs).toEqual(["step 2"])
   expect(h.toasts).toEqual([])
+  expect(h.prompts).toEqual([])
+})
+
+test("a summary is shown on the transcript and starts no prompt", async () => {
+  const h = deliveryHarness()
+  expect(
+    await applyRequest(h.$, delivered({ kind: "summary", text: "Run landed." }), LIVE_SIGNAL),
+  ).toEqual({ handledBy: MOD_HANDLER, outcome: "logged" })
+  expect(h.logs).toEqual(["Run landed."])
+  expect(h.prompts).toEqual([])
+})
+
+test("a planning question set is acknowledged and dismissed through the engine's plan-cancel request, asking nothing", async () => {
+  const h = deliveryHarness()
+  const id = "0f1e2d3c-4b5a-4968-8776-655443322110"
+  const question = { question: "Which?", header: "Pick", options: ["A", "B"], recommended: 0 }
+  expect(
+    await applyRequest(
+      h.$,
+      delivered({ kind: "question", id, questions: [question] }),
+      LIVE_SIGNAL,
+    ),
+  ).toEqual({ handledBy: MOD_HANDLER, outcome: "dismissed" })
+  expect(await pollUntil(() => h.requests.includes(`${PLAN_CANCEL_REQUEST} ${id}`), POLL)).toBe(
+    true,
+  )
   expect(h.prompts).toEqual([])
 })

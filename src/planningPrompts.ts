@@ -2,13 +2,13 @@ import { APPROVAL_LANDING } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
+import type { DiscoveryOptions } from "./planningProposal.ts"
 import {
-  type DiscoveryOptions,
   MAX_DECISION_HEADER_CHARACTERS,
   MAX_DECISION_OPTIONS,
   MAX_PLANNING_DECISIONS,
   MIN_DECISION_OPTIONS,
-} from "./planningProposal.ts"
+} from "./planningQuestion.ts"
 import type { PlanBrief, PlanningRecord } from "./planningTypes.ts"
 import type { PromptAttachments } from "./sessions.ts"
 import type { Gate, ToolCalling } from "./types.ts"

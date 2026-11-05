@@ -66,8 +66,8 @@ export const CORE_COMMAND_NAMES = [
   "makina-implement",
   "makina-repair",
 ]
-/** The core commands the second host serves only through its main chat's tools, never as a command. */
-export const TOOL_ONLY_COMMAND_NAMES = ["makina-plan", "makina-implement", "makina-repair"]
+/** The core commands the second host runs itself, starting their workflows without a model turn. */
+export const DIRECT_COMMAND_NAMES = ["makina-plan", "makina-implement", "makina-repair"]
 /** A committed repository holding the math plan at docs/plans/0001-add-math-module. */
 export async function planRepository(root: string, proof: boolean): Promise<void> {
   await mathRepository(root, 'base_branch="main"\n')

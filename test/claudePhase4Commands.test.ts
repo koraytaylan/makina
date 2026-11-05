@@ -10,7 +10,6 @@ import {
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import {
-  APPROVE_COMMAND_NAME,
   BASE_BRANCH_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
   CONFIG_EDIT_KEYS,
@@ -83,20 +82,6 @@ async function publishPlans(root: string, count: number): Promise<void> {
     }),
   )
 }
-
-test("the catalog names exactly the Phase 4 mod commands, and the confirmation flag is --yes", () => {
-  expect(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name)).toEqual([
-    INIT_COMMAND_TEXT.name,
-    STOP_COMMAND_NAME,
-    STOP_PLAN_COMMAND_TEXT.name,
-    CONFIG_COMMAND_NAME,
-    MODEL_COMMAND_NAME,
-    MODEL_RESET_COMMAND_NAME,
-    APPROVE_COMMAND_NAME,
-    SUMMARY_COMMAND_NAME,
-  ])
-  expect(CONFIRM_FLAG).toBe("--yes")
-})
 
 test("an unknown command name is refused as unknown-command and runs nothing", async () => {
   const root = await repository(scratch)

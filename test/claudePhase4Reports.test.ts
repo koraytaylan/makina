@@ -2,7 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { encodedByteLength } from "../src/claude/bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { type BridgeProducer, createBridgeQueue } from "../src/claude/bridgeQueue.ts"
-import { mcpTextResult } from "../src/claude/contract.ts"
+import { mcpTextResult, SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { applyRequest } from "../src/claude/modBridge.ts"
 import { type ModLoopExit, runModLoop } from "../src/claude/modLoop.ts"
 import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelivery.ts"
@@ -166,29 +166,40 @@ test("a notice over the bridge bound is shortened and still shown without a turn
   expect(encodedByteLength(applied[0])).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
 })
 
-test("a report is submitted as one prompt and acked once, even when its reply is lost and it is redelivered", async () => {
+test("a final report is shown once on the transcript as its summary and starts no prompt, even when its reply is lost and it is redelivered", async () => {
   const { queue, api } = await engineSession()
   await notifier(api, MAIN_SESSION).report("final report")
   const mod = recordingMod()
   const { exit, applied, replyAttempts } = await deliverAll(queue, mod, 1)
   expect(exit).toBe("closed")
-  expect(mod.prompts).toEqual([`${REPORT_FRAME}\n\nfinal report`])
-  expect(applied).toHaveLength(1)
+  expect(mod.prompts).toEqual([])
+  expect(mod.logs).toEqual(["final report"])
+  expect(applied).toEqual([{ kind: "summary", text: "final report" }])
   expect(replyAttempts).toBe(2)
   expect(queuedCount(queue)).toBe(0)
 })
 
-test("a report over the bridge bound is shortened with an omission marker and still submitted once", async () => {
+test("a final report over the bridge bound is shortened with an omission marker and still shown once", async () => {
   const { queue, api } = await engineSession()
   await notifier(api, MAIN_SESSION).report("r".repeat(OVERSIZE_CHARACTERS))
   const mod = recordingMod()
   const { exit, applied } = await deliverAll(queue, mod)
   expect(exit).toBe("closed")
-  expect(mod.prompts).toHaveLength(1)
-  expect(mod.prompts[0]?.startsWith(REPORT_FRAME)).toBe(true)
-  expect(mod.prompts[0]).toContain("characters omitted")
+  expect(mod.prompts).toEqual([])
+  expect(mod.logs).toHaveLength(1)
+  expect(mod.logs[0]?.startsWith(REPORT_FRAME)).toBe(false)
+  expect(mod.logs[0]).toContain("characters omitted")
   expect(applied).toHaveLength(1)
   expect(encodedByteLength(applied[0])).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
+})
+
+test("a main-session prompt without the report frame is still submitted as one prompt", async () => {
+  const { queue, api } = await engineSession()
+  await api.prompt({ [SESSION_ID_FIELD]: MAIN_SESSION, text: "relay this" })
+  const mod = recordingMod()
+  expect((await deliverAll(queue, mod)).exit).toBe("closed")
+  expect(mod.prompts).toEqual(["relay this"])
+  expect(mod.logs).toEqual([])
 })
 
 test("a report sent after the bridge closed is refused, and nothing is queued or submitted", async () => {

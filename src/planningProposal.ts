@@ -1,37 +1,25 @@
-/** The structured discovery proposal: its bounds, and the fail-closed parse of a discovery architect's reply. */
+/** The structured discovery proposal and the fail-closed parse of a discovery architect's reply. */
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { numberPlanBriefs, planBrief, validatePlanningSlug } from "./planningBriefs.ts"
+import {
+  characterCount,
+  MAX_DECISION_HEADER_CHARACTERS,
+  MAX_DECISION_OPTION_CHARACTERS,
+  MAX_DECISION_OPTIONS,
+  MAX_DECISION_QUESTION_CHARACTERS,
+  MAX_PLANNING_DECISIONS,
+  MIN_DECISION_OPTIONS,
+  type PlanningQuestion,
+} from "./planningQuestion.ts"
 import type { PlanBrief } from "./planningTypes.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "./record.ts"
 import { structuredReply } from "./structuredReply.ts"
-
-/** Most decisions one proposal may ask the user, so one question set fits a host dialog chain. */
-const MAX_PLANNING_DECISIONS = 4
-/** Fewest options one decision offers; a single option is no choice. */
-const MIN_DECISION_OPTIONS = 2
-/** Most options one decision offers. */
-const MAX_DECISION_OPTIONS = 4
-/** Longest decision header, in characters, a host dialog shows as its chip. */
-const MAX_DECISION_HEADER_CHARACTERS = 12
-/** Longest decision question, in characters. */
-const MAX_DECISION_QUESTION_CHARACTERS = 400
-/** Longest option label, in characters. */
-const MAX_DECISION_OPTION_CHARACTERS = 120
 
 /** The keys a proposal may carry; any other key is refused. */
 const PROPOSAL_KEYS: ReadonlySet<string> = new Set(["rejected", "slug", "plans", "decisions"])
 /** The exact keys of one decision. */
 const DECISION_KEYS: ReadonlySet<string> = new Set(["question", "header", "options", "recommended"])
-
-/** One material choice discovery leaves to the user, with the option it recommends. */
-interface PlanningQuestion {
-  readonly question: string
-  readonly header: string
-  readonly options: readonly string[]
-  /** Index into `options`. */
-  readonly recommended: number
-}
 
 /** How a discovery replies: prose for the invoking model by default, or the structured JSON contract. */
 interface DiscoveryOptions {
@@ -47,11 +35,6 @@ type DiscoveryProposal =
       readonly plans: readonly PlanBrief[]
       readonly decisions: readonly PlanningQuestion[]
     }
-
-/** A string's length in code points, the unit a dialog's character bound counts. */
-function characterCount(text: string): number {
-  return [...text].length
-}
 
 /** A bounded, nonempty string field, or a thrown error naming it. */
 function boundedText(value: unknown, field: string, limit: number): string {
@@ -160,11 +143,5 @@ function parseDiscoveryProposal(reply: string): DiscoveryProposal {
   }
 }
 
-export type { DiscoveryOptions, DiscoveryProposal, PlanningQuestion }
-export {
-  MAX_DECISION_HEADER_CHARACTERS,
-  MAX_DECISION_OPTIONS,
-  MAX_PLANNING_DECISIONS,
-  MIN_DECISION_OPTIONS,
-  parseDiscoveryProposal,
-}
+export type { DiscoveryOptions, DiscoveryProposal }
+export { parseDiscoveryProposal }

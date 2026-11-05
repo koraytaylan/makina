@@ -18,6 +18,8 @@ import {
   type ClaudeHostParts,
   type CommandRegistry,
 } from "./contract.ts"
+import { bindDirectWorkflows } from "./directBinding.ts"
+import { DIRECT_COMMAND_NAMES } from "./directCommands.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcessAdmission.ts"
 import { createClaudeSessionApi } from "./sessionApi.ts"
 import { CLAUDE_MODEL_GRAMMAR } from "./sessionModel.ts"
@@ -66,7 +68,11 @@ interface EngineInstallations {
   readonly commands: CommandRegistry
   /** Installs a validated batch; the returned function uninstalls it. */
   readonly install: (batch: readonly MakinaTool[]) => () => void
-  /** Registers commands; refused until a tool is installed, since the core registers tools first. */
+  /**
+   * Registers commands; refused until a tool is installed, since the core registers tools first. The
+   * core's plan, implement and repair commands, which hand the work to the model, are left out: the
+   * engine runs those commands itself through the direct workflows.
+   */
   readonly registerCommands: (definitions: readonly MakinaCommand[]) => void
 }
 
@@ -92,7 +98,9 @@ function createEngineInstallations(): EngineInstallations {
       if (tools.size === 0) {
         throw new Error("commands registered before tools; the core registers tools first")
       }
-      commands.register(definitions)
+      commands.register(
+        definitions.filter((definition) => !DIRECT_COMMAND_NAMES.has(definition.name)),
+      )
     },
   }
 }
@@ -118,6 +126,8 @@ function engineHostParts(
     // Each role runs as a headless Claude Code process; config refuses a concurrency the host cannot start.
     concurrencyCeiling: MAX_CONCURRENT_ROLE_PROCESSES,
     modelExists: claudeModelLookup,
+    // The plan, implement and repair command runs start their workflows through this binding.
+    bindDirectWorkflows,
     registerTools: (tools) =>
       new Promise((resolve) => {
         const uninstall = installations.install([...tools, verifyToolDefinition()])

@@ -11,9 +11,12 @@ import {
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
   configKeyList,
+  IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
   PRODUCT_NAME,
+  REPAIR_COMMAND_NAME,
   RESET_SCOPE_TEXT,
   STOP_COMMAND_NAME,
   STOP_PLAN_ARGUMENT_HINT,
@@ -31,6 +34,8 @@ interface ClaudeCommandSpec {
   readonly name: string
   readonly description: string
   readonly argumentHint?: string
+  /** The mod opens the dashboard pane once the command succeeds; never passed to Claude Code. */
+  readonly opensPane?: true
 }
 
 /** The name of the role model command, which its usage line names. */
@@ -85,6 +90,27 @@ const CLAUDE_COMMAND_CATALOG = [
     name: SUMMARY_COMMAND_NAME,
     description: `Open the ${PANE_TITLE} dashboard pane in an interactive session, or summarize the ${PANE_TITLE} plans and runs as text.`,
     argumentHint: SUMMARY_ARGUMENT_HINT,
+    opensPane: true,
+  },
+  {
+    name: PLAN_COMMAND_NAME,
+    description:
+      "Plan an objective in the background without a model turn: discovery proposes the plans, its decisions are asked in dialogs, and the reviewed planning branch is reported when it is ready.",
+    argumentHint: "<objective>",
+    opensPane: true,
+  },
+  {
+    name: IMPLEMENT_COMMAND_NAME,
+    description: `Start the implementation run of a published plan in the background without a model turn; the run shows in the ${PANE_TITLE} pane, and its summary arrives when it settles.`,
+    argumentHint: "<plan dir or number>",
+    opensPane: true,
+  },
+  {
+    name: REPAIR_COMMAND_NAME,
+    description:
+      "Repair the named plans, or every plan with an unfinished run, in the background without a model turn; the verified outcome arrives as a summary.",
+    argumentHint: "[plan]",
+    opensPane: true,
   },
 ] as const satisfies readonly ClaudeCommandSpec[]
 

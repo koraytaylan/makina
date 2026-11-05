@@ -3,16 +3,21 @@ import { APPROVE_COMMAND_TEXT } from "../src/approvalWording.ts"
 import {
   CLAUDE_COMMAND_CATALOG,
   CLAUDE_STOP_PLAN_DESCRIPTION,
+  MODEL_COMMAND_NAME,
 } from "../src/claude/commandCatalog.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import {
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
+  IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
+  REPAIR_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_DESCRIPTION,
+  SUMMARY_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { startMakina } from "../src/plugin.ts"
@@ -22,6 +27,30 @@ import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-command-text-")
+
+test("the catalog names exactly the mod commands, and only /makina and the direct workflow commands open the pane", () => {
+  expect(CLAUDE_COMMAND_CATALOG.map((spec) => spec.name)).toEqual([
+    INIT_COMMAND_TEXT.name,
+    STOP_COMMAND_NAME,
+    STOP_PLAN_COMMAND_TEXT.name,
+    CONFIG_COMMAND_NAME,
+    MODEL_COMMAND_NAME,
+    MODEL_RESET_COMMAND_NAME,
+    APPROVE_COMMAND_TEXT.name,
+    SUMMARY_COMMAND_NAME,
+    PLAN_COMMAND_NAME,
+    IMPLEMENT_COMMAND_NAME,
+    REPAIR_COMMAND_NAME,
+  ])
+  const opensPane = CLAUDE_COMMAND_CATALOG.filter((spec) => "opensPane" in spec && spec.opensPane)
+  expect(opensPane.map((spec) => spec.name)).toEqual([
+    SUMMARY_COMMAND_NAME,
+    PLAN_COMMAND_NAME,
+    IMPLEMENT_COMMAND_NAME,
+    REPAIR_COMMAND_NAME,
+  ])
+  expect(CONFIRM_FLAG).toBe("--yes")
+})
 
 test("the shared kill-switch and settings command names keep the spelling both hosts register", () => {
   expect(STOP_COMMAND_NAME).toBe("makina-stop")

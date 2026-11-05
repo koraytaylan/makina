@@ -12,9 +12,12 @@ import {
   APPROVE_COMMAND_NAME,
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
+  IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
+  PLAN_COMMAND_NAME,
   PRODUCT_NAME,
+  REPAIR_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
   STOP_PLAN_EXAMPLE_ARGUMENT,
@@ -30,12 +33,7 @@ import { stopFailureCause } from "../stopControl.ts"
 import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopTargets.ts"
 import { runApprove } from "./approveCommand.ts"
 import { BAND_REQUEST_ARGUMENT } from "./bandModel.ts"
-import {
-  type BridgeRefusalReason,
-  bridgeRefusal,
-  type HostCommandResult,
-  MAX_COMMAND_TEXT_CHARS,
-} from "./bridgeProtocol.ts"
+import { bridgeRefusal, type HostCommandResult, MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import {
   CLAUDE_COMMAND_CATALOG,
   type ClaudeCommandName,
@@ -45,30 +43,19 @@ import {
   MODEL_COMMAND_NAME,
   parseConfirmation,
 } from "./commandCatalog.ts"
+import { CommandRefusal } from "./commandRefusal.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { dashboardPaneModel } from "./dashboardPane.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
+import { runImplement, runPlan, runRepair } from "./directCommands.ts"
 import { encodePaneModel, PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
+import { planQuestionReply } from "./planQuestions.ts"
 import { progressBandReply } from "./progressBand.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
 type CommandRun = (args: string, context: CommandContext) => Promise<string>
-
-/**
- * A command that ran but must be reported as a refusal: its reason and the text the person sees,
- * returned verbatim (not prefixed as a thrown failure). Thrown only where nothing was achieved.
- */
-class CommandRefusal extends Error {
-  readonly reason: BridgeRefusalReason
-
-  constructor(reason: BridgeRefusalReason, message: string) {
-    super(message)
-    this.name = "CommandRefusal"
-    this.reason = reason
-  }
-}
 
 /** The folder argument as initializeMakina takes it: undefined when the person named none. */
 function folderOrUndefined(folder: string): string | undefined {
@@ -219,8 +206,8 @@ async function runSummary(args: string, context: CommandContext): Promise<string
 
 /**
  * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model for the
- * checkout, or the progress band's reading for the session. Only the exact request arguments are
- * served; any other text is refused.
+ * checkout, the progress band's reading for the session, or an answer to or dismissal of the
+ * planning questions. Only these exact request forms are served; any other text is refused.
  */
 async function runModRequest(args: string, context: CommandContext): Promise<string> {
   if (args === PANE_REQUEST_ARGUMENT) {
@@ -229,6 +216,10 @@ async function runModRequest(args: string, context: CommandContext): Promise<str
   }
   if (args === BAND_REQUEST_ARGUMENT) {
     return progressBandReply(context.projectDir, context.sessionId)
+  }
+  const answered = planQuestionReply(args)
+  if (answered !== undefined) {
+    return answered
   }
   throw new CommandRefusal(
     "invalid-arguments",
@@ -246,6 +237,9 @@ const COMMAND_RUNS: Record<ClaudeCommandName, CommandRun> = {
   [MODEL_RESET_COMMAND_NAME]: runModelReset,
   [SUMMARY_COMMAND_NAME]: runSummary,
   [APPROVE_COMMAND_NAME]: runApprove,
+  [PLAN_COMMAND_NAME]: runPlan,
+  [IMPLEMENT_COMMAND_NAME]: runImplement,
+  [REPAIR_COMMAND_NAME]: runRepair,
 }
 
 /** Whether a name is one the catalog registers, so the engine serves it. */

@@ -8,15 +8,17 @@ import { startPlanAuthor } from "../src/author.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
+import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
 import { withStateHome } from "./env.ts"
 import {
   CORE_COMMAND_NAMES,
+  DIRECT_COMMAND_NAMES,
+  MAIN_CHAT,
   OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
   PLANNING_INVOCATION,
   refusalOf,
   SECOND_HOST,
-  TOOL_ONLY_COMMAND_NAMES,
 } from "./parityFixtures.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { makinaHost } from "./pluginHooks.ts"
@@ -37,6 +39,25 @@ function deliveryDifference(): void {
       const [record] = second.mainChat()
       expect(record?.kind).toBe("report")
       expect(record && "delivery" in record).toBe(false)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** Final reports: OpenCode relays the framed report through the model; the second host shows its body as a summary. */
+function finalReportDifference(): void {
+  test(
+    "a final report: OpenCode prompts the framed report; the second host publishes its body as a summary, with no prompt",
+    async () => {
+      const opencode = await hostFor(OPENCODE, true)
+      await notifier(opencode.api, MAIN_CHAT).report("Run landed.")
+      expect(opencode.mainChat().map((record) => record.text)).toEqual([
+        `${REPORT_FRAME}\n\nRun landed.`,
+      ])
+
+      const second = await hostFor(SECOND_HOST, true)
+      await notifier(second.api, MAIN_CHAT).report("Run landed.")
+      expect(second.mainChat()).toEqual([{ text: "Run landed.", kind: "summary" }])
     },
     PARITY_TEST_TIMEOUT_MS,
   )
@@ -73,7 +94,7 @@ function surfaceDifferences(): void {
   )
 }
 
-/** Commands: OpenCode registers the core commands; the second host lists them but refuses to run them. */
+/** Commands: OpenCode registers the core commands; the second host runs plan, implement and repair itself. */
 function commandDifferences(): void {
   test(
     "the core commands: OpenCode registers plan, approve, implement and repair",
@@ -91,16 +112,18 @@ function commandDifferences(): void {
   )
 
   test(
-    "the tool-only core commands: the second host lists them but its host_command refuses each as unknown-command",
+    "plan, implement and repair: the second host runs each itself, and without the main chat's session id refuses it",
     async () => {
       const second = await hostFor(SECOND_HOST, true)
       const results = await Promise.all(
-        TOOL_ONLY_COMMAND_NAMES.map((name) =>
-          runHostCommand({ projectDir: second.root }, name, ""),
-        ),
+        DIRECT_COMMAND_NAMES.map((name) => runHostCommand({ projectDir: second.root }, name, "1")),
       )
-      for (const result of results) {
-        expect(result).toMatchObject({ ok: false, reason: "unknown-command" })
+      for (const [index, result] of results.entries()) {
+        expect(result).toEqual({
+          ok: false,
+          reason: "command-failed",
+          message: `/${DIRECT_COMMAND_NAMES[index]} needs the main chat's session id, which Claude Code did not report; nothing was started`,
+        })
       }
     },
     PARITY_TEST_TIMEOUT_MS,
@@ -109,6 +132,7 @@ function commandDifferences(): void {
 
 describe("documented differences between the two hosts", () => {
   deliveryDifference()
+  finalReportDifference()
   surfaceDifferences()
   commandDifferences()
 })

@@ -1,12 +1,12 @@
 import { expect, test } from "bun:test"
 import { discoveryPrompt } from "../src/planningPrompts.ts"
+import { parseDiscoveryProposal } from "../src/planningProposal.ts"
 import {
   MAX_DECISION_HEADER_CHARACTERS,
   MAX_DECISION_OPTIONS,
   MAX_PLANNING_DECISIONS,
   MIN_DECISION_OPTIONS,
-  parseDiscoveryProposal,
-} from "../src/planningProposal.ts"
+} from "../src/planningQuestion.ts"
 
 const plans = [
   { slug: "math-core", objective: "Provide integer addition", dependsOn: [] },

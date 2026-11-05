@@ -6,9 +6,9 @@ import { discover, operation, runDiscovery, withRepositoryGuard } from "./planni
 import {
   type DiscoveryOptions,
   type DiscoveryProposal,
-  type PlanningQuestion,
   parseDiscoveryProposal,
 } from "./planningProposal.ts"
+import type { PlanningQuestion } from "./planningQuestion.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
 import { isPlainRecord } from "./record.ts"

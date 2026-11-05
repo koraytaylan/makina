@@ -8,7 +8,7 @@ import { doublingBackoffMs } from "../backoff.ts"
 import { plainCauseText } from "../errorMessage.ts"
 import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
-import { noop } from "../noop.ts"
+import { ignoreRejection, noop } from "../noop.ts"
 import {
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
@@ -17,7 +17,12 @@ import {
   type HostRequest,
 } from "./bridgeProtocol.ts"
 import { parseHostPollResult, parseToolPayload } from "./bridgeReplies.ts"
-import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.ts"
+import {
+  type HostRequestPayload,
+  isHostRequestPayload,
+  PLAN_CANCEL_REQUEST,
+} from "./bridgeRequests.ts"
+import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { runModLoop } from "./modLoop.ts"
 import { type ModLoopPorts, newDeliveryState, REFUSED_CAUSES } from "./modLoopDelivery.ts"
 import { redrawRunViews } from "./modStatus.ts"
@@ -25,6 +30,7 @@ import {
   callBridgeTool,
   logTranscript,
   readBridgeToken,
+  runCommandInEngine,
   sleepFor,
   TOAST_CHARACTERS,
 } from "./modSupport.ts"
@@ -197,9 +203,10 @@ async function redrawAfterDelivery($: ModHookContext, signal: AbortSignal): Prom
 /**
  * Delivers a request of a known kind on Claude's surface. A report is submitted as a prompt (a hook
  * drop is its own outcome, and is written to the transcript with its reason so it never vanishes
- * silently), a notice is shown on the transcript and as a toast, and an activity is shown on the
- * transcript; none of them starts a turn except a submitted report. A ui.refresh has no effect of
- * its own beyond the redraw its caller runs.
+ * silently), a notice is shown on the transcript and as a toast, and an activity or a summary is
+ * shown on the transcript; none of them starts a turn except a submitted report. This mod asks no
+ * planning questions yet, so a question set is dismissed and its planning reports the decisions as
+ * unanswered. A ui.refresh has no effect of its own beyond the redraw its caller runs.
  */
 async function deliverKnownRequest(
   $: ModHookContext,
@@ -219,9 +226,16 @@ async function deliverKnownRequest(
     $.ui.toast(printableExcerpt(payload.text, TOAST_CHARACTERS))
     return { handledBy: MOD_HANDLER, outcome: "shown" }
   }
-  if (payload.kind === "activity") {
+  if (payload.kind === "activity" || payload.kind === "summary") {
     logTranscript($, payload.text)
     return { handledBy: MOD_HANDLER, outcome: "logged" }
+  }
+  if (payload.kind === "question") {
+    // Detached: the engine settles the set while this request is still being acknowledged.
+    ignoreRejection(
+      runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, `${PLAN_CANCEL_REQUEST} ${payload.id}`),
+    )
+    return { handledBy: MOD_HANDLER, outcome: "dismissed" }
   }
   return { handledBy: MOD_HANDLER, outcome: "refresh-acknowledged" }
 }

@@ -8,12 +8,7 @@ import { runHostCommand } from "../src/claude/commands.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/modSupport.ts"
 import { routeCall } from "../src/claude/toolRouter.ts"
-import {
-  CONFIG_COMMAND_NAME,
-  PLAN_COMMAND_NAME,
-  PRODUCT_NAME,
-  SUMMARY_COMMAND_NAME,
-} from "../src/commandText.ts"
+import { CONFIG_COMMAND_NAME, PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import {
   bridgeCommand,
@@ -125,7 +120,7 @@ test("an over-long host_command text is named as too long even with an extra key
 
 test("host_command for a name outside the catalog is refused as unknown-command", async () => {
   const root = await repository(scratch)
-  expect(reasonOf(await bridgeCommand(engineBridge(root), PLAN_COMMAND_NAME, ""))).toBe(
+  expect(reasonOf(await bridgeCommand(engineBridge(root), "makina-not-a-command", ""))).toBe(
     "unknown-command",
   )
 })
