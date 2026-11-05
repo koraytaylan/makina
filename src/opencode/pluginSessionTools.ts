@@ -4,7 +4,7 @@ import type { ToolEditor } from "@opencode/plugin/promise/tool"
 import { checkoutSnapshot } from "../checkoutSnapshot.ts"
 import { refusalOf } from "../errorMessage.ts"
 import { MAKINA_PERMISSIONS, MAKINA_TOOL_NAMESPACE } from "../permissions.ts"
-import type { MakinaTool } from "../plugin.ts"
+import type { MakinaTool } from "../pluginContract.ts"
 import { isPlainRecord } from "../record.ts"
 import { checkoutOnlyRefusal, globStaticDirectory, roleReadable } from "../roleCheckoutOnly.ts"
 import {

@@ -220,7 +220,7 @@ async function admitLockedRun(
  * Requires a clean checkout on the configured base branch and completed plan dependencies.
  * The host owns commits, worktrees, and checkpoint writes; interrupted work is preserved.
  * Test seam: awaits {@link startFactory}'s admission and background outcome;
- * production (src/plugin.ts) calls {@link startFactory} directly. Returns a
+ * production (src/pluginAdmission.ts) calls {@link startFactory} directly. Returns a
  * human-readable outcome or preflight refusal; the lock is released by
  * {@link startFactory} before this resolves.
  * @throws {Error} When lock acquisition or host lifecycle operations fail.

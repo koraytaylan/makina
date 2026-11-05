@@ -1,7 +1,7 @@
 import type { Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import { PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { ANCHOR_TITLE_SUFFIX } from "../src/opencode/locationAnchor.ts"
-import type { MakinaTool } from "../src/plugin.ts"
+import type { MakinaTool } from "../src/pluginContract.ts"
 import { TaskActors } from "./commandSessionActors.ts"
 import { scriptedDeveloperReply } from "./commandSessionDeveloper.ts"
 import { ACTIVITY_FRAME_PREFIX, REPAIR_ROLE_TITLES } from "./commandSessionTitles.ts"

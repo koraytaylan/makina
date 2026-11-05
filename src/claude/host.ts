@@ -8,7 +8,7 @@
 import { isAbsolute } from "node:path"
 import type { ReadinessModelLookup } from "../feasibilityModels.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../permissions.ts"
-import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../pluginContract.ts"
 import { verifyToolDefinition } from "../verifyTool.ts"
 import { CLAUDE_STOP_PLAN_DESCRIPTION } from "./commandCatalog.ts"
 import { createCommandRegistry } from "./commandRegistry.ts"

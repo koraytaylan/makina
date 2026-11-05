@@ -10,7 +10,7 @@ import {
 } from "../src/commandText.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
-import { startedRunText } from "../src/plugin.ts"
+import { startedRunText } from "../src/pluginImplementTool.ts"
 import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,

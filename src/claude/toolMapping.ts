@@ -5,7 +5,7 @@
  */
 
 import { bareToolName } from "../permissions.ts"
-import type { MakinaTool } from "../plugin.ts"
+import type { MakinaTool } from "../pluginContract.ts"
 import type { ToMcpTool } from "./contract.ts"
 
 /** The MCP name of a tool: its permission's bare name, or its own name when it has no permission. */

@@ -3,7 +3,7 @@
  * signatures, so they change only together with their callers.
  */
 
-import type { MakinaCommand, MakinaHost, MakinaTool } from "../plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../pluginContract.ts"
 import type {
   HostCommandEntry,
   HostPollResult,

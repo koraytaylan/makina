@@ -7,7 +7,7 @@ import { createEngineInstallations, engineHostParts } from "../src/claude/host.t
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import { callCoreTool, LANE_FULL_MESSAGE } from "../src/claude/toolRouter.ts"
 import { asRefusal } from "../src/errorMessage.ts"
-import type { MakinaTool } from "../src/plugin.ts"
+import type { MakinaTool } from "../src/pluginContract.ts"
 import {
   engineConfig,
   fakeQueue,

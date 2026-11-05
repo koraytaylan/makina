@@ -9,7 +9,7 @@ import type {
 import { createEngineInstallations, engineHostParts } from "../src/claude/host.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
-import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/plugin.ts"
+import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/pluginContract.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 

@@ -1,0 +1,153 @@
+/** Admission of one background factory run and the read-only load of its plan and settings. */
+import {
+  abortBackgroundRun,
+  backgroundRunKey,
+  trackBackgroundRun,
+  UNLOAD_REASON,
+} from "./backgroundRun.ts"
+import { loadFactoryConfig } from "./config.ts"
+import { asRefusal, errorMessage } from "./errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
+import { type FactoryStart, startFactory } from "./factory.ts"
+import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
+import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import { loadPlan } from "./plan.ts"
+import { planRecordRelPath, requirePublishedPlan } from "./planPaths.ts"
+import type { CancelCause, RunDependencies } from "./pluginContract.ts"
+import type { PluginLifetime } from "./pluginLifetime.ts"
+import { resolvePlanDir } from "./resolvePlanDir.ts"
+import type { FactoryConfig, Plan } from "./types.ts"
+
+/**
+ * Bind the validated plan and settings to the invoking repository and
+ * conversation. Role turns carry no delivery mode: each prompts its own fresh
+ * role session.
+ * @throws {Error} A `refused:` error for every {@link loadRunTarget} failure.
+ */
+async function runDependencies(
+  context: Pick<RunDependencies, "api" | "log" | "root" | "invokingSessionID" | "toolCalling">,
+  planArg: string,
+): Promise<RunDependencies> {
+  const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId, toolCalling } = context
+  const { plan, config } = await loadRunTarget(root, planArg)
+  return { api, root, plan, config, [INVOKING_SESSION_ID_KEY]: invokingSessionId, log, toolCalling }
+}
+
+/** Result of {@link admitBackgroundRun}; a started or cancelled-but-admitted run is already tracked. */
+type Admission =
+  | FactoryStart
+  | { kind: "failed"; error: unknown }
+  | { kind: "cancelled"; cause: CancelCause; outcome?: Promise<string> }
+
+/**
+ * Admit one background factory run under the plugin lifetime. Until the factory
+ * returns, a plugin unload or the optional caller signal aborts the run's own
+ * controller, cancelling preflight witnesses, catalog lookups and an unadmitted
+ * start; afterwards only the plan's kill-switch marker (dashboard, /makina-stop,
+ * /makina-stop-plan) or a plugin unload through the run registry can abort it,
+ * so a later caller interruption never touches an admitted run. A run
+ * admitted while unloading is tracked and aborted at once with a resume marker,
+ * so its lock releases through the factory's own settlement and drain awaits it.
+ */
+function admitBackgroundRun(options: {
+  lifetime: PluginLifetime
+  modelExists: ReadinessModelLookup
+  dependencies: RunDependencies
+  caller?: AbortSignal
+  priorAttempts?: number
+}): Promise<Admission> {
+  const { lifetime, modelExists, dependencies, caller, priorAttempts } = options
+  const key = backgroundRunKey(dependencies.root, dependencies.plan.slug)
+  const controller = new AbortController()
+  let cause: CancelCause | undefined
+  const cancel = (next: CancelCause) => (): void => {
+    cause ??= next
+    let choice2:
+      | "plugin unloaded"
+      | "stopped safely before starting: implementation was interrupted"
+    if (next === "unload") {
+      choice2 = UNLOAD_REASON
+    } else {
+      choice2 = INTERRUPTED_BEFORE_START
+    }
+    controller.abort(new Error(choice2))
+  }
+  const onUnload = cancel("unload")
+  const onInterrupt = cancel("interrupted")
+  const admit = async (): Promise<Admission> => {
+    let start: FactoryStart
+    try {
+      if (lifetime.signal.aborted) {
+        onUnload()
+      } else {
+        lifetime.signal.addEventListener("abort", onUnload, { once: true })
+      }
+      if (caller?.aborted) {
+        onInterrupt()
+      } else {
+        caller?.addEventListener("abort", onInterrupt, { once: true })
+      }
+      if (cause) {
+        return { kind: "cancelled", cause }
+      }
+      start = await startFactory({ ...dependencies, signal: controller.signal, modelExists })
+    } catch (error) {
+      if (cause) {
+        return { kind: "cancelled", cause }
+      }
+      return { kind: "failed", error }
+    } finally {
+      lifetime.signal.removeEventListener("abort", onUnload)
+      caller?.removeEventListener("abort", onInterrupt)
+    }
+    if (start.kind === "refused") {
+      if (cause) {
+        return { kind: "cancelled", cause }
+      }
+      return start
+    }
+    trackBackgroundRun(
+      { root: dependencies.root, slug: dependencies.plan.slug },
+      controller,
+      start.outcome,
+      { owner: lifetime, priorAttempts },
+    )
+    if (lifetime.signal.aborted) {
+      abortBackgroundRun(key)
+    }
+    if (cause) {
+      return { kind: "cancelled", cause, outcome: start.outcome }
+    }
+    return start
+  }
+  return lifetime.hold(admit())
+}
+
+/**
+ * Load the approved plan and local factory settings for a fresh or resumed run;
+ * the `/makina-implement` command runs the same read-only load as its pre-check.
+ * The config is parsed before the plan so a run with both invalid reports the
+ * config error first, publication is checked before the plan is parsed, and
+ * the plan's path is checkout-relative rather than the raw argument, so a
+ * resumed run matches its saved checkpoint exactly.
+ * @throws {Error} A `refused:` error for every load failure (a missing or
+ *   unpublished plan directory, invalid settings, an unloadable plan), before
+ *   any lock, branch or model spend, so every caller labels it a refusal.
+ */
+async function loadRunTarget(
+  root: string,
+  planArg: string,
+): Promise<{ plan: Plan; config: FactoryConfig }> {
+  try {
+    const directory = await resolvePlanDir(root, planArg)
+    const config = await loadFactoryConfig(root)
+    await requirePublishedPlan(root, directory, "implementation")
+    const plan = await loadPlan(directory)
+    plan.relPath = await planRecordRelPath(root, plan)
+    return { plan, config }
+  } catch (error) {
+    throw new Error(asRefusal(errorMessage(error)), { cause: error })
+  }
+}
+
+export { admitBackgroundRun, loadRunTarget, runDependencies }

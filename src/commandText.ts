@@ -1,10 +1,11 @@
 /**
  * The slash command names both hosts define (`/makina-stop`, `/makina-config` and `/makina-model-reset`),
  * and the name and help text of the commands both hosts show (`/makina-init`, with one text, and
- * `/makina-stop-plan`, with one text per host confirmation). The core registration in plugin.ts and
- * each host's adapter read these, so each name and text is defined once. The factory settings
- * `/makina-config` edits are defined here too, with the config tool's description. Pure constants and
- * one pure text helper, importing only the pure types module, so the mod's host loader can load them.
+ * `/makina-stop-plan`, with one text per host confirmation). The core commands and tools
+ * (pluginCommands.ts, pluginConfigTool.ts) and each host's adapter read these, so each name and
+ * text is defined once. The factory settings `/makina-config` edits are defined here too, with the
+ * config tool's description. Pure constants and one pure text helper, importing only the pure
+ * types module, so the mod's host loader can load them.
  */
 
 import { DEFAULT_BASE_BRANCH } from "./types.ts"

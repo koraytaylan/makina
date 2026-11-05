@@ -1,0 +1,240 @@
+/** The startup auto-resume pass: adopting marked and failed runs, and waiting for a predecessor's run lock. */
+import {
+  backgroundRunActive,
+  backgroundRunKey,
+  clearAutoResumeMarker,
+  readAutoResumeMarker,
+  SELF_REPAIR_REASON,
+  writeAutoResumeMarker,
+} from "./backgroundRun.ts"
+import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
+import { LockHeldError, runIsStoppable, runLockIsLive } from "./checkpointLock.ts"
+import { stopRequested } from "./checkpointStop.ts"
+import { errorMessage, isRefusal } from "./errorMessage.ts"
+import { owningCheckoutRoot, tryRepositoryRoot } from "./gitRepository.ts"
+import { reloadSafeRegistry } from "./hostRegistry.ts"
+import type {
+  AutoResumeScope,
+  LoadedResume,
+  LockWaitBudget,
+  Log,
+  ResumeInput,
+  ResumeOutcome,
+} from "./pluginContract.ts"
+import { abortableDelay } from "./pluginLifetime.ts"
+import { hostsResume } from "./pluginResumeInput.ts"
+import { noticeResumeHeld, noticeResumeNotStarted } from "./pluginResumeNotices.ts"
+import { resumeReleasedRun } from "./pluginResumeStart.ts"
+import {
+  isRetainableRefusal,
+  resumeFailureCause,
+  retainRefusedMarker,
+} from "./pluginResumeState.ts"
+
+/** Lock polls while an unloaded predecessor drains; about 100 s in total with the backoff below. */
+const AUTO_RESUME_LOCK_RETRIES = 24
+/** First lock retry delay; each later retry doubles it up to the cap. */
+const AUTO_RESUME_LOCK_RETRY_MS = 250
+/** Upper bound for one lock retry delay. */
+const AUTO_RESUME_LOCK_RETRY_MAX_MS = 5000
+
+const DEFAULT_LOCK_WAIT: LockWaitBudget = {
+  retries: AUTO_RESUME_LOCK_RETRIES,
+  baseDelayMs: AUTO_RESUME_LOCK_RETRY_MS,
+  maxDelayMs: AUTO_RESUME_LOCK_RETRY_MAX_MS,
+}
+
+/** One in-process guard shared by every reloaded plugin instance. */
+function autoResumeGuard(): Set<string> {
+  return reloadSafeRegistry("auto-resumes", () => new Set<string>())
+}
+
+/**
+ * Resume runs that a previous plugin instance aborted for a host unload, and
+ * adopt failed runs nothing repairs for automatic repair. The
+ * checkpoint already owns the plan, base and accepted work; only admission and
+ * the final report need to be re-established in this plugin instance. Runs,
+ * markers and background keys live under the checkout root, so a host opened
+ * in a subdirectory scans the same root that implementation commands use.
+ */
+async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
+  const { directory, log } = scope
+  if (!directory) {
+    return
+  }
+  // A folder outside Git cannot own a factory run.
+  // A factory worktree location resolves to the checkout that owns its factory state.
+  const root = await owningCheckoutRoot(directory).catch(async (error: unknown) => {
+    // Git's own failure outside a work tree is the expected skip, so it logs only when Git sees a work tree.
+    if (isRefusal(errorMessage(error))) {
+      return
+    }
+    if ((await tryRepositoryRoot(directory)) !== undefined) {
+      log(`auto-resume skipped for ${directory}: ${errorMessage(error)}`)
+    }
+  })
+  if (!root) {
+    return
+  }
+  const slugs = await factoryStateSlugs(root).catch((error: unknown) => {
+    log(`auto-resume could not list saved runs under ${root}: ${errorMessage(error)}`)
+    return []
+  })
+  await Promise.allSettled(
+    slugs.map(async (slug) => {
+      try {
+        // A run an unload interrupted has a marker; an idle failed run is adopted
+        // for automatic repair; every other saved run is not ours to judge.
+        const marked = readAutoResumeMarker(root, slug) !== undefined
+        if (!(marked || (await adoptFailedRun(root, slug, log)))) {
+          return
+        }
+        const key = backgroundRunKey(root, slug)
+        const guard = autoResumeGuard()
+        if (guard.has(key)) {
+          return
+        }
+        guard.add(key)
+        try {
+          await resumeInterruptedRun({ ...scope, directory, root, slug })
+        } finally {
+          guard.delete(key)
+        }
+      } catch (error) {
+        // allSettled would otherwise drop this slug's failure without a trace.
+        log(`makina auto-resume for ${slug} failed: ${errorMessage(error)}`)
+      }
+    }),
+  )
+}
+
+/**
+ * Mark a failed run that nothing repairs for automatic repair, as if an unload
+ * had interrupted its repair: a run that failed while no makina instance
+ * supervised it (a host that closed, or a makina without automatic repair)
+ * must not stay failed. A stop requested during an earlier repair, a live run
+ * or repair, or an unreadable or ownerless checkpoint leaves it alone.
+ */
+async function adoptFailedRun(root: string, slug: string, log: Log): Promise<boolean> {
+  try {
+    const checkpoint = await loadCheckpoint(root, slug)
+    if (checkpoint?.phase !== "failed" || !checkpoint.invokingSessionID) {
+      return false
+    }
+    if ((await stopRequested(root, slug)) || (await runIsStoppable(root, slug))) {
+      return false
+    }
+    return writeAutoResumeMarker(root, slug, {
+      at: Date.now(),
+      attempts: 0,
+      reason: SELF_REPAIR_REASON,
+    })
+  } catch (error) {
+    log(`makina could not judge the saved run ${slug} for automatic repair: ${errorMessage(error)}`)
+    return false
+  }
+}
+
+/**
+ * Resume one marked run. The checkpoint is judged only after the predecessor's
+ * run lock is released: an unloaded predecessor saves its stopped checkpoint
+ * (with the unload reason) while unwinding under that lock, so reading it any
+ * earlier would see a still-running checkpoint and wrongly drop the marker.
+ */
+async function resumeInterruptedRun(input: ResumeInput): Promise<void> {
+  const { log, root, slug } = input
+  const loaded: LoadedResume = {}
+  if (!(await hostsResume(input))) {
+    return
+  }
+  try {
+    const result = await startWhenLockReleases(input, loaded)
+    if (result.kind === "held") {
+      await noticeResumeHeld(input, result.message)
+      return
+    }
+    if (result.kind === "started") {
+      log(`makina auto-resumed ${slug} after a host plugin reload`)
+    } else {
+      log(`makina auto-resume for ${slug} ended without starting: ${result.kind}`)
+    }
+  } catch (error) {
+    // An unload mid-admission keeps the marker so the next plugin instance retries the run.
+    if (input.lifetime.signal.aborted) {
+      log(`makina auto-resume for ${slug} abandoned during unload: ${errorMessage(error)}`)
+      return
+    }
+    // A refusal keeps the marker for a later load; every other failure is not retryable.
+    if (isRetainableRefusal(errorMessage(error))) {
+      retainRefusedMarker(root, slug)
+    } else {
+      clearAutoResumeMarker(root, slug)
+    }
+    const cause = resumeFailureCause(errorMessage(error))
+    const { checkpoint } = loaded
+    if (checkpoint) {
+      await noticeResumeNotStarted({ ...input, checkpoint }, cause)
+    } else {
+      log(`makina auto-resume for ${slug} ${cause}`)
+    }
+  }
+}
+
+type LockWaitResult = { kind: ResumeOutcome } | { kind: "held"; message: string }
+
+/**
+ * Start the resumed run once the unloaded predecessor releases its run lock.
+ * The wait polls the run lock with runLockIsLive and bounded backoff before
+ * calling admission, so a held lock does not repeat admission or plan and
+ * config loading per attempt and the marker is kept. If the lock is contested
+ * between that liveness probe and startFactory's acquireLock, the resulting
+ * LockHeldError is thrown before any preflight runs and spends the same retry
+ * budget. It abandons without starting when the plugin unloads or another run
+ * claimed the marker; an unloaded predecessor still draining in this process is
+ * awaited within that budget. Lock retries never spend the host-reload attempt budget.
+ */
+async function startWhenLockReleases(
+  input: ResumeInput,
+  loaded: LoadedResume,
+  attempt = 0,
+): Promise<LockWaitResult> {
+  const { root, slug } = input
+  const { signal } = input.lifetime
+  if (attempt > 0) {
+    await abortableDelay(lockRetryDelay(input.lockWait, attempt), signal)
+  }
+  if (signal.aborted || !readAutoResumeMarker(root, slug)) {
+    return { kind: "abandoned" }
+  }
+  // The unloaded predecessor still drains in this process: wait for its outcome within the same
+  // bounded budget as a held lock, then judge the marker; abandoning here would never resume.
+  if (backgroundRunActive(backgroundRunKey(root, slug))) {
+    if (attempt >= input.lockWait.retries) {
+      return { kind: "held", message: `the unloaded run for plan '${slug}' is still draining` }
+    }
+    return startWhenLockReleases(input, loaded, attempt + 1)
+  }
+  let message = `a makina run appears active for plan '${slug}'`
+  try {
+    // An indeterminate lock owner is held, not a failure: retry and keep the marker.
+    if (!(await runLockIsLive(root, slug))) {
+      return { kind: await resumeReleasedRun(input, loaded) }
+    }
+  } catch (error) {
+    if (!(error instanceof LockHeldError)) {
+      throw error
+    }
+    message = errorMessage(error)
+  }
+  if (attempt >= input.lockWait.retries) {
+    return { kind: "held", message }
+  }
+  return startWhenLockReleases(input, loaded, attempt + 1)
+}
+
+/** Exponential backoff for one lock retry, capped so the whole wait stays bounded. */
+function lockRetryDelay(budget: LockWaitBudget, attempt: number): number {
+  return Math.min(budget.baseDelayMs * 2 ** (attempt - 1), budget.maxDelayMs)
+}
+
+export { autoResumeInterruptedRuns, DEFAULT_LOCK_WAIT }

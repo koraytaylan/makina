@@ -6,7 +6,7 @@
  * not these entries.
  */
 
-import type { MakinaCommand } from "../plugin.ts"
+import type { MakinaCommand } from "../pluginContract.ts"
 import { assertUniqueNames, type CommandRegistry } from "./contract.ts"
 
 /** Longest command name the registry accepts. */

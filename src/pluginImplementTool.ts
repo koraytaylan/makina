@@ -1,0 +1,244 @@
+/** The `implement` tool: admitting a background run and framing its start for the invoking conversation. */
+import { LockHeldError, selfRepairIsLive } from "./checkpointLock.ts"
+import { PRODUCT_NAME, STOP_PLAN_COMMAND_TEXT, SUMMARY_COMMAND_NAME } from "./commandText.ts"
+import { errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
+import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
+import { MAKINA_PERMISSIONS } from "./permissions.ts"
+import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
+import { repairRefusedAdmission } from "./pluginAdmissionRepair.ts"
+import type {
+  CancelCause,
+  MakinaTool,
+  MakinaToolResult,
+  PluginWorkflows,
+  RunDependencies,
+  ToolExecution,
+} from "./pluginContract.ts"
+import { deliverRunReport } from "./pluginRunReport.ts"
+import { sessionCheckoutRoot } from "./sessions.ts"
+import type { ToolCalling } from "./types.ts"
+
+/** Implementation tool answer when this plugin instance is unloading and admits no run. */
+const UNLOADING_REFUSAL = "Makina factory refused to start: plugin is unloading"
+
+function implementToolDefinition(dependencies: ImplementDependencies): MakinaTool {
+  return {
+    name: "implement",
+    description:
+      "Execute or resume the requested Makina plan through the host-owned factory: isolated task orchestrators, nested role agents, gates, reviews, and safe landing. Returns after the background run is admitted; the verified final report is delivered to this conversation when the run settles, so a tool or session interruption does not discard landed work or require restarting the run.",
+    input: {
+      type: "object",
+      properties: {
+        plan: {
+          type: "string",
+          minLength: 1,
+          description: "Plan directory, slug, or number in this session's repository",
+        },
+      },
+      required: ["plan"],
+      additionalProperties: false,
+    },
+    permission: MAKINA_PERMISSIONS.implement,
+    execute: (input, execution) => implementTool(dependencies, input, execution),
+  }
+}
+
+/**
+ * Report for an interruption before the plan path is resolved, so it cannot
+ * name the plan.
+ */
+const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}`
+
+/** Host capabilities the implementation tool binds to each run. */
+type ImplementDependencies = Pick<
+  PluginWorkflows,
+  "modelExists" | "log" | "api" | "lifetime" | "repairs" | "keepRunLocationLoaded" | "toolCalling"
+>
+
+/**
+ * Execute inside the host's model/tool lifecycle, not inside the command's HTTP
+ * request. A tool-call interruption before admission refuses and cancels the
+ * pending preflight; after admission the run continues in the background and
+ * reports to this conversation, and only the plan's kill-switch marker
+ * (dashboard, /makina-stop, /makina-stop-plan) or a plugin unload aborts it.
+ */
+async function implementTool(
+  dependencies: ImplementDependencies,
+  rawInput: unknown,
+  execution: ToolExecution,
+): Promise<MakinaToolResult> {
+  const { modelExists, log, api, lifetime } = dependencies
+  const input = (rawInput ?? {}) as { plan?: unknown }
+  if (typeof input.plan !== "string" || input.plan.trim() === "") {
+    return { content: "Makina factory refused to start: plan is required", failed: true }
+  }
+  // The plan path is not resolved yet, so this early interruption cannot name it.
+  if (execution.signal.aborted) {
+    return { content: UNFRAMED_INTERRUPTION }
+  }
+  if (lifetime.signal.aborted) {
+    return { content: UNLOADING_REFUSAL, failed: true }
+  }
+  try {
+    // The tool signal abandons the bounded host session lookup at once.
+    const root = await sessionCheckoutRoot(api, execution.sessionID, execution.signal)
+    const deps = await runDependencies(
+      {
+        api,
+        log,
+        root,
+        [INVOKING_SESSION_ID_KEY]: execution.sessionID,
+        toolCalling: dependencies.toolCalling,
+      },
+      input.plan.trim(),
+    )
+    const planPath = deps.plan.relPath
+    const framed = (text: string) => frameReport(planPath, text)
+    if (execution.signal.aborted) {
+      return framed(INTERRUPTED_BEFORE_START)
+    }
+    // An automatic repair resumes the run itself; a second start would race it.
+    if (await selfRepairIsLive(root, deps.plan.slug).catch(() => true)) {
+      return failedStart(
+        new Error(
+          `refused: ${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`,
+        ),
+      )
+    }
+    await execution.progress?.({ status: "running", plan: planPath })
+    const admission = await admitBackgroundRun({
+      lifetime,
+      modelExists,
+      dependencies: deps,
+      caller: execution.signal,
+    })
+    return await startAdmittedRun(admission, deps, dependencies, framed)
+  } catch (error) {
+    // A cancelled session lookup throws; it is an interruption, not a failed start.
+    if (execution.signal.aborted) {
+      return { content: UNFRAMED_INTERRUPTION }
+    }
+    return failedStart(error)
+  }
+}
+
+/**
+ * The implement tool's result for a settled admission: a refusal, cancellation or failure is
+ * its own result, and an admitted run is delivered to this conversation in the background.
+ */
+function startAdmittedRun(
+  admission: Awaited<ReturnType<typeof admitBackgroundRun>>,
+  deps: RunDependencies,
+  dependencies: ImplementDependencies,
+  framed: (text: string) => MakinaToolResult,
+): MakinaToolResult | Promise<MakinaToolResult> {
+  const planPath = deps.plan.relPath
+  switch (admission.kind) {
+    case "failed":
+      return failedStart(admission.error)
+    case "refused":
+      if (admission.repairable) {
+        return repairingStart(deps, dependencies, planPath, admission.message)
+      }
+      return refusedStart(admission.message, framed)
+    case "cancelled":
+      return cancelledStart(admission, framed)
+    default:
+      break
+  }
+  deliverRunReport(deps, admission.outcome, dependencies, 0)
+  return { content: startedRunText(planPath, dependencies.toolCalling) }
+}
+
+/** Frames a result under the plan's report heading. */
+function frameReport(planPath: string, text: string): MakinaToolResult {
+  return { content: `Makina factory report for ${planPath}:\n\n${text}` }
+}
+
+/** Hands a repairable admission refusal to the automatic repair and reports that to the conversation. */
+function repairingStart(
+  deps: RunDependencies,
+  dependencies: ImplementDependencies,
+  planPath: string,
+  message: string,
+): MakinaToolResult {
+  repairRefusedAdmission(deps, message, dependencies, undefined)
+  return {
+    content: `Makina could not start ${planPath} yet: ${refusalReason(message)}. Makina is repairing the plan automatically and starts the run once an independent review accepts the repair; repair progress and the verified final report will arrive in this conversation, and /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} stops the repair.`,
+  }
+}
+
+/**
+ * A pre-admission outcome the factory returned rather than threw. A structural
+ * refusal reads exactly like a thrown one, so the same kind of refusal never
+ * reaches the coordinator in two shapes; any other outcome (a safe stop before
+ * admission) keeps the plan's report frame.
+ */
+function refusedStart(
+  message: string,
+  framed: (text: string) => MakinaToolResult,
+): MakinaToolResult {
+  if (isRefusal(message)) {
+    return failedStart(new Error(message))
+  }
+  return framed(message)
+}
+
+/**
+ * Report a cancelled admission. A cancellation before admission never started
+ * the run: an unload refuses it and a caller interruption names the stop. A
+ * run the factory admitted just as either cancellation landed already observes
+ * its aborted signal and stops before any task work, so its own report (lock
+ * released, actual stop cause named) is awaited and returned rather than
+ * claiming it never started; after an unload the reloaded plugin resumes it
+ * only when that stop left a resumable checkpoint.
+ */
+async function cancelledStart(
+  admission: { cause: CancelCause; outcome?: Promise<string> },
+  framed: (text: string) => MakinaToolResult,
+): Promise<MakinaToolResult> {
+  if (!admission.outcome) {
+    if (admission.cause === "unload") {
+      return { content: UNLOADING_REFUSAL, failed: true }
+    }
+    return framed(INTERRUPTED_BEFORE_START)
+  }
+  try {
+    return framed(await admission.outcome)
+  } catch (error) {
+    return failedStart(error)
+  }
+}
+
+/**
+ * Label a start that threw: a held lock or a host `refused:` error (such as an
+ * unavailable role model) never started, so it reads "refused to start" without
+ * a duplicated prefix; anything else is a failure.
+ */
+function failedStart(error: unknown): MakinaToolResult {
+  const message = errorMessage(error)
+  if (error instanceof LockHeldError || isRefusal(message)) {
+    return {
+      content: `Makina factory refused to start: ${refusalReason(message)}`,
+      failed: true,
+    }
+  }
+  return { content: `Makina factory failed: ${message}`, failed: true }
+}
+
+/**
+ * The notice of a run admitted to the background. It names where progress shows and how the run
+ * stops at once there: the dashboard pane, or on the direct host the pane of an interactive session
+ * and the /makina text summary, with /makina-stop-plan.
+ */
+function startedRunText(planPath: string, toolCalling: ToolCalling): string {
+  let progress =
+    "progress stays visible in the Makina dashboard, where the run can be stopped immediately"
+  if (toolCalling === "direct") {
+    progress = `progress stays visible in the Makina dashboard pane of an interactive session and in the /${SUMMARY_COMMAND_NAME} text summary, where /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} stops the run immediately`
+  }
+  return `Makina implementation started in the background for ${planPath}; ${progress}. The verified final report will arrive in this conversation when the run settles.`
+}
+
+export { implementToolDefinition, startedRunText }

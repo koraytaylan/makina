@@ -1,0 +1,95 @@
+/** Whether a saved run is resumable, how a refused resume keeps its marker, and the labels of a failed resume. */
+import {
+  readAutoResumeMarker,
+  SELF_REPAIR_REASON,
+  UNLOAD_REASON,
+  writeAutoResumeMarker,
+} from "./backgroundRun.ts"
+import { INVALID_CHECKPOINT_REFUSAL, loadCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
+import { asRefusal, isRefusal } from "./errorMessage.ts"
+import { interruptedCause, STOP_CAUSE_SUFFIX_SEPARATOR } from "./factoryStop.ts"
+import type { ResumableCheckpoint } from "./pluginContract.ts"
+
+/** Leading word of a failed run's report. */
+const FAILED_REPORT_PREFIX = "failed: "
+
+/**
+ * Exact checkpoint stop cause the factory records for a host unload (an abort
+ * reason that is not a stop request is saved through {@link interruptedCause}).
+ */
+const UNLOAD_STOP_CAUSE = interruptedCause(UNLOAD_REASON)
+
+/**
+ * Label a thrown auto-resume error: a `refused:` error (an unpublished plan, an
+ * unavailable inherited model) is a refusal before any work, labelled exactly
+ * like a refusal the factory returns, and anything else is a failure.
+ */
+function resumeFailureCause(message: string): string {
+  if (isRefusal(message)) {
+    return asRefusal(message)
+  }
+  return `${FAILED_REPORT_PREFIX}${message}`
+}
+
+/**
+ * Keep a refused resume's marker for the next makina load, spending one reload
+ * attempt, so a corrected plan or configuration resumes without manual action
+ * while MAX_AUTO_RESUME_ATTEMPTS still bounds the retries.
+ */
+function isRetainableRefusal(message: string): boolean {
+  return isRefusal(message) && !message.startsWith(INVALID_CHECKPOINT_REFUSAL)
+}
+
+function retainRefusedMarker(root: string, slug: string): void {
+  const prior = readAutoResumeMarker(root, slug)?.attempts ?? 0
+  writeAutoResumeMarker(root, slug, { at: Date.now(), attempts: prior + 1, reason: UNLOAD_REASON })
+}
+
+/** The report a failed run settled with, rebuilt from its checkpoint for a repair resumed after a reload. */
+function failedRunReport(checkpoint: Checkpoint): string {
+  const cause = checkpoint.failureReason ?? "the run failed"
+  if (cause.startsWith(FAILED_REPORT_PREFIX)) {
+    return cause
+  }
+  return `${FAILED_REPORT_PREFIX}${cause}`
+}
+
+/**
+ * A saved run is resumable only when a host unload, not a user stop,
+ * interrupted it: the run itself, or the automatic repair of its failure.
+ */
+async function resumableCheckpoint(
+  root: string,
+  slug: string,
+): Promise<ResumableCheckpoint | undefined> {
+  const checkpoint = await loadCheckpoint(root, slug)
+  const interrupted =
+    isUnloadStopCause(checkpoint?.stopReason) ||
+    (checkpoint?.phase === "failed" &&
+      readAutoResumeMarker(root, slug)?.reason === SELF_REPAIR_REASON)
+  if (!checkpoint?.invokingSessionID || checkpoint.phase === "landed" || !interrupted) {
+    return undefined
+  }
+  return checkpoint as ResumableCheckpoint
+}
+
+/**
+ * A stop cause recorded for a host unload: exactly {@link UNLOAD_STOP_CAUSE},
+ * optionally followed by a concurrent-failure suffix. A user or dashboard stop
+ * whose suffix merely mentions an unload never qualifies.
+ */
+function isUnloadStopCause(stopReason: string | undefined): boolean {
+  return (
+    stopReason === UNLOAD_STOP_CAUSE ||
+    stopReason?.startsWith(`${UNLOAD_STOP_CAUSE}${STOP_CAUSE_SUFFIX_SEPARATOR}`) === true
+  )
+}
+
+export {
+  failedRunReport,
+  isRetainableRefusal,
+  resumableCheckpoint,
+  resumeFailureCause,
+  retainRefusedMarker,
+}

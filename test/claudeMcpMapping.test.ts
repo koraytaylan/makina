@@ -3,7 +3,7 @@ import type { McpToolDefinition } from "../src/claude/contract.ts"
 import { toMcpTool } from "../src/claude/toolMapping.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { bareToolName, MAKINA_PERMISSIONS } from "../src/permissions.ts"
-import type { MakinaTool } from "../src/plugin.ts"
+import type { MakinaTool } from "../src/pluginContract.ts"
 import { verifyToolDefinition } from "../src/verifyTool.ts"
 import { CORE_TOOL_NAMES, harness, initialize } from "./claudeMcpHarness.ts"
 

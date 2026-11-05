@@ -9,13 +9,13 @@ import {
 import { ACTIVITY_WARNINGS_PREFIX, LOCK_RELEASE_FAILED_PREFIX } from "../src/factory.ts"
 import { manualResumeAdvice } from "../src/factoryReport.ts"
 import { setupMakina } from "../src/opencode/plugin.ts"
+import { admissionRepairUnloadedNotice } from "../src/pluginAdmissionRepair.ts"
 import {
-  admissionRepairUnloadedNotice,
-  autoResumePendingNotice,
   clearedResumeAdvice,
   heldResumeAdvice,
   retainedResumeAdvice,
-} from "../src/plugin.ts"
+} from "../src/pluginResumeNotices.ts"
+import { autoResumePendingNotice } from "../src/pluginRunReport.ts"
 import type { ToolCalling } from "../src/types.ts"
 import { pluginRegistry, withPluginHooks } from "./pluginHooks.ts"
 import { cleanUpPluginFixture } from "./pluginTestHarness.ts"

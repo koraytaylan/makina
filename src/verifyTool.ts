@@ -2,7 +2,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS, toolResult, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
-import type { MakinaTool } from "./plugin.ts"
+import type { MakinaTool } from "./pluginContract.ts"
 import {
   CHECK_SELECTION_ERROR,
   NON_BOOLEAN_ALL_ERROR,

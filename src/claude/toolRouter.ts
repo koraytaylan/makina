@@ -6,7 +6,7 @@
 
 import { asRefusal, errorMessage, isRefusal, plainCauseText } from "../errorMessage.ts"
 import { parseJsonText } from "../jsonSpans.ts"
-import type { MakinaTool } from "../plugin.ts"
+import type { MakinaTool } from "../pluginContract.ts"
 import { isPlainRecord } from "../record.ts"
 import {
   parseHostCommandArguments,
