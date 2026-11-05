@@ -8,10 +8,10 @@ import { plainCauseText } from "../errorMessage.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
-import { dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
+import { DEFAULT_PANE_COLUMNS, dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { reportedText } from "./modLoopDelivery.ts"
 import { engineCommandOutcome, logDebug, TOAST_CHARACTERS } from "./modSupport.ts"
-import type { ModHookContext, ModOn } from "./modTypes.js"
+import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 
 /** Registry name of the pane state the dashboard render hook draws, shared by the command and the status tick. */
@@ -32,11 +32,13 @@ const PANE_REQUEST_LABEL = "the dashboard request"
 /**
  * The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane.
  * `failure` is the text of the last failure the pane logged, cleared by a success, so a run of identical
- * failures on the status tick writes one debug line.
+ * failures on the status tick writes one debug line. `frame` counts status ticks, and picks the
+ * spinner frame the pane draws.
  */
 interface PaneHolder {
   state: PaneState
   failure: string | undefined
+  frame: number
 }
 
 /** The shared pane state the render hook draws and the command and status tick fill. */
@@ -46,6 +48,7 @@ function paneHolder(): PaneHolder {
     (): PaneHolder => ({
       state: undefined,
       failure: undefined,
+      frame: 0,
     }),
   )
 }
@@ -151,17 +154,35 @@ async function paneCommandReply(
   return undefined
 }
 
+/** Advances the pane's spinner one frame; the status tick calls it once per tick. */
+function advancePaneSpinner(): void {
+  paneHolder().frame += 1
+}
+
+/** The pane body's width in cells as the surface reports it, or the default width when it does not. */
+function paneColumns(e: ModUiRender): number {
+  const columns = e.props?.bodyColumns
+  if (typeof columns === "number" && Number.isFinite(columns)) {
+    return columns
+  }
+  return DEFAULT_PANE_COLUMNS
+}
+
 /** Registers the render hook that draws the dashboard pane; every other pane passes through to the hooks beneath. */
 function registerDashboardPane(on: ModOn): void {
   on("ui.render", { component: "Pane" }, ($, e, next) => {
     if (e.requestId !== PANE_ID) {
       return next(e)
     }
-    return Promise.resolve(dashboardPaneTree($.ui.resolve(e), paneHolder().state))
+    const { state, frame } = paneHolder()
+    return Promise.resolve(
+      dashboardPaneTree($.ui.resolve(e), state, { frame, columns: paneColumns(e) }),
+    )
   })
 }
 
 export {
+  advancePaneSpinner,
   DASHBOARD_PANE_OPENED_TEXT,
   openDashboardPane,
   PANE_UNREADABLE_TEXT,

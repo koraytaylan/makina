@@ -10,9 +10,11 @@ import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import type { CreateRoleProcess, MainSessionFacts, TurnEvent } from "../src/claude/roleContract.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
+import { RUN_EVENTS_REGISTRY_NAME } from "../src/claude/runEvents.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { registryKey } from "../src/hostRegistry.ts"
 import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { FakeRoleProcess } from "./claudeFakeRoleProcess.ts"
@@ -238,6 +240,12 @@ async function promptedRole(
   return { sessionId, admissionId }
 }
 
+/** Empties the engine's run event ring, so a test starts with no event another test recorded. */
+function clearRunEvents(): void {
+  const host = globalThis as typeof globalThis & Record<symbol, unknown>
+  delete host[registryKey(RUN_EVENTS_REGISTRY_NAME)]
+}
+
 export {
   type Api,
   assistant,
@@ -245,6 +253,7 @@ export {
   boundSession,
   CLEAR_TEST_TIMEOUT_MS,
   checkout,
+  clearRunEvents,
   createRole,
   engine,
   environmentedRole,

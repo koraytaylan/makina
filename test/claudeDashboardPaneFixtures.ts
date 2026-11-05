@@ -1,4 +1,4 @@
-import type { DashboardPlan } from "../src/dashboardTypes.ts"
+import type { DashboardPlan, DashboardTask } from "../src/dashboardTypes.ts"
 /** A plan of the dashboard data with no run, overridable per test. */
 export function planFixture(overrides: Partial<DashboardPlan> = {}): DashboardPlan {
   return {
@@ -19,4 +19,16 @@ export function planFixture(overrides: Partial<DashboardPlan> = {}): DashboardPl
 /** A numbered plan fixture, so several plans keep distinct slugs. */
 export function numberedPlan(index: number, overrides: Partial<DashboardPlan> = {}): DashboardPlan {
   return planFixture({ slug: `000${index}-plan`, title: `Plan ${index}`, ...overrides })
+}
+
+/** A task of the dashboard data, to do and with no run facts, overridable per test. */
+export function dashboardTask(overrides: Partial<DashboardTask> = {}): DashboardTask {
+  return {
+    id: "T1",
+    title: "Build the widget",
+    status: "todo",
+    dependsOn: [],
+    filePath: "tasks/T1.md",
+    ...overrides,
+  }
 }

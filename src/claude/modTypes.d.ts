@@ -50,6 +50,8 @@ interface ModUiRender {
   readonly surface: string
   readonly component: string
   readonly requestId: string
+  /** The component's read-only props; a Pane's `bodyColumns` is the cells across its body. */
+  readonly props?: { readonly bodyColumns?: unknown }
 }
 
 /** turn.step input: the effort the step runs at, as Claude reports it. */
@@ -293,5 +295,6 @@ export type {
   ModNode,
   ModOn,
   ModSubmitResult,
+  ModUiRender,
   Register,
 }

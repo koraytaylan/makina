@@ -5,21 +5,19 @@ import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import {
   MAX_RUN_EVENT_CHARACTERS,
   MAX_RUN_EVENTS,
-  RUN_EVENTS_REGISTRY_NAME,
   recentRunEvents,
 } from "../src/claude/runEvents.ts"
-import { registryKey } from "../src/hostRegistry.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { notifier, roleMilestone } from "../src/sessionActivity.ts"
-import { boundSession, MAIN_SESSION, unbindHarnessRuntime } from "./claudeSessionApiHarness.ts"
+import {
+  boundSession,
+  clearRunEvents,
+  MAIN_SESSION,
+  unbindHarnessRuntime,
+} from "./claudeSessionApiHarness.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("claude-session-delivery-")
-
-function clearRunEvents(): void {
-  const host = globalThis as typeof globalThis & Record<symbol, unknown>
-  delete host[registryKey(RUN_EVENTS_REGISTRY_NAME)]
-}
 
 beforeEach(clearRunEvents)
 afterEach(() => {

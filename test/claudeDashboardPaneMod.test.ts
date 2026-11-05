@@ -3,23 +3,28 @@ import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
+import { FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
 import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { refreshOpenPane } from "../src/claude/modPane.ts"
-import type { ModHookContext } from "../src/claude/modTypes.js"
+import { refreshStatus } from "../src/claude/modStatus.ts"
+import type { ModHookContext, ModUiRender } from "../src/claude/modTypes.js"
+import { SPINNER } from "../src/claude/paneDraw.ts"
 import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/claude/paneModel.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { captureMod, modContext, passThrough } from "./claudeBridgeHarness.ts"
-import { planFixture } from "./claudeDashboardPaneFixtures.ts"
+import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
 import { answeringHello } from "./claudeMcpHarness.ts"
 import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
-/** What the pane draws for one plan with no live run: the header, the plan section and its row, the run section and its no-run line. */
+/** What the pane draws for one plan with no live run: the idle header and summary line, the plan section and its row, and the footer. */
 const DRAWN_ONE_PLAN_TEXT = [
+  "⬢ Makina",
+  "○ idle",
   "idle; no run is live; 1 plan.",
-  "Plans",
-  "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
-  "Runs",
-  "No run is live.",
+  "PLANS ",
+  "1",
+  "· 0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
+  FOOTER_TEXT,
 ]
 
 /** Status ticks a persistent pane failure runs through before the test checks its transcript lines. */
@@ -54,14 +59,22 @@ function paneContext() {
   return { ctx, logs, transcript }
 }
 
-/** Draws the dashboard pane through its registered render hook. */
-function drawPane(hooks: Map<string, unknown>, ctx: ModHookContext): Promise<unknown> {
+/** Draws the dashboard pane through its registered render hook, with the render input's props when given. */
+function drawPane(
+  hooks: Map<string, unknown>,
+  ctx: ModHookContext,
+  props?: Record<string, unknown>,
+): Promise<unknown> {
   const draw = hooks.get("ui.render:Pane") as (
     ctx: ModHookContext,
-    e: { readonly surface: string; readonly component: string; readonly requestId: string },
+    e: ModUiRender,
     next: typeof passThrough,
   ) => Promise<unknown>
-  return draw(ctx, { surface: "terminal", component: "Pane", requestId: PANE_ID }, passThrough)
+  return draw(
+    ctx,
+    { surface: "terminal", component: "Pane", requestId: PANE_ID, props },
+    passThrough,
+  )
 }
 
 test("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
@@ -194,4 +207,46 @@ test("a persistent pane failure over many status ticks writes one debug line and
   expect(logs).toHaveLength(LINES_AFTER_REARMED_FAILURE)
   expect(logs.at(-1)).toBe("the dashboard pane could not be refreshed")
   expect(transcript).toEqual([])
+})
+
+/** The body widths the layout test draws at, and the bar cells each leaves beside the counter "0/1" and "0%". */
+const BODY_COLUMNS = 40
+const BAR_CELLS_AT_BODY = 32
+const BAR_CELLS_AT_DEFAULT = 52
+
+/** A drawn line that is only empty bar cells. */
+const EMPTY_BAR_LINE = /^░+$/u
+
+/** The empty bar run of a drawn pane: its one string of empty cells. */
+function emptyBar(drawn: string[]): string | undefined {
+  return drawn.find((line) => EMPTY_BAR_LINE.test(line))
+}
+
+test("each status tick moves an active pane's spinner one frame, and the hook lays the pane out at the body's width", async () => {
+  const hooks = captureMod()
+  const { ctx } = paneContext()
+  const running = planFixture({ execution: "running", tasks: [dashboardTask()] })
+  engineRequests(ctx, {
+    [PANE_REQUEST_ARGUMENT]: { ok: true, text: encodePaneModel(dashboardPaneModel([running])) },
+    [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
+  })
+  const { signal } = new AbortController()
+  await refreshStatus(ctx, signal)
+  const [, before] = drawnText(await drawPane(hooks, ctx))
+  await refreshStatus(ctx, signal)
+  const [, after] = drawnText(await drawPane(hooks, ctx))
+  const frame = SPINNER.findIndex((spin) => before === `${spin} running`)
+  expect(frame).toBeGreaterThanOrEqual(0)
+  expect(after).toBe(`${SPINNER[(frame + 1) % SPINNER.length]} running`)
+  expect(emptyBar(drawnText(await drawPane(hooks, ctx, { bodyColumns: BODY_COLUMNS })))).toBe(
+    "░".repeat(BAR_CELLS_AT_BODY),
+  )
+  const unsized = await Promise.all(
+    [undefined, { bodyColumns: "wide" }, { bodyColumns: Number.NaN }].map((props) =>
+      drawPane(hooks, ctx, props),
+    ),
+  )
+  expect(unsized.map((drawn) => emptyBar(drawnText(drawn)))).toEqual(
+    Array.from({ length: unsized.length }, () => "░".repeat(BAR_CELLS_AT_DEFAULT)),
+  )
 })

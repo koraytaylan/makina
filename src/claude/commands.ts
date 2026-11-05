@@ -48,10 +48,12 @@ import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { dashboardPaneModel } from "./dashboardPane.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
+import { boundPlanningPhase } from "./directBinding.ts"
 import { runImplement, runPlan, runRepair } from "./directCommands.ts"
 import { encodePaneModel, PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
 import { planQuestionReply } from "./planQuestions.ts"
 import { progressBandReply } from "./progressBand.ts"
+import { recentRunEvents } from "./runEvents.ts"
 import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
@@ -206,13 +208,14 @@ async function runSummary(args: string, context: CommandContext): Promise<string
 
 /**
  * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model for the
- * checkout, the progress band's reading for the session, or an answer to or dismissal of the
+ * checkout and the conversation, the progress band's reading for the session, or an answer to or dismissal of the
  * planning questions. Only these exact request forms are served; any other text is refused.
  */
 async function runModRequest(args: string, context: CommandContext): Promise<string> {
   if (args === PANE_REQUEST_ARGUMENT) {
     const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
-    return encodePaneModel(dashboardPaneModel(plans))
+    const extras = { planning: boundPlanningPhase(context.sessionId), events: recentRunEvents() }
+    return encodePaneModel(dashboardPaneModel(plans, extras))
   }
   if (args === BAND_REQUEST_ARGUMENT) {
     return progressBandReply(context.projectDir, context.sessionId)

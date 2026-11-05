@@ -4,40 +4,204 @@
 
 /**
  * The drawing of the dashboard pane (P5-D1, P5-D7): the mod's ui.render hook for the Pane component
- * returns this tree, built from the element table the platform hands the hook. The tree shows the
- * pane model's header, then its plan and run sections, each with its rows or its empty text and the
- * overflow line. Before the first model arrives, or when reading it failed, the tree shows that
- * state in one line instead.
+ * returns this tree, built from the element table the platform hands the hook. The tree shows a
+ * header with the run state (a spinner while work is active, advanced by the status tick), the live
+ * runs, a progress bar and tally of their tasks, then the RUNNING, WAITING and DONE task groups and
+ * the PLANNING, PLANS and RECENT sections, and a footer naming the stop command. Before the first
+ * model arrives, or when reading it failed, the tree shows that state in one line instead.
  */
 
+import { STOP_COMMAND_NAME } from "../commandText.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
-import { PANE_TITLE, type PaneModel, type PaneSection } from "./paneModel.ts"
+import {
+  EMPTY_CELL,
+  FILLED_CELL,
+  progressBar,
+  progressText,
+  SUBTLE_COLOR,
+  spinnerFrame,
+  TALLY_ORDER,
+  TASK_GROUPS,
+  TASK_STYLES,
+  tallyTotal,
+  tasksWith,
+  truncate,
+} from "./paneDraw.ts"
+import { PANE_TITLE, type PaneModel, type PaneSection, type PaneTask } from "./paneModel.ts"
 
 /** What the pane holds: its model, the line naming why no model is shown, or nothing yet. */
 type PaneState = PaneModel | string | undefined
 
+/** How the pane is drawn this time: the status tick's refresh count and the body's width in cells. */
+interface PaneView {
+  readonly frame: number
+  readonly columns: number
+}
+
+/** The body width assumed when the surface does not say, and the narrowest the drawing lays out for. */
+const DEFAULT_PANE_COLUMNS = 60
+const MIN_PANE_COLUMNS = 30
+
 /** The line the pane shows before its first model arrives. */
 const LOADING_TEXT = `Loading the ${PANE_TITLE} dashboard...`
 
-/** The heading above the plan section and above the run section. */
-const PLANS_HEADING = "Plans"
-const RUNS_HEADING = "Runs"
+/** The footer: how to stop the work the pane shows. */
+const FOOTER_TEXT = `/${STOP_COMMAND_NAME} stops every run`
 
-/** The rows of one section, then its empty text or overflow line; a list of nodes the caller spreads in. */
-function sectionNodes(elements: ModElements, section: PaneSection): ModNode[] {
+/** Cells a task row keeps for its icon and the gaps between its parts. */
+const TASK_ROW_GAPS = 4
+/** Cells the bar's row keeps for the spaces before its counter and percentage. */
+const BAR_GAPS = 3
+
+/** A section: its bold heading and count, then its rows. */
+function sectionBox(elements: ModElements, title: string, count: number, rows: ModNode[]): ModNode {
+  const { Box, Text } = elements
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      <Text weight="bold" dimColor={true}>
+        {`${title} `}
+        <Text color={SUBTLE_COLOR}>{String(count)}</Text>
+      </Text>
+      {rows}
+    </Box>
+  )
+}
+
+/** One dim, end-truncated line, for an empty text or an overflow line. */
+function dimLine(elements: ModElements, text: string): ModNode {
   const { Text } = elements
-  const nodes: ModNode[] = section.rows.map((row) => <Text>{row}</Text>)
-  if (section.empty !== undefined) {
-    nodes.push(<Text dimColor={true}>{section.empty}</Text>)
-  }
+  return (
+    <Text dimColor={true} wrap="truncate-end">
+      {text}
+    </Text>
+  )
+}
+
+/** A text section's rows, each marked and cut at the body's end by the surface, then its overflow line. */
+function textRows(elements: ModElements, section: PaneSection): ModNode[] {
+  const { Text } = elements
+  const rows: ModNode[] = section.rows.map((row) => <Text wrap="truncate-end">{`· ${row}`}</Text>)
   if (section.overflow !== undefined) {
-    nodes.push(<Text dimColor={true}>{section.overflow}</Text>)
+    rows.push(dimLine(elements, section.overflow))
+  }
+  return rows
+}
+
+/** One task's row: its icon (the spinner while it runs), id and title, then its stage, run time and spend. */
+function taskRow(elements: ModElements, task: PaneTask, view: PaneView): ModNode {
+  const { Box, Text } = elements
+  const { icon: still, color } = TASK_STYLES[task.status]
+  let icon = still
+  if (task.status === "in_progress") {
+    icon = spinnerFrame(view.frame)
+  }
+  const detail = [task.stage, task.elapsed, task.tokens]
+    .filter((part) => part !== undefined)
+    .join(" · ")
+  const room = view.columns - task.id.length - detail.length - TASK_ROW_GAPS
+  return (
+    <Box flexDirection="row" justifyContent="space-between">
+      <Text wrap="truncate-end">
+        <Text color={color}>{`${icon} `}</Text>
+        <Text weight="bold">{task.id}</Text>
+        {` ${truncate(task.title, room)}`}
+      </Text>
+      <Text dimColor={true}>{detail}</Text>
+    </Box>
+  )
+}
+
+/** The progress bar with its counter and percentage, then the tally of every status. */
+function progressRows(elements: ModElements, model: PaneModel, columns: number): ModNode {
+  const { Box, Text } = elements
+  const { counter, percent } = progressText(model.tally)
+  const width = columns - counter.length - percent.length - BAR_GAPS
+  const segments = progressBar(model.tally, width).map((segment) => {
+    let cell = FILLED_CELL
+    if (segment.empty) {
+      cell = EMPTY_CELL
+    }
+    return (
+      <Text color={segment.color} dimColor={segment.empty}>
+        {cell.repeat(segment.cells)}
+      </Text>
+    )
+  })
+  const tally = TALLY_ORDER.filter((status) => model.tally[status] > 0).map((status) => (
+    <Text color={TASK_STYLES[status].color}>
+      {`${TASK_STYLES[status].icon} ${model.tally[status]} `}
+      <Text dimColor={true}>{TASK_STYLES[status].label}</Text>
+    </Text>
+  ))
+  return (
+    <Box flexDirection="column" marginTop={1}>
+      <Box flexDirection="row">
+        {segments}
+        <Text weight="bold">{` ${counter}`}</Text>
+        <Text dimColor={true}>{` ${percent}`}</Text>
+      </Box>
+      <Box flexDirection="row" flexWrap="wrap" columnGap={2}>
+        {tally}
+      </Box>
+    </Box>
+  )
+}
+
+/** The header: the pane's name and the run state, then the summary line and one line per live run. */
+function headerRows(elements: ModElements, model: PaneModel, view: PaneView): ModNode {
+  const { Box, Text } = elements
+  let state = { text: "○ idle", color: SUBTLE_COLOR }
+  if (model.active) {
+    state = { text: `${spinnerFrame(view.frame)} running`, color: "suggestion" }
+  }
+  return (
+    <Box flexDirection="column">
+      <Box flexDirection="row" justifyContent="space-between">
+        <Text weight="bold" color="claude">{`⬢ ${PANE_TITLE}`}</Text>
+        <Text weight="bold" color={state.color}>
+          {state.text}
+        </Text>
+      </Box>
+      {dimLine(elements, model.header)}
+      {textRows(elements, model.runs)}
+    </Box>
+  )
+}
+
+/** The task groups that hold any task, then the line counting the tasks left out. */
+function taskSections(elements: ModElements, model: PaneModel, view: PaneView): ModNode[] {
+  const nodes = TASK_GROUPS.flatMap((group) => {
+    const tasks = tasksWith(model.tasks.rows, group.statuses)
+    if (tasks.length === 0) {
+      return []
+    }
+    const rows = tasks.map((task) => taskRow(elements, task, view))
+    return [sectionBox(elements, group.title, tasks.length, rows)]
+  })
+  if (model.tasks.overflow !== undefined) {
+    nodes.push(dimLine(elements, model.tasks.overflow))
   }
   return nodes
 }
 
+/** A text section under its heading when it has rows or an empty text, else nothing. */
+function textSection(elements: ModElements, title: string, section: PaneSection): ModNode[] {
+  const rows = textRows(elements, section)
+  if (section.empty !== undefined) {
+    rows.push(dimLine(elements, section.empty))
+  }
+  if (rows.length === 0) {
+    return []
+  }
+  return [sectionBox(elements, title, section.rows.length, rows)]
+}
+
 /** The pane's whole tree for one state, drawn with the element table of its render hook. */
-function dashboardPaneTree(elements: ModElements, state: PaneState): ModNode {
+function dashboardPaneTree(
+  elements: ModElements,
+  state: PaneState,
+  view: PaneView = { frame: 0, columns: DEFAULT_PANE_COLUMNS },
+): ModNode {
   const { Box, Text } = elements
   if (state === undefined) {
     return <Text dimColor={true}>{LOADING_TEXT}</Text>
@@ -45,20 +209,28 @@ function dashboardPaneTree(elements: ModElements, state: PaneState): ModNode {
   if (typeof state === "string") {
     return <Text>{state}</Text>
   }
+  const fitted = { frame: view.frame, columns: Math.max(MIN_PANE_COLUMNS, view.columns) }
+  const nodes: ModNode[] = [headerRows(elements, state, fitted)]
+  if (tallyTotal(state.tally) > 0) {
+    nodes.push(progressRows(elements, state, fitted.columns))
+  }
+  nodes.push(
+    ...taskSections(elements, state, fitted),
+    ...textSection(elements, "PLANNING", state.planning),
+    ...textSection(elements, "PLANS", state.plans),
+    ...textSection(elements, "RECENT", state.events),
+  )
   return (
-    <Box flexDirection="column" gap={1}>
-      <Text weight="bold">{state.header}</Text>
-      <Box flexDirection="column">
-        <Text weight="bold">{PLANS_HEADING}</Text>
-        {sectionNodes(elements, state.plans)}
-      </Box>
-      <Box flexDirection="column">
-        <Text weight="bold">{RUNS_HEADING}</Text>
-        {sectionNodes(elements, state.runs)}
+    <Box flexDirection="column">
+      {nodes}
+      <Box marginTop={1}>
+        <Text dimColor={true} italic={true}>
+          {FOOTER_TEXT}
+        </Text>
       </Box>
     </Box>
   )
 }
 
-export type { PaneState }
-export { dashboardPaneTree, LOADING_TEXT }
+export type { PaneState, PaneView }
+export { DEFAULT_PANE_COLUMNS, dashboardPaneTree, FOOTER_TEXT, LOADING_TEXT }

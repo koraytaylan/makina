@@ -2,6 +2,10 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { runHostCommand } from "../src/claude/commands.ts"
+import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
+import { FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
+import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
 import { DASHBOARD_PANE_OPENED_TEXT } from "../src/claude/modPane.ts"
 import {
   PANE_ID,
@@ -9,6 +13,7 @@ import {
   PANE_TITLE,
   parsePaneModel,
 } from "../src/claude/paneModel.ts"
+import { recordRunEvent } from "../src/claude/runEvents.ts"
 import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import { planDirPath } from "../src/planPaths.ts"
 import {
@@ -20,6 +25,7 @@ import {
   textOf,
 } from "./claudeBridgeHarness.ts"
 import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
+import { clearRunEvents } from "./claudeSessionApiHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"
@@ -27,6 +33,9 @@ import { pinHermeticGitIdentity } from "./init.ts"
 pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-dashboard-pane-")
+
+/** The session the planning-phase test asks for its pane as. */
+const PANE_SESSION_ID = "ses_pane"
 
 /** The slug and title of the plan the pane test writes into its checkout. */
 const PANE_PLAN_SLUG = "0001-widget"
@@ -38,11 +47,47 @@ test("the engine answers the pane argument with the encoded model of the checkou
     const model = parsePaneModel(
       textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
     )
-    expect(model).toEqual({
-      header: "idle; no run is live; 0 plans.",
-      plans: { rows: [], empty: "No Makina plans in this checkout yet." },
-      runs: { rows: [], empty: "No run is live." },
+    expect(model).toEqual(dashboardPaneModel([]))
+    expect(model?.plans.empty).toBe("No Makina plans in this checkout yet.")
+  }))
+
+test("the pane reply carries the asking session's planning phase and the newest run event first, and no phase without a session or a bound core", () =>
+  withStateHome("claude-dashboard-pane-planning-", async () => {
+    const root = await repository(scratch)
+    const sessions: string[] = []
+    const unbind = bindDirectWorkflows({
+      startPlanning: () => Promise.reject(new Error("unused")),
+      startImplementation: () => Promise.reject(new Error("unused")),
+      startRepair: () => Promise.reject(new Error("unused")),
+      planningStatus: (sessionId) => {
+        sessions.push(sessionId)
+        return { phase: "deciding" }
+      },
     })
+    recordRunEvent("older pane event")
+    recordRunEvent("newest pane event")
+    const read = async (sessionId?: string) =>
+      parsePaneModel(
+        textOf(
+          await runHostCommand(
+            { projectDir: root, sessionId },
+            MOD_REQUEST_COMMAND_NAME,
+            PANE_REQUEST_ARGUMENT,
+          ),
+        ),
+      )
+    try {
+      const asked = await read(PANE_SESSION_ID)
+      expect(asked?.planning.rows).toEqual(["Planning: waiting for your decisions"])
+      expect(asked?.active).toBe(true)
+      expect(asked?.events.rows.slice(0, 2)).toEqual(["newest pane event", "older pane event"])
+      expect((await read())?.planning.rows).toEqual([])
+      expect(sessions).toEqual([PANE_SESSION_ID])
+    } finally {
+      unbind()
+      clearRunEvents()
+    }
+    expect((await read(PANE_SESSION_ID))?.planning.rows).toEqual([])
   }))
 
 test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answers with its open line`, () =>
@@ -74,11 +119,13 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
       passThrough,
     )
     expect(drawnText(drawn)).toEqual([
+      "⬢ Makina",
+      "○ idle",
       "idle; no run is live; 1 plan.",
-      "Plans",
-      `${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
-      "Runs",
-      "No run is live.",
+      "PLANS ",
+      "1",
+      `· ${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
+      FOOTER_TEXT,
     ])
     const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }
     expect(await draw(fake.ctx, other, passThrough)).toBe(other)

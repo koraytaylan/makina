@@ -7,6 +7,7 @@
 import type { DirectWorkflows } from "../directWorkflows.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import type { DirectPlanningPhase } from "../planningDirect.ts"
 
 interface DirectBindingRegistry {
   direct: DirectWorkflows | undefined
@@ -44,4 +45,16 @@ function boundDirectWorkflows(): DirectWorkflows {
   return direct
 }
 
-export { bindDirectWorkflows, boundDirectWorkflows }
+/**
+ * Where the conversation's host-driven planning stands, for the dashboard pane; undefined with no
+ * session, no bound workflows, or no planning of that session.
+ */
+function boundPlanningPhase(sessionId: string | undefined): DirectPlanningPhase | undefined {
+  const { direct } = directBindingRegistry()
+  if (sessionId === undefined || direct === undefined) {
+    return undefined
+  }
+  return direct.planningStatus(sessionId)
+}
+
+export { bindDirectWorkflows, boundDirectWorkflows, boundPlanningPhase }

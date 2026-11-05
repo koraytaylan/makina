@@ -8,7 +8,7 @@ import { ignoreRejection } from "../noop.ts"
 import { BRIDGE_STATUS_TOOL, statusUnavailableLine } from "./bridgeProtocol.ts"
 import { parseHostStatusLine, parseToolPayload } from "./bridgeReplies.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
-import { refreshOpenPane } from "./modPane.ts"
+import { advancePaneSpinner, refreshOpenPane } from "./modPane.ts"
 import { callBridgeTool, readBridgeToken, runCommandInEngine } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { refreshProgressBand } from "./progressBandHook.ts"
@@ -51,13 +51,14 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
 /**
  * Pins one status refresh under the prompt, unless the session has ended while it was in flight:
  * the end clears the status, so a late line would stay pinned after the session. The open dashboard
- * pane and the progress band are re-read on the same tick.
+ * pane and the progress band are re-read on the same tick, and the pane's spinner moves one frame.
  */
 async function refreshStatus($: ModHookContext, signal: AbortSignal): Promise<void> {
   const line = await fetchStatusLine($)
   if (!signal.aborted) {
     $.ui.status(line)
   }
+  advancePaneSpinner()
   await redrawRunViews($, signal)
 }
 
