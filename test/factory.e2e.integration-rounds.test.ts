@@ -104,10 +104,18 @@ test(
     expect(state.fixes).toHaveLength(2)
     expect(state.fixes[1]).toContain("real defect")
     expect(state.fixes[1]).not.toContain("produced no valid verdict")
-    // The incomplete review did not advance the reviewed head, so the next review covered
-    // its range again: the unanswered batch was judged, accepted unchanged ones were reused.
-    expect(state.rejudged).toContain(String(state.unanswered))
-    expect(state.rejudged.length).toBeLessThan(Number(String(state.unanswered).split("/")[1]))
+    // The incomplete review did not advance the reviewed head, so the next review covered its range again: the
+    // unanswered material was judged again, under whatever batch label the byte partition now gives it, and accepted
+    // unchanged batches were reused rather than judged.
+    const unansweredStart = (state.unanswered?.material ?? "")
+      .split("\n")
+      .find((line) => line.trim() !== "")
+    expect(unansweredStart).toBeDefined()
+    expect(state.rejudged.some(({ material }) => material.includes(unansweredStart ?? ""))).toBe(
+      true,
+    )
+    const batches = Number(state.rejudged[0]?.label.split("/")[1])
+    expect(state.rejudged.length).toBeLessThan(batches)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

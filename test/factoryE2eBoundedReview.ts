@@ -18,6 +18,14 @@ import {
   verdictReply,
 } from "./factoryE2eScripts.ts"
 
+/** The material between a batch prompt's review-material tags. */
+const REVIEW_MATERIAL = /<review-material>\n([\s\S]*?)\n<\/review-material>/u
+
+/** The review material a batch prompt carries. */
+function batchMaterial(prompt: string): string {
+  return REVIEW_MATERIAL.exec(prompt)?.[1] ?? ""
+}
+
 export async function largeIntegrationHarness(
   name: string,
   integration: ScriptHandler,
@@ -201,13 +209,20 @@ export async function danglingReviewWorktrees(root: string): Promise<string[]> {
     .filter((line) => line.startsWith("worktree ") && line.includes("/lifecycle"))
 }
 
+/** One batch a bounded review judged: its `k/n` label and the review material it covered. */
+export interface JudgedBatch {
+  readonly label: string
+  readonly material: string
+}
+
 export interface IncompleteReviewState {
   phase: number
   invalidPending: boolean
   fixes: string[]
   /** Batches the review after the second fix judged rather than reused. */
-  rejudged: string[]
-  unanswered?: string
+  rejudged: JudgedBatch[]
+  /** The batch phase 1 left without a verdict. Batches are cut by bytes, so a later review may label it differently. */
+  unanswered?: JudgedBatch
 }
 
 /** Phase 1 rejects batch 1 and delivers no verdict for the last batch; later phases accept. */
@@ -224,7 +239,7 @@ export function incompleteReviewHandler(state: IncompleteReviewState): ScriptHan
       return boundedReceipt(prompt)
     }
     if (state.phase === 2) {
-      state.rejudged.push(`${batch[1]}/${batch[2]}`)
+      state.rejudged.push({ label: `${batch[1]}/${batch[2]}`, material: batchMaterial(prompt) })
     }
     if (state.phase !== 1) {
       return boundedReceipt(prompt)
@@ -234,7 +249,7 @@ export function incompleteReviewHandler(state: IncompleteReviewState): ScriptHan
     }
     if (batch[1] === batch[2]) {
       state.invalidPending = true
-      state.unanswered = `${batch[1]}/${batch[2]}`
+      state.unanswered = { label: `${batch[1]}/${batch[2]}`, material: batchMaterial(prompt) }
       return "not a verdict"
     }
     return boundedReceipt(prompt)
