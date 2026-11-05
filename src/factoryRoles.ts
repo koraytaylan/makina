@@ -86,7 +86,7 @@ const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
  * Implementing architects keep the unrestricted verification and edit
  * authority their work needs, while nested lifecycle runs are denied after the
  * allow rule. Repair architects reuse these rules (see `repairPermissions` in
- * repairDriver.ts) with only the makina_repair denial dropped, for the locked
+ * repairRoles.ts) with only the makina_repair denial dropped, for the locked
  * recovery path the repair packet requires. Like every factory role, they reach
  * nothing outside their own checkout (CHECKOUT_ONLY_RULE).
  */

@@ -20,7 +20,7 @@ import { completeReport } from "./developerReport.ts"
 import { withStateHome } from "./env.ts"
 import { removeFixtures, scratchDirectories } from "./execution.ts"
 import { mathRepository, reviewedBatch } from "./planFixture.ts"
-import { repairSessionHarness } from "./repairHarness.ts"
+import { repairSessionHarness } from "./repairSessionHarness.ts"
 
 const TEST_TIMEOUT_MS = 60_000
 const STATE_PREFIX = "draft-repair-state-"

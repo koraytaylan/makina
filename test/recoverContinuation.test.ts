@@ -12,7 +12,8 @@ import { loadPlan } from "../src/plan.ts"
 import { recoverFactoryRun } from "../src/recover.ts"
 import { verifyFactoryRunRecovery } from "../src/recoverVerify.ts"
 import { repairRunPlanRecord } from "../src/repair.ts"
-import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
+import { repairRequiredTargets } from "../src/repairTargets.ts"
 import { completeReport } from "./developerReport.ts"
 import { removeFixtures } from "./execution.ts"
 import {
@@ -26,7 +27,7 @@ import {
   repairFeasibilityManifest,
   SLUG,
 } from "./recoverFixture.ts"
-import { repairSessionHarness } from "./repairHarness.ts"
+import { repairSessionHarness } from "./repairSessionHarness.ts"
 import { required } from "./required.ts"
 
 setDefaultTimeout(RECOVERY_TEST_TIMEOUT_MS)

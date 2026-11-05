@@ -23,7 +23,7 @@ import {
   removeRoleHookFixtures,
 } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./repairHarness.ts"
+import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
 import { separateGitDirectoryCheckout } from "./roleConfinementCheckout.ts"
 
 const scratch = scratchDirectories("makina-role-elsewhere-")

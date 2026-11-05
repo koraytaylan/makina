@@ -11,7 +11,7 @@ import { finishRoleSession } from "../src/roleFinish.ts"
 import type { Gate } from "../src/types.ts"
 import { unapprovedGateError } from "../src/verification.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
-import { pluginSessionsFixture } from "./repairHarness.ts"
+import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
 import { required } from "./required.ts"
 
 const cleanups: Array<() => Promise<void>> = []

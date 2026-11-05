@@ -5,7 +5,7 @@ import { PARENT_ID_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externa
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { selectedSessionModel } from "../src/roleModels.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { pluginSessionsFixture } from "./repairHarness.ts"
+import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {

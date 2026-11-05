@@ -9,7 +9,7 @@ import { errorMessage } from "../src/errorMessage.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
-import { pluginSessionsFixture, roleCheckout } from "./repairHarness.ts"
+import { pluginSessionsFixture, roleCheckout } from "./pluginSessionsFixture.ts"
 import { within } from "./timing.ts"
 
 const cleanups: Array<() => Promise<void>> = []

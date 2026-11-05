@@ -17,7 +17,7 @@ import {
   unapprovedGateError,
 } from "../src/verification.ts"
 import { withPluginHooks } from "./pluginHooks.ts"
-import { pluginSessionsFixture, roleCheckout } from "./repairHarness.ts"
+import { pluginSessionsFixture, roleCheckout } from "./pluginSessionsFixture.ts"
 import { required } from "./required.ts"
 
 const cleanups: Array<() => Promise<void>> = []

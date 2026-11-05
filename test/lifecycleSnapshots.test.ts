@@ -10,7 +10,7 @@ import {
 import { parseExecutionChecks } from "../src/executionParse.ts"
 import { gitOk } from "../src/git.ts"
 import { pendingTasks } from "../src/planChecks.ts"
-import { repairSnapshot } from "../src/repairDriver.ts"
+import { repairSnapshot } from "../src/repairSnapshot.ts"
 import { removeFixtures } from "./execution.ts"
 import {
   executionChecks,

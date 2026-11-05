@@ -14,7 +14,7 @@ import {
 import type { Confinement } from "../src/roleConfinement.ts"
 import { removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./repairHarness.ts"
+import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
 
 const scratch = scratchDirectories("makina-role-checkout-only-refusals-")
 const cleanups: Array<() => Promise<void>> = []

@@ -6,7 +6,7 @@ import { gitOk } from "../src/git.ts"
 import { sandboxAvailable } from "../src/roleConfinement.ts"
 import { factoryTaskCheckout, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./repairHarness.ts"
+import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
 import { separateGitDirectoryCheckout } from "./roleConfinementCheckout.ts"
 
 const scratch = scratchDirectories("makina-role-elsewhere-")

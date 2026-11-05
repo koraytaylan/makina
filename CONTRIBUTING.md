@@ -254,7 +254,8 @@ reviewers must check these manually:
 - Remove every fixture after each test (`removeFixtures`).
 - Build fixtures only from the shared test helpers (`test/execution.ts`,
   `test/env.ts`, `test/init.ts`, `test/timing.ts`, `test/sessionApi.ts`,
-  `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts`,
+  `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts` (with
+  `test/repairSessionHarness.ts` and `test/pluginSessionsFixture.ts`),
   `test/developerReport.ts`, `test/taskModel.ts`, `test/moveEvents.ts`, the engine
   harnesses `test/claudeBridgeHarness.ts`, `test/claudeLifecycleFixtures.ts`,
   `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process

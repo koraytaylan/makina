@@ -1,18 +1,13 @@
+/** The repair driver: host snapshot failures, review budgets, repository drift and aborted role sessions. */
 import { expect, test } from "bun:test"
-import { appendFile, chmod, mkdir, writeFile } from "node:fs/promises"
+import { chmod, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
-import { gitOk } from "../src/git.ts"
-import {
-  numericRepairSpans,
-  RepairDriver,
-  repairRequiredTargets,
-  repairSnapshot,
-} from "../src/repairDriver.ts"
-import { forEachSequentially } from "../src/sequential.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
 import { completeReport } from "./developerReport.ts"
-import { EXECUTABLE_MODE, scratchDirectories } from "./execution.ts"
-import { repairSessionHarness, seedRepairRepository } from "./repairHarness.ts"
+import { scratchDirectories } from "./execution.ts"
+import { seededRepairRepository } from "./repairHarness.ts"
+import { repairSessionHarness } from "./repairSessionHarness.ts"
 
 /** No permissions: reading the protected factory settings fails, so the host snapshot fails. */
 const UNREADABLE_MODE = 0o000
@@ -20,10 +15,8 @@ const READABLE_MODE = 0o644
 const FORMAT_CORRECTION = "Format correction only"
 const scratch = scratchDirectories("makina-repair-driver-")
 
-async function repository() {
-  const root = await scratch()
-  await seedRepairRepository(root)
-  return { root, settings: join(root, ".makina/factory.toml") }
+function repository() {
+  return seededRepairRepository(scratch)
 }
 
 function driver(
@@ -239,80 +232,4 @@ test("an abort after a role session spawns is the turn's error and the session i
   } finally {
     await repair.dispose()
   }
-})
-
-test("repair snapshots see shared Git control edits a shell-capable reviewer could make", async () => {
-  const { root } = await repository()
-  const seen = new Set([await repairSnapshot(root)])
-  const changes: [string, () => Promise<unknown>][] = [
-    [
-      "hook",
-      async () => {
-        await mkdir(join(root, ".git/hooks"), { recursive: true })
-        await writeFile(join(root, ".git/hooks/post-checkout"), "#!/bin/sh\nexit 0\n")
-        await chmod(join(root, ".git/hooks/post-checkout"), EXECUTABLE_MODE)
-      },
-    ],
-    ["config", () => gitOk(root, ["config", "core.hooksPath", ".git/elsewhere"])],
-    [
-      "exclude",
-      async () => {
-        await mkdir(join(root, ".git/info"), { recursive: true })
-        await appendFile(join(root, ".git/info/exclude"), "hidden.txt\n")
-      },
-    ],
-  ]
-  // Each change builds on the previous ones, so they apply strictly in order.
-  await forEachSequentially(changes, async ([name, change]) => {
-    await change()
-    const snapshot = await repairSnapshot(root)
-    expect({ name, changed: !seen.has(snapshot) }).toEqual({ name, changed: true })
-    seen.add(snapshot)
-  })
-})
-
-test("repair snapshots frame a plan record hidden by a self-ignoring .gitignore", async () => {
-  const { root } = await repository()
-  const plan = join(root, "docs/plans/0001-plan")
-  await mkdir(plan, { recursive: true })
-  await writeFile(join(plan, ".gitignore"), "*\n")
-  const before = await repairSnapshot(root)
-  await writeFile(join(plan, "AUTHORIZATION.md"), "forged amendment\n")
-  expect(await gitOk(root, ["status", "--porcelain", "--untracked-files=all"])).toBe("")
-  const forged = await repairSnapshot(root)
-  expect(forged).not.toBe(before)
-  await writeFile(join(plan, "AUTHORIZATION.md"), "another forged amendment\n")
-  expect(await repairSnapshot(root)).not.toBe(forged)
-})
-
-test("a numbered repair request binds every published plan it spans and refuses a span that matches none", async () => {
-  const root = await scratch()
-  await Promise.all(
-    ["0008-early", "0009-fluid", "0010-next", "0020-last"].map((plan) =>
-      mkdir(join(root, "docs/plans", plan), { recursive: true }),
-    ),
-  )
-  expect(await repairRequiredTargets(root, "repair plans 9 and onwards")).toEqual([
-    "0009-fluid",
-    "0010-next",
-    "0020-last",
-  ])
-  expect(await repairRequiredTargets(root, "plans 9-10")).toEqual(["0009-fluid", "0010-next"])
-  expect(await repairRequiredTargets(root, "repair 9+")).toEqual([
-    "0009-fluid",
-    "0010-next",
-    "0020-last",
-  ])
-  await expect(repairRequiredTargets(root, "plans 50 and onwards")).rejects.toThrow(
-    "no published plan under docs/plans matches",
-  )
-  await expect(repairRequiredTargets(root, "plans 12-9")).rejects.toThrow("empty plan range 12-9")
-})
-
-test("dates and slugs are never numeric repair spans", () => {
-  expect(numericRepairSpans("repair the 2026-10-22 report")).toEqual([])
-  expect(numericRepairSpans("repair 0009-fluid-transport")).toEqual([])
-  expect(numericRepairSpans("plan 9 and onwards")).toEqual(
-    expect.arrayContaining([{ from: 9 }, { from: 9, to: 9 }]),
-  )
 })

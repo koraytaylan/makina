@@ -10,7 +10,8 @@ import { runGates } from "../src/gates.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { taskChecks } from "../src/planChecks.ts"
-import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
+import { repairRequiredTargets } from "../src/repairTargets.ts"
 import {
   bindVerification,
   clearVerification,
@@ -28,7 +29,7 @@ import {
   SLUG,
   savedBlocker,
 } from "./lifecycleFixtures.ts"
-import { repairSessionHarness } from "./repairHarness.ts"
+import { repairSessionHarness } from "./repairSessionHarness.ts"
 import { required } from "./required.ts"
 
 afterEach(() => removeFixtures(lifecycleDirectories.splice(0)))

@@ -13,7 +13,8 @@ import { configuredModelIssue } from "../src/feasibilityModels.ts"
 import { gitOk } from "../src/git.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
 import { loadPlan } from "../src/plan.ts"
-import { RepairDriver, repairRequiredTargets } from "../src/repairDriver.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
+import { repairRequiredTargets } from "../src/repairTargets.ts"
 import { removeFixtures } from "./execution.ts"
 import {
   feasibilityDirectories,
@@ -30,7 +31,7 @@ import {
   signal,
   withDependency,
 } from "./feasibilityFixtures.ts"
-import { repairSessionHarness } from "./repairHarness.ts"
+import { repairSessionHarness } from "./repairSessionHarness.ts"
 
 afterEach(() => removeFixtures(feasibilityDirectories.splice(0)))
 

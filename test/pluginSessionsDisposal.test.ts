@@ -4,7 +4,7 @@ import { errorMessage } from "../src/errorMessage.ts"
 import { SESSION_ID_FIELD, TMPDIR_KEY } from "../src/externalKeys.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { MAKINA_TOOL_NAMESPACE } from "../src/permissions.ts"
-import { pluginSessionsFixture, roleCheckout } from "./repairHarness.ts"
+import { pluginSessionsFixture, roleCheckout } from "./pluginSessionsFixture.ts"
 
 const cleanups: Array<() => Promise<void>> = []
 afterEach(async () => {

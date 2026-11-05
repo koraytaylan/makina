@@ -1,0 +1,118 @@
+/** Plugin session fixtures: committed role checkouts and a native-shaped host with the session adapter installed. */
+import { mkdir, mkdtemp } from "node:fs/promises"
+import { join } from "node:path"
+import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import type { Info } from "@opencode/plugin/promise/tool"
+import { fixtureScratchRoot } from "../src/execution.ts"
+import { gitOk } from "../src/git.ts"
+import { pluginSessions } from "../src/opencode/pluginSessions.ts"
+import { finishRoleSession } from "../src/roleFinish.ts"
+import { spawnSession } from "../src/roleSpawn.ts"
+import type { SessionApi, SpawnOptions } from "../src/sessions.ts"
+import type { Gate, PermissionRule } from "../src/types.ts"
+import { initTestRepository, removeFixtures } from "./execution.ts"
+import { withPluginHooks } from "./pluginHooks.ts"
+import { repairSessionHarness } from "./repairSessionHarness.ts"
+
+/** A committed Git checkout, the kind of directory every factory role works in; removed by `cleanups`. */
+async function roleCheckout(cleanups: Array<() => Promise<void>>): Promise<string> {
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "makina-role-checkout-"))
+  cleanups.push(() => removeFixtures([root]))
+  await initTestRepository(root)
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
+  return root
+}
+
+/** Spawns an unrestricted architect in a directory with given permissions and a spawn scope. */
+function scopedSpawner(api: SessionApi, children: string[]) {
+  return (
+    directory: string,
+    permissions: PermissionRule[],
+    scope: Pick<SpawnOptions, "toolchains" | "readable">,
+  ): Promise<string> =>
+    spawnFixtureRole(api, children, {
+      directory,
+      permissions,
+      verification: [],
+      unrestrictedVerification: true,
+      ...scope,
+    })
+}
+
+/** Spawn one fixture role under the `parent` session, recording it in `children` for cleanup. */
+async function spawnFixtureRole(
+  api: SessionApi,
+  children: string[],
+  options: Omit<SpawnOptions, "parentID" | "title" | "model">,
+): Promise<string> {
+  const id = await spawnSession(api, {
+    ...Object.fromEntries([["parentID", "parent"]]),
+    title: "Role environment regression",
+    model: "test/main",
+    ...options,
+  } as SpawnOptions)
+  children.push(id)
+  return id
+}
+
+/**
+ * A native-shaped plugin host over the repair session harness with the makina
+ * session adapter installed, in a committed checkout; `spawn` starts a role
+ * session there or in another directory. Everything is disposed by `cleanups`.
+ */
+async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
+  await mkdir(fixtureScratchRoot(), { recursive: true })
+  const root = await mkdtemp(join(fixtureScratchRoot(), "makina-native-plugin-"))
+  // Roles verify in a Git checkout, whose state the checked sweep guards.
+  await initTestRepository(root)
+  await gitOk(root, ["commit", "-q", "--allow-empty", "-m", "test: empty checkout"])
+  const native = repairSessionHarness(root)
+  const tools = new Map<string, Info>()
+  const namespaces: unknown[] = []
+  const context = {
+    session: native.native,
+    tool: {
+      transform: (callback: (editor: unknown) => void) => {
+        callback({
+          namespace: (info: unknown) => namespaces.push(info),
+          add: (tool: Info) => tools.set(tool.name, tool),
+        })
+        return Promise.resolve({ dispose: () => Promise.resolve() })
+      },
+    },
+  } as unknown as PluginContext
+  const hooks = withPluginHooks(context)
+  const isolated = await pluginSessions(hooks.context)
+  const children: string[] = []
+  cleanups.push(async () => {
+    await Promise.all(children.map((id) => finishRoleSession(isolated.api, "parent", id)))
+    await isolated.dispose()
+    await removeFixtures([root])
+  })
+  return {
+    root,
+    native,
+    hooks,
+    isolated,
+    tools,
+    namespaces,
+    spawn: async (
+      directory = root,
+      verification?: Gate[],
+      unrestrictedVerification = false,
+      permissions: PermissionRule[] = [],
+    ) => {
+      await mkdir(directory, { recursive: true })
+      return spawnFixtureRole(isolated.api, children, {
+        directory,
+        permissions,
+        verification,
+        unrestrictedVerification,
+      })
+    },
+    spawnScoped: scopedSpawner(isolated.api, children),
+  }
+}
+
+export { pluginSessionsFixture, roleCheckout }

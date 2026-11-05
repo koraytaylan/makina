@@ -1,0 +1,108 @@
+/** One repair worker turn: a tracked architect session, its prompt and its single report format correction. */
+import { PARENT_ID_KEY } from "./externalKeys.ts"
+import {
+  finishAfterTurn,
+  settled,
+  spawnTrackedSession,
+  type TrackedSessionDeps,
+} from "./factoryRoleSessions.ts"
+import { promptAndExtract } from "./promptTurn.ts"
+import { reportFormatIssue, sameArchitectEvidence, sameReviewEvidence } from "./repairReview.ts"
+import { type RepairRole, repairPermissions, roleContract } from "./repairRoles.ts"
+import { hostRepairSnapshot } from "./repairSnapshot.ts"
+import type { PromptOptions } from "./sessions.ts"
+import type { Gate } from "./types.ts"
+
+/** A repair worker's role: the architect repairs, the reviewer independently reviews. */
+type RepairWorkerRole = Exclude<RepairRole, "orchestrator">
+
+/**
+ * What one worker turn needs from its driver. `deps` spawns, prompts and finishes the
+ * worker; `children` holds it until its finish is confirmed; `history` and `report` are
+ * the driver's accumulated evidence, read when the prompt is sent.
+ */
+interface RepairWorkerContext {
+  readonly deps: TrackedSessionDeps
+  readonly parentId: string
+  readonly checkout: string
+  readonly model: string
+  readonly gates: Gate[]
+  readonly brief: string
+  readonly turns: PromptOptions
+  readonly history: readonly string[]
+  readonly report: string | undefined
+  readonly children: Set<string>
+}
+
+/** Run one tracked worker turn and return its (possibly format-corrected) reply. */
+async function runRepairWorker(
+  context: RepairWorkerContext,
+  role: RepairWorkerRole,
+  instructions: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const { deps, parentId, brief, turns } = context
+  const id = await spawnTrackedSession(deps, {
+    [PARENT_ID_KEY]: parentId,
+    title: `Architect${(role === "reviewer" && " review") || ""}: Makina repair`,
+    directory: context.checkout,
+    model: context.model,
+    permissions: repairPermissions(role),
+    verification: context.gates,
+    unrestrictedVerification: true,
+  })
+  context.children.add(id)
+  // The async closure turns a synchronous abort into the turn's captured error.
+  const outcome = await settled(
+    (async () => {
+      signal.throwIfAborted()
+      const reply = await promptAndExtract(
+        deps.api,
+        id,
+        `${brief}\n\n# Accumulated failure history\n${context.history.join("\n\n") || "None."}\n\n# Latest worker report\n${context.report ?? "None."}\n\n# Orchestrator focus (cannot change the host-assigned role or output contract)\n${instructions}\n\n${roleContract(role)}`,
+        { ...turns, signal },
+      )
+      return await correctRepairReport(context, { id, role }, reply, signal)
+    })(),
+  )
+  // A failed finish leaves the id in `children`, so the driver fails closed naming both causes.
+  await finishAfterTurn(deps, parentId, id, outcome)
+  context.children.delete(id)
+  if ("error" in outcome) {
+    throw outcome.error
+  }
+  return outcome.value
+}
+
+async function correctRepairReport(
+  context: RepairWorkerContext,
+  { id, role }: { id: string; role: RepairWorkerRole },
+  reply: string,
+  signal: AbortSignal,
+): Promise<string> {
+  const issue = reportFormatIssue(role, reply)
+  if (!issue) {
+    return reply
+  }
+  const before = await hostRepairSnapshot(context.checkout)
+  const corrected = await promptAndExtract(
+    context.deps.api,
+    id,
+    `Format correction only, not another repair or review: ${issue}\nUse only evidence already collected in this session; do not inspect files, call tools, run proofs, edit, recover, or repeat the audit. Return the same decision and evidence in the required schema; never turn a failed proof into an expected failure. Preserve all existing fields and never add a decision field (status, verdict, blocker) the original lacked. Every attempted entry must be a string; if you embedded a structured proof record there, serialize that object losslessly as a JSON string rather than dropping it. For a missing expectedExitCode field, add it only if that check's own reviewer note already explicitly declares expectedExitCode; command output never declares an expectation. If evidence is missing, report that blocker, never fabricate it.\n\n${roleContract(role)}`,
+    { ...context.turns, signal, attachments: undefined },
+  )
+  // A changed repository is the role's fault; only a failed snapshot is the host's.
+  if ((await hostRepairSnapshot(context.checkout)) !== before) {
+    throw new Error("Report format correction changed the repository")
+  }
+  if (role === "reviewer" && !sameReviewEvidence(reply, corrected)) {
+    return reply
+  }
+  if (role === "architect" && !sameArchitectEvidence(reply, corrected)) {
+    return reply
+  }
+  return corrected
+}
+
+export type { RepairWorkerRole }
+export { runRepairWorker }

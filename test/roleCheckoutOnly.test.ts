@@ -33,7 +33,7 @@ import {
   removeRoleHookFixtures,
 } from "./claudeRoleHarness.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
-import { pluginSessionsFixture } from "./repairHarness.ts"
+import { pluginSessionsFixture } from "./pluginSessionsFixture.ts"
 
 const scratch = scratchDirectories("makina-role-checkout-only-")
 const cleanups: Array<() => Promise<void>> = []
