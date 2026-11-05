@@ -1,3 +1,9 @@
 {
-  "name": "makina"
+  "name": "makina",
+  "mcpServers": {
+    "makina": {
+      "command": "bun",
+      "args": ["${CLAUDE_PLUGIN_ROOT}/src/claude/server.ts"]
+    }
+  }
 }

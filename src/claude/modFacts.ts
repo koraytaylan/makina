@@ -9,7 +9,7 @@ import { ignoreRejection } from "../noop.ts"
 import { BRIDGE_FACTS_TOOL } from "./bridgeProtocol.ts"
 import { parseHostFactsResult, parseToolPayload } from "./bridgeReplies.ts"
 import { REFUSED_CAUSES } from "./modLoopDelivery.ts"
-import { logTranscript, readBridgeToken, serverName } from "./modSupport.ts"
+import { callBridgeTool, logTranscript, readBridgeToken } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
 
@@ -54,7 +54,7 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
     return
   }
   const reply = parseHostFactsResult(
-    parseToolPayload(await $.mcp.call(serverName($), BRIDGE_FACTS_TOOL, { ...facts, token })),
+    parseToolPayload(await callBridgeTool($, BRIDGE_FACTS_TOOL, { ...facts, token })),
   )
   if (!reply.ok) {
     throw new Error(

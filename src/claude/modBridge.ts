@@ -22,9 +22,9 @@ import { runModLoop } from "./modLoop.ts"
 import { type ModLoopPorts, newDeliveryState, REFUSED_CAUSES } from "./modLoopDelivery.ts"
 import { redrawRunViews } from "./modStatus.ts"
 import {
+  callBridgeTool,
   logTranscript,
   readBridgeToken,
-  serverName,
   sleepFor,
   TOAST_CHARACTERS,
 } from "./modSupport.ts"
@@ -141,10 +141,9 @@ function bridgePorts(
   pollCompleted: () => void,
   signal: AbortSignal,
 ): ModLoopPorts {
-  const server = serverName($)
   return {
-    poll: (args) => $.mcp.call(server, BRIDGE_POLL_TOOL, { ...args }),
-    reply: (args) => $.mcp.call(server, BRIDGE_REPLY_TOOL, { ...args }),
+    poll: (args) => callBridgeTool($, BRIDGE_POLL_TOOL, { ...args }),
+    reply: (args) => callBridgeTool($, BRIDGE_REPLY_TOOL, { ...args }),
     apply: (request) => applyRequest($, request, signal),
     pollCompleted,
     sleep: (ms, sleepSignal) => sleepFor($, ms, sleepSignal),

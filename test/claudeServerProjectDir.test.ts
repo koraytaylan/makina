@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import process from "node:process"
-import { BRIDGE_TOKEN_RELATIVE_PATH } from "../src/claude/bridgeProtocol.ts"
+import { BRIDGE_TOKEN_DIRECTORY } from "../src/claude/bridgeProtocol.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
   CREDENTIAL_ROOT_VARIABLE,
@@ -26,7 +26,7 @@ test("the server refuses to start without CLAUDE_PROJECT_DIR, before it writes a
   })
   expect(code).toBe(1)
   expect(stderr).toContain(`${PRODUCT_NAME} claude server failed: CLAUDE_PROJECT_DIR is not set`)
-  expect(existsSync(join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH))).toBe(false)
+  expect(existsSync(join(credentialRoot, BRIDGE_TOKEN_DIRECTORY))).toBe(false)
 })
 
 /** Runs the test server entry with exactly `env`, waiting at most EXIT_BOUND_MS. */

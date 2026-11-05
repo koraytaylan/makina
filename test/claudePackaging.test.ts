@@ -5,10 +5,11 @@ import { PLUGIN_ROOT } from "../src/claude/server.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import type { Json } from "./claudeMcpHarness.ts"
 
-const PACKAGING_FILES = [".claude-plugin/plugin.json", ".mcp.json", "hooks/hooks.json"]
+const PACKAGING_FILES = [".claude-plugin/plugin.json", "hooks/hooks.json"]
 /** The mod's module graph, from its hooks entry: every file Bun reports as bundled into it. */
 const MOD_ENTRY = "src/claude/register.ts"
 const MOD_GRAPH_FILES = [
+  "src/approvalWording.ts",
   "src/backoff.ts",
   "src/claude/applyFailure.ts",
   "src/claude/bandModel.ts",
@@ -93,16 +94,17 @@ async function modGraph(): Promise<{ readonly files: string[]; readonly external
   return { files: files.sort(compareCodeUnits), external }
 }
 
-test("the plugin manifest names the plugin and carries no version", async () => {
-  expect(await packagingJson(".claude-plugin/plugin.json")).toEqual({ name: "makina" })
-})
-
-test("the MCP server runs bun on the engine entry under CLAUDE_PLUGIN_ROOT", async () => {
-  expect(await packagingJson(".mcp.json")).toEqual({
+test("the plugin manifest names the plugin, declares its MCP server and carries no version", async () => {
+  expect(await packagingJson(".claude-plugin/plugin.json")).toEqual({
+    name: "makina",
     mcpServers: {
       makina: { command: "bun", args: [`${PLUGIN_ROOT_VARIABLE}/src/claude/server.ts`] },
     },
   })
+})
+
+test("no project MCP configuration sits at the plugin root, where a session in this checkout would load it", async () => {
+  expect(await Bun.file(join(PLUGIN_ROOT, ".mcp.json")).exists()).toBe(false)
 })
 
 test("the hooks manifest points at the mod module, which exists on disk", async () => {

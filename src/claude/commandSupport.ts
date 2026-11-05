@@ -8,14 +8,17 @@
 import { asRefusal } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
+import type { CommandRegistry } from "./contract.ts"
 
 /**
- * Where a command runs: the directory the engine was launched in, and the main chat's session id when
- * the host reported one (the progress band finds that session's run through it).
+ * Where a command runs: the directory the engine was launched in, the main chat's session id when
+ * the host reported one (the progress band finds that session's run through it, and an approval
+ * reports to it), and the commands the core registered on this engine (an approval runs the core's).
  */
 interface CommandContext {
   readonly projectDir: string
   readonly sessionId?: string
+  readonly commands?: Pick<CommandRegistry, "find">
 }
 
 /** Refuses any argument text a command does not accept; empty text is accepted. */

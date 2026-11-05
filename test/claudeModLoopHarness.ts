@@ -5,6 +5,7 @@ import type {
 } from "../src/claude/bridgeProtocol.ts"
 import {
   BRIDGE_COMMAND_TOOL,
+  BRIDGE_HELLO_TOOL,
   BRIDGE_REPLY_TOOL,
   BRIDGE_STATUS_TOOL,
 } from "../src/claude/bridgeProtocol.ts"
@@ -13,7 +14,14 @@ import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelive
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
-import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, type Json, toolResult } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_INSTANCE,
+  BRIDGE_TEST_TOKEN,
+  CLOSED,
+  EFFECT,
+  type Json,
+  toolResult,
+} from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 /** Bound on one loop run; a loop that never ends fails the test instead of stalling it. */
@@ -33,6 +41,7 @@ function settle(step: unknown): Promise<unknown> {
 const STATUS_REFRESH_REPLIES: Readonly<Record<string, Json>> = {
   [BRIDGE_STATUS_TOOL]: toolResult({ ok: true, statusLine: IDLE_STATUS_LINE }),
   [BRIDGE_COMMAND_TOOL]: toolResult({ ok: true, text: "" }),
+  [BRIDGE_HELLO_TOOL]: toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }),
 }
 
 /** Scripted MCP, clock, UI and file services for register's hooks, recording every call. */

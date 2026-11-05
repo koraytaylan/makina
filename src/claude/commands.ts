@@ -9,6 +9,7 @@
 import { basename } from "node:path"
 import { requestStop } from "../checkpointStop.ts"
 import {
+  APPROVE_COMMAND_NAME,
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
   INIT_COMMAND_TEXT,
@@ -27,6 +28,7 @@ import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
 import { stopFailureCause } from "../stopControl.ts"
 import { approvalMarkers, liveFactoryPlans, markerTargetEnded, runMarker } from "../stopTargets.ts"
+import { runApprove } from "./approveCommand.ts"
 import { BAND_REQUEST_ARGUMENT } from "./bandModel.ts"
 import {
   type BridgeRefusalReason,
@@ -243,6 +245,7 @@ const COMMAND_RUNS: Record<ClaudeCommandName, CommandRun> = {
   [MODEL_COMMAND_NAME]: runModel,
   [MODEL_RESET_COMMAND_NAME]: runModelReset,
   [SUMMARY_COMMAND_NAME]: runSummary,
+  [APPROVE_COMMAND_NAME]: runApprove,
 }
 
 /** Whether a name is one the catalog registers, so the engine serves it. */

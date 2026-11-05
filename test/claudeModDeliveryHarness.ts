@@ -1,5 +1,6 @@
 import {
   BRIDGE_COMMAND_TOOL,
+  BRIDGE_HELLO_TOOL,
   BRIDGE_STATUS_TOOL,
   type BridgeJson,
   type HostRequest,
@@ -7,7 +8,12 @@ import {
 import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
-import { BRIDGE_TEST_TOKEN, type Json, toolResult } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_INSTANCE,
+  BRIDGE_TEST_TOKEN,
+  type Json,
+  toolResult,
+} from "./claudeMcpHarness.ts"
 
 /** The turn.step handler the mod registers, as the test calls it. */
 export type TurnStepHandler = (
@@ -42,6 +48,9 @@ export function deliveryHarness(
     },
     mcp: {
       call: (server: string, tool: string, args: Json) => {
+        if (tool === BRIDGE_HELLO_TOOL) {
+          return Promise.resolve(toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }))
+        }
         calls.push({ server, tool, args })
         if (tool === BRIDGE_COMMAND_TOOL) {
           requests.push(String(args.args))

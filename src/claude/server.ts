@@ -1,23 +1,24 @@
 #!/usr/bin/env bun
 /**
- * Stdio entry of the Claude Code engine, the command `.mcp.json` runs for each
+ * Stdio entry of the Claude Code engine, the command the plugin manifest's `mcpServers` runs for each
  * session. It issues this process's bridge token, starts the role bridge, then serves MCP over stdin
  * and stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the
  * lifecycle's one unload, and a repeated stop signal forces the exit once a bounded drain elapses.
  */
 
-import { mkdir } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { join, resolve } from "node:path"
 import process from "node:process"
 import { PRODUCT_NAME } from "../commandText.ts"
 import { errorMessage } from "../errorMessage.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE, writeFileAtomic } from "../fsPath.ts"
 import { ROLE_EXECUTABLE } from "../roleHomeTrees.ts"
 import { makinaStateHome } from "../stateHome.ts"
-import { BRIDGE_TOKEN_RELATIVE_PATH } from "./bridgeProtocol.ts"
 import { createBridgeQueue } from "./bridgeQueue.ts"
+import {
+  type BridgeCredential,
+  issueBridgeCredential,
+  removeBridgeCredential,
+} from "./bridgeTokenFile.ts"
 import type { ClaudeEngineConfig } from "./contract.ts"
-import { newCredential } from "./credential.ts"
 import { createClaudeHost } from "./host.ts"
 import { startClaudeServer } from "./lifecycle.ts"
 import { frameChunks } from "./mcpMessages.ts"
@@ -76,21 +77,13 @@ function forcedExit(roleStateRoot: string): void {
 /** Plugin root: this file lives at <root>/src/claude, and the mod reads the credential under the root. */
 const PLUGIN_ROOT = resolve(import.meta.dir, "..", "..")
 
-/** Generate and persist this process's bridge token under the credential root, replacing any earlier one. */
-async function issueBridgeToken(credentialRoot: string): Promise<string> {
-  const token = newCredential()
-  const path = join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH)
-  await mkdir(dirname(path), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
-  await writeFileAtomic(path, token, { mode: PRIVATE_FILE_MODE })
-  return token
-}
-
-/** Launch configuration Claude Code provides to an MCP server it starts. */
-function engineConfig(projectDir: string, bridgeToken: string): ClaudeEngineConfig {
+/** Launch configuration Claude Code provides to an MCP server it starts, with this engine's bridge credential. */
+function engineConfig(projectDir: string, credential: BridgeCredential): ClaudeEngineConfig {
   return {
     projectDir,
     sessionId: Bun.env.CLAUDE_CODE_SESSION_ID || undefined,
-    bridgeToken,
+    bridgeToken: credential.token,
+    bridgeInstance: credential.instance,
   }
 }
 
@@ -113,13 +106,27 @@ async function serveSession(credentialRoot: string): Promise<void> {
   for (const name of STOP_SIGNALS) {
     process.on(name, onStopSignal)
   }
-  const bridgeToken = await issueBridgeToken(credentialRoot)
+  const credential = await issueBridgeCredential(credentialRoot, process.pid)
+  try {
+    await serveWithCredential(projectDir, credential, controller.signal, roleStateRoot)
+  } finally {
+    await removeBridgeCredential(credential)
+  }
+}
+
+/** Starts the lifecycle with `credential` and serves stdio until input ends or `stop` aborts. */
+async function serveWithCredential(
+  projectDir: string,
+  credential: BridgeCredential,
+  stop: AbortSignal,
+  roleStateRoot: string,
+): Promise<void> {
   const queue = createBridgeQueue()
-  const lifecycle = await startClaudeServer(engineConfig(projectDir, bridgeToken), queue, {
+  const lifecycle = await startClaudeServer(engineConfig(projectDir, credential), queue, {
     createHost: createClaudeHost,
     serve: serveMcp,
     roleStateRoot,
-    credentialPath: join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH),
+    credentialPath: credential.path,
     createRoleBridge,
     roles: createRoleSupervisor({
       createProcess: createRoleProcessFactory(roleFlags),
@@ -144,7 +151,7 @@ async function serveSession(credentialRoot: string): Promise<void> {
           }
         })
       },
-      controller.signal,
+      stop,
     )
   } finally {
     // Release stdin on every exit, including a failed run, so a pending read cannot keep the process alive.

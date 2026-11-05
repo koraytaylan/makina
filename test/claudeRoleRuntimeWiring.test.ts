@@ -17,7 +17,7 @@ import {
   serveUntilAborted,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { framedInput, signal } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_INSTANCE, framedInput, signal } from "./claudeMcpHarness.ts"
 import {
   eventQueue,
   failureOf,
@@ -127,6 +127,7 @@ test("host_facts stores the main session's model and effort, and refuses a wrong
   const facts = createMainSessionFacts()
   const bridge: BridgeContext = {
     token: "bridge-token",
+    instance: BRIDGE_TEST_INSTANCE,
     queue: createBridgeQueue(),
     commands: createCommandRegistry(),
     facts,

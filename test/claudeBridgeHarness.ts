@@ -16,7 +16,7 @@ import { IDLE_STATUS_LINE } from "../src/claude/statusLine.ts"
 import { type BridgeContext, routeCall } from "../src/claude/toolRouter.ts"
 import { factoryConfigPath } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
-import { BRIDGE_TEST_TOKEN, signal, toolResult } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_INSTANCE, BRIDGE_TEST_TOKEN, signal, toolResult } from "./claudeMcpHarness.ts"
 import { initTestRepository } from "./execution.ts"
 
 /** Handlers the mod registers, typed as the loader calls them. */
@@ -42,6 +42,7 @@ export function command(root: string, name: string, args = ""): Promise<HostComm
 export function engineBridge(projectDir: string, token = BRIDGE_TEST_TOKEN): BridgeContext {
   return {
     token,
+    instance: BRIDGE_TEST_INSTANCE,
     queue: createBridgeQueue(),
     commands: createCommandRegistry(),
     facts: createMainSessionFacts(),

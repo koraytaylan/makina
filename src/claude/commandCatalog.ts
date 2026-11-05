@@ -6,6 +6,7 @@
  * mod can load it inside Claude's loader.
  */
 
+import { APPROVE_COMMAND_TEXT, LEGACY_APPROVAL_PREFIX } from "../approvalWording.ts"
 import {
   CONFIG_COMMAND_NAME,
   CONFIRM_FLAG,
@@ -75,6 +76,10 @@ const CLAUDE_COMMAND_CATALOG = [
     name: MODEL_RESET_COMMAND_NAME,
     description: `Remove ${RESET_SCOPE_TEXT} so all roles inherit the main chat model.`,
     argumentHint: `[${CONFIRM_FLAG}]`,
+  },
+  {
+    ...APPROVE_COMMAND_TEXT,
+    argumentHint: `[<branch, number or ${LEGACY_APPROVAL_PREFIX}<number>>] [${CONFIRM_FLAG}]`,
   },
   {
     name: SUMMARY_COMMAND_NAME,

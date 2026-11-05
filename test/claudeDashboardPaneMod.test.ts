@@ -10,6 +10,7 @@ import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/claude/p
 import { forEachSequentially } from "../src/sequential.ts"
 import { captureMod, modContext, passThrough } from "./claudeBridgeHarness.ts"
 import { planFixture } from "./claudeDashboardPaneFixtures.ts"
+import { answeringHello } from "./claudeMcpHarness.ts"
 import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 /** What the pane draws for one plan with no live run: the header, the plan section and its row, the run section and its no-run line. */
@@ -58,7 +59,7 @@ function drawPane(hooks: Map<string, unknown>, ctx: ModHookContext): Promise<unk
 test("a pane whose engine read fails shows the unreadable line and logs only the generic line, never the request command", async () => {
   const hooks = captureMod()
   const { ctx, logs } = paneContext()
-  ctx.mcp.call = () => Promise.reject(new Error("engine down"))
+  ctx.mcp.call = answeringHello(() => Promise.reject(new Error("engine down")))
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
     "makina: dashboard data could not be read",
@@ -70,8 +71,9 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
   const hooks = captureMod()
   const { ctx, logs } = paneContext()
   const refusal = `${commandLabel(MOD_REQUEST_COMMAND_NAME)} did not run: no Claude Code session id`
-  ctx.mcp.call = () =>
-    Promise.resolve(mcpText({ ok: false, reason: "command-failed", message: refusal }))
+  ctx.mcp.call = answeringHello(() =>
+    Promise.resolve(mcpText({ ok: false, reason: "command-failed", message: refusal })),
+  )
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
     "makina: dashboard data could not be read",
@@ -85,10 +87,11 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
 test("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
-  ctx.mcp.call = () =>
+  ctx.mcp.call = answeringHello(() =>
     Promise.resolve(
       mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([planFixture()])) }),
-    )
+    ),
+  )
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
@@ -101,14 +104,14 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
 /** The request the mod sends for each pane or band read, in the order a redraw makes them. */
 function engineRequests(ctx: ModHookContext, replies: Record<string, unknown>) {
   const requests: string[] = []
-  ctx.mcp.call = (_server: string, tool: string, args: Record<string, unknown>) => {
+  ctx.mcp.call = answeringHello((_server, tool, args) => {
     if (tool !== BRIDGE_COMMAND_TOOL) {
       return Promise.reject(new Error(`unexpected tool ${tool}`))
     }
     const argument = String(args.args)
     requests.push(argument)
     return Promise.resolve(mcpText(replies[argument]))
-  }
+  })
   return requests
 }
 
@@ -165,7 +168,7 @@ test("a persistent pane failure over many status ticks writes one transcript lin
   const { signal } = new AbortController()
   const { ctx, logs } = paneContext()
   const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
-  ctx.mcp.call = () => Promise.resolve(healthy)
+  ctx.mcp.call = answeringHello(() => Promise.resolve(healthy))
   await refreshOpenPane(ctx, signal)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
   await forEachSequentially(Array.from({ length: PERSISTENT_FAILURE_TICKS }), () =>

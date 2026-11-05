@@ -4,6 +4,7 @@ import { createClaudeHost } from "../src/claude/host.ts"
 import { startClaudeServer } from "../src/claude/lifecycle.ts"
 import { serveMcp } from "../src/claude/mcpServe.ts"
 import {
+  BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
   framedInput,
   initializeRequest,
@@ -41,7 +42,12 @@ test("a served MCP session lists makina_verify and answers its call through the 
   ]
   await withStateHome("claude-serve-state-", async () => {
     const lifecycle = await startClaudeServer(
-      { projectDir: root, sessionId: SESSION_ID, bridgeToken: BRIDGE_TEST_TOKEN },
+      {
+        projectDir: root,
+        sessionId: SESSION_ID,
+        bridgeToken: BRIDGE_TEST_TOKEN,
+        bridgeInstance: BRIDGE_TEST_INSTANCE,
+      },
       queue,
       { createHost: createClaudeHost, serve: serveMcp },
     )

@@ -11,7 +11,7 @@ import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import type { McpRouter } from "../src/claude/mcpProtocol.ts"
 import type { MakinaCommand, MakinaHost, MakinaTool } from "../src/pluginContract.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
+import { BRIDGE_TEST_INSTANCE, BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 
 /** A registrable command with a no-op body, named as its description defaults to. */
 function command(name: string, description = `${name} description`): MakinaCommand {
@@ -112,7 +112,12 @@ function withSessions(parts: ClaudeHostParts, sessions: MakinaHost["sessions"]):
 }
 
 function engineConfig(projectDir: string, sessionId?: string): ClaudeEngineConfig {
-  return { projectDir, sessionId, bridgeToken: BRIDGE_TEST_TOKEN }
+  return {
+    projectDir,
+    sessionId,
+    bridgeToken: BRIDGE_TEST_TOKEN,
+    bridgeInstance: BRIDGE_TEST_INSTANCE,
+  }
 }
 
 /** A serve loop that resolves once its signal aborts. */

@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { APPROVE_COMMAND_TEXT } from "../src/approvalWording.ts"
 import {
   CLAUDE_COMMAND_CATALOG,
   CLAUDE_STOP_PLAN_DESCRIPTION,
@@ -75,7 +76,9 @@ test("each command name and description is defined once across the core and the 
 
     const shared = [...core.keys()].filter((name) => mod.has(name)).sort(compareCodeUnits)
     expect(shared).toEqual(
-      [INIT_COMMAND_TEXT.name, STOP_PLAN_COMMAND_TEXT.name].sort(compareCodeUnits),
+      [APPROVE_COMMAND_TEXT.name, INIT_COMMAND_TEXT.name, STOP_PLAN_COMMAND_TEXT.name].sort(
+        compareCodeUnits,
+      ),
     )
     expect(core.get(INIT_COMMAND_TEXT.name)).toBe(INIT_COMMAND_TEXT.description)
     expect(core.get(STOP_PLAN_COMMAND_TEXT.name)).toBe(CLAUDE_STOP_PLAN_DESCRIPTION)

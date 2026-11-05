@@ -1,5 +1,4 @@
 /** Authoring a planning branch: the authored plans, their integration review, and the ready result and approval sentence. */
-import { directApprovalSentence, hasApprovalCommand } from "./approvalWording.ts"
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
@@ -11,24 +10,14 @@ import { type PlanningState, planningRegistry } from "./planningState.ts"
 import type { PlanningRun } from "./planningTypes.ts"
 import { validatePlanningRecord } from "./planningValidation.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import type { ToolCalling } from "./types.ts"
 
-/**
- * The approval the ready result's next step names: the `/makina-approve` command where the host
- * registers it, and no approval command on the direct host.
- */
-function approvalNext(toolCalling: ToolCalling, branch: string): string {
-  if (!hasApprovalCommand(toolCalling)) {
-    return directApprovalSentence(branch)
-  }
+/** The approval the ready result's next step names: the dashboard, then `/makina-approve` with the branch. */
+function approvalNext(branch: string): string {
   return `/${SUMMARY_COMMAND_NAME}; /${APPROVE_COMMAND_NAME} ${branch}`
 }
 
-/** The approval sentence of the ready milestone, with the same host split as `approvalNext`. */
-function approvalSentence(toolCalling: ToolCalling, branch: string): string {
-  if (!hasApprovalCommand(toolCalling)) {
-    return directApprovalSentence("it")
-  }
+/** The approval sentence of the ready milestone, naming the same command as `approvalNext`. */
+function approvalSentence(branch: string): string {
   return `Approve with /${APPROVE_COMMAND_NAME} ${branch}`
 }
 
@@ -44,7 +33,7 @@ async function announceReadyBranch(
     plans: run.record.plans,
     reviewedCommit: run.record.readyOid,
     review: "ACCEPT; no medium-or-higher findings",
-    next: approvalNext(state.toolCalling, run.record.branch),
+    next: approvalNext(run.record.branch),
     implemented: false,
   }
   // Keep the reviewed branch visible even when an outer tool wrapper drops
@@ -52,7 +41,7 @@ async function announceReadyBranch(
   await roleMilestone(
     state.api,
     sessionId,
-    `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. ${approvalSentence(state.toolCalling, run.record.branch)}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
+    `Planning branch ${run.record.branch} is ready at ${reviewedHead} with ${run.record.plans.length} plan(s); reviewed with no medium-or-higher findings. ${approvalSentence(run.record.branch)}. Plans: ${run.record.plans.map((plan) => `${plan.slug} (depends on ${JSON.stringify(plan.dependsOn)})`).join("; ")}.`,
     { action: "planning-author" },
   )
   return result

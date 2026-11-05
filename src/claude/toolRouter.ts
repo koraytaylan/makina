@@ -17,6 +17,7 @@ import { isBridgeToolName } from "./bridgeGuards.ts"
 import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
+  BRIDGE_HELLO_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REPLY_TOOL,
@@ -25,6 +26,7 @@ import {
   type BridgeToolName,
   bridgeRefusal,
   type HostCommandResult,
+  type HostHelloResult,
   type HostPollResult,
   type HostReplyResult,
   type HostStatusResult,
@@ -61,6 +63,8 @@ const LANE_FULL_MESSAGE = "too many calls to this tool are in flight; retry once
 /** The state a bridge tool call reads: the credential, the queue and the command registry. */
 interface BridgeContext {
   readonly token: string
+  /** The engine instance host_hello names, which picks this engine's credential file. */
+  readonly instance: string
   readonly queue: BridgeQueue
   readonly commands: CommandRegistry
   /** The main session's facts the mod posts through host_facts. */
@@ -117,6 +121,12 @@ const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
     "name",
     "args",
   ]),
+  // The one bridge tool without a credential: it names the file the credential is read from.
+  {
+    name: BRIDGE_HELLO_TOOL,
+    description: `Internal bridge for the ${PANE_TITLE} mod: ${BRIDGE_HELLO_TOOL}. Never call.`,
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  },
 ]
 
 /** The refusal of a bridge call whose arguments did not parse, named for the tool it reached. */
@@ -130,7 +140,11 @@ function commandResult(context: BridgeContext, args: unknown): Promise<HostComma
   if ("refusal" in parsed) {
     return Promise.resolve(bridgeRefusal(parsed.refusal, parsed.message))
   }
-  return runHostCommand(context.command, parsed.name, parsed.args)
+  return runHostCommand(
+    { ...context.command, commands: context.commands },
+    parsed.name,
+    parsed.args,
+  )
 }
 
 /**
@@ -146,7 +160,7 @@ async function statusResult(context: BridgeContext): Promise<HostStatusResult> {
   return { ...queued, statusLine }
 }
 
-/** Runs one bridge call; the token is checked before any argument is parsed or state read. */
+/** Runs one bridge call; past host_hello, the token is checked before any argument is parsed or state read. */
 function bridgeResult(
   context: BridgeContext,
   name: BridgeToolName,
@@ -156,9 +170,13 @@ function bridgeResult(
   | HostPollResult
   | HostReplyResult
   | HostFactsResult
+  | HostHelloResult
   | Promise<HostPollResult>
   | Promise<HostCommandResult>
   | Promise<HostStatusResult> {
+  if (name === BRIDGE_HELLO_TOOL) {
+    return { ok: true, instance: context.instance }
+  }
   if (!tokenMatches(args, context.token)) {
     return bridgeRefusal("unauthorized", UNAUTHORIZED_MESSAGE)
   }

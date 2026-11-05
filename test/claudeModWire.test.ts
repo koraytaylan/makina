@@ -4,7 +4,7 @@ import {
   BRIDGE_POLL_TOOL,
   BRIDGE_REPLY_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
-  BRIDGE_TOKEN_RELATIVE_PATH,
+  bridgeTokenRelativePath,
   MAX_BRIDGE_TOKEN_LENGTH,
 } from "../src/claude/bridgeProtocol.ts"
 import {
@@ -17,6 +17,7 @@ import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/modSupport
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import {
+  BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
   CLOSED,
   EFFECT,
@@ -46,7 +47,9 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   expect(ctx.calls[0]).toMatchObject({ server: "plugin:makina:makina", tool: BRIDGE_POLL_TOOL })
   // The status refresh reads the same credential on its own tick, so the reads may repeat; every
   // read must be the token and no other file.
-  expect(new Set(ctx.reads)).toEqual(new Set([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`]))
+  expect(new Set(ctx.reads)).toEqual(
+    new Set([`/plugin/root/${bridgeTokenRelativePath(BRIDGE_TEST_INSTANCE)}`]),
+  )
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
   expect(ctx.logs[0]).toBe("first")
   expect(ctx.toasts).toEqual(["first"])

@@ -5,6 +5,7 @@ import { REFUSED_CAUSES } from "../src/claude/modLoopDelivery.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {
+  answeringHello,
   BRIDGE_TEST_TOKEN,
   POLL_ATTEMPTS,
   POLL_INTERVAL_MS,
@@ -33,10 +34,10 @@ test("posting facts skips an unchanged pair and retries a pair the engine refuse
     message: UNAUTHORIZED_MESSAGE,
   })
   const refused = deliveryHarness({ model: () => Promise.resolve(`${model}-refused`) })
-  refused.$.mcp.call = (server, tool, args) => {
+  refused.$.mcp.call = answeringHello((server, tool, args) => {
     refused.calls.push({ server, tool, args })
     return Promise.resolve(refusal)
-  }
+  })
   const refusedMessage = `Makina did not record the model and effort: ${REFUSED_CAUSES.unauthorized}`
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)
   await expect(postFacts(refused.$, "high")).rejects.toThrow(refusedMessage)

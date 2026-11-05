@@ -159,6 +159,7 @@ function routerContext(
     parts,
     bridge: {
       token: config.bridgeToken,
+      instance: config.bridgeInstance,
       queue,
       commands: parts.commands,
       facts,

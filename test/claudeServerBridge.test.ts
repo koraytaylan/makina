@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { Readable } from "node:stream"
 import type { HostCommandEntry } from "../src/claude/bridgeProtocol.ts"
 import {
+  BRIDGE_HELLO_TOOL,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REPLY_TOOL,
@@ -25,7 +26,12 @@ import {
   textOf,
   WAIT_LABEL,
 } from "./claudeLifecycleFixtures.ts"
-import { BRIDGE_TEST_TOKEN, initializeRequest, signal } from "./claudeMcpHarness.ts"
+import {
+  BRIDGE_TEST_INSTANCE,
+  BRIDGE_TEST_TOKEN,
+  initializeRequest,
+  signal,
+} from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 
 /** Longest the input-end unload may take; a poll held for BRIDGE_POLL_WAIT_MS must not be waited out. */
@@ -45,6 +51,7 @@ function bridgeCall(
 ): Promise<McpToolCallResult> {
   const context: BridgeCallContext = {
     token: BRIDGE_TEST_TOKEN,
+    instance: BRIDGE_TEST_INSTANCE,
     queue,
     commands,
     facts: createMainSessionFacts(),
@@ -67,6 +74,14 @@ test("host_status with a missing token is refused and never reads the queue", as
     reason: "unauthorized",
     message: UNAUTHORIZED_MESSAGE,
   })
+  expect(calls).toEqual([])
+})
+
+test("host_hello answers the engine instance without a token and never reads the queue", async () => {
+  const { queue, calls } = fakeQueue()
+  const result = await bridgeCall(queue, BRIDGE_HELLO_TOOL, {})
+  expect(result.isError).toBe(false)
+  expect(textOf(result)).toEqual({ ok: true, instance: BRIDGE_TEST_INSTANCE })
   expect(calls).toEqual([])
 })
 

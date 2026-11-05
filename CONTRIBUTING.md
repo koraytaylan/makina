@@ -23,7 +23,7 @@ article below is a citable body of law.
 
 - This is a Bun-hosted, strict TypeScript ESM project with two host adapters: a
   plugin for OpenCode V2 (`src/index.ts`, `src/tui.ts`) and a Claude Code plugin
-  (`src/claude/`, `.claude-plugin/`, `.mcp.json`, `hooks/`). It is not either host
+  (`src/claude/`, `.claude-plugin/`, `hooks/`). It is not either host
   itself; it uses Bun's test runner and has no separate build script.
 - OpenTUI and Solid render the TUI pages and footer, not React or browser DOM
   components.
@@ -515,8 +515,12 @@ reviewers must check these manually:
   check refuses any writable name for protected state: a role does not start
   while a writable tree holds the filesystem root, the home directory or
   protected state, while an entry of a writable tree shares an inode with a
-  protected file under another name, or while a protected file has a name the
-  check cannot see. The static screen of Bash commands is an early, plain
+  protected file under another name, or while a file of role state has a name
+  the check cannot see. A planning checkout under the state home is a host
+  checkout, not role state: its files stay masked and refuse any writable second
+  name, but a name the check cannot see (a dependency install's link to a
+  package cache) does not refuse the start. A repair's roles keep the
+  toolchains its target plans declare. The static screen of Bash commands is an early, plain
   refusal only and never a boundary; no protection depends on it.
 - A new plan declares `toolchains` in `PLAN.md`; authoring and approval refuse
   a name that resolves to no program on the login `PATH` and a check whose

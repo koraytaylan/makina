@@ -1,12 +1,13 @@
 /**
- * The confirmation dialog of the second host's destructive commands, /makina-stop and
- * /makina-model-reset. In an interactive session a bare run asks first: confirming the dialog runs
- * the command with --yes, and anything else (a cancel, a dismissal or typed text) runs nothing. A
- * non-interactive session has no dialog, so the command keeps requiring --yes itself. The module
- * imports only pure modules, so the mod can load it inside Claude's loader.
+ * The confirmation dialog of the second host's destructive commands, /makina-stop,
+ * /makina-model-reset and /makina-approve. In an interactive session a run without --yes asks first:
+ * confirming the dialog runs the command with --yes, and anything else (a cancel, a dismissal or
+ * typed text) runs nothing. A non-interactive session has no dialog, so the command keeps requiring
+ * --yes itself. The module imports only pure modules, so the mod can load it inside Claude's loader.
  */
 
 import {
+  APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
   MODEL_RESET_COMMAND_NAME,
   RESET_SCOPE_TEXT,
@@ -17,10 +18,15 @@ import { parseConfirmation } from "./commandCatalog.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { askStep } from "./settingsPicker.ts"
 
-/** One destructive command's dialog: its question and the label that confirms it. */
+/**
+ * One destructive command's dialog: its question for the argument text it would run with, the label
+ * that confirms it, and whether it takes a target (a command without one runs bare text only, so its
+ * extra text passes through to the engine's refusal).
+ */
 interface Confirmation {
-  readonly question: string
+  readonly question: (target: string) => string
   readonly confirmLabel: string
+  readonly targeted: boolean
 }
 
 /** The label of the dialog's other choice; it, a dismissal or any typed text runs nothing. */
@@ -34,29 +40,42 @@ const CANCEL_LABEL = "Cancel"
  */
 const STOP_CONFIRM_LABEL = "Stop\u00a0runs"
 const RESET_CONFIRM_LABEL = "Reset\u00a0models"
+const APPROVE_CONFIRM_LABEL = "Approve\u00a0it"
 
 /** The dialogs, keyed by the destructive command each one guards. */
-const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map([
+const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirmation>([
   [
     STOP_COMMAND_NAME,
     {
-      question: `Stop ${STOP_SCOPE_TEXT}?`,
+      question: () => `Stop ${STOP_SCOPE_TEXT}?`,
       confirmLabel: STOP_CONFIRM_LABEL,
+      targeted: false,
     },
   ],
   [
     MODEL_RESET_COMMAND_NAME,
     {
-      question: `Remove ${RESET_SCOPE_TEXT} so all roles inherit the main chat model?`,
+      question: () => `Remove ${RESET_SCOPE_TEXT} so all roles inherit the main chat model?`,
       confirmLabel: RESET_CONFIRM_LABEL,
+      targeted: false,
+    },
+  ],
+  [
+    APPROVE_COMMAND_NAME,
+    {
+      question: (target) =>
+        `Approve ${target || "the only pending planning batch"} and squash-merge it into the configured base branch?`,
+      confirmLabel: APPROVE_CONFIRM_LABEL,
+      targeted: true,
     },
   ],
 ])
 
 /**
  * The argument text a destructive command runs with, or undefined when the person cancelled. Only a
- * bare run in an interactive session asks; a typed --yes, extra text (refused by the engine) and any
- * other command pass through unchanged.
+ * run without --yes in an interactive session asks, and only a targeted command asks over typed text;
+ * a typed --yes, an untargeted command's extra text (refused by the engine) and any other command
+ * pass through unchanged. A confirmed targeted run keeps its target before the --yes.
  */
 async function confirmedArguments(
   $: ModHookContext,
@@ -69,14 +88,23 @@ async function confirmedArguments(
     return args
   }
   const { confirmed, rest } = parseConfirmation(args)
-  if (confirmed || rest !== "") {
+  if (confirmed || (rest !== "" && !confirmation.targeted)) {
     return args
   }
-  const answer = await askStep($, confirmation.question, [confirmation.confirmLabel, CANCEL_LABEL])
+  const answer = await askStep($, confirmation.question(rest), [
+    confirmation.confirmLabel,
+    CANCEL_LABEL,
+  ])
   if (answer === confirmation.confirmLabel) {
-    return CONFIRM_FLAG
+    return `${rest} ${CONFIRM_FLAG}`.trimStart()
   }
   return undefined
 }
 
-export { CANCEL_LABEL, confirmedArguments, RESET_CONFIRM_LABEL, STOP_CONFIRM_LABEL }
+export {
+  APPROVE_CONFIRM_LABEL,
+  CANCEL_LABEL,
+  confirmedArguments,
+  RESET_CONFIRM_LABEL,
+  STOP_CONFIRM_LABEL,
+}

@@ -12,7 +12,12 @@ import {
   STOP_CONFIRM_LABEL,
 } from "../src/claude/commandConfirm.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
-import { CONFIRM_FLAG, MODEL_RESET_COMMAND_NAME, STOP_COMMAND_NAME } from "../src/commandText.ts"
+import {
+  APPROVE_COMMAND_NAME,
+  CONFIRM_FLAG,
+  MODEL_RESET_COMMAND_NAME,
+  STOP_COMMAND_NAME,
+} from "../src/commandText.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import { pathPresent } from "../src/fsPath.ts"
@@ -136,12 +141,12 @@ test(`the /${STOP_COMMAND_NAME} catalog description and its dialog question stat
   expect(questions).toEqual(["Stop every live Makina run and plan approval in this checkout?"])
 })
 
-test(`the catalog marks exactly the two destructive commands with the ${CONFIRM_FLAG} flag`, () => {
+test(`the catalog marks exactly the three destructive commands with the ${CONFIRM_FLAG} flag`, () => {
   const destructive = CLAUDE_COMMAND_CATALOG.filter((spec) =>
     spec.argumentHint?.includes(CONFIRM_FLAG),
   )
   const names = destructive.map((spec): string => spec.name).sort(compareCodeUnits)
-  const expected: string[] = [MODEL_RESET_COMMAND_NAME, STOP_COMMAND_NAME]
+  const expected: string[] = [APPROVE_COMMAND_NAME, MODEL_RESET_COMMAND_NAME, STOP_COMMAND_NAME]
   expect(names).toEqual(expected.sort(compareCodeUnits))
 })
 

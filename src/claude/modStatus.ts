@@ -9,7 +9,7 @@ import { BRIDGE_STATUS_TOOL, statusUnavailableLine } from "./bridgeProtocol.ts"
 import { parseHostStatusLine, parseToolPayload } from "./bridgeReplies.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { refreshOpenPane } from "./modPane.ts"
-import { readBridgeToken, runCommandInEngine, serverName } from "./modSupport.ts"
+import { callBridgeTool, readBridgeToken, runCommandInEngine } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { refreshProgressBand } from "./progressBandHook.ts"
 
@@ -24,7 +24,7 @@ async function fetchStatusLine($: ModHookContext): Promise<string> {
   try {
     const token = await readBridgeToken($)
     const reply = parseHostStatusLine(
-      parseToolPayload(await $.mcp.call(serverName($), BRIDGE_STATUS_TOOL, { token })),
+      parseToolPayload(await callBridgeTool($, BRIDGE_STATUS_TOOL, { token })),
     )
     if (reply.ok) {
       return reply.statusLine

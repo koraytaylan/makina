@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { readFile } from "node:fs/promises"
+import { readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import type { Subprocess } from "bun"
@@ -7,7 +7,8 @@ import {
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_STATUS_TOOL,
-  BRIDGE_TOKEN_RELATIVE_PATH,
+  BRIDGE_TOKEN_DIRECTORY,
+  bridgeTokenRelativePath,
 } from "../src/claude/bridgeProtocol.ts"
 import { frameChunks } from "../src/claude/mcpMessages.ts"
 import { stopSignalHandler } from "../src/claude/server.ts"
@@ -117,8 +118,9 @@ for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
       send(JSON.parse(initializeRequest(INITIALIZE_ID)))
       await within(replies.next(), "initialize reply", REPLY_TIMEOUT_MS)
       // The credential is written before the server serves its first line, so it is current now.
+      const [instance] = await readdir(join(credentialRoot, BRIDGE_TOKEN_DIRECTORY))
       const token = (
-        await readFile(join(credentialRoot, BRIDGE_TOKEN_RELATIVE_PATH), "utf8")
+        await readFile(join(credentialRoot, bridgeTokenRelativePath(instance ?? "")), "utf8")
       ).trim()
       send({
         jsonrpc: "2.0",

@@ -92,6 +92,7 @@ test("the catalog names exactly the Phase 4 mod commands, and the confirmation f
     CONFIG_COMMAND_NAME,
     MODEL_COMMAND_NAME,
     MODEL_RESET_COMMAND_NAME,
+    APPROVE_COMMAND_NAME,
     SUMMARY_COMMAND_NAME,
   ])
   expect(CONFIRM_FLAG).toBe("--yes")
@@ -99,7 +100,7 @@ test("the catalog names exactly the Phase 4 mod commands, and the confirmation f
 
 test("an unknown command name is refused as unknown-command and runs nothing", async () => {
   const root = await repository(scratch)
-  expect(reasonOf(await command(root, APPROVE_COMMAND_NAME))).toBe("unknown-command")
+  expect(reasonOf(await command(root, "makina-not-a-command"))).toBe("unknown-command")
   expect(await configFile(root)).toBeUndefined()
 })
 

@@ -46,12 +46,10 @@ test("the plan guide names the workflow commands and dashboard only on the code-
   expect(codeMode).toContain(`use /${REPAIR_COMMAND_NAME} [what to check] for independently`)
 })
 
-test(`the direct host guide names no /${SUMMARY_COMMAND_NAME} slash command and no OpenCode-only step, since that host has neither the approve command nor the TUI`, () => {
+test(`the direct host guide names its /${SUMMARY_COMMAND_NAME} and /${APPROVE_COMMAND_NAME} commands and no OpenCode-only step`, () => {
   const direct = planGuide("direct")
-  expect(direct).not.toContain(`/${SUMMARY_COMMAND_NAME}`)
+  expect(direct).toContain(`/${SUMMARY_COMMAND_NAME}`)
   expect(direct).not.toContain("OpenCode")
-  expect(direct).toContain(
-    "This host has no approval command, so approve it on a host that offers one",
-  )
+  expect(direct).toContain(`/${APPROVE_COMMAND_NAME} <branch or number>`)
   expect(planGuide("code-mode")).toContain(`/${APPROVE_COMMAND_NAME} <branch or number>`)
 })

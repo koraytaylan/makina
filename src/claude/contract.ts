@@ -88,6 +88,8 @@ interface ClaudeEngineConfig {
    * user and can read that file too, so the mod's tool.call deny on bridge tools is the gate.
    */
   readonly bridgeToken: string
+  /** The engine instance that names its credential file; host_hello answers it without a credential. */
+  readonly bridgeInstance: string
 }
 
 /** Tools and commands one engine host installed, plus the host the core consumes. */
@@ -124,6 +126,8 @@ interface CommandRegistry {
   register: (commands: readonly MakinaCommand[]) => void
   /** Entries exposed over host_status. */
   list: () => readonly HostCommandEntry[]
+  /** The stored command of `name`, which a mod command may run on the core's behalf; undefined when none. */
+  find: (name: string) => MakinaCommand | undefined
 }
 
 /**

@@ -39,8 +39,19 @@ const MAX_SETTLED_IDS = 256
 /** First retry delay after a mod poll error; doubles per consecutive failure, up to RETRY_BACKOFF_CEILING_MS. */
 const BRIDGE_RETRY_BACKOFF_MS = 1000
 
-/** Bridge credential path relative to the plugin root: the engine writes it, the mod reads it. */
-const BRIDGE_TOKEN_RELATIVE_PATH = ".makina/bridge-token"
+/**
+ * Directory of the bridge credentials, relative to the plugin root: each engine writes its own file, named by its
+ * instance, so concurrent sessions of one plugin never overwrite each other's credential.
+ */
+const BRIDGE_TOKEN_DIRECTORY = ".makina/bridge-tokens"
+
+/** Shape of an engine instance: its process id, a hyphen and 32 lowercase hex digits. */
+const BRIDGE_INSTANCE_PATTERN = /^[1-9][0-9]{0,9}-[0-9a-f]{32}$/u
+
+/** The credential path of one engine instance, relative to the plugin root. */
+function bridgeTokenRelativePath(instance: string): string {
+  return `${BRIDGE_TOKEN_DIRECTORY}/${instance}`
+}
 
 /** The only address the role endpoint binds; a role reaches it on loopback and nothing else can. */
 const LOOPBACK_HOST = "127.0.0.1"
@@ -149,6 +160,12 @@ interface HostCommandArguments {
 /** Result of host_command: the text the mod shows as the command's output, or the refusal. */
 type HostCommandResult = { readonly ok: true; readonly text: string } | BridgeRefusal
 
+/** Result of host_hello: the instance that names this engine's credential file. */
+interface HostHelloResult {
+  readonly ok: true
+  readonly instance: string
+}
+
 /** A command the core registered on this engine, as host_status lists it. */
 interface HostCommandEntry {
   readonly name: string
@@ -192,6 +209,9 @@ const BRIDGE_FACTS_TOOL = "host_facts"
 /** Name of the command bridge tool that runs one mod command in the engine and returns its text. */
 const BRIDGE_COMMAND_TOOL = "host_command"
 
+/** Name of the one bridge tool that takes no credential: it names the engine instance whose credential file to read. */
+const BRIDGE_HELLO_TOOL = "host_hello"
+
 /** Names of the bridge MCP tools, which the model must never call. */
 const BRIDGE_TOOL_NAMES = [
   BRIDGE_POLL_TOOL,
@@ -199,6 +219,7 @@ const BRIDGE_TOOL_NAMES = [
   BRIDGE_STATUS_TOOL,
   BRIDGE_FACTS_TOOL,
   BRIDGE_COMMAND_TOOL,
+  BRIDGE_HELLO_TOOL,
 ] as const
 
 /** Longest argument text a mod command accepts; a longer one is refused as invalid-arguments. */
@@ -238,6 +259,7 @@ export type {
   CommandRequest,
   HostCommandEntry,
   HostCommandResult,
+  HostHelloResult,
   HostPollArguments,
   HostPollResult,
   HostQueueStatus,
@@ -253,15 +275,18 @@ export {
   BEARER_SCHEME,
   BRIDGE_COMMAND_TOOL,
   BRIDGE_FACTS_TOOL,
+  BRIDGE_HELLO_TOOL,
+  BRIDGE_INSTANCE_PATTERN,
   BRIDGE_POLL_TOOL,
   BRIDGE_POLL_WAIT_MS,
   BRIDGE_REFUSAL_REASONS,
   BRIDGE_REPLY_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
   BRIDGE_STATUS_TOOL,
-  BRIDGE_TOKEN_RELATIVE_PATH,
+  BRIDGE_TOKEN_DIRECTORY,
   BRIDGE_TOOL_NAMES,
   bridgeRefusal,
+  bridgeTokenRelativePath,
   HOST_REQUEST_ID_PATTERN,
   LOOPBACK_HOST,
   MAX_BRIDGE_JSON_DEPTH,

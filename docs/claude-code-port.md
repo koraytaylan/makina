@@ -275,9 +275,10 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      the model pickers, `/makina-model-reset` and `/makina` are mod commands
      (`$.command.register` with `command.run` returning `{ text }`), so no
      model turn is spent. This keeps the zero-model-spend guarantee of the
-     TUI-only commands. `/makina-approve` is not a Claude Code mod command: the
-     catalog does not register it, so Claude Code refuses it as an unknown
-     command, and plan approval remains an OpenCode command.
+     TUI-only commands. `/makina-approve` is a mod command too: the engine selects
+     the batch read-only, asks in a dialog or takes `--yes`, and runs the core's
+     own approval command for the main session, so its background proofs, kill
+     switch and report are OpenCode's.
 9. **Model refs become Claude ids with effort.** In `.makina/factory.toml`,
    `provider/model#variant` becomes `model#effort`, where `model` is an alias
    (`opus`, `sonnet`, `haiku`, `fable`) or a full id (`claude-opus-5-5`) and
@@ -327,11 +328,13 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
 The repository root becomes a Claude plugin without disturbing the OpenCode
 exports:
 
-- `.claude-plugin/plugin.json` with `name` only, so no version field is added.
+- `.claude-plugin/plugin.json` with `name` and `mcpServers` (running
+  `bun ${CLAUDE_PLUGIN_ROOT}/src/claude/server.ts`) only, so no version field is
+  added; a root `.mcp.json` would also load as a project server in a session
+  inside the checkout, so none exists.
 - `hooks/hooks.json` with `{ "modules": ["../src/claude/register.ts"] }`, or a
   copy under `claude/` if module paths must stay inside the hooks folder
   (**spike**).
-- `.mcp.json` running `bun ${CLAUDE_PLUGIN_ROOT}/src/claude/server.ts`.
 - `commands/makina-{plan,implement,repair}.md`.
 
 State keeps using `makinaStateHome()`; `${CLAUDE_PLUGIN_DATA}` is not needed.
@@ -456,12 +459,15 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
    25 s hold, 5.3 s at 1 s, 4.6 s at 250 ms, against 4.7 s
    with no makina plugin on the same machine. Blocker: the 3 s exit target is below the
    no-plugin baseline measured here, so the user must confirm or re-scope that target.
-4. **Bridge credential scope and the session id after `/clear`.** The mod API
-   exposes no session id, so the engine reads `CLAUDE_CODE_SESSION_ID` once, and
-   the main model can read `<plugin root>/.makina/bridge-token`. Roles cannot read
-   it. Blocker: Claude Code mod API.
+4. **Bridge credential scope and the session id after `/clear`.** The engine reads
+   `CLAUDE_CODE_SESSION_ID` once, which can differ from the mod's `$.session.id()`
+   (a pre-started process is claimed under a new id), so neither id keys the
+   credential. Each engine writes its own `<plugin root>/.makina/bridge-tokens/<pid>-<random>`
+   and names it through the token-less `host_hello`, so concurrent sessions of one
+   plugin never overwrite each other's credential. The main model can read these
+   files; roles cannot. Blocker: Claude Code mod API.
 5. **Advertised bridge tools.** `tools/list` advertises `host_poll`, `host_reply`,
-   `host_status` and `host_facts`. The mod API cannot hide a tool, so the
+   `host_status`, `host_facts`, `host_command` and `host_hello`. The mod API cannot hide a tool, so the
    `tool.call` deny and the credential are the only gates. Blocker: Claude Code mod
    API.
 6. **Credential read bound.** `$.fs.read` takes no limit and the mod API has no

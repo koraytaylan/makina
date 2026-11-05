@@ -1,8 +1,8 @@
 /** The plan approval command, which proves and lands a reviewed plan as host-owned background work. */
 import { type ApprovalControl, startApprovalControl } from "./approvalControl.ts"
-import { APPROVAL_LANDING, LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
+import { APPROVE_COMMAND_TEXT, LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { approvePlan, preselectLegacyDraft } from "./author.ts"
-import { APPROVE_COMMAND_NAME, STOP_COMMAND_NAME } from "./commandText.ts"
+import { STOP_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
@@ -18,8 +18,7 @@ type ApprovalDependencies = Pick<PluginWorkflows, "api" | "log" | "lifetime">
 
 function approvalCommandDefinition(dependencies: ApprovalDependencies): MakinaCommand {
   return {
-    name: APPROVE_COMMAND_NAME,
-    description: `Approve a reviewed planning branch by squash-merging ${APPROVAL_LANDING}, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /${STOP_COMMAND_NAME} cancels them before anything lands.`,
+    ...APPROVE_COMMAND_TEXT,
     execute: (input) => approvalCommand(dependencies, input),
   }
 }

@@ -1,8 +1,4 @@
-import {
-  APPROVAL_LANDING,
-  directApprovalSentence,
-  LEGACY_APPROVAL_PREFIX,
-} from "./approvalWording.ts"
+import { APPROVAL_LANDING, LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import {
   APPROVE_COMMAND_NAME,
@@ -22,15 +18,15 @@ const APPROVAL_LANDING_WITH_GUARANTEES = `${APPROVAL_LANDING}; ${APPROVAL_GUARAN
 
 /**
  * The wording of each workflow step on the host that calls it. The direct host states each
- * step as a core tool call, since the model drives the workflow through those tools; its /makina
- * commands and dashboard pane are the second host's own surface, which these steps do not name.
+ * model-driven step as a core tool call, since the model drives the workflow through those tools;
+ * approval is the person's own command on both hosts.
  */
 function workflowPhrases(toolCalling: ToolCalling) {
   if (toolCalling === "direct") {
     const implementTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.implement)
     return {
       plan: `Call ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.plan)} with action=discover and objective`,
-      review: `Inspect the planning batch. ${directApprovalSentence("it")}. Approval validates and squash-merges ${APPROVAL_LANDING_WITH_GUARANTEES}.`,
+      review: `Inspect the planning batch with /${SUMMARY_COMMAND_NAME}, then explicitly run /${APPROVE_COMMAND_NAME} <branch or number> to validate and squash-merge ${APPROVAL_LANDING_WITH_GUARANTEES}.`,
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} with plan=<plan> again`,
       repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan (it runs no independent review); a plan refused at admission is repaired automatically, with an independent review`,

@@ -8,15 +8,22 @@
 import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal, plainCauseText } from "../errorMessage.ts"
 import { printableExcerpt } from "../excerpt.ts"
+import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import {
   BRIDGE_COMMAND_TOOL,
-  BRIDGE_TOKEN_RELATIVE_PATH,
+  BRIDGE_HELLO_TOOL,
   BRIDGE_TOOL_NAMES,
+  bridgeTokenRelativePath,
   MAX_BRIDGE_TOKEN_LENGTH,
   MAX_COMMAND_TEXT_CHARS,
 } from "./bridgeProtocol.ts"
-import { parseHostCommandResult, parseToolPayload } from "./bridgeReplies.ts"
+import {
+  isUnauthorizedPayload,
+  parseHostCommandResult,
+  parseHostHelloInstance,
+  parseToolPayload,
+} from "./bridgeReplies.ts"
 import { commandLabel } from "./commandCatalog.ts"
 import { mcpToolName } from "./mcpToolNames.ts"
 import type { ModHookContext } from "./modTypes.js"
@@ -36,6 +43,14 @@ const TOAST_CHARACTERS = 200
  * rather than written whole. Exported so the tests bound the line by the production cap.
  */
 const MAX_TRANSCRIPT_LINE_CHARACTERS = 2000
+
+/** Process-wide registry key of the engine instance whose credential file the mod reads. */
+const BRIDGE_INSTANCE_REGISTRY_NAME = "claude-bridge-instance"
+
+/** The engine instance the mod last learned from host_hello, kept across reloads; undefined until learned. */
+interface BridgeInstance {
+  instance: string | undefined
+}
 
 /** The namespaced MCP server key the mod calls the engine by. */
 function serverName($: ModHookContext): string {
@@ -78,7 +93,7 @@ async function engineCommandOutcome(
 ): Promise<CommandOutcome> {
   const token = await readBridgeToken($)
   const result = parseHostCommandResult(
-    parseToolPayload(await $.mcp.call(serverName($), BRIDGE_COMMAND_TOOL, { name, args, token })),
+    parseToolPayload(await callBridgeTool($, BRIDGE_COMMAND_TOOL, { name, args, token })),
   )
   if (result.ok) {
     return { ok: true, text: result.text }
@@ -127,13 +142,62 @@ function sleepFor($: ModHookContext, ms: number, signal: AbortSignal): Promise<v
   })
 }
 
+/** The cached engine instance, shared by every hook of this process. */
+function bridgeInstance(): BridgeInstance {
+  return reloadSafeRegistry(
+    BRIDGE_INSTANCE_REGISTRY_NAME,
+    (): BridgeInstance => ({ instance: undefined }),
+  )
+}
+
+/** Asks this session's engine, through host_hello, which instance names its credential file, and caches it. */
+async function learnBridgeInstance($: ModHookContext): Promise<string> {
+  const instance = parseHostHelloInstance(
+    parseToolPayload(await $.mcp.call(serverName($), BRIDGE_HELLO_TOOL, {})),
+  )
+  bridgeInstance().instance = instance
+  return instance
+}
+
 /**
- * Reads the credential the engine wrote. The model runs as the same user and can rewrite the
- * file, so an empty or over-long credential is refused before the loop sends it. The declared
- * `$.fs.read` takes no byte bound, so the length check after the read is the only gate.
+ * Calls one bridge tool on this session's engine. An unauthorized refusal means the cached instance names another
+ * engine's credential (this session's engine restarted), so the cache is dropped and the next read learns it anew.
+ */
+async function callBridgeTool(
+  $: ModHookContext,
+  tool: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  const result = await $.mcp.call(serverName($), tool, args)
+  let payload: unknown
+  try {
+    payload = parseToolPayload(result)
+  } catch {
+    return result
+  }
+  if (isUnauthorizedPayload(payload)) {
+    bridgeInstance().instance = undefined
+  }
+  return result
+}
+
+/**
+ * Reads the credential this session's engine wrote, from the file its instance names. A cached instance whose file
+ * cannot be read is learned again once, since its engine may have restarted under a new instance. The model runs as
+ * the same user and can rewrite the file, so an empty or over-long credential is refused before the loop sends it.
+ * The declared `$.fs.read` takes no byte bound, so the length check after the read is the only gate.
  */
 async function readBridgeToken($: ModHookContext): Promise<string> {
-  const token = (await $.fs.read(`${$.plugin.root}/${BRIDGE_TOKEN_RELATIVE_PATH}`)).trim()
+  const read = (instance: string) =>
+    $.fs.read(`${$.plugin.root}/${bridgeTokenRelativePath(instance)}`)
+  const cached = bridgeInstance().instance
+  let text: string
+  if (cached === undefined) {
+    text = await read(await learnBridgeInstance($))
+  } else {
+    text = await read(cached).catch(async () => read(await learnBridgeInstance($)))
+  }
+  const token = text.trim()
   if (token === "") {
     throw new Error(asRefusal("the Claude Code connection key file is empty"))
   }
@@ -166,6 +230,7 @@ async function isMainChatSession($: ModHookContext): Promise<boolean> {
 export {
   BRIDGE_DENY_MESSAGE,
   type CommandOutcome,
+  callBridgeTool,
   engineCommandOutcome,
   isBridgeTool,
   isMainChatSession,

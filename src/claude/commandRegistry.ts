@@ -48,6 +48,7 @@ function createCommandRegistry(): CommandRegistry {
       }
     },
     list: () => [...stored.values()].map(({ name, description }) => ({ name, description })),
+    find: (name) => stored.get(name),
   }
 }
 

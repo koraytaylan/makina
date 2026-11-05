@@ -16,6 +16,7 @@ import {
   PLANNING_INVOCATION,
   refusalOf,
   SECOND_HOST,
+  TOOL_ONLY_COMMAND_NAMES,
 } from "./parityFixtures.ts"
 import { parityLifecycle } from "./parityHosts.ts"
 import { makinaHost } from "./pluginHooks.ts"
@@ -90,11 +91,13 @@ function commandDifferences(): void {
   )
 
   test(
-    "the core commands: the second host lists them but its host_command refuses each as unknown-command",
+    "the tool-only core commands: the second host lists them but its host_command refuses each as unknown-command",
     async () => {
       const second = await hostFor(SECOND_HOST, true)
       const results = await Promise.all(
-        CORE_COMMAND_NAMES.map((name) => runHostCommand({ projectDir: second.root }, name, "")),
+        TOOL_ONLY_COMMAND_NAMES.map((name) =>
+          runHostCommand({ projectDir: second.root }, name, ""),
+        ),
       )
       for (const result of results) {
         expect(result).toMatchObject({ ok: false, reason: "unknown-command" })

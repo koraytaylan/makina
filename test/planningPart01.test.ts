@@ -120,7 +120,7 @@ test("planning tracks every session it spawns, and none stays tracked once its f
   expect(tracked.size).toBe(0)
 })
 
-test(`the ready result names /${APPROVE_COMMAND_NAME} on the code-mode host only, and the direct host names no approval command`, async () => {
+test(`the ready result names /${APPROVE_COMMAND_NAME} with the branch on both hosts`, async () => {
   const codeRoot = await fixture()
   const { planner, api } = plannerFor(codeRoot)
   const codeResult = (await author(planner)) as { next: string }
@@ -139,15 +139,12 @@ test(`the ready result names /${APPROVE_COMMAND_NAME} on the code-mode host only
   planners.push(direct)
   const directResult = (await author(direct)) as { next: string }
   expect(directResult.next).toBe(
-    "This host has no approval command, so approve plans/math-tools on a host that offers one",
+    `/${SUMMARY_COMMAND_NAME}; /${APPROVE_COMMAND_NAME} plans/math-tools`,
   )
   const milestone = directApi.milestones.find(
     (message) => message.metadata?.action === "planning-author",
   )?.text
-  expect(milestone).toContain(
-    "This host has no approval command, so approve it on a host that offers one. Plans:",
-  )
-  expect(`${directResult.next} ${milestone}`).not.toContain(`/${SUMMARY_COMMAND_NAME}`)
+  expect(milestone).toContain(`Approve with /${APPROVE_COMMAND_NAME} plans/math-tools. Plans:`)
 })
 
 function plannerFor(root: string): { api: PlanningApi; planner: Planning } {

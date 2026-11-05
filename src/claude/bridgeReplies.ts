@@ -8,6 +8,7 @@ import { isPlainRecord } from "../record.ts"
 import { isBridgeJson } from "./bridgeGuards.ts"
 import { pollAnswer } from "./bridgePoll.ts"
 import {
+  BRIDGE_INSTANCE_PATTERN,
   BRIDGE_REFUSAL_REASONS,
   type BridgeRefusal,
   bridgeRefusal,
@@ -118,6 +119,30 @@ function parseHostCommandResult(value: unknown): HostCommandResult {
   return { ok: true, text: success.text }
 }
 
+/**
+ * Validates host_hello's raw result down to the engine instance, which names a file the mod reads, so anything but
+ * the exact instance shape throws rather than reach a path.
+ */
+function parseHostHelloInstance(value: unknown): string {
+  const envelope = parseBridgeEnvelope(value)
+  if ("refusal" in envelope) {
+    throw new TypeError(envelope.refusal.message)
+  }
+  const { instance } = envelope.success
+  if (typeof instance !== "string" || !BRIDGE_INSTANCE_PATTERN.test(instance)) {
+    throw new TypeError(MALFORMED_REPLY_TEXT)
+  }
+  return instance
+}
+
+/**
+ * Whether a raw result is the bridge's unauthorized refusal, read without throwing: the mod's credential then belongs
+ * to another engine instance, so its cached instance is dropped.
+ */
+function isUnauthorizedPayload(value: unknown): boolean {
+  return isPlainRecord(value) && value.ok === false && value.reason === "unauthorized"
+}
+
 /** Validates host_status's raw result down to the status line the mod pins; throws on any other shape. */
 function parseHostStatusLine(value: unknown): HostStatusLine {
   const envelope = parseBridgeEnvelope(value)
@@ -151,8 +176,10 @@ function parseToolPayload(result: unknown): unknown {
 }
 
 export {
+  isUnauthorizedPayload,
   parseHostCommandResult,
   parseHostFactsResult,
+  parseHostHelloInstance,
   parseHostPollResult,
   parseHostReplyResult,
   parseHostStatusLine,

@@ -1,5 +1,9 @@
 import { join } from "node:path"
-import type { BridgeJson, HostRequest } from "../src/claude/bridgeProtocol.ts"
+import {
+  BRIDGE_HELLO_TOOL,
+  type BridgeJson,
+  type HostRequest,
+} from "../src/claude/bridgeProtocol.ts"
 import { type McpToolDefinition, mcpTextResult } from "../src/claude/contract.ts"
 import type { FramedLine } from "../src/claude/mcpMessages.ts"
 import {
@@ -49,6 +53,8 @@ function framedInput(lines: readonly string[]): AsyncIterable<FramedLine> {
 
 /** The bridge credential every fixture config carries and every bridge call presents. */
 const BRIDGE_TEST_TOKEN = "bridge-token-value"
+/** The engine instance every fixture config carries and every fixture host_hello answers. */
+const BRIDGE_TEST_INSTANCE = "4242-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 /** The environment variable the server reads for the project it serves. */
 const PROJECT_DIR_VARIABLE = "CLAUDE_PROJECT_DIR"
 /** This harness module, the entry the server tests spawn as the MCP server. */
@@ -91,6 +97,21 @@ const CLOSED = pollResult([], true)
 type Json = Record<string, unknown>
 function toolResult(value: Json): Json {
   return { content: [{ type: "text", text: JSON.stringify(value) }], isError: false }
+}
+
+/**
+ * Wraps a fake engine's MCP call so host_hello answers the fixture instance, as every engine answers it without a
+ * credential; every other call reaches `call`.
+ */
+function answeringHello<Args, Result>(
+  call: (server: string, tool: string, args: Args) => Promise<Result>,
+): (server: string, tool: string, args: Args) => Promise<Result | Json> {
+  return (server, tool, args) => {
+    if (tool === BRIDGE_HELLO_TOOL) {
+      return Promise.resolve(toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }))
+    }
+    return call(server, tool, args)
+  }
 }
 
 function signal(): AbortSignal {
@@ -170,6 +191,8 @@ function heldCalls() {
 
 export type { Harness, HarnessToolOutput, Json }
 export {
+  answeringHello,
+  BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
   CLOSED,
   CORE_TOOL_NAMES,
