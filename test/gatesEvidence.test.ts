@@ -2,11 +2,11 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { failureFingerprint } from "../src/gateFingerprint.ts"
 import { gateBlocker } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
-import { failureFingerprint } from "../src/verification.ts"
 import { removeFixtures } from "./execution.ts"
 import {
   checkout,

@@ -21,7 +21,7 @@ import { reviewBriefPacket, verdictRetryPacket } from "./promptsIntegration.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import type { TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {
   assertOwnedTaskBranch,

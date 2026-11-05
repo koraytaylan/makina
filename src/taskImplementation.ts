@@ -4,7 +4,7 @@ import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { dirtyPlanRecordPaths } from "./integrationEdits.ts"
 import { restorePlanRecord } from "./planRecord.ts"
-import type { TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { rerouteTask } from "./taskRetry.ts"
 import {
   failureHistoryPacket,

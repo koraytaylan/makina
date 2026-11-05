@@ -15,7 +15,7 @@ import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
 import { taskRoleApi } from "./sessionActivity.ts"
 import type { PromptOptions, SessionApi } from "./sessions.ts"
-import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskDriver, TaskProgress } from "./taskOrchestratorTypes.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */

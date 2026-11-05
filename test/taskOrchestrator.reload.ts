@@ -1,26 +1,23 @@
 /**
- * Child-process proof that a second module instance of the task orchestrator
+ * Child-process proof that a second module instance of the task orchestrator's tool action
  * (as after a plugin hot reload) routes to the binding the first instance
  * created. It runs outside the coverage-instrumented suite because importing a
  * query-suffixed copy makes Bun report that copy's unexecuted lines against
- * `src/taskOrchestrator.ts`. Exits non-zero, naming the failure, on any error.
+ * `src/taskAction.ts`. Exits non-zero, naming the failure, on any error.
  */
 
 import process from "node:process"
 import { PARENT_ID_KEY } from "../src/externalKeys.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import {
-  driveTaskOrchestrator,
-  executeTaskAction,
-  type TaskOrchestrator,
-  type TaskProgress,
-} from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import { driveTaskOrchestrator } from "../src/taskOrchestrator.ts"
+import type { TaskOrchestrator, TaskProgress } from "../src/taskOrchestratorTypes.ts"
 import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 
 type ExecuteTaskAction = typeof executeTaskAction
 
-const RELOADED_MODULE = "../src/taskOrchestrator.ts?task-tool-reload"
+const RELOADED_MODULE = "../src/taskAction.ts?task-tool-reload"
 const COMPLETE = {
   stage: "done",
   done: true,

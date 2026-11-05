@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import type { GateResult } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
-import { verifiedGate } from "../src/verification.ts"
+import { verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
 import { execution, fixture, gitFixture, SHORT_PROOF_TIMEOUT_MS } from "./verificationFixtures.ts"
 

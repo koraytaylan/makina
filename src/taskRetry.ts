@@ -7,7 +7,7 @@ import { developerFailurePacket } from "./prompts.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { amendTaskPlan } from "./taskAmendment.ts"
 import { failTask } from "./taskFailure.ts"
-import type { TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import {
   failureHistoryPacket,
   rethrowIfStopping,

@@ -16,7 +16,7 @@ import { failTask } from "./taskFailure.ts"
 import { advanceTaskGates } from "./taskGates.ts"
 import { advanceTaskImplementation } from "./taskImplementation.ts"
 import { landTask } from "./taskLanding.ts"
-import type { TaskDriver, TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskDriver, TaskProgress } from "./taskOrchestratorTypes.ts"
 import { advanceTaskReview } from "./taskReview.ts"
 import {
   assertOwnedTaskBranch,

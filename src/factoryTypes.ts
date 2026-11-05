@@ -2,7 +2,7 @@ import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
-import type { TaskOrchestrator } from "./taskOrchestrator.ts"
+import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 import type {
   Checkpoint,

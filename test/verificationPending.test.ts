@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test"
 import { symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { reusableProof, verifiedGate } from "../src/verification.ts"
+import { reusableProof, verifiedGate } from "../src/verifiedGate.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
   execution,

@@ -152,7 +152,9 @@ bunx --no-install tsc --noEmit
   `src/roleEnvironment.ts`, `src/roleFinish.ts`, `src/promptTurn.ts`,
   `src/turnObserve.ts` and `src/turnTranscript.ts`), `src/factoryContext.ts` (with
   `src/factoryRoles.ts` and `src/factoryRoleSessions.ts`),
-  `src/verification.ts`, and the TUI helpers in `src/opencode/tuiCommand.ts`,
+  `src/verification.ts` (with `src/verificationRegistry.ts`,
+  `src/gateFingerprint.ts`, `src/verifiedGate.ts`, `src/proofCache.ts` and
+  `src/proofDigest.ts`), and the TUI helpers in `src/opencode/tuiCommand.ts`,
   `src/dashboard.ts`, `src/dashboardWaves.ts` (with
   `src/dashboardWaveLabels.ts`), `src/dashboardLayout.ts` and `src/config.ts`.
 - Search the shared helper modules listed in this article before writing any

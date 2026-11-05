@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { fileURLToPath } from "node:url"
-import { driveTaskOrchestrator, executeTaskAction } from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import { driveTaskOrchestrator } from "../src/taskOrchestrator.ts"
 import { COMPLETE, driver, fixture } from "./taskOrchestratorHarness.ts"
 
 const RELOAD_PROOF = "test/taskOrchestrator.reload.ts"
@@ -105,7 +106,7 @@ test(
   "a reloaded tool module routes to the same bound task instead of requiring an instance-local callback",
   async () => {
     // A second module instance runs in a child process: in-process, Bun's coverage would
-    // report the reloaded copy's unexecuted lines against src/taskOrchestrator.ts.
+    // report the reloaded copy's unexecuted lines against src/taskAction.ts.
     const child = Bun.spawn(["bun", "run", RELOAD_PROOF], {
       cwd: fileURLToPath(new URL("..", import.meta.url)),
       stdout: "pipe",

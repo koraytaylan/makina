@@ -6,7 +6,7 @@ import { repairPacket } from "./promptsRepair.ts"
 import { RepairDriver } from "./repairDriver.ts"
 import { type AdmittedRun, checkoutOf } from "./repairRun.ts"
 import type { SessionApi } from "./sessions.ts"
-import { TASK_ACTION, type TaskOrchestrator, type TaskProgress } from "./taskOrchestrator.ts"
+import { TASK_ACTION, type TaskOrchestrator, type TaskProgress } from "./taskOrchestratorTypes.ts"
 import type { ToolCalling } from "./types.ts"
 
 /** Tell every role which plans the host itself will verify, whatever the reviewer names. */

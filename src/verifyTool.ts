@@ -8,8 +8,8 @@ import {
   NON_BOOLEAN_ALL_ERROR,
   NON_STRING_CHECK_NAME_ERROR,
   roleVerification,
-  type VerificationPolicy,
 } from "./verification.ts"
+import type { VerificationPolicy } from "./verificationRegistry.ts"
 
 /**
  * The `makina_verify` tool: a factory role lists its approved checks, runs one

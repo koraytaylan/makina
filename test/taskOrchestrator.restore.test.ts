@@ -3,12 +3,9 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
-import {
-  driveTaskOrchestrator,
-  executeTaskAction,
-  finishTaskOrchestrator,
-  orchestratorStage,
-} from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import { driveTaskOrchestrator } from "../src/taskOrchestrator.ts"
+import { finishTaskOrchestrator, orchestratorStage } from "../src/taskOrchestratorReport.ts"
 import { scratchDirectories } from "./execution.ts"
 import { COMPLETE, driver, fixture, repository } from "./taskOrchestratorHarness.ts"
 

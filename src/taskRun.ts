@@ -26,11 +26,11 @@ import { createTaskDriver } from "./taskDriver.ts"
 import { failTask, stopTask } from "./taskFailure.ts"
 import {
   driveTaskOrchestrator,
-  finishTaskOrchestrator,
   type TaskDriveResult,
-  type TaskOrchestrator,
   TaskOrchestratorFailure,
 } from "./taskOrchestrator.ts"
+import { finishTaskOrchestrator } from "./taskOrchestratorReport.ts"
+import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
 import { prepareTask } from "./taskPrepare.ts"
 import { removeDeveloper } from "./taskWorker.ts"
 

@@ -1,12 +1,12 @@
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { GateExecution } from "../src/gateFingerprint.ts"
 import type { GateResult } from "../src/gateResult.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { noop } from "../src/noop.ts"
 import type { Gate } from "../src/types.ts"
-import type { GateExecution } from "../src/verification.ts"
 import { initTestRepository } from "./execution.ts"
 
 export const SHORT_PROOF_TIMEOUT_MS = 30

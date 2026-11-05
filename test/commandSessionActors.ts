@@ -1,7 +1,7 @@
 import type { ToolContext, Info as ToolInfo } from "@opencode/plugin/promise/tool"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import type { MakinaTool } from "../src/plugin.ts"
-import type { TaskProgress } from "../src/taskOrchestrator.ts"
+import type { TaskProgress } from "../src/taskOrchestratorTypes.ts"
 import { runTaskModel } from "./taskModel.ts"
 
 /** Task-orchestrator sessions: each admitted turn runs the task model against the registered task tool. */

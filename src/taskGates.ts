@@ -3,6 +3,7 @@ import { preExistingFailure } from "./baselineGates.ts"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
+import { failureFingerprint } from "./gateFingerprint.ts"
 import { type GateResult, gateBlocker } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { isLockfile } from "./gitMerge.ts"
@@ -17,7 +18,7 @@ import { reviewBaseline } from "./reviewDiff.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { implementationTurn } from "./taskImplementation.ts"
-import type { TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {
   assertOwnedTaskBranch,
@@ -27,7 +28,6 @@ import {
 } from "./taskRunState.ts"
 import { implementationRole } from "./taskWorker.ts"
 import { unclaimedChanges } from "./touchClaims.ts"
-import { failureFingerprint } from "./verification.ts"
 
 /**
  * Failed proof recorded when a passing task gate sweep still left project-file

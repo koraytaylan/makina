@@ -1,5 +1,6 @@
 import { parseJsonText } from "../src/jsonSpans.ts"
-import { executeTaskAction, type TaskProgress } from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import type { TaskProgress } from "../src/taskOrchestratorTypes.ts"
 
 const INITIAL_STAGE = /# Initial stage\n(\S+)/u
 

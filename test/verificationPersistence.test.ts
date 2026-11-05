@@ -2,15 +2,14 @@ import { expect, test } from "bun:test"
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { diagnosticsPath } from "../src/diagnostics.ts"
-import { forEachSequentially } from "../src/sequential.ts"
-import type { Gate } from "../src/types.ts"
 import {
   MAX_CACHED_PROOFS,
   MAX_PERSISTED_PROOFS,
   persistedProofDirectory,
-  reusableProof,
-  verifiedGate,
-} from "../src/verification.ts"
+} from "../src/proofCache.ts"
+import { forEachSequentially } from "../src/sequential.ts"
+import type { Gate } from "../src/types.ts"
+import { reusableProof, verifiedGate } from "../src/verifiedGate.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { checkoutFixture, execution, fixture } from "./verificationFixtures.ts"

@@ -1,7 +1,7 @@
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
-import { executeTaskAction } from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { FakeApiCore } from "./factoryE2eFakeApiCore.ts"
 import {

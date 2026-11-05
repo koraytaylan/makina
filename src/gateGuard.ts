@@ -1,4 +1,5 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import { failedExecution, type GateExecution } from "./gateFingerprint.ts"
 import { runGate } from "./gateRun.ts"
 import { changedPathListing } from "./gitStatus.ts"
 import {
@@ -11,7 +12,6 @@ import {
   sharedHostScratchRoot,
 } from "./sharedGitState.ts"
 import type { Gate } from "./types.ts"
-import { failedExecution, type GateExecution } from "./verification.ts"
 
 /** What a checked gate must leave untouched: its checkout and the shared Git control files. */
 interface GateGuardState {

@@ -1,7 +1,7 @@
+import { failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
 import { byteBounded, lastLines } from "./gateResult.ts"
 import { runShell } from "./runShell.ts"
 import type { Gate } from "./types.ts"
-import { failureFingerprint, type GateExecution } from "./verification.ts"
 
 /**
  * Run one gate command, rendering byte-bounded evidence and fingerprinting a failure

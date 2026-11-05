@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
-import { driveTaskOrchestrator, executeTaskAction } from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import { driveTaskOrchestrator } from "../src/taskOrchestrator.ts"
 import { COMPLETE, driver, fixture } from "./taskOrchestratorHarness.ts"
 
 const OVERSIZED_INSTRUCTIONS = 4001

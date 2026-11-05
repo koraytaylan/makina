@@ -1,0 +1,176 @@
+/** The successful-proof cache: checking-mode keys, the in-memory LRU and the state-home store. */
+import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises"
+import { join } from "node:path"
+import { appendDiagnostic } from "./diagnostics.ts"
+import { errorMessage } from "./errorMessage.ts"
+import {
+  PRIVATE_DIRECTORY_MODE,
+  PRIVATE_FILE_MODE,
+  unlessMissing,
+  writeFileAtomic,
+} from "./fsPath.ts"
+import type { GateResult } from "./gateResult.ts"
+import { parseJsonText } from "./jsonSpans.ts"
+import { isPlainRecord } from "./record.ts"
+import { findSequentially } from "./sequential.ts"
+import { sha256Hex } from "./sha256.ts"
+import { makinaStateHome } from "./stateHome.ts"
+import { verificationRegistry } from "./verificationRegistry.ts"
+
+/** Bound on cached successful proofs; the least recently used proof is evicted first. */
+const MAX_CACHED_PROOFS = 256
+
+/** Bound on successful proofs kept in the state home; the oldest written proof is removed first. */
+const MAX_PERSISTED_PROOFS = 1024
+
+/** The cache key for one input digest under one checking mode. */
+function proofKey(digest: string, checked: boolean): string {
+  let choice: "checked" | "unchecked"
+  if (checked) {
+    choice = "checked"
+  } else {
+    choice = "unchecked"
+  }
+  return `${choice}:${digest}`
+}
+
+/** Cached proofs acceptable to a request, strongest first. */
+function acceptableKeys(digest: string, checked: boolean): string[] {
+  if (checked) {
+    return [proofKey(digest, true)]
+  }
+  return [proofKey(digest, true), proofKey(digest, false)]
+}
+
+/** Mark a cached proof as reused so evidence never presents it as a fresh execution. */
+function reusedProof(cached: GateResult): GateResult {
+  return {
+    ...cached,
+    reused: true,
+    output: `${cached.output}\nReused host proof for identical inputs.`,
+  }
+}
+
+/**
+ * The first cached proof among `keys`, in order. A hit becomes the most recently
+ * used entry, so proofs reused on every sweep outlive proofs that were never read.
+ */
+async function cachedProof(keys: string[]): Promise<GateResult | undefined> {
+  const { cache } = verificationRegistry()
+  // Keys are ordered strongest first, so the first hit wins.
+  const hit = await findSequentially(keys, async (key) => {
+    const cached = cache.get(key) ?? (await persistedProof(key))
+    if (!cached) {
+      return
+    }
+    return { key, cached }
+  })
+  if (!hit) {
+    return undefined
+  }
+  cache.delete(hit.key)
+  cache.set(hit.key, hit.cached)
+  return hit.cached
+}
+
+/** Where successful proofs outlive the process, so a plugin reload or restart reuses them. */
+function persistedProofDirectory(): string {
+  return join(makinaStateHome(), "proofs")
+}
+
+function persistedProofPath(key: string): string {
+  return join(persistedProofDirectory(), `${sha256Hex(key)}.json`)
+}
+
+/**
+ * A persisted successful proof for `key`, or nothing when none is stored. A
+ * record that is not a passing proof for exactly this key is discarded rather
+ * than trusted, and a store that cannot be read is a recorded cache miss.
+ */
+async function persistedProof(key: string): Promise<GateResult | undefined> {
+  const path = persistedProofPath(key)
+  let text: string | undefined
+  try {
+    text = await unlessMissing(readFile(path, "utf8"))
+  } catch (error) {
+    // An unreadable store is a cache miss: the gate simply executes again.
+    appendDiagnostic(`persisted proof unreadable: ${errorMessage(error)}`)
+    return undefined
+  }
+  if (text === undefined) {
+    return undefined
+  }
+  const record = parseJsonText(text)
+  if (
+    isPlainRecord(record) &&
+    record.key === key &&
+    isPlainRecord(record.result) &&
+    record.result.passed === true &&
+    typeof record.result.output === "string"
+  ) {
+    return { passed: true, output: record.result.output }
+  }
+  await rm(path, { force: true }).catch((error: unknown) =>
+    appendDiagnostic(`discarding a malformed persisted proof failed: ${errorMessage(error)}`),
+  )
+  return undefined
+}
+
+/** Persist one successful proof, then remove the oldest beyond {@link MAX_PERSISTED_PROOFS}. */
+async function persistProof(key: string, result: GateResult): Promise<void> {
+  const directory = persistedProofDirectory()
+  await mkdir(directory, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
+  const record = { key, result: { passed: true, output: result.output } }
+  await writeFileAtomic(persistedProofPath(key), JSON.stringify(record), {
+    mode: PRIVATE_FILE_MODE,
+  })
+  const names = (await readdir(directory)).filter((name) => name.endsWith(".json"))
+  if (names.length <= MAX_PERSISTED_PROOFS) {
+    return
+  }
+  const written = await Promise.all(
+    names.map(async (name) => {
+      const info = await unlessMissing(stat(join(directory, name)))
+      return { name, time: info?.mtimeMs ?? 0 }
+    }),
+  )
+  written.sort((left, right) => left.time - right.time)
+  await Promise.all(
+    written
+      .slice(0, names.length - MAX_PERSISTED_PROOFS)
+      .map(({ name }) => rm(join(directory, name), { force: true })),
+  )
+}
+
+/**
+ * Cache a successful proof as the most recently used entry, evicting least recently
+ * used proofs only while the bound would otherwise be exceeded; replacing an existing
+ * key never evicts an unrelated proof. The proof is also persisted in the state home.
+ */
+async function storeProof(key: string, result: GateResult): Promise<void> {
+  const { cache } = verificationRegistry()
+  cache.delete(key)
+  while (cache.size >= MAX_CACHED_PROOFS) {
+    const oldest = cache.keys().next().value
+    if (oldest === undefined) {
+      break
+    }
+    cache.delete(oldest)
+  }
+  cache.set(key, result)
+  // Persistence only lets a later process reuse the proof; it never decides this one.
+  await persistProof(key, result).catch((error: unknown) =>
+    appendDiagnostic(`proof persistence failed: ${errorMessage(error)}`),
+  )
+}
+
+export {
+  acceptableKeys,
+  cachedProof,
+  MAX_CACHED_PROOFS,
+  MAX_PERSISTED_PROOFS,
+  persistedProofDirectory,
+  proofKey,
+  reusedProof,
+  storeProof,
+}

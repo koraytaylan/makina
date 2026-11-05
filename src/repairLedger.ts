@@ -1,5 +1,5 @@
 /** The repair/review loop's stage, bounded pass counts, accumulated failure history and terminal outcome. */
-import type { TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import type { FactoryConfig } from "./types.ts"
 
 /**

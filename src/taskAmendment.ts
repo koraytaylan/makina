@@ -10,7 +10,7 @@ import { amendPlanForTask } from "./planAmendment.ts"
 import { inPathTree } from "./planPaths.ts"
 import { approvedPlanRef, restorePlanRecord } from "./planRecord.ts"
 import { failTask } from "./taskFailure.ts"
-import type { TaskProgress } from "./taskOrchestrator.ts"
+import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import {
   failureHistoryPacket,
   type TaskDriveState,

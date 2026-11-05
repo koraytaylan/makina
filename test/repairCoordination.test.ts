@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test"
 import { repairOrchestration, repairSpawnNotice } from "../src/repairOrchestration.ts"
-import type { TaskProgress } from "../src/taskOrchestrator.ts"
+import type { TaskProgress } from "../src/taskOrchestratorTypes.ts"
 
 const INITIAL: TaskProgress = { stage: "develop", done: false, evidence: "ready" }
 

@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { lstat, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
-import { verifiedGate } from "../src/verification.ts"
+import { verifiedGate } from "../src/verifiedGate.ts"
 import { initTestRepository, scratchDirectories } from "./execution.ts"
 import {
   execution,

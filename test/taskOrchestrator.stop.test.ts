@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test"
 import { takeActivityWarnings } from "../src/sessionActivity.ts"
-import {
-  driveTaskOrchestrator,
-  executeTaskAction,
-  finishTaskOrchestrator,
-  orchestratorStage,
-  type TaskProgress,
-} from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import { driveTaskOrchestrator } from "../src/taskOrchestrator.ts"
+import { finishTaskOrchestrator, orchestratorStage } from "../src/taskOrchestratorReport.ts"
+import type { TaskProgress } from "../src/taskOrchestratorTypes.ts"
 import { scratchDirectories } from "./execution.ts"
 import {
   COMPLETE,

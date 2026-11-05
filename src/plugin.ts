@@ -122,7 +122,8 @@ import {
   sessionCheckoutRoot,
   sessionLocation,
 } from "./sessions.ts"
-import { executeTaskAction, TASK_ACTION, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestrator.ts"
+import { executeTaskAction } from "./taskAction.ts"
+import { TASK_ACTION, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestratorTypes.ts"
 import {
   type Checkpoint,
   type FactoryConfig,

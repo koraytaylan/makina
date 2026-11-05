@@ -4,7 +4,8 @@ import { roleTurnOptions } from "./factoryRoleSessions.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
 import type { PromptOptions } from "./sessions.ts"
-import { orchestratorStage, type TaskProgress } from "./taskOrchestrator.ts"
+import { orchestratorStage } from "./taskOrchestratorReport.ts"
+import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import type { TaskCheckpoint } from "./types.ts"
 
 function taskStage(deps: FactoryDeps, stage: string): Promise<void> {

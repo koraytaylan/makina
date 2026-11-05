@@ -4,12 +4,8 @@ import { PARENT_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { commitAll } from "../src/gitTree.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import {
-  executeTaskAction,
-  type TaskDriver,
-  type TaskOrchestrator,
-  type TaskProgress,
-} from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import type { TaskDriver, TaskOrchestrator, TaskProgress } from "../src/taskOrchestratorTypes.ts"
 import { initTestRepository } from "./execution.ts"
 import { recordTurn, retainingSessionApi } from "./sessionApi.ts"
 

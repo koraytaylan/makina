@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { chmod, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { MAKINA_VERIFICATION_TEST_ENV_KEY } from "../src/externalKeys.ts"
+import { failedExecution, failureFingerprint, type GateExecution } from "../src/gateFingerprint.ts"
 import { runGates } from "../src/gates.ts"
 import { gitOk } from "../src/git.ts"
 import type { Gate } from "../src/types.ts"
@@ -9,9 +10,6 @@ import {
   architectVerificationRules,
   bindVerification,
   clearVerification,
-  failedExecution,
-  failureFingerprint,
-  type GateExecution,
   roleVerification,
   verificationBound,
   verificationShellRestricted,

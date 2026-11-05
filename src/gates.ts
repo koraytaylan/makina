@@ -1,9 +1,10 @@
+import { failedExecution } from "./gateFingerprint.ts"
 import { checkedGate, preparationState, preparationViolation } from "./gateGuard.ts"
 import type { GateResult, GateRunOptions } from "./gateResult.ts"
 import { runGate } from "./gateRun.ts"
 import { findSequentially } from "./sequential.ts"
 import type { Gate } from "./types.ts"
-import { failedExecution, reusableProof, verifiedGate } from "./verification.ts"
+import { reusableProof, verifiedGate } from "./verifiedGate.ts"
 
 /** Execute ordered gates until the first failure; later gates cannot accept a failed checkout. */
 async function runGates(

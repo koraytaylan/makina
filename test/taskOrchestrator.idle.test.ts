@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test"
-import { driveTaskOrchestrator, executeTaskAction } from "../src/taskOrchestrator.ts"
+import { executeTaskAction } from "../src/taskAction.ts"
+import { driveTaskOrchestrator } from "../src/taskOrchestrator.ts"
 import {
   COMPLETE,
   driver,
