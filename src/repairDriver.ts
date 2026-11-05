@@ -40,6 +40,8 @@ interface RepairDriverOptions {
    * workers run in its planning checkout, and an ACCEPT marks that commit reviewed.
    */
   draft?: PlanningRecord
+  /** The toolchains every worker's shell keeps, fixed at admission; absent keeps every home toolchain. */
+  toolchains?: readonly string[]
   /** Records each worker this driver spawns, so a stop interrupts it immediately; absent records nothing. */
   tracking?: Omit<TrackedSessionDeps, "api">
 }
@@ -253,6 +255,7 @@ class RepairDriver implements TaskDriver {
       checkout: this.checkout,
       model: models.architect,
       gates: config.gates,
+      toolchains: this.options.toolchains,
       brief,
       turns,
       history: this.ledger.history,

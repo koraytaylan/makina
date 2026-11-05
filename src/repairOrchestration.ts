@@ -107,6 +107,7 @@ function bindRepairOrchestration(
     modelExists: deps.modelExists,
     requiredTargets: run.targets,
     draft: run.draft,
+    toolchains: run.toolchains,
     tracking: run.tracking,
   })
   run.driver = driver

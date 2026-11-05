@@ -173,3 +173,32 @@ test("a writable tree with more entries than the bound still refuses the start a
     ),
   ).rejects.toThrow("could not be checked, so the role does not start")
 })
+
+test("a planning checkout's file linked to a package cache outside every walked tree does not refuse the start", async () => {
+  const { base, checkout, state } = await layout()
+  const planning = join(state, "planning", "repo", "batch")
+  await mkdir(join(planning, "node_modules"), { recursive: true })
+  await mkdir(join(base, "package-cache"))
+  await writeFile(join(base, "package-cache", "index.js"), "module\n")
+  await link(join(base, "package-cache", "index.js"), join(planning, "node_modules", "index.js"))
+  const check = checkOf(checkout, { protectedPaths: [state], stateTrees: [state] })
+  expect(await hardLinkRefusal(check)).toContain("a file of role state has 2 names")
+  expect(await hardLinkRefusal({ ...check, hostCheckoutTrees: [planning] })).toBeUndefined()
+})
+
+test("a planning checkout's file with a second name in a writable tree still refuses the start", async () => {
+  const { checkout, state } = await layout()
+  const planning = join(state, "planning", "repo", "batch")
+  await mkdir(planning, { recursive: true })
+  await writeFile(join(planning, "PLAN.md"), "plan\n")
+  await link(join(planning, "PLAN.md"), join(checkout, "plan-copy.md"))
+  const refusal = await hardLinkRefusal(
+    checkOf(checkout, {
+      protectedPaths: [state],
+      stateTrees: [state],
+      hostCheckoutTrees: [planning],
+    }),
+  )
+  expect(refusal).toContain(join(checkout, "plan-copy.md"))
+  expect(refusal).toContain("is a second name for a protected file")
+})

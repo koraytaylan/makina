@@ -9,6 +9,7 @@ import { dirname } from "node:path"
 import { env as processEnvironment } from "node:process"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsCanonicalPath.ts"
+import { planningCheckouts } from "../planningRecords.ts"
 import { inPathTree } from "../planPaths.ts"
 import { roleWritableScope } from "../roleCheckoutOnly.ts"
 import { ownWritableTrees } from "../roleConfinement.ts"
@@ -19,6 +20,7 @@ import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
 
 /**
  * The link check of `spec`, in the mask model the role's shell runs under (roleConfinement.ts): its protected trees, the
+ * planning checkouts inside them (host checkouts, not role state), the
  * checkout and Git directory a mask may hold, the shared Git directory the shell binds back, and every tree the shell can
  * write. The writable trees are its own (ownWritableTrees) and the scope's (the build directory, declared toolchains,
  * signing home); the scope's pinned programs and scratch directory are read-only or hidden under the shell. The hook
@@ -28,11 +30,15 @@ import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
 async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
   const protectedPaths = protectedRolePaths(spec)
   const stateTrees = protectedStateRolePaths(spec)
+  const hostCheckoutTrees = await Promise.all(
+    (await planningCheckouts()).map((path) => canonicalPath(path)),
+  )
   if (spec.confinement === undefined) {
     const checkout = await canonicalPath(spec.cwd)
     return {
       protectedPaths,
       stateTrees,
+      hostCheckoutTrees,
       roleTrees: [checkout],
       writableTrees: [checkout],
       unwritableTrees: [],
@@ -51,6 +57,7 @@ async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
   return {
     protectedPaths,
     stateTrees,
+    hostCheckoutTrees,
     roleTrees: await canonical([checkout, gitDirectory]),
     boundTrees: await canonical([commonDirectory]),
     writableTrees: await canonical(writable),

@@ -114,7 +114,9 @@ async function protectedFiles(
     if (isMasked(path, roots, check.roleTrees, exposed)) {
       file.masked.add(path)
     }
-    file.holdsState ||= check.stateTrees.some((tree) => inPathTree(path, tree))
+    file.holdsState ||=
+      check.stateTrees.some((tree) => inPathTree(path, tree)) &&
+      !(check.hostCheckoutTrees ?? []).some((tree) => inPathTree(path, tree))
     files.set(key, file)
   }
   await forEachSequentially(roots, (root) => scanTree(root.path, [], budget, record))
@@ -270,6 +272,12 @@ export interface LinkCheck {
   readonly protectedPaths: readonly string[]
   /** The subset of `protectedPaths` that holds role state, whose files must have every name the check sees. */
   readonly stateTrees: readonly string[]
+  /**
+   * Host checkouts inside the state trees (planning checkouts), which are not role state: their files stay masked,
+   * so a writable second name still refuses the start, but a name the check cannot see does not. A dependency install
+   * links such a checkout's files to a package cache, whose names the check never walks.
+   */
+  readonly hostCheckoutTrees?: readonly string[]
   /** The checkout and its Git directory: a mask holding one is applied before the binds, which re-expose them. */
   readonly roleTrees: readonly string[]
   /** Other trees the shell binds back after the masks (the shared Git directory, when bound). */

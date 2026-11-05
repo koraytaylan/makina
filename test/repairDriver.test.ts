@@ -1,9 +1,10 @@
 /** The repair driver: host snapshot failures, review budgets, repository drift and aborted role sessions. */
 import { expect, test } from "bun:test"
 import { chmod, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { delimiter, join } from "node:path"
 import { parseFactoryConfig } from "../src/config.ts"
 import { RepairDriver } from "../src/repairDriver.ts"
+import { ROLE_TOOLCHAINS_VARIABLE } from "../src/toolchains.ts"
 import { completeReport } from "./developerReport.ts"
 import { scratchDirectories } from "./execution.ts"
 import { seededRepairRepository } from "./repairHarness.ts"
@@ -229,6 +230,38 @@ test("an abort after a role session spawns is the turn's error and the session i
     expect(sessions.interrupt.mock.calls.map(([input]) => input.sessionID)).toEqual([
       "repair-child",
     ])
+  } finally {
+    await repair.dispose()
+  }
+})
+
+test("a repair architect's shell keeps the toolchains the repair's targets declare", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  sessions.setWorker(() => Promise.resolve(completeReport("Repair complete")))
+  const variables: Record<string, string>[] = []
+  const repair = new RepairDriver({
+    api: {
+      ...sessions.api,
+      environment: (input) => {
+        variables.push(input.variables)
+        return Promise.resolve()
+      },
+      clearEnvironment: () => Promise.resolve(),
+    },
+    root,
+    parentId: "coordinator",
+    brief: "Repair the targeted plan",
+    config: parseFactoryConfig(""),
+    models: { orchestrator: "test/main#high", architect: "test/main#high" },
+    turns: { retries: 0, backoffMs: 0 },
+    requiredTargets: [],
+    toolchains: ["bun", "git"],
+  })
+  try {
+    await repair.advance("", new AbortController().signal)
+    expect(variables.length).toBeGreaterThan(0)
+    expect(variables[0]?.[ROLE_TOOLCHAINS_VARIABLE]).toBe(["bun", "git"].join(delimiter))
   } finally {
     await repair.dispose()
   }

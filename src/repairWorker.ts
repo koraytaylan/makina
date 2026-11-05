@@ -27,6 +27,8 @@ interface RepairWorkerContext {
   readonly checkout: string
   readonly model: string
   readonly gates: Gate[]
+  /** The toolchains the worker's shell keeps; absent keeps every home toolchain. */
+  readonly toolchains?: readonly string[]
   readonly brief: string
   readonly turns: PromptOptions
   readonly history: readonly string[]
@@ -50,6 +52,7 @@ async function runRepairWorker(
     permissions: repairPermissions(role),
     verification: context.gates,
     unrestrictedVerification: true,
+    toolchains: context.toolchains,
   })
   context.children.add(id)
   // The async closure turns a synchronous abort into the turn's captured error.

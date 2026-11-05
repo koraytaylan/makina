@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve } from "node:path"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
+import { pathPresent, unlessMissing, writeFileAtomic } from "./fsPath.ts"
 import { branchExists } from "./gitRepository.ts"
 import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
@@ -28,6 +28,28 @@ function planningHome(): string {
  */
 function planningDirectory(repository: string): string {
   return join(planningHome(), repoKey(repository))
+}
+
+/**
+ * The planning checkouts of every repository: each directory directly under a repository's planning directory that
+ * holds a `.git` entry, as a worktree does. The records beside them are not checkouts.
+ */
+async function planningCheckouts(): Promise<string[]> {
+  const home = planningHome()
+  const repositories = (await unlessMissing(readdir(home, { withFileTypes: true }))) ?? []
+  const directories = repositories
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(home, entry.name))
+  const listed = await Promise.all(
+    directories.map(async (directory) =>
+      ((await unlessMissing(readdir(directory, { withFileTypes: true }))) ?? [])
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => join(directory, entry.name)),
+    ),
+  )
+  const candidates = listed.flat()
+  const present = await Promise.all(candidates.map((path) => pathPresent(join(path, ".git"))))
+  return candidates.filter((_path, index) => present[index])
 }
 
 /** Atomically publish host state outside the branch, never as a model-authored readiness marker. */
@@ -254,6 +276,7 @@ export type { PlanningRecordBase }
 export {
   listPlanningRecords,
   PLANNING_RECORD_EXTENSION,
+  planningCheckouts,
   planningDirectory,
   planningHome,
   planningRecordAtLocation,

@@ -22,6 +22,8 @@ interface RepairRun {
   targets?: string[]
   /** The unapproved planning batch repaired in place of published plans, fixed at admission. */
   draft?: PlanningRecord
+  /** The toolchains every repair role's shell keeps: the targets' declared ones, fixed at admission. */
+  toolchains?: string[]
   spawn?: SpawnOptions
   driver?: RepairDriver
 }

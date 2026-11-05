@@ -10,6 +10,7 @@ import { refusedRepairWithRecord } from "./repairRecord.ts"
 import { type RepairModelRole, repairPermissions } from "./repairRoles.ts"
 import { checkoutOf, type RepairRun, repairRunDeps } from "./repairRun.ts"
 import { namedRepairPlans, repairRequiredTargets } from "./repairTargets.ts"
+import { repairToolchains } from "./repairToolchains.ts"
 import { resolveRoleModels } from "./roleModels.ts"
 import type { SessionApi } from "./sessions.ts"
 
@@ -48,6 +49,7 @@ async function admitRepairRun(
     }
     run.draft = draft?.record
     run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
+    run.toolchains = await repairToolchains(checkoutOf(run), run.targets)
   } catch (error) {
     throw await refusedRepairWithRecord(run.root, { request: run.prompt.text }, error)
   }
@@ -57,6 +59,7 @@ async function admitRepairRun(
     directory: checkoutOf(run),
     model: models.orchestrator,
     permissions: repairPermissions("orchestrator"),
+    toolchains: run.toolchains,
     startedMessage:
       "A repair orchestrator has been spawned; an architect will repair the targeted plans and another architect will independently review them; this conversation will update you based on verified feedback.",
   }
