@@ -54,7 +54,8 @@ import { encodePaneModel, PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.
 import { planQuestionReply } from "./planQuestions.ts"
 import { progressBandReply } from "./progressBand.ts"
 import { recentRunEvents } from "./runEvents.ts"
-import { runConfig, runModel, runModelReset } from "./settingsCommands.ts"
+import { runConfig, runModel, runModelReset, settingsPaneReply } from "./settingsCommands.ts"
+import { SETTINGS_REQUEST_ARGUMENT } from "./settingsPane.ts"
 
 /** A command's run: its raw argument text and context in, the text the person sees out. */
 type CommandRun = (args: string, context: CommandContext) => Promise<string>
@@ -208,8 +209,8 @@ async function runSummary(args: string, context: CommandContext): Promise<string
 
 /**
  * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model for the
- * checkout and the conversation, the progress band's reading for the session, or an answer to or dismissal of the
- * planning questions. Only these exact request forms are served; any other text is refused.
+ * checkout and the conversation, the progress band's reading for the session, the settings panel's
+ * model, or an answer to or dismissal of the planning questions. Only these exact request forms are served; any other text is refused.
  */
 async function runModRequest(args: string, context: CommandContext): Promise<string> {
   if (args === PANE_REQUEST_ARGUMENT) {
@@ -219,6 +220,9 @@ async function runModRequest(args: string, context: CommandContext): Promise<str
   }
   if (args === BAND_REQUEST_ARGUMENT) {
     return progressBandReply(context.projectDir, context.sessionId)
+  }
+  if (args === SETTINGS_REQUEST_ARGUMENT) {
+    return settingsPaneReply(context)
   }
   const answered = planQuestionReply(args)
   if (answered !== undefined) {

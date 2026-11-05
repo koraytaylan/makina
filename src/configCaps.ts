@@ -56,4 +56,4 @@ function capValue(caps: Record<string, unknown>, tomlKey: string): number | unde
   return cap
 }
 
-export { applyCaps }
+export { applyCaps, CAP_KEYS }

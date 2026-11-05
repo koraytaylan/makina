@@ -1,6 +1,7 @@
 /**
  * The Claude Code mod's command registration: the catalog listing, each command's refusal from a
- * factory role, its confirmation and picker steps, and the reply shown for its engine outcome.
+ * factory role, its confirmation step, the panes a bare command opens, and the reply shown for its
+ * engine outcome.
  */
 
 import { STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
@@ -15,14 +16,8 @@ import {
 } from "./commandCatalog.ts"
 import { confirmedArguments } from "./commandConfirm.ts"
 import { openDashboardPane, paneCommandReply } from "./modPane.ts"
-import {
-  type CommandOutcome,
-  isMainChatSession,
-  runCommandInEngine,
-  TOAST_CHARACTERS,
-} from "./modSupport.ts"
+import { isMainChatSession, runCommandInEngine, TOAST_CHARACTERS } from "./modSupport.ts"
 import type { ModHookContext, ModOn } from "./modTypes.js"
-import { opensPicker, pickedRun } from "./settingsPicker.ts"
 
 /** Refusal of a mod command run from a factory role, which only the main chat may run. */
 function mainChatOnlyRefusal(name: string): string {
@@ -45,31 +40,7 @@ interface MainSession {
   turnId: string | undefined
 }
 
-/**
- * The outcome of one command run: the engine's answer to its arguments, or for a bare picker command
- * the engine's answer to the arguments its dialog steps picked. Undefined when a step was dismissed.
- */
-async function outcomeOfRun(
-  $: ModHookContext,
-  name: string,
-  args: string,
-  interactive: boolean,
-): Promise<CommandOutcome | undefined> {
-  const engineRun = (typed: string) => runCommandInEngine($, name, typed)
-  if (!opensPicker(name, args, interactive)) {
-    return engineRun(args)
-  }
-  const picked = await pickedRun(name, $, engineRun)
-  if (picked === undefined) {
-    return undefined
-  }
-  if ("reply" in picked) {
-    return { ok: false, text: picked.reply }
-  }
-  return engineRun(picked.args)
-}
-
-/** The reply of a command the person cancelled at its dialog or a picker, which runs nothing, shown as a toast too. */
+/** The reply of a command the person cancelled at its dialog, which runs nothing, shown as a toast too. */
 function cancelledReply($: ModHookContext, name: string): string {
   const text = `${commandLabel(name)} cancelled; nothing changed.`
   $.ui.toast(printableExcerpt(text, TOAST_CHARACTERS))
@@ -85,8 +56,8 @@ function opensPaneAfterReply(spec: ClaudeCommandSpec, interactive: boolean): boo
 }
 
 /**
- * The reply of one makina command run after its confirmation: the engine's or the picker's outcome,
- * shown as a toast too. A command that opens the pane opens it once its reply is ok, and the reply
+ * The reply of one makina command run after its confirmation: the engine's outcome, shown as a
+ * toast too. A command that opens the pane opens it once its reply is ok, and the reply
  * stays its only output. Only a confirmed stop that wrote a marker aborts the session's current turn:
  * the engine answers ok only for such a stop, so an unconfirmed, refused or fully failed /makina-stop
  * never interrupts work.
@@ -102,10 +73,7 @@ async function commandRunReply(
   if (runArgs === undefined) {
     return cancelledReply($, name)
   }
-  const outcome = await outcomeOfRun($, name, runArgs, session.interactive)
-  if (outcome === undefined) {
-    return cancelledReply($, name)
-  }
+  const outcome = await runCommandInEngine($, name, runArgs)
   $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
   if (outcome.ok && opensPaneAfterReply(spec, session.interactive)) {
     await openDashboardPane($)
@@ -119,8 +87,8 @@ async function commandRunReply(
 
 /**
  * Registers each makina command's run: a factory role refuses it, an interactive bare /makina opens
- * the dashboard pane, a destructive command asks its confirmation dialog, an interactive bare
- * /makina-model or /makina-config opens its picker, and any other run goes to the engine; an
+ * the dashboard pane and an interactive bare /makina-config or /makina-model the settings panel, a
+ * destructive command asks its confirmation dialog, and any other run goes to the engine; an
  * interactive plan, implement or repair start opens the dashboard pane after its ok reply.
  */
 function registerCommandRuns(on: ModOn, session: MainSession): void {

@@ -1,7 +1,8 @@
 /**
  * The Phase 4 mod commands that read or change factory settings and role models: /makina-config,
- * /makina-model and /makina-model-reset. Each run edits the config text through the narrow editors
- * and reports an unchanged setting as a no-op without rewriting the file.
+ * /makina-model and /makina-model-reset, and the settings panel's model the mod reads. Each run
+ * edits the config text through the narrow editors and reports an unchanged setting as a no-op
+ * without rewriting the file.
  */
 
 import {
@@ -15,6 +16,7 @@ import {
   RESET_SCOPE_TEXT,
 } from "../commandText.ts"
 import { loadFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "../config.ts"
+import { CAP_KEYS } from "../configCaps.ts"
 import { editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { MODEL_ROLES, type ModelRole } from "../configModels.ts"
@@ -27,8 +29,20 @@ import {
   MODEL_COMMAND_NAME,
   parseConfirmation,
 } from "./commandCatalog.ts"
+import { CommandRefusal } from "./commandRefusal.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
-import { claudeModelRefusal, parseClaudeModelReference } from "./sessionModel.ts"
+import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_ALIASES } from "./roleContract.ts"
+import {
+  claudeModelRefusal,
+  MODEL_EFFORT_SEPARATOR,
+  parseClaudeModelReference,
+} from "./sessionModel.ts"
+import {
+  encodeSettingsModel,
+  parseSettingsModel,
+  SETTINGS_ROLES,
+  type SettingsModel,
+} from "./settingsPane.ts"
 
 /** Shows the factory settings, or sets one of them as `<key> <value>`. */
 async function runConfig(args: string, context: CommandContext): Promise<string> {
@@ -124,4 +138,40 @@ async function runModelReset(args: string, context: CommandContext): Promise<str
   return "All roles use the main chat model now; the chat model is unchanged."
 }
 
-export { runConfig, runModel, runModelReset }
+/** The references a role's picker offers: inherit, then every model alias at every effort level. */
+const SETTINGS_MODEL_OPTIONS: readonly string[] = [
+  INHERIT_MODEL,
+  ...CLAUDE_MODEL_ALIASES.flatMap((alias) =>
+    CLAUDE_EFFORT_LEVELS.map((effort) => `${alias}${MODEL_EFFORT_SEPARATOR}${effort}`),
+  ),
+]
+
+/**
+ * The settings panel's encoded model, read from the checkout's factory settings. Settings the panel
+ * cannot carry (a value over its bound) are refused with a pointer to the typed command, so the panel
+ * never offers a shortened value to save back.
+ */
+async function settingsPaneReply(context: CommandContext): Promise<string> {
+  const config = await loadFactoryConfig(await checkoutRoot(context.projectDir))
+  const values: Record<(typeof CONFIG_EDIT_KEYS)[number], string> = {
+    [BASE_BRANCH_CONFIG_KEY]: config.baseBranch,
+    [LAND_STRATEGY_CONFIG_KEY]: config.landStrategy,
+    [CONCURRENCY_CONFIG_KEY]: String(config.concurrency),
+  }
+  const model: SettingsModel = {
+    factory: CONFIG_EDIT_KEYS.map((key) => ({ key, value: values[key] })),
+    caps: CAP_KEYS.map(([key, setting]) => ({ key, value: config[setting] })),
+    roles: SETTINGS_ROLES.map((role) => ({ role, value: config.models[role] ?? INHERIT_MODEL })),
+    models: SETTINGS_MODEL_OPTIONS,
+  }
+  const text = encodeSettingsModel(model)
+  if (parseSettingsModel(text) === undefined) {
+    throw new CommandRefusal(
+      "command-failed",
+      `the factory settings are too long for the settings panel; use /${CONFIG_COMMAND_NAME} and /${MODEL_COMMAND_NAME} instead`,
+    )
+  }
+  return text
+}
+
+export { runConfig, runModel, runModelReset, SETTINGS_MODEL_OPTIONS, settingsPaneReply }

@@ -16,7 +16,25 @@ import {
 } from "../commandText.ts"
 import { parseConfirmation } from "./commandCatalog.ts"
 import type { ModHookContext } from "./modTypes.js"
-import { askStep } from "./settingsPicker.ts"
+
+/** Most labels one dialog offers: the dialog takes two to four options. */
+const DIALOG_OPTION_LIMIT = 4
+
+/**
+ * Asks one dialog. The dialog rejects when the person dismisses it; it opens only in an interactive
+ * session, so a rejection is taken as that cancellation and undefined is returned.
+ */
+async function askStep(
+  $: ModHookContext,
+  question: string,
+  labels: readonly string[],
+): Promise<string | undefined> {
+  try {
+    return await $.ui.ask(question, [...new Set(labels)].slice(0, DIALOG_OPTION_LIMIT))
+  } catch {
+    return undefined
+  }
+}
 
 /**
  * One destructive command's dialog: its question for the argument text it would run with, the label

@@ -20,6 +20,49 @@ export const RECORDING_ELEMENTS = Object.fromEntries(
 ) as ModElements
 
 /**
+ * The recording element table plus the form elements: an `Input` or `Select` keeps its whole props, so a
+ * test reads its key, value and options and calls its `onSubmit` or `onSelect` as the surface would.
+ */
+export const RECORDING_FORM_ELEMENTS = {
+  ...RECORDING_ELEMENTS,
+  ...Object.fromEntries(
+    (["Input", "Select"] as const).map((name) => [
+      name,
+      (props: Record<string, unknown> | null) => ({ type: name, props }) as ModElement,
+    ]),
+  ),
+} as ModElements
+
+/** Every form element a drawn tree holds, in document order, as the props it was drawn with. */
+export function drawnForms(node: unknown): Record<string, unknown>[] {
+  if (typeof node === "function") {
+    return drawnForms(node())
+  }
+  if (Array.isArray(node)) {
+    return node.flatMap(drawnForms)
+  }
+  if (node === null || typeof node !== "object") {
+    return []
+  }
+  if ("props" in node && node.props !== null && typeof node.props === "object") {
+    return [node.props as Record<string, unknown>]
+  }
+  if ("children" in node) {
+    return drawnForms(node.children)
+  }
+  return []
+}
+
+/** The props of the drawn form element with `key`; a missing one fails the test. */
+export function drawnForm(node: unknown, key: string): Record<string, unknown> {
+  const found = drawnForms(node).find((props) => props.key === key)
+  if (found === undefined) {
+    throw new Error(`no form element ${key} was drawn`)
+  }
+  return found
+}
+
+/**
  * Every string a drawn tree holds, in document order, through its nested children and arrays. The
  * render output reads its dynamic children through accessor functions, so an accessor is called.
  */

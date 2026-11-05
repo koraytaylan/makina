@@ -1,6 +1,8 @@
 /**
  * The Claude Code mod's dashboard pane: its state holder, the engine model it reads on each refresh,
- * the debug lines for a failed refresh, and the /makina command reply that opens the pane.
+ * the debug lines for a failed refresh, and the /makina command reply that opens the pane. The
+ * Pane render hook here also draws the settings panel (modSettings.ts), which a bare /makina-config
+ * or /makina-model opens.
  */
 
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
@@ -10,9 +12,11 @@ import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { DEFAULT_PANE_COLUMNS, dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { reportedText } from "./modLoopDelivery.ts"
+import { drawSettingsPane, settingsCommandReply } from "./modSettings.ts"
 import { engineCommandOutcome, logDebug, TOAST_CHARACTERS } from "./modSupport.ts"
 import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
+import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
 /** Registry name of the pane state the dashboard render hook draws, shared by the command and the status tick. */
 const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPane"
@@ -135,8 +139,9 @@ async function openDashboardPane($: ModHookContext): Promise<boolean> {
 }
 
 /**
- * The reply of an interactive bare /makina that drew the dashboard pane, or undefined where the text
- * summary answers: any other command, a non-interactive session, an argument, or a pane not drawn.
+ * The reply of an interactive bare command that drew its pane: /makina's dashboard, or the settings
+ * panel of /makina-config and /makina-model. Undefined where the engine answers instead: any other
+ * command, a non-interactive session, an argument, or a pane not drawn.
  */
 async function paneCommandReply(
   $: ModHookContext,
@@ -144,8 +149,11 @@ async function paneCommandReply(
   args: string,
   interactive: boolean,
 ): Promise<string | undefined> {
-  if (name !== SUMMARY_COMMAND_NAME || !interactive || args.trim() !== "") {
+  if (!interactive || args.trim() !== "") {
     return undefined
+  }
+  if (name !== SUMMARY_COMMAND_NAME) {
+    return settingsCommandReply($, name)
   }
   if (await openDashboardPane($)) {
     $.ui.toast(printableExcerpt(DASHBOARD_PANE_OPENED_TEXT, TOAST_CHARACTERS))
@@ -168,9 +176,15 @@ function paneColumns(e: ModUiRender): number {
   return DEFAULT_PANE_COLUMNS
 }
 
-/** Registers the render hook that draws the dashboard pane; every other pane passes through to the hooks beneath. */
+/**
+ * Registers the render hook that draws the dashboard pane and the settings panel; every other pane
+ * passes through to the hooks beneath.
+ */
 function registerDashboardPane(on: ModOn): void {
   on("ui.render", { component: "Pane" }, ($, e, next) => {
+    if (e.requestId === SETTINGS_PANE_ID) {
+      return Promise.resolve(drawSettingsPane($, e))
+    }
     if (e.requestId !== PANE_ID) {
       return next(e)
     }
