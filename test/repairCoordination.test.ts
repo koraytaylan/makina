@@ -15,6 +15,7 @@ test("a direct host's repair orchestrator advances and redirects through the bar
   expect(protocol).toContain('Call task(action="advance", instructions="focused direction")')
   expect(protocol).toContain('call task(action="architect", instructions=')
   expect(protocol).not.toContain("makina_task")
+  expect(protocol).not.toContain("Code Mode runs your `execute` code")
 })
 
 test("a Code Mode repair orchestrator keeps naming the permission-named task tool", () => {
@@ -27,6 +28,7 @@ test("a Code Mode repair orchestrator keeps naming the permission-named task too
   })
   expect(protocol).toContain('Call makina_task(action="advance", instructions="focused direction")')
   expect(protocol).toContain('call makina_task(action="architect", instructions=')
+  expect(protocol).toContain("Code Mode runs your `execute` code as a script")
 })
 
 test("the spawn notice names the Code Mode repair feedback tool, and the direct host is refused rather than given a tool it lacks", () => {

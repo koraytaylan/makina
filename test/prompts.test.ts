@@ -150,6 +150,40 @@ test("every factory role packet asks for batched independent lookups, and repair
   )
 })
 
+/** The Code Mode calling rule's opening, which every Code Mode role packet states once and no direct one states. */
+const CODE_MODE_CALL_RULE = "Code Mode runs your `execute` code as a script"
+
+test("every Code Mode role packet tells the model to call tools at the top level, never in an uncalled main()", () => {
+  const roles = [
+    developBriefPacket(input),
+    architectTakeoverPacket(input),
+    packets.task,
+    packets.integration,
+    repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" }),
+  ]
+  for (const packet of roles) {
+    expect(packet.split(CODE_MODE_CALL_RULE)).toHaveLength(2)
+    expect(packet).toContain(
+      "an explicit `return await` of the call path the catalog gives (for makina_verify",
+    )
+    expect(packet).not.toContain("tools.makina.")
+    expect(packet).toContain(
+      "a declared `main()` that nothing calls runs no tool and returns `null`",
+    )
+    expect(packet).toContain(
+      "never repeat it unchanged or poll files to see whether it took effect",
+    )
+  }
+  const direct = { ...input, toolCalling: "direct" as const }
+  for (const packet of [
+    developBriefPacket(direct),
+    architectTakeoverPacket(direct),
+    repairPacket({ root: "/repo", instructions: "", toolCalling: "direct" }),
+  ]) {
+    expect(packet).not.toContain(CODE_MODE_CALL_RULE)
+  }
+})
+
 test("every factory role packet states its checkout-only scope once", () => {
   const scope = "You reach only your own checkout"
   const roles = [

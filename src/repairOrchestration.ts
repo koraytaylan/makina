@@ -3,6 +3,7 @@ import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import { repairPacket } from "./promptsRepair.ts"
+import { codeModeCallRule, ruleLine } from "./promptsRules.ts"
 import { RepairDriver } from "./repairDriver.ts"
 import { type AdmittedRun, checkoutOf } from "./repairRun.ts"
 import type { SessionApi } from "./sessions.ts"
@@ -49,7 +50,7 @@ function repairOrchestration(input: {
   const { toolCalling, original, packet, targetsNotice, initial } = input
   const taskTool = permissionCallName(toolCalling, MAKINA_PERMISSIONS.task)
   return `${original}\n\nYou are the Makina repair orchestrator, reporting to the main chat; own the targeted repair from diagnosis to independently verified closure.
-Call ${taskTool}(action="${TASK_ACTION.advance}", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected repair report returns to architect and is NOT an independent review; a repair report or review that is still malformed after its single format correction ends the repair as blocked. Never claim review or resumability from a worker's COMPLETE report.
+Call ${taskTool}(action="${TASK_ACTION.advance}", instructions="focused direction") to run the next host-authorized stage; stay in this model/tool loop until done=true. Follow the returned stage, never the number of calls: stage="architect" spawns a repair architect, stage="review" spawns a fresh independent read-only review architect; a rejected repair report returns to architect and is NOT an independent review; a repair report or review that is still malformed after its single format correction ends the repair as blocked. Never claim review or resumability from a worker's COMPLETE report.${ruleLine(codeModeCallRule(toolCalling))}
 Read every worker report, failed proof, and reviewer finding and use them to guide the next architect pass; never blindly retry or delegate to developers. Architect repair/review passes are bounded by integration_review_iterations.
 If the repair is deadlocked or out of control, call ${taskTool}(action="${TASK_ACTION.architect}", instructions="a brief root cause and the required change; the host forwards the failure history itself") to redirect the next architect repair pass; it still requires a fresh independent review architect afterward.
 The host owns role spawning, retry budgets, scope boundaries, and acceptance; never edit, run shell commands, call lifecycle recovery directly, spawn native subagents, or claim success yourself.

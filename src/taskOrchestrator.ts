@@ -2,6 +2,7 @@
 import { errorMessage } from "./errorMessage.ts"
 import { settled } from "./factoryRoleSessions.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
+import { codeModeCallRule, ruleLine } from "./promptsRules.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { finishRoleSession } from "./roleFinish.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
@@ -129,7 +130,7 @@ async function driveBoundTask(entry: ActiveTask) {
   const prompt =
     task.protocol ??
     `You are the task orchestrator for ${task.slug}, reporting to the main chat; own this task from start to finish in this conversation.
-Call ${taskTool} with action="${TASK_ACTION.advance}" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.
+Call ${taskTool} with action="${TASK_ACTION.advance}" to run the next host-authorized stage, then read its evidence and call it again until done=true; remain in this model/tool loop and do not end your turn before a terminal result.${ruleLine(codeModeCallRule(task.toolCalling))}
 The tool spawns and awaits YOUR developer/reviewer children, runs gates, and lands accepted work; the main chat only schedules tasks and waits for your final report.
 Before a developer pass, optionally call ${taskTool} with action="${TASK_ACTION.architect}" and a focused question for one read-only architecture consultation.
 When a developer fails, read its reason, attempted approaches, and failed checks, then send a specific corrective direction in instructions for the fresh developer, never blindly repeat the previous request; never copy that evidence, reports, logs or code into instructions, because the host forwards the complete failure history on every retry.

@@ -34,6 +34,9 @@ test("the task orchestrator's own model invokes its scoped tool and returns the 
     "never copy that evidence, reports, logs or code into instructions",
   )
   expect(h.prompts[0]?.text).toContain('stage="architect" means action="advance"')
+  expect(h.prompts[0]?.text).toContain(
+    "a declared `main()` that nothing calls runs no tool and returns `null`",
+  )
   expect(h.interrupted).toEqual(["orchestrator"])
   await expect(
     executeTaskAction(h.task.id, { action: "advance" }, new AbortController().signal),

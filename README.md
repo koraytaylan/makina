@@ -163,7 +163,11 @@ when a proof fails.
   invocation: a repeated `discover` returns the host-cached decomposition without
   spending another architect, and the host publishes discovery and authoring
   outcomes as activity milestones so a dropped Code Mode return cannot be mistaken
-  for a failed factory. Long plan, task, repair and feedback calls also publish
+  for a failed factory. Every Code Mode role packet and coordinator prompt also
+  tells the model to call a tool at the top level of its `execute` code: a tool
+  called only inside a function the code never calls (an uncalled `main()`)
+  runs nothing and returns `null`, and the model must correct that call rather
+  than repeat it or poll files for its effect. Long plan, task, repair and feedback calls also publish
   periodic progress heartbeats; as running tool calls they already keep the
   invoking location loaded. A background implementation run holds a location
   anchor instead (see the auto-resume description below).

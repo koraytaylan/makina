@@ -38,11 +38,34 @@ export const MEMORY_BEFORE_JOBS_CLAUSE =
   "memory before expensive jobs, avoid concurrent memory-heavy work"
 
 /**
- * Tool economy shared by every factory role: each model step resends the whole
- * conversation, so independent lookups belong in one step.
+ * The Code Mode calling rule: the `execute` code runs as a script, so a tool called only inside a function
+ * the code never calls (`async function main() {...}`) runs nothing and returns `null`; a model that reads
+ * that `null` as a pending effect repeats the call and polls files for it. The direct host needs no rule,
+ * so it gets the empty string.
  */
-export function toolEconomyRule(): string {
-  return "- Every tool step resends your whole conversation, so explore economically: issue independent reads, searches and listings together as parallel tool calls in one step, read only the line ranges you need, and do not re-read a file whose content you still have unchanged in context."
+export function codeModeCallRule(toolCalling: ToolCalling): string {
+  if (toolCalling === "direct") {
+    return ""
+  }
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
+  return `Code Mode runs your \`execute\` code as a script: call each tool at its top level with an explicit \`return await\` of the call path the catalog gives (for ${verify} as for any other tool), never only inside a function your code does not call; a declared \`main()\` that nothing calls runs no tool and returns \`null\`. A \`null\` result whose code ran no tool means the call was never made: correct the code once, and never repeat it unchanged or poll files to see whether it took effect.`
+}
+
+/** `rule` as one more line of a prompt, or nothing when the host needs no such rule. */
+export function ruleLine(rule: string, bullet = ""): string {
+  if (rule === "") {
+    return ""
+  }
+  return `\n${bullet}${rule}`
+}
+
+/**
+ * Tool economy shared by every factory role: each model step resends the whole
+ * conversation, so independent lookups belong in one step, and on the Code Mode host
+ * a tool call that never ran is corrected, not repeated.
+ */
+export function toolEconomyRule(toolCalling: ToolCalling): string {
+  return `- Every tool step resends your whole conversation, so explore economically: issue independent reads, searches and listings together as parallel tool calls in one step, read only the line ranges you need, and do not re-read a file whose content you still have unchanged in context.${ruleLine(codeModeCallRule(toolCalling), "- ")}`
 }
 
 /** The checkout scope of every factory role, which the host enforces (CHECKOUT_ONLY_RULE). */
@@ -62,7 +85,7 @@ export function touchesRule(architect: boolean): string {
 export function developerExecutionRules(toolCalling: ToolCalling): string {
   return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
 ${checkoutScopeRule()}
-${toolEconomyRule()}
+${toolEconomyRule(toolCalling)}
 - A check you did not wait for is not evidence.
 ${sharedExecutionRules(toolCalling)}`
 }
@@ -72,14 +95,14 @@ export function reviewExecutionRules(toolCalling: ToolCalling): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   return `- Judge with read/grep/glob and named ${verify} checks only; never modify the working tree.
 ${checkoutScopeRule()}
-${toolEconomyRule()}
+${toolEconomyRule(toolCalling)}
 ${sharedExecutionRules(toolCalling)}`
 }
 
 /** Architect tools are unrestricted; accepted progress still requires independent host evidence. */
 export function architectExecutionRules(toolCalling: ToolCalling): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
-  return `${toolEconomyRule()}
+  return `${toolEconomyRule(toolCalling)}
 - Your shell keeps the plan's declared toolchains (PLAN.md toolchains) and system tools only. When a program your work needs is missing (command not found), run the proof through ${verify}, whose gates run in the host, or report a plan blocker naming the program so an amendment adds it to PLAN.md toolchains; never hunt for it elsewhere.
 - Architect exemption: no plugin-imposed tool-permission restrictions apply within your checkout; you may run raw shell diagnostics and, through configured gates, heavy/full suites when needed, regardless of task/integration scope; ${verify} exposes every configured gate, and missing gate configuration does not prevent you from running the necessary proof yourself.
 - ${HOST_BUILD_AND_SCRATCH_FACT}; preserve these variables in every command and subprocess, never unset them or use shared sibling build artifacts.
