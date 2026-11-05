@@ -13,9 +13,8 @@ import {
   writeAutoResumeMarker,
 } from "../src/backgroundRun.ts"
 import { slugDir } from "../src/checkpoint.ts"
-import { PERMISSION_MODULUS } from "../src/config.ts"
 import { XDG_STATE_HOME_KEY } from "../src/externalKeys.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import {
   OTHER_OWNER,
   OWNER,

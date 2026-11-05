@@ -148,6 +148,25 @@ async function writeFileAtomic(
   }
 }
 
+/**
+ * One past the largest permission value (including setuid/setgid/sticky): the
+ * remainder of a stat mode by it is the permission part a rewrite keeps.
+ */
+const PERMISSION_MODULUS = 0o1_0000
+
+/**
+ * {@link writeFileAtomic} that keeps an existing file's exact permission and special bits, so the
+ * replacement is never more open than the file it replaces; a new file gets the default creation mode.
+ */
+async function writeFileKeepingMode(
+  path: string,
+  text: string,
+  options: { durable?: boolean } = {},
+): Promise<void> {
+  const mode = await unlessMissing(stat(path).then((info) => info.mode % PERMISSION_MODULUS))
+  await writeFileAtomic(path, text, { ...options, mode })
+}
+
 /** Create `path` exclusively, write `text`, apply an exact `mode` and flush data and metadata. */
 async function writeFlushed(path: string, text: string, mode: number | undefined): Promise<void> {
   const handle = await open(path, "wx", mode)
@@ -186,10 +205,12 @@ export {
   isMissingFileError,
   lstatIfPresent,
   lstatSyncIfPresent,
+  PERMISSION_MODULUS,
   PRIVATE_DIRECTORY_MODE,
   PRIVATE_FILE_MODE,
   pathPresent,
   unlessAbsent,
   unlessMissing,
   writeFileAtomic,
+  writeFileKeepingMode,
 }

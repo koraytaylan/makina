@@ -861,22 +861,42 @@ plans at the same time, pin the entries to a commit snapshot instead:
 
 ```sh
 bun run deploy                      # snapshot HEAD and point the loader entries at it
-bun scripts/plugin-snapshot.ts live # point them back at the working tree
+bun scripts/plugin-snapshot.ts live # point them, and the Claude Code settings, back at the working tree
 ```
 
 `bun run deploy` exports the committed `HEAD` (never uncommitted edits) into its
 own directory under `~/.local/share/makina/plugin-snapshot/<commit>/`, rewrites
 the `index.ts` and `tui.ts` loader entries under
-`~/.config/opencode/plugins/makina/` to load it, and keeps only that snapshot and
-the one it replaced. Each deploy reloads the plugin exactly once, under new
-module paths, so it never mixes versions; edits in between stay inert.
+`~/.config/opencode/plugins/makina/` to load it, and keeps that snapshot, the ones
+the loader entries and the Claude Code settings named before it, and every snapshot
+deployed or named within the last two weeks, which a Claude Code session started from it may
+still run from; older ones are removed. Each deploy reloads the plugin exactly
+once, under new module paths, so it never mixes versions; edits in between stay
+inert. The same deploy installs the snapshot for Claude Code, as the
+next section describes.
 
 ### Claude Code plugin
 
-Load this checkout as a Claude Code plugin for one session:
+`bun run deploy` installs the plugin for every new Claude Code session: it names
+the snapshot directory in `env.CLAUDE_CODE_PLUGIN_DIRS` of
+`~/.claude/settings.json` (under `CLAUDE_CONFIG_DIR` when that is set), in place of
+any entry naming a snapshot, this checkout or another folder of the makina plugin
+(another clone, for instance), and keeps every other folder and setting. A settings file it cannot read or replace safely (not a JSON object, an
+`env` that is not an object, a plugin folder list that is not a string, read-only,
+or hard-linked to another name) is refused before anything changes, as is a
+snapshot home or checkout whose path holds the list separator, or a checkout `live`
+would name whose path begins or ends with whitespace, and a list your environment exports that the written settings now
+override is reported.
+Role processes never load the folders that list names, makina's own included.
+A session already running keeps the snapshot it started from, and
+`bun scripts/plugin-snapshot.ts live` names the checkout itself instead. To try
+this checkout for one session without deploying, load it directly and empty the
+list for that session, since a plugin loaded twice starts no engine server (name
+any other plugin folders you keep in the list yourself):
 
 ```sh
-claude --plugin-dir /home/you/Workspace/makina/opencode-makina
+claude --settings '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' \
+  --plugin-dir /home/you/Workspace/makina/opencode-makina
 ```
 
 The checkout's `.claude-plugin/plugin.json` names the plugin and starts the engine

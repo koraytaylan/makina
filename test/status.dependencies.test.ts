@@ -6,8 +6,8 @@ import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { readPlanStatusMarker, readPlanStatusRecord } from "../src/status.ts"
 import { assessPlanCompletion, planStatusError } from "../src/statusDependencies.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
-import { scratchDirectories } from "./execution.ts"
-import { BOARD_HEADER, board, NO_ACCESS_MODE, publishPlan } from "./statusHarness.ts"
+import { NO_ACCESS_MODE, scratchDirectories } from "./execution.ts"
+import { BOARD_HEADER, board, publishPlan } from "./statusHarness.ts"
 
 const scratch = scratchDirectories("makina-status-test-")
 

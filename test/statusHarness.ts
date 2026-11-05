@@ -16,6 +16,3 @@ export async function board(root: string, row: string): Promise<void> {
   await mkdir(plansDir, { recursive: true })
   await writeFile(join(plansDir, "STATUS.md"), `# Plans — roll-up board\n\n${BOARD_HEADER}${row}\n`)
 }
-
-/** Directory mode that grants nobody any access, making a directory unreadable. */
-export const NO_ACCESS_MODE = 0o000

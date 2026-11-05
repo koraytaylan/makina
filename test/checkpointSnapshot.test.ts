@@ -9,9 +9,8 @@ import {
   taskState,
 } from "../src/checkpoint.ts"
 import { CHECKPOINT_PHASES, type Checkpoint, TASK_STAGES } from "../src/checkpointTypes.ts"
-import { PERMISSION_MODULUS } from "../src/config.ts"
 import { ORCHESTRATOR_SESSION_ID_KEY, REVIEWER_SESSION_ID_KEY } from "../src/externalKeys.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { sha256Hex } from "../src/sha256.ts"
 import { baseCheckpoint, COMMIT_OID_LENGTH, SHA256_OID_LENGTH } from "./checkpointFixtures.ts"

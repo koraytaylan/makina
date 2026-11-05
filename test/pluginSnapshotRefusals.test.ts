@@ -1,0 +1,111 @@
+/** The Claude Code settings files a deploy refuses before it changes anything, and what it leaves untouched then. */
+import { describe, expect, test } from "bun:test"
+import { chmod, link, mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { delimiter, join } from "node:path"
+import { installSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../src/externalKeys.ts"
+import { forEachSequentially } from "../src/sequential.ts"
+import {
+  OWNER_ALL,
+  RUNS_AS_ROOT,
+  SHARED_FILE_MODE,
+  scratchDirectories,
+  UNDELETABLE_ENTRIES,
+} from "./execution.ts"
+import { checkout, deployLeftovers, writeSettings } from "./pluginSnapshotFixtures.ts"
+
+/** A file mode that lets its owner read but not write it. */
+const READ_ONLY_FILE_MODE = 0o444
+
+const fixture = scratchDirectories("makina-plugin-snapshot-refusals-")
+
+test("a hard-linked settings file is refused before anything changes", async () => {
+  const paths = await checkout(fixture)
+  await writeSettings(paths, {})
+  const original = await readFile(paths.claudeSettings, "utf8")
+  const other = join(paths.claudeSettings, "..", "settings.backup.json")
+  await link(paths.claudeSettings, other)
+  await expect(installSnapshot(paths)).rejects.toThrow("has other hard links")
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
+  expect(await deployLeftovers(paths)).toEqual([])
+  expect((await stat(other)).ino).toBe((await stat(paths.claudeSettings)).ino)
+})
+
+// Root bypasses permission bits, so the refusals that rely on them cannot happen as root.
+describe.skipIf(RUNS_AS_ROOT)("permission refusals", () => {
+  test("a read-only or unwritably placed settings file is refused before anything changes", async () => {
+    const paths = await checkout(fixture)
+    await writeSettings(paths, {})
+    const original = await readFile(paths.claudeSettings, "utf8")
+    const unchanged = async (): Promise<void> => {
+      expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
+      expect(await deployLeftovers(paths)).toEqual([])
+    }
+    await chmod(paths.claudeSettings, READ_ONLY_FILE_MODE)
+    try {
+      await expect(installSnapshot(paths)).rejects.toThrow("cannot be written")
+      await unchanged()
+    } finally {
+      await chmod(paths.claudeSettings, SHARED_FILE_MODE)
+    }
+    const directory = join(paths.claudeSettings, "..")
+    await chmod(directory, UNDELETABLE_ENTRIES)
+    try {
+      await expect(installSnapshot(paths)).rejects.toThrow("cannot be written")
+      await unchanged()
+    } finally {
+      await chmod(directory, OWNER_ALL)
+    }
+  })
+
+  test("a settings file whose missing directory cannot be made is refused before anything changes", async () => {
+    const paths = await checkout(fixture)
+    const locked = join(paths.repository, "..", "locked-config")
+    await mkdir(locked)
+    await chmod(locked, UNDELETABLE_ENTRIES)
+    try {
+      const nested = { ...paths, claudeSettings: join(locked, "claude", "settings.json") }
+      await expect(installSnapshot(nested)).rejects.toThrow("cannot be written")
+      expect(await deployLeftovers(paths)).toEqual([])
+    } finally {
+      await chmod(locked, OWNER_ALL)
+    }
+  })
+})
+
+test("a settings file Makina cannot read safely is refused unchanged, and the plugin entries stay as they were", async () => {
+  const paths = await checkout(fixture)
+  await mkdir(join(paths.claudeSettings, ".."), { recursive: true })
+  const refusals: [string, string][] = [
+    ["not json", "is not a JSON object"],
+    ['{"env": "x"}', "has an env that is not an object"],
+    ['{"env": null}', "has an env that is not an object"],
+    [`{"env": {"${CLAUDE_CODE_PLUGIN_DIRS_KEY}": ["/a", "/b"]}}`, "that is not a string"],
+    [`{"env": {"${CLAUDE_CODE_PLUGIN_DIRS_KEY}": null}}`, "that is not a string"],
+  ]
+  await forEachSequentially(refusals, async ([text, refusal]) => {
+    await writeFile(paths.claudeSettings, text)
+    await expect(installSnapshot(paths)).rejects.toThrow(refusal)
+    await expect(pointEntriesLive(paths)).rejects.toThrow(refusal)
+    expect(await readFile(paths.claudeSettings, "utf8")).toBe(text)
+    expect(await deployLeftovers(paths)).toEqual([])
+  })
+})
+
+test("a plugin folder the list would split, or a checkout entry Claude Code would trim, is refused before anything changes", async () => {
+  const paths = await checkout(fixture)
+  await writeSettings(paths, {})
+  const original = await readFile(paths.claudeSettings, "utf8")
+  const split = { ...paths, snapshotHome: `${paths.snapshotHome}${delimiter}b` }
+  await expect(installSnapshot(split)).rejects.toThrow("which separates")
+  expect(await deployLeftovers(split)).toEqual([])
+  const checkouts: [string, string][] = [
+    [`${paths.repository}${delimiter}b`, "which separates"],
+    [`${paths.repository} `, "begins or ends with whitespace"],
+  ]
+  await forEachSequentially(checkouts, async ([repository, refusal]) => {
+    await expect(pointEntriesLive({ ...paths, repository })).rejects.toThrow(refusal)
+  })
+  expect(await readFile(paths.claudeSettings, "utf8")).toBe(original)
+  expect(await deployLeftovers(paths)).toEqual([])
+})

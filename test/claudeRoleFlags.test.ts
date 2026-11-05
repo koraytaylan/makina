@@ -6,6 +6,7 @@ import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { RoleSpec } from "../src/claude/roleContract.ts"
 import { MAX_RULE_TEXT_LENGTH, MAX_RULES_FILE_BYTES } from "../src/claude/roleRules.ts"
 import { canonicalRolePath, roleFlags } from "../src/claude/roleSettings.ts"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../src/externalKeys.ts"
 import { PLUGIN_CODE_ROOT } from "../src/roleCheckoutOnly.ts"
 import { TOKEN } from "./claudeRoleHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -135,4 +136,11 @@ test("the plugin code root resolves to its real path, and a valid spec still yie
     realpathSync(PLUGIN_CODE_ROOT),
   )
   expect(() => roleFlags(spec([]))).not.toThrow()
+})
+
+test("role settings name no plugin folders, so neither the user's folders nor makina's own snapshot load into a role", () => {
+  const { settings } = roleFlags(spec([]))
+  expect((settings as { env?: Record<string, string> }).env).toEqual({
+    [CLAUDE_CODE_PLUGIN_DIRS_KEY]: "",
+  })
 })

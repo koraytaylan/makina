@@ -1,4 +1,4 @@
-import { mkdir, readFile, realpath, stat } from "node:fs/promises"
+import { mkdir, readFile, realpath } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { parse } from "smol-toml"
 import { applyBasicSettings } from "./configBasic.ts"
@@ -6,15 +6,9 @@ import { applyCaps } from "./configCaps.ts"
 import { applyGates } from "./configGates.ts"
 import { applyModels } from "./configModels.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { unlessMissing, writeFileAtomic } from "./fsPath.ts"
+import { unlessMissing, writeFileKeepingMode } from "./fsPath.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { DEFAULT_BASE_BRANCH, type FactoryConfig } from "./types.ts"
-
-/**
- * One past the largest permission value (including setuid/setgid/sticky): the
- * remainder of a stat mode by it is the permission part preserved on replace.
- */
-const PERMISSION_MODULUS = 0o1_0000
 
 /**
  * Read the local factory settings and whether the file exists, so a present
@@ -62,15 +56,14 @@ async function writeFactoryConfigText(root: string, text: string): Promise<void>
   const path = factoryConfigPath(root)
   await mkdir(dirname(path), { recursive: true })
   const target = await unlessMissing(realpath(path), path)
-  const mode = await unlessMissing(stat(target).then((info) => info.mode % PERMISSION_MODULUS))
-  // An existing file keeps its exact permissions; a new one gets the default creation mode.
   let choice: string
   if (text.endsWith("\n")) {
     choice = text
   } else {
     choice = `${text}\n`
   }
-  await writeFileAtomic(target, choice, { mode })
+  // An existing file keeps its exact permissions; a new one gets the default creation mode.
+  await writeFileKeepingMode(target, choice)
 }
 
 /**
@@ -117,7 +110,6 @@ function parseToml(text: string): Record<string, unknown> {
 export {
   factoryConfigPath,
   loadFactoryConfig,
-  PERMISSION_MODULUS,
   parseFactoryConfig,
   readFactoryConfig,
   readFactoryConfigText,

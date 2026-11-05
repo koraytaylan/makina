@@ -1,0 +1,271 @@
+/** A deploy's prune: the snapshots it keeps for the hosts and the sessions that run from them, and those it removes. */
+import { expect, test } from "bun:test"
+import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import { basename, delimiter, join } from "node:path"
+import {
+  ENTRY_MODULES,
+  installSnapshot,
+  placeSnapshot,
+  pointEntriesLive,
+} from "../scripts/plugin-snapshot.ts"
+import { COMPLETE_MARKER, NODE_MODULES, STAGING_PREFIX } from "../scripts/snapshotStore.ts"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../src/externalKeys.ts"
+import { pathPresent } from "../src/fsPath.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { forEachSequentially } from "../src/sequential.ts"
+import { scratchDirectories } from "./execution.ts"
+import {
+  agePath,
+  ageSnapshot,
+  checkout,
+  commitRevision,
+  pluginDirs,
+  SECOND_REVISION,
+  THIRD_REVISION,
+  writeSettings,
+} from "./pluginSnapshotFixtures.ts"
+
+const fixture = scratchDirectories("makina-plugin-snapshot-prune-")
+/** A file a running host's state stands for, which no rebuild of the snapshot would make. */
+const IN_USE_SENTINEL = "in-use"
+/** Points every installed entry at nothing the deploys made; a test clears the settings keep with writeSettings itself. */
+async function pointElsewhere(entryDir: string): Promise<void> {
+  await forEachSequentially(ENTRY_MODULES, (module) =>
+    writeFile(join(entryDir, module), 'export { default } from "./elsewhere.ts"\n'),
+  )
+}
+
+test("a snapshot deployed within the retention is kept though nothing names it, and an older one is removed", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  await commitRevision(paths.repository, SECOND_REVISION)
+  const second = await installSnapshot(paths)
+  await pointElsewhere(paths.entryDir)
+  await writeSettings(paths, {})
+  await ageSnapshot(first)
+  await commitRevision(paths.repository, THIRD_REVISION)
+  await installSnapshot(paths)
+  const names = await readdir(paths.snapshotHome)
+  expect(names).toContain(basename(second))
+  expect(names).not.toContain(basename(first))
+})
+
+test("deploying a snapshot again renews its retention", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  await ageSnapshot(first)
+  expect(await installSnapshot(paths)).toBe(first)
+  await pointElsewhere(paths.entryDir)
+  await writeSettings(paths, {})
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(paths)
+  expect(await readdir(paths.snapshotHome)).toContain(basename(first))
+})
+
+test("a refresh keeps every snapshot the settings named before, however old, though the entries name none", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  await commitRevision(paths.repository, SECOND_REVISION)
+  const second = await installSnapshot(paths)
+  // The settings name both, as a hand edit or a cut-off deploy may leave them; the entries name neither.
+  await writeSettings(
+    paths,
+    Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, [first, second].join(delimiter)]]),
+  )
+  await pointElsewhere(paths.entryDir)
+  await ageSnapshot(first)
+  await ageSnapshot(second)
+  await commitRevision(paths.repository, THIRD_REVISION)
+  await installSnapshot(paths)
+  const names = await readdir(paths.snapshotHome)
+  expect(names).toContain(basename(first))
+  expect(names).toContain(basename(second))
+})
+
+test("a refresh keeps the snapshot every installed entry names, however old, even when the entries disagree", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  const tuiEntry = await readFile(join(paths.entryDir, "tui.ts"), "utf8")
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(paths)
+  // As a deploy cut off between the two entries leaves them: the TUI entry still names the first snapshot.
+  await writeFile(join(paths.entryDir, "tui.ts"), tuiEntry)
+  await writeSettings(paths, {})
+  await ageSnapshot(first)
+  await commitRevision(paths.repository, THIRD_REVISION)
+  await installSnapshot(paths)
+  expect(await readdir(paths.snapshotHome)).toContain(basename(first))
+})
+
+test("the snapshot the entries load is kept when the snapshot home is reached through another spelling", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  const respelled = { ...paths, snapshotHome: join(paths.repository, "..", "snapshot-link") }
+  // The settings no longer name the first snapshot, and it is old, so only the entries' own keep holds it.
+  await writeSettings(paths, {})
+  await ageSnapshot(first)
+  await symlink(paths.snapshotHome, respelled.snapshotHome)
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(respelled)
+  expect(await readdir(paths.snapshotHome)).toContain(basename(first))
+})
+
+test("a refresh removes a stray file in the snapshot home, which is no snapshot", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  await writeFile(join(paths.snapshotHome, "stray.tar"), "")
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(paths)
+  expect(await readdir(paths.snapshotHome)).not.toContain("stray.tar")
+})
+
+test("an incomplete snapshot directory without the completion marker is built again, never reused", async () => {
+  const paths = await checkout(fixture)
+  const commit = await revParse(paths.repository, "HEAD")
+  // What a prune that stopped partway could leave behind.
+  const partial = join(paths.snapshotHome, commit)
+  await mkdir(join(partial, "src"), { recursive: true })
+  await writeFile(join(partial, "src", "index.ts"), "export default 'partial'\n")
+  const snapshot = await installSnapshot(paths)
+  expect(await readFile(join(snapshot, "src", "index.ts"), "utf8")).toBe("export default 1\n")
+  expect(await readdir(join(snapshot, ".."))).toEqual([commit])
+})
+
+test("a complete snapshot built before the completion marker is kept and marked, never rebuilt in place", async () => {
+  const paths = await checkout(fixture)
+  const snapshot = await installSnapshot(paths)
+  await rm(join(snapshot, COMPLETE_MARKER))
+  // A file no rebuild would make, standing for the state a running host keeps in the snapshot.
+  await writeFile(join(snapshot, IN_USE_SENTINEL), "")
+  expect(await installSnapshot(paths)).toBe(snapshot)
+  expect(await pathPresent(join(snapshot, IN_USE_SENTINEL))).toBe(true)
+  expect(await pathPresent(join(snapshot, COMPLETE_MARKER))).toBe(true)
+})
+
+test("a snapshot built before the completion marker that lost its dependency link is built again", async () => {
+  const paths = await checkout(fixture)
+  const snapshot = await installSnapshot(paths)
+  await rm(join(snapshot, COMPLETE_MARKER))
+  await rm(join(snapshot, NODE_MODULES))
+  expect(await installSnapshot(paths)).toBe(snapshot)
+  expect((await lstat(join(snapshot, NODE_MODULES))).isSymbolicLink()).toBe(true)
+})
+
+test("a snapshot built before the completion marker that lost a tracked file is built again", async () => {
+  const paths = await checkout(fixture)
+  const snapshot = await installSnapshot(paths)
+  await rm(join(snapshot, COMPLETE_MARKER))
+  // The dependency link is still there; only a file of the commit's tree is missing.
+  await rm(join(snapshot, "src", "tui.ts"))
+  expect(await installSnapshot(paths)).toBe(snapshot)
+  expect(await readFile(join(snapshot, "src", "tui.ts"), "utf8")).toBe("export default 2\n")
+})
+
+test("an unnamed directory without the completion marker is removed, and another deploy's young staging one is kept", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const leftover = join(paths.snapshotHome, "leftover")
+  await mkdir(leftover)
+  const building = join(paths.snapshotHome, `${STAGING_PREFIX}another-commit`)
+  await mkdir(building)
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(paths)
+  const names = await readdir(paths.snapshotHome)
+  expect(names).not.toContain("leftover")
+  expect(names).toContain(basename(building))
+})
+
+test("a snapshot a deploy replaces is kept for the retention from that deploy, however long ago it was built", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  await ageSnapshot(first)
+  // The second deploy replaces the first, which a session may have started from just before.
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(paths)
+  await pointElsewhere(paths.entryDir)
+  await writeSettings(paths, {})
+  await commitRevision(paths.repository, THIRD_REVISION)
+  await installSnapshot(paths)
+  expect(await readdir(paths.snapshotHome)).toContain(basename(first))
+})
+
+test("an entry naming a URL of another kind, or an invalid literal, names no snapshot and never fails the deploy", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  // Old and named by neither the settings nor, through those entries, the hosts, the first snapshot is pruned.
+  await writeSettings(paths, {})
+  await ageSnapshot(first)
+  await writeFile(
+    join(paths.entryDir, "index.ts"),
+    'export { default } from "file://host/x/index.ts"\n',
+  )
+  await writeFile(join(paths.entryDir, "tui.ts"), 'export { default } from "\\x"\n')
+  await commitRevision(paths.repository, SECOND_REVISION)
+  const second = await installSnapshot(paths)
+  expect(await readFile(join(paths.entryDir, "index.ts"), "utf8")).toContain(basename(second))
+  expect(await readdir(paths.snapshotHome)).not.toContain(basename(first))
+})
+
+test("a staging directory older than the retention, left by a cut-off deploy, is removed", async () => {
+  const paths = await checkout(fixture)
+  await installSnapshot(paths)
+  const abandoned = join(paths.snapshotHome, `${STAGING_PREFIX}another-commit`)
+  await mkdir(abandoned)
+  await agePath(abandoned)
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(paths)
+  expect(await readdir(paths.snapshotHome)).not.toContain(basename(abandoned))
+})
+
+test("a complete snapshot built before the completion marker that a host still names is marked, so its retention starts now", async () => {
+  const paths = await checkout(fixture)
+  const legacy = await installSnapshot(paths)
+  await rm(join(legacy, COMPLETE_MARKER))
+  await writeSettings(paths, {})
+  await commitRevision(paths.repository, SECOND_REVISION)
+  // The entries still name the legacy snapshot, so this deploy keeps it and marks it.
+  await installSnapshot(paths)
+  expect(await pathPresent(join(legacy, COMPLETE_MARKER))).toBe(true)
+  await pointElsewhere(paths.entryDir)
+  await writeSettings(paths, {})
+  await commitRevision(paths.repository, THIRD_REVISION)
+  await installSnapshot(paths)
+  expect(await readdir(paths.snapshotHome)).toContain(basename(legacy))
+})
+
+test("live renews the retention of the snapshots it replaces", async () => {
+  const paths = await checkout(fixture)
+  const first = await installSnapshot(paths)
+  await ageSnapshot(first)
+  await pointEntriesLive(paths)
+  await commitRevision(paths.repository, SECOND_REVISION)
+  await installSnapshot(paths)
+  expect(await readdir(paths.snapshotHome)).toContain(basename(first))
+})
+
+test("a snapshot placed by another deploy of the same commit is used, never replaced, and an incomplete one is", async () => {
+  const paths = await checkout(fixture)
+  const commit = await revParse(paths.repository, "HEAD")
+  const target = await installSnapshot(paths)
+  await writeFile(join(target, IN_USE_SENTINEL), "")
+  const staging = join(paths.snapshotHome, `${STAGING_PREFIX}${commit}.mine`)
+  await mkdir(staging)
+  await writeFile(join(staging, "built"), "")
+  await placeSnapshot(paths, staging, target, commit)
+  expect(await pathPresent(join(target, IN_USE_SENTINEL))).toBe(true)
+  // An incomplete target, without its marker or tracked files, is replaced by the built one.
+  await rm(target, { recursive: true })
+  await mkdir(target)
+  await writeFile(join(target, "partial"), "")
+  await placeSnapshot(paths, staging, target, commit)
+  expect(await readdir(target)).toEqual(["built"])
+})
+
+test("a directory under the snapshot home named after no commit is replaced in the settings, never failing the deploy", async () => {
+  const paths = await checkout(fixture)
+  const scratchDirectory = join(paths.snapshotHome, "scratch")
+  await mkdir(scratchDirectory, { recursive: true })
+  await writeSettings(paths, Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, scratchDirectory]]))
+  const snapshot = await installSnapshot(paths)
+  expect(await pluginDirs(paths.claudeSettings)).toEqual([snapshot])
+})

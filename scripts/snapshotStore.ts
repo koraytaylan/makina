@@ -1,0 +1,200 @@
+/**
+ * The snapshot store a deploy keeps: where its snapshots and entries live, whether a snapshot is complete, which
+ * snapshot a path names, and the prune that keeps the snapshots a host or a session may still load.
+ */
+import { readdir, rm, utimes } from "node:fs/promises"
+import { basename, join, sep } from "node:path"
+import { canonicalPath } from "../src/fsCanonicalPath.ts"
+import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "../src/fsPath.ts"
+import { gitOk } from "../src/git.ts"
+import { relativeInside } from "../src/planPaths.ts"
+import { entryPath, pluginName } from "./claudeSettings.ts"
+
+/** The name prefix of a snapshot being assembled; never named by an entry. */
+const STAGING_PREFIX = ".staging-"
+/** How long a snapshot is kept after it was last deployed or named: two weeks, past any session's likely length. */
+const RETAINED_SNAPSHOT_MS = 1_209_600_000
+/** The link to the checkout's dependencies each snapshot holds. */
+const NODE_MODULES = "node_modules"
+/** Written into a snapshot last, just before it is renamed into place, and removed first when it is pruned. */
+const COMPLETE_MARKER = ".makina-snapshot-complete"
+
+/** Where a deploy reads and writes: the checkout, its snapshots, the OpenCode entries and the Claude Code settings. */
+interface SnapshotPaths {
+  /** This checkout, whose committed tree the snapshot exports and whose `node_modules` it links. */
+  repository: string
+  /** Directory holding one snapshot directory per deployed commit. */
+  snapshotHome: string
+  /** Directory of the installed plugin entries the host loads. */
+  entryDir: string
+  /** The Claude Code user settings file whose plugin folder list names the deployed snapshot. */
+  claudeSettings: string
+  /** The plugin folder list in the deploy's environment, reported when the settings would override it. */
+  environmentPluginDirs?: string
+}
+
+/**
+ * Whether `target` is a complete snapshot of `commit`: it carries the marker written last when it was built, or,
+ * made before that marker existed, it holds every file of the commit's tree and its dependency link, and is then
+ * marked. One a prune stopped partway (the marker goes first) is incomplete, so no snapshot that may be loading is
+ * ever removed and rebuilt in place.
+ */
+async function snapshotComplete(
+  paths: SnapshotPaths,
+  target: string,
+  commit: string,
+): Promise<boolean> {
+  if (await pathPresent(join(target, COMPLETE_MARKER))) {
+    return true
+  }
+  if (!(await pathPresent(target))) {
+    return false
+  }
+  const listing = await gitOk(paths.repository, ["ls-tree", "-r", "-z", "--name-only", commit])
+  const names = listing.split("\0").filter(Boolean)
+  // The dependency link is no tree file, so it is checked beside them.
+  const present = await Promise.all(
+    [...names, NODE_MODULES].map((name) => lstatIfPresent(join(target, name))),
+  )
+  if (present.includes(undefined)) {
+    return false
+  }
+  await writeFileAtomic(join(target, COMPLETE_MARKER), `${commit}\n`)
+  return true
+}
+
+/**
+ * The snapshot directory `path` lies in or is, if it lies under the snapshot home, judged against `home` (the
+ * snapshot home as spelled, or its real path for a real `path`) and named under the snapshot home as spelled.
+ */
+function snapshotOf(paths: SnapshotPaths, path: string, home: string): string | undefined {
+  const [name] = relativeInside(home, path)?.split(sep) ?? []
+  if (name === undefined) {
+    return undefined
+  }
+  return join(paths.snapshotHome, name)
+}
+
+/**
+ * Remove every snapshot directory except the ones to keep (the new snapshot and the
+ * ones the entries and the Claude Code settings named before it, which a host may
+ * still be loading) and every one deployed or named within RETAINED_SNAPSHOT_MS, which
+ * a Claude Code session started from it may still run from. That time is its completion
+ * marker's modification time, which each deploy renews for every snapshot it keeps; an
+ * entry that is not a complete snapshot is removed, but another deploy's young staging
+ * directory is kept.
+ */
+async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Promise<void> {
+  const now = Date.now()
+  const candidates = (await readdir(paths.snapshotHome, { withFileTypes: true }))
+    .map((entry) => ({
+      path: join(paths.snapshotHome, entry.name),
+      directory: entry.isDirectory(),
+    }))
+    .filter(({ path }) => !keep.includes(path))
+  const deployed = await Promise.all(
+    candidates.map(async ({ path, directory }) => {
+      if (!directory) {
+        return
+      }
+      // Another deploy's snapshot still being built carries no marker yet; it counts from when it was begun.
+      if (basename(path).startsWith(STAGING_PREFIX)) {
+        return (await lstatIfPresent(path))?.mtimeMs
+      }
+      return (await lstatIfPresent(join(path, COMPLETE_MARKER)))?.mtimeMs
+    }),
+  )
+  await Promise.all(
+    candidates
+      .filter((_, index) => {
+        const at = deployed[index]
+        return at === undefined || now - at >= RETAINED_SNAPSHOT_MS
+      })
+      .map(async ({ path, directory }) => {
+        if (directory) {
+          // Judged again just before the removal: a concurrent deploy may have renewed it since.
+          const renewed = (await lstatIfPresent(join(path, COMPLETE_MARKER)))?.mtimeMs
+          if (renewed !== undefined && now - renewed < RETAINED_SNAPSHOT_MS) {
+            return
+          }
+          await rm(join(path, COMPLETE_MARKER), { force: true })
+        }
+        await rm(path, { recursive: true, force: true })
+      }),
+  )
+}
+
+/** The real path of `path`, or `path` itself when it cannot be resolved (an unreadable directory on the way). */
+async function realPathOf(path: string): Promise<string> {
+  try {
+    return await canonicalPath(path)
+  } catch {
+    return path
+  }
+}
+
+/** How an entry of the plugin folder list is judged: whether it is makina's own, and the snapshot it names. */
+interface EntryJudgement {
+  readonly ours: boolean
+  readonly snapshot: string | undefined
+}
+
+/**
+ * The judge of plugin folder entries for `paths`: an entry is makina's own when its real path is this checkout, a
+ * snapshot under the snapshot home, or another folder whose manifest names the same plugin (another clone, or a
+ * snapshot under another home), so the plugin is never listed twice. A relative entry is never makina's own.
+ */
+async function makinaEntryJudge(
+  paths: SnapshotPaths,
+): Promise<(entry: string) => Promise<EntryJudgement>> {
+  const [repository, snapshotHome, name] = await Promise.all([
+    realPathOf(paths.repository),
+    realPathOf(paths.snapshotHome),
+    pluginName(paths.repository),
+  ])
+  return async (entry) => {
+    const path = entryPath(entry)
+    if (path === undefined) {
+      return { ours: false, snapshot: undefined }
+    }
+    const real = await realPathOf(path)
+    const snapshot = snapshotOf(paths, real, snapshotHome)
+    const ours =
+      real === repository ||
+      snapshot !== undefined ||
+      (name !== undefined && (await pluginName(real)) === name)
+    return { ours, snapshot }
+  }
+}
+
+/**
+ * Marks each of `snapshots` as named as of now, which the prune's retention counts from: the new snapshot, and the
+ * ones a host loaded until this deploy replaced them. One without a marker is marked when it is a complete snapshot
+ * of the commit it is named after; any other has none to renew.
+ */
+async function renewSnapshots(paths: SnapshotPaths, snapshots: readonly string[]): Promise<void> {
+  const now = new Date()
+  await Promise.all(
+    snapshots.map(async (snapshot) => {
+      // A snapshot built before the marker existed is marked first when it is complete, so it has a time to renew.
+      if (!(await pathPresent(join(snapshot, COMPLETE_MARKER)))) {
+        await snapshotComplete(paths, snapshot, basename(snapshot)).catch(() => false)
+      }
+      await unlessAbsent(utimes(join(snapshot, COMPLETE_MARKER), now, now))
+    }),
+  )
+}
+
+export type { SnapshotPaths }
+export {
+  COMPLETE_MARKER,
+  makinaEntryJudge,
+  NODE_MODULES,
+  pruneSnapshots,
+  RETAINED_SNAPSHOT_MS,
+  realPathOf,
+  renewSnapshots,
+  STAGING_PREFIX,
+  snapshotComplete,
+  snapshotOf,
+}

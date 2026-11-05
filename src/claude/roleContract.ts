@@ -133,7 +133,7 @@ export interface RoleFlags {
   readonly allowedTools: readonly string[]
   /** Every built-in tool not allowed, taken from BUILT_IN_TOOLS. */
   readonly disallowedTools: readonly string[]
-  /** --settings content: the PreToolUse command hook only. */
+  /** --settings content: the PreToolUse command hook, no cross-session wake-ups and an empty plugin folder list. */
   readonly settings: Readonly<Record<string, unknown>>
   /** Read by the hook through the MAKINA_ROLE_RULES environment variable. */
   readonly rulesFile: Readonly<Record<string, unknown>>

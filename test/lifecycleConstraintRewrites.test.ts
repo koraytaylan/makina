@@ -5,7 +5,7 @@ import { checkoutSnapshot } from "../src/checkoutSnapshot.ts"
 import { runExecutionChecks } from "../src/executionWitness.ts"
 import { gitOk } from "../src/git.ts"
 import type { Gate } from "../src/types.ts"
-import { EXECUTABLE_MODE, removeFixtures } from "./execution.ts"
+import { EXECUTABLE_MODE, READ_WRITE_MODE, removeFixtures } from "./execution.ts"
 import {
   EXPECTED_EXECUTION_ROUTES,
   executionChecks,
@@ -14,7 +14,6 @@ import {
   LIFECYCLE_TEST_TIMEOUT_MS,
   lifecycleDirectories,
   manifest,
-  READ_WRITE_MODE,
   snapshotRepository,
 } from "./lifecycleFixtures.ts"
 

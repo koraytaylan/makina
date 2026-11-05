@@ -21,28 +21,25 @@ import {
 import {
   isAbsentPathError,
   isMissingFileError,
+  PERMISSION_MODULUS,
   PRIVATE_FILE_MODE,
   pathPresent,
   unlessAbsent,
   unlessMissing,
   writeFileAtomic,
 } from "../src/fsPath.ts"
-import { scratchDirectories } from "./execution.ts"
+import {
+  NO_ACCESS_MODE,
+  OWNER_ALL,
+  PERMISSION_BITS,
+  SHARED_FILE_MODE,
+  scratchDirectories,
+} from "./execution.ts"
 
 const scratch = scratchDirectories("makina-fs-path-")
 
 /** A byte bound generous enough that only the symbolic link, not its size, can fail a read. */
 const LINK_READ_BOUND_BYTES = 64
-/** Permission bits that deny every access to a directory's entries. */
-const NO_ACCESS_MODE = 0o000
-/** Permission bits that restore owner access for cleanup. */
-const OWNER_ACCESS_MODE = 0o700
-/** Group- and world-readable bits that a umask normally strips from a creation mode. */
-const SHARED_FILE_MODE = 0o664
-/** Every permission bit; a umask of this minus a mode leaves only that mode. */
-const PERMISSION_BITS = 0o777
-/** Dividing a stat mode by this leaves its permission bits as the remainder. */
-const PERMISSION_MODULUS = 0o1000
 
 /** A filesystem-shaped error carrying only `code`. */
 function codedError(code: string): NodeJS.ErrnoException {
@@ -76,7 +73,7 @@ test("pathPresent reports only a provably missing path as absent and rethrows ot
       await expect(pathPresent(join(locked, "child"))).rejects.toMatchObject({ code: "EACCES" })
     }
   } finally {
-    await chmod(locked, OWNER_ACCESS_MODE).catch(() => undefined)
+    await chmod(locked, OWNER_ALL).catch(() => undefined)
   }
 })
 

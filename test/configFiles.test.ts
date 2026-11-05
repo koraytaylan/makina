@@ -4,11 +4,11 @@ import { join } from "node:path"
 import {
   factoryConfigPath,
   loadFactoryConfig,
-  PERMISSION_MODULUS,
   parseFactoryConfig,
   readFactoryConfigText,
   writeFactoryConfigText,
 } from "../src/config.ts"
+import { PERMISSION_MODULUS } from "../src/fsPath.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-config-")

@@ -1,6 +1,5 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import process from "node:process"
 import { planBranchName } from "../src/checkpoint.ts"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
@@ -33,15 +32,6 @@ export const RUN_SAVED_MS = 61_000
 export const ACTIVITY_START_AGO_MS = 60_000
 
 export const ACTIVITY_LAST_AGO_MS = 1000
-
-/** No permission bits: reading fails with EACCES for any non-root owner. */
-export const NO_ACCESS_MODE = 0o000
-
-/** Restores a file's owner read access before cleanup. */
-export const FILE_MODE = 0o644
-
-/** Root bypasses permission bits, so EACCES fixtures cannot fail as root. */
-export const RUNS_AS_ROOT = process.getuid?.() === 0
 
 export async function writeCheckpoint(
   root: string,

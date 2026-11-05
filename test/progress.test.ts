@@ -2,8 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { slugDir } from "../src/checkpoint.ts"
-import { PERMISSION_MODULUS } from "../src/config.ts"
-import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
+import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import {
   clearFactoryActivity,
   estimateRemainingMs,

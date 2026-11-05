@@ -2,6 +2,7 @@ import { afterEach } from "bun:test"
 import { execFile } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
+import process from "node:process"
 import { buildDirectory, fixtureScratchRoot, removeBuildDirectory } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
 
@@ -13,8 +14,18 @@ const OCTAL = 8
 export const UNDELETABLE_ENTRIES = 0o500
 /** Owner read, write and execute. */
 export const OWNER_ALL = 0o700
+/** No permission bits: a file or directory any non-root owner can neither read nor search. */
+export const NO_ACCESS_MODE = 0o000
 /** Owner read/write/execute plus group and world read/execute: a runnable script or Git hook. */
 export const EXECUTABLE_MODE = 0o755
+/** Group- and world-readable bits that a umask normally strips from a creation mode. */
+export const SHARED_FILE_MODE = 0o664
+/** Owner read and write, everyone else read: the mode a new file gets under the common umask 022. */
+export const READ_WRITE_MODE = 0o644
+/** Root bypasses permission bits, so a fixture that relies on EACCES cannot fail as root. */
+export const RUNS_AS_ROOT = process.getuid?.() === 0
+/** Every permission bit; a umask of this minus a mode leaves only that mode. */
+export const PERMISSION_BITS = 0o777
 /** Shell command that pins an undeletable entry beside its checkout in the scratch directory. */
 export const LOCK_SCRATCH_COMMAND = `mkdir ../locked && touch ../locked/pinned.txt && chmod ${UNDELETABLE_ENTRIES.toString(OCTAL)} ../locked`
 

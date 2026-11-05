@@ -66,7 +66,6 @@ export const EXPECTED_EXECUTION_ROUTES = 3
 export const PREFLIGHT_EVIDENCE = 1
 export const FROZEN_ARTIFACT_BYTES = 600_000
 export const REGULAR_FILE_MODE = 0o10_0644
-export const READ_WRITE_MODE = 0o644
 /**
  * Git status setting (keys are case-insensitive) that, set to `no`, hides
  * untracked files from plain porcelain status; composed from words because the

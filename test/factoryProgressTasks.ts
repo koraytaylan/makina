@@ -3,12 +3,10 @@ import { chmod, readFile, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { planBranchName, registeredTask } from "../src/checkpoint.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
+import { NO_ACCESS_MODE, READ_WRITE_MODE, RUNS_AS_ROOT } from "./execution.ts"
 import {
   CLOCK_TICK_MS,
-  FILE_MODE,
   FIXTURE_BASE_OID,
-  NO_ACCESS_MODE,
-  RUNS_AS_ROOT,
   runModule,
   scratch,
   tasksModule,
@@ -56,7 +54,7 @@ export function registerUnreadablePacketTests(): void {
         expect(progress?.reason).toBeUndefined()
         expect(progress?.readError).toBe("could not read the plan files (permission denied)")
       } finally {
-        await chmod(packet, FILE_MODE).catch(() => undefined)
+        await chmod(packet, READ_WRITE_MODE).catch(() => undefined)
       }
     })
 
@@ -73,7 +71,7 @@ export function registerUnreadablePacketTests(): void {
         expect(progress).toMatchObject({ slug, phase: "running", completed: 0, total: 2 })
         expect(progress?.readError).toBe("could not read the plan files (permission denied)")
       } finally {
-        await chmod(packet, FILE_MODE).catch(() => undefined)
+        await chmod(packet, READ_WRITE_MODE).catch(() => undefined)
       }
     })
   })

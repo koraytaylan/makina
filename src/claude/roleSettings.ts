@@ -1,12 +1,14 @@
 /**
- * The Claude Code command line of one role: the PreToolUse hook settings that register the
- * enforcement hook, the loopback MCP config, and the flags assembled from a role's rules.
+ * The Claude Code command line of one role: the role's `--settings` (the PreToolUse enforcement
+ * hook, no cross-session wake-ups and an empty plugin folder list), the loopback MCP config, and
+ * the flags assembled from a role's rules.
  */
 
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { shellQuote } from "../execution.ts"
+import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../externalKeys.ts"
 import { canonicalPathSync } from "../fsCanonicalPath.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { inPathTree } from "../planPaths.ts"
@@ -52,10 +54,15 @@ function codeRootBunCommand(program: string, args: readonly string[] = []): stri
   return `cd ${shellQuote(PLUGIN_CODE_ROOT)} && ${shellQuote(process.execPath)} ${words}`
 }
 
-/** The PreToolUse command hook settings: one hook for every tool, run by this process's Bun from the code root. */
-function hookSettings(): Record<string, unknown> {
+/**
+ * A role's `--settings`: the PreToolUse command hook for every tool, run by this process's Bun from the code root,
+ * no cross-session wake-ups, and an empty plugin folder list, so no plugin folder of the user's (makina's own
+ * deployed snapshot among them) loads into the role.
+ */
+function roleSettingsContent(): Record<string, unknown> {
   const command = codeRootBunCommand(HOOK_PROGRAM)
   return {
+    env: { [CLAUDE_CODE_PLUGIN_DIRS_KEY]: "" },
     // A host message sent to a role must not wake it into an unsolicited turn.
     crossSessionInbound: CROSS_SESSION_INBOUND,
     hooks: {
@@ -147,7 +154,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
   return {
     allowedTools: allowed,
     disallowedTools: disallowed,
-    settings: hookSettings(),
+    settings: roleSettingsContent(),
     rulesFile: { ...rulesFile },
     mcpConfig: {
       mcpServers: {
