@@ -7,30 +7,80 @@ import { join } from "node:path"
 import { disposeInOrder, settleAll } from "../dispose.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../fsPath.ts"
-import { noop } from "../noop.ts"
 import { ROLE_CLEANUP_LABEL, type RoleProcess, type RoleSpec } from "./roleContract.ts"
 import { bridgeToolNamesOf } from "./roleRules.ts"
 import { refusal } from "./sessionErrors.ts"
 import type { ClaudeRoleRuntime, RoleSession } from "./sessionState.ts"
 import { hasExited, runningTurn } from "./sessionTranscript.ts"
 
+/** The refusal of a clear that meets a turn still running or starting after the grace. */
+const STILL_RUNNING_REFUSAL =
+  "a role session is still running its turn; interrupt it before clearing its environment"
+
+/**
+ * Waits a bounded grace for a turn still starting (sessionRoleStart.ts) to be sent or fail, then refuses while it
+ * still starts; a turn its start sent is then a running turn.
+ */
+async function settleStartingTurn(role: RoleSession): Promise<void> {
+  const { pending } = role
+  if (pending === undefined || pending.failure !== undefined) {
+    return
+  }
+  let settled = false
+  await Promise.race([
+    pending.settled.then(() => {
+      settled = true
+    }),
+    new Promise((resolve) => setTimeout(resolve, ROLE_CLOSE_GRACE_MS).unref()),
+  ])
+  if (!settled) {
+    throw new Error(asRefusal(STILL_RUNNING_REFUSAL))
+  }
+}
+
+/**
+ * Resolves once `work` settles, or rejects with the abort's reason when `signal` aborts first. Only the waiting
+ * stops: a supervisor start keeps running, and its own close is what cancels it.
+ */
+function unlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) {
+    return Promise.reject(signal.reason)
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => reject(signal.reason)
+    signal.addEventListener("abort", onAbort, { once: true })
+    work.then(
+      () => {
+        signal.removeEventListener("abort", onAbort)
+        resolve()
+      },
+      () => {
+        signal.removeEventListener("abort", onAbort)
+        resolve()
+      },
+    )
+  })
+}
+
 /**
  * The role's live process, or undefined when none is running. A process that just exited is awaited so
- * the supervisor's restart, if any, has run before the answer is read.
+ * the supervisor's restart, if any, has run before the answer is read; `signal` ends the waiting, so a
+ * cancelled turn never waits out a slow restart.
  */
 async function liveProcess(
   runtime: ClaudeRoleRuntime,
   role: RoleSession,
+  signal: AbortSignal,
 ): Promise<RoleProcess | undefined> {
   // A launch still starting, or a restart already launched after an exit, has no session id until its start
   // spawns, so every answer waits for the current start rather than returning a process that refuses turns.
-  await runtime.roles.startSettled(role.sessionId)
+  await unlessAborted(runtime.roles.startSettled(role.sessionId), signal)
   const current = runtime.roles.process(role.sessionId)
   if (current === undefined || !hasExited(current)) {
     return current
   }
-  await current.exited.catch(noop)
-  await runtime.roles.startSettled(role.sessionId)
+  await unlessAborted(current.exited, signal)
+  await unlessAborted(runtime.roles.startSettled(role.sessionId), signal)
   const relaunched = runtime.roles.process(role.sessionId)
   if (relaunched === undefined || hasExited(relaunched)) {
     return undefined
@@ -48,7 +98,7 @@ export async function ensureProcess(
   env: Readonly<Record<string, string>>,
   signal: AbortSignal,
 ): Promise<RoleProcess> {
-  const current = await liveProcess(runtime, role)
+  const current = await liveProcess(runtime, role, signal)
   if (current !== undefined) {
     return current
   }
@@ -87,8 +137,9 @@ export async function ensureProcess(
   return started
 }
 
-/** Waits a bounded grace for a running turn to settle, then refuses while it still runs. */
+/** Waits a bounded grace for a running or starting turn to settle, then refuses while it still runs. */
 export async function settleRunningTurn(role: RoleSession): Promise<void> {
+  await settleStartingTurn(role)
   const running = runningTurn(role)
   if (running === undefined) {
     return
@@ -98,12 +149,7 @@ export async function settleRunningTurn(role: RoleSession): Promise<void> {
   } catch (error) {
     // A turn that ended meanwhile (its process exited) no longer blocks the stop.
     if (runningTurn(role) !== undefined) {
-      throw new Error(
-        asRefusal(
-          "a role session is still running its turn; interrupt it before clearing its environment",
-        ),
-        { cause: error },
-      )
+      throw new Error(asRefusal(STILL_RUNNING_REFUSAL), { cause: error })
     }
   }
 }
@@ -134,6 +180,11 @@ export const ROLE_CLOSE_GRACE_MS = 5000
 export function closeRole(role: RoleSession): Promise<void> {
   return disposeInOrder(
     [
+      // A turn still starting is cancelled first, so its start closes the process it was starting.
+      () => {
+        role.pending?.controller.abort()
+        return role.pending?.settled ?? Promise.resolve()
+      },
       () => closeLiveProcesses(role),
       () => {
         role.bridge?.unregister(role.sessionId)

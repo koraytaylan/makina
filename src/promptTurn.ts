@@ -19,6 +19,7 @@ import {
   TURN_INTERRUPTED_MESSAGE,
 } from "./sessions.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
+import { SessionUndeliveredError } from "./sessionUndeliveredError.ts"
 import { newMessageTokens, totalTokens } from "./tokenUsage.ts"
 import { TransientError } from "./transientError.ts"
 import { readTurnMessages, type TurnContext } from "./turnObserve.ts"
@@ -132,6 +133,10 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     if (error instanceof SessionInterruptedError) {
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
       throw error
+    }
+    // A turn never delivered is admitted again on its retry, as a failed admission is.
+    if (error instanceof SessionUndeliveredError) {
+      state.submitted = false
     }
     if (attempt < options.retries) {
       return promptAttempt(context, attempt + 1)

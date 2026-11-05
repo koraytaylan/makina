@@ -176,7 +176,7 @@ async function startSession(session: Session, spec: RoleSpec, signal: AbortSigna
   // A writable tree that is the root, the home or protected state, or a name for a file of protected state that the
   // role could reach (a checkout name, or one in any writable tree), would let the role change or read that state,
   // so the start is refused here, after the record and transcript checks and before any state is written.
-  await requireSafeWritableTrees(spec)
+  await requireSafeWritableTrees(spec, signal)
   await mkdir(spec.stateDir, { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
   const paths = stateFiles(spec.stateDir)
   await writeFileAtomic(paths.mcp, JSON.stringify(flags.mcpConfig), { mode: PRIVATE_FILE_MODE })

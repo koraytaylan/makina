@@ -27,6 +27,7 @@ function supervisorWith(closeError: Error | undefined): {
     start: () => Promise.resolve(),
     process: () => undefined,
     startSettled: () => Promise.resolve(),
+    startedProcess: () => undefined,
     handles: () => [],
     end: () => {
       if (closeError === undefined) {
@@ -71,6 +72,7 @@ async function roleWithState(
     stateDir,
     roles: supervisor,
     admissions: [],
+    pending: undefined,
   }
   const context = { roles: new Map([[SESSION_ID, role]]) } as unknown as SessionContext
   return { context, stateDir }

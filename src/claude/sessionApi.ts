@@ -140,6 +140,7 @@ async function createSession(context: SessionContext, input: SessionSpec): Promi
     stateDir: undefined,
     roles: undefined,
     admissions: [],
+    pending: undefined,
   })
   return { id: sessionId }
 }

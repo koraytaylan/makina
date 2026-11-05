@@ -37,6 +37,8 @@ export interface ClaudeRoleRuntime {
   readonly mainFacts: () => MainSessionFacts | undefined
   /** Queues one payload for the mod's bridge poll; throws when the queue refuses it. */
   readonly publish: (payload: HostRequestPayload) => void
+  /** How long an admission waits for its role's process to start; absent means a third of the request deadline. */
+  readonly admissionStartWaitMs?: number
 }
 
 /** The main session this engine answers for and the directory it reports. */
@@ -73,6 +75,27 @@ export interface RoleReservation {
   readonly rules: readonly PermissionRule[]
 }
 
+/**
+ * A turn admitted while its role's process is still starting. The start (the link check, the spawn and the
+ * initialize handshake) runs here rather than inside the admission request, so its own bounds govern it and the
+ * host's request deadline does not. It settles once the turn is sent (it then becomes an admission) or the start
+ * failed; a failure stays recorded until the turn's wait reads it.
+ */
+export interface PendingStart {
+  readonly id: string
+  readonly controller: AbortController
+  settled: Promise<void>
+  /** Set when the start failed; the turn's wait reports it. */
+  failure: unknown
+  /** Set when an interrupt cancelled the start, so the turn's wait reports an interrupted turn. */
+  interrupted: boolean
+  /**
+   * Set once the process started and the turn is being written: an interrupt then reaches the process as for any
+   * sent turn, rather than aborting the write, which would kill a healthy process.
+   */
+  sending: boolean
+}
+
 export interface RoleSession extends RoleReservation {
   readonly sessionId: string
   environment: Readonly<Record<string, string>> | undefined
@@ -82,6 +105,8 @@ export interface RoleSession extends RoleReservation {
   /** The supervisor that launched this role's processes, once one has started it. */
   roles: RoleSupervisor | undefined
   readonly admissions: TurnAdmission[]
+  /** The turn admitted while the role's process starts, until it is sent or its failure is read. */
+  pending: PendingStart | undefined
 }
 
 export function requireTitle(value: unknown): string {

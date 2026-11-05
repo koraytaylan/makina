@@ -10,7 +10,7 @@ import { type Confinement, roleConfinement } from "../roleConfinement.ts"
 import { SessionLostError } from "../sessionLostError.ts"
 import type { SessionSpec } from "../sessionShapes.ts"
 import type { PromptInput } from "../sessions.ts"
-import { ROLE_CLEANUP_LABEL } from "./roleContract.ts"
+import { ROLE_CLEANUP_LABEL, type RoleProcess } from "./roleContract.ts"
 import { parseRules } from "./roleRules.ts"
 import { refusal } from "./sessionErrors.ts"
 import {
@@ -21,10 +21,16 @@ import {
 import {
   closeLiveProcesses,
   closeRole,
-  ensureProcess,
   removeStateDirectory,
   settleRunningTurn,
 } from "./sessionRoleProcess.ts"
+import {
+  admitStartingTurn,
+  awaitPendingStart,
+  cancelPendingStart,
+  dropFailedStart,
+  startingTurn,
+} from "./sessionRoleStart.ts"
 import {
   type ClaudeRoleRuntime,
   type EnvironmentInput,
@@ -46,6 +52,18 @@ async function confinementOf(directory: string): Promise<Confinement> {
       { cause: error },
     )
   }
+}
+
+/**
+ * The role's process when it passed its whole start and has not exited, read without waiting on a start or a
+ * restart; a process still in its handshake is not started, so a turn never reaches it before its checks pass.
+ */
+function startedProcess(runtime: ClaudeRoleRuntime, role: RoleSession): RoleProcess | undefined {
+  const process = runtime.roles.startedProcess(role.sessionId)
+  if (process === undefined || hasExited(process)) {
+    return
+  }
+  return process
 }
 
 /** Validates a create input completely, so a refusal reserves nothing. */
@@ -71,8 +89,10 @@ export async function reserveRole(input: SessionSpec): Promise<RoleReservation> 
 }
 
 /**
- * Admits one turn. A repeated admission of a confirmed id is a no-op, so a retry never resubmits
- * work; a new turn is refused while the role's last turn is still running, and needs the role's environment.
+ * Admits one turn. A repeated admission of a confirmed or starting id is a no-op, so a retry never resubmits
+ * work; a new turn is refused while the role's last turn is still running or starting, and needs the role's
+ * environment. A role with a live process is sent the turn at once; otherwise its process starts, and a start
+ * slower than the admission window keeps running behind the admitted turn (sessionRoleStart.ts).
  */
 export async function promptRole(
   runtime: ClaudeRoleRuntime,
@@ -81,20 +101,26 @@ export async function promptRole(
   signal: AbortSignal,
 ): Promise<{ id: string }> {
   const admissionId = input.id ?? `msg_${randomUUID()}`
-  if (role.admissions.some((admission) => admission.id === admissionId)) {
+  if (
+    role.admissions.some((admission) => admission.id === admissionId) ||
+    startingTurn(role)?.id === admissionId
+  ) {
     return { id: admissionId }
   }
-  if (runningTurn(role) !== undefined) {
+  if (runningTurn(role) !== undefined || startingTurn(role) !== undefined) {
     throw refusal("a role session is still running a turn; prompt it after the turn settles")
   }
   const env = role.environment
   if (env === undefined) {
     throw refusal("a role session has no environment; set it before prompting the role")
   }
-  const process = await ensureProcess(runtime, role, env, signal)
-  // A stop that landed while the process started cancels this prompt before its turn is written.
-  if (signal.aborted) {
-    throw signal.reason
+  // A failed start no wait read belongs to a turn the core abandoned; it must never fail this one.
+  dropFailedStart(role)
+  const process = startedProcess(runtime, role)
+  if (process === undefined) {
+    // No started process: a first start, or a restart still in flight, runs under the admission window.
+    await admitStartingTurn(runtime, role, { id: admissionId, text: input.text, env }, signal)
+    return { id: admissionId }
   }
   const start = allEvents(role).length
   await process.send(admissionId, input.text, signal)
@@ -102,8 +128,13 @@ export async function promptRole(
   return { id: admissionId }
 }
 
-/** Waits for the last admission's turn; a process that exits first loses the turn, which the core retries in a fresh session. */
+/**
+ * Waits for the last admission's turn, starting with its process's start when the turn was admitted while the
+ * process started; a process that exits first, or fails to start, loses the turn, which the core retries in a
+ * fresh session.
+ */
 export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<void> {
+  await awaitPendingStart(role, signal)
   const admission = role.admissions.at(-1)
   if (admission === undefined) {
     return
@@ -121,16 +152,21 @@ export async function waitRole(role: RoleSession, signal: AbortSignal): Promise<
 }
 
 /**
- * Interrupts the live turn; a role with no live process has no turn to interrupt. A launch whose start
- * failed before its process was started has no session id and is no longer supervised, so it has no turn
- * either. A start still in flight stays supervised, so its interrupt reaches the process and is refused.
+ * Interrupts the live turn; a role with no live process has no turn to interrupt. A launch that has not passed its
+ * whole start (a start still in flight or in its handshake, a restart, a start that failed, a closing role) has no
+ * turn either, since a turn is only sent to a started process, so it is not interrupted. A turn admitted while its
+ * process starts has nothing to interrupt yet: its start is cancelled instead, and the turn reports as interrupted;
+ * once its process started and the turn is being sent, the process is interrupted as for any sent turn.
  */
 export async function interruptRoleTurn(role: RoleSession, signal: AbortSignal): Promise<void> {
+  if (cancelPendingStart(role)) {
+    return
+  }
   const process = processesOf(role).at(-1)
   if (process === undefined || hasExited(process)) {
     return
   }
-  if (process.sessionId === "" && role.roles?.process(role.sessionId) !== process) {
+  if (role.roles?.startedProcess(role.sessionId) !== process) {
     return
   }
   await process.interrupt(signal)

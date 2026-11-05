@@ -6,6 +6,7 @@ import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { errorMessage } from "../src/errorMessage.ts"
+import { TURN_INTERRUPTED_MESSAGE } from "../src/sessions.ts"
 import { failureOf, POLL } from "./claudeRoleLifecycleFixtures.ts"
 import {
   boundSession,
@@ -55,7 +56,7 @@ test("interrupt is a no-op for a role whose start failed before its process was 
   expect(h.processes[0]?.interruptCalls).toBe(0)
 })
 
-test("interrupt reaches a role whose process is still starting", async () => {
+test("an interrupt of a role whose process is still starting cancels the start, and its turn reports as interrupted", async () => {
   const { h, directory, api } = await boundSession(scratch)
   const sessionId = await environmentedRole(api, directory)
   let openStart: () => void = () => undefined
@@ -67,9 +68,10 @@ test("interrupt reaches a role whose process is still starting", async () => {
   const prompting = api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })
   await pollUntil(() => h.processes.length === 1, POLL)
   await api.interrupt?.({ [SESSION_ID_FIELD]: sessionId, resume: false })
-  expect(h.processes[0]?.interruptCalls).toBe(1)
+  // The starting process would refuse an interrupt, so the start is cancelled instead of interrupted.
+  expect(h.processes[0]?.interruptCalls).toBe(0)
   openStart()
-  await prompting
+  await expect(prompting).rejects.toThrow(TURN_INTERRUPTED_MESSAGE)
 })
 
 test(

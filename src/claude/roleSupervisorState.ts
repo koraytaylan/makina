@@ -16,6 +16,8 @@ interface RoleSupervisorOptions {
 interface Launch {
   readonly handle: RoleProcess
   readonly started: Promise<void>
+  /** Set once `started` resolved: the process passed its whole start, handshake included. */
+  hasStarted: boolean
 }
 
 /**
@@ -72,7 +74,14 @@ function launchRole(
   const launches = records.get(spec.sessionId) ?? []
   launches.push(handle)
   records.set(spec.sessionId, launches)
-  return { handle, started: handle.start(spec, signal) }
+  const launch: Launch = { handle, started: handle.start(spec, signal), hasStarted: false }
+  launch.started.then(
+    () => {
+      launch.hasStarted = true
+    },
+    () => undefined,
+  )
+  return launch
 }
 
 export type {

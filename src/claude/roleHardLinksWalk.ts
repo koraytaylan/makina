@@ -18,6 +18,8 @@ const MAX_CONCURRENT_STATS = 32
 interface WalkBudget {
   walked: number
   readonly limit: number
+  /** Aborts the walk between directories, so a cancelled start never waits out a whole walk. */
+  readonly signal?: AbortSignal
 }
 
 /**
@@ -67,6 +69,7 @@ interface ScanContext {
  */
 async function scanDirectory(dir: string, scan: ScanContext): Promise<void> {
   const entries = await unlessMissing(readdir(dir, { withFileTypes: true }), [] as Dirent[])
+  scan.budget.signal?.throwIfAborted()
   scan.budget.walked += entries.length
   if (scan.budget.walked > scan.budget.limit) {
     throw new Error(`the trees hold more than ${scan.budget.limit} entries`)

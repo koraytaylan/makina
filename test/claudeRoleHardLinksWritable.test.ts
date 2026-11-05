@@ -202,3 +202,19 @@ test("a planning checkout's file with a second name in a writable tree still ref
   expect(refusal).toContain(join(checkout, "plan-copy.md"))
   expect(refusal).toContain("is a second name for a protected file")
 })
+
+test("an aborted walk rejects with the abort's reason, never as an unchecked tree or a clear one", async () => {
+  const { base, checkout, state, secret } = await layout()
+  await link(secret, join(base, "token-elsewhere"))
+  const controller = new AbortController()
+  const reason = new Error("start cancelled")
+  controller.abort(reason)
+  const rejection = await hardLinkRefusal(
+    checkOf(checkout, { protectedPaths: [state], stateTrees: [state] }),
+    controller.signal,
+  ).then(
+    () => undefined,
+    (error: unknown) => error,
+  )
+  expect(rejection).toBe(reason)
+})

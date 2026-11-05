@@ -71,10 +71,10 @@ async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
  * state or for its plugin code, or a file of role state has a name the check cannot see (roleHardLinks.ts). The check
  * reads only the trees, so a refused start writes nothing.
  */
-async function requireSafeWritableTrees(spec: RoleSpec): Promise<void> {
+async function requireSafeWritableTrees(spec: RoleSpec, signal: AbortSignal): Promise<void> {
   const check = await linkCheckOf(spec)
   const home = await canonicalPath(spec.env.HOME || homedir())
-  const refusal = writableTreeRefusal(check, home) ?? (await hardLinkRefusal(check))
+  const refusal = writableTreeRefusal(check, home) ?? (await hardLinkRefusal(check, signal))
   if (refusal !== undefined) {
     throw new Error(refusal)
   }

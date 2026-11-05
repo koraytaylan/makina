@@ -41,6 +41,11 @@ interface RoleSupervisor {
   readonly process: (sessionId: string) => RoleProcess | undefined
   /** Settles once the role's current launch has started or failed to start; resolves at once when the role is not tracked. */
   readonly startSettled: (sessionId: string) => Promise<void>
+  /**
+   * The role's live process once its current launch passed its whole start (a process whose session id is set may
+   * still be in its initialize handshake); undefined while it starts, restarts, closes or is not tracked.
+   */
+  readonly startedProcess: (sessionId: string) => RoleProcess | undefined
   /** Every process the role has launched since it was forgotten, oldest first. */
   readonly handles: (sessionId: string) => readonly RoleProcess[]
   /** Ends a tracked role without a restart: its process is closed within the grace, then killed. */
@@ -113,6 +118,13 @@ function createRoleSupervisor(options: RoleSupervisorOptions): RoleSupervisor {
       return role.launch.handle
     },
     startSettled: (sessionId) => settleStart(live, sessionId),
+    startedProcess: (sessionId) => {
+      const role = live.get(sessionId)
+      if (role === undefined || role.state !== "running" || !role.launch.hasStarted) {
+        return
+      }
+      return role.launch.handle
+    },
     handles: (sessionId) => records.get(sessionId) ?? [],
     end: (sessionId) => {
       const role = live.get(sessionId)

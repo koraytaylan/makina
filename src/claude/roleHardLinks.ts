@@ -221,8 +221,15 @@ function linkVerdict(files: ReadonlyMap<string, ProtectedFile>): string | undefi
 }
 
 /** The refusal the check gives, or undefined when the start may proceed. */
-async function linkRefusal(check: LinkCheck): Promise<string | undefined> {
-  const budget: WalkBudget = { walked: 0, limit: check.maxEntries ?? MAX_LINK_CHECK_ENTRIES }
+async function linkRefusal(
+  check: LinkCheck,
+  signal: AbortSignal | undefined,
+): Promise<string | undefined> {
+  const budget: WalkBudget = {
+    walked: 0,
+    limit: check.maxEntries ?? MAX_LINK_CHECK_ENTRIES,
+    signal,
+  }
   const roots = await protectedRoots(check.protectedPaths)
   const exposed = [
     ...check.roleTrees,
@@ -247,10 +254,17 @@ async function linkRefusal(check: LinkCheck): Promise<string | undefined> {
  * completed (an unreadable tree, or more entries than the bound) refuses the start as unchecked, plainly, and never
  * reads as clear.
  */
-export async function hardLinkRefusal(check: LinkCheck): Promise<string | undefined> {
+export async function hardLinkRefusal(
+  check: LinkCheck,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
   try {
-    return await linkRefusal(check)
+    return await linkRefusal(check, signal)
   } catch (error) {
+    // A cancelled start is not an unchecked tree: the abort propagates as the start's own cancellation.
+    if (signal?.aborted) {
+      throw signal.reason
+    }
     throw new Error(
       asRefusal(
         `the role's hard links could not be checked, so the role does not start: ${errorMessage(error)}`,

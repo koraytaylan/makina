@@ -45,11 +45,24 @@ class FakeRoleProcess implements RoleProcess {
     })
   }
 
-  start(spec: RoleSpec): Promise<void> {
+  /** Like the real process, a start whose signal is aborted, or aborts while it waits, rejects with the abort's reason. */
+  start(spec: RoleSpec, signal?: AbortSignal): Promise<void> {
     if (this.failStart !== undefined) {
       return Promise.reject(this.failStart)
     }
-    return (this.startGate ?? Promise.resolve()).then(() => {
+    if (signal?.aborted) {
+      return Promise.reject(signal.reason)
+    }
+    // Like the real process, the session id is set when the process spawns, before its handshake settles.
+    this.sessionId = spec.sessionId
+    const gate = this.startGate ?? Promise.resolve()
+    const aborted = new Promise<never>((_resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason)
+      }
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true })
+    })
+    return Promise.race([gate, aborted]).then(() => {
       this.sessionId = spec.sessionId
       this.started.push(spec)
     })
@@ -122,8 +135,12 @@ class FakeRoleProcess implements RoleProcess {
     }
   }
 
+  /** Like the real process, an interrupt of a process whose start has not spawned it is refused. */
   interrupt(): Promise<void> {
     this.interruptCalls += 1
+    if (this.started.length === 0) {
+      return Promise.reject(new Error(asRefusal("role process has not been started")))
+    }
     return Promise.resolve()
   }
 
