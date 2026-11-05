@@ -1,9 +1,9 @@
 import { mock, spyOn } from "bun:test"
 import { TextRenderable } from "@opentui/core"
 import { registeredTask } from "../src/checkpoint.ts"
+import type { TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { DASHBOARD_TIMELINE_SELECTED_ID } from "../src/dashboardLayout.ts"
 import { MODEL_ID_KEY, PROVIDER_ID_KEY } from "../src/externalKeys.ts"
-import type { TaskCheckpoint } from "../src/types.ts"
 import { required } from "./required.ts"
 
 import {

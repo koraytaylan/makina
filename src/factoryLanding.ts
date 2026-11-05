@@ -1,4 +1,5 @@
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { removeBuildDirectory } from "./execution.ts"
 import { publishProgress } from "./factoryActivity.ts"
@@ -12,7 +13,7 @@ import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { integrationChecks } from "./planChecks.ts"
-import type { Checkpoint, Task } from "./types.ts"
+import type { Task } from "./types.ts"
 
 /**
  * Require the plan branch tip and the integration checkout's HEAD to be

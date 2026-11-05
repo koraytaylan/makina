@@ -12,7 +12,7 @@ import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/ses
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import { asRefusal, errorMessage } from "../src/errorMessage.ts"
 import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
-import { okOrThrow } from "./claudeBridgeHarness.ts"
+import { okOrThrow } from "./claudeBridgeQueueHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 import { harness } from "./claudeSessionApiHarness.ts"
 import { scratchDirectories } from "./execution.ts"

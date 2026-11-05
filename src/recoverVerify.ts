@@ -1,6 +1,7 @@
 /** The read-only continuation proof that a repaired saved run is ready to resume. */
 import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { currentBranch, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
@@ -10,7 +11,6 @@ import { planDirPath } from "./planPaths.ts"
 import { approvedPlanRef, planRecordIntegrityIssues } from "./planRecord.ts"
 import { assertNoGitOperation, checkoutsCurrent, recoverablePhase } from "./recoverOwnership.ts"
 import { ownedIntegration, recoveryCheckouts } from "./recoveryCheckouts.ts"
-import type { Checkpoint } from "./types.ts"
 
 /** Read-only acceptance proof: a saved interrupted run must be ready to resume, not merely documented. */
 async function verifyFactoryRunRecovery(root: string, slug: string): Promise<void> {

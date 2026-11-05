@@ -1,20 +1,11 @@
+import type { Checkpoint, IntegrationProgress, TaskCheckpoint } from "./checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
-import type {
-  Checkpoint,
-  FactoryConfig,
-  Finding,
-  IntegrationProgress,
-  Plan,
-  Task,
-  TaskCheckpoint,
-  TaskStatus,
-  ToolCalling,
-} from "./types.ts"
+import type { FactoryConfig, Finding, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
 interface FactoryDeps {

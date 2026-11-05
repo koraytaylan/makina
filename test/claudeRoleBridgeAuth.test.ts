@@ -13,7 +13,7 @@ import {
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import { findSequentially, forEachSequentially } from "../src/sequential.ts"
-import { AWAIT_MS } from "./claudeBridgeHarness.ts"
+import { AWAIT_MS } from "./claudeBridgeQueueHarness.ts"
 import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
   type Call,

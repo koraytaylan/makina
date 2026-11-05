@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { basename, join } from "node:path"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
@@ -19,7 +20,7 @@ import { progressDocument, taskPacketDocument } from "./planRecordDocuments.ts"
 import { repairedPlanDocument } from "./planRecordRepair.ts"
 import { normalizeTaskStatus, packetFilenameId } from "./planStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Checkpoint, Plan, Task } from "./types.ts"
+import type { Plan, Task } from "./types.ts"
 
 /** A scoped factory repair; no completion roll-up is written before integration acceptance. */
 interface RunPlanRepair {

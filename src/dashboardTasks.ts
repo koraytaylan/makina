@@ -1,3 +1,4 @@
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { readPlanFiles } from "./dashboardFiles.ts"
 import { taskElapsedMs } from "./dashboardRun.ts"
@@ -7,7 +8,7 @@ import { readFrontmatter } from "./planFrontmatter.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { normalizeTaskStatus } from "./planStatus.ts"
 import { totalTokens } from "./tokenUsage.ts"
-import type { Checkpoint, TaskCheckpoint, TaskStatus } from "./types.ts"
+import type { TaskStatus } from "./types.ts"
 
 /**
  * The packet file name of a direct `tasks/<file>.md` path, matched exactly as the

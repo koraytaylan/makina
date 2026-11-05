@@ -1,6 +1,7 @@
 import { mock } from "bun:test"
 import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 import {
   INVOKING_SESSION_ID_KEY,
   MODEL_ID_KEY,
@@ -10,7 +11,7 @@ import {
 } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
 import { registerMakinaDashboard } from "../src/opencode/tuiDashboardRegister.tsx"
-import { type Checkpoint, DEFAULT_BASE_BRANCH } from "../src/types.ts"
+import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
 import { root, SLUG } from "./tuiDashboardHarness.tsx"
 import { FIXTURE_BASE_OID } from "./tuiDashboardHelpers1.tsx"
 

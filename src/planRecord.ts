@@ -1,4 +1,6 @@
 /** Host-owned plan-record guard: restore and verify the plan documents a run must not rewrite. */
+
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { gitOk } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import { treeEntries } from "./gitTree.ts"
@@ -6,7 +8,7 @@ import { PLAN_DOCUMENTS, planRecordRelPath, taskPacketRelPath } from "./planPath
 import { documentKind, maskPlanDocument, progressDocument } from "./planRecordDocuments.ts"
 import { statusRecordPreserved } from "./planRecordRepair.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Checkpoint, Plan, Task } from "./types.ts"
+import type { Plan, Task } from "./types.ts"
 
 /** The latest authorized plan revision; runs without an amendment use the saved base. */
 function approvedPlanRef(checkpoint: Pick<Checkpoint, "base" | "planApproved">): string {

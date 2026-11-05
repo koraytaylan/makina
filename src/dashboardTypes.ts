@@ -1,6 +1,6 @@
+import type { Checkpoint } from "./checkpointTypes.ts"
 import type { WaveTask } from "./dashboardWaveTypes.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
-import type { Checkpoint } from "./types.ts"
 
 /**
  * Tolerant task display record; unknown status keeps malformed or historical

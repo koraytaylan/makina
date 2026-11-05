@@ -19,16 +19,15 @@ import { pathPresent } from "../src/fsPath.ts"
 import { repositoryRoot } from "../src/gitRepository.ts"
 import { repositoryIdentity } from "../src/stateHome.ts"
 import {
-  answerDialog,
   command,
   commandRunHandler,
-  DISMISSED,
   inSession,
   passThrough,
   repository,
   type TurnStartHandler,
   textOf,
 } from "./claudeBridgeHarness.ts"
+import { answerDialog, DISMISSED } from "./claudeModUiHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"

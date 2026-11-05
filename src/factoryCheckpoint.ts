@@ -1,9 +1,9 @@
 import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { pathPresent } from "./fsPath.ts"
 import { branchExists, branchHead } from "./gitRepository.ts"
-import type { Checkpoint } from "./types.ts"
 
 /**
  * Whether the local settings migration may commit on the base: only before a

@@ -1,4 +1,5 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { resolvedRoleModel } from "./factoryContext.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, IntegrationRoundOptions } from "./factoryTypes.ts"
@@ -9,7 +10,7 @@ import type { IntegrationDecision, IntegrationReviewRequest } from "./integratio
 import { integrationVerdict } from "./integrationVerdict.ts"
 import { collectInstructionFiles, type InstructionFiles } from "./promptsInstructions.ts"
 import { integrationBriefPacket } from "./promptsIntegration.ts"
-import type { Checkpoint, Finding, Plan } from "./types.ts"
+import type { Finding, Plan } from "./types.ts"
 
 /** A read-only integration reviewer changed its isolated review checkout or the pinned checkout. */
 class IntegrationReviewChangedError extends Error {

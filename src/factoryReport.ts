@@ -1,6 +1,7 @@
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { implementInvocation } from "./permissions.ts"
 import { PLAN_STATUS_DOCUMENT } from "./planPaths.ts"
-import type { Checkpoint, Plan } from "./types.ts"
+import type { Plan } from "./types.ts"
 import { type Finding, NON_BLOCKING_SEVERITY, type ToolCalling } from "./types.ts"
 
 const WHITESPACE_RUN_PATTERN = /\s+/gu

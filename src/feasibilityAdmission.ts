@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { BASE_BRANCH_CONFIG_KEY } from "./commandText.ts"
 import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { runExecutionChecks, WITNESS_SCOPE } from "./executionWitness.ts"
@@ -17,7 +18,7 @@ import { juniorTaskIssues } from "./planTaskGrain.ts"
 import { verifiedExecutionBaseline } from "./recoverAdmission.ts"
 import type { ModelGrammar } from "./sessionShapes.ts"
 import { planStatusError } from "./statusDependencies.ts"
-import type { Checkpoint, FactoryConfig, Plan, Task } from "./types.ts"
+import type { FactoryConfig, Plan, Task } from "./types.ts"
 
 /**
  * Tagged admission outcome; thrown errors remain proof or record failures. A

@@ -1,5 +1,6 @@
 /** Ownership, cleanliness and landing checks of the checkouts a saved run owns, shared by recovery, admission and preservation. */
 import { integrationCheckout, taskCheckout } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { pathPresent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
 import {
@@ -17,7 +18,7 @@ import { listWorktrees, parseWorktreeListing } from "./gitWorktree.ts"
 import { integrationEditsFingerprint } from "./integrationEdits.ts"
 import { planRecordDir } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Checkpoint, Plan, Task } from "./types.ts"
+import type { Plan, Task } from "./types.ts"
 
 type CheckoutPath = Pick<RecoveryCheckout, "path" | "branch">
 

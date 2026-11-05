@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
@@ -7,7 +8,7 @@ import { currentBranch, isAncestor, revParse } from "./gitRepository.ts"
 import { withFrontmatter } from "./planFrontmatter.ts"
 import { taskPacketRelPath } from "./planPaths.ts"
 import { repairRunPlanRecord } from "./repair.ts"
-import type { Checkpoint, FactoryConfig, FactoryModels, Plan, Task } from "./types.ts"
+import type { FactoryConfig, FactoryModels, Plan, Task } from "./types.ts"
 
 /** Name a checkout's branch, or its detached HEAD (an empty branch name), for a refusal. */
 function branchLabel(branch: string): string {

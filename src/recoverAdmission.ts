@@ -1,6 +1,7 @@
 /** Read-only admission of a saved run's resume and the execution baseline a readiness proof judges. */
 import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { pathPresent } from "./fsPath.ts"
 import { revParse } from "./gitRepository.ts"
 import { commitTree } from "./gitTree.ts"
@@ -21,7 +22,7 @@ import {
 } from "./recoverOwnership.ts"
 import { recoveryContext, recoveryTree } from "./recoveryTree.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Checkpoint, FactoryConfig, Plan } from "./types.ts"
+import type { FactoryConfig, Plan } from "./types.ts"
 
 /**
  * What ordinary-resume admission loaded and proved, reusable within one admission pass; callers

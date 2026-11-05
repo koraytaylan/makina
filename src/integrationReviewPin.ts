@@ -1,5 +1,6 @@
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { IntegrationProgress } from "./checkpointTypes.ts"
 import { compactFindings } from "./factoryFindings.ts"
 import type { IntegrationRoundOptions } from "./factoryTypes.ts"
 import { revParse } from "./gitRepository.ts"
@@ -12,7 +13,6 @@ import {
 } from "./integrationDelta.ts"
 import type { CheckedVerdict } from "./integrationGates.ts"
 import type { IntegrationReviewVerdict } from "./integrationReviewTypes.ts"
-import type { IntegrationProgress } from "./types.ts"
 
 /** The committed integration head a review round pins, with its review range. */
 interface PinnedReview {

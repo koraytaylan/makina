@@ -1,4 +1,5 @@
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint, IntegrationProgress } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { MAX_ROLE_SESSION_RECOVERIES } from "./factoryRoleSessions.ts"
 import { runStopRequested, stopCause } from "./factoryStop.ts"
@@ -7,7 +8,6 @@ import { shortOid } from "./git.ts"
 import { integrationReviewRound } from "./integrationRound.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { isSessionLostError } from "./sessionFailure.ts"
-import type { Checkpoint, IntegrationProgress } from "./types.ts"
 
 /** Productive integration rounds beyond the configured no-progress cap remain bounded by this factor. */
 const INTEGRATION_ROUND_CEILING_FACTOR = 4

@@ -259,7 +259,8 @@ reviewers must check these manually:
   `test/pluginHooks.ts`, `test/planFixture.ts`, `test/repairHarness.ts` (with
   `test/repairSessionHarness.ts` and `test/pluginSessionsFixture.ts`),
   `test/developerReport.ts`, `test/taskModel.ts`, `test/moveEvents.ts`, the engine
-  harnesses `test/claudeBridgeHarness.ts`, `test/claudeLifecycleFixtures.ts`,
+  harnesses `test/claudeBridgeHarness.ts` (with `test/claudeBridgeQueueHarness.ts` and
+  `test/claudeModUiHarness.ts`), `test/claudeLifecycleFixtures.ts`,
   `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process
   harnesses `test/claudeRoleHarness.ts`, `test/claudeRoleBridgeHarness.ts`,
   `test/claudeRoleLifecycleFixtures.ts`, `test/claudeRoleProcessHarness.ts`,

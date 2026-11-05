@@ -2,8 +2,8 @@ import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { planBranchName } from "../src/checkpoint.ts"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
-import type { Checkpoint } from "../src/types.ts"
 import { scratchDirectories } from "./execution.ts"
 
 export const scratch = scratchDirectories("makina-progress-")

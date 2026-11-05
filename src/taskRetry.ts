@@ -1,5 +1,6 @@
 /** Routes failed implementation: architect escalation, failure diagnosis and the developer, architect and takeover retry budgets. */
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { DeveloperFailure, TaskCheckpoint } from "./checkpointTypes.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
@@ -17,7 +18,6 @@ import {
   terminalTaskProgress,
 } from "./taskRunState.ts"
 import { enterTaskStage, implementationRole, type WorkerReroute } from "./taskWorker.ts"
-import type { DeveloperFailure, TaskCheckpoint } from "./types.ts"
 
 /**
  * Correction passes a takeover architect gets after any failed attempt, whether

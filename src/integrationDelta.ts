@@ -1,4 +1,5 @@
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { IntegrationProgress } from "./checkpointTypes.ts"
 import { publishProgress } from "./factoryActivity.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
 import { blockingFindings, compactFindings } from "./factoryFindings.ts"
@@ -19,7 +20,7 @@ import {
   judgeIntegrationScope,
 } from "./integrationScope.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import type { Finding, IntegrationProgress, Verdict } from "./types.ts"
+import type { Finding, Verdict } from "./types.ts"
 
 /**
  * Whether an incremental delta verdict may proceed to the fresh bounded

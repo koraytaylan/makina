@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test"
 import { realpath } from "node:fs/promises"
+import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import {
   MAX_TOOLCHAIN_AMENDMENTS,
   refundToolchainAmendment,
 } from "../src/planAmendmentEscalation.ts"
-import type { Checkpoint, Plan, TaskCheckpoint } from "../src/types.ts"
+import type { Plan } from "../src/types.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 

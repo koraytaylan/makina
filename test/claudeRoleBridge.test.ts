@@ -6,7 +6,7 @@ import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { ROLE_HTTP_STATUS } from "../src/claude/roleBridge.ts"
 import type { RoleToolInvoker } from "../src/claude/roleContract.ts"
 import { mapSequentially } from "../src/sequential.ts"
-import { AWAIT_MS } from "./claudeBridgeHarness.ts"
+import { AWAIT_MS } from "./claudeBridgeQueueHarness.ts"
 import { POLL_ATTEMPTS, POLL_INTERVAL_MS } from "./claudeMcpHarness.ts"
 import {
   advertisedNames,

@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import type { Checkpoint } from "../src/types.ts"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 
 export const OLD_LOCK_TIME = new Date(0)
 export const NONEXISTENT_PID = 2_147_483_647

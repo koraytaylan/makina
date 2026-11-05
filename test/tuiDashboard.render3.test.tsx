@@ -1,9 +1,10 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { truncateLabel } from "../src/dashboardWaveLabels.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
-import { type Checkpoint, DEFAULT_BASE_BRANCH } from "../src/types.ts"
+import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
 import {
   addPlan,
   disposeDashboardHarness,

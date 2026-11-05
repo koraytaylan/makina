@@ -1,8 +1,9 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
-import { type Checkpoint, DEFAULT_BASE_BRANCH } from "../src/types.ts"
+import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
 import {
   addPlan,
   disposeDashboardHarness,

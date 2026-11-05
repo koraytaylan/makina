@@ -14,13 +14,12 @@ import { planDirPath } from "../src/planPaths.ts"
 import {
   command,
   commandRunHandler,
-  drawnText,
   passThrough,
-  RECORDING_ELEMENTS,
   repository,
   startMainSession as startSession,
   textOf,
 } from "./claudeBridgeHarness.ts"
+import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"

@@ -1,6 +1,7 @@
 import { clearAutoResumeMarker } from "./backgroundRun.ts"
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { clearRunActivity } from "./factoryActivity.ts"
 import {
@@ -18,7 +19,6 @@ import { settled } from "./factoryRoleSessions.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { type StopMonitor, startStopMonitor } from "./runControl.ts"
 import { takeActivityWarnings } from "./sessionActivity.ts"
-import type { Checkpoint } from "./types.ts"
 
 /**
  * Separator placed before the activity delivery warnings appended to a settled

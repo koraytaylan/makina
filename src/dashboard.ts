@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { loadCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { readPlanFiles } from "./dashboardFiles.ts"
 import {
@@ -28,7 +29,6 @@ import {
   plansDirPath,
 } from "./planPaths.ts"
 import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
-import type { Checkpoint } from "./types.ts"
 
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
 async function checkoutRoot(directory: string): Promise<string> {

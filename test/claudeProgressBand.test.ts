@@ -14,15 +14,8 @@ import { progressBandHolder, refreshProgressBand } from "../src/claude/progressB
 import { progressBandTree } from "../src/claude/progressBandView.tsx"
 import { RUN_STATE_LABELS, type RunState } from "../src/dashboardTypes.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
-import {
-  captureMod,
-  command,
-  drawnText,
-  RECORDING_ELEMENTS,
-  reasonOf,
-  repository,
-  textOf,
-} from "./claudeBridgeHarness.ts"
+import { captureMod, command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
+import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 import { withStateHome } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { pinHermeticGitIdentity } from "./init.ts"

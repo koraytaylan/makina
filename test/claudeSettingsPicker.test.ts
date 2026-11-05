@@ -4,15 +4,14 @@ import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_ALIASES } from "../src/claude/roleCo
 import { TYPED_EFFORT_LEVELS, TYPED_MODEL_ALIASES } from "../src/claude/settingsPicker.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../src/modelPicker.ts"
 import {
-  answerDialog,
   command,
   commandRunHandler,
   configFile,
-  DISMISSED,
   inSession,
   repository,
   textOf,
 } from "./claudeBridgeHarness.ts"
+import { answerDialog, DISMISSED } from "./claudeModUiHarness.ts"
 import { parsedConfigOf, scratch } from "./claudeSettingsPickerFixture.ts"
 import { withStateHome } from "./env.ts"
 import { pinHermeticGitIdentity } from "./init.ts"

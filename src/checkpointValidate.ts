@@ -1,3 +1,9 @@
+import {
+  CHECKPOINT_PHASES,
+  type Checkpoint,
+  DEVELOPER_FAILURE_STAGES,
+  TASK_STAGES,
+} from "./checkpointTypes.ts"
 import { OBJECT_ID_PATTERN } from "./gitRepository.ts"
 import {
   isFiniteNumber,
@@ -6,14 +12,7 @@ import {
   isPlainRecord,
 } from "./record.ts"
 import { validTokenTotals } from "./tokenUsage.ts"
-import {
-  CHECKPOINT_PHASES,
-  type Checkpoint,
-  DEVELOPER_FAILURE_STAGES,
-  isImplementationRole,
-  SEVERITIES,
-  TASK_STAGES,
-} from "./types.ts"
+import { isImplementationRole, SEVERITIES } from "./types.ts"
 
 const CHECKPOINT_PHASE_SET: ReadonlySet<string> = new Set(CHECKPOINT_PHASES)
 

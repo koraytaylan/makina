@@ -2,8 +2,9 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { createSignal } from "solid-js"
+import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { TIMELINE_UNGROUPED_LABEL } from "../src/dashboardWaves.ts"
-import { type Checkpoint, DEFAULT_BASE_BRANCH, type TaskCheckpoint } from "../src/types.ts"
+import { DEFAULT_BASE_BRANCH } from "../src/types.ts"
 import {
   disposeDashboardHarness,
   fixture,

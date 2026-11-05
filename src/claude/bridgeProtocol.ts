@@ -2,7 +2,7 @@
  * Pure wire contract between the Claude Code mod and the MCP engine's bridge
  * queue: types, named caps and refusal reasons. Its imports are exactly `PRODUCT_NAME`
  * from `commandText.ts` and the pure `printableExcerpt` text helper from `excerpt.ts`.
- * `commandText.ts` imports only `types.ts`, whose one import is type-only, so the mod can
+ * `commandText.ts` imports only `types.ts`, which imports nothing, so the mod can
  * still load this module inside Claude's hook loader.
  */
 

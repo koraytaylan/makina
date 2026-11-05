@@ -7,7 +7,7 @@ import {
   type EnqueueResult,
 } from "../src/claude/bridgeQueue.ts"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
-import { AWAIT_MS, closeQueues, created, UNCANCELLED } from "./claudeBridgeHarness.ts"
+import { AWAIT_MS, closeQueues, created, UNCANCELLED } from "./claudeBridgeQueueHarness.ts"
 import { within } from "./timing.ts"
 
 /** Loop identity the held polls use. */

@@ -2,6 +2,7 @@
 import { isDeepStrictEqual } from "node:util"
 import { type CheckoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint, IntegrationProgress, TaskCheckpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
@@ -9,7 +10,7 @@ import { shortOid } from "./git.ts"
 import { readFrontmatter } from "./planFrontmatter.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { isSessionLostError } from "./sessionFailure.ts"
-import type { Checkpoint, IntegrationProgress, Plan, TaskCheckpoint } from "./types.ts"
+import type { Plan } from "./types.ts"
 
 /** Toolchain-only amendments a task may have refunded before one counts as its escalation. */
 const MAX_TOOLCHAIN_AMENDMENTS = 3

@@ -33,7 +33,7 @@ import {
   QUOTED_E_ACUTE_BYTES,
   seedItem,
   UNCANCELLED,
-} from "./claudeBridgeHarness.ts"
+} from "./claudeBridgeQueueHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
 import { within } from "./timing.ts"
 

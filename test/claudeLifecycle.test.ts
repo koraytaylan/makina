@@ -3,7 +3,7 @@ import type { BridgeProducer } from "../src/claude/bridgeQueue.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { type ClaudeServerDeps, startClaudeServer } from "../src/claude/lifecycle.ts"
 import { startMakina } from "../src/plugin.ts"
-import { settleTo } from "./claudeBridgeHarness.ts"
+import { settleTo } from "./claudeBridgeQueueHarness.ts"
 import {
   coreHost,
   engineConfig,

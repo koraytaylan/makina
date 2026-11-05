@@ -1,6 +1,7 @@
 import { readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
   LIVE_RUN_STATES,
@@ -17,7 +18,6 @@ import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { type FactoryActivity, factoryActivityPath, readFactoryActivity } from "./progress.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
-import type { Checkpoint } from "./types.ts"
 
 /** Tasks read from one plan's packets, as the dashboard reads them. */
 type PlanTasksRead = Awaited<ReturnType<typeof readPlanTasks>>

@@ -22,10 +22,10 @@ import {
 } from "../src/checkpoint.ts"
 import { acquireLock, runLockIsLive } from "../src/checkpointLock.ts"
 import { requestStop } from "../src/checkpointStop.ts"
+import { type Checkpoint, DEVELOPER_FAILURE_STAGES } from "../src/checkpointTypes.ts"
 import { PERMISSION_MODULUS } from "../src/config.ts"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import { type Checkpoint, DEVELOPER_FAILURE_STAGES } from "../src/types.ts"
 import {
   baseCheckpoint,
   COMMIT_OID_LENGTH,

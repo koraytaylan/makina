@@ -1,4 +1,6 @@
 /** Shared task drive state, stage announcements, terminal progress and packets the task stage modules build on. */
+
+import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import { assertOwnedBranchCheckout } from "./factoryContext.ts"
 import { roleTurnOptions } from "./factoryRoleSessions.ts"
 import { runStopRequested } from "./factoryStop.ts"
@@ -6,7 +8,6 @@ import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskRunOptions } from ".
 import type { PromptOptions } from "./sessions.ts"
 import { orchestratorStage } from "./taskOrchestratorReport.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
-import type { TaskCheckpoint } from "./types.ts"
 
 function taskStage(deps: FactoryDeps, stage: string): Promise<void> {
   if (deps.taskOrchestrator) {

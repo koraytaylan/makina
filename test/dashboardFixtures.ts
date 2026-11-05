@@ -1,11 +1,11 @@
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { registeredTask } from "../src/checkpoint.ts"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY, MAKINA_DRAFTS_DIR_KEY } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { planningDirectory } from "../src/planningRecords.ts"
 import { repoKey } from "../src/stateHome.ts"
-import type { Checkpoint } from "../src/types.ts"
 import { withEnv, withStateHome } from "./env.ts"
 import { initTestRepository } from "./execution.ts"
 

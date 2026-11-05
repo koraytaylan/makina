@@ -7,6 +7,7 @@ import type {
   ToastOptions,
 } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 import {
   CURRENT_SESSION_ID_KEY,
   INVOKING_SESSION_ID_KEY,
@@ -14,7 +15,6 @@ import {
 } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { registerStopCommand } from "../src/opencode/tuiStop.ts"
-import type { Checkpoint } from "../src/types.ts"
 import { scratchInto } from "./execution.ts"
 
 /** Hex digits of a full SHA-1 object ID; checkpoints accept only a full ID as `base`. */

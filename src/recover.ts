@@ -3,6 +3,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, saveCheckpoint, slugDir } from "./checkpoint.ts"
 import { acquireLock } from "./checkpointLock.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
@@ -23,7 +24,7 @@ import { recoveryCheckouts } from "./recoveryCheckouts.ts"
 import { amendmentDrift } from "./recoveryTree.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Checkpoint, Plan } from "./types.ts"
+import type { Plan } from "./types.ts"
 
 /** How a baseline recovery treats an in-run amendment the published record has since changed. */
 interface RecoveryOptions {

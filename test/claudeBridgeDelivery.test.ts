@@ -21,7 +21,7 @@ import {
   seedItem,
   UNCANCELLED,
   UNISSUED_ID,
-} from "./claudeBridgeHarness.ts"
+} from "./claudeBridgeQueueHarness.ts"
 import { within } from "./timing.ts"
 
 afterEach(closeQueues)

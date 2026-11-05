@@ -1,4 +1,6 @@
 /** Builds a recovered checkout tree: approved plan records refreshed, the base merged in and the run notes kept. */
+
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { gitOk, gitOkWithInput } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
 import {
@@ -20,7 +22,7 @@ import {
 import { planRecordIntegrityIssues } from "./planRecord.ts"
 import { repairedPlanDocument } from "./planRecordRepair.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type { Checkpoint, Plan } from "./types.ts"
+import type { Plan } from "./types.ts"
 
 /** Checkout-independent approved inputs shared by every recovered checkout tree. */
 interface RecoveryContext {

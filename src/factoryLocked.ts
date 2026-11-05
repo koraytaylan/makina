@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { integrationWorktreePath, planBranchName, saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import { initializeCheckpoint } from "./factoryCheckpoint.ts"
@@ -24,7 +25,6 @@ import { createSerializer, forEachSequentially, mapSequentially } from "./sequen
 import { cleanUpLandedTask } from "./taskLanding.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
-import type { Checkpoint } from "./types.ts"
 
 /**
  * Run under the caller's lock from the checkpoint `saved` there (undefined for

@@ -4,7 +4,7 @@ import { CREDENTIAL_HEX_LENGTH } from "../src/claude/credential.ts"
 import { MCP_PROTOCOL_VERSIONS } from "../src/claude/mcpProtocol.ts"
 import { createRoleBridge } from "../src/claude/roleBridge.ts"
 import type { RoleBridge, RoleToolInvoker } from "../src/claude/roleContract.ts"
-import { AWAIT_MS } from "./claudeBridgeHarness.ts"
+import { AWAIT_MS } from "./claudeBridgeQueueHarness.ts"
 import { within } from "./timing.ts"
 
 /** The tools the engine installs in the role bridge suites. */

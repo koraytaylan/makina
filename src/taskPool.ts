@@ -1,9 +1,10 @@
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { settleAll } from "./dispose.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from "./factoryTypes.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
-import type { Checkpoint, Plan, Task, TaskStatus } from "./types.ts"
+import type { Plan, Task, TaskStatus } from "./types.ts"
 
 /** Retry failed tasks but refuse a checkpoint claiming completion absent from the committed packets. */
 function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {

@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
+import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { createTaskPool } from "../src/taskPool.ts"
-import type { Checkpoint, Plan, Task, TaskCheckpoint, TaskStatus } from "../src/types.ts"
+import type { Plan, Task, TaskStatus } from "../src/types.ts"
 import { taskFixture } from "./planFixture.ts"
 
 function task(id: string, status: TaskStatus, gated = false): Task {

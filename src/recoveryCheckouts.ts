@@ -1,5 +1,6 @@
 /** Proves a saved run's checkouts owned, reattaches lost ones when recovering, and builds each recovered tree. */
 import { integrationCheckout } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { pathPresent } from "./fsPath.ts"
 import { gitOk } from "./git.ts"
 import { branchExists, branchHead, revParse } from "./gitRepository.ts"
@@ -17,7 +18,7 @@ import {
 import { recoveryContext, recoveryTree } from "./recoveryTree.ts"
 import { committedTaskLanding } from "./repair.ts"
 import { forEachSequentially, mapSequentially } from "./sequential.ts"
-import type { Checkpoint, Plan } from "./types.ts"
+import type { Plan } from "./types.ts"
 
 /**
  * Prove ownership of every saved checkout and build its recovered tree. In

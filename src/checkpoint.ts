@@ -1,5 +1,6 @@
 import { mkdir, readdir, readFile } from "node:fs/promises"
 import { join } from "node:path"
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { validCheckpoint } from "./checkpointValidate.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -13,7 +14,6 @@ import { FACTORY_STATE_PATH } from "./gitStatus.ts"
 import { parseJsonTextOrError } from "./jsonSpans.ts"
 import { INTEGRATION_CHECKOUT_NAME } from "./planFrontmatter.ts"
 import { createKeyedSerializer } from "./sequential.ts"
-import type { Checkpoint, TaskCheckpoint } from "./types.ts"
 
 /** The checkpoint file name inside each plan's factory state directory. */
 const CHECKPOINT_FILE = "state.json"

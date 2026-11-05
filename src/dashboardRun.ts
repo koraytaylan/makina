@@ -1,6 +1,7 @@
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
 import { runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
 import {
   type DashboardPlan,
@@ -13,7 +14,6 @@ import {
 import { truncateReason } from "./dashboardWaveLabels.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { sumTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
-import type { Checkpoint, TaskCheckpoint } from "./types.ts"
 
 /** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
 const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])

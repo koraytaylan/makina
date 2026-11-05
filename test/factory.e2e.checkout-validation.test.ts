@@ -7,8 +7,8 @@ import {
   planBranchName,
   saveCheckpoint,
 } from "../src/checkpoint.ts"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { revParse } from "../src/gitRepository.ts"
-import type { Checkpoint } from "../src/types.ts"
 import { sh } from "./execution.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"

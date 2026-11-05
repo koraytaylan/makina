@@ -1,11 +1,11 @@
 import { saveCheckpoint } from "./checkpoint.ts"
 import { isStopRequestReason, stopRequested, stopRequestReasonSync } from "./checkpointStop.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { parentAbortCause } from "./runControl.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
-import type { Checkpoint } from "./types.ts"
 
 /** A run stops once its signal aborts or the plan's kill-switch marker is persisted. */
 function runStopRequested(deps: FactoryDeps): Promise<boolean> {

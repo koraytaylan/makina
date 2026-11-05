@@ -18,7 +18,7 @@ import {
   UNAUTHORIZED_MESSAGE,
 } from "../src/claude/roleRegistry.ts"
 import { asRefusal } from "../src/errorMessage.ts"
-import { AWAIT_MS } from "./claudeBridgeHarness.ts"
+import { AWAIT_MS } from "./claudeBridgeQueueHarness.ts"
 import {
   advertisedNames,
   closeBridges,

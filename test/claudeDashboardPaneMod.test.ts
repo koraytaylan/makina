@@ -9,14 +9,9 @@ import type { ModHookContext } from "../src/claude/modTypes.js"
 import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/claude/paneModel.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import {
-  captureMod,
-  drawnText,
-  modContext,
-  passThrough,
-  RECORDING_ELEMENTS,
-} from "./claudeBridgeHarness.ts"
+import { captureMod, modContext, passThrough } from "./claudeBridgeHarness.ts"
 import { planFixture } from "./claudeDashboardPaneFixtures.ts"
+import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 /** What the pane draws for one plan with no live run: the header, the plan section and its row, the run section and its no-run line. */
 const DRAWN_ONE_PLAN_TEXT = [

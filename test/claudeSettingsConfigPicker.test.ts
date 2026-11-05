@@ -14,15 +14,14 @@ import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
 import { LOCAL_FACTORY_SETTINGS } from "../src/gitStatus.ts"
 import { DEFAULT_BASE_BRANCH, LAND_STRATEGIES } from "../src/types.ts"
 import {
-  answerDialog,
   command,
   commandRunHandler,
   configFile,
-  DISMISSED,
   inSession,
   repository,
   textOf,
 } from "./claudeBridgeHarness.ts"
+import { answerDialog, DISMISSED } from "./claudeModUiHarness.ts"
 import { parsedConfigOf, scratch } from "./claudeSettingsPickerFixture.ts"
 import { withStateHome } from "./env.ts"
 import { pinHermeticGitIdentity } from "./init.ts"

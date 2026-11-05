@@ -3,8 +3,8 @@ import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { dashboardPaneTree } from "../src/claude/dashboardPaneView.tsx"
 import { MAX_PANE_ROWS } from "../src/claude/paneModel.ts"
 import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
-import { drawnText, RECORDING_ELEMENTS } from "./claudeBridgeHarness.ts"
 import { numberedPlan, planFixture } from "./claudeDashboardPaneFixtures.ts"
+import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 /** The drawn run row of the numbered plan, which the draw tests build with the same overrides. */
 function numberedRunRow(index: number): string {

@@ -1,9 +1,9 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { registeredTask } from "../src/checkpoint.ts"
+import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { fixtureScratchRoot } from "../src/execution.ts"
 import { commitAll } from "../src/gitTree.ts"
-import type { Checkpoint, TaskCheckpoint } from "../src/types.ts"
 import { initTestRepository } from "./execution.ts"
 
 export const PLAN = { slug: "0001-test", relPath: "docs/plans/0001-test" }

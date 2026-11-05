@@ -1,6 +1,8 @@
 /** Task orchestrator bindings, host-verified progress, the task tool's actions and the coordinator bounds. */
+
+import type { TaskCheckpoint } from "./checkpointTypes.ts"
 import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
-import type { Gate, TaskCheckpoint, ToolCalling } from "./types.ts"
+import type { Gate, ToolCalling } from "./types.ts"
 
 /** Bound supplemental coordinator instructions independently of task duration. */
 const TASK_INSTRUCTIONS_LIMIT = 4000

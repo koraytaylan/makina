@@ -1,6 +1,7 @@
 /** Plan amendment escalations: an integration campaign's protected-record findings and a task's plan-contract blocker, each escalated once to a fresh architect. */
 import { checkoutState } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint, IntegrationProgress, TaskCheckpoint } from "./checkpointTypes.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import type { FactoryDeps, IntegrationRound, LandingSerializer } from "./factoryTypes.ts"
 import { assertIntegrationPacket } from "./integrationPacket.ts"
@@ -9,14 +10,7 @@ import { amendWithRefund } from "./planAmendmentRun.ts"
 import { inPathTree, planAuthorizationPath } from "./planPaths.ts"
 import { planAmendmentPacket, taskPlanAmendmentPacket } from "./promptsAmendment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import type {
-  Checkpoint,
-  FactoryConfig,
-  Finding,
-  IntegrationProgress,
-  Plan,
-  TaskCheckpoint,
-} from "./types.ts"
+import type { FactoryConfig, Finding, Plan } from "./types.ts"
 import { findingPath } from "./verdict.ts"
 
 /**

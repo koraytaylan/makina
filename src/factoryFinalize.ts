@@ -1,5 +1,6 @@
 import { join } from "node:path"
 import { saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint } from "./checkpointTypes.ts"
 import { runIntegrationRounds } from "./factoryIntegration.ts"
 import { assertAcceptedPlanHead, assertLandingBase, landCompletedPlan } from "./factoryLanding.ts"
 import { followUpEntries, lastIntegrationAction, stoppedReport } from "./factoryReport.ts"
@@ -13,7 +14,7 @@ import { roleMilestone } from "./sessionActivity.ts"
 import { recordPlanRun, writeStatusMarker } from "./status.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "./statusRollup.ts"
 import { landedCount } from "./taskPool.ts"
-import type { Checkpoint, Plan } from "./types.ts"
+import type { Plan } from "./types.ts"
 
 /** What a stop around integration review keeps: no landing, no task undone. */
 const STOPPED_UNLANDED = "the plan is not landed and every task stays landed"
