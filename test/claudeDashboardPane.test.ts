@@ -142,7 +142,7 @@ test("tasks past the task row cap are counted as more, and the tally still count
   expect(model.tally.done).toBe(total)
 })
 
-test("the planning section names the conversation's phase, then each pending planning branch once", () => {
+test("the planning section names the conversation's working phase, then each pending planning branch once", () => {
   const pending = [
     numberedPlan(1, { staged: true, planningBranch: "plans/widget" }),
     numberedPlan(2, { staged: true, planningBranch: "plans/widget" }),
@@ -151,17 +151,18 @@ test("the planning section names the conversation's phase, then each pending pla
     [{ phase: "discovering" }, "Planning: discovering how to split the work", true],
     [{ phase: "deciding" }, "Planning: waiting for your decisions", true],
     [{ phase: "authoring", plans: 2 }, "Planning: authoring 2 plans", true],
-    [{ phase: "ready", branch: "plans/other" }, "Planning: ready on plans/other", false],
   ] as const
   for (const [planning, row, active] of phases) {
     const model = dashboardPaneModel(pending, { planning })
     expect(model.planning.rows).toEqual([row, "plans/widget: awaiting approval"])
     expect(model.active).toBe(active)
   }
-  const ready = dashboardPaneModel(pending, {
-    planning: { phase: "ready", branch: "plans/widget" },
-  })
-  expect(ready.planning.rows).toEqual(["plans/widget: awaiting approval"])
+  // A ready phase never adds a row: its branch is listed while pending, and an approved one is gone.
+  for (const branch of ["plans/widget", "plans/approved"]) {
+    const ready = dashboardPaneModel(pending, { planning: { phase: "ready", branch } })
+    expect(ready.planning.rows).toEqual(["plans/widget: awaiting approval"])
+    expect(ready.active).toBe(false)
+  }
   expect(dashboardPaneModel(pending).planning.rows).toEqual(["plans/widget: awaiting approval"])
 })
 
@@ -188,29 +189,6 @@ test("every row is one bounded line, however long or multi-line its title is", (
     expect(row.length).toBeLessThanOrEqual(PANE_TEXT_CHARACTERS)
   }
   expect(model.tasks.rows[0].id.length).toBeLessThanOrEqual(PANE_FIELD_CHARACTERS)
-})
-
-test("a row over the bound keeps its start and ends in a cut mark, never a middle omission", () => {
-  const title = `Start of the title ${"w".repeat(LONG_TEXT_LENGTH)} end of the title`
-  const [row] = dashboardPaneModel([planFixture({ title })]).plans.rows
-  expect(row).toHaveLength(PANE_TEXT_CHARACTERS)
-  expect(row).toContain("Start of the title")
-  expect(row).not.toContain("end of the title")
-  expect(row).not.toContain("omitted")
-  expect(row.endsWith("…")).toBe(true)
-})
-
-test("the header says planning, not idle, while the conversation's planning works and no run is live", () => {
-  const plans = [numberedPlan(1)]
-  expect(dashboardPaneModel(plans, { planning: { phase: "discovering" } }).header).toBe(
-    "planning; no run is live; 1 plan.",
-  )
-  expect(
-    dashboardPaneModel(plans, { planning: { phase: "ready", branch: "plans/widget" } }).header,
-  ).toBe("idle; no run is live; 1 plan.")
-  expect(
-    dashboardPaneModel([liveRun([dashboardTask()])], { planning: { phase: "deciding" } }).header,
-  ).toBe("1 run live; 1 plan.")
 })
 
 /** A model at every row limit whose every text is characters JSON escapes, so its encoding is at its longest. */

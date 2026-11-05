@@ -11,7 +11,7 @@ import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { countOf } from "../countText.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
 import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
-import { codePointPrefix, printableText } from "../excerpt.ts"
+import { printableStart } from "../excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import type { DirectPlanningPhase } from "../planningDirect.ts"
 import { formatDuration } from "../progress.ts"
@@ -87,20 +87,13 @@ function moreOverflow(hidden: number): string {
   return `+${hidden} more`
 }
 
-/** The mark that ends a pane line cut short. */
-const CUT_MARK = "…"
-
 /**
  * Pane text is printable, bounded and well formed: a lone surrogate would expand to six characters
  * under JSON. A line over the bound keeps its start and ends in a cut mark, since a pane line is read
  * from its start and a middle cut would hide what it is about.
  */
 function paneText(text: string, limit = PANE_TEXT_CHARACTERS): string {
-  const printable = printableText(text)
-  if (printable.length <= limit) {
-    return printable.toWellFormed()
-  }
-  return `${codePointPrefix(printable, limit - CUT_MARK.length).trimEnd()}${CUT_MARK}`.toWellFormed()
+  return printableStart(text, limit).toWellFormed()
 }
 
 /** A draft of at most `cap` rows, the rest counted as hidden. */
@@ -176,8 +169,12 @@ function tallyOf(tasks: readonly DashboardTask[]): PaneTally {
   return tally
 }
 
-/** The line naming where the conversation's own planning stands. */
-function phaseRow(planning: DirectPlanningPhase): string {
+/**
+ * The line naming where the conversation's own planning stands while it works; a ready phase has
+ * none, since its branch is listed while it awaits approval and an approved or removed branch is no
+ * longer planning.
+ */
+function phaseRow(planning: DirectPlanningPhase): string | undefined {
   if (planning.phase === "discovering") {
     return "Planning: discovering how to split the work"
   }
@@ -187,20 +184,18 @@ function phaseRow(planning: DirectPlanningPhase): string {
   if (planning.phase === "authoring") {
     return paneText(`Planning: authoring ${countOf(planning.plans, "plan")}`)
   }
-  return paneText(`Planning: ready on ${planning.branch}`)
+  return undefined
 }
 
-/**
- * The planning rows: the conversation's phase first, then each pending planning branch once. A ready
- * phase whose branch is already listed as pending adds no row of its own.
- */
+/** The planning rows: the conversation's phase while it works, then each pending planning branch once. */
 function planningRows(plans: readonly DashboardPlan[], planning?: DirectPlanningPhase): string[] {
   const branches = new Set(plans.flatMap((plan) => plan.planningBranch ?? []))
   const rows = [...branches].map((branch) => paneText(`${branch}: awaiting approval`))
-  if (planning === undefined || (planning.phase === "ready" && branches.has(planning.branch))) {
+  const phase = planning === undefined ? undefined : phaseRow(planning)
+  if (phase === undefined) {
     return rows
   }
-  return [phaseRow(planning), ...rows]
+  return [phase, ...rows]
 }
 
 /** Whether a planning phase is still working toward its branch. */

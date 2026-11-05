@@ -16,12 +16,13 @@ import {
 } from "../commandText.ts"
 import { parseConfirmation } from "./commandCatalog.ts"
 import type { ModHookContext } from "./modTypes.js"
+import { PANE_TITLE } from "./paneModel.ts"
 
 /** Most labels one dialog offers: the dialog takes two to four options. */
 const DIALOG_OPTION_LIMIT = 4
 
 /**
- * Asks one dialog. The dialog rejects when the person dismisses it; it opens only in an interactive
+ * Asks one dialog, headed by the plugin's display name. The dialog rejects when the person dismisses it; it opens only in an interactive
  * session, so a rejection is taken as that cancellation and undefined is returned.
  */
 async function askStep(
@@ -30,7 +31,10 @@ async function askStep(
   labels: readonly string[],
 ): Promise<string | undefined> {
   try {
-    return await $.ui.ask(question, [...new Set(labels)].slice(0, DIALOG_OPTION_LIMIT))
+    return await $.ui.ask(question, {
+      header: PANE_TITLE,
+      options: [...new Set(labels)].slice(0, DIALOG_OPTION_LIMIT),
+    })
   } catch {
     return undefined
   }

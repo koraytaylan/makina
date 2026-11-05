@@ -90,7 +90,11 @@ function planParts(plan: DashboardPlan): string[] {
 function summaryHeader(plans: readonly DashboardPlan[], planning = false): string {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution)).length
   if (live === 0) {
-    return `${planning ? "planning" : "idle"}; no run is live; ${countOf(plans.length, "plan")}.`
+    let state = "idle"
+    if (planning) {
+      state = "planning"
+    }
+    return `${state}; no run is live; ${countOf(plans.length, "plan")}.`
   }
   return `${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
 }

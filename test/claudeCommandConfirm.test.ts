@@ -12,6 +12,7 @@ import {
   STOP_CONFIRM_LABEL,
 } from "../src/claude/commandConfirm.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
+import { PANE_TITLE } from "../src/claude/paneModel.ts"
 import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
@@ -158,6 +159,7 @@ test(`an interactive /${STOP_COMMAND_NAME} asks, and confirming the dialog stops
       const reply = await commandRunHandler(hooks, STOP_COMMAND_NAME)(ctx, { args: "" })
       expect(reply.text).toContain(APPROVAL_STOPPED)
       expect(asked.map((step) => step.options)).toEqual([STOP_OPTIONS])
+      expect(asked.map((step) => step.header)).toEqual([PANE_TITLE])
       expect(aborts).toEqual([TURN_ID])
     })
   }))
