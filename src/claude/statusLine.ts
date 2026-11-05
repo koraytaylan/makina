@@ -4,7 +4,6 @@
  * the mod never decides a run's state.
  */
 
-import { PRODUCT_NAME } from "../commandText.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { REASON_RUN_STATES } from "../dashboardRun.ts"
 import { RUN_STATE_LABELS } from "../dashboardTypes.ts"
@@ -18,7 +17,7 @@ import {
 import { MAX_STATUS_LINE_CHARACTERS } from "./bridgeProtocol.ts"
 
 /** Status line of a session with no run to show. */
-const IDLE_STATUS_LINE = `${PRODUCT_NAME}: idle`
+const IDLE_STATUS_LINE = "idle"
 
 /** Separator between the parts of a status line. */
 const STATUS_SEPARATOR = " · "
@@ -35,7 +34,7 @@ function statusLineText(progress: FactoryProgressSnapshot | undefined): string {
   if (progress === undefined) {
     return IDLE_STATUS_LINE
   }
-  const parts = [`${PRODUCT_NAME}: ${RUN_STATE_LABELS[progress.phase]}`, renderProgress(progress)]
+  const parts = [RUN_STATE_LABELS[progress.phase], renderProgress(progress)]
   if (progress.reason && REASON_RUN_STATES.has(progress.phase)) {
     parts.push(truncateReason(progress.reason))
   }

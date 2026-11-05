@@ -105,7 +105,9 @@ test("a writable tree that does not exist is nothing to check, and the role star
 })
 
 test("a walk over more entries than its bound refuses the start as unchecked", async () => {
-  const { checkout, state } = await layout()
+  const { base, checkout, state, secret } = await layout()
+  // A name outside the protected trees makes the writable walk necessary.
+  await link(secret, join(base, "token-elsewhere"))
   await writeFile(join(checkout, "two.md"), "two\n")
   await writeFile(join(checkout, "three.md"), "three\n")
   await expect(
@@ -137,8 +139,26 @@ test("a read-only tree with more entries than the bound does not refuse the star
   ).toBeUndefined()
 })
 
-test("a writable tree with more entries than the bound still refuses the start as unchecked", async () => {
+test("a writable tree over the bound does not refuse the start when every protected name is already seen", async () => {
   const { checkout, state, cache } = await layout()
+  await writeFile(join(cache, "one.md"), "one\n")
+  await writeFile(join(cache, "two.md"), "two\n")
+  await writeFile(join(cache, "three.md"), "three\n")
+  expect(
+    await hardLinkRefusal(
+      checkOf(checkout, {
+        protectedPaths: [state],
+        stateTrees: [state],
+        writableTrees: [checkout, cache],
+        maxEntries: 4,
+      }),
+    ),
+  ).toBeUndefined()
+})
+
+test("a writable tree with more entries than the bound still refuses the start as unchecked when a protected file has an unseen name", async () => {
+  const { base, checkout, state, cache, secret } = await layout()
+  await link(secret, join(base, "token-elsewhere"))
   await writeFile(join(cache, "one.md"), "one\n")
   await writeFile(join(cache, "two.md"), "two\n")
   await writeFile(join(cache, "three.md"), "three\n")

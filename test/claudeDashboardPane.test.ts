@@ -21,7 +21,7 @@ const NOT_A_ROW = 7
 
 test("an empty checkout's model names the missing plans and the missing live run", () => {
   expect(dashboardPaneModel([])).toEqual({
-    header: "makina: idle; no run is live; 0 plans.",
+    header: "idle; no run is live; 0 plans.",
     plans: { rows: [], empty: "No Makina plans in this checkout yet." },
     runs: { rows: [], empty: "No run is live." },
   })
@@ -29,7 +29,7 @@ test("an empty checkout's model names the missing plans and the missing live run
 
 test("a plan with no live run gets a plan row, and the run section says no run is live", () => {
   const model = dashboardPaneModel([planFixture()])
-  expect(model.header).toBe("makina: idle; no run is live; 1 plan.")
+  expect(model.header).toBe("idle; no run is live; 1 plan.")
   expect(model.plans.rows).toEqual([
     "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
   ])
@@ -42,7 +42,7 @@ test("a live run gets a run row with its state, progress and run time, and the h
     planFixture({ execution: "running", elapsedMs: 90_000 }),
     numberedPlan(2),
   ])
-  expect(model.header).toBe("makina: 1 run live; 2 plans.")
+  expect(model.header).toBe("1 run live; 2 plans.")
   expect(model.runs.rows).toHaveLength(1)
   expect(model.runs.rows[0]).toBe(RUN_ROW)
   expect(model.runs.empty).toBeUndefined()

@@ -4,7 +4,6 @@ import { isWithinPayloadBound } from "../src/claude/bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
 import { applyRequest, MAX_DROP_REASON_CHARACTERS, MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { MAX_TRANSCRIPT_LINE_CHARACTERS } from "../src/claude/modSupport.ts"
-import { PRODUCT_NAME } from "../src/commandText.ts"
 import { excerpt } from "../src/excerpt.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, NOTICE, pollResult } from "./claudeMcpHarness.ts"
 import { delivered, deliveryHarness, LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
@@ -58,9 +57,7 @@ test("a report is submitted as a prompt, and a hook drop is its own outcome with
     reason: "blocked by a hook",
   })
   expect(dropped.prompts).toEqual(["held"])
-  expect(dropped.logs).toEqual([
-    `${PRODUCT_NAME}: the report from Makina was not submitted: blocked by a hook`,
-  ])
+  expect(dropped.logs).toEqual(["the report from Makina was not submitted: blocked by a hook"])
   expect(dropped.toasts).toEqual([])
 })
 
@@ -78,7 +75,7 @@ test("an over-long hook drop reason is excerpted, so the reply the engine receiv
     reason: excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS),
   })
   expect(dropped.logs).toEqual([
-    `${PRODUCT_NAME}: the report from Makina was not submitted: ${excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS)}`,
+    `the report from Makina was not submitted: ${excerpt("b".repeat(MAX_PAYLOAD_BYTES), MAX_DROP_REASON_CHARACTERS)}`,
   ])
 })
 
@@ -90,7 +87,7 @@ test("a notice is shown on the transcript and as a toast, and starts no prompt",
     handledBy: MOD_HANDLER,
     outcome: "shown",
   })
-  expect(h.logs).toEqual([`${PRODUCT_NAME}: heads up`])
+  expect(h.logs).toEqual(["heads up"])
   expect(h.toasts).toEqual(["heads up"])
   expect(h.prompts).toEqual([])
 })
@@ -113,7 +110,7 @@ test("a notice toast and its transcript line are printable on one line, and the 
     "Planning discovery completed. Host-published outcome:\n1. plan alpha\n2. plan beta"
   await applyRequest(h.$, delivered({ kind: "notice", text: discovery }), LIVE_SIGNAL)
   const line = "Planning discovery completed. Host-published outcome: 1. plan alpha 2. plan beta"
-  expect(h.logs).toEqual([`${PRODUCT_NAME}: ${line}`])
+  expect(h.logs).toEqual([`${line}`])
   expect(h.toasts).toEqual([line])
 })
 
@@ -132,7 +129,7 @@ test("an activity is shown on the transcript only and redraws once, and a ui.ref
   })
   expect(h.invalidations()).toBe(2)
   expect(h.requests).toEqual([BAND_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
-  expect(h.logs).toEqual([`${PRODUCT_NAME}: step 2`])
+  expect(h.logs).toEqual(["step 2"])
   expect(h.toasts).toEqual([])
   expect(h.prompts).toEqual([])
 })

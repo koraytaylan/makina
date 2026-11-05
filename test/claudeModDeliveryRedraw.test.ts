@@ -3,7 +3,6 @@ import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import type { HostRequest } from "../src/claude/bridgeProtocol.ts"
 import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { refreshStatus } from "../src/claude/modStatus.ts"
-import { PRODUCT_NAME } from "../src/commandText.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, pollResult } from "./claudeMcpHarness.ts"
 import { delivered, deliveryHarness, LIVE_SIGNAL, STATUS_LINE } from "./claudeModDeliveryHarness.ts"
 import { run, scriptedPorts } from "./claudeModLoopHarness.ts"
@@ -41,8 +40,8 @@ test("a payload of no known kind is acknowledged as unrecognized, with nothing a
     await applyRequest(h.$, delivered({ kind: "notice", text: "x", extra: 1 }), LIVE_SIGNAL),
   ).toEqual(outcome)
   expect(h.logs).toEqual([
-    `${PRODUCT_NAME}: an update from Makina was not recognized and was skipped; reload the plugin if this repeats`,
-    `${PRODUCT_NAME}: an update from Makina was not recognized and was skipped; reload the plugin if this repeats`,
+    "an update from Makina was not recognized and was skipped; reload the plugin if this repeats",
+    "an update from Makina was not recognized and was skipped; reload the plugin if this repeats",
   ])
   expect(h.toasts).toEqual([])
   expect(h.prompts).toEqual([])
@@ -78,7 +77,5 @@ test("a report whose redraw throws is submitted once, logged once, and never red
   ])
   expect(
     h.logs.filter((line) => line.includes("the dashboard pane and progress band were not redrawn")),
-  ).toEqual([
-    `${PRODUCT_NAME}: the dashboard pane and progress band were not redrawn: an unexpected error occurred`,
-  ])
+  ).toEqual(["the dashboard pane and progress band were not redrawn: an unexpected error occurred"])
 })

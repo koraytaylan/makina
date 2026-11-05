@@ -39,7 +39,7 @@ test("the engine answers the pane argument with the encoded model of the checkou
       textOf(await command(root, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)),
     )
     expect(model).toEqual({
-      header: "makina: idle; no run is live; 0 plans.",
+      header: "idle; no run is live; 0 plans.",
       plans: { rows: [], empty: "No Makina plans in this checkout yet." },
       runs: { rows: [], empty: "No run is live." },
     })
@@ -74,7 +74,7 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
       passThrough,
     )
     expect(drawnText(drawn)).toEqual([
-      "makina: idle; no run is live; 1 plan.",
+      "idle; no run is live; 1 plan.",
       "Plans",
       `${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
       "Runs",

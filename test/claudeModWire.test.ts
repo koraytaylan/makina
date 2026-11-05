@@ -15,7 +15,6 @@ import {
 import { SUPERSEDED_LOOP_TEXT } from "../src/claude/modBridge.ts"
 import { BRIDGE_DENY_MESSAGE, pluginMcpToolName } from "../src/claude/modSupport.ts"
 import { ROLE_RULES_VARIABLE } from "../src/claude/roleEnv.ts"
-import { PRODUCT_NAME } from "../src/commandText.ts"
 import { MAKINA_PERMISSIONS } from "../src/permissions.ts"
 import {
   BRIDGE_TEST_TOKEN,
@@ -49,7 +48,7 @@ test("session.start runs the bridge loop on the plugin server and shows each req
   // read must be the token and no other file.
   expect(new Set(ctx.reads)).toEqual(new Set([`/plugin/root/${BRIDGE_TOKEN_RELATIVE_PATH}`]))
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
-  expect(ctx.logs[0]).toBe(`${PRODUCT_NAME}: first`)
+  expect(ctx.logs[0]).toBe("first")
   expect(ctx.toasts).toEqual(["first"])
 })
 
@@ -63,7 +62,7 @@ test("an empty credential file is reported as a retry, and the loop sends no pol
   })
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
-    `${PRODUCT_NAME}: lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: the Claude Code connection key file is empty`,
+    `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: the Claude Code connection key file is empty`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])
@@ -80,7 +79,7 @@ test("an over-long credential file is refused as a retry, and the loop sends no 
   })
   expect(reported).toBe(true)
   expect(ctx.logs[0]).toBe(
-    `${PRODUCT_NAME}: lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
+    `lost the connection to Claude Code and is reconnecting in ${BRIDGE_RETRY_BACKOFF_MS} ms: the Claude Code connection key file is longer than ${MAX_BRIDGE_TOKEN_LENGTH} characters`,
   )
   expect(ctx.calls).toEqual([])
   expect(ctx.replies).toEqual([])
@@ -114,7 +113,7 @@ test("a poll from another caller that supersedes the loop restarts it under a ne
     .map((call) => call.args.loopId)
   expect(loopIds).toHaveLength(RESTART_POLL_COUNT)
   expect(loopIds[1]).not.toBe(loopIds[0])
-  expect(ctx.logs[0]).toBe(`${PRODUCT_NAME}: ${SUPERSEDED_LOOP_TEXT}`)
+  expect(ctx.logs[0]).toBe(`${SUPERSEDED_LOOP_TEXT}`)
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
 })
 

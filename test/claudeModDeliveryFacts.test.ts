@@ -3,7 +3,6 @@ import { BRIDGE_FACTS_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { postFacts } from "../src/claude/modFacts.ts"
 import { REFUSED_CAUSES } from "../src/claude/modLoopDelivery.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
-import { PRODUCT_NAME } from "../src/commandText.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import {
   BRIDGE_TEST_TOKEN,
@@ -91,9 +90,7 @@ test("a turn step whose facts cannot be read is shown on the transcript and neve
       intervalMs: POLL_INTERVAL_MS,
     }),
   ).toBe(true)
-  expect(h.logs).toEqual([
-    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
-  ])
+  expect(h.logs).toEqual(["could not update the role model settings: an unexpected error occurred"])
   expect(h.calls).toEqual([])
 })
 
@@ -129,8 +126,8 @@ test("a turn-step facts failure is logged once per run of identical failures, ag
   })
   // Each failure's raw text is deduplicated, but every line names the failure in the same plain words.
   expect(h.logs).toEqual([
-    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
-    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
-    `${PRODUCT_NAME}: could not update the role model settings: an unexpected error occurred`,
+    "could not update the role model settings: an unexpected error occurred",
+    "could not update the role model settings: an unexpected error occurred",
+    "could not update the role model settings: an unexpected error occurred",
   ])
 })

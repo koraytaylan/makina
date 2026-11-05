@@ -5,7 +5,7 @@
  * too long for one command reply is paged in whole plan lines, so no plan is dropped.
  */
 
-import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
+import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { executionMayBeLive, REASON_RUN_STATES, runReason } from "../dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "../dashboardTypes.ts"
 import { truncateReason } from "../dashboardWaveLabels.ts"
@@ -94,9 +94,9 @@ function planParts(plan: DashboardPlan): string[] {
 function summaryHeader(plans: readonly DashboardPlan[]): string {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution)).length
   if (live === 0) {
-    return `${PRODUCT_NAME}: idle; no run is live; ${countOf(plans.length, "plan")}.`
+    return `idle; no run is live; ${countOf(plans.length, "plan")}.`
   }
-  return `${PRODUCT_NAME}: ${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
+  return `${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
 }
 
 /** The footer of one page: the plans it shows, and the page that shows the next ones when there is one. */

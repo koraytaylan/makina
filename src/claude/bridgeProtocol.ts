@@ -1,12 +1,10 @@
 /**
  * Pure wire contract between the Claude Code mod and the MCP engine's bridge
- * queue: types, named caps and refusal reasons. Its imports are exactly `PRODUCT_NAME`
- * from `commandText.ts` and the pure `printableExcerpt` text helper from `excerpt.ts`.
- * `commandText.ts` imports only `types.ts`, which imports nothing, so the mod can
- * still load this module inside Claude's hook loader.
+ * queue: types, named caps and refusal reasons. Its one import is the pure
+ * `printableExcerpt` text helper from `excerpt.ts`, so the mod can still load this
+ * module inside Claude's hook loader.
  */
 
-import { PRODUCT_NAME } from "../commandText.ts"
 import { printableExcerpt } from "../excerpt.ts"
 
 /**
@@ -176,10 +174,7 @@ const MAX_STATUS_LINE_CHARACTERS = 300
  * bounded to the status line size, so the mod and the engine both pin the same text.
  */
 function statusUnavailableLine(cause: string): string {
-  return printableExcerpt(
-    `${PRODUCT_NAME}: status unavailable: ${cause}`,
-    MAX_STATUS_LINE_CHARACTERS,
-  )
+  return printableExcerpt(`status unavailable: ${cause}`, MAX_STATUS_LINE_CHARACTERS)
 }
 
 /** Name of the held-poll bridge tool; its calls get their own admission lane. */

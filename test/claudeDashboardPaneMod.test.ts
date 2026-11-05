@@ -7,7 +7,6 @@ import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { refreshOpenPane } from "../src/claude/modPane.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/claude/paneModel.ts"
-import { PRODUCT_NAME } from "../src/commandText.ts"
 import { forEachSequentially } from "../src/sequential.ts"
 import { captureMod, modContext, passThrough } from "./claudeBridgeHarness.ts"
 import { planFixture } from "./claudeDashboardPaneFixtures.ts"
@@ -15,7 +14,7 @@ import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
 
 /** What the pane draws for one plan with no live run: the header, the plan section and its row, the run section and its no-run line. */
 const DRAWN_ONE_PLAN_TEXT = [
-  "makina: idle; no run is live; 1 plan.",
+  "idle; no run is live; 1 plan.",
   "Plans",
   "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
   "Runs",
@@ -64,7 +63,7 @@ test("a pane whose engine read fails shows the unreadable line and logs only the
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
     "makina: dashboard data could not be read",
   ])
-  expect(logs).toEqual([`${PRODUCT_NAME}: the dashboard pane could not be refreshed`])
+  expect(logs).toEqual(["the dashboard pane could not be refreshed"])
 })
 
 test("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
@@ -78,7 +77,7 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
     "makina: dashboard data could not be read",
   ])
   expect(logs).toEqual([
-    `${PRODUCT_NAME}: the dashboard pane could not be refreshed: the dashboard request did not run: no Claude Code session id`,
+    "the dashboard pane could not be refreshed: the dashboard request did not run: no Claude Code session id",
   ])
   expect(logs.join("\n")).not.toContain(MOD_REQUEST_COMMAND_NAME)
 })
@@ -172,7 +171,7 @@ test("a persistent pane failure over many status ticks writes one transcript lin
   await forEachSequentially(Array.from({ length: PERSISTENT_FAILURE_TICKS }), () =>
     refreshOpenPane(ctx, signal),
   )
-  expect(logs).toEqual([`${PRODUCT_NAME}: the dashboard pane could not be refreshed`])
+  expect(logs).toEqual(["the dashboard pane could not be refreshed"])
   ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
   await refreshOpenPane(ctx, signal)
   expect(logs).toHaveLength(LINES_AFTER_REPEATED_FAILURE)
@@ -181,5 +180,5 @@ test("a persistent pane failure over many status ticks writes one transcript lin
   ctx.ui.panes = () => Promise.reject(new Error("panes gone"))
   await refreshOpenPane(ctx, signal)
   expect(logs).toHaveLength(LINES_AFTER_REARMED_FAILURE)
-  expect(logs.at(-1)).toBe(`${PRODUCT_NAME}: the dashboard pane could not be refreshed`)
+  expect(logs.at(-1)).toBe("the dashboard pane could not be refreshed")
 })

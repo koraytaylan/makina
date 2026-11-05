@@ -19,7 +19,7 @@ function numberedPlanRow(index: number): string {
 test("the pane draws a live run's row under the runs heading", () => {
   const model = dashboardPaneModel([planFixture({ execution: "running" })])
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
-    "makina: 1 run live; 1 plan.",
+    "1 run live; 1 plan.",
     "Plans",
     "0001-add-widget (Add widget): Pending; run running; progress 0/1 tasks",
     "Runs",
@@ -36,7 +36,7 @@ test("a pane whose model has not loaded yet draws the loading line", () => {
 test("an empty checkout draws the no-plans text and the no-run text under their headings", () => {
   const model = dashboardPaneModel([])
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
-    "makina: idle; no run is live; 0 plans.",
+    "idle; no run is live; 0 plans.",
     "Plans",
     "No Makina plans in this checkout yet.",
     "Runs",
@@ -53,7 +53,7 @@ test("rows past the cap draw the overflow line under each section, after the row
   const shownRuns = Array.from({ length: MAX_PANE_ROWS }, (_, index) => numberedRunRow(index + 1))
   const pointer = `/${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, model))).toEqual([
-    `makina: ${MAX_PANE_ROWS + 1} runs live; ${MAX_PANE_ROWS + 1} plans.`,
+    `${MAX_PANE_ROWS + 1} runs live; ${MAX_PANE_ROWS + 1} plans.`,
     "Plans",
     ...shownPlans,
     `1 plan not shown; ${pointer}`,

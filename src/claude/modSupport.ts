@@ -92,7 +92,7 @@ async function engineCommandOutcome(
  * and the line is shortened to MAX_TRANSCRIPT_LINE_CHARACTERS.
  */
 function logTranscript($: ModHookContext, text: string): void {
-  $.ui.log(printableExcerpt(`${PRODUCT_NAME}: ${text}`, MAX_TRANSCRIPT_LINE_CHARACTERS), {
+  $.ui.log(printableExcerpt(text, MAX_TRANSCRIPT_LINE_CHARACTERS), {
     to: "transcript",
   })
 }

@@ -11,21 +11,19 @@
  * The mask model follows roleConfinement.ts: a directory mask hides its whole tree, except where a mask holds the
  * checkout or its Git directory, which is applied before the binds, so only the names those binds re-expose stay
  * visible. A file mask hides its own path only. A walk is bounded by MAX_LINK_CHECK_ENTRIES over all trees together,
- * and streams the writable trees, so it keeps only the protected entries. Only regular files have an inode that holds
+ * and streams the writable trees, so it keeps only the protected entries; the writable trees are walked only when a
+ * protected file has more links than names in the protected trees, since only then can a name lie elsewhere. Only regular files have an inode that holds
  * state or code: a symbolic link is never followed, and its own inode is not a protected file, since writing through it
  * reaches its target, which the masks already hide.
  */
 
-import type { BigIntStats, Dirent } from "node:fs"
-import { lstat, readdir } from "node:fs/promises"
-import { join } from "node:path"
+import type { BigIntStats } from "node:fs"
+import { lstat } from "node:fs/promises"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { unlessMissing } from "../fsPath.ts"
 import { inPathTree } from "../planPaths.ts"
-import { forEachSequentially, mapBounded, REPEAT, repeatSequentially } from "../sequential.ts"
-
-/** The most entries one batch stats at once, so the walk never opens a flood of concurrent reads. */
-const MAX_CONCURRENT_STATS = 32
+import { forEachSequentially } from "../sequential.ts"
+import { scanTree, type WalkBudget } from "./roleHardLinksWalk.ts"
 
 /** A protected path with its kind: a directory mask hides its tree, a file mask hides its own path only. */
 interface ProtectedRoot {
@@ -42,12 +40,6 @@ interface ProtectedFile {
   holdsState: boolean
 }
 
-/** The entries one check has read so far, shared by every tree of the check. */
-interface WalkBudget {
-  walked: number
-  readonly limit: number
-}
-
 /** The device and inode that identify one file, so two names for one file share a key. */
 function inodeKey(stats: BigIntStats): string {
   return `${stats.dev}:${stats.ino}`
@@ -57,77 +49,6 @@ function inodeKey(stats: BigIntStats): string {
 function outermost(paths: readonly string[]): string[] {
   const unique = [...new Set(paths)]
   return unique.filter((path) => !unique.some((other) => other !== path && inPathTree(path, other)))
-}
-
-/**
- * Visits every regular file at or under `root`, judged by its own name: a directory is read, a symbolic link is never
- * followed, and an entry that vanishes during the walk is skipped. Entry types come from the directory listing, so only
- * a regular file is stat'ed. A tree under an excluded path is not visited. An unreadable directory throws, so the caller
- * refuses the start rather than judge a tree it could not see.
- */
-async function scanTree(
-  root: string,
-  excluded: readonly string[],
-  budget: WalkBudget,
-  visit: (path: string, stats: BigIntStats) => void,
-): Promise<void> {
-  const rootStats = await unlessMissing(lstat(root, { bigint: true }))
-  if (rootStats === undefined) {
-    return
-  }
-  if (!rootStats.isDirectory()) {
-    if (rootStats.isFile()) {
-      visit(root, rootStats)
-    }
-    return
-  }
-  const scan: ScanContext = { excluded, budget, pending: [root], visit }
-  await repeatSequentially<void>(async () => {
-    const dir = scan.pending.pop()
-    if (dir === undefined) {
-      return
-    }
-    await scanDirectory(dir, scan)
-    return REPEAT
-  })
-}
-
-/** One walk's state: the trees it skips, its shared budget, the directories still to read and its visitor. */
-interface ScanContext {
-  readonly excluded: readonly string[]
-  readonly budget: WalkBudget
-  readonly pending: string[]
-  readonly visit: (path: string, stats: BigIntStats) => void
-}
-
-/**
- * Reads one directory: its subdirectories join `pending`, and its regular files are stat'ed in bounded batches and
- * visited. The entries count against the budget before any of them is stat'ed.
- */
-async function scanDirectory(dir: string, scan: ScanContext): Promise<void> {
-  const entries = await unlessMissing(readdir(dir, { withFileTypes: true }), [] as Dirent[])
-  scan.budget.walked += entries.length
-  if (scan.budget.walked > scan.budget.limit) {
-    throw new Error(`the trees hold more than ${scan.budget.limit} entries`)
-  }
-  const kept = entries
-    .map((entry) => ({ entry, path: join(dir, entry.name) }))
-    .filter(({ path }) => !scan.excluded.some((tree) => inPathTree(path, tree)))
-  for (const { entry, path } of kept) {
-    if (entry.isDirectory()) {
-      scan.pending.push(path)
-    }
-  }
-  const files = kept.filter(({ entry }) => entry.isFile()).map(({ path }) => path)
-  const stats = await mapBounded(files, MAX_CONCURRENT_STATS, (path) =>
-    unlessMissing(lstat(path, { bigint: true })),
-  )
-  stats.forEach((entry, index) => {
-    const path = files[index]
-    if (path !== undefined && entry?.isFile()) {
-      scan.visit(path, entry)
-    }
-  })
 }
 
 /** The protected paths that exist, each with its kind; a missing path has no names and hides nothing. */
@@ -200,6 +121,20 @@ async function protectedFiles(
   return files
 }
 
+/** The trees a writable walk skips (unwritable trees and the directory masks that hold no role tree) and the file masks. */
+function walkExclusions(
+  roots: readonly ProtectedRoot[],
+  check: LinkCheck,
+): { excluded: string[]; fileRoots: Set<string> } {
+  const hiddenTrees = roots
+    .filter(
+      (root) => root.directory && !check.roleTrees.some((tree) => inPathTree(tree, root.path)),
+    )
+    .map((root) => root.path)
+  const fileRoots = new Set(roots.filter((root) => !root.directory).map((root) => root.path))
+  return { excluded: [...check.unwritableTrees, ...hiddenTrees], fileRoots }
+}
+
 /**
  * Records, for each protected file, every name in a writable tree. The shell never reaches a file mask's own path or
  * the tree of a directory mask that holds no role tree, so those are not walked; a writable tree is walked wholly.
@@ -210,13 +145,7 @@ async function writableNames(
   files: ReadonlyMap<string, ProtectedFile>,
   budget: WalkBudget,
 ): Promise<void> {
-  const hiddenTrees = roots
-    .filter(
-      (root) => root.directory && !check.roleTrees.some((tree) => inPathTree(tree, root.path)),
-    )
-    .map((root) => root.path)
-  const fileRoots = new Set(roots.filter((root) => !root.directory).map((root) => root.path))
-  const excluded = [...check.unwritableTrees, ...hiddenTrees]
+  const { excluded, fileRoots } = walkExclusions(roots, check)
   await forEachSequentially(outermost(check.writableTrees), (root) =>
     scanTree(root, excluded, budget, (path, stats) => {
       const file = files.get(inodeKey(stats))
@@ -225,6 +154,29 @@ async function writableNames(
       }
     }),
   )
+}
+
+/**
+ * Records the writable names of protected files whose every name the protected walk already saw: such a file has no
+ * name outside the protected trees, so its writable names are exactly the protected names that lie in a writable tree,
+ * outside the trees a writable walk skips. The protected roots are canonical, so a writable walk would reach each of
+ * those names by the same path.
+ */
+function seenWritableNames(
+  roots: readonly ProtectedRoot[],
+  check: LinkCheck,
+  files: ReadonlyMap<string, ProtectedFile>,
+): void {
+  const { excluded, fileRoots } = walkExclusions(roots, check)
+  const reachable = (path: string): boolean =>
+    check.writableTrees.some((tree) => inPathTree(path, tree)) &&
+    !excluded.some((tree) => inPathTree(path, tree)) &&
+    !fileRoots.has(path)
+  for (const file of files.values()) {
+    for (const path of [...file.names].filter(reachable)) {
+      file.writable.add(path)
+    }
+  }
 }
 
 /**
@@ -277,7 +229,13 @@ async function linkRefusal(check: LinkCheck): Promise<string | undefined> {
     ...check.unwritableTrees,
   ]
   const files = await protectedFiles(roots, check, exposed, budget)
-  await writableNames(roots, check, files, budget)
+  // A file with as many links as the protected walk saw names has no other name anywhere, so the writable trees are
+  // walked only when some protected file has a name the protected walk did not see.
+  if ([...files.values()].some((file) => file.nlink > BigInt(file.names.size))) {
+    await writableNames(roots, check, files, budget)
+  } else {
+    seenWritableNames(roots, check, files)
+  }
   return linkVerdict(files)
 }
 
