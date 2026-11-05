@@ -195,6 +195,14 @@ test(`/${INIT_COMMAND_TEXT.name} initializes a new folder on ${DEFAULT_BASE_BRAN
   expect(branch.output.trim()).toBe(DEFAULT_BASE_BRANCH)
 })
 
+test(`/${INIT_COMMAND_TEXT.name} in the session's own folder names no restart`, async () => {
+  const root = await scratch()
+  await sh(root, `git init -q -b ${DEFAULT_BASE_BRANCH}`)
+  const text = textOf(await command(root, INIT_COMMAND_TEXT.name, ""))
+  expect(text).toContain("Makina initialized in ")
+  expect(text).not.toContain("restart it in")
+})
+
 test("the mod registers every catalog command with Claude Code when the main session starts", async () => {
   const root = await repository(scratch)
   const { ctx, registered } = modContext(root, engineFor(engineBridge(root)))

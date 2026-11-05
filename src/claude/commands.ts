@@ -27,6 +27,7 @@ import { ConfigEditError } from "../configEditValues.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { asRefusal, errorMessage, plainCauseText } from "../errorMessage.ts"
 import { excerpt, printableExcerpt, printableLines, printableText } from "../excerpt.ts"
+import { canonicalPath } from "../fsCanonicalPath.ts"
 import { initializeMakina } from "../init.ts"
 import { resolvePlanDir } from "../resolvePlanDir.ts"
 import { stopFailureCause } from "../stopControl.ts"
@@ -68,7 +69,10 @@ function folderOrUndefined(folder: string): string | undefined {
   return folder
 }
 
-/** Initializes this folder or the given path, and tells the person where to restart Claude Code. */
+/**
+ * Initializes this folder or the given path, and tells the person where to restart Claude Code when
+ * the initialized folder is not the one this session already runs in.
+ */
 async function runInit(args: string, context: CommandContext): Promise<string> {
   const folder = args.trim()
   const { directory, report } = await initializeMakina(
@@ -76,6 +80,9 @@ async function runInit(args: string, context: CommandContext): Promise<string> {
     folderOrUndefined(folder),
     "direct",
   )
+  if (directory === (await canonicalPath(context.projectDir))) {
+    return report
+  }
   return `${report}\nClaude Code cannot move this session; restart it in ${directory} to continue there.`
 }
 

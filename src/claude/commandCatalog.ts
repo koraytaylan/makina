@@ -15,7 +15,6 @@ import {
   INIT_COMMAND_TEXT,
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
-  PRODUCT_NAME,
   REPAIR_COMMAND_NAME,
   RESET_SCOPE_TEXT,
   STOP_COMMAND_NAME,
@@ -143,9 +142,12 @@ function parseConfirmation(args: string): { readonly confirmed: boolean; readonl
   }
 }
 
-/** The label a mod command is named by in its outcomes, `makina /<name>`; the one spelling of it. */
+/**
+ * The label a mod command is named by in its outcomes, `/<name>`; the one spelling of it. Claude Code
+ * already names the plugin before a command's reply, so the label does not repeat it.
+ */
 function commandLabel(name: string): string {
-  return `${PRODUCT_NAME} /${name}`
+  return `/${name}`
 }
 
 export type { ClaudeCommandName, ClaudeCommandSpec }

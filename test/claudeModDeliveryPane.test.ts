@@ -93,7 +93,7 @@ for (const name of [PLAN_COMMAND_NAME, IMPLEMENT_COMMAND_NAME, REPAIR_COMMAND_NA
 
 test("a refused start opens no pane", () =>
   withStateHome("claude-mod-delivery-pane-refused-", async () => {
-    const refusal = "makina /makina-implement did not run: no Claude Code session id"
+    const refusal = "/makina-implement did not run: no Claude Code session id"
     const session = await startSession(true, () => ({
       ok: false,
       reason: "command-failed",
