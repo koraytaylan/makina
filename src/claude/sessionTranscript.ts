@@ -2,6 +2,7 @@
  * Reads a role session's transcript: its turns, assistant messages, usage and stop reasons, over the processes that served it.
  */
 
+import { PROVIDER_TRANSPORT_ERROR_TYPE } from "../sessionFailure.ts"
 import type { TranscriptMessage } from "../sessionShapes.ts"
 import { totalTokens } from "../tokenUsage.ts"
 import type { RoleEvent, RoleProcess, TurnEvent } from "./roleContract.ts"
@@ -9,6 +10,8 @@ import type { RoleSession, TurnAdmission } from "./sessionState.ts"
 
 /** Suffix of the usage-only assistant message a turn without a reply carries its tokens on. */
 const USAGE_MESSAGE_SUFFIX = ":usage"
+
+type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
 
 /** Maps the process's stop reason onto the finish reasons the core reads; an absent reason stays absent. */
 function finishOf(stopReason: string | null): string | undefined {
@@ -30,7 +33,7 @@ function finishOf(stopReason: string | null): string | undefined {
 }
 
 /** An assistant message; an API failure finishes as an error that carries its message, not with its stop reason. */
-function assistantMessage(event: Extract<RoleEvent, { kind: "assistant" }>): TranscriptMessage {
+function assistantMessage(event: AssistantEvent): TranscriptMessage {
   const base = {
     type: "assistant" as const,
     id: event.messageId,
@@ -43,14 +46,24 @@ function assistantMessage(event: Extract<RoleEvent, { kind: "assistant" }>): Tra
   return { ...base, finish: "error", error: event.error }
 }
 
+/** What a turn's idle record carries: a turn that failed on a lost provider connection says so in the host error type the core classifies. */
+function turnError(turn: TurnEvent, lastAssistant: AssistantEvent | undefined): unknown {
+  if (turn.outcome === "failed" && lastAssistant?.transportFailure === true) {
+    return { type: PROVIDER_TRANSPORT_ERROR_TYPE, message: turn.error }
+  }
+  return turn.error
+}
+
 /**
  * The transcript messages of one admission's events. A turn's tokens are carried once, on its last
  * assistant message, or on a usage-only assistant message when the turn produced none.
  */
 function segmentMessages(admissionId: string, events: readonly RoleEvent[]): TranscriptMessage[] {
   const messages: TranscriptMessage[] = []
+  let lastAssistant: AssistantEvent | undefined
   for (const event of events) {
     if (event.kind === "assistant") {
+      lastAssistant = event
       messages.push(assistantMessage(event))
     } else if (event.kind === "compaction") {
       messages.push({ type: "compaction", id: event.eventId, status: "completed" })
@@ -61,7 +74,12 @@ function segmentMessages(admissionId: string, events: readonly RoleEvent[]): Tra
         )
       }
       attachTurnUsage(messages, admissionId, event)
-      messages.push({ type: "idle", id: admissionId, outcome: event.outcome, error: event.error })
+      messages.push({
+        type: "idle",
+        id: admissionId,
+        outcome: event.outcome,
+        error: turnError(event, lastAssistant),
+      })
     }
   }
   return messages

@@ -35,9 +35,10 @@ interface ModToolCall {
   readonly tool: string
 }
 
-/** turn.start input: the id of the model turn that starts. */
+/** turn.start input: the id of the model turn that starts, and the subagent it runs in, absent on the main loop. */
 interface ModTurnStart {
   readonly turnId: string
+  readonly agentId?: string
 }
 
 /** command.run input: the raw argument text typed after the command name. */
@@ -54,9 +55,10 @@ interface ModUiRender {
   readonly props?: { readonly bodyColumns?: unknown }
 }
 
-/** turn.step input: the effort the step runs at, as Claude reports it. */
+/** turn.step input: the effort the step runs at, as Claude reports it, and the subagent it runs in, absent on the main loop. */
 interface ModTurnStep {
   readonly effort: string | number
+  readonly agentId?: string
 }
 
 /** A timer returned by `$.clock.after`; cancelling after it fired is a no-op. */

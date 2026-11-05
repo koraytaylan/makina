@@ -64,6 +64,8 @@ export type RoleEvent =
       readonly tokens: TokenTotals
       /** Set when Claude wrote this message as an API failure rather than a model reply. */
       readonly error?: string
+      /** Set when that failure is a lost provider connection, which no provider answered. */
+      readonly transportFailure?: true
     }
   | {
       readonly kind: "turn"

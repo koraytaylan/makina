@@ -8,8 +8,14 @@ import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import type { HostRequestPayload } from "../src/claude/bridgeRequests.ts"
 import type { McpToolCallResult } from "../src/claude/contract.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
-import type { CreateRoleProcess, MainSessionFacts, TurnEvent } from "../src/claude/roleContract.ts"
+import type {
+  CreateRoleProcess,
+  MainSessionFacts,
+  RoleEvent,
+  TurnEvent,
+} from "../src/claude/roleContract.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
+import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
 import { RUN_EVENTS_REGISTRY_NAME } from "../src/claude/runEvents.ts"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
@@ -21,6 +27,7 @@ import { FakeRoleProcess } from "./claudeFakeRoleProcess.ts"
 import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import { TMP_VARIABLE } from "./env.ts"
 import { initTestRepository } from "./execution.ts"
+import { apiFailureLine } from "./fixtures/claudeStubRecords.ts"
 
 /**
  * The role process fake of the Claude Code session API suites: start, send, interrupt and close are
@@ -196,6 +203,15 @@ function assistant(messageId: string, text: string, stopReason: string | null = 
   }
 }
 
+/** The assistant event the parser makes of an API failure record with `fields`. */
+function apiFailure(fields?: Readonly<Record<string, unknown>>): RoleEvent {
+  const line = parseRoleStreamLine(apiFailureLine(fields))
+  if (line.kind !== "event") {
+    throw new Error(`an API failure record parsed as ${line.kind}`)
+  }
+  return line.event
+}
+
 function turn(
   admissionId: string,
   outcome: TurnEvent["outcome"] = "succeeded",
@@ -248,6 +264,7 @@ function clearRunEvents(): void {
 
 export {
   type Api,
+  apiFailure,
   assistant,
   bind,
   boundSession,

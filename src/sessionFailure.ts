@@ -190,6 +190,7 @@ export {
   failedTurnError,
   formatTurnError,
   isSessionLostError,
+  PROVIDER_TRANSPORT_ERROR_TYPE,
   permanentProviderError,
   SESSION_NOT_FOUND_CODE,
   throwIfSessionLost,

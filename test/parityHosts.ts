@@ -7,10 +7,23 @@ import { afterEach, beforeEach } from "bun:test"
 import { createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import { settleAll } from "../src/dispose.ts"
 import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
+import { promptAndExtract } from "../src/promptTurn.ts"
+import { PROVIDER_TRANSPORT_ERROR_TYPE } from "../src/sessionFailure.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { bind, type Harness, harness, unbindHarnessRuntime } from "./claudeSessionApiHarness.ts"
+import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
+import {
+  type Api,
+  apiFailure,
+  bind,
+  environmentedRole,
+  type Harness,
+  harness,
+  turn,
+  unbindHarnessRuntime,
+} from "./claudeSessionApiHarness.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
+import { API_FAILURE_TEXT } from "./fixtures/claudeStubRecords.ts"
 import { neutralView } from "./neutralSession.ts"
 import {
   approvalFixture,
@@ -22,6 +35,7 @@ import {
   planRepository,
   SECOND_HOST,
 } from "./parityFixtures.ts"
+import { pollUntil } from "./timing.ts"
 
 /** Core-facing calls a scenario asserts on, counted the same way on both hosts. */
 interface CoreCalls {
@@ -41,6 +55,8 @@ interface Hosted {
   readonly readMainTranscript: () => Promise<unknown>
   /** Sends a prompt with a file attachment and reports whether the host accepted it or why it refused. */
   readonly attachmentOutcome: () => Promise<string>
+  /** Runs one role turn whose provider connection fails, and returns the error the core's turn rejects with. */
+  readonly lostConnectionFailure: () => Promise<Error>
   readonly close: () => Promise<void>
 }
 
@@ -100,6 +116,45 @@ async function attachmentResult(api: SessionApi): Promise<string> {
   }
 }
 
+const SEND_POLL_BUDGET = { attempts: 200, intervalMs: 5 }
+
+/** The core's one role turn of a lost-connection scenario, with no retry that could resubmit it. */
+function roleTurn(api: SessionApi, sessionId: string): Promise<Error> {
+  return failureOf(promptAndExtract(api, sessionId, "do the task", { retries: 0, backoffMs: 1 }))
+}
+
+/** A native role session whose admitted turn ended with a provider transport failure. */
+function openCodeLostConnection(): Promise<Error> {
+  const error = { type: PROVIDER_TRANSPORT_ERROR_TYPE, message: API_FAILURE_TEXT }
+  let transcript: unknown[] = []
+  const native = {
+    context: () => Promise.resolve(transcript),
+    prompt: () => {
+      transcript = [
+        { id: "admitted", type: "user", text: "do the task" },
+        { id: "failed", type: "assistant", text: "", finish: "error", error },
+        { id: "settled", type: "idle", outcome: "failed", error },
+      ]
+      return Promise.resolve({ id: "admitted" })
+    },
+    wait: () => Promise.resolve(),
+  }
+  return roleTurn(neutralView(native as never), "child-role")
+}
+
+/** A second-host role whose process writes the API failure record of a refused connection. */
+async function secondHostLostConnection(h: Harness, api: Api, root: string): Promise<Error> {
+  const failing = roleTurn(api, await environmentedRole(api, root))
+  await pollUntil(() => (h.processes[0]?.sent.length ?? 0) > 0, SEND_POLL_BUDGET)
+  const [fake] = h.processes
+  fake?.emit(apiFailure())
+  fake?.emit({
+    ...turn(fake.sent[0]?.admissionId ?? "", "failed"),
+    error: API_FAILURE_TEXT,
+  })
+  return failing
+}
+
 /** The OpenCode host: a native session fake mapped through the adapter's neutral view. */
 function openCodeHost(root: string, rejectWith?: Error): Hosted {
   const calls: CoreCalls = { creates: 0, notices: 0 }
@@ -128,6 +183,7 @@ function openCodeHost(root: string, rejectWith?: Error): Hosted {
     mainChat: () => delivered,
     readMainTranscript: () => core.context(MAIN_SESSION_REF),
     attachmentOutcome: () => attachmentResult(core),
+    lostConnectionFailure: openCodeLostConnection,
     close: () => Promise.resolve(),
   }
 }
@@ -145,6 +201,7 @@ function secondHost(h: Harness, root: string, rejectWith?: Error): Hosted {
     mainChat: () => reportedRecords(h.published),
     readMainTranscript: () => engine.api.context(MAIN_SESSION_REF),
     attachmentOutcome: () => attachmentResult(engine.api),
+    lostConnectionFailure: () => secondHostLostConnection(h, engine.api as Api, root),
     close: () => engine.dispose(),
   }
 }

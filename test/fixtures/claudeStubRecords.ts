@@ -13,6 +13,7 @@ import type { StubState } from "./claudeStubTurns.ts"
 
 /** The stream-json fields the fixtures spell in camelCase; {@link wireLine} writes each one in its snake_case wire name. */
 const WIRE_SNAKE_FIELDS = [
+  "api_error",
   "api_error_status",
   "is_api_error_message",
   "parent_tool_use_id",
@@ -57,6 +58,29 @@ function toWire(value: unknown): unknown {
 /** Serializes one fixture record, with its camelCase fields in wire spelling. */
 function wireLine(value: unknown): string {
   return JSON.stringify(toWire(value))
+}
+
+/** The diagnostic of the API failure record {@link apiFailureLine} writes. */
+const API_FAILURE_TEXT = "API Error: Connection refused (ECONNREFUSED)"
+
+/**
+ * The record `claude -p` writes for a failed request, with `fields` over the shape it gave a refused connection.
+ * A 5xx reply adds `apiErrorStatus`; a failed connection has none, and its `apiError` names the cause.
+ */
+function apiFailureLine(fields: Readonly<Record<string, unknown>> = {}): string {
+  return wireLine({
+    type: "assistant",
+    isApiErrorMessage: true,
+    error: "server_error",
+    apiError: "connection_failed",
+    ...fields,
+    message: {
+      id: "msg_failed",
+      model: "<synthetic>",
+      stopReason: "stop_sequence",
+      content: [{ type: "text", text: API_FAILURE_TEXT }],
+    },
+  })
 }
 
 /** A session id no stub run serves, reported by the "result-session" mode. */
@@ -189,6 +213,8 @@ function emitFloodRecords(sessionId: string, count: number): void {
 }
 
 export {
+  API_FAILURE_TEXT,
+  apiFailureLine,
   argValue,
   EXIT_ON_TURN_CODE,
   emit,

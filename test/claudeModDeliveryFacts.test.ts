@@ -89,6 +89,21 @@ test("a turn step posts the session's model and effort to the engine", async () 
   })
 })
 
+test("a subagent's turn step continues without posting, so a role's effort never stands for the main session's", async () => {
+  const h = deliveryHarness({ model: () => Promise.resolve(`claude-facts-${crypto.randomUUID()}`) })
+  const step = turnStepHandler()
+  const subagentStep = { effort: "low", agentId: "agent-1" }
+  expect(await drainStream(step(h.$, subagentStep, streamPassThrough))).toEqual(subagentStep)
+  await drainStream(step(h.$, { effort: "high" }, streamPassThrough))
+  expect(
+    await pollUntil(() => h.calls.length > 0, {
+      attempts: POLL_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS,
+    }),
+  ).toBe(true)
+  expect(h.calls.map((call) => call.args?.effort)).toEqual(["high"])
+})
+
 test("a turn step whose facts cannot be read is shown on the transcript and never stops the turn", async () => {
   const h = deliveryHarness({ model: () => Promise.reject(new Error("model unavailable")) })
   const continued = await drainStream(turnStepHandler()(h.$, { effort: "low" }, streamPassThrough))

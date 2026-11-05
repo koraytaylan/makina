@@ -99,7 +99,7 @@ export function reasonOf(result: HostCommandResult): string {
 
 export type TurnStartHandler = (
   ctx: ModHookContext,
-  event: { readonly turnId: string },
+  event: { readonly turnId: string; readonly agentId?: string },
   next: (event: { readonly turnId: string }) => Promise<unknown>,
 ) => Promise<unknown>
 export type ToolCallHandler = (

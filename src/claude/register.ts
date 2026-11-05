@@ -1,7 +1,7 @@
 /**
  * Makina's Claude Code mod. It starts the bridge loop on session.start, aborts it and settles its
  * held poll on session.end, denies model-origin calls to the bridge tools, posts the main
- * session's model and effort to the engine on each turn step and before each command run, and runs
+ * loop's model and effort to the engine on each turn step and before each command run, and runs
  * the makina slash commands in the engine through host_command. It delivers queued requests on
  * Claude's surface: reports are submitted as prompts, notices are toasts, activity goes to the
  * debug log, summaries are written on the transcript (after the reply of a makina command
@@ -27,7 +27,7 @@ export const register: Register = (on) => {
   registerDashboardPane(on)
   registerProgressBand(on)
   let started = false
-  // Commands start no turn of their own; the turn id is the one /makina-stop aborts.
+  // Commands start no turn of their own; the main loop's turn id is the one /makina-stop aborts.
   const session: MainSession = { interactive: false, turnId: undefined }
   on("session.start", async ($, e, next) => {
     if (!started) {
@@ -44,7 +44,9 @@ export const register: Register = (on) => {
     return next(e)
   })
   on("turn.start", (_context, e, next) => {
-    session.turnId = e.turnId
+    if (e.agentId === undefined) {
+      session.turnId = e.turnId
+    }
     return next(e)
   })
   registerCommandRuns(on, session)
@@ -63,7 +65,7 @@ export const register: Register = (on) => {
     return next(e)
   })
   on("turn.step", async function* ($, e, next) {
-    if (await isMainChatSession($)) {
+    if (e.agentId === undefined && (await isMainChatSession($))) {
       postFactsForStep($, e.effort)
     }
     return yield* next(e)

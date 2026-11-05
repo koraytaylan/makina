@@ -13,6 +13,7 @@ import { loadCheckpoint } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { draftsDir, listDrafts } from "../src/drafts.ts"
 import { runFactory } from "../src/factory.ts"
+import { isRecoverableRoleSession } from "../src/factoryRoleSessions.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
@@ -20,7 +21,10 @@ import { noop } from "../src/noop.ts"
 import { loadPlan } from "../src/plan.ts"
 import { existingPlans } from "../src/planNumbers.ts"
 import { planningCoordinator } from "../src/planningPrompts.ts"
+import { PROVIDER_TRANSPORT_ERROR_TYPE } from "../src/sessionFailure.ts"
+import { SessionTransportError } from "../src/sessionTransportError.ts"
 import { sh } from "./execution.ts"
+import { API_FAILURE_TEXT } from "./fixtures/claudeStubRecords.ts"
 import {
   DRAFT_NAME,
   FACTORY_INVOCATION,
@@ -225,11 +229,27 @@ function refusalScenarios(hostName: string): void {
   )
 }
 
+/** A role turn whose provider connection failed is recovered in a fresh session, on both hosts. */
+function connectionScenarios(hostName: string): void {
+  test(
+    "a turn that lost its provider connection fails as a transport failure a fresh session recovers",
+    async () => {
+      const host = await hostFor(hostName, false)
+      const failure = await host.lostConnectionFailure()
+      expect(failure).toBeInstanceOf(SessionTransportError)
+      expect(failure.message).toBe(`${PROVIDER_TRANSPORT_ERROR_TYPE}: ${API_FAILURE_TEXT}`)
+      expect(isRecoverableRoleSession(failure)).toBe(true)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 for (const hostName of [OPENCODE, SECOND_HOST]) {
   describe(`shared lifecycle outcomes on the ${hostName} host`, () => {
     publishScenarios()
     selectScenarios()
     handoffScenarios(hostName)
     refusalScenarios(hostName)
+    connectionScenarios(hostName)
   })
 }

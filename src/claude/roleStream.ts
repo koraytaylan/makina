@@ -11,7 +11,11 @@ import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
 import type { RoleEvent, TurnEvent } from "./roleContract.ts"
-import { failureText, MAX_FAILURE_DIAGNOSTIC_CHARACTERS } from "./roleFailure.ts"
+import {
+  failureText,
+  isProviderTransportFailure,
+  MAX_FAILURE_DIAGNOSTIC_CHARACTERS,
+} from "./roleFailure.ts"
 import { type JsonRecord, WIRE_REQUEST_ID, WIRE_SESSION_ID } from "./roleSession.ts"
 
 type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
@@ -139,15 +143,19 @@ const UNNAMED_API_ERROR = "api error"
  * The error of a record Claude wrote for a failed API request, which carries the failure as an assistant message
  * with its text as a model reply. An ordinary reply carries neither field, so it yields no error.
  */
-function apiErrorOf(record: JsonRecord): { readonly error?: string } {
+function apiErrorOf(record: JsonRecord): Pick<AssistantEvent, "error" | "transportFailure"> {
   const named = record.error !== undefined && record.error !== null
   if (record.is_api_error_message !== true && !named) {
     return {}
   }
-  if (typeof record.error === "string" && record.error !== "") {
-    return { error: excerpt(record.error, MAX_FAILURE_DIAGNOSTIC_CHARACTERS) }
+  if (typeof record.error !== "string" || record.error === "") {
+    return { error: UNNAMED_API_ERROR }
   }
-  return { error: UNNAMED_API_ERROR }
+  const error = excerpt(record.error, MAX_FAILURE_DIAGNOSTIC_CHARACTERS)
+  if (isProviderTransportFailure(record)) {
+    return { error, transportFailure: true }
+  }
+  return { error }
 }
 
 /** A message's own usage, or none when the record reports no usage. */

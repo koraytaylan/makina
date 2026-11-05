@@ -191,6 +191,29 @@ test(`a confirmed /${STOP_COMMAND_NAME} that writes a marker aborts the latest t
   expect(modFake.aborts).toEqual(["turn-7"])
 })
 
+test(`a subagent's turn start leaves /${STOP_COMMAND_NAME} aborting the main loop's turn`, async () => {
+  const root = await repository(scratch)
+  const hooks = captureMod()
+  const modFake = modContext(root, engineFor(engineBridge(root)))
+  const turnStart = hooks.get("turn.start") as TurnStartHandler
+  await turnStart(modFake.ctx, { turnId: "turn-main" }, passThrough)
+  await turnStart(modFake.ctx, { turnId: "turn-role", agentId: "agent-1" }, passThrough)
+  const stop = commandRunHandler(hooks, STOP_COMMAND_NAME)
+  await withStateHome("phase4-mod-stop-subagent-", async () => {
+    const control = await startApprovalControl(
+      await repositoryRoot(root),
+      new AbortController().signal,
+      "plans/test-approval",
+    )
+    try {
+      await stop(modFake.ctx, { args: CONFIRM_FLAG })
+    } finally {
+      await control.dispose()
+    }
+  })
+  expect(modFake.aborts).toEqual(["turn-main"])
+})
+
 test(`a confirmed /${STOP_COMMAND_NAME} with nothing live aborts no turn`, async () => {
   const root = await repository(scratch)
   const hooks = captureMod()

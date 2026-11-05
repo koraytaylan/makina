@@ -1,7 +1,8 @@
 /**
- * The failure text of a role turn whose result record did not succeed. It joins the result text and
- * the provider diagnostics in the errors list, which carry the cause of an error subtype; each
- * diagnostic is bounded, and only the first few are kept.
+ * The failure of a role turn. Its text, for a result record that did not succeed, joins the result
+ * text and the provider diagnostics in the errors list, which carry the cause of an error subtype;
+ * each diagnostic is bounded, and only the first few are kept. Its class comes from the API failure
+ * record Claude writes when its own request retries end.
  */
 
 import { excerpt } from "../excerpt.ts"
@@ -12,6 +13,25 @@ const MAX_FAILURE_DIAGNOSTICS = 5
 
 /** Named cap on the characters of each provider diagnostic a failure text keeps. */
 const MAX_FAILURE_DIAGNOSTIC_CHARACTERS = 500
+
+/** The error kind Claude gives a 5xx answer and a request nothing answered; only the first has a status. */
+const SERVER_ERROR_KIND = "server_error"
+
+/** The API error names of a failed connection that a fresh session would only repeat: local configuration, not a lost connection. */
+const PERMANENT_CONNECTION_ERRORS: ReadonlySet<unknown> = new Set([
+  "tls_untrusted_ca",
+  "gateway_content_type",
+])
+
+/** Whether an API failure record reports a lost provider connection: a server error with no HTTP status. */
+function isProviderTransportFailure(record: JsonRecord): boolean {
+  const { error, api_error: errorName, api_error_status: status } = record
+  return (
+    error === SERVER_ERROR_KIND &&
+    (status === undefined || status === null) &&
+    !PERMANENT_CONNECTION_ERRORS.has(errorName)
+  )
+}
 
 /** The failure text of an errored result: its diagnostics, else its subtype, else a generic error. */
 function failureText(record: JsonRecord): string {
@@ -35,4 +55,9 @@ function failureText(record: JsonRecord): string {
   return "error"
 }
 
-export { failureText, MAX_FAILURE_DIAGNOSTIC_CHARACTERS, MAX_FAILURE_DIAGNOSTICS }
+export {
+  failureText,
+  isProviderTransportFailure,
+  MAX_FAILURE_DIAGNOSTIC_CHARACTERS,
+  MAX_FAILURE_DIAGNOSTICS,
+}

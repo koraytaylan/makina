@@ -103,7 +103,7 @@ function recordingSession(options: HarnessOptions) {
 /** The turn.step handler the mod registers, as the test calls it. */
 export type TurnStepHandler = (
   $: ModHookContext,
-  event: { readonly effort: string },
+  event: { readonly effort: string; readonly agentId?: string },
   next: (event: { readonly effort: string }) => AsyncGenerator<unknown, unknown, undefined>,
 ) => AsyncGenerator<unknown, unknown, undefined>
 
