@@ -190,6 +190,29 @@ test("every row is one bounded line, however long or multi-line its title is", (
   expect(model.tasks.rows[0].id.length).toBeLessThanOrEqual(PANE_FIELD_CHARACTERS)
 })
 
+test("a row over the bound keeps its start and ends in a cut mark, never a middle omission", () => {
+  const title = `Start of the title ${"w".repeat(LONG_TEXT_LENGTH)} end of the title`
+  const [row] = dashboardPaneModel([planFixture({ title })]).plans.rows
+  expect(row).toHaveLength(PANE_TEXT_CHARACTERS)
+  expect(row).toContain("Start of the title")
+  expect(row).not.toContain("end of the title")
+  expect(row).not.toContain("omitted")
+  expect(row.endsWith("…")).toBe(true)
+})
+
+test("the header says planning, not idle, while the conversation's planning works and no run is live", () => {
+  const plans = [numberedPlan(1)]
+  expect(dashboardPaneModel(plans, { planning: { phase: "discovering" } }).header).toBe(
+    "planning; no run is live; 1 plan.",
+  )
+  expect(
+    dashboardPaneModel(plans, { planning: { phase: "ready", branch: "plans/widget" } }).header,
+  ).toBe("idle; no run is live; 1 plan.")
+  expect(
+    dashboardPaneModel([liveRun([dashboardTask()])], { planning: { phase: "deciding" } }).header,
+  ).toBe("1 run live; 1 plan.")
+})
+
 /** A model at every row limit whose every text is characters JSON escapes, so its encoding is at its longest. */
 function heaviestModel(text: string): PaneModel {
   const plans = Array.from({ length: QUOTED_PLAN_COUNT }, (_, index) => {

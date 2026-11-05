@@ -1,5 +1,6 @@
 /** Authoring a planning branch: the authored plans, their integration review, and the ready result and approval sentence. */
 import { APPROVE_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
+import { countOf } from "./countText.ts"
 import { revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { createPlanningBranch } from "./planningBranch.ts"
@@ -71,7 +72,7 @@ async function author(
     await roleMilestone(
       state.api,
       sessionId,
-      `Planning on ${run.record.branch}: ${run.record.plans.length} plans; total worker concurrency ${run.config.concurrency}.`,
+      `Planning on ${run.record.branch}: ${countOf(run.record.plans.length, "plan")}; total worker concurrency ${run.config.concurrency}.`,
     )
     await parallel(
       run,

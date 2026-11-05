@@ -6,6 +6,7 @@
  */
 
 import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
+import { countOf } from "../countText.ts"
 import { executionMayBeLive, REASON_RUN_STATES, runReason } from "../dashboardRun.ts"
 import { type DashboardPlan, RUN_STATE_LABELS } from "../dashboardTypes.ts"
 import { truncateReason } from "../dashboardWaveLabels.ts"
@@ -38,14 +39,6 @@ const MAX_PLAN_LINE_CHARACTERS = 600
 
 /** Characters a page keeps free for its footer, which names the plans it shows and the next page. */
 const PAGE_FOOTER_RESERVE_CHARACTERS = 120
-
-/** A count with its noun, pluralized unless the count is one: "1 plan", "2 plans". */
-function countOf(count: number, noun: string): string {
-  if (count === 1) {
-    return `1 ${noun}`
-  }
-  return `${count} ${noun}s`
-}
 
 /**
  * One plan's summary line: its title, status, run state and progress, then its run time and spend
@@ -90,11 +83,14 @@ function planParts(plan: DashboardPlan): string[] {
   return parts
 }
 
-/** The first summary line: whether a run is live (or possibly live) and how many plans the checkout has. */
-function summaryHeader(plans: readonly DashboardPlan[]): string {
+/**
+ * The first summary line: whether a run is live (or possibly live) and how many plans the checkout
+ * has. With no run live it says idle, or planning while the conversation's planning is at work.
+ */
+function summaryHeader(plans: readonly DashboardPlan[], planning = false): string {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution)).length
   if (live === 0) {
-    return `idle; no run is live; ${countOf(plans.length, "plan")}.`
+    return `${planning ? "planning" : "idle"}; no run is live; ${countOf(plans.length, "plan")}.`
   }
   return `${countOf(live, "run")} live; ${countOf(plans.length, "plan")}.`
 }
@@ -151,7 +147,6 @@ function dashboardSummaryPages(plans: readonly DashboardPlan[]): string[] {
 }
 
 export {
-  countOf,
   dashboardSummaryPages,
   MAX_PLAN_TITLE_CHARACTERS,
   NO_PLANS_TEXT,

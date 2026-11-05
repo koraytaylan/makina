@@ -8,16 +8,16 @@
  */
 
 import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../commandText.ts"
+import { countOf } from "../countText.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
 import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
-import { printableExcerpt } from "../excerpt.ts"
+import { codePointPrefix, printableText } from "../excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import type { DirectPlanningPhase } from "../planningDirect.ts"
 import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import {
-  countOf,
   NO_PLANS_TEXT,
   planParts,
   runParts,
@@ -87,9 +87,20 @@ function moreOverflow(hidden: number): string {
   return `+${hidden} more`
 }
 
-/** Pane text is printable, bounded and well formed: a lone surrogate would expand to six characters under JSON. */
+/** The mark that ends a pane line cut short. */
+const CUT_MARK = "…"
+
+/**
+ * Pane text is printable, bounded and well formed: a lone surrogate would expand to six characters
+ * under JSON. A line over the bound keeps its start and ends in a cut mark, since a pane line is read
+ * from its start and a middle cut would hide what it is about.
+ */
 function paneText(text: string, limit = PANE_TEXT_CHARACTERS): string {
-  return printableExcerpt(text, limit).toWellFormed()
+  const printable = printableText(text)
+  if (printable.length <= limit) {
+    return printable.toWellFormed()
+  }
+  return `${codePointPrefix(printable, limit - CUT_MARK.length).trimEnd()}${CUT_MARK}`.toWellFormed()
 }
 
 /** A draft of at most `cap` rows, the rest counted as hidden. */
@@ -240,7 +251,7 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
   const ranked = [...tasks].sort((left, right) => TASK_RANK[left.status] - TASK_RANK[right.status])
   const events = [...(extras.events ?? [])].reverse().map((event) => paneText(event))
   const fixed = {
-    header: paneText(summaryHeader(plans)),
+    header: paneText(summaryHeader(plans, planningActive(extras.planning))),
     active: live.length > 0 || planningActive(extras.planning),
     tally: tallyOf(tasks),
   }
