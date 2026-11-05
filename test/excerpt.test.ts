@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test"
 import {
   codePointPrefix,
+  END_CUT_MARK,
   excerpt,
   MAX_ROLE_SUMMARY_CHARACTERS,
   printableExcerpt,
   printableLines,
+  printableStart,
 } from "../src/excerpt.ts"
 
 /** Control and separator characters, each of which printableLines must print as a space. */
@@ -108,4 +110,16 @@ test("codePointPrefix backs off one unit only when the cut would split a surroga
   expect(codePointPrefix(text, pairEnd)).toBe(`a${pair}`)
   expect(codePointPrefix(text, text.length)).toBe(text)
   expect(codePointPrefix(text, text.length + 1)).toBe(text)
+})
+
+test("printableStart keeps a fitting text whole and cuts a longer one at its end on a code point boundary", () => {
+  const fitting = "ok\tdone"
+  expect(printableStart(fitting, fitting.length)).toBe("ok done")
+  // The mark takes the last unit of the room, and the kept start loses its trailing blanks.
+  const spaced = "abc   defgh"
+  expect(printableStart(spaced, "abc   ".length + END_CUT_MARK.length)).toBe(`abc${END_CUT_MARK}`)
+  // A cut inside a surrogate pair leaves the pair out whole.
+  const paired = `go${"\u{1F600}"}on`
+  expect(printableStart(paired, "go".length + 1 + END_CUT_MARK.length)).toBe(`go${END_CUT_MARK}`)
+  expect(printableStart(paired, 0)).toBe("")
 })

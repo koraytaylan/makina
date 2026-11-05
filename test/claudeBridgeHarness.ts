@@ -185,8 +185,8 @@ export function modContext(
     prompt: { submit: () => Promise.resolve({ text: "" }) },
     session: {
       model: () => "sonnet",
-      append: () => Promise.resolve({ uuid: "row-1" }),
     },
+    settings: { read: () => Promise.resolve({}) },
     env: { get: () => Promise.resolve(undefined) },
     command: {
       register: (spec: { readonly name: string }) => {

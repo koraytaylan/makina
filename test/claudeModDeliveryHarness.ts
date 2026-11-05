@@ -5,7 +5,7 @@ import {
   type BridgeJson,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import type { ModAppendResult, ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
+import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
@@ -16,12 +16,12 @@ import {
   toolResult,
 } from "./claudeMcpHarness.ts"
 
-/** How the harness's services answer: a prompt's submission, the model, each append and each host_command. */
+/** How the harness's services answer: a prompt's submission, the model, the merged settings and each host_command. */
 interface HarnessOptions {
   readonly submitted?: ModSubmitResult
   readonly model?: () => Promise<string>
-  /** Answers each append; a stored row by default. */
-  readonly append?: () => Promise<ModAppendResult>
+  /** Answers each settings read; no settings by default. */
+  readonly settings?: () => Promise<Readonly<Record<string, unknown>>>
   /** Answers a host_command by its argument text where it returns a result. */
   readonly command?: (args: string) => Json | undefined
 }
@@ -32,13 +32,13 @@ function newRecords() {
     /** Transcript lines. */
     logs: [] as string[],
     debugLogs: [] as string[],
-    /** Each appended conversation row's type and text. */
-    appended: [] as { readonly type: string; readonly text: string }[],
     toasts: [] as string[],
     prompts: [] as string[],
     requests: [] as string[],
     statuses: [] as (string | undefined)[],
     calls: [] as { readonly server: string; readonly tool: string; readonly args: Json }[],
+    /** Each callback `clock.after` scheduled, unfired until the test calls it. */
+    timers: [] as (() => void)[],
     invalidations: 0,
   }
 }
@@ -98,21 +98,10 @@ function recordingUi(records: Records) {
   }
 }
 
-/** The session services: the model, and appends recorded row by row. */
-function recordingSession(records: Records, options: HarnessOptions) {
+/** The session services: the model. */
+function recordingSession(options: HarnessOptions) {
   return {
     model: options.model ?? (() => Promise.resolve(`claude-facts-${crypto.randomUUID()}`)),
-    append: (args: {
-      readonly message: {
-        readonly type: string
-        readonly content: readonly { readonly text: string }[]
-      }
-    }): Promise<ModAppendResult> => {
-      for (const block of args.message.content) {
-        records.appended.push({ type: args.message.type, text: block.text })
-      }
-      return options.append?.() ?? Promise.resolve({ uuid: "row-1" })
-    },
   }
 }
 
@@ -136,7 +125,10 @@ export function deliveryHarness(options: HarnessOptions = {}) {
     plugin: { name: "makina", root: "/plugin/root" },
     env: { get: () => Promise.resolve(undefined) },
     clock: {
-      after: () => ({ cancel: () => undefined }),
+      after: (_ms: number, fn: () => void) => {
+        records.timers.push(fn)
+        return { cancel: () => undefined }
+      },
       every: () => ({ cancel: () => undefined }),
     },
     mcp: recordingMcp(records, options),
@@ -148,7 +140,8 @@ export function deliveryHarness(options: HarnessOptions = {}) {
         return Promise.resolve(options.submitted ?? { text })
       },
     },
-    session: recordingSession(records, options),
+    session: recordingSession(options),
+    settings: { read: options.settings ?? (() => Promise.resolve({})) },
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
   }

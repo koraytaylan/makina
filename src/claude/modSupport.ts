@@ -7,7 +7,7 @@
 
 import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal, plainCauseText } from "../errorMessage.ts"
-import { printableExcerpt } from "../excerpt.ts"
+import { printableExcerpt, printableStart } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import {
@@ -37,6 +37,11 @@ const BRIDGE_DENY_MESSAGE = `This ${PRODUCT_NAME} tool is used only by the ${PRO
  * toast by the production cap.
  */
 const TOAST_CHARACTERS = 200
+
+/** A toast's text: printable, and cut at its end to TOAST_CHARACTERS, since a toast is read from its start. */
+function toastText(text: string): string {
+  return printableStart(text, TOAST_CHARACTERS)
+}
 
 /**
  * Most characters of one transcript line, the mod's prefix included. A notice or activity text is
@@ -264,4 +269,5 @@ export {
   serverName,
   sleepFor,
   TOAST_CHARACTERS,
+  toastText,
 }

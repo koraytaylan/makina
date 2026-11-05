@@ -1,9 +1,12 @@
-import { expect, test } from "bun:test"
-import { BRIDGE_FACTS_TOOL } from "../src/claude/bridgeProtocol.ts"
-import { postFacts } from "../src/claude/modFacts.ts"
+import { beforeEach, expect, test } from "bun:test"
+import { BRIDGE_COMMAND_TOOL, BRIDGE_FACTS_TOOL } from "../src/claude/bridgeProtocol.ts"
+import { FACTS_REGISTRY_NAME, postFacts } from "../src/claude/modFacts.ts"
 import { REFUSED_CAUSES } from "../src/claude/modLoopDelivery.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
+import { PLAN_COMMAND_NAME } from "../src/commandText.ts"
+import { registryKey } from "../src/hostRegistry.ts"
 import { forEachSequentially } from "../src/sequential.ts"
+import { captureMod, commandRunHandler } from "./claudeBridgeHarness.ts"
 import {
   answeringHello,
   BRIDGE_TEST_TOKEN,
@@ -14,6 +17,11 @@ import {
 import { deliveryHarness, turnStepHandler } from "./claudeModDeliveryHarness.ts"
 import { drainStream, streamPassThrough } from "./claudeModLoopHarness.ts"
 import { pollUntil } from "./timing.ts"
+
+// The facts registry is process-wide, and a turn step in any suite leaves its effort in it.
+beforeEach(() => {
+  delete (globalThis as Record<symbol, unknown>)[registryKey(FACTS_REGISTRY_NAME)]
+})
 
 test("posting facts skips an unchanged pair and retries a pair the engine refused", async () => {
   const model = `claude-facts-${crypto.randomUUID()}`
@@ -131,4 +139,99 @@ test("a turn-step facts failure is logged once per run of identical failures, ag
     "could not update the role model settings: an unexpected error occurred",
     "could not update the role model settings: an unexpected error occurred",
   ])
+})
+
+/** The engine's answer to the plan start in these tests. */
+const PLAN_STARTED = "Planning started."
+
+/** Runs /makina-plan through the mod's command hook on `h`, as Claude Code does, and returns its reply. */
+function runPlan(h: ReturnType<typeof deliveryHarness>) {
+  return commandRunHandler(captureMod(), PLAN_COMMAND_NAME)(h.$, { args: "add a feature" })
+}
+
+/** A harness whose engine starts planning, with the given model and merged settings. */
+function planHarness(model: () => Promise<string>, settings: Record<string, unknown>) {
+  return deliveryHarness({
+    model,
+    settings: () => Promise.resolve(settings),
+    command: () => ({ ok: true, text: PLAN_STARTED }),
+  })
+}
+
+test("a start command in a fresh session posts the model with its settings effort first, the model's own entry over the top level", async () => {
+  const model = `claude-fresh-${crypto.randomUUID()}`
+  const h = planHarness(() => Promise.resolve(model), {
+    effortLevel: "high",
+    modelSettings: { [model]: { effortLevel: "low" }, "claude-other": { effortLevel: "max" } },
+  })
+  expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
+  expect(h.calls.map((call) => call.tool)).toEqual([BRIDGE_FACTS_TOOL, BRIDGE_COMMAND_TOOL])
+  expect(h.calls[0]?.args).toEqual({ model, effort: "low", token: BRIDGE_TEST_TOKEN })
+  const topLevel = `claude-top-${crypto.randomUUID()}`
+  const fallback = planHarness(() => Promise.resolve(topLevel), {
+    effortLevel: "high",
+    modelSettings: { [topLevel]: {}, "claude-other": { effortLevel: "max" } },
+  })
+  expect(await runPlan(fallback)).toEqual({ text: PLAN_STARTED })
+  expect(fallback.calls[0]?.args).toEqual({
+    model: topLevel,
+    effort: "high",
+    token: BRIDGE_TEST_TOKEN,
+  })
+})
+
+test("a start command posts the latest turn step's effort over the settings", async () => {
+  let model = `claude-turn-${crypto.randomUUID()}`
+  const switched = `claude-switched-${crypto.randomUUID()}`
+  const h = planHarness(() => Promise.resolve(model), {
+    effortLevel: "low",
+    modelSettings: { [switched]: { effortLevel: "low" } },
+  })
+  await drainStream(turnStepHandler()(h.$, { effort: "max" }, streamPassThrough))
+  expect(
+    await pollUntil(() => h.calls.length === 1, {
+      attempts: POLL_ATTEMPTS,
+      intervalMs: POLL_INTERVAL_MS,
+    }),
+  ).toBe(true)
+  // A model chosen after the turn is posted with that turn's effort, never the settings' one.
+  model = switched
+  expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
+  expect(h.calls.map((call) => call.tool)).toEqual([
+    BRIDGE_FACTS_TOOL,
+    BRIDGE_FACTS_TOOL,
+    BRIDGE_COMMAND_TOOL,
+  ])
+  expect(h.calls[1]?.args).toEqual({ model: switched, effort: "max", token: BRIDGE_TEST_TOKEN })
+})
+
+test("a start command with no turn step and no settings effort posts nothing, and the engine answers as before", async () => {
+  const model = `claude-unset-${crypto.randomUUID()}`
+  const h = planHarness(() => Promise.resolve(model), { modelSettings: { [model]: {} } })
+  expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
+  expect(h.calls.map((call) => call.tool)).toEqual([BRIDGE_COMMAND_TOOL])
+  expect(h.debugLogs).toEqual([])
+  expect(h.logs).toEqual([])
+})
+
+test("a failed facts post before a start command is logged to debug and never stops the command", async () => {
+  const model = `claude-down-${crypto.randomUUID()}`
+  const h = planHarness(() => Promise.resolve(model), { effortLevel: "medium" })
+  const engine = h.$.mcp.call
+  h.$.mcp.call = (server, tool, args) => {
+    if (tool === BRIDGE_FACTS_TOOL) {
+      return Promise.reject(new Error("bridge down"))
+    }
+    return engine(server, tool, args)
+  }
+  expect(await runPlan(h)).toEqual({ text: PLAN_STARTED })
+  expect(h.requests).toEqual(["add a feature"])
+  expect(h.debugLogs).toContain(
+    "could not update the role model settings before the command: an unexpected error occurred",
+  )
+  expect(h.logs).toEqual([])
+  const unreadable = planHarness(() => Promise.resolve(model), {})
+  unreadable.$.settings.read = () => Promise.reject(new Error("settings unreadable"))
+  expect(await runPlan(unreadable)).toEqual({ text: PLAN_STARTED })
+  expect(unreadable.calls.map((call) => call.tool)).toEqual([BRIDGE_COMMAND_TOOL])
 })

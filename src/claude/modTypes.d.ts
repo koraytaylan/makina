@@ -180,26 +180,17 @@ interface ModTurn {
   readonly abort: (input: { readonly turnId: string }) => Promise<unknown>
 }
 
-/** One row `session.append` adds: a `system` row is a notice the model never reads; its content is one text block. */
-interface ModAppendArgs {
-  readonly message: {
-    readonly type: "user" | "system"
-    readonly content: readonly { readonly type: "text"; readonly text: string }[]
-  }
-}
-
-/** Result of `session.append`: the stored row's id, or the reason a hook refused it, nothing stored. */
-type ModAppendResult =
-  | { readonly uuid: string; readonly deny?: undefined }
-  | { readonly deny: string }
-
-/**
- * Session services: `model` reads the main session's model reference in the host grammar, and
- * `append` adds a row to the main conversation without starting a model turn.
- */
+/** Session services: `model` reads the main session's model reference in the host grammar. */
 interface ModSession {
   model: () => string | Promise<string>
-  append: (args: ModAppendArgs) => Promise<ModAppendResult>
+}
+
+/**
+ * Settings services: `read` resolves the settings merged over every source, keyed as a settings.json
+ * is, a plain-data snapshot each call.
+ */
+interface ModSettings {
+  read: () => Promise<Readonly<Record<string, unknown>>>
 }
 
 /** Filesystem services on absolute paths. */
@@ -221,6 +212,7 @@ interface ModHookContext {
   readonly fs: ModFs
   readonly prompt: ModPrompt
   readonly session: ModSession
+  readonly settings: ModSettings
   readonly env: ModEnv
   readonly command: ModCommand
   readonly turn: ModTurn
@@ -287,7 +279,6 @@ declare global {
 type Register = (on: ModOn) => void
 
 export type {
-  ModAppendResult,
   ModAskOptions,
   ModElement,
   ModElements,

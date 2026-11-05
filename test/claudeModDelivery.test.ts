@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test"
 import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import { isWithinPayloadBound } from "../src/claude/bridgeGuards.ts"
-import { MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
-import { applyRequest, MAX_DROP_REASON_CHARACTERS, MOD_HANDLER } from "../src/claude/modBridge.ts"
-import { MAX_TRANSCRIPT_LINE_CHARACTERS } from "../src/claude/modSupport.ts"
-import { excerpt } from "../src/excerpt.ts"
+import { type BridgeJson, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
+import {
+  applyRequest,
+  MAX_DROP_REASON_CHARACTERS,
+  MAX_SUMMARY_LINES,
+  MOD_HANDLER,
+} from "../src/claude/modBridge.ts"
+import { MAX_TRANSCRIPT_LINE_CHARACTERS, TOAST_CHARACTERS } from "../src/claude/modSupport.ts"
+import { PLAN_COMMAND_NAME } from "../src/commandText.ts"
+import { codePointPrefix, END_CUT_MARK, excerpt } from "../src/excerpt.ts"
+import { captureMod, commandRunHandler } from "./claudeBridgeHarness.ts"
 import { BRIDGE_TEST_TOKEN, CLOSED, EFFECT, NOTICE, pollResult } from "./claudeMcpHarness.ts"
 import { delivered, deliveryHarness, LIVE_SIGNAL } from "./claudeModDeliveryHarness.ts"
 import { run, scriptedPorts } from "./claudeModLoopHarness.ts"
@@ -134,36 +141,58 @@ test("an activity is a debug line only and redraws once, and a ui.refresh is ack
   expect(h.prompts).toEqual([])
 })
 
-test("a summary is appended to the conversation as a system row with a toast of its first line, and starts no prompt", async () => {
+test("a summary is written on the transcript line by line with a toast of its first line, and starts no prompt", async () => {
   const h = deliveryHarness()
-  const text = "\nRun landed.\nAll 3 tasks done.\u0007"
+  const text = "\nRun landed.\n\nAll 3 tasks done.\u0007"
   expect(await applyRequest(h.$, delivered({ kind: "summary", text }), LIVE_SIGNAL)).toEqual({
     handledBy: MOD_HANDLER,
-    outcome: "appended",
+    outcome: "logged",
   })
-  expect(h.appended).toEqual([{ type: "system", text: "\nRun landed.\nAll 3 tasks done. " }])
+  expect(h.logs).toEqual(["Run landed.", "All 3 tasks done. "])
   expect(h.toasts).toEqual(["Run landed."])
-  expect(h.logs).toEqual([])
   expect(h.prompts).toEqual([])
+  expect(h.timers).toEqual([])
 })
 
-test("a summary whose append rejects falls back to the transcript, and the cause goes to debug", async () => {
-  const h = deliveryHarness({ append: () => Promise.reject(new Error("headless")) })
-  expect(
-    await applyRequest(h.$, delivered({ kind: "summary", text: "Run landed." }), LIVE_SIGNAL),
-  ).toEqual({ handledBy: MOD_HANDLER, outcome: "logged" })
-  expect(h.logs).toEqual(["Run landed."])
-  expect(h.toasts).toEqual(["Run landed."])
-  expect(h.debugLogs).toEqual([
-    "the summary was not appended to the conversation: an unexpected error occurred",
-  ])
+test("a summary of many lines shows its first lines and counts the rest, and its long first line is toasted cut at its end", async () => {
+  const h = deliveryHarness()
+  const first = `${"Run landed with a long headline ".repeat(10)}end`
+  const lines = [first, ...Array.from({ length: MAX_SUMMARY_LINES + 1 }, (_, line) => `${line}`)]
+  await applyRequest(h.$, delivered({ kind: "summary", text: lines.join("\n") }), LIVE_SIGNAL)
+  expect(h.logs).toHaveLength(MAX_SUMMARY_LINES)
+  expect(h.logs.slice(0, 2)).toEqual([first, "0"])
+  expect(h.logs.at(-1)).toBe("...and 3 more lines of the summary")
+  expect(h.toasts[0]).toBe(
+    `${codePointPrefix(first, TOAST_CHARACTERS - END_CUT_MARK.length).trimEnd()}${END_CUT_MARK}`,
+  )
 })
 
-test("a summary a hook refuses to append falls back to the transcript, and the refusal goes to debug", async () => {
-  const h = deliveryHarness({ append: () => Promise.resolve({ deny: "not here" }) })
-  expect(
-    await applyRequest(h.$, delivered({ kind: "summary", text: "Run landed." }), LIVE_SIGNAL),
-  ).toEqual({ handledBy: MOD_HANDLER, outcome: "logged" })
-  expect(h.logs).toEqual(["Run landed."])
-  expect(h.debugLogs).toEqual(["the summary was not appended to the conversation: not here"])
+/** The objective of the plan start the held-summary tests run. */
+const PLAN_GOAL = "a goal"
+
+test("a summary that arrives while a makina command runs is toasted at once and written only after the command returns", async () => {
+  let held: Promise<BridgeJson> | undefined
+  const h = deliveryHarness({
+    command: (args) => {
+      // The redraw after a delivery asks the engine too; only the start command publishes a summary.
+      if (args !== PLAN_GOAL) {
+        return
+      }
+      // The engine publishes the run's summary while the start command is still in its hook.
+      held = applyRequest(
+        h.$,
+        delivered({ kind: "summary", text: "Planning failed.\nNo model." }),
+        LIVE_SIGNAL,
+      )
+      return { ok: true, text: "Planning started." }
+    },
+  })
+  const reply = await commandRunHandler(captureMod(), PLAN_COMMAND_NAME)(h.$, { args: PLAN_GOAL })
+  expect(reply).toEqual({ text: "Planning started." })
+  expect(await held).toEqual({ handledBy: MOD_HANDLER, outcome: "held" })
+  expect(h.toasts).toContain("Planning failed.")
+  expect(h.logs).toEqual([])
+  expect(h.timers).toHaveLength(1)
+  h.timers[0]?.()
+  expect(h.logs).toEqual(["Planning failed.", "No model."])
 })

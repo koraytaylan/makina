@@ -1,12 +1,13 @@
 /**
  * The Claude Code mod's bridge loop: starts and restarts the loop that polls the engine, settles
  * the held poll at session end, wires the loop's ports, and delivers each queued request on Claude's
- * surface.
+ * surface. A summary that arrives while a makina command runs is held and shown once the command's
+ * own reply is written, so its lines follow that reply on the transcript.
  */
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { plainCauseText } from "../errorMessage.ts"
-import { excerpt, printableExcerpt, printableLines } from "../excerpt.ts"
+import { excerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import {
@@ -28,7 +29,7 @@ import {
   logTranscript,
   readBridgeToken,
   sleepFor,
-  TOAST_CHARACTERS,
+  toastText,
 } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
@@ -52,6 +53,75 @@ const MOD_HANDLER = "makina-mod"
 
 /** Registry name of the delivery state the bridge loops share, so a restarted loop keeps its acks. */
 const DELIVERY_REGISTRY_NAME = "claudeModDelivery"
+
+/** Registry name of the makina command runs in progress and the summaries held until they return. */
+const COMMAND_RUNS_REGISTRY_NAME = "claudeModCommandRuns"
+
+/**
+ * Most transcript lines one summary shows: the summary payload is bounded in bytes, not lines, so a
+ * summary of many short lines shows its first ones and counts the rest on its last line.
+ */
+const MAX_SUMMARY_LINES = 200
+
+/**
+ * The makina command runs in progress in this session, and the transcript lines of each summary held
+ * until the last of them returns, in arrival order.
+ */
+interface CommandRuns {
+  running: number
+  readonly held: (readonly string[])[]
+}
+
+/** The shared command-run state the command hooks and the bridge loop read. */
+function commandRuns(): CommandRuns {
+  return reloadSafeRegistry(
+    COMMAND_RUNS_REGISTRY_NAME,
+    (): CommandRuns => ({ running: 0, held: [] }),
+  )
+}
+
+/**
+ * Runs one makina command's hook body, counted as in progress so a summary that arrives meanwhile is
+ * held. When the last run returns, the held summaries are shown from a clock callback, which runs
+ * after the hook has returned and its reply is written, so they follow that reply rather than precede
+ * it. A clock that refuses the callback shows them at once rather than never.
+ */
+async function whileCommandRuns<T>($: ModHookContext, run: () => Promise<T>): Promise<T> {
+  const runs = commandRuns()
+  runs.running += 1
+  try {
+    return await run()
+  } finally {
+    runs.running -= 1
+    if (runs.running === 0 && runs.held.length > 0) {
+      try {
+        $.clock.after(0, () => {
+          showHeldSummaries($)
+        })
+      } catch (error) {
+        logDebug(
+          $,
+          `the held summaries were shown before the command's reply: ${plainCauseText(error)}`,
+        )
+        showHeldSummaries($)
+      }
+    }
+  }
+}
+
+/**
+ * Shows every held summary in arrival order, unless another command run started meanwhile, whose own
+ * return shows them instead.
+ */
+function showHeldSummaries($: ModHookContext): void {
+  const runs = commandRuns()
+  if (runs.running > 0) {
+    return
+  }
+  for (const lines of runs.held.splice(0)) {
+    showSummary($, lines)
+  }
+}
 
 /**
  * Starts one bridge loop; a failure that escapes the loop is shown to the person. The dedupe state
@@ -193,49 +263,52 @@ async function redrawAfterDelivery($: ModHookContext, signal: AbortSignal): Prom
   }
 }
 
-/** The first nonblank line of a text, which a summary's toast shows. */
-function firstLine(text: string): string {
-  return text.split("\n").find((line) => line.trim() !== "") ?? ""
+/**
+ * The transcript lines of a summary: its nonblank lines in order, at most MAX_SUMMARY_LINES, the last
+ * of them then counting the lines left out.
+ */
+function summaryLines(text: string): string[] {
+  const lines = text.split("\n").filter((line) => line.trim() !== "")
+  if (lines.length <= MAX_SUMMARY_LINES) {
+    return lines
+  }
+  const shown = lines.slice(0, MAX_SUMMARY_LINES - 1)
+  return [...shown, `...and ${lines.length - shown.length} more lines of the summary`]
 }
 
 /**
- * Appends a summary to the main conversation as a system row, a notice the model never reads, and
- * says whether it was stored. A rejected or hook-refused append is logged to debug with its cause.
+ * Writes a summary's lines on the transcript, one printable, bounded line each, in order. A system row
+ * appended to the conversation is stored but never drawn live, so the summary goes to the transcript,
+ * which is.
  */
-async function appendedSummary($: ModHookContext, text: string): Promise<boolean> {
-  try {
-    const appended = await $.session.append({
-      message: { type: "system", content: [{ type: "text", text }] },
-    })
-    if (appended.deny === undefined) {
-      return true
-    }
-    logDebug($, `the summary was not appended to the conversation: ${appended.deny}`)
-  } catch (error) {
-    logDebug($, `the summary was not appended to the conversation: ${plainCauseText(error)}`)
+function showSummary($: ModHookContext, lines: readonly string[]): void {
+  for (const line of lines) {
+    logTranscript($, line)
   }
-  return false
 }
 
 /**
- * Shows a run's summary: a toast of its first line, and the whole text as a system row of the
- * conversation, or on the transcript when no row could be appended, so a summary is never lost.
+ * Shows a run's summary: a toast of its first line at once, and its lines on the transcript. While a
+ * makina command runs, the lines are held and shown after the command's reply, and the request is
+ * acknowledged as held at once, so the loop never waits on a command.
  */
-async function deliverSummary($: ModHookContext, text: string): Promise<BridgeJson> {
-  const summary = printableLines(text)
-  $.ui.toast(printableExcerpt(firstLine(summary), TOAST_CHARACTERS))
-  if (await appendedSummary($, summary)) {
-    return { handledBy: MOD_HANDLER, outcome: "appended" }
+function deliverSummary($: ModHookContext, text: string): BridgeJson {
+  const lines = summaryLines(text)
+  $.ui.toast(toastText(lines[0] ?? ""))
+  const runs = commandRuns()
+  if (runs.running > 0) {
+    runs.held.push(lines)
+    return { handledBy: MOD_HANDLER, outcome: "held" }
   }
-  logTranscript($, summary)
+  showSummary($, lines)
   return { handledBy: MOD_HANDLER, outcome: "logged" }
 }
 
 /**
  * Delivers a request of a known kind on Claude's surface. A report is submitted as a prompt (a hook
  * drop is its own outcome, and is written to the transcript with its reason so it never vanishes
- * silently), a notice is a toast alone, an activity a debug line, and a summary is appended to the
- * conversation with a toast; none of them starts a turn except a submitted report. A question set is
+ * silently), a notice is a toast alone, an activity a debug line, and a summary is written on the
+ * transcript with a toast; none of them starts a turn except a submitted report. A question set is
  * acknowledged at once and asked detached: the loop's applied-and-acked state never applies a
  * redelivered id again, so its dialogs are asked once. A ui.refresh has no effect of its own beyond
  * the redraw its caller runs.
@@ -254,7 +327,7 @@ async function deliverKnownRequest(
     return { handledBy: MOD_HANDLER, outcome: "submitted" }
   }
   if (payload.kind === "notice") {
-    $.ui.toast(printableExcerpt(payload.text, TOAST_CHARACTERS))
+    $.ui.toast(toastText(payload.text))
     return { handledBy: MOD_HANDLER, outcome: "shown" }
   }
   if (payload.kind === "activity") {
@@ -274,9 +347,12 @@ async function deliverKnownRequest(
 
 export {
   applyRequest,
+  COMMAND_RUNS_REGISTRY_NAME,
   MAX_DROP_REASON_CHARACTERS,
+  MAX_SUMMARY_LINES,
   MOD_HANDLER,
   SUPERSEDED_LOOP_TEXT,
   settleHeldPoll,
   startLoop,
+  whileCommandRuns,
 }

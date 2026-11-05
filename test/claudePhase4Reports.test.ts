@@ -10,6 +10,7 @@ import { TOAST_CHARACTERS } from "../src/claude/modSupport.ts"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import { asRefusal, errorMessage } from "../src/errorMessage.ts"
+import { END_CUT_MARK } from "../src/excerpt.ts"
 import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
 import { okOrThrow } from "./claudeBridgeQueueHarness.ts"
 import { BRIDGE_TEST_TOKEN } from "./claudeMcpHarness.ts"
@@ -64,20 +65,13 @@ function queuedCount(queue: BridgeProducer): number {
 
 /**
  * What the mod's surfaces did with the requests it delivered; the loop reads only these surfaces.
- * `logs` keeps the transcript lines and `appended` the conversation rows' text.
+ * `logs` keeps the transcript lines.
  */
 function recordingMod() {
   const prompts: string[] = []
   const toasts: string[] = []
   const logs: string[] = []
-  const appended: string[] = []
   const $ = {
-    session: {
-      append: (args: { readonly message: { readonly content: readonly { text: string }[] } }) => {
-        appended.push(...args.message.content.map((block) => block.text))
-        return Promise.resolve({ uuid: "row-1" })
-      },
-    },
     ui: {
       log: (text: string, options: { readonly to: string }) => {
         if (options.to === "transcript") {
@@ -97,7 +91,7 @@ function recordingMod() {
       },
     },
   }
-  return { $: $ as unknown as ModHookContext, prompts, toasts, logs, appended }
+  return { $: $ as unknown as ModHookContext, prompts, toasts, logs }
 }
 
 /**
@@ -165,7 +159,7 @@ test("a notice reaches a toast alone, never the transcript, and starts no prompt
   expect(mod.toasts).toEqual(["Makina plan approval failed: no plan"])
 })
 
-test("a notice over the bridge bound is shortened and still shown without a turn", async () => {
+test("a notice over the bridge bound is cut at its end and still shown without a turn", async () => {
   const { queue, api } = await engineSession()
   await notifier(api, MAIN_SESSION).notice("n".repeat(OVERSIZE_CHARACTERS))
   const mod = recordingMod()
@@ -173,21 +167,21 @@ test("a notice over the bridge bound is shortened and still shown without a turn
   expect(exit).toBe("closed")
   expect(mod.prompts).toEqual([])
   expect(mod.toasts).toHaveLength(1)
-  expect(mod.toasts[0]).toContain("characters omitted")
-  expect(mod.toasts[0]?.length).toBeLessThanOrEqual(TOAST_CHARACTERS)
+  expect(mod.toasts[0]?.startsWith("nnn")).toBe(true)
+  expect(mod.toasts[0]?.endsWith(END_CUT_MARK)).toBe(true)
+  expect(mod.toasts[0]?.length).toBe(TOAST_CHARACTERS)
   expect(encodedByteLength(applied[0])).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
 })
 
-test("a final report is appended once to the conversation as its summary and starts no prompt, even when its reply is lost and it is redelivered", async () => {
+test("a final report is shown once on the transcript as its summary and starts no prompt, even when its reply is lost and it is redelivered", async () => {
   const { queue, api } = await engineSession()
   await notifier(api, MAIN_SESSION).report("final report")
   const mod = recordingMod()
   const { exit, applied, replyAttempts } = await deliverAll(queue, mod, 1)
   expect(exit).toBe("closed")
   expect(mod.prompts).toEqual([])
-  expect(mod.appended).toEqual(["final report"])
+  expect(mod.logs).toEqual(["final report"])
   expect(mod.toasts).toEqual(["final report"])
-  expect(mod.logs).toEqual([])
   expect(applied).toEqual([{ kind: "summary", text: "final report" }])
   expect(replyAttempts).toBe(2)
   expect(queuedCount(queue)).toBe(0)
@@ -200,9 +194,9 @@ test("a final report over the bridge bound is shortened with an omission marker 
   const { exit, applied } = await deliverAll(queue, mod)
   expect(exit).toBe("closed")
   expect(mod.prompts).toEqual([])
-  expect(mod.appended).toHaveLength(1)
-  expect(mod.appended[0]?.startsWith(REPORT_FRAME)).toBe(false)
-  expect(mod.appended[0]).toContain("characters omitted")
+  expect(mod.logs).toHaveLength(1)
+  expect(mod.logs[0]?.startsWith(REPORT_FRAME)).toBe(false)
+  expect(mod.logs[0]).toContain("characters omitted")
   expect(applied).toHaveLength(1)
   expect(encodedByteLength(applied[0])).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
 })
@@ -214,7 +208,6 @@ test("a main-session prompt without the report frame is still submitted as one p
   expect((await deliverAll(queue, mod)).exit).toBe("closed")
   expect(mod.prompts).toEqual(["relay this"])
   expect(mod.logs).toEqual([])
-  expect(mod.appended).toEqual([])
 })
 
 test("a report sent after the bridge closed is refused, and nothing is queued or submitted", async () => {

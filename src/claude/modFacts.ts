@@ -1,15 +1,18 @@
 /**
  * The Claude Code mod's facts posting: the main session's model and effort, posted to the engine on
- * each turn step when they differ from the last posted pair under the current bridge credential.
+ * each turn step, and before each command run, when they differ from the last posted pair under the
+ * current bridge credential.
  */
 
 import { asRefusal, errorMessage, plainCauseText } from "../errorMessage.ts"
+import { EFFORT_LEVEL_KEY, MODEL_SETTINGS_KEY } from "../externalKeys.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection } from "../noop.ts"
+import { isPlainRecord } from "../record.ts"
 import { BRIDGE_FACTS_TOOL } from "./bridgeProtocol.ts"
 import { parseHostFactsResult, parseToolPayload } from "./bridgeReplies.ts"
 import { REFUSED_CAUSES } from "./modLoopDelivery.ts"
-import { callBridgeTool, logTranscript, readBridgeToken } from "./modSupport.ts"
+import { callBridgeTool, logDebug, logTranscript, readBridgeToken } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
 
@@ -20,19 +23,26 @@ const FACTS_REGISTRY_NAME = "claudeModFacts"
  * The facts last posted to the engine, as the key that identifies them, and the bridge credential they
  * were posted under: a new credential is a restarted engine that holds none of them. `failure` is the
  * text of the last failed turn-step post logged, cleared by a success, so a run of identical failures
- * writes one line.
+ * writes one line. `effort` is the effort of the latest turn step, which a command run posts in
+ * preference to the settings.
  */
 interface PostedFacts {
   key: string | undefined
   token: string | undefined
   failure: string | undefined
+  effort: string | undefined
 }
 
 /** The shared facts state the turn steps post through. */
 function postedFacts(): PostedFacts {
   return reloadSafeRegistry(
     FACTS_REGISTRY_NAME,
-    (): PostedFacts => ({ key: undefined, token: undefined, failure: undefined }),
+    (): PostedFacts => ({
+      key: undefined,
+      token: undefined,
+      failure: undefined,
+      effort: undefined,
+    }),
   )
 }
 
@@ -42,7 +52,12 @@ function postedFacts(): PostedFacts {
  * retried on the next step.
  */
 async function postFacts($: ModHookContext, effort: string | number): Promise<void> {
-  const facts = { model: await $.session.model(), effort: String(effort) }
+  await postFactPair($, await $.session.model(), String(effort))
+}
+
+/** Posts one model and effort pair, as postFacts does once the model is read. */
+async function postFactPair($: ModHookContext, model: string, effort: string): Promise<void> {
+  const facts = { model, effort }
   const key = JSON.stringify([facts.model, facts.effort])
   const token = await readBridgeToken($)
   const posted = postedFacts()
@@ -74,6 +89,7 @@ async function postFacts($: ModHookContext, effort: string | number): Promise<vo
  * transcript once per run of identical failures, and a success clears the run, so the next failure is shown again.
  */
 function postFactsForStep($: ModHookContext, effort: string | number): void {
+  postedFacts().effort = String(effort)
   ignoreRejection(
     postFacts($, effort).then(
       () => {
@@ -92,4 +108,58 @@ function postFactsForStep($: ModHookContext, effort: string | number): void {
   )
 }
 
-export { postFacts, postFactsForStep }
+/** A settings effort level as Claude Code's settings hold it, a level name or a number; anything else is none. */
+function settingsEffort(value: unknown): string | undefined {
+  if (typeof value === "string" && value !== "") {
+    return value
+  }
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value)
+  }
+  return undefined
+}
+
+/**
+ * The effort Claude Code resolves for `model` from its merged settings: the `effortLevel` of the
+ * model's own `modelSettings` entry, keyed by the exact model the session reports, else the top-level
+ * `effortLevel`; undefined when neither holds one.
+ */
+async function settingsEffortFor($: ModHookContext, model: string): Promise<string | undefined> {
+  const settings: unknown = await $.settings.read()
+  if (!isPlainRecord(settings)) {
+    return undefined
+  }
+  const perModel = settings[MODEL_SETTINGS_KEY]
+  const entry = isPlainRecord(perModel) && Object.hasOwn(perModel, model) && perModel[model]
+  if (isPlainRecord(entry)) {
+    const level = settingsEffort(entry[EFFORT_LEVEL_KEY])
+    if (level !== undefined) {
+      return level
+    }
+  }
+  return settingsEffort(settings[EFFORT_LEVEL_KEY])
+}
+
+/**
+ * Posts the main session's model and effort before a command runs in the engine, so a start command
+ * in a session with no model turn yet finds them: the effort is the latest turn step's, else the one
+ * Claude Code resolves from its settings. With neither, nothing is posted and the engine's own
+ * refusal stands. A failure is logged to debug and never stops the command, whose own result then
+ * reports any refusal.
+ */
+async function postFactsBeforeCommand($: ModHookContext): Promise<void> {
+  try {
+    const model = await $.session.model()
+    const effort = postedFacts().effort ?? (await settingsEffortFor($, model))
+    if (effort !== undefined) {
+      await postFactPair($, model, effort)
+    }
+  } catch (error) {
+    logDebug(
+      $,
+      `could not update the role model settings before the command: ${plainCauseText(error)}`,
+    )
+  }
+}
+
+export { FACTS_REGISTRY_NAME, postFacts, postFactsBeforeCommand, postFactsForStep }

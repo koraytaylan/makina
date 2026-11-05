@@ -1,11 +1,11 @@
 /**
  * The Claude Code mod's command registration: the catalog listing, each command's refusal from a
- * factory role, its confirmation step, the panes a bare command opens, and the reply shown for its
- * engine outcome.
+ * factory role, its confirmation step, the panes a bare command opens, the main session's model
+ * and effort posted before its engine run, and the reply shown for its engine outcome.
  */
 
 import { STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
-import { excerpt, printableExcerpt } from "../excerpt.ts"
+import { excerpt } from "../excerpt.ts"
 import { ignoreRejection } from "../noop.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import {
@@ -15,8 +15,10 @@ import {
   parseConfirmation,
 } from "./commandCatalog.ts"
 import { confirmedArguments } from "./commandConfirm.ts"
+import { whileCommandRuns } from "./modBridge.ts"
+import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openDashboardPane, paneCommandReply } from "./modPane.ts"
-import { isMainChatSession, runCommandInEngine, TOAST_CHARACTERS } from "./modSupport.ts"
+import { isMainChatSession, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext, ModOn } from "./modTypes.js"
 
 /** Refusal of a mod command run from a factory role, which only the main chat may run. */
@@ -43,7 +45,7 @@ interface MainSession {
 /** The reply of a command the person cancelled at its dialog, which runs nothing, shown as a toast too. */
 function cancelledReply($: ModHookContext, name: string): string {
   const text = `${commandLabel(name)} cancelled; nothing changed.`
-  $.ui.toast(printableExcerpt(text, TOAST_CHARACTERS))
+  $.ui.toast(toastText(text))
   return text
 }
 
@@ -57,7 +59,8 @@ function opensPaneAfterReply(spec: ClaudeCommandSpec, interactive: boolean): boo
 
 /**
  * The reply of one makina command run after its confirmation: the engine's outcome, shown as a
- * toast too. A command that opens the pane opens it once its reply is ok, and the reply
+ * toast too. The main session's model and effort are posted first, so a start command in a session
+ * with no model turn yet still finds the model its unset roles inherit. A command that opens the pane opens it once its reply is ok, and the reply
  * stays its only output. Only a confirmed stop that wrote a marker aborts the session's current turn:
  * the engine answers ok only for such a stop, so an unconfirmed, refused or fully failed /makina-stop
  * never interrupts work.
@@ -73,8 +76,9 @@ async function commandRunReply(
   if (runArgs === undefined) {
     return cancelledReply($, name)
   }
+  await postFactsBeforeCommand($)
   const outcome = await runCommandInEngine($, name, runArgs)
-  $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
+  $.ui.toast(toastText(outcome.text))
   if (outcome.ok && opensPaneAfterReply(spec, session.interactive)) {
     await openDashboardPane($)
   }
@@ -89,7 +93,8 @@ async function commandRunReply(
  * Registers each makina command's run: a factory role refuses it, an interactive bare /makina opens
  * the dashboard pane and an interactive bare /makina-config or /makina-model the settings panel, a
  * destructive command asks its confirmation dialog, and any other run goes to the engine; an
- * interactive plan, implement or repair start opens the dashboard pane after its ok reply.
+ * interactive plan, implement or repair start opens the dashboard pane after its ok reply. A main-chat
+ * run counts as in progress until it returns, so a summary that arrives meanwhile shows after its reply.
  */
 function registerCommandRuns(on: ModOn, session: MainSession): void {
   for (const spec of CLAUDE_COMMAND_CATALOG) {
@@ -98,11 +103,13 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
       if (!(await isMainChatSession($))) {
         return { text: mainChatOnlyRefusal(spec.name) }
       }
-      const paneText = await paneCommandReply($, spec.name, e.args, session.interactive)
-      if (paneText !== undefined) {
-        return { text: paneText }
-      }
-      return { text: await commandRunReply($, spec, e.args, session) }
+      return whileCommandRuns($, async () => {
+        const paneText = await paneCommandReply($, spec.name, e.args, session.interactive)
+        if (paneText !== undefined) {
+          return { text: paneText }
+        }
+        return { text: await commandRunReply($, spec, e.args, session) }
+      })
     })
   }
 }

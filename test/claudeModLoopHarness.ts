@@ -88,8 +88,8 @@ export function hookContext(
     },
     session: {
       model: () => Promise.resolve("test/main#high"),
-      append: () => Promise.resolve({ uuid: "row-1" }),
     },
+    settings: { read: () => Promise.resolve({}) },
     env: { get: (name: string) => Promise.resolve(environment[name]) },
     clock: {
       after: (ms: number, fn: () => void) => {

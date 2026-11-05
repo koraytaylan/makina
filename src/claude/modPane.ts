@@ -7,13 +7,12 @@
 
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { plainCauseText } from "../errorMessage.ts"
-import { printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { DEFAULT_PANE_COLUMNS, dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { reportedText } from "./modLoopDelivery.ts"
 import { drawSettingsPane, settingsCommandReply } from "./modSettings.ts"
-import { engineCommandOutcome, logDebug, TOAST_CHARACTERS } from "./modSupport.ts"
+import { engineCommandOutcome, logDebug, toastText } from "./modSupport.ts"
 import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
@@ -156,7 +155,7 @@ async function paneCommandReply(
     return settingsCommandReply($, name)
   }
   if (await openDashboardPane($)) {
-    $.ui.toast(printableExcerpt(DASHBOARD_PANE_OPENED_TEXT, TOAST_CHARACTERS))
+    $.ui.toast(toastText(DASHBOARD_PANE_OPENED_TEXT))
     return DASHBOARD_PANE_OPENED_TEXT
   }
   return undefined

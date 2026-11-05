@@ -1,14 +1,15 @@
 /**
  * Makina's Claude Code mod. It starts the bridge loop on session.start, aborts it and settles its
  * held poll on session.end, denies model-origin calls to the bridge tools, posts the main
- * session's model and effort to the engine on each turn step, and runs the makina slash commands
- * in the engine through host_command. It delivers queued requests on
+ * session's model and effort to the engine on each turn step and before each command run, and runs
+ * the makina slash commands in the engine through host_command. It delivers queued requests on
  * Claude's surface: reports are submitted as prompts, notices are toasts, activity goes to the
- * debug log, summaries are appended to the conversation, planning questions are asked in dialogs,
- * command results are toasted, the engine's status line is pinned under the prompt, and every
- * decision stays in the engine. This module is loaded by Claude's own loader, so it imports only
- * relative modules and type declarations; the hooks it registers live in the modules beside it
- * (modSupport, modPane, modStatus, modFacts, modBridge, modQuestions and modCommands).
+ * debug log, summaries are written on the transcript (after the reply of a makina command
+ * that is running), planning questions are asked in dialogs, command results are toasted, the
+ * engine's status line is pinned under the prompt, and every decision stays in the engine. This
+ * module is loaded by Claude's own loader, so it imports only relative modules and type
+ * declarations; the hooks it registers live in the modules beside it (modSupport, modPane,
+ * modStatus, modFacts, modBridge, modQuestions and modCommands).
  */
 
 import { settleHeldPoll, startLoop } from "./modBridge.ts"

@@ -271,10 +271,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      as that refusal. `host_facts` reports the main session's model and effort.
 
 7. **Reports and notices never start a model turn.**
-   - `Notifier.report` (`REPORT_FRAME`) becomes a summary: `$.session.append`
-     adds it to the conversation as a system row the model does not read, with a
-     toast of its first line. If the append fails, the summary is written to the
-     transcript instead, so it is never lost.
+   - `Notifier.report` (`REPORT_FRAME`) becomes a summary: the mod writes its
+     lines on the transcript with `$.ui.log`, with a toast of its first line; a
+     system row from `$.session.append` is stored but never drawn live. A summary
+     that arrives while a makina command runs is written after that command's
+     reply.
    - `Notifier.notice` is a toast, and a role milestone only goes to the pane's
      recent events; both are kept among the recent events. This still satisfies
      "command refusals are host notices".

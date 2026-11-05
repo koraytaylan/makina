@@ -94,6 +94,26 @@ export function excerpt(text: string, limit: number): string {
   return `${head}${omissionMarker(omitted)}${text.slice(tailFrom)}`
 }
 
+/** The mark that ends a text cut at its end. */
+export const END_CUT_MARK = "…"
+
+/**
+ * `text` made printable by printableText and bounded to `limit` code units by keeping its start, for
+ * a line read from its start: a longer text is cut on a code point boundary, trimmed of its trailing
+ * blanks and ended with END_CUT_MARK. A limit with no room for the mark yields the empty string.
+ */
+export function printableStart(text: string, limit: number): string {
+  const printable = printableText(text)
+  if (printable.length <= limit) {
+    return printable
+  }
+  if (limit < END_CUT_MARK.length) {
+    return ""
+  }
+  const kept = codePointPrefix(printable, limit - END_CUT_MARK.length)
+  return `${kept.trimEnd()}${END_CUT_MARK}`
+}
+
 /**
  * `text` made printable by printableText and then bounded by excerpt to `limit` code units, the
  * composition every host line of untrusted text uses so the line stays one printable, bounded line.
