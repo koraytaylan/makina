@@ -49,7 +49,7 @@ test("a payload of no known kind is acknowledged as unrecognized, with nothing a
   expect(h.invalidations()).toBe(0)
 })
 
-test("a report whose redraw throws is submitted once, logged once, and never redelivered", async () => {
+test("a report whose redraw throws is submitted once, logged to debug once, and never redelivered", async () => {
   const h = deliveryHarness()
   const $ = {
     ...h.$,
@@ -76,6 +76,9 @@ test("a report whose redraw throws is submitted once, logged once, and never red
     },
   ])
   expect(
-    h.logs.filter((line) => line.includes("the dashboard pane and progress band were not redrawn")),
+    h.debugLogs.filter((line) =>
+      line.includes("the dashboard pane and progress band were not redrawn"),
+    ),
   ).toEqual(["the dashboard pane and progress band were not redrawn: an unexpected error occurred"])
+  expect(h.logs).toEqual([])
 })

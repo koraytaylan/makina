@@ -36,7 +36,7 @@ import {
 } from "./claudeModLoopHarness.ts"
 import { pollUntil } from "./timing.ts"
 
-test("session.start runs the bridge loop on the plugin server and shows each request", async () => {
+test("session.start runs the bridge loop on the plugin server and shows each notice as a toast alone", async () => {
   const ctx = hookContext([pollResult([NOTICE]), CLOSED])
   await captureHooks()["session.start"](ctx.$, { cwd: "/work", isInteractive: false }, passThrough)
   const delivered = await pollUntil(() => ctx.replies.length === 1, {
@@ -51,7 +51,7 @@ test("session.start runs the bridge loop on the plugin server and shows each req
     new Set([`/plugin/root/${bridgeTokenRelativePath(BRIDGE_TEST_INSTANCE)}`]),
   )
   expect(ctx.replies[0]).toEqual({ id: NOTICE.id, payload: EFFECT, token: BRIDGE_TEST_TOKEN })
-  expect(ctx.logs[0]).toBe("first")
+  expect(ctx.logs).not.toContain("first")
   expect(ctx.toasts).toEqual(["first"])
 })
 

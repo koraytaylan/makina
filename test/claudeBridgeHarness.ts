@@ -174,13 +174,17 @@ export function modContext(
       open: () => Promise.resolve({ isPlaced: false }),
       panes: () => Promise.resolve([]),
       invalidate: () => undefined,
+      close: () => Promise.resolve(),
       resolve: () => {
         throw new Error("no render hook drew in this test")
       },
     },
     fs: { read: () => Promise.resolve(`${BRIDGE_TEST_TOKEN}\n`) },
     prompt: { submit: () => Promise.resolve({ text: "" }) },
-    session: { model: () => "sonnet" },
+    session: {
+      model: () => "sonnet",
+      append: () => Promise.resolve({ uuid: "row-1" }),
+    },
     env: { get: () => Promise.resolve(undefined) },
     command: {
       register: (spec: { readonly name: string }) => {

@@ -102,8 +102,12 @@ type ModElementConstructor = (
   ...children: unknown[]
 ) => ModElement
 
-/** The element table a render hook draws with: only the constructors the mod uses. */
-type ModElements = Readonly<Record<"Box" | "Text", ModElementConstructor>>
+/**
+ * The element table a render hook draws with: only the constructors the mod uses. `Select`, `Input`
+ * and `Button` are not on every surface, so a drawing probes for them before it uses one.
+ */
+type ModElements = Readonly<Record<"Box" | "Text", ModElementConstructor>> &
+  Partial<Readonly<Record<"Select" | "Input" | "Button", ModElementConstructor>>>
 
 /** Result of `ui.open`: whether the pane is drawn now, or waits undrawn. */
 interface ModUiOpenResult {
@@ -116,14 +120,41 @@ interface ModUiPane {
   readonly isPlaced: boolean
 }
 
-/** UI services: `log` writes a line without starting a model turn, and `ask` asks a choice dialog; `toast` shows a transient notice; `status` pins the one-line status under the prompt, and `undefined` clears it. `open` and `panes` manage the mod's panes, `invalidate` redraws its render hooks, and `resolve` hands a render hook its element table. */
+/** The options object of `ui.ask`: 2-4 option labels and a chip of at most 12 characters beside the question. */
+interface ModAskOptions {
+  readonly options: readonly string[]
+  readonly header?: string
+  readonly multiSelect?: true
+}
+
+/**
+ * What `ui.open` takes: `focus` asks for the keyboard, `closeOnEscape` closes the pane on the Escape
+ * that hands the keyboard back, and `holdToasts` holds every toast while the pane is shown.
+ */
+interface ModUiOpenArgs {
+  readonly id: string
+  readonly title: string
+  readonly focus?: true
+  readonly closeOnEscape?: true
+  readonly holdToasts?: true
+}
+
+/**
+ * UI services: `log` writes a line without starting a model turn (`debug` reaches the debug log
+ * alone), and `ask` asks a choice dialog; `toast` shows a transient notice; `status` pins the
+ * one-line status under the prompt, and `undefined` clears it. `open`, `close` and `panes` manage
+ * the mod's panes, `invalidate` redraws its render hooks, and `resolve` hands a render hook its
+ * element table.
+ */
 interface ModUi {
-  log: (text: string, options: { readonly to: "transcript" }) => void
-  /** Asks one question with 2-4 option labels; the person's pick or typed text resolves, a dismissal rejects. */
-  ask: (question: string, options: readonly string[]) => Promise<string>
-  toast: (text: string) => void
+  log: (text: string, options: { readonly to: "transcript" | "debug" }) => void
+  /** Asks one question with 2-4 option labels; the person's pick or typed text resolves, a dismissal or a `-p` run rejects. */
+  ask: (question: string, options: readonly string[] | ModAskOptions) => Promise<string>
+  toast: (text: string, options?: { readonly timeoutMs?: number }) => void
   status: (text: string | undefined) => void
-  open: (pane: { readonly id: string; readonly title: string }) => Promise<ModUiOpenResult>
+  open: (pane: ModUiOpenArgs) => Promise<ModUiOpenResult>
+  /** Closes one open pane; an id that is not open is left alone. */
+  close: (pane: { readonly id: string }) => Promise<void>
   panes: () => Promise<readonly ModUiPane[]>
   invalidate: (event: "ui.render") => void
   resolve: (e: ModUiRender) => ModElements
@@ -147,9 +178,26 @@ interface ModTurn {
   readonly abort: (input: { readonly turnId: string }) => Promise<unknown>
 }
 
-/** Session services: `model` reads the main session's model reference in the host grammar. */
+/** One row `session.append` adds: a `system` row is a notice the model never reads; its content is one text block. */
+interface ModAppendArgs {
+  readonly message: {
+    readonly type: "user" | "system"
+    readonly content: readonly { readonly type: "text"; readonly text: string }[]
+  }
+}
+
+/** Result of `session.append`: the stored row's id, or the reason a hook refused it, nothing stored. */
+type ModAppendResult =
+  | { readonly uuid: string; readonly deny?: undefined }
+  | { readonly deny: string }
+
+/**
+ * Session services: `model` reads the main session's model reference in the host grammar, and
+ * `append` adds a row to the main conversation without starting a model turn.
+ */
 interface ModSession {
   model: () => string | Promise<string>
+  append: (args: ModAppendArgs) => Promise<ModAppendResult>
 }
 
 /** Filesystem services on absolute paths. */
@@ -236,4 +284,14 @@ declare global {
 /** The module's exported `register` function, called once per mod load. */
 type Register = (on: ModOn) => void
 
-export type { ModElement, ModElements, ModHookContext, ModNode, ModOn, ModSubmitResult, Register }
+export type {
+  ModAppendResult,
+  ModAskOptions,
+  ModElement,
+  ModElements,
+  ModHookContext,
+  ModNode,
+  ModOn,
+  ModSubmitResult,
+  Register,
+}

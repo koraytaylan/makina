@@ -3,13 +3,18 @@
  * factory role, its confirmation and picker steps, and the reply shown for its engine outcome.
  */
 
-import { STOP_COMMAND_NAME } from "../commandText.ts"
+import { STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { excerpt, printableExcerpt } from "../excerpt.ts"
 import { ignoreRejection } from "../noop.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
-import { CLAUDE_COMMAND_CATALOG, commandLabel, parseConfirmation } from "./commandCatalog.ts"
+import {
+  CLAUDE_COMMAND_CATALOG,
+  type ClaudeCommandSpec,
+  commandLabel,
+  parseConfirmation,
+} from "./commandCatalog.ts"
 import { confirmedArguments } from "./commandConfirm.ts"
-import { paneCommandReply } from "./modPane.ts"
+import { openDashboardPane, paneCommandReply } from "./modPane.ts"
 import {
   type CommandOutcome,
   isMainChatSession,
@@ -72,17 +77,27 @@ function cancelledReply($: ModHookContext, name: string): string {
 }
 
 /**
+ * Whether a command's ok reply opens the dashboard pane: a command the catalog marks so, in an
+ * interactive session. Bare /makina opens it before its run instead, and its text form never does.
+ */
+function opensPaneAfterReply(spec: ClaudeCommandSpec, interactive: boolean): boolean {
+  return spec.opensPane === true && spec.name !== SUMMARY_COMMAND_NAME && interactive
+}
+
+/**
  * The reply of one makina command run after its confirmation: the engine's or the picker's outcome,
- * shown as a toast too. Only a confirmed stop that wrote a marker aborts the session's current turn:
+ * shown as a toast too. A command that opens the pane opens it once its reply is ok, and the reply
+ * stays its only output. Only a confirmed stop that wrote a marker aborts the session's current turn:
  * the engine answers ok only for such a stop, so an unconfirmed, refused or fully failed /makina-stop
  * never interrupts work.
  */
 async function commandRunReply(
   $: ModHookContext,
-  name: string,
+  spec: ClaudeCommandSpec,
   args: string,
   session: MainSession,
 ): Promise<string> {
+  const { name } = spec
   const runArgs = await confirmedArguments($, name, args, session.interactive)
   if (runArgs === undefined) {
     return cancelledReply($, name)
@@ -92,6 +107,9 @@ async function commandRunReply(
     return cancelledReply($, name)
   }
   $.ui.toast(printableExcerpt(outcome.text, TOAST_CHARACTERS))
+  if (outcome.ok && opensPaneAfterReply(spec, session.interactive)) {
+    await openDashboardPane($)
+  }
   const { confirmed } = parseConfirmation(runArgs)
   if (name === STOP_COMMAND_NAME && confirmed && outcome.ok && session.turnId !== undefined) {
     ignoreRejection($.turn.abort({ turnId: session.turnId }))
@@ -102,7 +120,8 @@ async function commandRunReply(
 /**
  * Registers each makina command's run: a factory role refuses it, an interactive bare /makina opens
  * the dashboard pane, a destructive command asks its confirmation dialog, an interactive bare
- * /makina-model or /makina-config opens its picker, and any other run goes to the engine.
+ * /makina-model or /makina-config opens its picker, and any other run goes to the engine; an
+ * interactive plan, implement or repair start opens the dashboard pane after its ok reply.
  */
 function registerCommandRuns(on: ModOn, session: MainSession): void {
   for (const spec of CLAUDE_COMMAND_CATALOG) {
@@ -115,7 +134,7 @@ function registerCommandRuns(on: ModOn, session: MainSession): void {
       if (paneText !== undefined) {
         return { text: paneText }
       }
-      return { text: await commandRunReply($, spec.name, e.args, session) }
+      return { text: await commandRunReply($, spec, e.args, session) }
     })
   }
 }

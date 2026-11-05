@@ -78,6 +78,7 @@ export function hookContext(
   const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
   const replies: Json[] = []
   const logs: string[] = []
+  const debugLogs: string[] = []
   const timers: { readonly ms: number; cancelled: boolean; fire: () => void }[] = []
   const reads: string[] = []
   const toasts: string[] = []
@@ -86,7 +87,10 @@ export function hookContext(
     prompt: {
       submit: ({ text }: { readonly text: string }) => Promise.resolve({ text }),
     },
-    session: { model: () => Promise.resolve("test/main#high") },
+    session: {
+      model: () => Promise.resolve("test/main#high"),
+      append: () => Promise.resolve({ uuid: "row-1" }),
+    },
     env: { get: (name: string) => Promise.resolve(environment[name]) },
     clock: {
       after: (ms: number, fn: () => void) => {
@@ -103,7 +107,13 @@ export function hookContext(
     },
     mcp: { connect: connectedServer, call: scriptedCall(queue, calls, replies) },
     ui: {
-      log: (text: string) => logs.push(text),
+      log: (text: string, options: { readonly to: "transcript" | "debug" }) => {
+        if (options.to === "debug") {
+          debugLogs.push(text)
+        } else {
+          logs.push(text)
+        }
+      },
       ask: () => Promise.reject(new Error("no dialog answered in this test")),
       toast: (text: string) => {
         toasts.push(text)
@@ -112,6 +122,7 @@ export function hookContext(
       open: () => Promise.resolve({ isPlaced: false }),
       panes: () => Promise.resolve([]),
       invalidate: () => undefined,
+      close: () => Promise.resolve(),
       resolve: () => {
         throw new Error("no render hook drew in this test")
       },
@@ -125,7 +136,7 @@ export function hookContext(
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
   }
-  return { $, calls, replies, logs, timers, reads, toasts }
+  return { $, calls, replies, logs, debugLogs, timers, reads, toasts }
 }
 
 /** Captures the session hooks register wires, keyed by event name. */

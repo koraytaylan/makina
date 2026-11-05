@@ -5,7 +5,7 @@ import {
   type BridgeJson,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
+import type { ModAppendResult, ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
 import { PRODUCT_NAME } from "../src/commandText.ts"
 import {
@@ -15,6 +15,106 @@ import {
   type Json,
   toolResult,
 } from "./claudeMcpHarness.ts"
+
+/** How the harness's services answer: a prompt's submission, the model, each append and each host_command. */
+interface HarnessOptions {
+  readonly submitted?: ModSubmitResult
+  readonly model?: () => Promise<string>
+  /** Answers each append; a stored row by default. */
+  readonly append?: () => Promise<ModAppendResult>
+  /** Answers a host_command by its argument text where it returns a result. */
+  readonly command?: (args: string) => Json | undefined
+}
+
+/** What the harness's services recorded, each surface apart. */
+function newRecords() {
+  return {
+    /** Transcript lines. */
+    logs: [] as string[],
+    debugLogs: [] as string[],
+    /** Each appended conversation row's type and text. */
+    appended: [] as { readonly type: string; readonly text: string }[],
+    toasts: [] as string[],
+    prompts: [] as string[],
+    requests: [] as string[],
+    statuses: [] as (string | undefined)[],
+    calls: [] as { readonly server: string; readonly tool: string; readonly args: Json }[],
+    invalidations: 0,
+  }
+}
+
+type Records = ReturnType<typeof newRecords>
+
+/** The engine calls: hello answers the test instance, host_command and host_status their scripted results. */
+function recordingMcp(records: Records, options: HarnessOptions) {
+  return {
+    connect: connectedServer,
+    call: (server: string, tool: string, args: Json) => {
+      if (tool === BRIDGE_HELLO_TOOL) {
+        return Promise.resolve(toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }))
+      }
+      records.calls.push({ server, tool, args })
+      if (tool === BRIDGE_COMMAND_TOOL) {
+        records.requests.push(String(args.args))
+        const answer = options.command?.(String(args.args))
+        if (answer !== undefined) {
+          return Promise.resolve(toolResult(answer))
+        }
+      }
+      if (tool === BRIDGE_STATUS_TOOL) {
+        return Promise.resolve(toolResult({ ok: true, statusLine: STATUS_LINE }))
+      }
+      return Promise.resolve(toolResult({ ok: true, changed: true }))
+    },
+  }
+}
+
+/** The UI services, recording each log by its sink, each toast, status and redraw. */
+function recordingUi(records: Records) {
+  return {
+    log: (text: string, logOptions: { readonly to: "transcript" | "debug" }) => {
+      if (logOptions.to === "debug") {
+        records.debugLogs.push(text)
+      } else {
+        records.logs.push(text)
+      }
+    },
+    ask: () => Promise.reject(new Error("no dialog answered in this test")),
+    toast: (text: string) => {
+      records.toasts.push(text)
+    },
+    status: (text: string | undefined) => {
+      records.statuses.push(text)
+    },
+    open: () => Promise.resolve({ isPlaced: false }),
+    panes: () => Promise.resolve([]),
+    invalidate: () => {
+      records.invalidations += 1
+    },
+    close: () => Promise.resolve(),
+    resolve: () => {
+      throw new Error("no render hook drew in this test")
+    },
+  }
+}
+
+/** The session services: the model, and appends recorded row by row. */
+function recordingSession(records: Records, options: HarnessOptions) {
+  return {
+    model: options.model ?? (() => Promise.resolve(`claude-facts-${crypto.randomUUID()}`)),
+    append: (args: {
+      readonly message: {
+        readonly type: string
+        readonly content: readonly { readonly text: string }[]
+      }
+    }): Promise<ModAppendResult> => {
+      for (const block of args.message.content) {
+        records.appended.push({ type: args.message.type, text: block.text })
+      }
+      return options.append?.() ?? Promise.resolve({ uuid: "row-1" })
+    },
+  }
+}
 
 /** The turn.step handler the mod registers, as the test calls it. */
 export type TurnStepHandler = (
@@ -30,16 +130,8 @@ export const STATUS_LINE = `${PRODUCT_NAME}: 1 plan, idle`
 export const LIVE_SIGNAL = new AbortController().signal
 
 /** Recording services for applyRequest and the facts post; each surface's calls are kept apart. */
-export function deliveryHarness(
-  options: { readonly submitted?: ModSubmitResult; readonly model?: () => Promise<string> } = {},
-) {
-  const logs: string[] = []
-  const toasts: string[] = []
-  const prompts: string[] = []
-  const requests: string[] = []
-  const statuses: (string | undefined)[] = []
-  let invalidations = 0
-  const calls: { readonly server: string; readonly tool: string; readonly args: Json }[] = []
+export function deliveryHarness(options: HarnessOptions = {}) {
+  const records = newRecords()
   const $ = {
     plugin: { name: "makina", root: "/plugin/root" },
     env: { get: () => Promise.resolve(undefined) },
@@ -47,56 +139,21 @@ export function deliveryHarness(
       after: () => ({ cancel: () => undefined }),
       every: () => ({ cancel: () => undefined }),
     },
-    mcp: {
-      connect: connectedServer,
-      call: (server: string, tool: string, args: Json) => {
-        if (tool === BRIDGE_HELLO_TOOL) {
-          return Promise.resolve(toolResult({ ok: true, instance: BRIDGE_TEST_INSTANCE }))
-        }
-        calls.push({ server, tool, args })
-        if (tool === BRIDGE_COMMAND_TOOL) {
-          requests.push(String(args.args))
-        }
-        if (tool === BRIDGE_STATUS_TOOL) {
-          return Promise.resolve(toolResult({ ok: true, statusLine: STATUS_LINE }))
-        }
-        return Promise.resolve(toolResult({ ok: true, changed: true }))
-      },
-    },
-    ui: {
-      log: (text: string) => {
-        logs.push(text)
-      },
-      ask: () => Promise.reject(new Error("no dialog answered in this test")),
-      toast: (text: string) => {
-        toasts.push(text)
-      },
-      status: (text: string | undefined) => {
-        statuses.push(text)
-      },
-      open: () => Promise.resolve({ isPlaced: false }),
-      panes: () => Promise.resolve([]),
-      invalidate: () => {
-        invalidations += 1
-      },
-      resolve: () => {
-        throw new Error("no render hook drew in this test")
-      },
-    },
+    mcp: recordingMcp(records, options),
+    ui: recordingUi(records),
     fs: { read: () => Promise.resolve(`${BRIDGE_TEST_TOKEN}\n`) },
     prompt: {
       submit: ({ text }: { readonly text: string }) => {
-        prompts.push(text)
+        records.prompts.push(text)
         return Promise.resolve(options.submitted ?? { text })
       },
     },
-    session: {
-      model: options.model ?? (() => Promise.resolve(`claude-facts-${crypto.randomUUID()}`)),
-    },
+    session: recordingSession(records, options),
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
   }
-  return { $, logs, toasts, prompts, calls, requests, statuses, invalidations: () => invalidations }
+  const { invalidations: _counted, ...lists } = records
+  return { $, ...lists, invalidations: () => records.invalidations }
 }
 
 /** A request as the loop delivers it, carrying a payload of the given shape. */

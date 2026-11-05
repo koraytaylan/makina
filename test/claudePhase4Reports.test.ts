@@ -62,15 +62,27 @@ function queuedCount(queue: BridgeProducer): number {
   return okOrThrow(queue.status([]), "status").queued
 }
 
-/** What the mod's surfaces did with the requests it delivered; the loop reads only these surfaces. */
+/**
+ * What the mod's surfaces did with the requests it delivered; the loop reads only these surfaces.
+ * `logs` keeps the transcript lines and `appended` the conversation rows' text.
+ */
 function recordingMod() {
   const prompts: string[] = []
   const toasts: string[] = []
   const logs: string[] = []
+  const appended: string[] = []
   const $ = {
+    session: {
+      append: (args: { readonly message: { readonly content: readonly { text: string }[] } }) => {
+        appended.push(...args.message.content.map((block) => block.text))
+        return Promise.resolve({ uuid: "row-1" })
+      },
+    },
     ui: {
-      log: (text: string) => {
-        logs.push(text)
+      log: (text: string, options: { readonly to: string }) => {
+        if (options.to === "transcript") {
+          logs.push(text)
+        }
       },
       toast: (text: string) => {
         toasts.push(text)
@@ -85,7 +97,7 @@ function recordingMod() {
       },
     },
   }
-  return { $: $ as unknown as ModHookContext, prompts, toasts, logs }
+  return { $: $ as unknown as ModHookContext, prompts, toasts, logs, appended }
 }
 
 /**
@@ -142,14 +154,14 @@ async function deliverAll(
   return { exit, applied, replyAttempts }
 }
 
-test("a notice reaches the transcript and a toast, and starts no prompt", async () => {
+test("a notice reaches a toast alone, never the transcript, and starts no prompt", async () => {
   const { queue, api } = await engineSession()
   await notifier(api, MAIN_SESSION).notice("Makina plan approval failed: no plan")
   const mod = recordingMod()
   const { exit } = await deliverAll(queue, mod)
   expect(exit).toBe("closed")
   expect(mod.prompts).toEqual([])
-  expect(mod.logs).toEqual(["Makina plan approval failed: no plan"])
+  expect(mod.logs).toEqual([])
   expect(mod.toasts).toEqual(["Makina plan approval failed: no plan"])
 })
 
@@ -166,14 +178,16 @@ test("a notice over the bridge bound is shortened and still shown without a turn
   expect(encodedByteLength(applied[0])).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
 })
 
-test("a final report is shown once on the transcript as its summary and starts no prompt, even when its reply is lost and it is redelivered", async () => {
+test("a final report is appended once to the conversation as its summary and starts no prompt, even when its reply is lost and it is redelivered", async () => {
   const { queue, api } = await engineSession()
   await notifier(api, MAIN_SESSION).report("final report")
   const mod = recordingMod()
   const { exit, applied, replyAttempts } = await deliverAll(queue, mod, 1)
   expect(exit).toBe("closed")
   expect(mod.prompts).toEqual([])
-  expect(mod.logs).toEqual(["final report"])
+  expect(mod.appended).toEqual(["final report"])
+  expect(mod.toasts).toEqual(["final report"])
+  expect(mod.logs).toEqual([])
   expect(applied).toEqual([{ kind: "summary", text: "final report" }])
   expect(replyAttempts).toBe(2)
   expect(queuedCount(queue)).toBe(0)
@@ -186,9 +200,9 @@ test("a final report over the bridge bound is shortened with an omission marker 
   const { exit, applied } = await deliverAll(queue, mod)
   expect(exit).toBe("closed")
   expect(mod.prompts).toEqual([])
-  expect(mod.logs).toHaveLength(1)
-  expect(mod.logs[0]?.startsWith(REPORT_FRAME)).toBe(false)
-  expect(mod.logs[0]).toContain("characters omitted")
+  expect(mod.appended).toHaveLength(1)
+  expect(mod.appended[0]?.startsWith(REPORT_FRAME)).toBe(false)
+  expect(mod.appended[0]).toContain("characters omitted")
   expect(applied).toHaveLength(1)
   expect(encodedByteLength(applied[0])).toBeLessThanOrEqual(MAX_PAYLOAD_BYTES)
 })
@@ -200,6 +214,7 @@ test("a main-session prompt without the report frame is still submitted as one p
   expect((await deliverAll(queue, mod)).exit).toBe("closed")
   expect(mod.prompts).toEqual(["relay this"])
   expect(mod.logs).toEqual([])
+  expect(mod.appended).toEqual([])
 })
 
 test("a report sent after the bridge closed is refused, and nothing is queued or submitted", async () => {

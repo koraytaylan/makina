@@ -25,7 +25,7 @@ const DRAWN_ONE_PLAN_TEXT = [
 /** Status ticks a persistent pane failure runs through before the test checks its transcript lines. */
 const PERSISTENT_FAILURE_TICKS = 10
 
-/** Transcript lines after a repeated failure (its plain sentence is unchanged, so none is added), and after a success re-arms the next failure. */
+/** Debug lines after a repeated failure (its plain sentence is unchanged, so none is added), and after a success re-arms the next failure. */
 const LINES_AFTER_REPEATED_FAILURE = 1
 const LINES_AFTER_REARMED_FAILURE = 2
 
@@ -34,16 +34,24 @@ function mcpText(value: unknown): unknown {
   return { content: [{ type: "text", text: JSON.stringify(value) }] }
 }
 
-/** A mod context with a placed pane and a transcript that keeps its lines; the test sets the engine. */
+/**
+ * A mod context with a placed pane; `logs` keeps its debug lines and `transcript` its transcript
+ * lines. The test sets the engine.
+ */
 function paneContext() {
   const { ctx } = modContext("/unused-plugin-root", () => Promise.reject(new Error("no engine")))
   const logs: string[] = []
-  ctx.ui.log = (text: string) => {
-    logs.push(text)
+  const transcript: string[] = []
+  ctx.ui.log = (text, options) => {
+    if (options.to === "debug") {
+      logs.push(text)
+    } else {
+      transcript.push(text)
+    }
   }
   ctx.ui.panes = () => Promise.resolve([{ id: PANE_ID, isPlaced: true }])
   ctx.ui.resolve = () => RECORDING_ELEMENTS
-  return { ctx, logs }
+  return { ctx, logs, transcript }
 }
 
 /** Draws the dashboard pane through its registered render hook. */
@@ -56,15 +64,16 @@ function drawPane(hooks: Map<string, unknown>, ctx: ModHookContext): Promise<unk
   return draw(ctx, { surface: "terminal", component: "Pane", requestId: PANE_ID }, passThrough)
 }
 
-test("a pane whose engine read fails shows the unreadable line and logs only the generic line, never the request command", async () => {
+test("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
   const hooks = captureMod()
-  const { ctx, logs } = paneContext()
+  const { ctx, logs, transcript } = paneContext()
   ctx.mcp.call = answeringHello(() => Promise.reject(new Error("engine down")))
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual([
     "makina: dashboard data could not be read",
   ])
   expect(logs).toEqual(["the dashboard pane could not be refreshed"])
+  expect(transcript).toEqual([])
 })
 
 test("a pane the engine refuses shows the unreadable line, and its refusal names no internal command", async () => {
@@ -164,9 +173,9 @@ test("a ui.refresh whose pane re-read is refused redraws the bounded unreadable 
   ])
 })
 
-test("a persistent pane failure over many status ticks writes one transcript line, and a success re-arms it", async () => {
+test("a persistent pane failure over many status ticks writes one debug line and no transcript line, and a success re-arms it", async () => {
   const { signal } = new AbortController()
-  const { ctx, logs } = paneContext()
+  const { ctx, logs, transcript } = paneContext()
   const healthy = mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([])) })
   ctx.mcp.call = answeringHello(() => Promise.resolve(healthy))
   await refreshOpenPane(ctx, signal)
@@ -184,4 +193,5 @@ test("a persistent pane failure over many status ticks writes one transcript lin
   await refreshOpenPane(ctx, signal)
   expect(logs).toHaveLength(LINES_AFTER_REARMED_FAILURE)
   expect(logs.at(-1)).toBe("the dashboard pane could not be refreshed")
+  expect(transcript).toEqual([])
 })

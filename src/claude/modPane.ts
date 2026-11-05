@@ -1,6 +1,6 @@
 /**
  * The Claude Code mod's dashboard pane: its state holder, the engine model it reads on each refresh,
- * the transcript lines for a failed refresh, and the /makina command reply that opens the pane.
+ * the debug lines for a failed refresh, and the /makina command reply that opens the pane.
  */
 
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
@@ -10,7 +10,7 @@ import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { reportedText } from "./modLoopDelivery.ts"
-import { engineCommandOutcome, logTranscript, TOAST_CHARACTERS } from "./modSupport.ts"
+import { engineCommandOutcome, logDebug, TOAST_CHARACTERS } from "./modSupport.ts"
 import type { ModHookContext, ModOn } from "./modTypes.js"
 import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
 
@@ -23,16 +23,16 @@ const DASHBOARD_PANE_OPENED_TEXT = `${PANE_TITLE} dashboard pane is open.`
 /** The line the pane shows when the engine's pane model cannot be read. */
 const PANE_UNREADABLE_TEXT = `${PRODUCT_NAME}: dashboard data could not be read`
 
-/** The transcript sentence for a pane refresh that failed; the raw error stays out of the transcript. */
+/** The debug sentence for a pane refresh that failed; the raw error stays out of it. */
 const PANE_REFRESH_FAILED_TEXT = "the dashboard pane could not be refreshed"
 
-/** What the transcript calls the pane's internal request, in place of the request command's name. */
+/** What a failure line calls the pane's internal request, in place of the request command's name. */
 const PANE_REQUEST_LABEL = "the dashboard request"
 
 /**
  * The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane.
  * `failure` is the text of the last failure the pane logged, cleared by a success, so a run of identical
- * failures on the status tick writes one transcript line.
+ * failures on the status tick writes one debug line.
  */
 interface PaneHolder {
   state: PaneState
@@ -85,14 +85,14 @@ async function refreshDashboardPane($: ModHookContext): Promise<void> {
   logPaneFailure($, failure)
 }
 
-/** Logs a pane failure on the transcript unless it repeats the failure logged last. */
+/** Logs a pane failure, a routine one, to debug unless it repeats the failure logged last. */
 function logPaneFailure($: ModHookContext, text: string): void {
   const holder = paneHolder()
   if (holder.failure === text) {
     return
   }
   holder.failure = text
-  logTranscript($, reportedText(text))
+  logDebug($, reportedText(text))
 }
 
 /**
@@ -113,8 +113,8 @@ async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<
 }
 
 /**
- * Opens the dashboard pane for an interactive /makina and fills it. False when the pane is not
- * drawn (an unplaced or refused open), so the command prints its text summary instead.
+ * Opens the dashboard pane and fills it. False when the pane is not drawn (an unplaced or refused
+ * open, whose cause goes to debug), so a bare /makina prints its text summary instead.
  */
 async function openDashboardPane($: ModHookContext): Promise<boolean> {
   try {
@@ -123,7 +123,7 @@ async function openDashboardPane($: ModHookContext): Promise<boolean> {
       return false
     }
   } catch (error) {
-    logTranscript($, `dashboard pane did not open: ${plainCauseText(error)}`)
+    logDebug($, `dashboard pane did not open: ${plainCauseText(error)}`)
     return false
   }
   await refreshDashboardPane($)
@@ -163,6 +163,7 @@ function registerDashboardPane(on: ModOn): void {
 
 export {
   DASHBOARD_PANE_OPENED_TEXT,
+  openDashboardPane,
   PANE_UNREADABLE_TEXT,
   paneCommandReply,
   refreshOpenPane,

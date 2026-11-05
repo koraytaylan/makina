@@ -6,7 +6,7 @@
 
 import { doublingBackoffMs } from "../backoff.ts"
 import { plainCauseText } from "../errorMessage.ts"
-import { excerpt, printableExcerpt } from "../excerpt.ts"
+import { excerpt, printableExcerpt, printableLines } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection, noop } from "../noop.ts"
 import {
@@ -17,20 +17,16 @@ import {
   type HostRequest,
 } from "./bridgeProtocol.ts"
 import { parseHostPollResult, parseToolPayload } from "./bridgeReplies.ts"
-import {
-  type HostRequestPayload,
-  isHostRequestPayload,
-  PLAN_CANCEL_REQUEST,
-} from "./bridgeRequests.ts"
-import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
+import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.ts"
 import { runModLoop } from "./modLoop.ts"
 import { type ModLoopPorts, newDeliveryState, REFUSED_CAUSES } from "./modLoopDelivery.ts"
+import { askPlanningQuestions } from "./modQuestions.ts"
 import { redrawRunViews } from "./modStatus.ts"
 import {
   callBridgeTool,
+  logDebug,
   logTranscript,
   readBridgeToken,
-  runCommandInEngine,
   sleepFor,
   TOAST_CHARACTERS,
 } from "./modSupport.ts"
@@ -185,28 +181,64 @@ async function applyRequest(
 }
 
 /**
- * Redraws the run views once a request's effect has landed. A failure here is logged and contained:
- * an apply that threw would be recorded as unapplied and redelivered, which resubmits a prompt
- * that was already submitted.
+ * Redraws the run views once a request's effect has landed. A failure here is a routine one, logged
+ * to debug and contained: an apply that threw would be recorded as unapplied and redelivered, which
+ * resubmits a prompt that was already submitted.
  */
 async function redrawAfterDelivery($: ModHookContext, signal: AbortSignal): Promise<void> {
   try {
     await redrawRunViews($, signal)
   } catch (error) {
-    logTranscript(
-      $,
-      `the dashboard pane and progress band were not redrawn: ${plainCauseText(error)}`,
-    )
+    logDebug($, `the dashboard pane and progress band were not redrawn: ${plainCauseText(error)}`)
   }
+}
+
+/** The first nonblank line of a text, which a summary's toast shows. */
+function firstLine(text: string): string {
+  return text.split("\n").find((line) => line.trim() !== "") ?? ""
+}
+
+/**
+ * Appends a summary to the main conversation as a system row, a notice the model never reads, and
+ * says whether it was stored. A rejected or hook-refused append is logged to debug with its cause.
+ */
+async function appendedSummary($: ModHookContext, text: string): Promise<boolean> {
+  try {
+    const appended = await $.session.append({
+      message: { type: "system", content: [{ type: "text", text }] },
+    })
+    if (appended.deny === undefined) {
+      return true
+    }
+    logDebug($, `the summary was not appended to the conversation: ${appended.deny}`)
+  } catch (error) {
+    logDebug($, `the summary was not appended to the conversation: ${plainCauseText(error)}`)
+  }
+  return false
+}
+
+/**
+ * Shows a run's summary: a toast of its first line, and the whole text as a system row of the
+ * conversation, or on the transcript when no row could be appended, so a summary is never lost.
+ */
+async function deliverSummary($: ModHookContext, text: string): Promise<BridgeJson> {
+  const summary = printableLines(text)
+  $.ui.toast(printableExcerpt(firstLine(summary), TOAST_CHARACTERS))
+  if (await appendedSummary($, summary)) {
+    return { handledBy: MOD_HANDLER, outcome: "appended" }
+  }
+  logTranscript($, summary)
+  return { handledBy: MOD_HANDLER, outcome: "logged" }
 }
 
 /**
  * Delivers a request of a known kind on Claude's surface. A report is submitted as a prompt (a hook
  * drop is its own outcome, and is written to the transcript with its reason so it never vanishes
- * silently), a notice is shown on the transcript and as a toast, and an activity or a summary is
- * shown on the transcript; none of them starts a turn except a submitted report. This mod asks no
- * planning questions yet, so a question set is dismissed and its planning reports the decisions as
- * unanswered. A ui.refresh has no effect of its own beyond the redraw its caller runs.
+ * silently), a notice is a toast alone, an activity a debug line, and a summary is appended to the
+ * conversation with a toast; none of them starts a turn except a submitted report. A question set is
+ * acknowledged at once and asked detached: the loop's applied-and-acked state never applies a
+ * redelivered id again, so its dialogs are asked once. A ui.refresh has no effect of its own beyond
+ * the redraw its caller runs.
  */
 async function deliverKnownRequest(
   $: ModHookContext,
@@ -222,20 +254,20 @@ async function deliverKnownRequest(
     return { handledBy: MOD_HANDLER, outcome: "submitted" }
   }
   if (payload.kind === "notice") {
-    logTranscript($, payload.text)
     $.ui.toast(printableExcerpt(payload.text, TOAST_CHARACTERS))
     return { handledBy: MOD_HANDLER, outcome: "shown" }
   }
-  if (payload.kind === "activity" || payload.kind === "summary") {
-    logTranscript($, payload.text)
+  if (payload.kind === "activity") {
+    logDebug($, payload.text)
     return { handledBy: MOD_HANDLER, outcome: "logged" }
   }
+  if (payload.kind === "summary") {
+    return deliverSummary($, payload.text)
+  }
   if (payload.kind === "question") {
-    // Detached: the engine settles the set while this request is still being acknowledged.
-    ignoreRejection(
-      runCommandInEngine($, MOD_REQUEST_COMMAND_NAME, `${PLAN_CANCEL_REQUEST} ${payload.id}`),
-    )
-    return { handledBy: MOD_HANDLER, outcome: "dismissed" }
+    // Detached: a person may take time to decide, and the request is acknowledged meanwhile.
+    ignoreRejection(askPlanningQuestions($, payload))
+    return { handledBy: MOD_HANDLER, outcome: "asked" }
   }
   return { handledBy: MOD_HANDLER, outcome: "refresh-acknowledged" }
 }

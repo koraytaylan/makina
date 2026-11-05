@@ -14,6 +14,7 @@ import {
   BRIDGE_COMMAND_TOOL,
   BRIDGE_HELLO_TOOL,
   BRIDGE_TOOL_NAMES,
+  type BridgeRefusalReason,
   bridgeTokenRelativePath,
   MAX_BRIDGE_TOKEN_LENGTH,
   MAX_COMMAND_TEXT_CHARS,
@@ -57,10 +58,14 @@ function serverName($: ModHookContext): string {
   return `plugin:${$.plugin.name}:${MAKINA_MCP_SERVER}`
 }
 
-/** What a mod command shows the person: the engine's text, which says whether the command succeeded. */
+/**
+ * What a mod command shows the person: the engine's text, which says whether the command succeeded,
+ * and the bridge's reason code when the engine refused it (absent when the engine was not reached).
+ */
 interface CommandOutcome {
   readonly ok: boolean
   readonly text: string
+  readonly reason?: BridgeRefusalReason
 }
 
 /**
@@ -98,7 +103,7 @@ async function engineCommandOutcome(
   if (result.ok) {
     return { ok: true, text: result.text }
   }
-  return { ok: false, text: result.message }
+  return { ok: false, text: result.message, reason: result.reason }
 }
 
 /**
@@ -110,6 +115,14 @@ function logTranscript($: ModHookContext, text: string): void {
   $.ui.log(printableExcerpt(text, MAX_TRANSCRIPT_LINE_CHARACTERS), {
     to: "transcript",
   })
+}
+
+/**
+ * Writes one printable, bounded line to the debug log alone, nothing on screen: the sink of the mod's
+ * routine failures and progress lines, which a person need not see in the transcript.
+ */
+function logDebug($: ModHookContext, text: string): void {
+  $.ui.log(printableExcerpt(text, MAX_TRANSCRIPT_LINE_CHARACTERS), { to: "debug" })
 }
 
 /**
@@ -242,6 +255,7 @@ export {
   engineCommandOutcome,
   isBridgeTool,
   isMainChatSession,
+  logDebug,
   logTranscript,
   MAX_TRANSCRIPT_LINE_CHARACTERS,
   pluginMcpToolName,

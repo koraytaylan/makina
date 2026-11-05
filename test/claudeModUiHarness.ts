@@ -1,6 +1,11 @@
 /** Mod interface harness: a recording element table, the text a drawn tree holds, and scripted dialog answers. */
 
-import type { ModElement, ModElements, ModHookContext } from "../src/claude/modTypes.js"
+import type {
+  ModAskOptions,
+  ModElement,
+  ModElements,
+  ModHookContext,
+} from "../src/claude/modTypes.js"
 
 /**
  * An element table whose constructors keep their children, so a test can read the text a tree draws:
@@ -37,10 +42,11 @@ export function drawnText(node: unknown): string[] {
 /** An answer that dismisses its dialog step, which rejects as the platform does. */
 export const DISMISSED: null = null
 
-/** One dialog step the picker asked: its question and its option labels. */
+/** One dialog step the mod asked: its question, its option labels, and its header chip when it had one. */
 export interface AskedStep {
   readonly question: string
   readonly options: readonly string[]
+  readonly header?: string | undefined
 }
 
 /**
@@ -54,7 +60,12 @@ export function answerDialog(
   const asked: AskedStep[] = []
   const queue = [...answers]
   ctx.ui.ask = (question, options) => {
-    asked.push({ question, options })
+    if (Array.isArray(options)) {
+      asked.push({ question, options })
+    } else {
+      const { header, options: labels } = options as ModAskOptions
+      asked.push({ question, options: labels, header })
+    }
     if (queue.length === 0) {
       return Promise.reject(new Error("unexpected dialog step"))
     }

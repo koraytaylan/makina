@@ -3,12 +3,12 @@
  * held poll on session.end, denies model-origin calls to the bridge tools, posts the main
  * session's model and effort to the engine on each turn step, and runs the makina slash commands
  * in the engine through host_command. It delivers queued requests on
- * Claude's surface: reports are submitted as prompts, notices and activity are shown on the
- * transcript (notices also as a toast), command results are toasted, the engine's status line is
- * pinned under the prompt, and every decision stays in the engine. This module is
- * loaded by Claude's own loader, so it imports only relative modules and type declarations; the
- * hooks it registers live in the modules beside it (modSupport, modPane, modStatus, modFacts,
- * modBridge and modCommands).
+ * Claude's surface: reports are submitted as prompts, notices are toasts, activity goes to the
+ * debug log, summaries are appended to the conversation, planning questions are asked in dialogs,
+ * command results are toasted, the engine's status line is pinned under the prompt, and every
+ * decision stays in the engine. This module is loaded by Claude's own loader, so it imports only
+ * relative modules and type declarations; the hooks it registers live in the modules beside it
+ * (modSupport, modPane, modStatus, modFacts, modBridge, modQuestions and modCommands).
  */
 
 import { settleHeldPoll, startLoop } from "./modBridge.ts"

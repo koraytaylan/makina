@@ -41,19 +41,19 @@ interface ReportRequestPayload {
   readonly text: string
 }
 
-/** A command notice the mod shows on the transcript and as a toast; it starts no model turn. */
+/** A command notice the mod shows as a toast; it starts no model turn. */
 interface NoticeRequestPayload {
   readonly kind: "notice"
   readonly text: string
 }
 
-/** A progress milestone the mod shows on the transcript; no engine path queues it any more, and the mod still accepts it. */
+/** A progress milestone the mod writes to the debug log; no engine path queues it any more, and the mod still accepts it. */
 interface ActivityRequestPayload {
   readonly kind: "activity"
   readonly text: string
 }
 
-/** A run's final report the mod shows as a summary on the transcript; it starts no model turn. */
+/** A run's final report the mod appends to the conversation as a summary; it starts no model turn. */
 interface SummaryRequestPayload {
   readonly kind: "summary"
   readonly text: string
@@ -149,5 +149,5 @@ function isHostRequestPayload(value: unknown): value is HostRequestPayload & Bri
   return textKind && fieldCount === KIND_AND_TEXT_FIELDS && typeof value.text === "string"
 }
 
-export type { HostRequestPayload }
+export type { HostRequestPayload, QuestionRequestPayload }
 export { isHostRequestPayload, PLAN_ANSWER_REQUEST, PLAN_CANCEL_REQUEST, PLAN_QUESTION_ID_PATTERN }
