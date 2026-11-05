@@ -11,7 +11,7 @@ import { validatePlanToolDefinition } from "./pluginValidateTool.ts"
 import { recoverFactoryRun } from "./recover.ts"
 import type { RepairAgents } from "./repairAgent.ts"
 import { type SessionApi, sessionCheckoutRoot } from "./sessions.ts"
-import { executeTaskAction } from "./taskAction.ts"
+import { boundedProgress, executeTaskAction } from "./taskAction.ts"
 import { TASK_ACTION, TASK_INSTRUCTIONS_LIMIT } from "./taskOrchestratorTypes.ts"
 import type { ToolCalling } from "./types.ts"
 
@@ -178,13 +178,15 @@ function taskToolDefinition(api: SessionApi): MakinaTool {
     execute: async (input, execution) => {
       try {
         return toolResult(
-          await withActivity({
-            api,
-            execution,
-            text: "Task workflow is still active; the host is running a role stage.",
-            notify: false,
-            work: () => executeTaskAction(execution.sessionID, input, execution.signal),
-          }),
+          boundedProgress(
+            await withActivity({
+              api,
+              execution,
+              text: "Task workflow is still active; the host is running a role stage.",
+              notify: false,
+              work: () => executeTaskAction(execution.sessionID, input, execution.signal),
+            }),
+          ),
         )
       } catch (error) {
         // Only a refusal is a tool result; a stop or abort must unwind the caller.

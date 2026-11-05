@@ -271,6 +271,7 @@ test("the MCP config points only at the loopback bridge with the role's bearer t
       makina: {
         type: "http",
         url: `http://${LOOPBACK_HOST}:4100/mcp`,
+        timeout: 604_800_000,
         headers: {
           [AUTHORIZATION_HEADER]: `${BEARER_SCHEME} ${TOKEN}`,
           [ROLE_SESSION_HEADER]: developerSpec().sessionId,

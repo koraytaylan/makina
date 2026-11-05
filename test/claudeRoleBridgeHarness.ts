@@ -54,8 +54,8 @@ function recordingRoleInvoker(calls: Call[], text = "done"): RoleToolInvoker {
 }
 
 /** Opens a role bridge over DEFINITIONS and tracks it for closing. */
-function openBridge(): RoleBridge {
-  const bridge = createRoleBridge(() => DEFINITIONS)
+function openBridge(pacing?: Parameters<typeof createRoleBridge>[1]): RoleBridge {
+  const bridge = createRoleBridge(() => DEFINITIONS, pacing)
   bridges.push(bridge)
   return bridge
 }
@@ -90,10 +90,15 @@ function roleHeaders(token: string, sessionId?: string): Record<string, string> 
 }
 
 /** One JSON-RPC request to the role route, carrying a role's credentials. */
-function rpc(bridge: RoleBridge, role: Role, message: Record<string, unknown>): Promise<Response> {
+function rpc(
+  bridge: RoleBridge,
+  role: Role,
+  message: Record<string, unknown>,
+  headers: Record<string, string> = {},
+): Promise<Response> {
   return send(bridge.url, {
     method: "POST",
-    headers: roleHeaders(role.token, role.sessionId),
+    headers: { ...roleHeaders(role.token, role.sessionId), ...headers },
     body: JSON.stringify({ jsonrpc: "2.0", ...message }),
   })
 }

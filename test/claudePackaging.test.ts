@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { MAKINA_TOOL_CALL_TIMEOUT_MS } from "../src/claude/roleSettings.ts"
 import { PLUGIN_ROOT } from "../src/claude/server.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import type { Json } from "./claudeMcpHarness.ts"
@@ -104,7 +105,11 @@ test("the plugin manifest names the plugin, declares its MCP server and carries 
   expect(await packagingJson(".claude-plugin/plugin.json")).toEqual({
     name: "makina",
     mcpServers: {
-      makina: { command: "bun", args: [`${PLUGIN_ROOT_VARIABLE}/src/claude/server.ts`] },
+      makina: {
+        command: "bun",
+        args: [`${PLUGIN_ROOT_VARIABLE}/src/claude/server.ts`],
+        timeout: MAKINA_TOOL_CALL_TIMEOUT_MS,
+      },
     },
   })
 })

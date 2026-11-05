@@ -27,6 +27,13 @@ import { MAX_RULES_FILE_BYTES, parseRoleRulesFile, permittedTools } from "./role
  * otherwise let the call through, so the hook is registered with `onFailure: "block"`.
  */
 const HOOK_TIMEOUT_SECONDS = 30
+
+/**
+ * Claude Code's hard wall-clock limit on one call of a Makina tool, in milliseconds: a week. Its
+ * default of 60 seconds would end a task stage, which runs inside one call and is bounded by the
+ * host's own turn limits and stop signals. The plugin manifest states the same value.
+ */
+const MAKINA_TOOL_CALL_TIMEOUT_MS = 604_800_000
 const HOOK_PROGRAM = fileURLToPath(new URL("./roleHook.ts", import.meta.url))
 const HOOK_EVENT = "PreToolUse"
 /** The hook setting that makes a crashed, unreadable or timed-out run block the call (Claude Code 2.1.295 or later). */
@@ -161,6 +168,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
         [MAKINA_MCP_SERVER]: {
           type: "http",
           url: spec.bridge.url,
+          timeout: MAKINA_TOOL_CALL_TIMEOUT_MS,
           // The bridge requires the session header to name the token's own role, so both travel together.
           headers: {
             [AUTHORIZATION_HEADER]: `${BEARER_SCHEME} ${spec.bridge.token}`,
@@ -180,6 +188,7 @@ export {
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,
   HOOK_TIMEOUT_SECONDS,
+  MAKINA_TOOL_CALL_TIMEOUT_MS,
   protectedRolePaths,
   protectedStateRolePaths,
   roleFlags,

@@ -191,11 +191,10 @@ function phaseRow(planning: DirectPlanningPhase): string | undefined {
 function planningRows(plans: readonly DashboardPlan[], planning?: DirectPlanningPhase): string[] {
   const branches = new Set(plans.flatMap((plan) => plan.planningBranch ?? []))
   const rows = [...branches].map((branch) => paneText(`${branch}: awaiting approval`))
-  const phase = planning === undefined ? undefined : phaseRow(planning)
-  if (phase === undefined) {
+  if (planning === undefined) {
     return rows
   }
-  return [phase, ...rows]
+  return [phaseRow(planning), ...rows].filter((row) => row !== undefined)
 }
 
 /** Whether a planning phase is still working toward its branch. */

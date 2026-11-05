@@ -7,6 +7,9 @@ import type { Gate, ToolCalling } from "./types.ts"
 /** Bound supplemental coordinator instructions independently of task duration. */
 const TASK_INSTRUCTIONS_LIMIT = 4000
 
+/** Bound on the evidence one task tool result carries, well inside a host's limit on a tool result. */
+const MAX_TASK_EVIDENCE_CHARACTERS = 30_000
+
 /**
  * How long the coordinator's model may keep its turn open after the task reached a verified
  * terminal outcome. The outcome is already authoritative, so the turn is only owed a final
@@ -105,4 +108,10 @@ const TASK_ACTION = { advance: "advance", architect: "architect" } as const
 type TaskAction = (typeof TASK_ACTION)[keyof typeof TASK_ACTION]
 
 export type { ActiveTask, TaskAction, TaskDriver, TaskOrchestrator, TaskProgress }
-export { TASK_ACTION, TASK_IDLE_LIMIT_MS, TASK_INSTRUCTIONS_LIMIT, TERMINAL_SUMMARY_GRACE_MS }
+export {
+  MAX_TASK_EVIDENCE_CHARACTERS,
+  TASK_ACTION,
+  TASK_IDLE_LIMIT_MS,
+  TASK_INSTRUCTIONS_LIMIT,
+  TERMINAL_SUMMARY_GRACE_MS,
+}

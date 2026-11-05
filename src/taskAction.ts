@@ -1,9 +1,11 @@
 /** The task tool's action: live orchestrator bindings, request validation and the coordinator's idle and grace timers. */
+import { excerpt } from "./excerpt.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { isPlainRecord } from "./record.ts"
 import { consultArchitect } from "./taskConsultation.ts"
 import {
   type ActiveTask,
+  MAX_TASK_EVIDENCE_CHARACTERS,
   TASK_ACTION,
   TASK_INSTRUCTIONS_LIMIT,
   type TaskAction,
@@ -14,6 +16,23 @@ import {
 // Root-location plugin instances and hot reloads must share the same live task bindings.
 function activeTasks(): Map<string, ActiveTask> {
   return reloadSafeRegistry("active-task-orchestrators", () => new Map<string, ActiveTask>())
+}
+
+/**
+ * The progress a task tool result carries, its evidence bounded: a long failure history would
+ * exceed what a host hands a model as one tool result, and then the coordinator could not read
+ * even the stage. The host forwards the complete history to the worker itself.
+ */
+function boundedProgress(progress: TaskProgress): TaskProgress {
+  const bounded = {
+    ...progress,
+    evidence: excerpt(progress.evidence, MAX_TASK_EVIDENCE_CHARACTERS),
+  }
+  if (progress.outcome === undefined) {
+    return bounded
+  }
+  const detail = excerpt(progress.outcome.detail, MAX_TASK_EVIDENCE_CHARACTERS)
+  return { ...bounded, outcome: { ...progress.outcome, detail } }
 }
 
 /**
@@ -145,4 +164,4 @@ async function performTaskAction(
   return progress
 }
 
-export { activeTasks, armIdleWatch, executeTaskAction }
+export { activeTasks, armIdleWatch, boundedProgress, executeTaskAction }

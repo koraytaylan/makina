@@ -90,11 +90,7 @@ interface Notifier {
    * to a framed relay prompt so the notice is never lost.
    */
   notice: (text: string) => Promise<void>
-  /**
-   * Display the final outcome of background work that ends with no model report (a plan approval,
-   * an unloaded or paused run) as a notice marked {@link OUTCOME_METADATA_KEY}, so a host that keeps
-   * plain notices out of its conversation still shows this one there.
-   */
+  /** Display background work's final outcome as a notice marked {@link OUTCOME_METADATA_KEY}, for a host that keeps plain notices out of its conversation. */
   outcome: (text: string) => Promise<void>
 }
 
