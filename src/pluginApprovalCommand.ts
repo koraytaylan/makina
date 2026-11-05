@@ -103,7 +103,7 @@ interface ApprovalRequest {
   control: ApprovalControl
 }
 
-/** Run one approval under its registered kill-switch control and display its outcome as a notice. */
+/** Run one approval under its registered kill-switch control and display its outcome as an outcome notice. */
 async function settleApproval(
   dependencies: ApprovalDependencies,
   request: ApprovalRequest,
@@ -124,7 +124,7 @@ async function settleApproval(
   }
   log(`plan approval finished: ${report.split("\n")[0]}`)
   await started
-  await notifier(api, sessionID).notice(report)
+  await notifier(api, sessionID).outcome(report)
 }
 
 async function reportApprovalFailure(
@@ -134,7 +134,7 @@ async function reportApprovalFailure(
 ): Promise<void> {
   const { api, log } = dependencies
   log(`plan approval failed: ${errorMessage(error)}`)
-  await notifier(api, sessionId).notice(`Makina plan approval failed: ${errorMessage(error)}`)
+  await notifier(api, sessionId).outcome(`Makina plan approval failed: ${errorMessage(error)}`)
 }
 
 export { approvalCommandDefinition }

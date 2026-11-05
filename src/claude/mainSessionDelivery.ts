@@ -7,7 +7,7 @@
  */
 
 import { excerpt } from "../excerpt.ts"
-import { framedKind, unframed } from "../sessionActivity.ts"
+import { framedKind, OUTCOME_METADATA_KEY, unframed } from "../sessionActivity.ts"
 import { encodedByteLength } from "./bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
 import type { HostRequestPayload } from "./bridgeRequests.ts"
@@ -54,15 +54,23 @@ function deliverMainPrompt(text: string, publish: PublishToMod): void {
 
 /**
  * Routes one model-silent message. Its readable text (the description, or the unframed text) is
- * recorded as a run event; a role milestone then only redraws the run views, which the producer
- * coalesces, and anything else is shown as a notice.
+ * recorded as a run event; an outcome notice is then shown as a summary, a role milestone only
+ * redraws the run views, which the producer coalesces, and anything else is shown as a notice.
  */
 function deliverNotice(
-  input: { readonly text: string; readonly description?: string },
+  input: {
+    readonly text: string
+    readonly description?: string
+    readonly metadata?: Readonly<Record<string, unknown>>
+  },
   publish: PublishToMod,
 ): void {
   const shown = input.description ?? unframed(input.text)
   recordRunEvent(shown)
+  if (input.metadata?.[OUTCOME_METADATA_KEY] === true) {
+    publish({ kind: "summary", text: fitPayloadText("summary", shown) }, "the outcome")
+    return
+  }
   if (framedKind(input.text) === "activity") {
     publish({ kind: "ui.refresh" }, "the run view refresh")
     return

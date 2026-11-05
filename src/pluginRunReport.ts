@@ -48,7 +48,7 @@ function deliverRunReport(
       return
     }
     if (settlement.repair?.kind === "unloaded") {
-      await notify.notice(selfRepairUnloadedNotice(planPath))
+      await notify.outcome(selfRepairUnloadedNotice(planPath))
       return
     }
     let stopped = ""
@@ -63,7 +63,7 @@ function deliverRunReport(
     }
     const { attempts } = settlement
     if (await awaitsAutoResume({ root, slug, attempts, log })) {
-      await notify.notice(
+      await notify.outcome(
         autoResumePendingNotice(deps.toolCalling, planPath, slug, settlement.text),
       )
       return

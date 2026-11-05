@@ -90,7 +90,16 @@ interface Notifier {
    * to a framed relay prompt so the notice is never lost.
    */
   notice: (text: string) => Promise<void>
+  /**
+   * Display the final outcome of background work that ends with no model report (a plan approval,
+   * an unloaded or paused run) as a notice marked {@link OUTCOME_METADATA_KEY}, so a host that keeps
+   * plain notices out of its conversation still shows this one there.
+   */
+  outcome: (text: string) => Promise<void>
 }
+
+/** The notice metadata key that marks a notice as the final outcome of background work. */
+const OUTCOME_METADATA_KEY = "outcome"
 
 /** Bind framed report delivery to one session; delivery defaults to steering its conversation. */
 function notifier(
@@ -109,20 +118,22 @@ function notifier(
       timeoutMs,
     )
   }
+  const notice = async (text: string, metadata: SyntheticNotice["metadata"]): Promise<void> => {
+    const synthetic = api.synthetic?.bind(api)
+    if (!synthetic) {
+      await report(text)
+      return
+    }
+    await sendSyntheticNotice(
+      synthetic,
+      { sessionId, frame: NOTICE_FRAME, text, metadata },
+      timeoutMs,
+    )
+  }
   return {
     report,
-    notice: async (text) => {
-      const synthetic = api.synthetic?.bind(api)
-      if (!synthetic) {
-        await report(text)
-        return
-      }
-      await sendSyntheticNotice(
-        synthetic,
-        { sessionId, frame: NOTICE_FRAME, text, metadata: {} },
-        timeoutMs,
-      )
-    },
+    notice: (text) => notice(text, {}),
+    outcome: (text) => notice(text, { [OUTCOME_METADATA_KEY]: true }),
   }
 }
 
@@ -298,6 +309,7 @@ export {
   framedKind,
   NOTICE_FRAME,
   notifier,
+  OUTCOME_METADATA_KEY,
   REPORT_FRAME,
   roleMilestone,
   startActivityHeartbeat,
