@@ -1,5 +1,11 @@
 import { afterEach, expect, test } from "bun:test"
-import { commandUsage } from "../src/claude/commandCatalog.ts"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import {
+  commandUsage,
+  IMPLEMENT_CHOICES_REQUEST_ARGUMENT,
+  MOD_REQUEST_COMMAND_NAME,
+} from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
 import { askThroughMod } from "../src/claude/planQuestions.ts"
@@ -9,6 +15,8 @@ import {
   REPAIR_COMMAND_NAME,
 } from "../src/commandText.ts"
 import type { DirectWorkflows } from "../src/directWorkflows.ts"
+import { commitAll } from "../src/gitTree.ts"
+import { planDirPath } from "../src/planPaths.ts"
 import type { MakinaToolResult } from "../src/pluginContract.ts"
 import { repository } from "./claudeBridgeHarness.ts"
 import { scratchDirectories } from "./execution.ts"
@@ -16,6 +24,10 @@ import { PLAN_SLUG, planRepository } from "./parityFixtures.ts"
 
 const scratch = scratchDirectories("claude-direct-commands-")
 const SESSION = "ses_direct"
+/** A second plan waiting to be implemented, after the fixture's plan by number. */
+const SECOND_SLUG = "0002-add-more-math"
+/** A plan whose own record states it completed, so a bare implement passes over it. */
+const COMPLETED_SLUG = "0003-finished-math"
 /** An implementation refusal names itself once, never with a doubled refusal prefix. */
 const SINGLE_REFUSAL_PREFIX = /^Makina implementation refused: (?!refused: )/u
 
@@ -82,19 +94,67 @@ test("each direct command refuses without the main chat's session id, and starts
   expect(starts).toEqual([])
 })
 
-test("plan and implement without an argument refuse with their usage line, and start nothing", async () => {
+test("plan without an objective refuses with its usage line, and starts nothing", async () => {
   const root = await repository(scratch)
   const starts = bindRecording()
-  const names = [PLAN_COMMAND_NAME, IMPLEMENT_COMMAND_NAME] as const
-  const results = await Promise.all(names.map((name) => run(root, name, "  ")))
-  expect(results).toEqual(
-    names.map((name) => ({
-      ok: false,
-      reason: "invalid-arguments",
-      message: `Usage: ${commandUsage(name)}`,
-    })),
-  )
+  expect(await run(root, PLAN_COMMAND_NAME, "  ")).toEqual({
+    ok: false,
+    reason: "invalid-arguments",
+    message: `Usage: ${commandUsage(PLAN_COMMAND_NAME)}`,
+  })
   expect(starts).toEqual([])
+})
+
+/** Adds a committed plan directory whose own record states `status`, beside the fixture's plan. */
+async function addPlan(root: string, slug: string, status: string): Promise<void> {
+  const dir = planDirPath(root, slug)
+  await mkdir(dir, { recursive: true })
+  await writeFile(join(dir, "STATUS.md"), `---\nstatus: ${status}\n---\n# Status\n`)
+  await commitAll(root, `chore: add ${slug}`)
+}
+
+test("a bare implement with no approved plan waiting refuses, and starts nothing", async () => {
+  const root = await repository(scratch)
+  const starts = bindRecording()
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "  ")).toEqual({
+    ok: false,
+    reason: "command-failed",
+    message: "No approved plan is waiting to be implemented; nothing was started.",
+  })
+  expect(starts).toEqual([])
+})
+
+test("a bare implement starts the one approved plan waiting, passing over a plan its record states completed", async () => {
+  const root = await scratch()
+  await planRepository(root, true)
+  await addPlan(root, COMPLETED_SLUG, "completed")
+  const starts = bindRecording()
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "")).toEqual({ ok: true, text: "started" })
+  expect(starts).toEqual([{ kind: "implement", sessionId: SESSION, plan: PLAN_SLUG }])
+})
+
+test("a bare implement with several plans waiting refuses naming them in plan-number order, and starts nothing", async () => {
+  const root = await scratch()
+  await planRepository(root, true)
+  await addPlan(root, SECOND_SLUG, "todo")
+  const starts = bindRecording()
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "")).toEqual({
+    ok: false,
+    reason: "invalid-arguments",
+    message: `Several approved plans are waiting to be implemented: ${PLAN_SLUG}, ${SECOND_SLUG}; name one with ${commandUsage(IMPLEMENT_COMMAND_NAME)}.`,
+  })
+  expect(starts).toEqual([])
+})
+
+test("the mod's implement-choices request lists the plans waiting, one per line in plan-number order", async () => {
+  const root = await scratch()
+  await planRepository(root, true)
+  await addPlan(root, SECOND_SLUG, "todo")
+  await addPlan(root, COMPLETED_SLUG, "completed")
+  expect(await run(root, MOD_REQUEST_COMMAND_NAME, IMPLEMENT_CHOICES_REQUEST_ARGUMENT)).toEqual({
+    ok: true,
+    text: `${PLAN_SLUG}\n${SECOND_SLUG}`,
+  })
 })
 
 test("implement checks its target read-only first, and a target it cannot load starts nothing", async () => {

@@ -1,14 +1,16 @@
 /**
- * The confirmation dialog of the second host's destructive commands, /makina-stop,
- * /makina-model-reset and /makina-approve. In an interactive session a run without --yes asks first:
- * confirming the dialog runs the command with --yes, and anything else (a cancel, a dismissal or
- * typed text) runs nothing. A non-interactive session has no dialog, so the command keeps requiring
- * --yes itself. The module imports only pure modules, so the mod can load it inside Claude's loader.
+ * The dialogs a second-host command asks before it runs. The destructive commands, /makina-stop,
+ * /makina-model-reset and /makina-approve, confirm: in an interactive session a run without --yes
+ * asks first, confirming the dialog runs the command with --yes, and anything else (a cancel, a
+ * dismissal or typed text) runs nothing. A non-interactive session has no dialog, so the command
+ * keeps requiring --yes itself. A bare /makina-implement with several plans waiting asks which one
+ * to start. The module imports only pure modules, so the mod can load it inside Claude's loader.
  */
 
 import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
+  IMPLEMENT_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   RESET_SCOPE_TEXT,
   STOP_COMMAND_NAME,
@@ -124,10 +126,31 @@ async function confirmedArguments(
   return undefined
 }
 
+/**
+ * Asks which plan waiting to be implemented a bare /makina-implement starts. The first four by plan
+ * number are offered, and with more the question names the typed command that starts any other.
+ * Undefined when the person dismissed the dialog or typed text that is not an offered plan, so
+ * nothing runs.
+ */
+async function chosenPlan(
+  $: ModHookContext,
+  candidates: readonly string[],
+): Promise<string | undefined> {
+  const offered = candidates.slice(0, DIALOG_OPTION_LIMIT)
+  let question = `Which approved plan should ${PANE_TITLE} implement?`
+  if (candidates.length > offered.length) {
+    question = `${question} The first ${offered.length} of ${candidates.length} by plan number are listed; /${IMPLEMENT_COMMAND_NAME} <number> starts any other.`
+  }
+  const answer = await askStep($, question, offered)
+  return offered.find((plan) => plan === answer)
+}
+
 export {
   APPROVE_CONFIRM_LABEL,
   CANCEL_LABEL,
+  chosenPlan,
   confirmedArguments,
+  DIALOG_OPTION_LIMIT,
   RESET_CONFIRM_LABEL,
   STOP_CONFIRM_LABEL,
 }

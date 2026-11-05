@@ -50,6 +50,12 @@ const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific M
  */
 const MOD_REQUEST_COMMAND_NAME = "makina-mod-request"
 
+/**
+ * The mod's request for the plans a bare /makina-implement may start, answered one plan per line in
+ * plan-number order; an interactive session asks which one to start when there are several.
+ */
+const IMPLEMENT_CHOICES_REQUEST_ARGUMENT = "--implement-choices"
+
 /** The catalog, in registration order; the literal types keep each name checkable by its handler table. */
 const CLAUDE_COMMAND_CATALOG = [
   {
@@ -100,8 +106,8 @@ const CLAUDE_COMMAND_CATALOG = [
   },
   {
     name: IMPLEMENT_COMMAND_NAME,
-    description: `Start the implementation run of a published plan in the background without a model turn; the run shows in the ${PANE_TITLE} pane, and its summary arrives when it settles.`,
-    argumentHint: "<plan dir or number>",
+    description: `Start the implementation run of a published plan in the background without a model turn, or bare, of the one approved plan waiting to be implemented; the run shows in the ${PANE_TITLE} pane, and its summary arrives when it settles.`,
+    argumentHint: "[plan dir or number]",
     opensPane: true,
   },
   {
@@ -157,6 +163,7 @@ export {
   CLAUDE_STOP_PLAN_DESCRIPTION,
   commandLabel,
   commandUsage,
+  IMPLEMENT_CHOICES_REQUEST_ARGUMENT,
   MOD_REQUEST_COMMAND_NAME,
   MODEL_COMMAND_NAME,
   parseConfirmation,

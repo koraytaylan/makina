@@ -4,7 +4,7 @@
  * and effort posted before its engine run, and the reply shown for its engine outcome.
  */
 
-import { STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
+import { IMPLEMENT_COMMAND_NAME, STOP_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { excerpt } from "../excerpt.ts"
 import { ignoreRejection } from "../noop.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
@@ -12,9 +12,11 @@ import {
   CLAUDE_COMMAND_CATALOG,
   type ClaudeCommandSpec,
   commandLabel,
+  IMPLEMENT_CHOICES_REQUEST_ARGUMENT,
+  MOD_REQUEST_COMMAND_NAME,
   parseConfirmation,
 } from "./commandCatalog.ts"
-import { confirmedArguments } from "./commandConfirm.ts"
+import { chosenPlan, confirmedArguments } from "./commandConfirm.ts"
 import { whileCommandRuns } from "./modBridge.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openDashboardPane, paneCommandReply } from "./modPane.ts"
@@ -50,6 +52,48 @@ function cancelledReply($: ModHookContext, name: string): string {
 }
 
 /**
+ * The argument text a bare /makina-implement runs with in an interactive session: with several plans
+ * waiting, the one the person picks, or undefined when they dismissed the dialog. A read of the plans
+ * that fails or finds at most one runs the bare command, whose engine run starts that plan or refuses
+ * with its cause, as it does in a non-interactive session.
+ */
+async function implementArguments(
+  $: ModHookContext,
+  args: string,
+  interactive: boolean,
+): Promise<string | undefined> {
+  if (!interactive || args.trim() !== "") {
+    return args
+  }
+  const outcome = await runCommandInEngine(
+    $,
+    MOD_REQUEST_COMMAND_NAME,
+    IMPLEMENT_CHOICES_REQUEST_ARGUMENT,
+  )
+  if (!outcome.ok) {
+    return args
+  }
+  const candidates = outcome.text.split("\n").filter((line) => line !== "")
+  if (candidates.length <= 1) {
+    return args
+  }
+  return chosenPlan($, candidates)
+}
+
+/** The argument text a command runs with after its dialog, or undefined when the person cancelled it. */
+function dialogArguments(
+  $: ModHookContext,
+  name: string,
+  args: string,
+  interactive: boolean,
+): Promise<string | undefined> {
+  if (name === IMPLEMENT_COMMAND_NAME) {
+    return implementArguments($, args, interactive)
+  }
+  return confirmedArguments($, name, args, interactive)
+}
+
+/**
  * Whether a command's ok reply opens the dashboard pane: a command the catalog marks so, in an
  * interactive session. Bare /makina opens it before its run instead, and its text form never does.
  */
@@ -58,7 +102,7 @@ function opensPaneAfterReply(spec: ClaudeCommandSpec, interactive: boolean): boo
 }
 
 /**
- * The reply of one makina command run after its confirmation: the engine's outcome, shown as a
+ * The reply of one makina command run after its dialog: the engine's outcome, shown as a
  * toast too. The main session's model and effort are posted first, so a start command in a session
  * with no model turn yet still finds the model its unset roles inherit. A command that opens the pane opens it once its reply is ok, and the reply
  * stays its only output. Only a confirmed stop that wrote a marker aborts the session's current turn:
@@ -72,7 +116,7 @@ async function commandRunReply(
   session: MainSession,
 ): Promise<string> {
   const { name } = spec
-  const runArgs = await confirmedArguments($, name, args, session.interactive)
+  const runArgs = await dialogArguments($, name, args, session.interactive)
   if (runArgs === undefined) {
     return cancelledReply($, name)
   }
@@ -92,7 +136,8 @@ async function commandRunReply(
 /**
  * Registers each makina command's run: a factory role refuses it, an interactive bare /makina opens
  * the dashboard pane and an interactive bare /makina-config or /makina-model the settings panel, a
- * destructive command asks its confirmation dialog, and any other run goes to the engine; an
+ * destructive command asks its confirmation dialog, an interactive bare /makina-implement with
+ * several plans waiting asks which to start, and any other run goes to the engine; an
  * interactive plan, implement or repair start opens the dashboard pane after its ok reply. A main-chat
  * run counts as in progress until it returns, so a summary that arrives meanwhile shows after its reply.
  */

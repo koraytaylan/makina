@@ -6,6 +6,9 @@
 import { describe, expect, test } from "bun:test"
 import { startPlanAuthor } from "../src/author.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
+import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
+import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
 import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
@@ -16,6 +19,7 @@ import {
   MAIN_CHAT,
   OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
+  PLAN_SLUG,
   PLANNING_INVOCATION,
   refusalOf,
   SECOND_HOST,
@@ -130,9 +134,67 @@ function commandDifferences(): void {
   )
 }
 
+/** A bare implement: OpenCode answers its usage; the second host starts the one plan waiting. */
+function bareImplementDifference(): void {
+  test(
+    "a bare implement: OpenCode answers its usage and starts nothing; the second host starts the one plan waiting",
+    async () => {
+      const opencode = await hostFor(OPENCODE, true)
+      const notices: unknown[] = []
+      const noticing = {
+        ...opencode.api,
+        synthetic: (input: Parameters<NonNullable<typeof opencode.api.synthetic>>[0]) => {
+          notices.push(input)
+          return opencode.api.synthetic?.(input) ?? Promise.resolve()
+        },
+      }
+      const { host, commands } = makinaHost(noticing, opencode.root)
+      const unload = await withStateHome("parity-bare-implement-", () =>
+        startMakina(host, { log: noop }),
+      )
+      try {
+        await commands.get(IMPLEMENT_COMMAND_NAME)?.execute({
+          [SESSION_ID_FIELD]: MAIN_CHAT,
+          prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+          delivery: "steer",
+        } as never)
+      } finally {
+        await unload()
+      }
+      expect(JSON.stringify(notices)).toContain(`Usage: /${IMPLEMENT_COMMAND_NAME} <plan-dir>`)
+      expect(opencode.mainChat()).toEqual([])
+
+      const second = await hostFor(SECOND_HOST, true)
+      const starts: unknown[] = []
+      const unbind = bindDirectWorkflows({
+        startPlanning: () => Promise.reject(new Error("no planning in this test")),
+        startRepair: () => Promise.reject(new Error("no repair in this test")),
+        startImplementation: (start) => {
+          starts.push(start)
+          return Promise.resolve({ content: "started" })
+        },
+        planningStatus: () => undefined,
+      })
+      try {
+        const result = await runHostCommand(
+          { projectDir: second.root, sessionId: MAIN_CHAT },
+          IMPLEMENT_COMMAND_NAME,
+          "",
+        )
+        expect(result.ok).toBe(true)
+      } finally {
+        unbind()
+      }
+      expect(starts).toEqual([{ sessionId: MAIN_CHAT, plan: PLAN_SLUG }])
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 describe("documented differences between the two hosts", () => {
   deliveryDifference()
   finalReportDifference()
   surfaceDifferences()
   commandDifferences()
+  bareImplementDifference()
 })

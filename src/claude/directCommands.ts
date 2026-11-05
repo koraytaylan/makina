@@ -7,10 +7,13 @@
  */
 
 import { IMPLEMENT_COMMAND_NAME, PLAN_COMMAND_NAME, REPAIR_COMMAND_NAME } from "../commandText.ts"
-import { checkoutRoot } from "../dashboard.ts"
+import { compareCodeUnits } from "../compare.ts"
+import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
+import { runRefusal } from "../dashboardRun.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { loadRunTarget } from "../pluginAdmission.ts"
 import type { MakinaToolResult } from "../pluginContract.ts"
+import type { PlanStatus } from "../types.ts"
 import { commandUsage } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
@@ -61,18 +64,62 @@ async function runPlan(args: string, context: CommandContext): Promise<string> {
   )
 }
 
+/** The plan status a plan's own record states once its implementation is complete. */
+const COMPLETED_PLAN_STATUS: PlanStatus = "completed"
+
+/** The refusal of a bare /makina-implement when no plan waits to be implemented. */
+const NO_WAITING_PLAN_TEXT = "No approved plan is waiting to be implemented; nothing was started."
+
 /**
- * Starts the implementation run of one published plan. The plan is checked read-only first (path,
- * settings, publication and the plan itself), so a refused target starts nothing.
+ * The published plans a bare /makina-implement may start, in plan-number order: the plans the
+ * dashboard would let a person run (not a proposal, not landed, not live or stopping, not behind an
+ * unverified lock) whose own record does not already state them completed.
+ */
+async function implementCandidates(root: string): Promise<string[]> {
+  const plans = await loadDashboardPlans(root)
+  return plans
+    .filter((plan) => runRefusal(plan) === undefined && plan.status !== COMPLETED_PLAN_STATUS)
+    .map((plan) => plan.slug)
+    .sort(compareCodeUnits)
+}
+
+/**
+ * The plan a bare /makina-implement starts: the one plan waiting to be implemented.
+ * @throws {CommandRefusal} When no plan waits, or several do, naming them.
+ */
+async function waitingPlan(root: string): Promise<string> {
+  const candidates = await implementCandidates(root)
+  const [only] = candidates
+  if (only === undefined) {
+    throw new CommandRefusal("command-failed", NO_WAITING_PLAN_TEXT)
+  }
+  if (candidates.length > 1) {
+    throw new CommandRefusal(
+      "invalid-arguments",
+      `Several approved plans are waiting to be implemented: ${candidates.join(", ")}; name one with ${commandUsage(IMPLEMENT_COMMAND_NAME)}.`,
+    )
+  }
+  return only
+}
+
+/**
+ * The mod's request for the plans a bare /makina-implement may start, one slug per line in
+ * plan-number order, so an interactive session can ask which one to start.
+ */
+async function implementChoicesReply(context: CommandContext): Promise<string> {
+  return (await implementCandidates(await checkoutRoot(context.projectDir))).join("\n")
+}
+
+/**
+ * Starts the implementation run of one published plan, or bare, of the one plan waiting to be
+ * implemented. The plan is checked read-only first (path, settings, publication and the plan
+ * itself), so a refused target starts nothing.
  */
 async function runImplement(args: string, context: CommandContext): Promise<string> {
-  const plan = args.trim()
-  if (plan === "") {
-    throw new CommandRefusal("invalid-arguments", `Usage: ${commandUsage(IMPLEMENT_COMMAND_NAME)}`)
-  }
   const sessionId = requireSessionId(context, IMPLEMENT_COMMAND_NAME)
   const direct = boundDirectWorkflows()
   const root = await checkoutRoot(context.projectDir)
+  const plan = args.trim() || (await waitingPlan(root))
   const refused = await loadRunTarget(root, plan).then(
     () => undefined,
     (error: unknown) => `Makina implementation refused: ${refusalReason(errorMessage(error))}`,
@@ -89,4 +136,4 @@ async function runRepair(args: string, context: CommandContext): Promise<string>
   return startedLine(await boundDirectWorkflows().startRepair({ sessionId, target: args.trim() }))
 }
 
-export { DIRECT_COMMAND_NAMES, runImplement, runPlan, runRepair }
+export { DIRECT_COMMAND_NAMES, implementChoicesReply, runImplement, runPlan, runRepair }
