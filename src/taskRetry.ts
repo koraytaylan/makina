@@ -102,7 +102,7 @@ async function collectFailureDiagnosis(
     const reply = await promptAndExtract(
       deps.api,
       developerSessionId,
-      developerFailurePacket(evidence),
+      developerFailurePacket(evidence, deps),
       taskTurnOptions(deps),
     )
     const report = parseDeveloperReport(reply)

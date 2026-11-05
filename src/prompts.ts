@@ -62,9 +62,21 @@ ${developBody(input)}
 ${developerReportContract()}`
 }
 
-/** Collect the implementer's diagnosis of a host verification failure before retiring its session. */
-export function developerFailurePacket(evidence: string): string {
-  return `Host verification of your implementation failed; report back to the task orchestrator without editing, running commands, or spawning agents.
+/**
+ * Collect the implementer's diagnosis of a host verification failure before retiring its session; a
+ * host that drives its own stages reads the report itself.
+ */
+export function developerFailurePacket(
+  evidence: string,
+  { drivesStages }: { readonly drivesStages?: true } = {},
+): string {
+  let reader: string
+  if (drivesStages) {
+    reader = "the host"
+  } else {
+    reader = "the task orchestrator"
+  }
+  return `Host verification of your implementation failed; report back to ${reader} without editing, running commands, or spawning agents.
 Explain the reason, what you tried, and specifically what failed so a fresh worker can avoid repeating it; use FAILED and the evidence below, distinguishing known causes from uncertainty.
 
 ${evidence}

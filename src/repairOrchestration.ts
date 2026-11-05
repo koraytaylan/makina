@@ -84,6 +84,7 @@ function bindRepairDriver(
     root: checkoutOf(run),
     instructions: commandArgument(run.prompt.text, repairCommandPrefixPattern),
     toolCalling: deps.toolCalling,
+    drivesStages: deps.drivesStages,
   })
   const notice = requiredTargetsNotice(run.targets)
   // The raw request leads so attachment mention offsets stay valid.

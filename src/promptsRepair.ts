@@ -3,12 +3,22 @@ import { PLAN_PATH_GUIDANCE } from "./prompts.ts"
 import { checkoutScopeRule, MEMORY_BEFORE_JOBS_CLAUSE, toolEconomyRule } from "./promptsRules.ts"
 import type { ToolCalling } from "./types.ts"
 
+/** Who reads a repair worker's feedback and tells the user: the coordinator, or the host that runs without one. */
+function feedbackReaders(drivesStages: true | undefined) {
+  if (drivesStages) {
+    return { reader: "the host", relay: "the host" }
+  }
+  return { reader: "the invoking coordinator", relay: "the coordinator" }
+}
+
 /** Model-led repository repair instructions; admission itself performs no scan or writes. */
 export function repairPacket(input: {
   root: string
   instructions: string
   toolCalling: ToolCalling
+  drivesStages?: true
 }): string {
+  const { reader, relay } = feedbackReaders(input.drivesStages)
   const repair = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.repair)
   const implement = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.implement)
   const validatePlan = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.validatePlan)
@@ -50,5 +60,5 @@ ${toolEconomyRule(input.toolCalling)}
 - Verify the COMPLETE execution contract of every pending task and integration, not merely baseline compatibility: assigned implementation role, prerequisite ownership, first install/lockfile generation, fresh-worktree dependency provisioning, named proof authority, full acceptance constraints and independent review. Assign role: architect directly to tasks requiring raw shell/install/bootstrap authority; do not spend developer retries to obtain necessary privileges. Declare approved task setup_checks and PLAN.md integration setup_checks for read-only dependency/build preparation, and execution_checks covering every pending task once plus a separate architect tasks:["$integration"] witness. Fresh-checkout witnesses use static approved plan execution/ fixtures and actual task/integration setup; only architect witnesses may declare shell actions, never integration. No warmed node_modules, unrelated temporary installation, or dispatch-only smoke test can substitute for that route. Host acceptance executes all witnesses and replays any saved Plan contract blocker against its actual preserved implementation/gates in isolation; a green surrogate with the original failure still red is a rejection. Preserve product requirements and all verified progress; prototypes and fixture output are feasibility evidence, never completed implementation.
 - Audit each packet's authoring operations against its real steps and frozen source artifacts: execution_checks operations must list edit/copy/shell truthfully; exact copies of large/binary/frozen artifacts require architect ownership and executable actions, not lossless re-emission by a shell-free developer or host fixture seeding disguised as worker authority. Use constraints: [{task, name, sources, checks}] to prove every genuinely pending task's REAL frozen checker/AST/API/bounds/setup and runner constraints on baseline code or narrow samples, plus $integration's joint constraints; generic environment-only probes and checker stubs are not evidence. The host executes these named source proofs, not all future product gates; do not implement the unfinished product or duplicate accepted work as fixtures during repair. Legacy exact-gate witnesses explicitly opt into that one command only. Structural loading and lifecycle recovery remain available before readiness is repaired; saved-run readiness excludes completed tasks only after verifying integration ownership/history, landing OIDs and matching records, using a pinned integration baseline without publishing those statuses onto the base. The host still replays all saved failed tasks' actual gates, including architect-escalated and review-stage failures, not only a specific failure-label prefix.
 - Verify the original refusal condition without starting implementation, and distinguish 'records consistent' from 'dependency completed': if a dependency really is unfinished, explicitly report it as still blocked rather than claiming no repairs were needed or that implementation can now start.
-- Return feedback to the invoking coordinator with the verified changes and commit, checks and their real results, whether the named dependency blocker is cleared, and any explicit unresolved blocker; the coordinator will update the user based on your feedback, so never claim success from inspection or status edits alone, and do not automatically implement afterward; user-facing feedback should say whether they can continue implementation and describe any genuinely necessary user decision in plain language, not ask them to manage checkpoints or recovery.`
+- Return feedback to ${reader} with the verified changes and commit, checks and their real results, whether the named dependency blocker is cleared, and any explicit unresolved blocker; ${relay} will update the user based on your feedback, so never claim success from inspection or status edits alone, and do not automatically implement afterward; user-facing feedback should say whether they can continue implementation and describe any genuinely necessary user decision in plain language, not ask them to manage checkpoints or recovery.`
 }

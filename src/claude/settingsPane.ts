@@ -30,9 +30,14 @@ const MAX_SETTINGS_CAPS = 8
 /** Most model references a role's picker offers, inherit included. */
 const MAX_SETTINGS_MODEL_OPTIONS = 32
 
+/** The configured role this host has no session for: the core drives its stages, with no coordinator. */
+const COORDINATOR_ROLE = "orchestrator"
+
 /** A role the panel sets a model for, in the order the panel lists them. */
-type SettingsRole = keyof typeof ROLE_LABELS
-const SETTINGS_ROLES = Object.keys(ROLE_LABELS) as SettingsRole[]
+type SettingsRole = Exclude<keyof typeof ROLE_LABELS, typeof COORDINATOR_ROLE>
+const SETTINGS_ROLES = Object.keys(ROLE_LABELS).filter(
+  (role): role is SettingsRole => role !== COORDINATOR_ROLE,
+)
 
 /** One factory setting the typed /makina-config edits, its value as text. */
 interface SettingsField {
@@ -184,6 +189,7 @@ function parseSettingsModel(text: string): SettingsModel | undefined {
 
 export type { SettingsCap, SettingsField, SettingsModel, SettingsRole, SettingsRoleModel }
 export {
+  COORDINATOR_ROLE,
   encodeSettingsModel,
   MAX_SETTINGS_CAPS,
   MAX_SETTINGS_MODEL_OPTIONS,

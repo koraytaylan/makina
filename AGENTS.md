@@ -77,8 +77,10 @@ Keep this table current per Change discipline.
 - Most modules have a `test/<module>.test.ts`; others are covered through other
   suites, so search `test/` for importers before assuming none exist.
 - `test/factory.e2e.test.ts` and `test/author.e2e.test.ts` cover host
-  lifecycles, plugin tests cover command/hook wiring, and `test/refusal.test.ts`
-  and `test/validate.test.ts` cover refusal/validation contracts.
+  lifecycles, `test/claudeHostStages.e2e.test.ts` runs the second host's own stage
+  drive through the real engine over fake role processes, plugin tests cover
+  command/hook wiring, and `test/refusal.test.ts` and `test/validate.test.ts`
+  cover refusal/validation contracts.
 
 ## Shared helper index
 

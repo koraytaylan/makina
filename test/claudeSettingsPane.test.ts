@@ -22,6 +22,7 @@ import {
   LAND_STRATEGY_CONFIG_KEY,
 } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
+import { editedRoleModel } from "../src/configModelEdit.ts"
 import { LOCAL_FACTORY_SETTINGS } from "../src/gitStatus.ts"
 import { INHERIT_MODEL } from "../src/modelPicker.ts"
 import { command, reasonOf, repository, textOf } from "./claudeBridgeHarness.ts"
@@ -84,6 +85,20 @@ test("the engine's settings model carries the factory settings, every cap, each 
     expect(model?.models).toEqual([...SETTINGS_MODEL_OPTIONS])
     expect(SETTINGS_MODEL_OPTIONS[0]).toBe(INHERIT_MODEL)
     expect(SETTINGS_MODEL_OPTIONS).toContain(SET_MODEL)
+  }))
+
+test("the panel hides a kept models.orchestrator, refuses a model naming that role, and leaves the key in the file", () =>
+  withStateHome("claude-settings-pane-coordinator-", async () => {
+    const root = await repository(scratch)
+    const settings = join(root, LOCAL_FACTORY_SETTINGS)
+    const kept = editedRoleModel("", "orchestrator", SET_MODEL)
+    await mkdir(dirname(settings), { recursive: true })
+    await writeFile(settings, kept)
+    const model = await engineModel(root)
+    expect(model?.roles.map((entry) => entry.role)).toEqual(["architect", "developer", "reviewer"])
+    expect(await readFile(settings, "utf8")).toBe(kept)
+    const roles = [...validModel().roles, { role: "orchestrator", value: INHERIT_MODEL }]
+    expect(parseSettingsModel(withField("roles", roles))).toBeUndefined()
   }))
 
 test("settings the engine cannot read are refused with the cause, and nothing is written", () =>

@@ -5,14 +5,23 @@
  */
 import { describe, expect, test } from "bun:test"
 import { startPlanAuthor } from "../src/author.ts"
+import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
+import { createClaudeHost } from "../src/claude/host.ts"
+import { NO_COORDINATOR_MESSAGE } from "../src/claude/settingsCommands.ts"
+import { SETTINGS_ROLES } from "../src/claude/settingsPane.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
+import { readFactoryConfigText } from "../src/config.ts"
+import { MODEL_ROLES } from "../src/configModels.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { ROLE_LABELS } from "../src/modelPicker.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
 import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
+import { engineConfig } from "./claudeLifecycleFixtures.ts"
 import { withStateHome } from "./env.ts"
+import { registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import {
   CORE_COMMAND_NAMES,
   DIRECT_COMMAND_NAMES,
@@ -25,9 +34,11 @@ import {
   SECOND_HOST,
 } from "./parityFixtures.ts"
 import { parityLifecycle } from "./parityHosts.ts"
+import { ORCHESTRATOR_MODEL, stageDrive } from "./parityStages.ts"
 import { makinaHost } from "./pluginHooks.ts"
 
 const { hostFor } = parityLifecycle()
+registerFactoryE2eHooks()
 
 /** Main-chat delivery: OpenCode carries the steer mode; the second host publishes a report with none. */
 function deliveryDifference(): void {
@@ -134,6 +145,82 @@ function commandDifferences(): void {
   )
 }
 
+/** Stages: an OpenCode coordinator drives each task; the second host drives them itself. */
+function stageDriveDifference(): void {
+  test(
+    "a task's stages: OpenCode runs a coordinator on models.orchestrator; the second host runs none and lands the same",
+    async () => {
+      const opencode = await hostFor(OPENCODE, true)
+      const coordinated = await stageDrive(
+        "parity-coordinated",
+        makinaHost(opencode.api, opencode.root).host.drivesStages,
+      )
+      expect(coordinated.outcome).toStartWith("completed:")
+      expect(coordinated.coordinators.length).toBeGreaterThan(0)
+      expect(JSON.stringify(coordinated.coordinators[0])).toContain("orchestrator-model")
+      expect(coordinated.models).toContain(`orchestrator ${ORCHESTRATOR_MODEL}`)
+
+      const driven = await stageDrive(
+        "parity-driven",
+        createClaudeHost(engineConfig("/repo")).host.drivesStages,
+      )
+      expect(driven.outcome).toStartWith("completed:")
+      expect(driven.coordinators).toEqual([])
+      expect(driven.models).not.toContain("orchestrator")
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** The task tool: OpenCode's coordinator calls it; the second host has no caller, so no tool. */
+function taskToolDifference(): void {
+  test(
+    "the task tool and its architect consultation: OpenCode offers them to a coordinator; the second host serves no such tool",
+    async () => {
+      const opencode = await hostFor(OPENCODE, true)
+      const { host, tools } = makinaHost(opencode.api, opencode.root)
+      const parts = createClaudeHost(
+        engineConfig((await hostFor(SECOND_HOST, true)).root, MAIN_CHAT),
+      )
+      const unloads = await withStateHome("parity-task-tool-", () =>
+        Promise.all([startMakina(host, { log: noop }), startMakina(parts.host, { log: noop })]),
+      )
+      try {
+        expect(tools.get("task")?.description).toContain(
+          "action=architect requests a task consultation",
+        )
+        expect(parts.tools().map((tool) => tool.name)).not.toContain("task")
+      } finally {
+        await Promise.all(unloads.map((unload) => unload()))
+      }
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
+/** The orchestrator role: a model setting on OpenCode, and a one-line refusal on the second host. */
+function orchestratorModelDifference(): void {
+  test(
+    "the orchestrator model: OpenCode's pickers take the role; the second host refuses it in one line and writes nothing",
+    async () => {
+      expect(MODEL_ROLES).toContain("orchestrator")
+      expect(ROLE_LABELS.orchestrator).toBeDefined()
+
+      const second = await hostFor(SECOND_HOST, true)
+      const settings = await readFactoryConfigText(second.root)
+      const refused = await runHostCommand(
+        { projectDir: second.root },
+        MODEL_COMMAND_NAME,
+        "orchestrator sonnet#high",
+      )
+      expect(refused.ok === false && refused.message).toContain(NO_COORDINATOR_MESSAGE)
+      expect(SETTINGS_ROLES).not.toContain("orchestrator" as never)
+      expect(await readFactoryConfigText(second.root)).toBe(settings)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 /** A bare implement: OpenCode answers its usage; the second host starts the one plan waiting. */
 function bareImplementDifference(): void {
   test(
@@ -199,5 +286,8 @@ describe("documented differences between the two hosts", () => {
   finalReportDifference()
   surfaceDifferences()
   commandDifferences()
+  stageDriveDifference()
+  taskToolDifference()
+  orchestratorModelDifference()
   bareImplementDifference()
 })

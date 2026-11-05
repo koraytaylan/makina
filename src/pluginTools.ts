@@ -17,15 +17,18 @@ import type { ToolCalling } from "./types.ts"
 
 /** Every model-facing tool, in registration order. */
 function makinaTools(workflows: PluginWorkflows, toolCalling: ToolCalling): MakinaTool[] {
-  const { api, log, planning, repairs } = workflows
+  const { api, log, planning, repairs, drivesStages } = workflows
   const tools = [
     validatePlanToolDefinition(api),
     planningToolDefinition(api, planning, toolCalling),
     configToolDefinition(api, log),
     implementToolDefinition(workflows),
-    taskToolDefinition(api),
-    repairToolDefinition(api),
   ]
+  // Only a coordinator calls the task tool, and a host that drives its own stages runs none.
+  if (!drivesStages) {
+    tools.push(taskToolDefinition(api))
+  }
+  tools.push(repairToolDefinition(api))
   // repair_feedback is admitted only by the /makina-repair spawn, a command the direct host does not register.
   if (toolCalling === "direct") {
     return tools

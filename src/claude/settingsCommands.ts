@@ -19,7 +19,6 @@ import { loadFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from
 import { CAP_KEYS } from "../configCaps.ts"
 import { editedConfig } from "../configEdit.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
-import { MODEL_ROLES, type ModelRole } from "../configModels.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
@@ -38,11 +37,16 @@ import {
   parseClaudeModelReference,
 } from "./sessionModel.ts"
 import {
+  COORDINATOR_ROLE,
   encodeSettingsModel,
   parseSettingsModel,
   SETTINGS_ROLES,
   type SettingsModel,
+  type SettingsRole,
 } from "./settingsPane.ts"
+
+/** The one line that refuses the coordinator role's model. */
+const NO_COORDINATOR_MESSAGE = `this host has no coordinator, so the ${COORDINATOR_ROLE} role takes no model`
 
 /** Shows the factory settings, or sets one of them as `<key> <value>`. */
 async function runConfig(args: string, context: CommandContext): Promise<string> {
@@ -79,20 +83,26 @@ function settingValue(key: string, value: string): number | string {
   return value
 }
 
-/** Whether a word names one of the factory roles that take a model override. */
-function isModelRole(word: string): word is ModelRole {
-  return (MODEL_ROLES as readonly string[]).includes(word)
+/** Whether a word names one of the factory roles this host takes a model override for. */
+function isModelRole(word: string): word is SettingsRole {
+  return (SETTINGS_ROLES as readonly string[]).includes(word)
 }
 
-/** Sets one role's model as `<model>#<effort>`, or restores inheritance with `inherit`. */
+/**
+ * Sets one role's model as `<model>#<effort>`, or restores inheritance with `inherit`. The coordinator
+ * role is refused however it is asked: its key stays valid in the settings file, for OpenCode.
+ */
 async function runModel(args: string, context: CommandContext): Promise<string> {
   const [role = "", reference = "", ...extra] = argumentWords(args)
+  if (role === COORDINATOR_ROLE) {
+    throw new Error(asRefusal(NO_COORDINATOR_MESSAGE))
+  }
   const usage = commandUsage(MODEL_COMMAND_NAME)
   if (role === "" || reference === "" || extra.length > 0) {
     return `Usage: ${usage}`
   }
   if (!isModelRole(role)) {
-    throw new Error(asRefusal(`unknown role "${role}"; roles are ${MODEL_ROLES.join(", ")}`))
+    throw new Error(asRefusal(`unknown role "${role}"; roles are ${SETTINGS_ROLES.join(", ")}`))
   }
   const model = modelOrNull(reference, role)
   const root = await checkoutRoot(context.projectDir)
@@ -106,7 +116,7 @@ async function runModel(args: string, context: CommandContext): Promise<string> 
 }
 
 /** The override a model argument names: null for inherit, otherwise the reference the grammar must accept. */
-function modelOrNull(reference: string, role: ModelRole): string | null {
+function modelOrNull(reference: string, role: SettingsRole): string | null {
   if (reference === INHERIT_MODEL) {
     return null
   }
@@ -114,7 +124,7 @@ function modelOrNull(reference: string, role: ModelRole): string | null {
 }
 
 /** The reference as written when the grammar accepts it, otherwise the refusal naming the role. */
-function claudeReference(reference: string, role: ModelRole): string {
+function claudeReference(reference: string, role: SettingsRole): string {
   if (parseClaudeModelReference(reference) === undefined) {
     throw new Error(asRefusal(claudeModelRefusal(reference, ROLE_LABELS[role])))
   }
@@ -174,4 +184,11 @@ async function settingsPaneReply(context: CommandContext): Promise<string> {
   return text
 }
 
-export { runConfig, runModel, runModelReset, SETTINGS_MODEL_OPTIONS, settingsPaneReply }
+export {
+  NO_COORDINATOR_MESSAGE,
+  runConfig,
+  runModel,
+  runModelReset,
+  SETTINGS_MODEL_OPTIONS,
+  settingsPaneReply,
+}

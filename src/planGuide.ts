@@ -30,6 +30,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
       implement: `Call ${implementTool} with`,
       resume: `Call ${implementTool} with plan=<plan> again`,
       repair: `use the ${permissionCallName(toolCalling, MAKINA_PERMISSIONS.repair)} tool with plan=<number or docs/plans/NNNN-slug> to recover a failed or stopped run's stale baseline from the published plan (it runs no independent review); a plan refused at admission is repaired automatically, with an independent review`,
+      roles: "The host starts each developer, reviewer, and architect itself;",
     }
   }
   return {
@@ -38,6 +39,7 @@ function workflowPhrases(toolCalling: ToolCalling) {
     implement: `Run ${implementInvocation(toolCalling)}`,
     resume: `Rerun ${implementInvocation(toolCalling)} <plan>`,
     repair: `use /${REPAIR_COMMAND_NAME} [what to check] for independently reviewed record or continuation\nrepairs`,
+    roles: "Task orchestrators delegate to developers, reviewers, and architects;",
   }
 }
 
@@ -202,7 +204,7 @@ frontmatter and their docs/plans/STATUS.md roll-up row before implementation sta
 
 The host owns scheduling, isolated worktrees, branches, commits, gates, retries,
 independent read-only reviews, task acceptance, landing OIDs, and final landing.
-Task orchestrators delegate to developers, reviewers, and architects; developer
+${phrases.roles} developer
 and reviewer roles request configured lightweight checks through ${verify},
 not raw shell commands; architects may diagnose with broader checks.
 Never substitute a worker's COMPLETE report for successful host proofs and a

@@ -158,13 +158,13 @@ test("the engine serves the core tools, including verify, and lists every core c
   )
   try {
     const served = parts.tools().map((definition) => toMcpTool(definition).name)
-    // repair_feedback is left out: its only admission path is the /makina-repair command, which this host does not register.
+    // repair_feedback is left out: its only admission path is the /makina-repair command, which this host does not
+    // register; task is left out because this host drives its own stages, so no coordinator calls it.
     expect([...served].sort(compareCodeUnits)).toEqual([
       "config",
       "implement",
       "plan",
       "repair",
-      "task",
       "validate_plan",
       "verify",
     ])
@@ -255,6 +255,10 @@ test("the engine's plan tool and planning prompt name direct MCP calls, never th
 test("the Claude host declares its role-process cap as the concurrent subagent ceiling", () => {
   const { host } = createClaudeHost(engineConfig("/repo"))
   expect(host.concurrencyCeiling).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
+})
+
+test("the Claude host drives its own task and repair stages", () => {
+  expect(createClaudeHost(engineConfig("/repo")).host.drivesStages).toBe(true)
 })
 
 test("the engine binds the core's direct workflows while it is loaded and unbinds them on unload", async () => {

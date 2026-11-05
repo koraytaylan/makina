@@ -122,6 +122,8 @@ function engineHostParts(
     currentSessionId: config.sessionId,
     // The model calls plugin tools directly over MCP, with no Code Mode wrapper.
     toolCalling: "direct",
+    // The core advances each task and repair itself; no coordinator model stands between stages.
+    drivesStages: true,
     stopPlanDescription: CLAUDE_STOP_PLAN_DESCRIPTION,
     // Each role runs as a headless Claude Code process; config refuses a concurrency the host cannot start.
     concurrencyCeiling: MAX_CONCURRENT_ROLE_PROCESSES,
