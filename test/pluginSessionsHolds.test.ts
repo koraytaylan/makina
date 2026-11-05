@@ -35,7 +35,10 @@ async function holdingAdapter() {
       },
     },
     shell: { hook: () => Promise.resolve({ dispose: () => Promise.resolve() }) },
-    tool: { transform: () => Promise.resolve({ dispose: () => Promise.resolve() }) },
+    tool: {
+      transform: () => Promise.resolve({ dispose: () => Promise.resolve() }),
+      hook: () => Promise.resolve({ dispose: () => Promise.resolve() }),
+    },
   } as unknown as PluginContext
   const adapter = await pluginSessions(context)
   const step = (sessionId: string, messages: unknown[] = []) =>

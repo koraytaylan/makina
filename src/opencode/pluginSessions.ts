@@ -2,6 +2,7 @@ import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
 import { PROMPT_ID_KEY, REQUEST_ID_KEY, SESSION_ID_FIELD } from "../externalKeys.ts"
 import type { PromptInput } from "../sessions.ts"
+import { registerExecuteCheck } from "./executeCheck.ts"
 import type { OpenCodeSessionApi } from "./locationAnchor.ts"
 import {
   foreignAdmission,
@@ -52,7 +53,7 @@ async function pluginSessions(context: PluginContext): Promise<{
     )
   }
   try {
-    const tools = await registerTools(context, registry)
+    const tools = await registerToolHooks(context, registry)
     return {
       api: sessionAdapter(context, registry, owner),
       dispose: () =>
@@ -73,6 +74,24 @@ async function pluginSessions(context: PluginContext): Promise<{
       [() => holds.dispose(), () => admissions.dispose(), () => shell.dispose()],
       ADAPTER_CLEANUP_LABEL,
     )
+  }
+}
+
+/**
+ * The role tool wrappers and the `execute` result check, released together: the check first, then
+ * the wrappers. A check that fails to register releases the wrappers before the failure propagates.
+ */
+async function registerToolHooks(context: PluginContext, registry: EnvironmentRegistry) {
+  const tools = await registerTools(context, registry)
+  let executeCheck: Awaited<ReturnType<typeof registerExecuteCheck>>
+  try {
+    executeCheck = await registerExecuteCheck(context, registry)
+  } catch (error) {
+    return failAfterCleanup(error, [() => tools.dispose()], ADAPTER_CLEANUP_LABEL)
+  }
+  return {
+    dispose: () =>
+      disposeInOrder([() => executeCheck.dispose(), () => tools.dispose()], ADAPTER_CLEANUP_LABEL),
   }
 }
 

@@ -8,6 +8,7 @@ import { gitOk } from "../src/git.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { finishRoleSession } from "../src/roleFinish.ts"
 import { spawnSession } from "../src/roleSpawn.ts"
+import { forEachSequentially } from "../src/sequential.ts"
 import type { SessionApi, SpawnOptions } from "../src/sessions.ts"
 import type { Gate, PermissionRule } from "../src/types.ts"
 import { initTestRepository, removeFixtures } from "./execution.ts"
@@ -56,6 +57,29 @@ async function spawnFixtureRole(
   return id
 }
 
+/** A tool-hook domain that records each registered callback by hook name, until it is disposed. */
+function toolHookRecorder() {
+  const hooks = new Map<string, Set<(event: unknown) => Promise<void> | void>>()
+  return {
+    hook: (name: string, callback: (event: unknown) => Promise<void> | void) => {
+      const callbacks = hooks.get(name) ?? new Set()
+      callbacks.add(callback)
+      hooks.set(name, callbacks)
+      return Promise.resolve({
+        dispose: () => {
+          callbacks.delete(callback)
+          return Promise.resolve()
+        },
+      })
+    },
+    /** Run every registered `name` hook on `event` in order, as the host does around a tool call. */
+    fire: (name: string, event: unknown) =>
+      forEachSequentially(hooks.get(name) ?? [], async (callback) => {
+        await callback(event)
+      }),
+  }
+}
+
 /**
  * A native-shaped plugin host over the repair session harness with the makina
  * session adapter installed, in a committed checkout; `spawn` starts a role
@@ -70,9 +94,11 @@ async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
   const native = repairSessionHarness(root)
   const tools = new Map<string, Info>()
   const namespaces: unknown[] = []
+  const toolHooks = toolHookRecorder()
   const context = {
     session: native.native,
     tool: {
+      hook: toolHooks.hook,
       transform: (callback: (editor: unknown) => void) => {
         callback({
           namespace: (info: unknown) => namespaces.push(info),
@@ -97,6 +123,7 @@ async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
     isolated,
     tools,
     namespaces,
+    fireToolHook: toolHooks.fire,
     spawn: async (
       directory = root,
       verification?: Gate[],

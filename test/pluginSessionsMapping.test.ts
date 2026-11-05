@@ -158,6 +158,7 @@ test("a checkout-only role with no recorded checkout refuses its file reads rath
         })
         return Promise.resolve(handle)
       },
+      hook: () => Promise.resolve(handle),
     },
   } as unknown as PluginContext
   const adapter = await pluginSessions(context)

@@ -53,6 +53,7 @@ function disposalContext(log: string[], toolFailure?: Error): PluginContext {
             return Promise.resolve()
           },
         }),
+      hook: () => Promise.resolve(handle("execute check")),
     },
   } as unknown as PluginContext
 }
@@ -77,7 +78,7 @@ test("a rejected tool disposal still releases every hook and purges only this ad
   )
   expect(failure).toBeInstanceOf(AggregateError)
   expect((failure as AggregateError).message).toContain("tool disposal failed")
-  expect(log).toEqual(["tools", "holds", "admissions", "shell"])
+  expect(log).toEqual(["execute check", "tools", "holds", "admissions", "shell"])
   expect(registry.sessions.has("owned-role")).toBe(false)
   expect(registry.prompts.has("owned-role")).toBe(false)
   expect(registry.sessions.has("other-role")).toBe(true)

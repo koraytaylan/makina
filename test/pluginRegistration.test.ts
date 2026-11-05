@@ -62,6 +62,7 @@ function failingCommandContext(log: string[], toolFailure?: Error): PluginContex
         }
         return Promise.resolve(handle(name, choice2))
       },
+      hook: () => Promise.resolve(handle("execute check")),
     },
     command: { transform: () => Promise.reject(new Error("command registration failed")) },
   } as unknown as PluginContext
@@ -72,7 +73,14 @@ test("a failed command registration releases the tools and session hooks it alre
   await expect(setupMakina(failingCommandContext(log))).rejects.toThrow(
     "command registration failed",
   )
-  expect(log).toEqual(["makina tools", "verify tool", "holds", "admissions", "shell"])
+  expect(log).toEqual([
+    "makina tools",
+    "execute check",
+    "verify tool",
+    "holds",
+    "admissions",
+    "shell",
+  ])
 })
 
 test("a failed setup cleanup keeps both the registration and the cleanup failure", async () => {
@@ -85,7 +93,14 @@ test("a failed setup cleanup keeps both the registration and the cleanup failure
   expect(aggregate.message).toBe("command registration failed")
   expect(String(aggregate.errors[1])).toContain("tool removal failed")
   // The remaining session hooks are still released after the tool removal failed.
-  expect(log).toEqual(["makina tools", "verify tool", "holds", "admissions", "shell"])
+  expect(log).toEqual([
+    "makina tools",
+    "execute check",
+    "verify tool",
+    "holds",
+    "admissions",
+    "shell",
+  ])
 })
 
 test("an auto-resume notice drops the manual resume before trailing activity warnings and lock release notes", () => {

@@ -156,6 +156,7 @@ function pluginRegistry<T extends { name: string } = Info>(base: Record<string, 
           },
           add: (definition: T) => tools.set(definition.name, definition),
         }),
+      hook: () => Promise.resolve({ dispose: () => Promise.resolve() }),
     },
     command: {
       transform: async (callback: (editor: unknown) => void) =>

@@ -167,7 +167,10 @@ when a proof fails.
   tells the model to call a tool at the top level of its `execute` code: a tool
   called only inside a function the code never calls (an uncalled `main()`)
   runs nothing and returns `null`, and the model must correct that call rather
-  than repeat it or poll files for its effect. Long plan, task, repair and feedback calls also publish
+  than repeat it or poll files for its effect. The host also checks each role's
+  `execute` result: when the code names a tool, runs none and returns no value,
+  the result the role reads gains a note saying no tool ran and how to call it.
+  Long plan, task, repair and feedback calls also publish
   periodic progress heartbeats; as running tool calls they already keep the
   invoking location loaded. A background implementation run holds a location
   anchor instead (see the auto-resume description below).
