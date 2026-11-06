@@ -3,10 +3,12 @@
  * repaired by the host-driven repair workflow under the plan owner's standing,
  * intent-preserving authorization, then admitted again, and this repeats until
  * a run settles without failing. A run that failed only because a role turn
- * failed in delivery is first admitted again directly, without a repair. Only a stop, a plugin unload, or a fatal
- * host fault (disk, memory or file-system integrity) ends the loop.
+ * failed in delivery is first admitted again directly, without a repair. Only a stop, a plugin unload, a fatal
+ * host fault (disk, memory or file-system integrity) or {@link MAX_JUDGED_SELF_REPAIRS} spent without a task
+ * landing ends the loop.
  */
 
+import { countOf } from "./countText.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
@@ -77,6 +79,11 @@ interface ResumedRun {
   outcome: Promise<string>
 }
 
+/** The loop gave up: the text says what the spent repairs came to. */
+interface RepairsExhausted {
+  exhausted: string
+}
+
 /** Earlier attempts for the repair request, the latest quoted in full; empty before the first retry. */
 function attemptHistory(attempts: readonly RepairAttempt[]): string {
   if (attempts.length === 0) {
@@ -120,6 +127,57 @@ async function resumeWithoutRepair(
   return REPEAT
 }
 
+/** What one repair loop has spent and what it is repairing now. */
+interface RepairLoop {
+  attempts: RepairAttempt[]
+  cause: string
+  budget: SelfRepairBudget
+}
+
+/** One repair and, when it closes, one admission; REPEAT with `loop` updated when either falls short. */
+async function repairAndResume(
+  options: SelfRepairOptions,
+  loop: RepairLoop,
+  attempt: number,
+): Promise<ResumedRun | undefined | typeof REPEAT> {
+  const { planPath, signal, log } = options
+  const { attempts, cause, budget } = loop
+  await options
+    .notice(
+      `Makina is repairing the run of ${planPath} automatically (attempt ${attempt + 1}) and resumes it once an independent review accepts the repair. Blocker: ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+    )
+    .catch((error: unknown) => log(`makina self-repair notice failed: ${errorMessage(error)}`))
+  const instructions = selfRepairInstructions({ planPath, cause, attempts })
+  let repaired: string
+  try {
+    repaired = await options.repair(instructions, signal)
+  } catch (error) {
+    attempts.push({ cause, outcome: `the repair did not close: ${errorMessage(error)}` })
+    if (!isRoleDeliveryFailure(error)) {
+      budget.judged += 1
+    }
+    log(`makina self-repair of ${planPath} did not close: ${errorMessage(error)}`)
+    return REPEAT
+  }
+  if (signal.aborted) {
+    return
+  }
+  budget.judged += 1
+  const admission = await options.resume()
+  if ("outcome" in admission) {
+    log(
+      `makina resumed ${planPath} after automatic repair: ${excerpt(repaired, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+    )
+    return admission
+  }
+  attempts.push({
+    cause,
+    outcome: `the repair was accepted but resuming was refused: ${admission.refused}`,
+  })
+  loop.cause = admission.refused
+  return REPEAT
+}
+
 /**
  * The repair request: the failure to repair, earlier attempts, and the plan
  * owner's standing authorization, which preserves the plan's objective and
@@ -137,7 +195,26 @@ ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}${earlier}
 
 # Standing authorization from the plan owner
 The plan owner authorizes this automatic repair to remove whatever keeps the run of ${planPath} from completing, including correcting an approved requirement, derived bound or plan record that is contradictory, infeasible, erroneous or contradicted by the shipped code, provided the correction preserves the plan's objective and safety constraints. Record every corrected requirement in the plan's ${PLAN_AUTHORIZATION_RECORD}: the superseded requirement, the contradiction, the source-backed correction and its executable witness, citing this standing authorization. A material scope or user-visible behavior change is not authorized: choose the correction closest to the plan's objective instead.
-The host resumes the run automatically once an independent review accepts this repair, so make the run resumable and do not start implementation yourself.`
+The host resumes the run automatically once an independent review accepts this repair and its own proofs pass, so make the run resumable and leave the task work to the run.`
+}
+
+/** Judged repairs spent; a supervisor keeps one across repaired runs and refills it when a task lands. */
+export interface SelfRepairBudget {
+  judged: number
+  landed: number
+}
+
+/** A budget nothing has spent. */
+export function freshBudget(): SelfRepairBudget {
+  return { judged: 0, landed: 0 }
+}
+
+/** A task that landed since the last repair shows the repairs are getting somewhere. */
+export function refillOnLanding(budget: SelfRepairBudget, landed: number): void {
+  if (landed > budget.landed) {
+    budget.landed = landed
+    budget.judged = 0
+  }
 }
 
 /** How one admission of the repaired run settled. */
@@ -162,6 +239,8 @@ export interface SelfRepairOptions {
    * admit it again once before any repair, which only follows if that admission is refused.
    */
   resumeFirst?: boolean
+  /** Judged repairs already spent on this run; each loop has its own by default. */
+  budget?: SelfRepairBudget
 }
 
 /**
@@ -197,56 +276,38 @@ export function isRoleDeliveryFailure(error: unknown): boolean {
 
 /**
  * Repair the failed run and admit it again, repeating with backoff and the
- * growing attempt history until an admission starts the run. Resolves with the
- * admitted run, or `undefined` once the signal aborted.
+ * growing attempt history until an admission starts the run or
+ * {@link MAX_JUDGED_SELF_REPAIRS} are spent. A repair lost to a role delivery
+ * failure spends nothing, so an outage is still waited out. Resolves with the
+ * admitted run, what the spent repairs came to, or `undefined` once the signal aborted.
  */
-export function repairUntilResumed(options: SelfRepairOptions): Promise<ResumedRun | undefined> {
-  const { planPath, signal, log } = options
-  const attempts: RepairAttempt[] = []
-  let { cause } = options
-  return repeatSequentially(async (attempt): Promise<ResumedRun | undefined | typeof REPEAT> => {
+export function repairUntilResumed(
+  options: SelfRepairOptions,
+): Promise<ResumedRun | RepairsExhausted | undefined> {
+  const { planPath, signal, budget = freshBudget() } = options
+  const loop: RepairLoop = { attempts: [], cause: options.cause, budget }
+  return repeatSequentially(async (attempt) => {
     if (attempt === 0 && options.resumeFirst) {
-      return resumeWithoutRepair(options, attempts)
+      return resumeWithoutRepair(options, loop.attempts)
+    }
+    if (budget.judged >= MAX_JUDGED_SELF_REPAIRS) {
+      return {
+        exhausted: `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} did not get the run of ${planPath} past its blocker, so it stays failed until you repair or implement it. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+      }
     }
     await options.delay(repairBackoff(attempt), signal)
     if (signal.aborted) {
       return
     }
-    await options
-      .notice(
-        `Makina is repairing the run of ${planPath} automatically (attempt ${attempt + 1}) and resumes it once an independent review accepts the repair. Blocker: ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}`,
-      )
-      .catch((error: unknown) => log(`makina self-repair notice failed: ${errorMessage(error)}`))
-    const instructions = selfRepairInstructions({ planPath, cause, attempts })
-    let repaired: string
-    try {
-      repaired = await options.repair(instructions, signal)
-    } catch (error) {
-      attempts.push({ cause, outcome: `the repair did not close: ${errorMessage(error)}` })
-      log(`makina self-repair of ${planPath} did not close: ${errorMessage(error)}`)
-      return REPEAT
-    }
-    if (signal.aborted) {
-      return
-    }
-    const admission = await options.resume()
-    if ("outcome" in admission) {
-      log(
-        `makina resumed ${planPath} after automatic repair: ${excerpt(repaired, MAX_ROLE_SUMMARY_CHARACTERS)}`,
-      )
-      return admission
-    }
-    attempts.push({
-      cause,
-      outcome: `the repair was accepted but resuming was refused: ${admission.refused}`,
-    })
-    cause = admission.refused
-    return REPEAT
+    return repairAndResume(options, loop, attempt)
   })
 }
 
 /** Delay before the second repair attempt; each later attempt doubles it up to the cap. */
 export const SELF_REPAIR_BACKOFF_MS = 60_000
+
+/** Repairs a run may spend without landing a task before it waits for a person. */
+export const MAX_JUDGED_SELF_REPAIRS = 3
 
 /** Longest wait between repair attempts, so an outage is retried twice an hour. */
 export const MAX_SELF_REPAIR_BACKOFF_MS = 1_800_000

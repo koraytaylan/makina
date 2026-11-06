@@ -7,17 +7,21 @@ import {
 } from "./backgroundRun.ts"
 import { loadCheckpoint } from "./checkpoint.ts"
 import { acquireSelfRepairLock, LockHeldError } from "./checkpointLock.ts"
+import { requestStop } from "./checkpointStop.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import type { RepairEnd, RunDependencies, RunSettlement, RunSupervision } from "./pluginContract.ts"
-import { abortableDelay, trackingInto } from "./pluginLifetime.ts"
+import { abortableDelay, type PluginLifetime, trackingInto } from "./pluginLifetime.ts"
 import { parentAbortCause, startStopMonitor } from "./runControl.ts"
 import {
+  freshBudget,
   isFatalRunFault,
+  refillOnLanding,
   repairUntilResumed,
   resumesDirectly,
   type SelfRepairAdmission,
+  type SelfRepairBudget,
 } from "./selfRepair.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { notifier } from "./sessionActivity.ts"
@@ -44,6 +48,7 @@ function superviseRun(
   priorAttempts: number,
 ): Promise<RunSettlement> {
   let current = outcome
+  const budget = freshBudget()
   // A run resumed directly after a role delivery failure is repaired if it fails that way again.
   let resumedDirectly = false
   return repeatSequentially(async (): Promise<RunSettlement | typeof REPEAT> => {
@@ -52,11 +57,13 @@ function superviseRun(
     if (cause === undefined) {
       return settlement
     }
+    refillOnLanding(budget, await landedTasks(deps))
     const resumeFirst = "error" in settlement && resumesDirectly(settlement.error, resumedDirectly)
     resumedDirectly = resumeFirst
     const repaired = await repairFailedRun(deps, cause, supervision, {
       prior: priorAttempts,
       resumeFirst,
+      budget,
     })
     if ("kind" in repaired) {
       return { ...settlement, repair: repaired }
@@ -64,6 +71,12 @@ function superviseRun(
     current = repaired.outcome
     return REPEAT
   })
+}
+
+/** How many of the run's tasks have landed; an unreadable checkpoint counts none. */
+async function landedTasks(deps: RunDependencies): Promise<number> {
+  const checkpoint = await loadCheckpoint(deps.root, deps.plan.slug).catch(() => undefined)
+  return Object.values(checkpoint?.tasks ?? {}).filter(({ stage }) => stage === "done").length
 }
 
 /**
@@ -96,6 +109,34 @@ async function selfRepairCause(
   }
 }
 
+/** How a repair that resumed nothing ended: its budget spent (`exhausted`), an unload, or a stop. */
+async function repairEnd(
+  deps: RunDependencies,
+  exhausted: string | undefined,
+  end: { lifetime: PluginLifetime; priorAttempts: number | undefined; stopCause: () => string },
+): Promise<RepairEnd> {
+  const { log, root } = deps
+  const { slug } = deps.plan
+  const { lifetime, priorAttempts, stopCause } = end
+  if (exhausted !== undefined) {
+    // The stop marker is what keeps a later load from adopting the run and repairing it again.
+    await requestStop(root, slug, "automatic-repair").catch((error: unknown) =>
+      log(`makina could not hold back the repair of ${slug}: ${errorMessage(error)}`),
+    )
+    return { kind: "stopped", reason: exhausted }
+  }
+  if (!lifetime.signal.aborted) {
+    return { kind: "stopped", reason: stopCause() }
+  }
+  if (priorAttempts !== undefined) {
+    const marker = { at: Date.now(), attempts: priorAttempts + 1, reason: SELF_REPAIR_REASON }
+    if (!writeAutoResumeMarker(root, slug, marker)) {
+      log(`makina could not record the self-repair automatic resume for ${slug}`)
+    }
+  }
+  return { kind: "unloaded" }
+}
+
 /**
  * Repair a failed run until an admission resumes it, under the plan's
  * kill-switch marker and the plugin lifetime, holding the plan's self-repair
@@ -108,9 +149,9 @@ async function repairFailedRun(
   deps: RunDependencies,
   cause: string,
   supervision: RunSupervision,
-  attempts: { prior: number | undefined; resumeFirst?: boolean },
+  attempts: { prior: number | undefined; resumeFirst?: boolean; budget?: SelfRepairBudget },
 ): Promise<{ outcome: Promise<string> } | RepairEnd> {
-  const { prior: priorAttempts, resumeFirst = false } = attempts
+  const { prior: priorAttempts, resumeFirst = false, budget } = attempts
   const { api, log, root, [INVOKING_SESSION_ID_KEY]: invokingSessionId } = deps
   const { slug, relPath: planPath } = deps.plan
   const { lifetime, repairs } = supervision
@@ -149,21 +190,16 @@ async function repairFailedRun(
       signal: monitor.controller.signal,
       delay: abortableDelay,
       resumeFirst,
+      budget,
     })
-    if (resumed) {
+    if (resumed && "outcome" in resumed) {
       return resumed
     }
-    if (lifetime.signal.aborted) {
-      if (priorAttempts === undefined) {
-        return { kind: "unloaded" }
-      }
-      const marker = { at: Date.now(), attempts: priorAttempts + 1, reason: SELF_REPAIR_REASON }
-      if (!writeAutoResumeMarker(root, slug, marker)) {
-        log(`makina could not record the self-repair automatic resume for ${slug}`)
-      }
-      return { kind: "unloaded" }
-    }
-    return { kind: "stopped", reason: parentAbortCause(monitor.controller.signal.reason) }
+    return await repairEnd(deps, resumed?.exhausted, {
+      lifetime,
+      priorAttempts,
+      stopCause: () => parentAbortCause(monitor.controller.signal.reason),
+    })
   } finally {
     monitor.dispose()
     await release().catch((error: unknown) =>
@@ -198,4 +234,4 @@ async function resumeRepairedRun(
   }
 }
 
-export { repairFailedRun, superviseRun }
+export { repairEnd, repairFailedRun, superviseRun }

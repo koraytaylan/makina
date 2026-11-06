@@ -174,6 +174,7 @@ test("a stop marker names the route that wrote it, and a legacy marker stays a s
       dashboard: "stop requested from the dashboard",
       chat: `stop requested from /${STOP_PLAN_COMMAND_TEXT.name}`,
       "kill-switch": `stop requested from the /${STOP_COMMAND_NAME} kill switch`,
+      "automatic-repair": "stop requested from the automatic repair's own limit",
     }
     await forEachSequentially(STOP_SOURCES, async (source) => {
       await requestStop(root, "0001-a", source)

@@ -8,7 +8,7 @@ import { parseJsonText } from "./jsonSpans.ts"
 import { isPlainRecord } from "./record.ts"
 
 /** Every route that can write a run's kill-switch marker. */
-const STOP_SOURCES = ["dashboard", "chat", "kill-switch"] as const
+const STOP_SOURCES = ["dashboard", "chat", "kill-switch", "automatic-repair"] as const
 
 /** The route that requested a run stop; it is recorded so the run names its actual cause. */
 type StopSource = (typeof STOP_SOURCES)[number]
@@ -20,6 +20,7 @@ const STOP_SOURCE_DESCRIPTIONS: Readonly<Record<StopSource, string>> = {
   dashboard: "the dashboard",
   chat: `/${STOP_PLAN_COMMAND_TEXT.name}`,
   "kill-switch": `the /${STOP_COMMAND_NAME} kill switch`,
+  "automatic-repair": "the automatic repair's own limit",
 }
 
 /** Description for a legacy timestamp-only or unreadable stop request; it still stops the run. */

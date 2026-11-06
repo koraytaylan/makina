@@ -3,7 +3,9 @@ import { PLAN_AUTHORIZATION_RECORD } from "../src/planPaths.ts"
 import {
   isFatalRunFault,
   isRoleDeliveryFailure,
+  MAX_JUDGED_SELF_REPAIRS,
   MAX_SELF_REPAIR_BACKOFF_MS,
+  refillOnLanding,
   repairUntilResumed,
   resumesDirectly,
   SELF_REPAIR_BACKOFF_MS,
@@ -71,7 +73,7 @@ test("a failed repair and a refused resume are retried with backoff and history 
     admissions: [{ refused: "refused: the checkout is not clean" }, { outcome: resumed }],
   })
   const result = await repairUntilResumed(loop.options)
-  expect(result?.outcome).toBe(resumed)
+  expect(result).toEqual({ outcome: resumed })
   const attempts = ["first repair", "second repair", "third repair"]
   expect(loop.requests).toHaveLength(attempts.length)
   expect(loop.delays).toEqual([
@@ -128,7 +130,10 @@ test("the backoff doubles up to its cap and never beyond", async () => {
   const failures =
     Math.ceil(Math.log2(MAX_SELF_REPAIR_BACKOFF_MS / SELF_REPAIR_BACKOFF_MS)) + QUOTED_ATTEMPTS
   const loop = scripted({
-    repairs: [...new Array(failures).fill(new Error("not closed")), "repaired"],
+    repairs: [
+      ...new Array(failures).fill(new SessionTransportError("provider.transport")),
+      "repaired",
+    ],
     admissions: [{ outcome: Promise.resolve("done") }],
   })
   await repairUntilResumed(loop.options)
@@ -151,7 +156,51 @@ test("the repair request carries the owner's intent-preserving standing authoriz
     `Record every corrected requirement in the plan's ${PLAN_AUTHORIZATION_RECORD}`,
   )
   expect(text).toContain("A material scope or user-visible behavior change is not authorized")
-  expect(text).toContain("do not start implementation yourself")
+  expect(text).toContain("leave the task work to the run")
+})
+
+test("three judged repairs without a resumed run end the loop with the last blocker", async () => {
+  const loop = scripted({
+    repairs: [new Error("not closed"), "repaired", "repaired again", "never asked"],
+    admissions: [{ refused: "refused: first" }, { refused: "refused: second" }],
+  })
+  const result = await repairUntilResumed(loop.options)
+  expect(loop.requests).toHaveLength(MAX_JUDGED_SELF_REPAIRS)
+  expect(result).toEqual({
+    exhausted: expect.stringContaining("Last blocker: refused: second"),
+  })
+})
+
+test("a repair lost to a delivery failure spends nothing, so an outage is waited out", async () => {
+  const lost = new SessionTransportError("provider.transport: reset")
+  const resumed = Promise.resolve("done")
+  const loop = scripted({
+    repairs: [lost, lost, lost, lost, "repaired"],
+    admissions: [{ outcome: resumed }],
+  })
+  const result = await repairUntilResumed(loop.options)
+  expect(result).toEqual({ outcome: resumed })
+})
+
+test("a supervisor's budget carries over: a repaired run that fails again spends the same repairs", async () => {
+  const budget = { judged: MAX_JUDGED_SELF_REPAIRS - 1, landed: 0 }
+  const resumed = Promise.resolve("done")
+  const loop = scripted({ repairs: ["repaired"], admissions: [{ outcome: resumed }] })
+  loop.options.budget = budget
+  await repairUntilResumed(loop.options)
+  expect(budget.judged).toBe(MAX_JUDGED_SELF_REPAIRS)
+  const next = scripted({ repairs: [], admissions: [] })
+  next.options.budget = budget
+  expect(await repairUntilResumed(next.options)).toHaveProperty("exhausted")
+  expect(next.requests).toHaveLength(0)
+})
+
+test("only a newly landed task refills a spent budget", () => {
+  const budget = { judged: MAX_JUDGED_SELF_REPAIRS, landed: 1 }
+  refillOnLanding(budget, 1)
+  expect(budget.judged).toBe(MAX_JUDGED_SELF_REPAIRS)
+  refillOnLanding(budget, budget.landed + 1)
+  expect(budget.judged).toBe(0)
 })
 
 test("only the latest repair attempts are quoted, numbered by their place in the history", () => {
@@ -199,7 +248,7 @@ test("a run that failed on a role delivery failure is resumed directly, without 
     admissions: [{ outcome: Promise.resolve("completed") }],
   })
   const resumed = await repairUntilResumed({ ...options, resumeFirst: true })
-  expect(await resumed?.outcome).toBe("completed")
+  expect(await (resumed as { outcome: Promise<string> }).outcome).toBe("completed")
   expect(requests).toHaveLength(0)
   expect(delays).toHaveLength(0)
   expect(notices[0]).toContain("resuming the run of docs/plans/0001-result directly")
@@ -211,7 +260,7 @@ test("a refused direct resume falls back to a repair that carries the refusal in
     admissions: [{ refused: "admission refused" }, { outcome: Promise.resolve("completed") }],
   })
   const resumed = await repairUntilResumed({ ...options, resumeFirst: true })
-  expect(await resumed?.outcome).toBe("completed")
+  expect(await (resumed as { outcome: Promise<string> }).outcome).toBe("completed")
   expect(requests).toHaveLength(1)
   expect(requests[0]).toContain("resuming directly was refused: admission refused")
 })

@@ -723,6 +723,11 @@ material behavior/scope changes still require explicit user approval.
 An unresolved continuation failure returns to the repair architect rather than
 being hidden behind a successful partial edit; user feedback explains whether
 implementation can continue without asking the user to manage internal run state.
+Replay judges the failed task's saved branch, so a correction that changes what
+the task's own proof states is committed there by the repair, exactly that change.
+After three repairs with no task landing since the last, the host stops repairing
+that run and reports the blocker; the run waits for you. A repair lost to a
+provider outage does not count.
 Findings and failed approaches return to a fresh repair architect; on OpenCode the
 orchestrator can redirect a deadlocked repair via `makina_task(action="architect")`,
 a step Claude Code does not have, since the host alone advances its repairs.

@@ -5,12 +5,15 @@ import process from "node:process"
 import type { ToolContext } from "@opencode/plugin/promise/tool"
 import { readAutoResumeMarker, SELF_REPAIR_REASON } from "../src/backgroundRun.ts"
 import { slugDir, stopRequestPath } from "../src/checkpoint.ts"
-import { requestStop } from "../src/checkpointStop.ts"
+import { requestStop, stopRequestReason } from "../src/checkpointStop.ts"
 import { STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { MAX_ANCHOR_STARTS } from "../src/opencode/locationAnchor.ts"
 import { anchorFailureNotice } from "../src/opencode/plugin.ts"
+import type { RepairEnd, RunDependencies } from "../src/pluginContract.ts"
+import type { PluginLifetime } from "../src/pluginLifetime.ts"
+import { repairEnd } from "../src/pluginSelfRepair.ts"
 import { CommandSessions, REPAIR_ORCHESTRATOR_TITLE, RESULT_SLUG } from "./commandSessions.ts"
 import { completeReport } from "./developerReport.ts"
 import {
@@ -27,6 +30,9 @@ import {
 } from "./pluginImplementationHarness.ts"
 import { eventually, factoryReports } from "./pluginImplementationScenarios.ts"
 import { pollUntil } from "./timing.ts"
+
+/** How long a load gets to adopt a failed run it should leave alone. */
+const ADOPTION_SETTLE_MS = 200
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
@@ -68,6 +74,33 @@ test("a run that settles failed is repaired automatically in its conversation un
   expect(repair?.parentID).toBe("parent")
   // The anchor held the location through the repair and was released only after it.
   expect(api.removedAnchors).toEqual(["anchor-1"])
+})
+
+test("a repair that spent its budget stops the run for good, and no later load repairs it again", async () => {
+  await repository(FAILING_PROOF_SETTINGS)
+  const api = new CommandSessions(() => root)
+  const { tool, dispose } = await command(api)
+  const log = (): undefined => undefined
+  const plan = { slug: RESULT_SLUG } as RunDependencies["plan"]
+  let repairs = 0
+  let end: RepairEnd | undefined
+  api.onRepair = async () => {
+    repairs += 1
+    end = await repairEnd({ log, root, plan } as unknown as RunDependencies, "budget spent", {
+      lifetime: { signal: new AbortController().signal } as PluginLifetime,
+      priorAttempts: 0,
+      stopCause: () => "unused",
+    })
+  }
+  expect(await executeFactory(tool)).toStartWith("failed:")
+  await api.waitForReportContaining("Automatic repair stopped:")
+  expect(end).toEqual({ kind: "stopped", reason: "budget spent" })
+  expect(await stopRequestReason(root, RESULT_SLUG)).toContain("the automatic repair's own limit")
+  await dispose()
+  await command(api)
+  await Bun.sleep(ADOPTION_SETTLE_MS)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeUndefined()
+  expect(repairs).toBe(1)
 })
 
 test("a manual start is refused while an automatic repair owns the failed run", async () => {

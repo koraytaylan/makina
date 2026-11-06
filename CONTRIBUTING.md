@@ -317,7 +317,9 @@ reviewers must check these manually:
 - Planning and repair require execution witnesses for every pending task plus
   integration, using approved fixtures and actual preparation in fresh
   checkouts; repair must replay saved structural blockers against the preserved
-  implementation's real gates.
+  implementation's real gates; a correction that changes what a failed task's
+  own proof states is committed, exactly that change, on the task's branch by
+  the repair, since replay judges that branch.
 - Assign architect-owned implementation directly for bootstrap/install/native
   work that requires shell authority; do not spend developer retries to acquire
   privileges.
@@ -605,11 +607,14 @@ reviewers must check these manually:
   lock, the host repairs it through the repair workflow (fresh repair architect,
   independent review, host continuation proof) and admits it again, retrying an
   unclosed repair or refused resume with its attempt history and a doubling,
-  capped delay until the run settles any other way. A run whose thrown failure
+  capped delay until the run settles any other way or three repairs are spent
+  with no task landing since the last one (a repair lost to a role delivery
+  failure spends nothing). The host then writes the run's stop marker and
+  reports the blocker: the run waits for a person. A run whose thrown failure
   is a role turn's delivery failure (a turn deadline, compaction or provider
   failure, never a judged outcome or a stop) is first admitted again directly
   under that lock, without a repair; the same failure right after such a resume
-  is repaired. Only its stop marker, a
+  is repaired. Only its stop marker, the spent budget, a
   plugin unload (whose resume marker makes the next instance continue the
   repair) or a fatal host fault (`EIO`, `ENOSPC`, `EDQUOT`, `EROFS`, `ENOMEM`)
   ends that loop, and a manual start is refused while the lock is held. A
@@ -667,6 +672,11 @@ reviewers must check these manually:
   and model checks before witness preflight.
 
 ## Safety: proofs and caching
+
+- One Cargo target directory never serves two checkouts: Cargo judges a unit by
+  its path inside the workspace and file times, so a second checkout reuses the
+  first one's binaries, which read the first one's files. A role that can leave
+  its checkout gets a `cargo` that picks a target per checkout.
 
 - Keep resumed proof baselines distinct: pending-task witnesses use verified
   accepted prerequisites, integration feasibility uses the published approval
