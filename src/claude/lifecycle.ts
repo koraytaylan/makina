@@ -28,6 +28,7 @@ import type {
   McpToolDefinition,
 } from "./contract.ts"
 import { bindRoles, startRoleAgents } from "./lifecycleRoles.ts"
+import { waitForMainModel } from "./mainModelWait.ts"
 import type { serveMcp } from "./mcpServe.ts"
 import type { RoleAgentOptions } from "./roleAgentState.ts"
 import type { RoleAgents } from "./roleAgents.ts"
@@ -78,6 +79,8 @@ interface ClaudeServerDeps {
   readonly createHost: CreateClaudeHost
   /** The MCP stdio loop; it serves framed lines through the router until input ends or the signal aborts. */
   readonly serve: typeof serveMcp
+  /** Bound on a resume's wait for the main session's model; tests shorten it. */
+  readonly mainModelWaitMs?: number
   /** Directory whose per-role subdirectories hold the pid records reaped, and the dead engines' directories removed, before adoption; absent reaps nothing. */
   readonly roleStateRoot?: string
   /** The main session's bridge credential file, which role shells and reads must never reach. */
@@ -208,6 +211,7 @@ async function loadEngine(
   config: ClaudeEngineConfig,
   queue: BridgeProducer,
   deps: ClaudeServerDeps,
+  facts: MainSessionFactsStore,
 ): Promise<LoadedEngine> {
   try {
     if (deps.roleStateRoot !== undefined) {
@@ -219,7 +223,11 @@ async function loadEngine(
     const unloadMakina = await startMakina({
       ...parts.host,
       resumesSavedRuns: deps.roles !== undefined || agents !== undefined,
-      ...(agents !== undefined && { beforeAdoption: agents.sweep }),
+      ...(agents !== undefined && {
+        beforeAdoption: agents.sweep,
+        beforeResume: (signal: AbortSignal) =>
+          waitForMainModel(facts.current, signal, deps.mainModelWaitMs),
+      }),
     })
     return { parts, unloadMakina, credentials, agents }
   } catch (error) {
@@ -237,8 +245,8 @@ async function startClaudeServer(
   queue: BridgeProducer,
   deps: ClaudeServerDeps,
 ): Promise<ClaudeServerLifecycle> {
-  const { parts, unloadMakina, credentials, agents } = await loadEngine(config, queue, deps)
   const facts = createMainSessionFacts()
+  const { parts, unloadMakina, credentials, agents } = await loadEngine(config, queue, deps, facts)
   let bridge: RoleBridge | undefined
   let unbindRuntime: () => void
   try {

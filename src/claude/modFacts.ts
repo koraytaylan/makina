@@ -162,4 +162,14 @@ async function postFactsBeforeCommand($: ModHookContext): Promise<void> {
   }
 }
 
-export { FACTS_REGISTRY_NAME, postFacts, postFactsBeforeCommand, postFactsForStep }
+/**
+ * Posts the facts once when nothing was posted yet: a fresh session's first turn may be far off, and a
+ * saved run waits for the model to resume with. Turn steps and commands keep them current after that.
+ */
+async function postFirstFacts($: ModHookContext): Promise<void> {
+  if (postedFacts().key === undefined) {
+    await postFactsBeforeCommand($)
+  }
+}
+
+export { FACTS_REGISTRY_NAME, postFacts, postFactsBeforeCommand, postFactsForStep, postFirstFacts }

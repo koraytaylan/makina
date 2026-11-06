@@ -42,6 +42,7 @@ async function agentDeps(createHost: ClaudeServerDeps["createHost"]): Promise<Cl
   return {
     createHost,
     serve: serveUntilAborted(),
+    mainModelWaitMs: 0,
     roleStateRoot: await realpath(await scratch()),
     agentRoles: { checkStart: () => Promise.resolve(), timing: { stopSettleMs: 1 } },
   }

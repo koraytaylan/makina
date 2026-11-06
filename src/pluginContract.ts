@@ -86,6 +86,8 @@ interface MakinaHost {
    * resume marker for the next load. Absent, adoption waits for nothing.
    */
   readonly beforeAdoption?: (signal: AbortSignal) => Promise<boolean>
+  /** Called before a marked run is judged, for what a resume needs that may arrive just after a load. */
+  readonly beforeResume?: (signal: AbortSignal) => Promise<void>
   /**
    * This direct-calling host drives task and repair stages itself, with no coordinator model: the
    * core advances each driver in a loop. Absent, a coordinator session drives them.
@@ -170,6 +172,7 @@ type AutoResumeScope = ImplementDependencies & {
   lockWait: LockWaitBudget
   /** The host's gate on adoption. */
   beforeAdoption?: MakinaHost["beforeAdoption"]
+  beforeResume?: MakinaHost["beforeResume"]
 }
 
 /** One marked run, with the directory this instance loaded for. */

@@ -105,6 +105,7 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
         }
         guard.add(key)
         try {
+          await scope.beforeResume?.(scope.lifetime.signal)
           await resumeInterruptedRun({ ...scope, directory, root, slug })
         } finally {
           guard.delete(key)

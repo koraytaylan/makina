@@ -6,6 +6,7 @@
 
 import { ignoreRejection } from "../noop.ts"
 import { MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
+import { postFirstFacts } from "./modFacts.ts"
 import { advancePaneSpinner, refreshOpenPane } from "./modPane.ts"
 import { runCommandInEngine } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
@@ -27,10 +28,11 @@ async function redrawRunViews($: ModHookContext, signal: AbortSignal): Promise<v
   }
 }
 
-/** One refresh tick: the pane's spinner moves one frame, then the open pane and the band are redrawn. */
-function refreshTick($: ModHookContext, signal: AbortSignal): Promise<void> {
+/** One refresh tick: the pane's spinner moves one frame, the first facts go out, then the open pane and the band are redrawn. */
+async function refreshTick($: ModHookContext, signal: AbortSignal): Promise<void> {
   advancePaneSpinner()
-  return redrawRunViews($, signal)
+  await postFirstFacts($)
+  await redrawRunViews($, signal)
 }
 
 /**
