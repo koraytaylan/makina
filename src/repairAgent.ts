@@ -1,9 +1,11 @@
 /** Repairs a chat or a failed run starts: admission, their coordinator or host-driven stages, failure recording and run cleanup. */
+
 import { settleAll } from "./dispose.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { finishTrackedSession } from "./factoryRoleSessions.ts"
 import { admitRepairRun } from "./repairAdmission.ts"
+import { repairStageReport, reportedRepairDrive } from "./repairCard.ts"
 import {
   bindRepairDriver,
   bindRepairOrchestration,
@@ -198,7 +200,10 @@ class RepairAgents {
       return driveTaskOrchestrator(task, driver)
     }
     const { driver, turns } = bindRepairDriver(this.deps, run, { parentId, signal })
-    return driveHostStages(driver, turns.signal)
+    return reportedRepairDrive(
+      driveHostStages(driver, turns.signal),
+      repairStageReport(this.deps, run),
+    )
   }
 
   /**

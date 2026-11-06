@@ -9,52 +9,17 @@ import {
   roleSessionLossLabel,
   type TrackedSessionDeps,
 } from "./factoryRoleSessions.ts"
-import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { HostSnapshotError } from "./hostSnapshotError.ts"
-import type { PlanningRecord } from "./planningTypes.ts"
+import { repairPassNote } from "./repairCard.ts"
+import type { RepairDriverOptions } from "./repairDriverOptions.ts"
 import { RepairLedger } from "./repairLedger.ts"
 import { recoverRepairBaselines, verifyRepairTargets } from "./repairProofs.ts"
 import { INVALID_REPAIR_REPORT, judgeReview } from "./repairReview.ts"
-import type { RepairModels } from "./repairRoles.ts"
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
 import { roleMilestone, taskRoleApi } from "./sessionActivity.ts"
-import type { PromptOptions, SessionApi } from "./sessions.ts"
+import type { SessionApi } from "./sessions.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestratorTypes.ts"
-import type { FactoryConfig } from "./types.ts"
-
-/** One repair scope and its pinned roles; workers never own acceptance or factory lifecycle state. */
-interface RepairDriverOptions {
-  api: SessionApi
-  root: string
-  parentId: string
-  brief: string
-  config: FactoryConfig
-  models: RepairModels
-  turns: PromptOptions
-  modelExists?: ReadinessModelLookup
-  /**
-   * Plans the host itself must verify after an independent ACCEPT, whatever
-   * targets the reviewer names. Callers must supply the host-derived scope fixed
-   * at admission (see {@link repairRequiredTargets}), so the driver never falls
-   * back to reviewer-chosen or silently re-derived scope.
-   */
-  requiredTargets: readonly string[]
-  /**
-   * The unapproved planning batch this repair fixes (see {@link draftRepairScope}):
-   * workers run in its planning checkout, and an ACCEPT marks that commit reviewed.
-   */
-  draft?: PlanningRecord
-  /** The toolchains every worker's shell keeps, fixed at admission; absent keeps every home toolchain. */
-  toolchains?: readonly string[]
-  /** Records each worker this driver spawns, so a stop interrupts it immediately; absent records nothing. */
-  tracking?: Omit<TrackedSessionDeps, "api">
-  /**
-   * The host drives this repair with no coordinator: `parentId` is the invoking conversation,
-   * which keeps the role milestones a coordinator never sees, and a lost role restarts its stage.
-   */
-  drivesStages?: true
-}
 
 /** Host-enforced architect repair/review loop, with bounded passes and independent acceptance. */
 class RepairDriver implements TaskDriver {
@@ -147,6 +112,8 @@ class RepairDriver implements TaskDriver {
       return this.ledger.fail("Architect repair/review budget exhausted")
     }
     this.ledger.architectPasses += 1
+    const { architectPasses, history } = this.ledger
+    this.options.reportStage?.("repair", repairPassNote(architectPasses, history.at(-1)))
     this.report = await this.worker("architect", instructions, signal)
     const report = parseDeveloperReport(this.report)
     if (!report) {
@@ -190,6 +157,7 @@ class RepairDriver implements TaskDriver {
       return afterRepair
     }
     this.ledger.reviewPasses += 1
+    this.options.reportStage?.("review", repairPassNote(this.ledger.reviewPasses))
     const reply = await this.worker("reviewer", instructions, signal)
     const afterReview = await this.changedRejection(
       "Reviewer changed the repository; review is invalid and the changes must be investigated, not accepted",

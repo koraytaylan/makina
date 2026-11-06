@@ -9,6 +9,7 @@ import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
 import { printableStart } from "../excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import { formatDuration } from "../progress.ts"
+import { RUN_CARD_IDS } from "../taskStages.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import {
   PANE_FIELD_CHARACTERS,
@@ -17,6 +18,7 @@ import {
   type PaneTally,
   type PaneTask,
   type PaneTaskStatus,
+  RUN_SCOPE,
 } from "./paneModel.ts"
 import { boardKey, type RunBoardView, type TaskCard } from "./runBoard.ts"
 
@@ -102,6 +104,34 @@ function liveTasks(live: readonly DashboardPlan[], board?: RunBoardView): LiveTa
   )
 }
 
+/**
+ * The tasks a person keeps seeing once nothing is live: the ones the last run finished, until the
+ * next run starts.
+ */
+function finishedTasks(plans: readonly DashboardPlan[], board?: RunBoardView): LiveTask[] {
+  return liveTasks(plans, board).filter((entry) => entry.card !== undefined)
+}
+
+/** The cards of the run itself: each plan's integration or repair at work, before its tasks. */
+function runCardRows(plans: readonly DashboardPlan[], board?: RunBoardView): PaneTask[] {
+  return plans.flatMap((plan) =>
+    RUN_CARD_IDS.flatMap((id) => {
+      const card = board?.get(boardKey(plan.slug, id))
+      if (card === undefined) {
+        return []
+      }
+      const row: PaneTask = {
+        status: card.status,
+        id,
+        title: paneText(plan.slug),
+        stage: paneText(card.stage, PANE_FIELD_CHARACTERS),
+        scope: RUN_SCOPE,
+      }
+      return [{ ...row, ...cardFields(card) }]
+    }),
+  )
+}
+
 /** The rows of `tasks` in the pane's order; tasks of one rank keep theirs. */
 function rankedRows(tasks: readonly LiveTask[]): PaneTask[] {
   return tasks.map(taskRow).sort((left, right) => TASK_RANK[left.status] - TASK_RANK[right.status])
@@ -119,4 +149,4 @@ function tallyOf(tasks: readonly LiveTask[]): PaneTally {
   return tally
 }
 
-export { liveTasks, paneText, rankedRows, tallyOf }
+export { finishedTasks, liveTasks, paneText, rankedRows, runCardRows, tallyOf }

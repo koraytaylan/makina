@@ -9,9 +9,12 @@ import {
   recordTaskAgent,
   recordTaskStage,
   runBoardView,
+  SCRIPTED_STAGE_HOLD_MS,
+  TEARDOWN_STEPS_NOTE,
 } from "../src/claude/runBoard.ts"
 import type { DashboardTask } from "../src/dashboardTypes.ts"
 import { reloadSafeRegistry } from "../src/hostRegistry.ts"
+import { INTEGRATION_CARD, REPAIR_CARD } from "../src/taskStages.ts"
 import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
 
 const PLAN = "0001-add-widget"
@@ -71,7 +74,7 @@ test("each stage maps to the status its card lists under", () => {
   ] as const
   for (const [stage, status] of statuses) {
     report(stage)
-    expect(cardAt(STARTED_AT)?.status).toBe(status)
+    expect(cardAt(STARTED_AT + SCRIPTED_STAGE_HOLD_MS)?.status).toBe(status)
   }
 })
 
@@ -80,12 +83,12 @@ test("the core's gate stage is the card's gates stage", () => {
   expect(cardAt(STARTED_AT)?.stage).toBe("gates")
 })
 
-test("a repeated stage keeps its clock and takes the newest note; a new stage restarts the clock", () => {
+test("a repeated stage keeps its clock, a setup adds up its steps, and a new stage restarts the clock", () => {
   report("setup", STARTED_AT, { note: "worktree" })
   report("setup", STARTED_AT + LATER_MS, { note: "claim" })
   expect(cardAt(STARTED_AT + LATER_MS)).toMatchObject({
     stageElapsedMs: LATER_MS,
-    note: "claim",
+    note: "worktree · claim",
   })
   report("develop", STARTED_AT + LATER_MS)
   const card = cardAt(STARTED_AT + LATER_MS)
@@ -96,10 +99,12 @@ test("a repeated stage keeps its clock and takes the newest note; a new stage re
 test("a landed task keeps the note naming a failed teardown step; another stage drops an old note", () => {
   report("teardown", STARTED_AT, { note: "branch deletion failed" })
   report("done")
-  expect(cardAt(STARTED_AT)?.note).toBe("branch deletion failed")
+  const shown = STARTED_AT + SCRIPTED_STAGE_HOLD_MS
+  expect(cardAt(shown)?.stage).toBe("done")
+  expect(cardAt(shown)?.note).toBe("branch deletion failed")
   report("develop", STARTED_AT, { note: "retry 1/3" })
   report("gate")
-  expect(cardAt(STARTED_AT)?.note).toBeUndefined()
+  expect(cardAt(shown)?.note).toBeUndefined()
 })
 
 test("a report's note is bounded and printable", () => {
@@ -174,4 +179,57 @@ test("the board's agents are bounded, the least recently heard dropped first", (
   const agents = reloadSafeRegistry(RUN_BOARD_AGENTS_REGISTRY_NAME, () => new Map())
   expect(agents.size).toBe(MAX_BOARD_ENTRIES)
   expect(agents.has(boardKey(PLAN, "T0"))).toBe(false)
+})
+
+test("a scripted stage stays on its card with its steps after the task moved on, then the card catches up", () => {
+  const stage = (name: string, at: number, note?: string) =>
+    recordTaskStage({ plan: PLAN, task: TASK, stage: name, at, note })
+  stage("setup", STARTED_AT, "ownership")
+  stage("setup", STARTED_AT, "worktree")
+  stage("develop", STARTED_AT + 1)
+  const plans = [liveRun({ status: "in_progress" })]
+  expect(runBoardView(plans, STARTED_AT + 1).get(KEY)).toMatchObject({
+    stage: "setup",
+    note: "ownership · worktree",
+  })
+  const moved = STARTED_AT + SCRIPTED_STAGE_HOLD_MS
+  expect(runBoardView(plans, moved).get(KEY)?.stage).toBe("develop")
+  stage("teardown", moved)
+  stage("done", moved + 1)
+  expect(runBoardView(plans, moved + 1).get(KEY)).toMatchObject({
+    stage: "teardown",
+    note: TEARDOWN_STEPS_NOTE,
+  })
+  const finished = runBoardView(plans, moved + SCRIPTED_STAGE_HOLD_MS).get(KEY)
+  expect(finished?.stage).toBe("done")
+  expect(finished?.note).toBeUndefined()
+})
+
+test("a run at rest keeps its finished tasks' cards and drops a stage that died with it", () => {
+  recordTaskStage({ plan: PLAN, task: TASK, stage: "done", at: STARTED_AT })
+  recordTaskStage({ plan: PLAN, task: "T2", stage: "develop", at: STARTED_AT })
+  const rest = planFixture({
+    slug: PLAN,
+    tasks: [dashboardTask({ id: TASK }), dashboardTask({ id: "T2" })],
+  })
+  const cards = runBoardView([rest], STARTED_AT + LATER_MS)
+  expect(cards.get(KEY)?.status).toBe("done")
+  expect(cards.has(boardKey(PLAN, "T2"))).toBe(false)
+})
+
+test("a repair's card shows with no live run, and an integration's only while its run lives", () => {
+  recordTaskStage({
+    plan: PLAN,
+    task: REPAIR_CARD,
+    stage: "repair",
+    at: STARTED_AT,
+    note: "pass 1",
+  })
+  recordTaskStage({ plan: PLAN, task: INTEGRATION_CARD, stage: "gates", at: STARTED_AT })
+  const rest = planFixture({ slug: PLAN, tasks: [] })
+  const cards = runBoardView([rest], STARTED_AT)
+  expect(cards.get(boardKey(PLAN, REPAIR_CARD))?.stage).toBe("repair")
+  expect(cards.has(boardKey(PLAN, INTEGRATION_CARD))).toBe(false)
+  const live = runBoardView([{ ...rest, execution: "running" }], STARTED_AT)
+  expect(live.get(boardKey(PLAN, INTEGRATION_CARD))?.stage).toBe("gates")
 })

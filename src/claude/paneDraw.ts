@@ -67,6 +67,8 @@ const STAGE_COLORS: Readonly<Record<string, string>> = {
   setup: SUBTLE_COLOR,
   develop: "suggestion",
   architect: "claude",
+  fix: "claude",
+  repair: "claude",
   amend: "remember",
   gates: "planMode",
   review: "autoAccept",
@@ -81,6 +83,8 @@ const TRACK_STAGES = ["setup", "develop", "gates", "review", "land", "teardown"]
 const TRACK_STAGE_OF: Readonly<Record<string, (typeof TRACK_STAGES)[number]>> = {
   architect: "develop",
   amend: "develop",
+  fix: "develop",
+  repair: "develop",
 }
 
 /** The task groups the pane lists, in order, each with how it draws a row and the statuses it holds. */
@@ -164,7 +168,7 @@ function truncate(text: string, width: number): string {
 
 /** The tasks of `rows` whose status is one of `statuses`, in their order. */
 function tasksWith(rows: readonly PaneTask[], statuses: readonly PaneTaskStatus[]): PaneTask[] {
-  return rows.filter((task) => statuses.includes(task.status))
+  return rows.filter((task) => task.scope === undefined && statuses.includes(task.status))
 }
 
 /** How many tasks the tally counts in all. */

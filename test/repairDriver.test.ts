@@ -245,3 +245,29 @@ test("a repair architect's shell keeps the toolchains the repair's targets decla
     await repair.dispose()
   }
 })
+
+test("a host-driven repair reports each pass for the target's card", async () => {
+  const { root } = await repository()
+  const sessions = repairSessionHarness(root)
+  sessions.setWorker(() => Promise.resolve("not a report"))
+  const stages: string[] = []
+  const { signal } = new AbortController()
+  const repair = new RepairDriver({
+    api: {
+      ...sessions.api,
+      environment: () => Promise.resolve(),
+      clearEnvironment: () => Promise.resolve(),
+    },
+    root,
+    parentId: "conversation",
+    brief: "Repair the plan",
+    config: parseFactoryConfig(""),
+    models: { architect: "test/main#high" },
+    turns: { retries: 0, backoffMs: 0 },
+    requiredTargets: ["0001-plan"],
+    drivesStages: true,
+    reportStage: (stage, note) => stages.push(`${stage}: ${note}`),
+  })
+  await repair.advance("", signal)
+  expect(stages).toEqual(["repair: pass 1"])
+})

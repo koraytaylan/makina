@@ -38,6 +38,7 @@ function chatWorkflows(host: MakinaHost, log: Log) {
       modelExists: host.modelExists,
       toolCalling: toolCallingOf(host),
       drivesStages: host.drivesStages,
+      onTaskStage: host.onTaskStage,
     },
     tracking,
   )

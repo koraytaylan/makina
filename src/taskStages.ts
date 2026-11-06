@@ -26,6 +26,13 @@ function driveHostStages(driver: TaskDriver, signal: AbortSignal): Promise<TaskD
   })
 }
 
+/** The card of a run's integration, reported like a task of that name. */
+const INTEGRATION_CARD = "integration"
+/** The card of a plan's repair, reported like a task of that name. */
+const REPAIR_CARD = "repair"
+/** The cards a run has of its own, beside its tasks'. */
+const RUN_CARD_IDS: readonly string[] = [INTEGRATION_CARD, REPAIR_CARD]
+
 /** What a stage report says besides the stage itself. */
 type TaskStageDetail = Pick<TaskStageEvent, "note" | "model">
 
@@ -96,4 +103,12 @@ async function finishHostStages(context: TaskRunContext, outcome: TaskOutcome): 
 }
 
 export type { TaskStageDetail }
-export { announceHostStage, driveHostStages, finishHostStages, reportTaskStage }
+export {
+  announceHostStage,
+  driveHostStages,
+  finishHostStages,
+  INTEGRATION_CARD,
+  REPAIR_CARD,
+  RUN_CARD_IDS,
+  reportTaskStage,
+}

@@ -277,8 +277,11 @@ function headerRows(elements: ModElements, model: PaneModel, view: PaneView): Mo
   )
 }
 
-/** The task groups that hold any task, then the line counting the tasks left out. */
+/** The task groups that hold any task, then the line counting the tasks left out; the run's own cards lead. */
 function taskSections(elements: ModElements, model: PaneModel, view: PaneView): ModNode[] {
+  const runCards = model.tasks.rows
+    .filter((task) => task.scope !== undefined)
+    .map((task) => sectionBox(elements, task.id.toUpperCase(), 1, [taskCard(elements, task, view)]))
   const nodes = TASK_GROUPS.flatMap((group) => {
     const tasks = tasksWith(model.tasks.rows, group.statuses)
     if (tasks.length === 0) {
@@ -290,7 +293,7 @@ function taskSections(elements: ModElements, model: PaneModel, view: PaneView): 
   if (model.tasks.overflow !== undefined) {
     nodes.push(dimLine(elements, model.tasks.overflow))
   }
-  return nodes
+  return [...runCards, ...nodes]
 }
 
 /** A text section under its heading when it has rows or an empty text, else nothing. */

@@ -32,7 +32,14 @@ import {
   type PaneRunState,
   type PaneTask,
 } from "./paneModel.ts"
-import { liveTasks, paneText, rankedRows, tallyOf } from "./paneTasks.ts"
+import {
+  finishedTasks,
+  liveTasks,
+  paneText,
+  rankedRows,
+  runCardRows,
+  tallyOf,
+} from "./paneTasks.ts"
 import { type RunBoardView, runBoardView } from "./runBoard.ts"
 import { recentRunEvents } from "./runEvents.ts"
 
@@ -155,7 +162,11 @@ function headerText(
   plans: readonly DashboardPlan[],
   state: PaneRunState,
   planning: boolean,
+  repairing: boolean,
 ): string {
+  if (repairing && !plans.some((plan) => executionMayBeLive(plan.execution))) {
+    return `repairing; no run is live; ${countOf(plans.length, "plan")}.`
+  }
   if (state !== "error") {
     return summaryHeader(plans, planning)
   }
@@ -173,8 +184,13 @@ function paneRunState(
   plans: readonly DashboardPlan[],
   live: readonly DashboardPlan[],
   planning?: DirectPlanningPhase,
+  repairing = false,
 ): PaneRunState {
-  if (planningActive(planning) || live.some((plan) => plan.execution !== STOPPING_LABEL)) {
+  if (
+    repairing ||
+    planningActive(planning) ||
+    live.some((plan) => plan.execution !== STOPPING_LABEL)
+  ) {
     return "running"
   }
   if (live.length > 0) {
@@ -225,11 +241,17 @@ function fittedModel(
 /** The pane model of a checkout's loaded plans and the conversation's planning and run events. */
 function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras = {}): PaneModel {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution))
-  const tasks = liveTasks(live, extras.board)
+  let tasks = liveTasks(live, extras.board)
+  if (live.length === 0) {
+    tasks = finishedTasks(plans, extras.board)
+  }
+  const runCards = runCardRows(plans, extras.board)
   const events = [...(extras.events ?? [])].reverse().map((event) => paneText(event))
-  const state = paneRunState(plans, live, extras.planning)
+  const state = paneRunState(plans, live, extras.planning, runCards.length > 0)
   const fixed = {
-    header: paneText(headerText(plans, state, planningActive(extras.planning))),
+    header: paneText(
+      headerText(plans, state, planningActive(extras.planning), runCards.length > 0),
+    ),
     state,
     tally: tallyOf(tasks),
   }
@@ -242,7 +264,7 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
   return fittedModel(fixed, {
     runs: draft(live.map(runRow), MAX_PANE_ROWS, undefined, summaryOverflow("run")),
     planning: draft(planningRows(plans, extras.planning), MAX_PANE_ROWS, undefined, moreOverflow),
-    tasks: draft(rankedRows(tasks), MAX_PANE_TASK_ROWS, undefined, moreOverflow),
+    tasks: draft([...runCards, ...rankedRows(tasks)], MAX_PANE_TASK_ROWS, undefined, moreOverflow),
     plans: draft(atRest.map(planRow), MAX_PANE_ROWS, noPlans, summaryOverflow("plan")),
     events: draft(events, MAX_PANE_ROWS, undefined, moreOverflow),
   })

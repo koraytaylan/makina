@@ -8,6 +8,7 @@ import { runIntegrationGateSweep } from "./integrationGates.ts"
 import { checkedIntegrationVerdict } from "./integrationReviewPin.ts"
 import { protectedRecordBlock } from "./planAmendment.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Finding } from "./types.ts"
 
 /**
@@ -25,6 +26,10 @@ async function integrationReviewRound(options: IntegrationRoundOptions): Promise
     return sweep
   }
   const gatesOutput = sweep.map((result) => result.output).join("\n")
+  reportTaskStage(deps, INTEGRATION_CARD, "review", {
+    note: `round ${round}`,
+    model: deps.config.models.architect,
+  })
   const reviewed = await checkedIntegrationVerdict(options, gatesOutput)
   // Gates and the review already ran, so this round counts toward the budget.
   if (reviewed.kind === "stop") {
@@ -98,6 +103,10 @@ async function integrationFixPass(
     rejected += " by an incomplete review"
   }
   progress.lastDetail = `${rejected}; fix pass running`
+  reportTaskStage(deps, INTEGRATION_CARD, "fix", {
+    note: `round ${round}: ${blocking[0]?.title ?? rejected}`,
+    model: deps.config.models.architect,
+  })
   await saveCheckpoint(deps.root, checkpoint)
   const changed = await integrationFix(deps, { integrationWorktree, findings: blocking, round })
   let choice4: "committed changes" | "made no product change"

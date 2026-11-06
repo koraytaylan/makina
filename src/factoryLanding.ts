@@ -13,6 +13,7 @@ import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { type CleanupStep, runCleanupSteps, serializedWorktree } from "./gitWorktree.ts"
 import { integrationChecks } from "./planChecks.ts"
+import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Task } from "./types.ts"
 
 /**
@@ -92,6 +93,7 @@ async function landCompletedPlan(
   const { root, plan, config } = deps
   const { checkpoint, planBranch, integrationWorktree, runnable, skipped, statuses } = state
   const landingStarted = Date.now()
+  reportTaskStage(deps, INTEGRATION_CARD, "land")
   await publishProgress(deps, {
     stage: "landing",
     label: "landing plan",
@@ -157,6 +159,7 @@ async function cleanUpLandedPlan(
   integrationWorktree: string,
 ): Promise<void> {
   const { root } = deps
+  reportTaskStage(deps, INTEGRATION_CARD, "teardown")
   const steps: CleanupStep[] = [
     [
       "integration checkout removal",

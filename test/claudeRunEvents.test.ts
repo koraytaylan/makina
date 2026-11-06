@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
 import { readableEvent } from "../src/claude/runEvents.ts"
 
 test("the ring keeps what a person reads: no session id, role end, stage line, no-op gate or reply", () => {
-  expect(
-    readableEvent("Developer: 0101-a started on model (078c9be1-8970-4f4e-b4df-59a09b12d260)"),
-  ).toBe("Developer: 0101-a started on model")
+  expect(readableEvent(`Developer: 0101-a started on model (${randomUUID()})`)).toBe(
+    "Developer: 0101-a started on model",
+  )
   expect(readableEvent("A role finished.")).toBeUndefined()
   expect(readableEvent("Task roman: develop.")).toBeUndefined()
   expect(

@@ -44,6 +44,9 @@ const PANE_FIELD_CHARACTERS = 32
 const PANE_TASK_STATUSES = [...TASK_STATUSES, "unknown", "stopped"] as const
 type PaneTaskStatus = (typeof PANE_TASK_STATUSES)[number]
 
+/** The scope of a card that belongs to the run, not to one of its tasks. */
+const RUN_SCOPE = "run"
+
 /** The run state the pane's header names. */
 const PANE_RUN_STATES = ["idle", "running", "stopping", "error"] as const
 type PaneRunState = (typeof PANE_RUN_STATES)[number]
@@ -71,6 +74,8 @@ interface PaneTask {
   readonly model?: string
   /** The agent a press on the task's card opens. */
   readonly agentId?: string
+  /** Set on a card of the run itself, its integration or repair, which no task count includes. */
+  readonly scope?: typeof RUN_SCOPE
 }
 
 /** The task rows, running first, and the line that counts the tasks left out. */
@@ -122,6 +127,7 @@ const TASK_KEYS: ReadonlySet<string> = new Set([
   "note",
   "model",
   "agentId",
+  "scope",
 ])
 
 /** Whether a value is one line of pane text the model may carry. */
@@ -177,7 +183,8 @@ function parseTask(value: unknown): PaneTask | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, TASK_KEYS))) {
     return undefined
   }
-  const { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId } = value
+  const { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId, scope } =
+    value
   if (!isPaneTaskStatus(status) || typeof id !== "string" || id.length > PANE_FIELD_CHARACTERS) {
     return undefined
   }
@@ -190,12 +197,13 @@ function parseTask(value: unknown): PaneTask | undefined {
       isOptionalField(stageElapsed) &&
       isOptionalField(tokens) &&
       isOptionalField(model) &&
-      (agentId === undefined || isAgentId(agentId))
+      (agentId === undefined || isAgentId(agentId)) &&
+      (scope === undefined || scope === RUN_SCOPE)
     )
   ) {
     return undefined
   }
-  return { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId }
+  return { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId, scope }
 }
 
 /** Parses the task section, or refuses it when any row is refused or there are too many. */
@@ -285,4 +293,5 @@ export {
   PANE_TEXT_CHARACTERS,
   PANE_TITLE,
   parsePaneModel,
+  RUN_SCOPE,
 }

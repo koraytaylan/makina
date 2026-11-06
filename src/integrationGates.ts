@@ -16,6 +16,7 @@ import type { IntegrationReviewVerdict } from "./integrationReviewTypes.ts"
 import { integrationChecks } from "./planChecks.ts"
 import { formatDuration } from "./progress.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { INTEGRATION_CARD, reportTaskStage } from "./taskStages.ts"
 import type { Gate } from "./types.ts"
 
 /** Announce the gate count before the sweep and seed its activity snapshot. */
@@ -25,6 +26,7 @@ async function beginIntegrationGates(
   gates: Gate[],
   started: number,
 ): Promise<void> {
+  reportTaskStage(deps, INTEGRATION_CARD, "gates", { note: `round ${round}` })
   await publishProgress(deps, {
     stage: "gates",
     label: "integration gates",
@@ -119,6 +121,7 @@ async function announceGateStop(
   kind: GateStopKind,
 ): Promise<void> {
   const { round, failedGate, started } = sweep
+  reportTaskStage(deps, INTEGRATION_CARD, "fix", { note: `round ${round}: ${failedGate} failed` })
   await roleMilestone(
     deps.api,
     deps.invokingSessionID,

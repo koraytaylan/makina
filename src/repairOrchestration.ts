@@ -1,9 +1,11 @@
 /** The repair orchestrator's protocol and spawn notice, and the binding of its driver and coordinator loop. */
+import type { TaskStageEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import { repairPacket } from "./promptsRepair.ts"
 import { codeModeCallRule, ruleLine } from "./promptsRules.ts"
+import { repairStageReport } from "./repairCard.ts"
 import { RepairDriver } from "./repairDriver.ts"
 import { type AdmittedRun, type CoordinatedRun, checkoutOf } from "./repairRun.ts"
 import type { SessionApi } from "./sessions.ts"
@@ -72,6 +74,7 @@ interface RepairOrchestrationDeps {
   readonly modelExists: ReadinessModelLookup
   readonly toolCalling: ToolCalling
   readonly drivesStages?: true
+  readonly onTaskStage?: (event: TaskStageEvent) => void
 }
 
 /** Bind this run's host repair driver, its workers parented on `parentId`. */
@@ -113,6 +116,7 @@ function bindRepairDriver(
     toolchains: run.toolchains,
     tracking: run.tracking,
     drivesStages: deps.drivesStages,
+    reportStage: repairStageReport(deps, run),
   })
   run.driver = driver
   return { driver, packet, notice, brief, turns }

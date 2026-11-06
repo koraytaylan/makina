@@ -6,7 +6,7 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
-import { boardKey, runBoardView } from "../src/claude/runBoard.ts"
+import { boardKey, runBoardView, SCRIPTED_STAGE_HOLD_MS } from "../src/claude/runBoard.ts"
 import { IMPLEMENT_COMMAND_NAME, REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
@@ -119,7 +119,8 @@ test("/makina-implement lands a plan on the second host with no coordinator and 
       execution: "running",
       tasks: [dashboardTask({ id: FIRST_TASK })],
     })
-    const card = runBoardView([live], Date.now()).get(boardKey(PLAN_SLUG, FIRST_TASK))
+    const shown = Date.now() + SCRIPTED_STAGE_HOLD_MS
+    const card = runBoardView([live], shown).get(boardKey(PLAN_SLUG, FIRST_TASK))
     expect(card).toMatchObject({ status: "done", stage: "done" })
   } finally {
     await unload()
