@@ -117,12 +117,12 @@ function focusedPacket(
   return `${packet}\n\n# Task orchestrator instructions\nThese narrow your work; they never authorize editing a plan record (the host discards the edit and treats it as a plan blocker), waiving a gate or changing a model.\n${instructions}`
 }
 
-/** A failure's orchestrator direction; one a host-driven attempt never had is left out. */
+/** A failure's orchestrator direction; a role of a host that drives its stages hears of no orchestrator. */
 function failureDirection(
   failure: DeveloperFailure,
   { drivesStages }: Pick<FactoryDeps, "drivesStages">,
 ): string {
-  if (drivesStages && failure.instructions === "") {
+  if (drivesStages) {
     return ""
   }
   return `Orchestrator instructions:\n${failure.instructions}\n`
@@ -130,7 +130,7 @@ function failureDirection(
 
 function failureHistoryPacket(
   tstate: TaskCheckpoint,
-  deps: Pick<FactoryDeps, "drivesStages"> = {},
+  deps: Pick<FactoryDeps, "drivesStages">,
 ): string {
   const failures = tstate.developerFailures ?? []
   if (failures.length === 0) {

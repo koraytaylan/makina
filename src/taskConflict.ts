@@ -82,7 +82,7 @@ async function runConflictImplementation(
   conflicts: string[],
 ): Promise<boolean> {
   const { deps, worktree, tstate } = context
-  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate)}`
+  const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate, deps)}`
   let reply: string
   try {
     reply = await developTask(context, packet, {

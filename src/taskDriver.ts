@@ -39,7 +39,7 @@ function createTaskDriver(context: TaskRunContext): TaskDriver {
   return {
     initial: taskProgress(
       state,
-      `Task ready for its orchestrator.\n${failureHistoryPacket(context.tstate)}`,
+      `Task ready for its orchestrator.\n${failureHistoryPacket(context.tstate, context.deps)}`,
     ),
     advance: async (instructions, signal) => {
       context.deps = { ...context.deps, taskSignal: signal }

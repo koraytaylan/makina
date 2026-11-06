@@ -200,6 +200,28 @@ test(
 )
 
 test(
+  "a plan amendment and a task's failure report name no orchestrator direction with no coordinator",
+  async () => {
+    const blocked = () => planBlockerReport("Contract blocks it", ["Read it"], ["gate A vs B"])
+    const amendments: string[] = []
+    const run = await hostDriven("host-stages-amend-history", {
+      develop: blocked,
+      takeover: blocked,
+      amendment: ({ prompt }) => {
+        amendments.push(prompt)
+        return blocked()
+      },
+    })
+    const outcome = await run.h.run()
+    expect(outcome).toStartWith("failed:")
+    expect(outcome).not.toContain("Orchestrator instructions")
+    expect(amendments[0]).toContain("# Failed implementation history")
+    expect(amendments[0]).not.toContain("Orchestrator instructions")
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a failed host-driven task reports its stage once and publishes one failure milestone",
   async () => {
     const blocked = () => failedReport("Cannot be built", ["Tried"], ["proof: exit 1"])

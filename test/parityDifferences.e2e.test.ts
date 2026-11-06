@@ -15,7 +15,6 @@ import { SETTINGS_ROLES } from "../src/claude/settingsPane.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { readFactoryConfigText } from "../src/config.ts"
 import { MODEL_ROLES } from "../src/configModels.ts"
-import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { ROLE_LABELS } from "../src/modelPicker.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
@@ -35,7 +34,12 @@ import {
   SECOND_HOST,
 } from "./parityFixtures.ts"
 import { parityLifecycle } from "./parityHosts.ts"
-import { ORCHESTRATOR_MODEL, stageDrive } from "./parityStages.ts"
+import {
+  bareImplementNotices,
+  conflictRetry,
+  ORCHESTRATOR_MODEL,
+  stageDrive,
+} from "./parityStages.ts"
 import { makinaHost } from "./pluginHooks.ts"
 
 const { hostFor } = parityLifecycle()
@@ -173,6 +177,25 @@ function stageDriveDifference(): void {
   )
 }
 
+/** A role's failures: only a coordinator's roles quote it. */
+function roleFailureDifference(): void {
+  test(
+    "a retried role's history: OpenCode quotes the orchestrator; the second host names none",
+    async () => {
+      const opencode = await hostFor(OPENCODE, true)
+      const { host } = makinaHost(opencode.api, opencode.root)
+      const quoted = await conflictRetry("parity-history-coordinated", host.drivesStages)
+      expect(quoted.retry).toContain("Orchestrator instructions:\nResolve conflicts in bun.lock\n")
+
+      const second = createClaudeHost(engineConfig("/repo")).host
+      const driven = await conflictRetry("parity-history-driven", second.drivesStages)
+      expect(driven.retry).toContain("## Failure 1 (develop)\nWorker report and diagnosis:")
+      expect(driven.retry).not.toContain("Orchestrator instructions")
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 /** The task tool: OpenCode's coordinator calls it; the second host has no caller, so no tool. */
 function taskToolDifference(): void {
   test(
@@ -228,27 +251,7 @@ function bareImplementDifference(): void {
     "a bare implement: OpenCode answers its usage and starts nothing; the second host starts the one plan waiting and answers one line",
     async () => {
       const opencode = await hostFor(OPENCODE, true)
-      const notices: unknown[] = []
-      const noticing = {
-        ...opencode.api,
-        synthetic: (input: Parameters<NonNullable<typeof opencode.api.synthetic>>[0]) => {
-          notices.push(input)
-          return opencode.api.synthetic?.(input) ?? Promise.resolve()
-        },
-      }
-      const { host, commands } = makinaHost(noticing, opencode.root)
-      const unload = await withStateHome("parity-bare-implement-", () =>
-        startMakina(host, { log: noop }),
-      )
-      try {
-        await commands.get(IMPLEMENT_COMMAND_NAME)?.execute({
-          [SESSION_ID_FIELD]: MAIN_CHAT,
-          prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
-          delivery: "steer",
-        } as never)
-      } finally {
-        await unload()
-      }
+      const notices = await bareImplementNotices(opencode.api, opencode.root)
       expect(JSON.stringify(notices)).toContain(`Usage: /${IMPLEMENT_COMMAND_NAME} <plan-dir>`)
       expect(opencode.mainChat()).toEqual([])
 
@@ -288,6 +291,7 @@ describe("documented differences between the two hosts", () => {
   surfaceDifferences()
   commandDifferences()
   stageDriveDifference()
+  roleFailureDifference()
   taskToolDifference()
   orchestratorModelDifference()
   bareImplementDifference()

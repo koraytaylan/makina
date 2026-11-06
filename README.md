@@ -278,8 +278,9 @@ the role as `ok: false`.
 Developer failures, host gate failures, and review rejections share one task retry
 budget: `caps.developer_retries = 3` permits the initial implementation plus three
 fresh developer retries, without resetting the count when an intermediate check
-passes; each retry receives the complete accumulated reports, orchestrator
-instructions, and host evidence, retained in the checkpoint across resumes.
+passes; each retry receives the complete accumulated reports, any orchestrator
+instructions (OpenCode only: Claude Code runs no coordinator) and host evidence,
+retained in the checkpoint across resumes.
 Once exhausted, the task orchestrator advances to an editable architect child on
 `models.architect`, which must implement the task itself rather than offer advice
 or redelegate; gates and a fresh independent reviewer still must accept its work.

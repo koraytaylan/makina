@@ -97,11 +97,14 @@ test("a role packet names no orchestrator on a host that drives its stages, and 
   const driven = failureHistoryPacket(history(""), { drivesStages: true })
   expect(driven).toContain("## Failure 1 (gate)\nWorker report and diagnosis:\nreport\n")
   expect(driven).not.toContain("Orchestrator instructions")
-  // A resumed coordinator's direction is real history, whichever host reads it.
-  expect(failureHistoryPacket(history("focus"), { drivesStages: true })).toContain(
+  // The conflict path records the host's own direction, which no orchestrator gave.
+  expect(failureHistoryPacket(history("Resolve conflicts in a.ts"), { drivesStages: true })).toBe(
+    driven,
+  )
+  expect(failureHistoryPacket(history("focus"), {})).toContain(
     "Orchestrator instructions:\nfocus\n",
   )
-  expect(failureHistoryPacket(history(""))).toContain(
+  expect(failureHistoryPacket(history(""), {})).toContain(
     "Orchestrator instructions:\n\nWorker report and diagnosis:\n",
   )
 })

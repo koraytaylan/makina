@@ -66,7 +66,7 @@ async function escalateTaskBlocker(
   planBlocker = false,
 ): Promise<TaskProgress> {
   const { context } = state
-  const { tstate } = context
+  const { deps, tstate } = context
   recordDeveloperFailure(tstate, stage, evidence)
   if (implementationRole(context) === "architect") {
     if (planBlocker) {
@@ -80,7 +80,7 @@ async function escalateTaskBlocker(
   await enterTaskStage(state, "architect")
   return taskProgress(
     state,
-    `Architect resolution required: diagnose the blocker and implement a solution within the approved contract; do not amend requirements, waive gates, change pinned models or approve your own work.\n${failureHistoryPacket(tstate)}`,
+    `Architect resolution required: diagnose the blocker and implement a solution within the approved contract; do not amend requirements, waive gates, change pinned models or approve your own work.\n${failureHistoryPacket(tstate, deps)}`,
   )
 }
 
@@ -158,7 +158,7 @@ async function retryTaskImplementation(
     choice5 = "develop"
   }
   await enterTaskStage(state, choice5)
-  return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate)}`)
+  return taskProgress(state, `${decision}\n${failureHistoryPacket(tstate, deps)}`)
 }
 
 function developerBudgetExhausted(context: TaskRunContext): boolean {
@@ -188,14 +188,14 @@ async function retryArchitect(
     await enterTaskStage(state, "architect")
     return taskProgress(
       state,
-      `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the ${stage} failure; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
+      `Architect takeover correction ${tstate.architectCorrections}/${MAX_TAKEOVER_CORRECTIONS} after the ${stage} failure; retain architect implementation ownership.\n${failureHistoryPacket(tstate, deps)}`,
     )
   }
   await saveCheckpoint(deps.root, checkpoint)
   return terminalTaskProgress(
     await failTask(
       context,
-      `Architect takeover failed at ${stage}:\n${evidence}\n${failureHistoryPacket(tstate)}`,
+      `Architect takeover failed at ${stage}:\n${evidence}\n${failureHistoryPacket(tstate, deps)}`,
     ),
   )
 }
@@ -214,14 +214,14 @@ async function retryAssignedArchitect(
     return terminalTaskProgress(
       await failTask(
         context,
-        `Assigned architect retry budget exhausted:\n${evidence}\n${failureHistoryPacket(tstate)}`,
+        `Assigned architect retry budget exhausted:\n${evidence}\n${failureHistoryPacket(tstate, deps)}`,
       ),
     )
   }
   await enterTaskStage(state, "architect")
   return taskProgress(
     state,
-    `Assigned architect correction ${tstate.developerFailureCount}/${deps.config.developerRetries}; retain architect implementation ownership.\n${failureHistoryPacket(tstate)}`,
+    `Assigned architect correction ${tstate.developerFailureCount}/${deps.config.developerRetries}; retain architect implementation ownership.\n${failureHistoryPacket(tstate, deps)}`,
   )
 }
 
