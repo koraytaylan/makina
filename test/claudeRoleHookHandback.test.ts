@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { hookResponse } from "../src/claude/roleHook.ts"
+import { HOOK_ABSTAINS } from "../src/claude/roleSettings.ts"
 import { HANDBACK_TOOL } from "../src/claude/roleWire.ts"
 import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import {
@@ -53,7 +54,7 @@ test("only the exact hand-back name abstains: any near spelling is an unknown to
 test("the hook program says nothing and exits 0 for the hand-back, and writes every other answer as JSON", async () => {
   const f = await fixture(implementingArchitectRules())
   const handback = await runHookProgram(stdin(HANDBACK_TOOL, { text: "done" }, f.checkout))
-  expect(handback).toEqual({ code: 0, stdout: "" })
+  expect(handback).toEqual({ code: 0, stdout: HOOK_ABSTAINS })
   const denied = await runHookProgram(JSON.stringify({ [TOOL_NAME]: "Read" }))
   expect(denied.code).toBe(0)
   expect(verdictOf(JSON.parse(denied.stdout)).decision).toBe("deny")

@@ -10,7 +10,7 @@ import {
   roleIdOfDescription,
 } from "../claude-guard/hooks/guardSupport.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
-import { HOOK_FAILURE_EXIT } from "../src/claude/roleAgentSpec.ts"
+import { HOOK_NO_VERDICT } from "../src/claude/roleAgentSpec.ts"
 import { RULES_FILE } from "../src/claude/roleProcessStateFiles.ts"
 import { rulesFileDigest } from "../src/claude/roleRules.ts"
 import { errorMessage } from "../src/errorMessage.ts"
@@ -73,7 +73,7 @@ test("a first prompt writes the role's state, registers its type and spawns it u
   const type = h.mod.types.get(agent.type)
   expect(type?.omitClaudeMd).toBe(true)
   expect(type?.tools).toContain("Read")
-  expect(JSON.stringify(type?.hooks)).toContain(HOOK_FAILURE_EXIT)
+  expect(JSON.stringify(type?.hooks)).toContain(HOOK_NO_VERDICT)
 })
 
 test("a spawned agent is bound to its role with the digest of the rules file on disk", async () => {

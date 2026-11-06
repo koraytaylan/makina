@@ -9,6 +9,7 @@ import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
 import { ROLE_RECORD_FILE, type RoleAgentRecord } from "../../claude-guard/hooks/guardSupport.ts"
 import { asRefusal } from "../errorMessage.ts"
+import { shellQuote } from "../execution.ts"
 import { CLAUDE_CONFIG_DIR_KEY, HOME_KEY } from "../externalKeys.ts"
 import { readBoundedStateFile } from "../fsBoundedRead.ts"
 import { canonicalPath } from "../fsCanonicalPath.ts"
@@ -19,7 +20,12 @@ import { sha256Hex } from "../sha256.ts"
 import type { PermissionRule } from "../types.ts"
 import { roleAgentTools } from "./roleAgentTools.ts"
 import type { ClaudePin } from "./roleContract.ts"
-import { codeRootBunCommand, enforcementHooks, HOOK_PROGRAM } from "./roleSettings.ts"
+import {
+  codeRootBunCommand,
+  enforcementHooks,
+  HOOK_ABSTAINS,
+  HOOK_PROGRAM,
+} from "./roleSettings.ts"
 import type { RoleAgentSpec } from "./roleWire.ts"
 
 /** The generic system prompt of a role; everything specific comes in the packet that is its first turn. */
@@ -39,8 +45,9 @@ const ROLE_TYPE_DESCRIPTION = "Makina role"
  * unanswered call still goes to the classifier, so the hook's answer on every call is what holds.
  */
 const ROLE_PERMISSION_MODE = "dontAsk"
-/** Spelled after the hook command so a crash or a missing Bun refuses too; a spec hook's plain failure is no refusal. */
-const HOOK_FAILURE_EXIT = "|| exit 2"
+/** How every verdict of a role's hook opens, so a hook that says nothing it should is told apart. */
+const HOOK_VERDICT_OPENING = '{"hookSpecificOutput":'
+const HOOK_NO_VERDICT = "refused: the role hook gave no verdict"
 
 /** The person's own instruction file in Claude Code's configuration directory. */
 const USER_INSTRUCTIONS_FILE = "CLAUDE.md"
@@ -50,9 +57,20 @@ const MAX_USER_INSTRUCTIONS_BYTES = 262_144
 /** Where a type's definition is written, under the role state root. */
 const ROLE_TYPES_DIRECTORY = "agent-types"
 
+/**
+ * `command` with every answer that is not a verdict turned into a refusal. A spec hook's plain failure
+ * is no refusal, and an exit 0 with no JSON reads as no opinion, which runs the call raw under bypass:
+ * only exit 2 stops it, whether the hook crashed, Bun is missing, or it printed nothing of use.
+ */
+function refusingHookCommand(command: string): string {
+  const verdicts = `${shellQuote(HOOK_ABSTAINS)}|${shellQuote(HOOK_VERDICT_OPENING)}*'}'`
+  const refuse = `echo ${shellQuote(HOOK_NO_VERDICT)} >&2; exit 2`
+  return `out=$(${command}) || { ${refuse}; }; case "$out" in ${verdicts}) printf '%s' "$out";; *) ${refuse};; esac`
+}
+
 /** The shell command that runs a role's hook. */
 function roleHookCommand(): string {
-  return `${codeRootBunCommand(HOOK_PROGRAM)} ${HOOK_FAILURE_EXIT}`
+  return refusingHookCommand(codeRootBunCommand(HOOK_PROGRAM))
 }
 
 /** A role's whole system prompt: the generic text, then the person's own instructions when they have any. */
@@ -123,9 +141,10 @@ function writeRoleAgentRecord(stateDir: string, record: RoleAgentRecord): Promis
 }
 
 export {
-  HOOK_FAILURE_EXIT,
+  HOOK_NO_VERDICT,
   MAX_USER_INSTRUCTIONS_BYTES,
   readUserInstructions,
+  refusingHookCommand,
   roleAgentSpec,
   roleSystemPrompt,
   USER_INSTRUCTIONS_FILE,

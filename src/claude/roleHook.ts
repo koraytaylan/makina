@@ -37,7 +37,7 @@ import {
   type RoleRulesFile,
   ruleVerdict,
 } from "./roleRules.ts"
-import { HOOK_EVENT } from "./roleSettings.ts"
+import { HOOK_ABSTAINS, HOOK_EVENT } from "./roleSettings.ts"
 import { protectedShellRefusal } from "./roleShellAccess.ts"
 import { HANDBACK_TOOL } from "./roleWire.ts"
 
@@ -246,7 +246,7 @@ async function judgeToolCall(
 }
 
 /**
- * The hook's stdout for one stdin payload, or undefined when it gives no answer (HANDBACK_TOOL). Every
+ * The hook's verdict for one stdin payload, or undefined when it abstains (HANDBACK_TOOL). Every
  * failure, including an unreadable rules file or binding, is answered as a deny whose reason names it,
  * never thrown.
  */
@@ -292,9 +292,11 @@ async function answerStdin(): Promise<void> {
       }),
     (error: unknown) => hookOutput(refuse(errorMessage(error))),
   )
-  if (response !== undefined) {
-    process.stdout.write(JSON.stringify(response))
+  if (response === undefined) {
+    process.stdout.write(HOOK_ABSTAINS)
+    return
   }
+  process.stdout.write(JSON.stringify(response))
 }
 
 if (import.meta.main) {

@@ -35,6 +35,8 @@ import {
  * otherwise let the call through, so the hook is registered with `onFailure: "block"`.
  */
 const HOOK_TIMEOUT_SECONDS = 30
+/** What a role's hook answers when it abstains, as it does for the hand-back tool. */
+const HOOK_ABSTAINS = "{}"
 
 /**
  * Claude Code's hard wall-clock limit on one call of a Makina tool, in milliseconds: a week. Its
@@ -204,6 +206,7 @@ export {
   canonicalRolePath,
   codeRootBunCommand,
   enforcementHooks,
+  HOOK_ABSTAINS,
   HOOK_EVENT,
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,

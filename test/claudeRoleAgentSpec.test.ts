@@ -3,9 +3,10 @@ import { mkdir, readFile, stat, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { parseRoleAgentRecord, ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
 import {
-  HOOK_FAILURE_EXIT,
+  HOOK_NO_VERDICT,
   MAX_USER_INSTRUCTIONS_BYTES,
   readUserInstructions,
+  refusingHookCommand,
   roleAgentSpec,
   roleSystemPrompt,
   USER_INSTRUCTIONS_FILE,
@@ -19,6 +20,7 @@ import {
 } from "../src/claude/roleSettings.ts"
 import { isRoleAgentSpec } from "../src/claude/roleWire.ts"
 import { asRefusal } from "../src/errorMessage.ts"
+import { shellQuote } from "../src/execution.ts"
 import { CLAUDE_CONFIG_DIR_KEY, HOME_KEY } from "../src/externalKeys.ts"
 import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import { PERMISSION_MODULUS, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
@@ -36,8 +38,8 @@ const PIN = { model: "sonnet", effort: "medium" } as const
 const LAWS = "The user's own laws."
 /** A type's name: its prefix and eight hex digits of its content's digest. */
 const TYPE_NAME = /^r-[0-9a-f]{8}$/u
-/** The tail of a hook command that turns every failure into a refusal. */
-const COMMAND_TAIL = new RegExp(`roleHook\\.ts' ${HOOK_FAILURE_EXIT.replaceAll("|", "\\|")}$`, "u")
+/** The exit status Claude Code reads as a refusal from a spec hook. */
+const REFUSED = 2
 
 test("one role's type is named by its content, the same content the same name", () => {
   const first = roleAgentSpec(readOnlyArchitectRules(), PIN, LAWS)
@@ -76,7 +78,7 @@ test("a type's hook runs for every tool, refuses on a crash and on a hang", () =
       hooks: [
         {
           type: "command",
-          command: expect.stringMatching(COMMAND_TAIL),
+          command: expect.stringContaining(HOOK_NO_VERDICT),
           timeout: HOOK_TIMEOUT_SECONDS,
           onFailure: HOOK_FAILURE_BLOCKS,
         },
@@ -137,4 +139,28 @@ test("a type's definition and a role's record are private files the mod and the 
   await writeRoleAgentRecord(root, record)
   const text = await readFileText(join(root, ROLE_RECORD_FILE))
   expect(parseRoleAgentRecord(text)).toEqual(record)
+})
+
+test.each([
+  ["a crash", "exit 1"],
+  ["a missing program", "/nonexistent/program"],
+  ["a kill", "kill -9 $$"],
+  ["silence", "exit 0"],
+  ["text that is no verdict", "printf 'not json'"],
+  ["a verdict cut short", `printf '{"hookSpecificOutput":{'`],
+])("a role's hook command refuses on %s", (_, command) => {
+  const run = Bun.spawnSync(["sh", "-c", refusingHookCommand(`sh -c ${shellQuote(command)}`)], {
+    stderr: "pipe",
+  })
+  expect(run.exitCode).toBe(REFUSED)
+  expect(run.stderr.toString()).toContain(HOOK_NO_VERDICT)
+})
+
+test.each([
+  ["an abstention", "{}"],
+  ["a verdict", '{"hookSpecificOutput":{"permissionDecision":"allow"}}'],
+])("a role's hook command passes %s through unchanged", (_, answer) => {
+  const run = Bun.spawnSync(["sh", "-c", refusingHookCommand(`printf %s ${shellQuote(answer)}`)])
+  expect(run.exitCode).toBe(0)
+  expect(run.stdout.toString()).toBe(answer)
 })
