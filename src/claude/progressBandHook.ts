@@ -15,6 +15,8 @@ const PROGRESS_BAND_REGISTRY_NAME = "claudeProgressBand"
 /** The band state holder: the registry keeps it across reloads, so a reloaded module still draws the band. */
 interface BandHolder {
   state: BandReading | undefined
+  /** The dashboard pane is on screen, and says all the band would; the band then draws nothing. */
+  paneShown?: boolean
 }
 
 /** The engine's answer to one /makina request: whether it answered, and its text or refusal. */
@@ -63,8 +65,9 @@ async function refreshProgressBand(askEngine: AskEngine): Promise<void> {
  */
 function registerProgressBand(on: ModOn): void {
   on("ui.render", { component: "AbovePrompt" }, ($, e, next) => {
-    const tree = progressBandTree($.ui.resolve(e), progressBandHolder().state)
-    if (tree === undefined) {
+    const { state, paneShown } = progressBandHolder()
+    const tree = progressBandTree($.ui.resolve(e), state)
+    if (tree === undefined || paneShown === true) {
       return next(e)
     }
     return Promise.resolve(tree)

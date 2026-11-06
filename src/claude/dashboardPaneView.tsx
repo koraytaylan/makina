@@ -45,6 +45,8 @@ type PaneState = PaneModel | string | undefined
 interface PaneView {
   readonly frame: number
   readonly columns: number
+  /** The rows of a docked body, which the footer sits at the bottom of; an inline frame fits the tree. */
+  readonly rows?: number
   readonly openAgent?: (task: PaneTask) => void
 }
 
@@ -335,8 +337,9 @@ function dashboardPaneTree(
   const running = tasksWith(state.tasks.rows, ["in_progress", "in_review"])
   const pressable = running.some((task) => task.agentId !== undefined)
   return (
-    <Box flexDirection="column">
+    <Box flexDirection="column" minHeight={view.rows}>
       {nodes}
+      <Box flexGrow={1} />
       <Box marginTop={1}>
         <Text dimColor={true} italic={true}>
           {(pressable && `${PRESS_HINT_TEXT} · ${FOOTER_TEXT}`) || FOOTER_TEXT}

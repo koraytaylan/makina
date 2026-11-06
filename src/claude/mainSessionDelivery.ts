@@ -6,6 +6,7 @@
  * wire stay as they are.
  */
 
+import { countOf } from "../countText.ts"
 import { excerpt } from "../excerpt.ts"
 import { framedKind, OUTCOME_METADATA_KEY, unframed } from "../sessionActivity.ts"
 import { encodedByteLength } from "./bridgeGuards.ts"
@@ -36,6 +37,32 @@ function fitPayloadText(kind: TextPayloadKind, text: string): string {
   return fitted
 }
 
+/** A plan's report heading; the summary's outcome line names the plan and leads the toast. */
+const REPORT_HEADING = /^Makina factory report for [^\n]*:\n/u
+/** The product's name opening a line the mod already prefixes with it. */
+const PRODUCT_OPENING = /^Makina (?:factory )?/u
+/** A count and the word the core spells with `(s)`, as `2/3 task(s)` or `1 round(s)`. */
+const COUNTED_WORD = /(\d+)(?:\/(\d+))? (\w+)\(s\)/gu
+/** A word spelled with `(s)` and no count, which names several. */
+const UNCOUNTED_WORD = /(\w+)\(s\)/gu
+
+/** One counted word without its `(s)`; of `2/3 task(s)`, the total is what the word counts. */
+function plainCount(_: string, count: string, total: string | undefined, word: string): string {
+  if (total !== undefined) {
+    return countOf(Number(total), word).replace(total, `${count}/${total}`)
+  }
+  return countOf(Number(count), word)
+}
+
+/** The core's report as a summary reads: no heading or repeated product name, and plain plurals. */
+function readableSummary(text: string): string {
+  return text
+    .replace(REPORT_HEADING, "")
+    .replace(PRODUCT_OPENING, "")
+    .replace(COUNTED_WORD, plainCount)
+    .replace(UNCOUNTED_WORD, "$1s")
+}
+
 /**
  * Routes one prompt to the main session: a framed final report becomes a summary of its body, and
  * the mod shows it without a model turn; any other prompt is submitted, starting a turn when the
@@ -44,7 +71,7 @@ function fitPayloadText(kind: TextPayloadKind, text: string): string {
 function deliverMainPrompt(text: string, publish: PublishToMod): void {
   if (framedKind(text) === "report") {
     publish(
-      { kind: "summary", text: fitPayloadText("summary", unframed(text)) },
+      { kind: "summary", text: fitPayloadText("summary", readableSummary(unframed(text))) },
       "the final report",
     )
     return
@@ -68,7 +95,8 @@ function deliverNotice(
   const shown = input.description ?? unframed(input.text)
   recordRunEvent(shown)
   if (input.metadata?.[OUTCOME_METADATA_KEY] === true) {
-    publish({ kind: "summary", text: fitPayloadText("summary", shown) }, "the outcome")
+    const summary = fitPayloadText("summary", readableSummary(shown))
+    publish({ kind: "summary", text: summary }, "the outcome")
     return
   }
   if (framedKind(input.text) === "activity") {
@@ -79,4 +107,4 @@ function deliverNotice(
 }
 
 export type { PublishToMod }
-export { deliverMainPrompt, deliverNotice }
+export { deliverMainPrompt, deliverNotice, readableSummary }

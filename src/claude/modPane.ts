@@ -22,6 +22,7 @@ import {
   type PaneTask,
   parsePaneModel,
 } from "./paneModel.ts"
+import { progressBandHolder } from "./progressBandHook.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
 /** Registry name of the pane state the dashboard render hook draws, shared by the command and the refresh tick. */
@@ -115,6 +116,7 @@ function logPaneFailure($: ModHookContext, text: string): void {
 async function refreshOpenPane($: ModHookContext, signal: AbortSignal): Promise<void> {
   try {
     const pane = (await $.ui.panes()).find((listed) => listed.id === PANE_ID)
+    progressBandHolder().paneShown = pane?.isPlaced === true
     if (pane === undefined || !pane.isPlaced || signal.aborted) {
       return
     }
@@ -203,6 +205,15 @@ function paneColumns(e: ModUiRender): number {
   return DEFAULT_PANE_COLUMNS
 }
 
+/** The rows of a docked pane's body, or undefined when the surface does not say or the frame fits the tree. */
+function dockedRows(e: ModUiRender): number | undefined {
+  const rows = e.props?.scroll?.bodyRows
+  if (e.props?.placement === "dock" && typeof rows === "number" && Number.isFinite(rows)) {
+    return rows
+  }
+  return undefined
+}
+
 /**
  * Registers the render hook that draws the dashboard pane and the settings panel; every other pane
  * passes through to the hooks beneath.
@@ -220,6 +231,7 @@ function registerDashboardPane(on: ModOn): void {
       dashboardPaneTree($.ui.resolve(e), state, {
         frame,
         columns: paneColumns(e),
+        rows: dockedRows(e),
         openAgent: (task) => openTaskAgent($, task),
       }),
     )

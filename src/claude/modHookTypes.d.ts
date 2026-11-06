@@ -63,3 +63,10 @@ export type {
   ModStreamEvent,
   ModStreamHandler,
 }
+
+/** What a Pane's render knows of its seat: `bodyColumns` cells across, and the rows of its room. */
+export interface ModPaneProps {
+  readonly bodyColumns?: unknown
+  readonly placement?: unknown
+  readonly scroll?: { readonly bodyRows?: unknown }
+}

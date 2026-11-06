@@ -85,7 +85,7 @@ interface ModUiRender {
   readonly component: string
   readonly requestId: string
   /** The component's read-only props; a Pane's `bodyColumns` is the cells across its body. */
-  readonly props?: { readonly bodyColumns?: unknown }
+  readonly props?: import("./modHookTypes.js").ModPaneProps
 }
 
 /** turn.step input: the model and effort the step runs at, as Claude reports them, and the subagent it runs in, absent on the main loop. */

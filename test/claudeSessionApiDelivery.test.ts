@@ -67,11 +67,11 @@ test("a notice records a run event and is shown as a notice", async () => {
 
 test("an outcome notice records a run event and is shown as a summary, not a notice", async () => {
   const { h, api } = await boundSession(scratch)
-  await notifier(api, MAIN_SESSION).outcome("Approved plans/widget: squash-merged 1 plan(s)")
+  await notifier(api, MAIN_SESSION).outcome("Approved plans/widget: squash-merged 1 plan")
   expect(h.published).toEqual([
-    { kind: "summary", text: "Approved plans/widget: squash-merged 1 plan(s)" },
+    { kind: "summary", text: "Approved plans/widget: squash-merged 1 plan" },
   ])
-  expect(recentRunEvents()).toEqual(["Approved plans/widget: squash-merged 1 plan(s)"])
+  expect(recentRunEvents()).toEqual(["Approved plans/widget: squash-merged 1 plan"])
 })
 
 test("the run event ring keeps only the newest events, each bounded", async () => {
