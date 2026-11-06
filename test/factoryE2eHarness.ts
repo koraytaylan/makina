@@ -136,6 +136,8 @@ export async function harness(
   const config: FactoryConfig = parseFactoryConfig(
     await Bun.file(join(root, ".makina", "factory.toml")).text(),
   )
+  // A role session's retry delays are real sleeps; the count of retries is what a run proves.
+  config.agentRetryBackoffMs = 1
   const plan = await loadPlan(join(root, "docs", "plans", "0001-add-math-module"))
   plan.relPath = join("docs", "plans", "0001-add-math-module")
   options.editPlan?.(plan)

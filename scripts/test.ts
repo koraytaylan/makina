@@ -1,3 +1,4 @@
+import { availableParallelism } from "node:os"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 
@@ -21,8 +22,10 @@ async function tee(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStream)
 // Run the interpreter executing this script rather than whichever `bun` PATH
 // resolves first. `--coverage` stays explicit although bunfig.toml enables
 // coverage too: without it, removing that setting would drop the summary and
-// silently disable the threshold below.
-const proc = Bun.spawn([process.execPath, "test", "--coverage"], {
+// silently disable the threshold below. Workers keep their modules across files, so a file pays for
+// its tests and not for loading the whole source tree again.
+const parallel = `--parallel=${availableParallelism()}`
+const proc = Bun.spawn([process.execPath, "test", "--coverage", parallel, "--no-isolate"], {
   cwd: fileURLToPath(new URL("..", import.meta.url)),
   stdout: "pipe",
   stderr: "pipe",

@@ -24,3 +24,10 @@ for (const name of readdirSync(cache)) {
   }
 }
 Bun.env.XDG_STATE_HOME = mkdtempSync(join(cache, "run-"))
+// The developer's own Git hooks and templates are no part of what a fixture proves, and they start
+// a process for every commit of the thousands the suite makes.
+Bun.env.GIT_CONFIG_GLOBAL = "/dev/null"
+Bun.env.GIT_CONFIG_NOSYSTEM = "1"
+Bun.env.GIT_CONFIG_COUNT = "1"
+Bun.env.GIT_CONFIG_KEY_0 = "maintenance.auto"
+Bun.env.GIT_CONFIG_VALUE_0 = "false"

@@ -1,7 +1,7 @@
 import { createHash, type Hash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
-import { git, gitOk } from "./git.ts"
+import { gitOk } from "./git.ts"
 import { currentBranch, revParse, tryRepositoryRoot } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
@@ -27,13 +27,25 @@ const DIRTY_STREAMS = [
   [...SNAPSHOT_DIFF, "HEAD"],
   [...SNAPSHOT_DIFF, "--cached", "HEAD"],
 ]
-const SNAPSHOT_STREAMS = [
-  ["branch", "--show-current"],
-  [...SNAPSHOT_DIFF, "HEAD"],
-  [...SNAPSHOT_DIFF, "--cached"],
-  [...SNAPSHOT_DIFF],
-  ["status", "--porcelain", "-z"],
+/**
+ * One Git process's whole view of a checkout: HEAD, branch and any change at all, which no `status.*`
+ * setting can narrow.
+ */
+const SNAPSHOT_SUMMARY = [
+  "status",
+  "--porcelain=v2",
+  "--branch",
+  "-z",
+  "--untracked-files=normal",
+  "--ignore-submodules=none",
 ]
+const SUMMARY_HEADER_PREFIX = "# "
+const UNBORN_SUMMARY = "# branch.oid (initial)"
+const UNTRACKED_SUMMARY_PREFIX = "? "
+const IGNORED_SUMMARY_PREFIX = "! "
+/** In a summary's tracked change `1 XY ...`, the offset of X, the index's column, and its unchanged mark. */
+const STAGED_COLUMN = 2
+const UNCHANGED_COLUMN = "."
 // A repository without commits still has an index and working tree to protect.
 const UNBORN_STREAMS = [
   ["branch", "--show-current"],
@@ -65,27 +77,57 @@ function frameRepository(hash: Hash, directory: string): Promise<void> {
 }
 
 async function snapshotRepository(hash: Hash, directory: string, depth: number): Promise<void> {
-  const head = await git(directory, ["rev-parse", "--verify", "--quiet", "HEAD"])
-  if (head.code !== 0 && depth === 0) {
-    throw new Error(`checkout has no HEAD commit: ${directory}`)
+  const records = (await gitOk(directory, SNAPSHOT_SUMMARY)).split("\0").filter(Boolean)
+  if (records.includes(UNBORN_SUMMARY)) {
+    if (depth === 0) {
+      throw new Error(`checkout has no HEAD commit: ${directory}`)
+    }
+    await snapshotUnborn(hash, directory, depth)
+    return
   }
-  const born = head.code === 0
-  let choice: string[][]
-  if (born) {
-    choice = SNAPSHOT_STREAMS
-  } else {
-    choice = UNBORN_STREAMS
-  }
-  const streams = await Promise.all(choice.map((args) => gitOk(directory, args)))
-  let headOutput = "unborn"
-  if (born) {
-    headOutput = head.stdout
-  }
-  for (const output of [headOutput, ...streams]) {
+  const changes = records.filter((record) => !record.startsWith(SUMMARY_HEADER_PREFIX))
+  const [headDiff, indexDiff] = await Promise.all([
+    diffWhen(changes.length > 0, directory, "HEAD"),
+    diffWhen(changes.some(isStagedChange), directory, "--cached"),
+  ])
+  for (const output of [...records, "", headDiff, indexDiff]) {
     frameRecord(hash, output)
   }
-  // A nested repository's records follow its own entry's record.
-  await frameUntrackedEntries(hash, directory, async (path, entry) => {
+  if (changes.some((record) => record.startsWith(UNTRACKED_SUMMARY_PREFIX))) {
+    await frameRepositoryUntracked(hash, directory, depth)
+    return
+  }
+  frameRecord(hash, "0")
+}
+
+/** One diff stream, or the empty text Git would answer when the summary shows it has no change. */
+async function diffWhen(changed: boolean, directory: string, against: string): Promise<string> {
+  if (!changed) {
+    return ""
+  }
+  return await gitOk(directory, [...SNAPSHOT_DIFF, against])
+}
+
+/** Whether a status summary's change touches the index: a tracked entry staged in its first column, or any rename or conflict. */
+function isStagedChange(record: string): boolean {
+  if (record.startsWith(UNTRACKED_SUMMARY_PREFIX) || record.startsWith(IGNORED_SUMMARY_PREFIX)) {
+    return false
+  }
+  return record.charAt(STAGED_COLUMN) !== UNCHANGED_COLUMN
+}
+
+/** The records of a nested repository without commits: it still has an index and a tree to protect. */
+async function snapshotUnborn(hash: Hash, directory: string, depth: number): Promise<void> {
+  const streams = await Promise.all(UNBORN_STREAMS.map((args) => gitOk(directory, args)))
+  for (const output of ["unborn", ...streams]) {
+    frameRecord(hash, output)
+  }
+  await frameRepositoryUntracked(hash, directory, depth)
+}
+
+/** Frame a repository's untracked entries, a nested repository's records following its own entry's. */
+function frameRepositoryUntracked(hash: Hash, directory: string, depth: number): Promise<void> {
+  return frameUntrackedEntries(hash, directory, async (path, entry) => {
     if (entry.kind === "directory") {
       await snapshotNested(hash, join(directory, path), depth + 1)
     }

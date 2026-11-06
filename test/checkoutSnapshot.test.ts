@@ -3,6 +3,7 @@ import { createHash } from "node:crypto"
 import { lstat, readFile, rename, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
+  checkoutSnapshot,
   checkoutState,
   frameUntrackedEntries,
   restoreCheckout,
@@ -20,6 +21,8 @@ import {
 import { registerCheckoutFixtures } from "./checkoutSnapshotFixtures.ts"
 
 const { repository } = registerCheckoutFixtures()
+/** The six checkout states the snapshot test tells apart. */
+const UNIQUE_SNAPSHOTS = 6
 
 /** Commit an edit, leave an untracked file and ignored output behind. */
 async function mutate(root: string): Promise<void> {
@@ -161,4 +164,23 @@ test("a refusing visitor aborts frameUntrackedEntries after framing the refused 
     frameRecord(expected, JSON.stringify(entry))
   }
   expect(hash.digest("hex")).toBe(expected.digest("hex"))
+})
+
+test("a snapshot tells staged from unstaged, sees untracked bytes and returns once restored", async () => {
+  const root = await repository()
+  const clean = await checkoutSnapshot(root)
+  expect(await checkoutSnapshot(root)).toBe(clean)
+  await writeFile(join(root, "input"), "changed\n")
+  const unstaged = await checkoutSnapshot(root)
+  await gitOk(root, ["add", "input"])
+  const staged = await checkoutSnapshot(root)
+  await writeFile(join(root, "input"), "changed again\n")
+  const both = await checkoutSnapshot(root)
+  await gitOk(root, ["reset", "-q", "--hard"])
+  expect(await checkoutSnapshot(root)).toBe(clean)
+  await writeFile(join(root, "new.txt"), "one\n")
+  const untracked = await checkoutSnapshot(root)
+  await writeFile(join(root, "new.txt"), "two\n")
+  const edited = await checkoutSnapshot(root)
+  expect(new Set([clean, unstaged, staged, both, untracked, edited]).size).toBe(UNIQUE_SNAPSHOTS)
 })
