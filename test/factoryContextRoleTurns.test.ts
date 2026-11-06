@@ -56,9 +56,13 @@ test("read-only architects keep verification authority but every side effect is 
 test("implementing architects keep edit authority but never start nested lifecycle runs", () => {
   expect(implementingArchitectRules()).toEqual([
     { action: "*", resource: "*", effect: "allow" },
-    ...["makina_implement", "makina_repair", "makina_repair_feedback", "makina_plan"].map(
-      (action) => ({ action, resource: "*", effect: "deny" as const }),
-    ),
+    ...[
+      "makina_task",
+      "makina_implement",
+      "makina_repair",
+      "makina_repair_feedback",
+      "makina_plan",
+    ].map((action) => ({ action, resource: "*", effect: "deny" as const })),
     { action: "external_directory", resource: "*", effect: "deny" },
   ])
 })
