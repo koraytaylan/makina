@@ -25,6 +25,8 @@ interface RoleAgentTiming {
   readonly spawnWaitMs: number
   /** How often a spawn at the limit looks for a free slot. */
   readonly slotPollMs: number
+  /** How often a role retries while a person's stop of the session holds. */
+  readonly stoppedPollMs: number
   /** How long a request waits for the mod's answer. */
   readonly requestMs: number
   /** How often the host's list is read for a turn whose end was lost; two looks in a row must agree. */
@@ -41,6 +43,7 @@ const ROLE_AGENT_TIMING: RoleAgentTiming = {
   admissionWindowMs: ADMISSION_START_WAIT_MS,
   spawnWaitMs: 1_800_000,
   slotPollMs: 1000,
+  stoppedPollMs: 2000,
   requestMs: 60_000,
   probeMs: 30_000,
   stopSettleMs: 2000,
@@ -80,6 +83,8 @@ interface AgentState {
   readonly spawnInOrder: ReturnType<typeof createSerializer>
   /** Proves the host build before a first spawn. */
   prove: ReturnType<typeof createHostProof>
+  /** The person was told a stop of the session is holding roles back. */
+  pausedNotice: boolean
   watch: ReturnType<typeof setInterval> | undefined
   probing: boolean
 }

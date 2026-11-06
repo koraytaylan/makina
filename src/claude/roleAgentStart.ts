@@ -7,6 +7,7 @@
 
 import { rm } from "node:fs/promises"
 import { roleSpawnDescription } from "../../claude-guard/hooks/guardSupport.ts"
+import { PRODUCT_NAME } from "../commandText.ts"
 import { failAfterCleanup } from "../dispose.ts"
 import { abortableDelay } from "../pluginLifetime.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
@@ -27,12 +28,44 @@ import {
 import { type AgentRole, type AgentTurn, endTurn, failedEnd } from "./roleAgentTurns.ts"
 import { watchTurns } from "./roleAgentWatch.ts"
 import { ROLE_CLEANUP_LABEL } from "./roleContract.ts"
-import type { RoleSpawnRequest } from "./roleWire.ts"
+import type { RoleRequestPayload, RoleSpawnRequest } from "./roleWire.ts"
 import type { RoleAnswer } from "./roleWireAnswers.ts"
 import { recordTaskAgent } from "./runBoard.ts"
 import { refusal } from "./sessionErrors.ts"
 import { modelMatches } from "./sessionModel.ts"
 import type { RoleSession } from "./sessionState.ts"
+
+/** What the host answers once a person stopped the session: no agent starts until someone sends input. */
+const SESSION_STOPPED_DENIAL = "the session was stopped"
+
+/** What the person is told once, since only they can lift the host's stop. */
+const SESSION_STOPPED_NOTICE = `${PRODUCT_NAME} is paused: the session was stopped, so Claude Code will not start its next role. Send any message here and the run continues.`
+
+/**
+ * Asks until the host's answer is not the stop a person's Esc leaves on the session. A stop of the
+ * session is no failure of the role, so no retry budget pays for it: the role waits until input
+ * lifts it or its run stops, and the person is told once.
+ */
+function askWhileSessionStopped(
+  state: AgentState,
+  ask: () => Promise<RoleAnswer>,
+  signal: AbortSignal,
+): Promise<RoleAnswer> {
+  return repeatSequentially(async () => {
+    signal.throwIfAborted()
+    const answer = await ask()
+    if (answer.outcome !== "denied" || !answer.reason.includes(SESSION_STOPPED_DENIAL)) {
+      state.pausedNotice = false
+      return answer
+    }
+    if (!state.pausedNotice) {
+      state.pausedNotice = true
+      state.options.notify(SESSION_STOPPED_NOTICE)
+    }
+    await abortableDelay(state.timing.stoppedPollMs, signal)
+    return REPEAT
+  })
+}
 
 /** Spawns one agent once the host has a slot for it, within the wait bound. */
 function spawnWhenFree(
@@ -44,7 +77,7 @@ function spawnWhenFree(
   const deadline = Date.now() + timing.spawnWaitMs
   return repeatSequentially(async () => {
     signal.throwIfAborted()
-    const answer = await askMod(state, request)
+    const answer = await askWhileSessionStopped(state, () => askMod(state, request), signal)
     if (answer.outcome !== "full") {
       return answer
     }
@@ -152,12 +185,14 @@ function sendTurn(
 ): Promise<void> {
   return withPromptFile(state, { role, turn }, agent, async (promptFile) => {
     await registerType(state, agent)
-    const answer = await askMod(state, {
+    const request: RoleRequestPayload = {
       kind: "role.send",
       admissionId: turn.id,
       agentId: agent.agentId ?? "",
       promptFile,
-    })
+    }
+    const bound = AbortSignal.timeout(state.timing.spawnWaitMs)
+    const answer = await askWhileSessionStopped(state, () => askMod(state, request), bound)
     if (answer.outcome !== "delivered") {
       throw refusal(`the host did not take a role's turn: ${answerReason(answer)}`)
     }

@@ -235,6 +235,7 @@ function createRoleAgents(options: RoleAgentOptions): RoleAgents {
     }),
     watch: undefined,
     probing: false,
+    pausedNotice: false,
   }
   return {
     prompt: (role, input, signal) => promptAgent(state, role, input, signal),
