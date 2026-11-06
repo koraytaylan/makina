@@ -10,7 +10,7 @@ import { parseJsonText } from "../jsonSpans.ts"
 import { isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import type { TurnOutcome } from "../sessionShapes.ts"
 import { emptyTokens, type TokenTotals } from "../tokenUsage.ts"
-import type { RoleEvent, TurnEvent } from "./roleContract.ts"
+import type { AssistantEvent, RoleEvent, TurnEvent } from "./roleContract.ts"
 import {
   failureText,
   isProviderTransportFailure,
@@ -18,7 +18,6 @@ import {
 } from "./roleFailure.ts"
 import { type JsonRecord, WIRE_REQUEST_ID, WIRE_SESSION_ID } from "./roleSession.ts"
 
-type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
 type CompactionEvent = Extract<RoleEvent, { kind: "compaction" }>
 
 /** A `system/init` record: the session's identity and what it may use. */

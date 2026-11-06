@@ -87,6 +87,9 @@ export type RoleEvent =
 /** One turn's settlement event in the role event record. */
 export type TurnEvent = Extract<RoleEvent, { kind: "turn" }>
 
+/** One assistant message in the role event record. */
+export type AssistantEvent = Extract<RoleEvent, { kind: "assistant" }>
+
 /** The exit event of a role process, the last event of its record. */
 export type ExitEvent = Extract<RoleEvent, { kind: "exit" }>
 
