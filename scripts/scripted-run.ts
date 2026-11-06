@@ -8,6 +8,7 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
 import process from "node:process"
+import { rejectedWorkResubmitted } from "./scripted-run/noProgressScenario.ts"
 import { brokenHook, refusals, type Scenario } from "./scripted-run/scenarios.ts"
 import { backgroundSession, escInAgentView, escInMainChat } from "./scripted-run/stopScenarios.ts"
 
@@ -17,6 +18,7 @@ const SCENARIOS: Record<string, Scenario> = {
   "esc-main": escInMainChat,
   "esc-agent": escInAgentView,
   "background-session": backgroundSession,
+  "rejected-work": rejectedWorkResubmitted,
 }
 const DEFAULT_ROOT = join(homedir(), ".cache", "makina-port", "fixture-plan")
 

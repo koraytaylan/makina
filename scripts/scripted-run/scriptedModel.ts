@@ -46,6 +46,8 @@ interface ScriptedModel {
   readonly requests: Map<string, number>
   /** The number of conversations each role opened: more than one is a role started again. */
   readonly starts: Map<string, number>
+  /** The text that closed each request, by role: what a live role was told after its first packet. */
+  readonly lastTexts: { role: string; text: string }[]
   setGate: (gate: StepGate | undefined) => void
   stop: () => void
 }
@@ -76,6 +78,7 @@ interface ModelState {
   readonly unclaimed: string[]
   readonly requests: Map<string, number>
   readonly starts: Map<string, number>
+  readonly lastTexts: { role: string; text: string }[]
   readonly filed: Set<string>
   gate?: StepGate
 }
@@ -161,6 +164,7 @@ async function answer(state: ModelState, request: Request): Promise<Response> {
   }
   state.requests.set(script.role, (state.requests.get(script.role) ?? 0) + 1)
   fileResults(state, script, messages)
+  state.lastTexts.push({ role: script.role, text: messageText(messages.at(-1)) })
   const step = messages.filter((message) => message.role === "assistant").length
   if (step === 0) {
     state.starts.set(script.role, (state.starts.get(script.role) ?? 0) + 1)
@@ -178,6 +182,7 @@ function startScriptedModel(choose: ScriptChooser): ScriptedModel {
     unclaimed: [],
     requests: new Map(),
     starts: new Map(),
+    lastTexts: [],
     filed: new Set(),
   }
   const server = Bun.serve({
@@ -201,6 +206,7 @@ function startScriptedModel(choose: ScriptChooser): ScriptedModel {
     unclaimed: state.unclaimed,
     requests: state.requests,
     starts: state.starts,
+    lastTexts: state.lastTexts,
     setGate: (gate) => {
       state.gate = gate
     },

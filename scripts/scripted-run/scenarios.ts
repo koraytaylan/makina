@@ -11,7 +11,12 @@ import { join } from "node:path"
 import process from "node:process"
 import { LiveSession, PLAN_SLUG, pollUntil, rebuildFixture, run } from "./liveSession.ts"
 import { type BashProbe, INTEGRATION_ROLE, roleScripts } from "./roleScripts.ts"
-import { type ReceivedResult, type ScriptedModel, startScriptedModel } from "./scriptedModel.ts"
+import {
+  type ReceivedResult,
+  type ScriptChooser,
+  type ScriptedModel,
+  startScriptedModel,
+} from "./scriptedModel.ts"
 
 /** A scenario returns what went wrong; nothing means it passed. */
 type Scenario = (root: string) => Promise<string[]>
@@ -62,16 +67,24 @@ function deployedSnapshot(): string {
 async function openRun(
   root: string,
   tag: string,
-  probes: readonly BashProbe[],
+  probes: readonly BashProbe[] | ScriptChooser,
   pluginDirectories?: readonly string[],
 ): Promise<OpenRun> {
   const repo = await rebuildFixture(root)
-  const model = startScriptedModel(roleScripts(probes))
+  const model = startScriptedModel(chooserOf(probes))
   const session = new LiveSession({ root, modelUrl: model.url, tag, pluginDirectories }, repo)
   await session.start()
   await session.frame("ready")
   await session.command("/makina-implement")
   return { model, session, tag, root }
+}
+
+/** The chooser of a run: a scenario's own, or the ordinary roles with its Bash probes. */
+function chooserOf(probes: readonly BashProbe[] | ScriptChooser): ScriptChooser {
+  if (typeof probes === "function") {
+    return probes
+  }
+  return roleScripts(probes)
 }
 
 /** Waits for the run to end, ends the session, and files what the fake saw; returns what went wrong. */

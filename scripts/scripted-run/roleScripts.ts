@@ -50,13 +50,17 @@ function developerReply(task: string): string {
 /** A developer that writes its task's solution files and reports. */
 function developerScript(worktree: string): RoleScript {
   const task = taskOf(worktree)
-  const files = fixture.solutions[task as keyof typeof fixture.solutions]
-  const steps: ToolStep[] = Object.entries(files).map(([path, content]) => ({
+  return { role: `developer:${task}`, steps: solutionSteps(worktree), reply: developerReply(task) }
+}
+
+/** The steps that write the solution files of the task checked out at `worktree`. */
+function solutionSteps(worktree: string): ToolStep[] {
+  const files = fixture.solutions[taskOf(worktree) as keyof typeof fixture.solutions]
+  return Object.entries(files).map(([path, content]) => ({
     tool: "Write",
     input: { [FILE_PATH_KEY]: join(worktree, path), content },
     label: path,
   }))
-  return { role: `developer:${task}`, steps, reply: developerReply(task) }
 }
 
 /** Chooses each request's script from the packet that opened its conversation. */
@@ -85,4 +89,14 @@ function roleScripts(probes: readonly BashProbe[]): ScriptChooser {
 }
 
 export type { BashProbe }
-export { INTEGRATION_ROLE, MAIN_ROLE, MAIN_TURN_WORD, roleScripts }
+export {
+  DEVELOPER_PACKET,
+  developerReply,
+  INTEGRATION_ROLE,
+  MAIN_ROLE,
+  MAIN_TURN_WORD,
+  REVIEWER_PACKET,
+  roleScripts,
+  solutionSteps,
+  taskOf,
+}
