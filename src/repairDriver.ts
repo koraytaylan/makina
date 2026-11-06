@@ -3,7 +3,12 @@ import { parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
 import { markDraftReviewed } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { finishTrackedSession, type TrackedSessionDeps } from "./factoryRoleSessions.ts"
+import {
+  finishTrackedSession,
+  isRecoverableRoleSession,
+  roleSessionLossLabel,
+  type TrackedSessionDeps,
+} from "./factoryRoleSessions.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { HostSnapshotError } from "./hostSnapshotError.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
@@ -13,7 +18,7 @@ import { INVALID_REPAIR_REPORT, judgeReview } from "./repairReview.ts"
 import type { RepairModels } from "./repairRoles.ts"
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
-import { taskRoleApi } from "./sessionActivity.ts"
+import { roleMilestone, taskRoleApi } from "./sessionActivity.ts"
 import type { PromptOptions, SessionApi } from "./sessions.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestratorTypes.ts"
 import type { FactoryConfig } from "./types.ts"
@@ -46,7 +51,7 @@ interface RepairDriverOptions {
   tracking?: Omit<TrackedSessionDeps, "api">
   /**
    * The host drives this repair with no coordinator: `parentId` is the invoking conversation,
-   * which keeps the role milestones a coordinator never sees.
+   * which keeps the role milestones a coordinator never sees, and a lost role restarts its stage.
    */
   drivesStages?: true
 }
@@ -102,8 +107,26 @@ class RepairDriver implements TaskDriver {
       if (error instanceof HostSnapshotError) {
         return this.ledger.reject(`Host repair snapshot failed: ${error.message}`)
       }
+      if (this.options.drivesStages && isRecoverableRoleSession(error)) {
+        return this.recoverSession(error)
+      }
       return this.ledger.reject(`Role execution failed: ${errorMessage(error)}`)
     }
+  }
+
+  /** Restart the stage whose role session `error` lost, telling the conversation while the budget lasts. */
+  private async recoverSession(error: unknown): Promise<TaskProgress> {
+    const { stage } = this.ledger
+    const loss = `A repair ${stage} role session ${roleSessionLossLabel(error)}`
+    const progress = this.ledger.recoverSession(`${loss}: ${errorMessage(error)}`)
+    if (!progress.done) {
+      const notice = `${loss}; the host is restarting the stage in a fresh session.`
+      await roleMilestone(this.api, this.options.parentId, notice, {
+        stage,
+        recovery: this.ledger.sessionRecoveries,
+      })
+    }
+    return progress
   }
 
   /** Redirect a deadlocked repair to a fresh architect pass, never bypassing independent review. */

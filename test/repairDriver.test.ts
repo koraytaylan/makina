@@ -8,7 +8,7 @@ import { ROLE_TOOLCHAINS_VARIABLE } from "../src/toolchains.ts"
 import { completeReport } from "./developerReport.ts"
 import { scratchDirectories } from "./execution.ts"
 import { seededRepairRepository } from "./repairHarness.ts"
-import { repairSessionHarness } from "./repairSessionHarness.ts"
+import { repairDriverOver, repairSessionHarness } from "./repairSessionHarness.ts"
 
 /** No permissions: reading the protected factory settings fails, so the host snapshot fails. */
 const UNREADABLE_MODE = 0o000
@@ -18,27 +18,6 @@ const scratch = scratchDirectories("makina-repair-driver-")
 
 function repository() {
   return seededRepairRepository(scratch)
-}
-
-function driver(
-  root: string,
-  sessions: ReturnType<typeof repairSessionHarness>,
-  config = parseFactoryConfig(""),
-) {
-  return new RepairDriver({
-    api: {
-      ...sessions.api,
-      environment: () => Promise.resolve(),
-      clearEnvironment: () => Promise.resolve(),
-    },
-    root,
-    parentId: "coordinator",
-    brief: "Repair the targeted plan",
-    config,
-    models: { orchestrator: "test/main#high", architect: "test/main#high" },
-    turns: { retries: 0, backoffMs: 0 },
-    requiredTargets: [],
-  })
 }
 
 test.each(["before", "after"] as const)(
@@ -56,7 +35,7 @@ test.each(["before", "after"] as const)(
       }
       return "not a report"
     })
-    const repair = driver(root, sessions)
+    const repair = repairDriverOver(root, sessions)
     try {
       const progress = await repair.advance("", new AbortController().signal)
       expect(progress).toMatchObject({ stage: "architect", done: false })
@@ -101,7 +80,7 @@ test("a reviewer's malformed ACCEPT repeats the independent review, and never fa
     }
     return Promise.resolve("not a review")
   })
-  const repair = driver(root, sessions, {
+  const repair = repairDriverOver(root, sessions, {
     ...parseFactoryConfig(""),
     integrationReviewIterations: 3,
   })
@@ -134,7 +113,7 @@ test("malformed independent reviews exhaust the review budget instead of looping
     }
     return Promise.resolve(MALFORMED_ACCEPT)
   })
-  const repair = driver(root, sessions, {
+  const repair = repairDriverOver(root, sessions, {
     ...parseFactoryConfig(""),
     integrationReviewIterations: 2,
   })
@@ -160,7 +139,7 @@ test("a format correction that changes the repository is still the role's failur
     await writeFile(join(root, "drift.txt"), "changed during correction\n")
     return completeReport("Repair complete")
   })
-  const repair = driver(root, sessions)
+  const repair = repairDriverOver(root, sessions)
   try {
     const progress = await repair.advance("", new AbortController().signal)
     expect(progress.stage).toBe("architect")
@@ -176,7 +155,7 @@ test("a repository change between repair and review is rejected before any revie
   const { root } = await repository()
   const sessions = repairSessionHarness(root)
   sessions.setWorker(() => Promise.resolve(completeReport("Repair complete")))
-  const repair = driver(root, sessions)
+  const repair = repairDriverOver(root, sessions)
   const { signal } = new AbortController()
   try {
     expect(await repair.advance("", signal)).toMatchObject({ stage: "review" })
@@ -194,7 +173,7 @@ test("an escalation at the architect pass ceiling exhausts the repair budget", a
   const { root } = await repository()
   const sessions = repairSessionHarness(root)
   sessions.setWorker(() => Promise.resolve(completeReport("Repair complete")))
-  const repair = driver(root, sessions, {
+  const repair = repairDriverOver(root, sessions, {
     ...parseFactoryConfig(""),
     integrationReviewIterations: 1,
   })
@@ -223,7 +202,7 @@ test("an abort after a role session spawns is the turn's error and the session i
     sessions.sessions.set("repair-child", input ?? {})
     return Promise.resolve({ id: "repair-child" })
   })
-  const repair = driver(root, sessions)
+  const repair = repairDriverOver(root, sessions)
   try {
     await expect(repair.advance("", controller.signal)).rejects.toBe(stop)
     expect(sessions.prompt).not.toHaveBeenCalled()

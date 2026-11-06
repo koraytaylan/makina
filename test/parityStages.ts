@@ -2,10 +2,13 @@
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
+import { parseFactoryConfig } from "../src/config.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
+import { SessionLostError } from "../src/sessionLostError.ts"
 import type { SessionApi } from "../src/sessions.ts"
+import type { TaskProgress } from "../src/taskOrchestratorTypes.ts"
 import { failedReport } from "./developerReport.ts"
 import { withStateHome } from "./env.ts"
 import { conflictingReadmeHarness } from "./factoryE2eConflictHelpers.ts"
@@ -14,6 +17,7 @@ import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, checkoutOf, DEVELOP } from "./factoryE2eScripts.ts"
 import { MAIN_CHAT } from "./parityFixtures.ts"
 import { makinaHost } from "./pluginHooks.ts"
+import { repairDriverOver, repairSessionHarness } from "./repairSessionHarness.ts"
 
 /** `MODELS_ALL`'s orchestrator model, which only a coordinator runs on. */
 const ORCHESTRATOR_MODEL = "test/orchestrator-model"
@@ -68,6 +72,19 @@ async function conflictRetry(name: string, drivesStages: true | undefined) {
   return { outcome: await h.run(), retry: retries[0] }
 }
 
+/** One repair pass, the only one its budget allows, whose architect session the host lost. */
+async function lostRepairRole(root: string, drivesStages: true | undefined): Promise<TaskProgress> {
+  const sessions = repairSessionHarness(root)
+  sessions.setWorker(() => Promise.reject(new SessionLostError("role session deleted")))
+  const config = { ...parseFactoryConfig(""), integrationReviewIterations: 1 }
+  const repair = repairDriverOver(root, sessions, config, drivesStages)
+  try {
+    return await repair.advance("", new AbortController().signal)
+  } finally {
+    await repair.dispose()
+  }
+}
+
 /** The notices a bare implement command leaves on OpenCode, which runs no direct workflow. */
 async function bareImplementNotices(api: SessionApi, root: string): Promise<unknown[]> {
   const notices: unknown[] = []
@@ -94,4 +111,4 @@ async function bareImplementNotices(api: SessionApi, root: string): Promise<unkn
   return notices
 }
 
-export { bareImplementNotices, conflictRetry, ORCHESTRATOR_MODEL, stageDrive }
+export { bareImplementNotices, conflictRetry, lostRepairRole, ORCHESTRATOR_MODEL, stageDrive }

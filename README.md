@@ -704,6 +704,10 @@ a step Claude Code does not have, since the host alone advances its repairs.
 Every repair still requires a fresh independent review architect and is bounded by
 `integration_review_iterations`; an unclosed repair reports a concrete blocker,
 never a fabricated success or an endless retry loop.
+On Claude Code a repair role session that is lost, stays silent or loses its provider
+connection restarts its stage in a fresh session without spending a pass, up to
+three restarts per repair; on OpenCode it returns to the repair architect as a
+failed pass.
 An OpenCode coordinator uses `models.orchestrator`; both repair and review use
 `models.architect` (or the main chat's selected model), with the same `build`
 agent used by implementation roles and no substitution; developer/reviewer

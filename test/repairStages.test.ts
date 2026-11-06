@@ -1,10 +1,15 @@
 /** Repairs a host drives itself: no coordinator, workers on the conversation, the same budgets and proofs. */
 import { afterEach, expect, test } from "bun:test"
 import { PARENT_ID_KEY } from "../src/externalKeys.ts"
+import { MAX_ROLE_SESSION_RECOVERIES } from "../src/factoryRoleSessions.ts"
+import { statusClean } from "../src/gitStatus.ts"
 import { noop } from "../src/noop.ts"
 import { RepairAgents } from "../src/repairAgent.ts"
-import { failedReport } from "./developerReport.ts"
+import type { RepairRole } from "../src/repairRoles.ts"
+import { SessionLostError } from "../src/sessionLostError.ts"
+import { completeReport, failedReport } from "./developerReport.ts"
 import { closeRepairFixtures, FAST_RETRIES, fixture } from "./repairCommandFixture.ts"
+import { ACCEPT_REPAIR } from "./repairSessionHarness.ts"
 
 afterEach(closeRepairFixtures)
 
@@ -92,6 +97,58 @@ test("a host-driven repair stays bounded by integration_review_iterations", asyn
   ).rejects.toThrow("Architect could not close the repair")
   expect(created(h)).toHaveLength(TWO_PASSES)
   expect(repairs.isPending(CONVERSATION)).toBe(false)
+})
+
+test("a role session lost in either stage restarts it and spends no pass of a one-pass repair", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  const lost = new Set<RepairRole>()
+  h.setWorker((role) => {
+    if (!lost.has(role)) {
+      lost.add(role)
+      return Promise.reject(new SessionLostError("role session deleted"))
+    }
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    return Promise.resolve(completeReport("Verified repair committed."))
+  })
+  const repairs = hostDrivenRepairs(h)
+  expect(
+    await repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
+      signal: new AbortController().signal,
+    }),
+  ).toContain("independently verified")
+  expect(created(h).map((session) => session.title.split(":")[0])).toEqual([
+    "Architect",
+    "Architect",
+    "Architect review",
+    "Architect review",
+  ])
+  const notices = h.synthetic.mock.calls.map(([input]) => String(input.description))
+  expect(notices).toContain(
+    "A repair architect role session disappeared; the host is restarting the stage in a fresh session.",
+  )
+  expect(notices).toContain(
+    "A repair review role session disappeared; the host is restarting the stage in a fresh session.",
+  )
+})
+
+test("lost role sessions past the shared budget fail the repair naming the loss", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  h.setWorker(() => Promise.reject(new SessionLostError("role session deleted")))
+  const repairs = hostDrivenRepairs(h)
+  await expect(
+    repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toThrow(
+    "Role session recovery budget exhausted: A repair architect role session disappeared: role session deleted",
+  )
+  expect(created(h)).toHaveLength(MAX_ROLE_SESSION_RECOVERIES + 1)
+  expect(repairs.isPending(CONVERSATION)).toBe(false)
+  expect(await statusClean(h.root)).toBe(true)
 })
 
 test("a stop during a host-driven repair rejects with its cause and frees the conversation", async () => {

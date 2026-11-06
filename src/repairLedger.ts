@@ -1,4 +1,5 @@
 /** The repair/review loop's stage, bounded pass counts, accumulated failure history and terminal outcome. */
+import { MAX_ROLE_SESSION_RECOVERIES } from "./factoryRoleSessions.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import type { FactoryConfig } from "./types.ts"
 
@@ -11,6 +12,7 @@ class RepairLedger {
   stage: TaskProgress["stage"] = "architect"
   architectPasses = 0
   reviewPasses = 0
+  sessionRecoveries = 0
   readonly history: string[] = []
   terminal?: TaskProgress
   private readonly config: Pick<FactoryConfig, "integrationReviewIterations">
@@ -48,6 +50,23 @@ class RepairLedger {
     return this.progress(
       `${this.history.join("\n\n")}\nThe repair is unchanged and was not rejected; a fresh independent reviewer must verify it.`,
     )
+  }
+
+  /**
+   * A role session lost before its stage was judged: the stage keeps its pass and its next advance
+   * restarts it, spending only {@link MAX_ROLE_SESSION_RECOVERIES}. A budget spent fails the repair.
+   */
+  recoverSession(loss: string): TaskProgress {
+    this.sessionRecoveries += 1
+    if (this.sessionRecoveries > MAX_ROLE_SESSION_RECOVERIES) {
+      return this.fail(`Role session recovery budget exhausted: ${loss}`)
+    }
+    if (this.stage === "review") {
+      this.reviewPasses -= 1
+    } else {
+      this.architectPasses -= 1
+    }
+    return this.progress(`${loss}\nThe host restarts the stage in a fresh session.`)
   }
 
   progress(evidence: string): TaskProgress {

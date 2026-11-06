@@ -37,6 +37,7 @@ import { parityLifecycle } from "./parityHosts.ts"
 import {
   bareImplementNotices,
   conflictRetry,
+  lostRepairRole,
   ORCHESTRATOR_MODEL,
   stageDrive,
 } from "./parityStages.ts"
@@ -177,20 +178,24 @@ function stageDriveDifference(): void {
   )
 }
 
-/** A role's failures: only a coordinator's roles quote it. */
+/** A role's failures: only a coordinator's roles quote it, and only it judges a lost repair role. */
 function roleFailureDifference(): void {
   test(
-    "a retried role's history: OpenCode quotes the orchestrator; the second host names none",
+    "a role's failures: OpenCode quotes the orchestrator and spends a repair pass on a lost role; the second host does neither",
     async () => {
       const opencode = await hostFor(OPENCODE, true)
       const { host } = makinaHost(opencode.api, opencode.root)
       const quoted = await conflictRetry("parity-history-coordinated", host.drivesStages)
       expect(quoted.retry).toContain("Orchestrator instructions:\nResolve conflicts in bun.lock\n")
+      const judged = await lostRepairRole(opencode.root, host.drivesStages)
+      expect(judged).toMatchObject({ stage: "failed", done: true })
 
       const second = createClaudeHost(engineConfig("/repo")).host
       const driven = await conflictRetry("parity-history-driven", second.drivesStages)
       expect(driven.retry).toContain("## Failure 1 (develop)\nWorker report and diagnosis:")
       expect(driven.retry).not.toContain("Orchestrator instructions")
+      const restarted = await lostRepairRole(opencode.root, second.drivesStages)
+      expect(restarted).toMatchObject({ stage: "architect", done: false })
     },
     PARITY_TEST_TIMEOUT_MS,
   )

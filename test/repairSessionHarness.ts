@@ -1,8 +1,10 @@
 /** The repair session fake: an OpenCode-native session API whose prompts run scripted orchestrator and worker turns. */
 import { mock } from "bun:test"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
+import { parseFactoryConfig } from "../src/config.ts"
 import { PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
+import { RepairDriver } from "../src/repairDriver.ts"
 import type { RepairRole } from "../src/repairRoles.ts"
 import type { PromptInput } from "../src/sessions.ts"
 import { completeReport } from "./developerReport.ts"
@@ -220,5 +222,29 @@ function repairSessionHarness(root: string) {
   }
 }
 
+/** A repair driver of `root` over the harness's sessions, naming no target. */
+function repairDriverOver(
+  root: string,
+  sessions: ReturnType<typeof repairSessionHarness>,
+  config = parseFactoryConfig(""),
+  drivesStages?: true,
+): RepairDriver {
+  return new RepairDriver({
+    api: {
+      ...sessions.api,
+      environment: () => Promise.resolve(),
+      clearEnvironment: () => Promise.resolve(),
+    },
+    root,
+    parentId: "coordinator",
+    brief: "Repair the targeted plan",
+    config,
+    models: { orchestrator: "test/main#high", architect: "test/main#high" },
+    turns: { retries: 0, backoffMs: 0 },
+    requiredTargets: [],
+    drivesStages,
+  })
+}
+
 export type { NativeSession }
-export { ACCEPT_REPAIR, modelInfo, repairSessionHarness }
+export { ACCEPT_REPAIR, modelInfo, repairDriverOver, repairSessionHarness }

@@ -19,7 +19,8 @@ import type { Plan } from "./types.ts"
  * `sessionRecoveries` budget, which is persisted in the checkpoint's
  * integration progress but bounds only consecutive session losses within one
  * invocation: a successful round resets it, and so does each fresh invocation
- * (`initializeCheckpoint` in `factoryCheckpoint.ts`).
+ * (`initializeCheckpoint` in `factoryCheckpoint.ts`). A repair its host drives
+ * spends the same value per repair driver, in `repairLedger.ts`.
  */
 const MAX_ROLE_SESSION_RECOVERIES = 3
 
