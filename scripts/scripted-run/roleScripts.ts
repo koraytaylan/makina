@@ -1,0 +1,88 @@
+/**
+ * What each factory role does in a scripted run. A developer writes its task's committed solution, a
+ * reviewer accepts, and the integration reviewer, the role with a shell, issues a scenario's Bash calls
+ * and then accepts. Every role is told apart by the packet the host sent it.
+ */
+
+import { join } from "node:path"
+import fixture from "./fixture.json" with { type: "json" }
+import type { RoleScript, ScriptChooser, ToolStep } from "./scriptedModel.ts"
+
+/** The Bash calls of a scenario's integration reviewer. */
+interface BashProbe {
+  readonly label: string
+  readonly command: string
+}
+
+const INTEGRATION_ROLE = "integration-reviewer"
+/** The role of a main-chat turn a scenario typed, which it can hold to have something to stop. */
+const MAIN_ROLE = "main"
+const MAIN_TURN_WORD = "scripted-main-turn"
+const ACCEPT_REPLY = `\`\`\`json\n${JSON.stringify({ verdict: "ACCEPT", findings: [] })}\n\`\`\``
+const FILE_PATH_KEY = "file_path"
+const DEVELOPER_PACKET = taskPacket("developer")
+const REVIEWER_PACKET = taskPacket("reviewer")
+const INTEGRATION_PACKET = "You are the integration reviewer"
+const WORKTREES_SEGMENT = "/wt/"
+
+/** Matches a task role's packet, capturing its worktree. */
+function taskPacket(role: string): RegExp {
+  return new RegExp(`You are the factory ${role}[\\s\\S]*?task worktree: (\\S+?)\\.?\\s`, "u")
+}
+
+/** The task a worktree path belongs to. */
+function taskOf(worktree: string): string {
+  return worktree.slice(worktree.lastIndexOf(WORKTREES_SEGMENT) + WORKTREES_SEGMENT.length)
+}
+
+/** A developer's final report, in the shape the host parses. */
+function developerReply(task: string): string {
+  const report = {
+    status: "COMPLETE",
+    summary: `Wrote the scripted solution of ${task}.`,
+    attempted: [`Wrote the scripted solution of ${task}`],
+    reason: "",
+    failed: [],
+  }
+  return `\`\`\`json\n${JSON.stringify(report)}\n\`\`\``
+}
+
+/** A developer that writes its task's solution files and reports. */
+function developerScript(worktree: string): RoleScript {
+  const task = taskOf(worktree)
+  const files = fixture.solutions[task as keyof typeof fixture.solutions]
+  const steps: ToolStep[] = Object.entries(files).map(([path, content]) => ({
+    tool: "Write",
+    input: { [FILE_PATH_KEY]: join(worktree, path), content },
+    label: path,
+  }))
+  return { role: `developer:${task}`, steps, reply: developerReply(task) }
+}
+
+/** Chooses each request's script from the packet that opened its conversation. */
+function roleScripts(probes: readonly BashProbe[]): ScriptChooser {
+  return (firstUserText) => {
+    const developer = DEVELOPER_PACKET.exec(firstUserText)?.[1]
+    if (developer !== undefined) {
+      return developerScript(developer)
+    }
+    const reviewer = REVIEWER_PACKET.exec(firstUserText)?.[1]
+    if (reviewer !== undefined) {
+      return { role: `reviewer:${taskOf(reviewer)}`, steps: [], reply: ACCEPT_REPLY }
+    }
+    if (firstUserText.includes(MAIN_TURN_WORD)) {
+      return { role: MAIN_ROLE, steps: [], reply: "ok" }
+    }
+    if (firstUserText.includes(INTEGRATION_PACKET)) {
+      const steps = probes.map(({ label, command }) => ({
+        tool: "Bash",
+        input: { command, description: label },
+        label,
+      }))
+      return { role: INTEGRATION_ROLE, steps, reply: ACCEPT_REPLY }
+    }
+  }
+}
+
+export type { BashProbe }
+export { INTEGRATION_ROLE, MAIN_ROLE, MAIN_TURN_WORD, roleScripts }
