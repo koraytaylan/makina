@@ -1,6 +1,9 @@
 /** Host-driven planning: structured discovery, the user's decisions through a host dialog port, authoring, and the report. */
+import { REPAIR_COMMAND_NAME } from "./commandText.ts"
+import { draftRepairReference } from "./draftRepair.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt } from "./excerpt.ts"
+import { shellQuote } from "./execution.ts"
 import { author, readyBranchSummary } from "./planningAuthor.ts"
 import { discover, operation, runDiscovery, withRepositoryGuard } from "./planningDiscover.ts"
 import {
@@ -9,8 +12,9 @@ import {
   parseDiscoveryProposal,
 } from "./planningProposal.ts"
 import type { PlanningQuestion } from "./planningQuestion.ts"
+import { PLANNING_RECORD_EXTENSION } from "./planningRecords.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
-import type { PlanBrief, PlanningRun } from "./planningTypes.ts"
+import type { PlanBrief, PlanningRecord, PlanningRun } from "./planningTypes.ts"
 import { isPlainRecord } from "./record.ts"
 import { notifier } from "./sessionActivity.ts"
 
@@ -48,10 +52,11 @@ interface DirectPlanningRequest {
 type PlanningProposal = Extract<DiscoveryProposal, { kind: "proposal" }>
 
 /**
- * Plan `objective` without the conversation's model: a structured discovery proposes the batch,
- * the user answers its decisions through `ask`, at most one revision follows an answer that
- * differs from the recommendation, and the batch is authored. Exactly one report reaches the
- * conversation: the ready branch, the decline, the cancellation or the failure. Never rejects.
+ * Plan `objective` without the conversation's model: a structured discovery proposes the batch
+ * (each discovery turn gets one format correction), the user answers its decisions through `ask`,
+ * at most one revision follows an answer that differs from the recommendation, and the batch is
+ * authored. Exactly one report reaches the conversation: the ready branch, the decline, the
+ * cancellation or the failure. Never rejects.
  */
 async function runDirectPlanning(
   state: PlanningState,
@@ -83,6 +88,12 @@ async function planDirectly(state: PlanningState, request: DirectPlanningRequest
   const reply = discovered.discovery
   try {
     return await operation(run, signal, () => decideAndAuthor(state, { request, run, reply }))
+  } catch (error) {
+    if (!run.record.branch) {
+      throw error
+    }
+    onPhase(undefined)
+    return `${retainedBatchNotice(run.record)}\n${failureReport(error, signal)}`
   } finally {
     releaseRun(state, sessionId, run)
   }
@@ -241,6 +252,23 @@ function cancelledReport(decisions: readonly PlanningQuestion[]): string {
     )
     .join("\n")
   return `Planning cancelled: ${decisions.length} decision(s) unanswered, so no planning branch was created.\n${listed}`
+}
+
+/**
+ * What a planning that ended after creating its branch leaves behind and the two ways out. The batch
+ * is kept, as on every host: its commits are repairable work and only an explicit choice drops them.
+ * Stated before the cause, whose length a transcript may cut.
+ */
+function retainedBatchNotice(record: PlanningRecord): string {
+  const { branch, directory, root, plans } = record
+  const repository = `git -C ${shellQuote(root)}`
+  const recordFile = `${directory}${PLANNING_RECORD_EXTENSION}`
+  return [
+    `Planning left batch ${branch} unreviewed: it cannot be approved until repaired, and a new plan of the same goal takes the next free numbers beside it.`,
+    `Remains: branch ${branch}, checkout ${directory}, record ${recordFile}, reserved plans ${plans.map((plan) => plan.slug).join(", ")}.`,
+    `To continue it: /${REPAIR_COMMAND_NAME} ${draftRepairReference(record)}`,
+    `To discard it: ${repository} worktree remove --force ${shellQuote(directory)} && ${repository} branch -D ${shellQuote(branch)} && rm -f ${shellQuote(recordFile)}`,
+  ].join("\n")
 }
 
 function failureReport(error: unknown, signal: AbortSignal): string {

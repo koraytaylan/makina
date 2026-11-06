@@ -27,6 +27,11 @@ interface DraftRepairScope {
   targets: string[]
 }
 
+/** The `planning:<branch-slug>/<NNNN-slug>` reference that names `record` to a repair. */
+export function draftRepairReference(record: PlanningRecord): string {
+  return `planning:${record.branch.slice(PLANNING_BRANCH_PREFIX.length)}/${record.plans[0]?.slug}`
+}
+
 /**
  * The planning batch a free-text repair request names, or undefined when it names
  * none. Every reference must name one batch that is still unapproved and contains

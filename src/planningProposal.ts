@@ -1,6 +1,7 @@
 /** The structured discovery proposal and the fail-closed parse of a discovery architect's reply. */
 import { errorMessage } from "./errorMessage.ts"
 import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
+import { jsonSpans } from "./jsonSpans.ts"
 import { numberPlanBriefs, planBrief, validatePlanningSlug } from "./planningBriefs.ts"
 import {
   characterCount,
@@ -128,7 +129,7 @@ function proposalOf(record: Record<string, unknown>): DiscoveryProposal {
 
 /**
  * Parse one discovery reply under the structured contract. Anything but exactly one JSON object
- * of the contract's shape fails closed, so no branch, model spend or question follows it.
+ * of the contract's shape fails closed, so no branch, authoring or question follows it.
  * @throws {Error} Naming the offending field, prefixed with what was being parsed.
  */
 function parseDiscoveryProposal(reply: string): DiscoveryProposal {
@@ -143,5 +144,22 @@ function parseDiscoveryProposal(reply: string): DiscoveryProposal {
   }
 }
 
+/** Why a structured discovery reply does not parse, or undefined when it does. */
+function proposalFormatIssue(reply: string): string | undefined {
+  try {
+    parseDiscoveryProposal(reply)
+    return undefined
+  } catch (error) {
+    return errorMessage(error)
+  }
+}
+
+/** Whether any top-level JSON object of `reply` declines the goal, parseable as a whole or not. */
+function declaresRejection(reply: string): boolean {
+  return jsonSpans(reply).some(([start, end]) =>
+    Boolean(structuredReply(reply.slice(start, end))?.rejected),
+  )
+}
+
 export type { DiscoveryOptions, DiscoveryProposal }
-export { parseDiscoveryProposal }
+export { declaresRejection, parseDiscoveryProposal, proposalFormatIssue }

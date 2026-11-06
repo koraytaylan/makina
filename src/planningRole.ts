@@ -36,6 +36,22 @@ interface PlanningRole {
     plans: PlanBrief[]
     assertUnchanged: () => Promise<void>
   }
+  /** Judges a structured reply; `ask` is one more turn of this session, for its format correction. */
+  correctReply?: (reply: string, ask: (prompt: string) => Promise<string>) => Promise<string>
+}
+
+/** One format-correction turn in the role's own session. */
+function correctionTurn(
+  api: SessionApi,
+  id: string,
+  run: PlanningRun,
+  prompt: string,
+): Promise<string> {
+  return promptAndExtract(api, id, prompt, {
+    retries: run.config.agentRetries,
+    backoffMs: run.config.agentRetryBackoffMs,
+    signal: run.controller.signal,
+  })
 }
 
 async function correctReview(
@@ -52,15 +68,11 @@ async function correctReview(
     return reply
   }
   await review.assertUnchanged()
-  const corrected = await promptAndExtract(
+  const corrected = await correctionTurn(
     api,
     id,
+    run,
     `Format correction only, not another audit: ${issue}\nReturn exactly one JSON object with a findings array, bare or in one JSON code fence; each finding has severity medium/high/critical, an assigned plan slug, and a nonempty message. Assigned plans: ${JSON.stringify(review.plans.map((plan) => plan.slug))}. Preserve the decision and ALL existing findings and evidence from your preceding review; do not drop findings, change their severity, select a convenient competing payload, inspect files, call tools, edit, delegate, or repeat the audit. If you cannot faithfully express the same review, report that blocker rather than claiming acceptance. Empty findings means acceptance only when your original review found no blocking issue.`,
-    {
-      retries: run.config.agentRetries,
-      backoffMs: run.config.agentRetryBackoffMs,
-      signal: run.controller.signal,
-    },
   )
   await review.assertUnchanged()
   const remaining = reviewFormatIssue(corrected, review.plans)
@@ -126,6 +138,10 @@ async function role(
     })
     if (options.review) {
       return await correctReview(api, id, run, { review: options.review, reply })
+    }
+    if (options.correctReply) {
+      const session = id
+      return await options.correctReply(reply, (text) => correctionTurn(api, session, run, text))
     }
     return reply
   } catch (error) {

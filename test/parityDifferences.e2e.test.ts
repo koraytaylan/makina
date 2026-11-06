@@ -15,13 +15,18 @@ import { SETTINGS_ROLES } from "../src/claude/settingsPane.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { readFactoryConfigText } from "../src/config.ts"
 import { MODEL_ROLES } from "../src/configModels.ts"
+import { branchExists } from "../src/gitRepository.ts"
 import { ROLE_LABELS } from "../src/modelPicker.ts"
 import { noop } from "../src/noop.ts"
+import { Planning } from "../src/planning.ts"
 import { startMakina } from "../src/plugin.ts"
 import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
+import type { ToolCalling } from "../src/types.ts"
 import { engineConfig } from "./claudeLifecycleFixtures.ts"
 import { withStateHome } from "./env.ts"
+import { removeFixtures, scratchDirectories } from "./execution.ts"
 import { registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
+import { neutralView } from "./neutralSession.ts"
 import {
   CORE_COMMAND_NAMES,
   DIRECT_COMMAND_NAMES,
@@ -41,9 +46,13 @@ import {
   ORCHESTRATOR_MODEL,
   stageDrive,
 } from "./parityStages.ts"
+import { mathRepository } from "./planFixture.ts"
+import { PlanningApi } from "./planningApi.ts"
+import { signal } from "./planningApiState.ts"
 import { makinaHost } from "./pluginHooks.ts"
 
 const { hostFor } = parityLifecycle()
+const planningRoot = scratchDirectories("parity-planning-")
 registerFactoryE2eHooks()
 
 /** Main-chat delivery: OpenCode carries the steer mode; the second host publishes a report with none. */
@@ -290,6 +299,71 @@ function bareImplementDifference(): void {
   )
 }
 
+/** One repository planned by one host's planning surface, its planner disposed and its checkout removed. */
+async function withPlanner(
+  toolCalling: ToolCalling,
+  run: (root: string, api: PlanningApi, planner: Planning) => Promise<void>,
+): Promise<void> {
+  const root = await planningRoot()
+  await mathRepository(
+    root,
+    `base_branch = "main"\nconcurrency = 1\n[models]\narchitect = "test/architect#high"\nreviewer = "test/reviewer#medium"\n[caps]\nplan_critic_iterations = 1\n`,
+  )
+  const api = new PlanningApi(root)
+  const planner = new Planning(neutralView(api), () => Promise.resolve(true), noop, { toolCalling })
+  api.planner = planner
+  api.controls.add("failReview")
+  try {
+    await run(root, api, planner)
+  } finally {
+    await planner.dispose()
+    await removeFixtures([root])
+  }
+}
+
+/** A failed batch: both hosts keep it; only the second host's direct planning reports what remains and tells a retry it covers no goal. */
+function failedBatchDifference(): void {
+  const objective = "Build math"
+  const slug = "math-tools"
+  const plans = [{ slug: "math-core", objective: "Provide addition", dependsOn: [] }]
+  const noGoal = "have no reviewed head"
+  test(
+    "a batch that fails review: both hosts keep it; the OpenCode tool states its cause alone; second-host direct planning names what remains, and its retry is told the batch covers no goal",
+    () =>
+      withStateHome("parity-failed-batch-", async () => {
+        await withPlanner("code-mode", async (root, api, planner) => {
+          const session = crypto.randomUUID()
+          await planner.execute(session, { action: "discover", objective }, signal())
+          await expect(
+            planner.execute(session, { action: "author", slug, plans }, signal()),
+          ).rejects.toThrow("plan review budget exhausted")
+          expect(await branchExists(root, `plans/${slug}`)).toBe(true)
+          await planner.execute(crypto.randomUUID(), { action: "discover", objective }, signal())
+          expect(api.prompts.some((text) => text.includes(noGoal))).toBe(false)
+          expect(api.prompts.some((text) => text.includes("To discard it:"))).toBe(false)
+        })
+        await withPlanner("direct", async (root, api, planner) => {
+          const direct = async (): Promise<void> => {
+            api.discoveryReplies.push(JSON.stringify({ slug, plans, decisions: [] }))
+            await planner.planDirectly({
+              sessionId: crypto.randomUUID(),
+              objective,
+              ask: () => Promise.resolve(undefined),
+              signal: signal(),
+              onPhase: noop,
+            })
+          }
+          await direct()
+          expect(await branchExists(root, `plans/${slug}`)).toBe(true)
+          expect(api.prompts.some((text) => text.includes("To discard it:"))).toBe(true)
+          await direct()
+          expect(api.prompts.some((text) => text.includes(noGoal))).toBe(true)
+        })
+      }),
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 describe("documented differences between the two hosts", () => {
   deliveryDifference()
   finalReportDifference()
@@ -300,4 +374,5 @@ describe("documented differences between the two hosts", () => {
   taskToolDifference()
   orchestratorModelDifference()
   bareImplementDifference()
+  failedBatchDifference()
 })

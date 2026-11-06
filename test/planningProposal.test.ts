@@ -1,6 +1,11 @@
 import { expect, test } from "bun:test"
-import { discoveryPrompt } from "../src/planningPrompts.ts"
-import { parseDiscoveryProposal } from "../src/planningProposal.ts"
+import { MAX_ROLE_SUMMARY_CHARACTERS } from "../src/excerpt.ts"
+import { discoveryCorrectionPrompt, discoveryPrompt } from "../src/planningPrompts.ts"
+import {
+  declaresRejection,
+  parseDiscoveryProposal,
+  proposalFormatIssue,
+} from "../src/planningProposal.ts"
 import {
   MAX_DECISION_HEADER_CHARACTERS,
   MAX_DECISION_OPTIONS,
@@ -133,4 +138,38 @@ test("the default discovery prompt is byte-identical to the prose request, and o
   expect(structured).toContain('"decisions":[]')
   expect(structured).toContain(`at most ${MAX_PLANNING_DECISIONS} decisions`)
   expect(prose).not.toContain('"decisions"')
+})
+
+test("only the structured discovery names the pending branches with no reviewed head", () => {
+  const pending = [{ branch: "plans/x", plans: [plans[0]] }]
+  const unreviewed = ["plans/x"]
+  const rule = 'The pending branches ["plans/x"] have no reviewed head'
+  expect(discoveryPrompt("Build math", pending, { unreviewed })).toBe(
+    discoveryPrompt("Build math", pending),
+  )
+  expect(discoveryPrompt("Build math", pending, { format: "structured" })).not.toContain(rule)
+  expect(discoveryPrompt("Build math", pending, { format: "structured", unreviewed })).toContain(
+    rule,
+  )
+})
+
+test("a discovery correction names the refusal and the contract, and bounds a long refusal", () => {
+  const correction = discoveryCorrectionPrompt("decision 1 header is too long")
+  expect(correction).toContain("your reply was refused: decision 1 header is too long")
+  expect(correction).toContain('"decisions":[')
+  expect(
+    discoveryCorrectionPrompt("x".repeat(MAX_ROLE_SUMMARY_CHARACTERS * 2)).length,
+  ).toBeLessThan(MAX_ROLE_SUMMARY_CHARACTERS * 2)
+})
+
+test("a declared rejection is seen in any top-level object, and only a meaningful one counts", () => {
+  expect(declaresRejection('{"rejected":"duplicate","notes":"x"}')).toBe(true)
+  expect(declaresRejection('Prose {"rejected":"no"} and {"slug":"x"}')).toBe(true)
+  expect(declaresRejection('{"rejected":null,"slug":"x"}')).toBe(false)
+  expect(declaresRejection("prose")).toBe(false)
+})
+
+test("a proposal's format issue is its parse error, and a valid reply has none", () => {
+  expect(proposalFormatIssue(reply({}))).toBeUndefined()
+  expect(proposalFormatIssue("prose")).toBe("discovery reply is not exactly one JSON object")
 })

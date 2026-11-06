@@ -1,99 +1,22 @@
-import { afterEach, beforeEach, expect, test } from "bun:test"
-import { mkdir, mkdtemp, realpath } from "node:fs/promises"
-import { join } from "node:path"
+import { expect, test } from "bun:test"
 import { APPROVE_COMMAND_NAME } from "../src/commandText.ts"
-import { fixtureScratchRoot } from "../src/execution.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { noop } from "../src/noop.ts"
-import { Planning } from "../src/planning.ts"
-import type { DirectPlanningPhase, PlanningAsk } from "../src/planningDirect.ts"
-import type { PlanningQuestion } from "../src/planningQuestion.ts"
 import { listPlanningRecords } from "../src/planningRecords.ts"
-import { REPORT_FRAME } from "../src/sessionActivity.ts"
-import { assignEnv, captureEnv } from "./env.ts"
-import { removeFixtures } from "./execution.ts"
-import { neutralView } from "./neutralSession.ts"
-import { mathRepository } from "./planFixture.ts"
-import { PlanningApi } from "./planningApi.ts"
 import { signal } from "./planningApiState.ts"
+import {
+  core,
+  discoveries,
+  plan,
+  plannerFor,
+  proposal,
+  registerDirectPlanningHooks,
+  reports,
+  TEST_TIMEOUT_MS,
+  width,
+} from "./planningDirectFixture.ts"
 
-const TEST_TIMEOUT_MS = 30_000
-const DISCOVERY_TITLE = "Architect: planning discovery"
-const roots: string[] = []
-const planners: Planning[] = []
-const restoreEnv = captureEnv(["XDG_STATE_HOME"])
-let stateHome = ""
-
-const core = { slug: "math-core", objective: "Provide integer addition", dependsOn: [] }
-const width: PlanningQuestion = {
-  question: "Which integer width?",
-  header: "Width",
-  options: ["32-bit", "64-bit"],
-  recommended: 1,
-}
-
-beforeEach(async () => {
-  await mkdir(fixtureScratchRoot(), { recursive: true })
-  stateHome = await realpath(await mkdtemp(join(fixtureScratchRoot(), "planning-direct-state-")))
-  assignEnv("XDG_STATE_HOME", stateHome)
-})
-
-afterEach(async () => {
-  await Promise.all(planners.splice(0).map((planner) => planner.dispose()))
-  await removeFixtures([...roots.splice(0), stateHome])
-  restoreEnv()
-})
-
-async function plannerFor(): Promise<{ root: string; api: PlanningApi; planner: Planning }> {
-  const root = await mkdtemp(join(fixtureScratchRoot(), "planning-direct-"))
-  roots.push(root)
-  await mathRepository(
-    root,
-    `base_branch = "main"\nconcurrency = 1\n[models]\narchitect = "test/architect#high"\nreviewer = "test/reviewer#medium"\n[caps]\nplan_critic_iterations = 2\nintegration_review_iterations = 2\n`,
-  )
-  const api = new PlanningApi(root)
-  const planner = new Planning(neutralView(api), () => Promise.resolve(true), noop, {
-    toolCalling: "direct",
-  })
-  api.planner = planner
-  planners.push(planner)
-  return { root, api, planner }
-}
-
-function proposal(fields: Record<string, unknown> = {}): string {
-  return JSON.stringify({ slug: "math-tools", plans: [core], decisions: [], ...fields })
-}
-
-/** The direct planning of `objective`, recording its phases and the questions it asked. */
-function plan(
-  planner: Planning,
-  options: { ask?: PlanningAsk; sessionId?: string; signal?: AbortSignal } = {},
-) {
-  const phases: (DirectPlanningPhase | undefined)[] = []
-  const asked: (readonly PlanningQuestion[])[] = []
-  const ask: PlanningAsk = (questions, askSignal) => {
-    asked.push(questions)
-    return options.ask?.(questions, askSignal) ?? Promise.resolve(undefined)
-  }
-  const settled = planner.planDirectly({
-    sessionId: options.sessionId ?? crypto.randomUUID(),
-    objective: "Build math",
-    ask,
-    signal: options.signal ?? signal(),
-    onPhase: (phase) => phases.push(phase),
-  })
-  return { settled, phases, asked }
-}
-
-function discoveries(api: PlanningApi): number {
-  return [...api.sessions.values()].filter((session) => session.title.startsWith(DISCOVERY_TITLE))
-    .length
-}
-
-/** The framed final reports the planning delivered to its conversation, in order. */
-function reports(api: PlanningApi): string[] {
-  return api.prompts.filter((text) => text.startsWith(REPORT_FRAME))
-}
+registerDirectPlanningHooks()
 
 test(
   "a proposal without decisions goes straight to authoring and reports the ready branch",
@@ -238,9 +161,9 @@ test("an abort while the user decides stops the planning even when the dialog ne
   await plan(planner, { sessionId }).settled
 })
 
-test("a declined or malformed proposal reports without a branch", async () => {
+test("a declined proposal, or one malformed even after its correction, reports without a branch", async () => {
   const { root, api, planner } = await plannerFor()
-  api.discoveryReplies.push(JSON.stringify({ rejected: "already implemented" }), "no json")
+  api.discoveryReplies.push(JSON.stringify({ rejected: "already implemented" }), "no json", "none")
   await plan(planner).settled
   await plan(planner).settled
   expect(reports(api)).toEqual([

@@ -1,6 +1,7 @@
 import { APPROVAL_LANDING } from "./approvalWording.ts"
 import { PLANNING_BRANCH_PREFIX } from "./checkpoint.ts"
 import { APPROVE_COMMAND_NAME, PLAN_COMMAND_NAME, SUMMARY_COMMAND_NAME } from "./commandText.ts"
+import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import type { DiscoveryOptions } from "./planningProposal.ts"
 import {
@@ -91,26 +92,47 @@ ${planCallingRule(toolCalling)}
 All plans from this invocation are incrementally committed on one ${PLANNING_BRANCH_PREFIX}<slug> branch in an isolated checkout; approval squash-merges ${APPROVAL_LANDING} and retains the planning branch. Existing external drafts remain untouched.`
 }
 
-/**
- * The structured reply contract a host-driven discovery appends: the discovery architect does the
- * preflight the main-chat orchestrator otherwise does, and replies with one JSON proposal that
- * `parseDiscoveryProposal` reads.
- */
-const STRUCTURED_DISCOVERY_CONTRACT = `Before proposing, perform the planning preflight yourself: read applicable repository guidance, inspect the relevant implementation and existing and pending plans, and check duplication, feasibility, scope clarity, dependencies, and whether this merits a plan rather than a small direct change.
-Reply with exactly one JSON object, bare or in one JSON code fence, and no other JSON: {"slug":"<one-to-three lowercase hyphen-separated words naming the batch branch>","plans":[{"slug":"<descriptive lowercase hyphen-separated plan slug>","objective":"<complete agreed scope: prerequisites, interfaces and owned scope>","dependsOn":["<another proposed slug or an existing numbered plan name>"]}],"decisions":[{"question":"<one material choice for the user>","header":"<label of at most ${MAX_DECISION_HEADER_CHARACTERS} characters>","options":["<${MIN_DECISION_OPTIONS} to ${MAX_DECISION_OPTIONS} short, distinct option labels>"],"recommended":<zero-based index of the recommended option>}]}.
+/** The preflight a host-driven discovery does itself, which the main-chat orchestrator otherwise does. */
+const STRUCTURED_DISCOVERY_PREFLIGHT =
+  "Before proposing, perform the planning preflight yourself: read applicable repository guidance, inspect the relevant implementation and existing and pending plans, and check duplication, feasibility, scope clarity, dependencies, and whether this merits a plan rather than a small direct change."
+
+/** The one JSON proposal `parseDiscoveryProposal` reads, restated by a format correction. */
+const STRUCTURED_DISCOVERY_REPLY = `Reply with exactly one JSON object, bare or in one JSON code fence, and no other JSON: {"slug":"<one-to-three lowercase hyphen-separated words naming the batch branch>","plans":[{"slug":"<descriptive lowercase hyphen-separated plan slug>","objective":"<complete agreed scope: prerequisites, interfaces and owned scope>","dependsOn":["<another proposed slug or an existing numbered plan name>"]}],"decisions":[{"question":"<one material choice for the user>","header":"<label of at most ${MAX_DECISION_HEADER_CHARACTERS} characters>","options":["<${MIN_DECISION_OPTIONS} to ${MAX_DECISION_OPTIONS} short, distinct option labels>"],"recommended":<zero-based index of the recommended option>}]}.
 List at most ${MAX_PLANNING_DECISIONS} decisions, and only choices that materially change the plans; use "decisions":[] when no user decision is needed. When preflight shows the goal should not be planned (duplicate, infeasible, unclear, or better as a small direct change), reply {"rejected":"<the reason>"} instead.`
 
-/** Scope-limited research request: decomposition, not repeated packet-level review. */
+/**
+ * The rule that a pending batch without a reviewed head covers no goal, so a retry of a batch that
+ * failed review is planned afresh instead of declined as its duplicate. Numbering and the branch
+ * suffix keep the new batch apart, and approval still refuses the unreviewed one.
+ */
+function unreviewedBatchRule(unreviewed: readonly string[]): string {
+  if (unreviewed.length === 0) {
+    return ""
+  }
+  return `\nThe pending branches ${JSON.stringify(unreviewed)} have no reviewed head: their authoring failed or has not finished, so they are not approvable. They cover no goal: never decline this goal as a duplicate of them, propose its full scope as if they did not exist, and never depend on their plans.`
+}
+
+/**
+ * Scope-limited research request: decomposition, not repeated packet-level review.
+ * @param options.unreviewed Pending branches with no reviewed head; only the structured format reads it.
+ */
 function discoveryPrompt(
   objective: string,
   pending: Array<{ branch: string; plans: PlanBrief[] }> = [],
-  options: DiscoveryOptions = {},
+  options: DiscoveryOptions & { readonly unreviewed?: readonly string[] } = {},
 ): string {
   const prompt = discoveryRequest(objective, pending)
   if (options.format === "structured") {
-    return `${prompt}\n${STRUCTURED_DISCOVERY_CONTRACT}`
+    return `${prompt}\n${STRUCTURED_DISCOVERY_PREFLIGHT}\n${STRUCTURED_DISCOVERY_REPLY}${unreviewedBatchRule(options.unreviewed ?? [])}`
   }
   return prompt
+}
+
+/** The one format correction of a structured discovery reply: it restates the reply, never redoes the discovery. */
+function discoveryCorrectionPrompt(issue: string): string {
+  return `Format correction only, not a new discovery: your reply was refused: ${excerpt(issue, MAX_ROLE_SUMMARY_CHARACTERS)}
+${STRUCTURED_DISCOVERY_REPLY}
+Preserve your preceding reply: the same plans and decisions, or the same rejection, changing only what the refusal names. Do not add plans or decisions, turn a rejection into a proposal, inspect files, call tools, edit, delegate, or repeat the discovery.`
 }
 
 /** The discovery request every format shares; the default format sends exactly this. */
@@ -250,6 +272,7 @@ Return exactly one JSON object, bare or in one JSON code fence: {"findings":[{"s
 }
 
 export {
+  discoveryCorrectionPrompt,
   discoveryPrompt,
   packetPrompt,
   planAuthorPrompt,

@@ -4,8 +4,12 @@ import { gitCommonDir, revParse } from "./gitRepository.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "./lifecycle.ts"
 import { assertDiscoveryUnchanged } from "./planningFiles.ts"
 import { PlanningPool } from "./planningPool.ts"
-import { discoveryPrompt } from "./planningPrompts.ts"
-import type { DiscoveryOptions } from "./planningProposal.ts"
+import { discoveryCorrectionPrompt, discoveryPrompt } from "./planningPrompts.ts"
+import {
+  type DiscoveryOptions,
+  declaresRejection,
+  proposalFormatIssue,
+} from "./planningProposal.ts"
 import { listPlanningRecords } from "./planningRecords.ts"
 import { role } from "./planningRole.ts"
 import { type PlanningState, planningRegistry } from "./planningState.ts"
@@ -103,6 +107,26 @@ async function prepareRun(
   return run
 }
 
+/**
+ * A structured discovery reply after at most one format correction in its own session. A corrected
+ * reply that is still invalid fails closed at the caller's parse.
+ * @throws {Error} When the correction turned a rejection into anything else.
+ */
+async function correctedDiscoveryReply(
+  reply: string,
+  ask: (prompt: string) => Promise<string>,
+): Promise<string> {
+  const issue = proposalFormatIssue(reply)
+  if (!issue) {
+    return reply
+  }
+  const corrected = await ask(discoveryCorrectionPrompt(issue))
+  if (declaresRejection(reply) && !declaresRejection(corrected)) {
+    throw new Error("planning discovery format correction discarded a rejection")
+  }
+  return corrected
+}
+
 /** Run the discovery architect in a disposable checkout of the base, then publish its outcome to the chat. */
 async function runDiscovery(
   state: PlanningState,
@@ -110,15 +134,20 @@ async function runDiscovery(
 ): Promise<{ discovery: string; next: string }> {
   const { sessionId, run, objective, format } = request
   const { root } = run.record
-  const pending = await listPlanningRecords(root)
+  // Approved batches are already published in the base this discovery reads.
+  const pending = (await listPlanningRecords(root)).filter((record) => !record.approvedOid)
   const prompt = discoveryPrompt(
     objective,
-    // Approved batches are already published in the base this discovery reads.
-    pending
-      .filter((record) => !record.approvedOid)
-      .map((record) => ({ branch: record.branch, plans: record.plans })),
-    { format },
+    pending.map((record) => ({ branch: record.branch, plans: record.plans })),
+    {
+      format,
+      unreviewed: pending.filter((record) => !record.readyOid).map((record) => record.branch),
+    },
   )
+  let correctReply: typeof correctedDiscoveryReply | undefined
+  if (format === "structured") {
+    correctReply = correctedDiscoveryReply
+  }
   // Discover against the base commit the plans target, in a disposable checkout:
   // the user's live edits are neither read nor mistaken for a discovery mutation.
   const discovery = await isolatedCheckout(
@@ -130,6 +159,7 @@ async function runDiscovery(
         prompt,
         directory,
         forwardAttachments: true,
+        correctReply,
       })
       await assertDiscoveryUnchanged(directory, run.record.baseOid)
       return reply
