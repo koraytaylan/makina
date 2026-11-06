@@ -1,4 +1,6 @@
 import { errorMessage } from "./errorMessage.ts"
+import { excerpt } from "./excerpt.ts"
+import type { GateResult } from "./gateResult.ts"
 import { runGates } from "./gates.ts"
 import { noop } from "./noop.ts"
 import { MAKINA_PERMISSIONS, toolResult, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
@@ -11,6 +13,9 @@ import {
 } from "./verification.ts"
 import type { VerificationPolicy } from "./verificationRegistry.ts"
 
+/** Bound on one failed gate's output in an `all` sweep's reply; the failure's own excerpt keeps its head and tail. */
+const MAX_SWEEP_FAILURE_CHARACTERS = 6000
+
 /**
  * The `makina_verify` tool: a factory role lists its approved checks, runs one
  * by name, or runs its whole catalog in order with `all`, under the policy
@@ -21,7 +26,7 @@ import type { VerificationPolicy } from "./verificationRegistry.ts"
 function verifyToolDefinition(): MakinaTool {
   return {
     name: "verify",
-    description: `List approved checks, run one by name, or run every approved check in order with ${VERIFY_ALL_ARGUMENT}=true after related edits; the catalog holds every gate that will judge this role's work, and identical inputs reuse host evidence.`,
+    description: `List approved checks, run one by name, or run every check that judges this role's work in order with ${VERIFY_ALL_ARGUMENT}=true after related edits; a check marked requestOnly runs only by name, and identical inputs reuse host evidence.`,
     input: {
       type: "object",
       properties: { name: { type: "string" }, [VERIFY_ALL_ARGUMENT]: { type: "boolean" } },
@@ -41,6 +46,10 @@ function verifyToolDefinition(): MakinaTool {
       }
       if (request.name === undefined && !request.all) {
         return toolResult(policy.gates)
+      }
+      if (request.all) {
+        const gates = policy.gates.filter((gate) => !gate.requestOnly)
+        return toolResult(await wholeSweep({ ...policy, gates }, execution.signal))
       }
       return toolResult(await sweep(policy, execution.signal))
     },
@@ -70,7 +79,10 @@ function verifyRequest(raw: unknown): { name?: string; all: boolean } | { error:
  * role's passing proof of the same checkout. A stop unwinds the role's tool call;
  * any other host failure is a refusal.
  */
-async function sweep(policy: VerificationPolicy, signal: AbortSignal): Promise<unknown> {
+async function sweep(
+  policy: VerificationPolicy,
+  signal: AbortSignal,
+): Promise<GateResult[] | { ok: false; error: string }> {
   try {
     return await runGates(policy.gates, policy.directory, noop, {
       signal,
@@ -82,4 +94,19 @@ async function sweep(policy: VerificationPolicy, signal: AbortSignal): Promise<u
   }
 }
 
-export { verifyToolDefinition }
+/** One line per gate of an `all` sweep, with only failures' output, so the whole result stays readable in one tool reply. */
+async function wholeSweep(policy: VerificationPolicy, signal: AbortSignal): Promise<unknown> {
+  const results = await sweep(policy, signal)
+  if (!Array.isArray(results)) {
+    return results
+  }
+  return results.map(({ passed, output, reused }, index) => {
+    const name = policy.gates[index]?.name
+    if (passed) {
+      return { name, passed, reused }
+    }
+    return { name, passed, output: excerpt(output, MAX_SWEEP_FAILURE_CHARACTERS) }
+  })
+}
+
+export { MAX_SWEEP_FAILURE_CHARACTERS, verifyToolDefinition }

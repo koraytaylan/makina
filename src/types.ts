@@ -135,6 +135,8 @@ export interface Gate {
   timeoutMs?: number
   /** Host-resolved preparation, not a directly authorable/configurable gate field. */
   setup?: Gate[]
+  /** Host-resolved: an architect runs this diagnostic by name; it judges no task, so no sweep spends on it. */
+  requestOnly?: true
 }
 
 /**

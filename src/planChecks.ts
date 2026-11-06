@@ -137,9 +137,18 @@ function acceptanceChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[]
   return [...taskChecks(task, config), ...planWideTaskChecks(plan, task, config)]
 }
 
-/** Takeover architects retain the current packet's advertised names as well as broader proofs. */
+/**
+ * Takeover architects retain the current packet's advertised names as well as broader proofs;
+ * those broader proofs judge integration, not this task, so only a request by name runs them.
+ */
 function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
-  return withTaskChecks(architectBaseChecks(plan, config), task, config)
+  const accepted = new Set(acceptanceChecks(plan, task, config).map((gate) => gate.name))
+  return withTaskChecks(architectBaseChecks(plan, config), task, config).map((gate) => {
+    if (accepted.has(gate.name)) {
+      return gate
+    }
+    return { ...gate, requestOnly: true }
+  })
 }
 
 /**
