@@ -2,8 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { symlink } from "node:fs/promises"
 import { dirname, join, relative } from "node:path"
 import { type Fixture, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
-import { ALLOW_ALL, bash, ruleName } from "./claudeRoleShellScreenFixture.ts"
-import { withEnv } from "./env.ts"
+import { ALLOW_ALL, bash, ruleName, withRoleVariables } from "./claudeRoleShellScreenFixture.ts"
 
 afterEach(removeRoleHookFixtures)
 
@@ -122,9 +121,10 @@ const NAMED_STATE_CASES: readonly [string, (f: Fixture) => string, string][] = [
 describe("a Bash command that names protected state is refused before it runs", () => {
   for (const [title, command, reason] of NAMED_STATE_CASES) {
     test(`a read or write ${title} is refused, and the state keeps its content`, async () => {
-      const f = await fixture(ALLOW_ALL)
+      const base = await fixture(ALLOW_ALL)
+      const f = await withRoleVariables(base, ALLOW_ALL, { [STATE_VARIABLE]: base.stateDir })
       const before = await Bun.file(f.rulesPath).text()
-      const verdict = await withEnv({ [STATE_VARIABLE]: f.stateDir }, () => bash(f, command(f)))
+      const verdict = await bash(f, command(f))
       expect(verdict.decision).toBe("deny")
       expect(String(verdict.reason)).toContain(reason)
       expect(verdict.input).toBeUndefined()
@@ -133,11 +133,10 @@ describe("a Bash command that names protected state is refused before it runs", 
   }
 
   test("a read through a leading tilde that the home directory expands to role state is refused", async () => {
-    const f = await fixture(ALLOW_ALL)
-    const home = dirname(f.stateRoot)
-    const verdict = await withEnv({ [HOME_VARIABLE]: home }, () =>
-      bash(f, `cat ~/${relative(home, f.rulesPath)}`),
-    )
+    const base = await fixture(ALLOW_ALL)
+    const home = dirname(base.stateRoot)
+    const f = await withRoleVariables(base, ALLOW_ALL, { [HOME_VARIABLE]: home })
+    const verdict = await bash(f, `cat ~/${relative(home, f.rulesPath)}`)
     expect(verdict.decision).toBe("deny")
     expect(String(verdict.reason)).toContain("holds role state")
   })

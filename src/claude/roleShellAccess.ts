@@ -16,8 +16,8 @@
  * refuses a hard link from a writable tree to protected state (roleHardLinks.ts), so none of them depends on the screen.
  * - A value computed at run time is unknown: command substitution output, printf or echo decoding, arithmetic,
  *   `eval` of a built string, a path a script builds in an interpreter's code from relative pieces, and a
- *   variable an earlier call of a persistent shell or the shell's own environment sets (the screen reads only
- *   the hook's environment and the command's own assignments).
+ *   variable an earlier call of a persistent shell or the shell's own startup sets (the screen reads only the
+ *   environment the rules file records and the command's own assignments).
  * - A file the command runs or sources can name protected state; the screen reads only the command text.
  * - A hard link to protected state made before the role started is not resolved, since realpath cannot follow it.
  * - A recursive search or copy that follows a link already in the checkout (`find -L`, `grep -R`, `tar -h`) reaches

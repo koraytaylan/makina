@@ -1,34 +1,25 @@
 /**
- * PreToolUse command hook of a Claude Code role process. Claude Code runs it once per tool call, with
- * the call as JSON on stdin, and it answers allow or deny (with an optional rewritten input) on stdout.
- * Any failure answers a deny: a hook that crashed would let the call through.
+ * PreToolUse command hook of a Claude Code role. Claude Code runs it once per tool call, with the call as
+ * JSON on stdin, and it answers allow or deny (with an optional rewritten input) on stdout. Any failure
+ * answers a deny: a hook that crashed would let the call through. It finds the role's rules through the
+ * seal in a role process's environment or, for a role agent, through the binding of its agent id; all it
+ * judges comes from those rules, never from the environment it happens to run in.
  */
 
-import process, { env as processEnvironment } from "node:process"
+import process from "node:process"
 import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
-import { BASH_PROGRAM } from "../execution.ts"
-import { existingCanonicalEntries } from "../existingPaths.ts"
 import { readBoundedStateBytes } from "../fsBoundedRead.ts"
+import { canonicalPath } from "../fsCanonicalPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
+import { inPathTree } from "../planPaths.ts"
 import { isPlainRecord } from "../record.ts"
-import {
-  checkoutOnlySandboxAvailable,
-  checkoutOnlyShellScope,
-  confinesToCheckout,
-  roleWritableScope,
-} from "../roleCheckoutOnly.ts"
-import {
-  type Confinement,
-  type ConfinementMask,
-  checkoutOnlyCommand,
-  confinedCommand,
-  sandboxAvailable,
-} from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
+import { type AgentBindings, boundRoleSeal, liveAgentBindings } from "./roleAgentBinding.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { decideFileUse } from "./roleFileUse.ts"
 import { ALLOW, type HookInput, type HookVerdict, refuse } from "./roleFileVerdict.ts"
+import { roleShellCommand, type SealedRules } from "./roleHookShell.ts"
 import {
   actionOfTool,
   BYTES_PER_KIBIBYTE,
@@ -49,6 +40,17 @@ const BASH_SANDBOX_REFUSAL =
 
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
 const RUN_IN_BACKGROUND = "run_in_background"
+
+/** The Bash input field the hook forces to the longest wait, since a shorter one moves a command to the background. */
+const BASH_TIMEOUT = "timeout"
+/** The longest wait Claude Code's Bash tool takes, in milliseconds. */
+const ROLE_BASH_TIMEOUT_MS = 600_000
+
+/**
+ * The tool a subagent hands its reply back with. Only the host's own classifier may allow it, and it reaches
+ * nothing the role could use, so the hook gives it no answer at all rather than a refusal the agent would retry.
+ */
+const HANDBACK_TOOL = "SubagentHandback"
 
 /** The JSON Claude Code reads from a PreToolUse hook's stdout. */
 function hookOutput(verdict: HookVerdict): Record<string, unknown> {
@@ -82,12 +84,16 @@ function parseHookInput(text: string): HookInput {
   ) {
     throw new Error(asRefusal("role hook input must name a tool, its input and an absolute cwd"))
   }
-  return { toolName: value.tool_name, toolInput: value.tool_input, cwd: value.cwd }
+  const input = { toolName: value.tool_name, toolInput: value.tool_input, cwd: value.cwd }
+  if (typeof value.agent_id === "string") {
+    return { ...input, agentId: value.agent_id }
+  }
+  return input
 }
 
 /**
- * Where the role's rules file is and the digest the engine sealed it with. The engine passes both in
- * the role's environment, which the role's own shell cannot change.
+ * Where a role process's rules file is and the digest the engine sealed it with. The engine passes both in
+ * the process's environment, which the role's own shell cannot change.
  */
 interface RulesSeal {
   readonly path: string | undefined
@@ -99,7 +105,7 @@ interface RulesSeal {
  * refuses any content whose SHA-256 is not the sealed digest, so a rewritten file never takes effect.
  * A missing file is refused too: the sealed rules must exist for the hook to decide anything.
  */
-async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
+async function readRulesFile(seal: RulesSeal): Promise<SealedRules> {
   const { path, digest } = seal
   if (path === undefined || !path.startsWith("/")) {
     throw new Error(asRefusal(`${ROLE_RULES_VARIABLE} must name the role's rules file`))
@@ -120,22 +126,7 @@ async function readRulesFile(seal: RulesSeal): Promise<RoleRulesFile> {
   if (value === undefined) {
     throw new Error(asRefusal(`${path} is not valid JSON`))
   }
-  return parseRoleRulesFile(value)
-}
-
-/**
- * The confinement masks for a sandboxed shell: each protected path that exists, as a directory the
- * shell sees empty or as a file it sees as /dev/null. Absent paths need no mask. A path is masked at
- * its canonical location, since bubblewrap cannot mount over a symbolic link.
- */
-async function confinementMasks(protectedPaths: readonly string[]): Promise<ConfinementMask[]> {
-  const entries = await existingCanonicalEntries(protectedPaths)
-  return entries.map(({ path, stats }): ConfinementMask => {
-    if (stats.isDirectory()) {
-      return { path, kind: "directory" }
-    }
-    return { path, kind: "file" }
-  })
+  return { file: parseRoleRulesFile(value), path }
 }
 
 /**
@@ -143,7 +134,8 @@ async function confinementMasks(protectedPaths: readonly string[]): Promise<Conf
  * actionOfTool; file calls are judged on their canonical path (a link out of the checkout counts as
  * where it leads), Bash runs confined with the protected state masked, and a call no rule covers is denied.
  */
-async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<HookVerdict> {
+async function decideToolUse(input: HookInput, sealed: SealedRules): Promise<HookVerdict> {
+  const { file } = sealed
   if (input.toolName === "ToolSearch") {
     return ALLOW
   }
@@ -171,12 +163,12 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
     cwd: input.cwd,
     protectedPaths: file.protectedPaths,
     checkout: file.confinement?.checkout,
-    environment: processEnvironment,
+    environment: file.environment,
   })
   if (named !== undefined) {
     return refuse(named)
   }
-  const sandboxed = await roleShellCommand(command, file, file.confinement)
+  const sandboxed = await roleShellCommand(command, sealed, file.confinement)
   if (sandboxed === undefined) {
     return refuse(BASH_SANDBOX_REFUSAL)
   }
@@ -186,47 +178,60 @@ async function decideToolUse(input: HookInput, file: RoleRulesFile): Promise<Hoo
       ...input.toolInput,
       command: sandboxed,
       [RUN_IN_BACKGROUND]: false,
+      [BASH_TIMEOUT]: ROLE_BASH_TIMEOUT_MS,
     },
   }
 }
 
 /**
- * The sandboxed form of a confined role's Bash `command`, or undefined when this host cannot create the sandbox
- * the role needs, in which case the command must not run. A checkout-only role (confinesToCheckout) gets the
- * checkout-only shell, which hides the home directory and the per-user and scratch roots; it never falls back to
- * the plain sandbox, since that would show the home directory. Any other confined role gets the plain sandbox.
- * Both sandboxes mask the protected state wherever it lies and give the shell its own process namespace. The
- * static screen before this is an early refusal only; it is not what keeps the role's shell from protected state.
+ * The refusal of a role agent working outside its checkout, which proves the guard placed it. A role process
+ * has no such check: it starts in its checkout, and its shell's `cd` moves the `cwd` a later call reports.
  */
-async function roleShellCommand(
-  command: string,
-  file: RoleRulesFile,
-  confinement: Confinement,
-): Promise<string | undefined> {
-  const masks = await confinementMasks(file.protectedPaths)
-  if (confinesToCheckout(file.rules)) {
-    if (!(await checkoutOnlySandboxAvailable(confinement.checkout))) {
-      return undefined
-    }
-    const scope = await checkoutOnlyShellScope(confinement, processEnvironment)
-    return checkoutOnlyCommand(command, BASH_PROGRAM, confinement, { ...scope, masks })
+async function misplacedAgentRefusal(
+  cwd: string,
+  { confinement }: RoleRulesFile,
+): Promise<HookVerdict | undefined> {
+  if (confinement === null) {
+    return refuse("this role agent has no recorded checkout, so its tools are refused")
   }
-  if (!(await sandboxAvailable(confinement.checkout))) {
+  if (inPathTree(await canonicalPath(cwd), confinement.checkout)) {
     return undefined
   }
-  const { scope } = await roleWritableScope(confinement, processEnvironment)
-  return confinedCommand(command, BASH_PROGRAM, confinement, { ...scope, masks })
+  return refuse(
+    `this role agent runs in ${cwd}, outside its checkout ${confinement.checkout}, so its tools are refused`,
+  )
+}
+
+/** Judges one tool call by a role process's seal, or by the binding of the agent that made the call. */
+async function judgeToolCall(
+  input: HookInput,
+  seal: RulesSeal,
+  agents: AgentBindings,
+): Promise<HookVerdict> {
+  const { agentId } = input
+  if (agentId === undefined || seal.path !== undefined || seal.digest !== undefined) {
+    return decideToolUse(input, await readRulesFile(seal))
+  }
+  const sealed = await readRulesFile(await boundRoleSeal(agents, agentId))
+  return (await misplacedAgentRefusal(input.cwd, sealed.file)) ?? decideToolUse(input, sealed)
 }
 
 /**
- * The hook's stdout for one stdin payload. Every failure, including an unreadable rules file, is
- * answered as a deny whose reason names it, never thrown.
+ * The hook's stdout for one stdin payload, or undefined when it gives no answer (HANDBACK_TOOL). Every
+ * failure, including an unreadable rules file or binding, is answered as a deny whose reason names it,
+ * never thrown.
  */
-async function hookResponse(inputText: string, seal: RulesSeal): Promise<Record<string, unknown>> {
+async function hookResponse(
+  inputText: string,
+  seal: RulesSeal,
+  agents: AgentBindings = liveAgentBindings(),
+): Promise<Record<string, unknown> | undefined> {
   try {
     const input = parseHookInput(inputText)
-    const file = await readRulesFile(seal)
-    return hookOutput(await decideToolUse(input, file))
+    if (input.toolName === HANDBACK_TOOL) {
+      return undefined
+    }
+    return hookOutput(await judgeToolCall(input, seal, agents))
   } catch (error) {
     return hookOutput(refuse(`role enforcement failed: ${refusalReason(errorMessage(error))}`))
   }
@@ -258,7 +263,9 @@ async function answerStdin(): Promise<void> {
       }),
     (error: unknown) => hookOutput(refuse(errorMessage(error))),
   )
-  process.stdout.write(JSON.stringify(response))
+  if (response !== undefined) {
+    process.stdout.write(JSON.stringify(response))
+  }
 }
 
 if (import.meta.main) {
@@ -266,4 +273,4 @@ if (import.meta.main) {
 }
 
 export type { RulesSeal }
-export { hookResponse, RUN_IN_BACKGROUND }
+export { BASH_TIMEOUT, HANDBACK_TOOL, hookResponse, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND }

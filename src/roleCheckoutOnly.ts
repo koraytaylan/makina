@@ -214,14 +214,16 @@ export const CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY = "role-checkout-only-sandbox"
 
 /**
  * The probe of the checkout-only sandbox: the view {@link checkoutOnlyCommand} gives a checkout-only role's
- * shell, which needs a process namespace and a tmpfs over the scratch root on top of the plain sandbox.
+ * shell, which needs a process namespace and a tmpfs over the scratch root on top of the plain sandbox. `extra`
+ * names further words the view needs.
  */
-export function checkoutOnlySandboxProbeCommand(): string {
+export function checkoutOnlySandboxProbeCommand(extra: readonly string[] = []): string {
   return sandboxProbeCommand([
     ...PROCESS_NAMESPACE_WORDS,
     "--tmpfs",
     SCRATCH_ROOT,
     "--die-with-parent",
+    ...extra,
   ])
 }
 

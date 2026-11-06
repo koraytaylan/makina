@@ -7,6 +7,7 @@ import { outsideCheckoutRefusal } from "../src/roleCheckoutOnly.ts"
 import {
   BWRAP_PREFIX,
   bashWritesSharedGit,
+  checkoutOnlyCommand,
   confinedCommand,
   confinementRefusal,
   ownWritableTrees,
@@ -95,12 +96,33 @@ test("a mask holding the role's checkout is applied before the checkout's binds,
 const COMMAND = "echo hi"
 /** The namespace words every plain role sandbox gives its shell: its own process namespace and `/proc`. */
 const NAMESPACE = "'--unshare-pid' '--proc' '/proc'"
-const BIND_PREFIX = `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' '--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
+const ROLE_TREES = `'--bind' '${CHECKOUT}' '${CHECKOUT}' '--ro-bind' '/repo/.git' '/repo/.git' '--bind' '/repo/.git/wt' '/repo/.git/wt'`
+const BIND_PREFIX = `exec ${BWRAP_PREFIX} ${NAMESPACE} '--ro-bind' '/repo' '/repo' ${ROLE_TREES}`
+const CHECKOUT_ONLY_PREFIX = `exec ${BWRAP_PREFIX} ${NAMESPACE} '--tmpfs' '/home' ${ROLE_TREES}`
 
 test("without masks the confined command keeps the OpenCode form exactly", () => {
   expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT)).toBe(
     `${BIND_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`,
   )
+})
+
+test("an environment file adds only its words: bubblewrap reads it through --args, from a redirection", () => {
+  const environmentFile = "/state/role/shell-environment"
+  const scope = { writable: [], environmentFile }
+  expect(confinedCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, scope)).toBe(
+    `${BIND_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'`,
+  )
+  expect(
+    checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { ...scope, hidden: ["/home"] }),
+  ).toBe(
+    `${CHECKOUT_ONLY_PREFIX} --args 9 --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi' 9< '${environmentFile}'`,
+  )
+})
+
+test("without an environment file the checkout-only command keeps the OpenCode form exactly", () => {
+  expect(
+    checkoutOnlyCommand(COMMAND, BASH_PROGRAM, CONFINEMENT, { writable: [], hidden: ["/home"] }),
+  ).toBe(`${CHECKOUT_ONLY_PREFIX} --die-with-parent -- '${BASH_PROGRAM}' -c 'echo hi'`)
 })
 
 test("masks hide a directory behind a tmpfs and a file behind /dev/null, after the binds", () => {
@@ -115,6 +137,9 @@ test("masks hide a directory behind a tmpfs and a file behind /dev/null, after t
 
 test("the plain sandbox probe is the view a role shell runs in, with its process namespace, and /bin/true", () => {
   expect(plainSandboxProbeCommand()).toBe(`${BWRAP_PREFIX} --unshare-pid --proc /proc -- /bin/true`)
+  expect(plainSandboxProbeCommand(["--clearenv"])).toBe(
+    `${BWRAP_PREFIX} --unshare-pid --proc /proc --clearenv -- /bin/true`,
+  )
 })
 
 test("the sandbox probes are one builder's commands: the same bubblewrap prefix and /bin/true, with the named view", () => {

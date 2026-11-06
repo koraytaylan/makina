@@ -42,7 +42,7 @@ export interface RoleSpec {
   readonly pin: ClaudePin
   /** Core rules, mapped to flags by roleFlags(). */
   readonly rules: readonly PermissionRule[]
-  /** executionEnvironment variables and the PATH overlay; the spawner adds the scrubbed base. */
+  /** executionEnvironment variables and the PATH overlay; the spawner and the rules file add the scrubbed base. */
   readonly env: Readonly<Record<string, string>>
   /** Private (0700) per-role directory: mcp config, rules file, role record, pid record. */
   readonly stateDir: string
@@ -140,7 +140,7 @@ export interface RoleFlags {
   readonly disallowedTools: readonly string[]
   /** --settings content: the PreToolUse command hook, no cross-session wake-ups and an empty plugin folder list. */
   readonly settings: Readonly<Record<string, unknown>>
-  /** Read by the hook through the MAKINA_ROLE_RULES environment variable. */
+  /** Read by the hook through the MAKINA_ROLE_RULES environment variable; it holds the role's shell environment. */
   readonly rulesFile: Readonly<Record<string, unknown>>
   /** {"mcpServers":{"makina":{"type":"http",...}}} */
   readonly mcpConfig: Readonly<Record<string, unknown>>

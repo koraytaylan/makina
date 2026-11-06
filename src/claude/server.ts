@@ -6,12 +6,11 @@
  * lifecycle's one unload, and a repeated stop signal forces the exit once a bounded drain elapses.
  */
 
-import { join, resolve } from "node:path"
+import { resolve } from "node:path"
 import process from "node:process"
 import { PRODUCT_NAME } from "../commandText.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { ROLE_EXECUTABLE } from "../roleHomeTrees.ts"
-import { makinaStateHome } from "../stateHome.ts"
 import { createBridgeQueue } from "./bridgeQueue.ts"
 import {
   type BridgeCredential,
@@ -23,6 +22,7 @@ import { createClaudeHost } from "./host.ts"
 import { startClaudeServer } from "./lifecycle.ts"
 import { frameChunks } from "./mcpMessages.ts"
 import { serveMcp } from "./mcpServe.ts"
+import { roleStateRoot } from "./roleAgentBinding.ts"
 import { createRoleBridge } from "./roleBridge.ts"
 import { createRoleProcessFactory } from "./roleProcess.ts"
 import { createRoleSupervisor } from "./roleProcesses.ts"
@@ -35,9 +35,6 @@ const STOP_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const
 
 /** Bounded drain a repeated stop signal allows the unload before the process exits regardless. */
 const REPEATED_STOP_DRAIN_MS = 5000
-
-/** Directory under the state home whose per-role subdirectories hold each role's private state: its owner, pid and role records, rules file and MCP config. */
-const ROLE_STATE_DIRECTORY = "claude-roles"
 
 /**
  * The stop-signal policy: the first signal calls `onFirstStop`, which starts the unload. The second
@@ -64,8 +61,8 @@ function stopSignalHandler(
  * The forced exit a repeated stop signal arms once its drain is stalled. Role process groups this engine
  * still owns are killed first, so the exit does not leave them running for a later engine to reap.
  */
-function forcedExit(roleStateRoot: string): void {
-  killOwnedRoleGroups(roleStateRoot)
+function forcedExit(stateRoot: string): void {
+  killOwnedRoleGroups(stateRoot)
     .catch((error: unknown) => {
       process.stderr.write(
         `${PRODUCT_NAME} claude server could not kill its role processes: ${errorMessage(error)}\n`,
@@ -97,18 +94,18 @@ async function serveSession(credentialRoot: string): Promise<void> {
     throw new Error("CLAUDE_PROJECT_DIR is not set")
   }
   const controller = new AbortController()
-  const roleStateRoot = join(makinaStateHome(), ROLE_STATE_DIRECTORY)
+  const stateRoot = roleStateRoot()
   // Installed before startup, so a signal during startup still reaches the one unload that run() starts.
   const onStopSignal = stopSignalHandler(
     () => controller.abort(),
-    () => forcedExit(roleStateRoot),
+    () => forcedExit(stateRoot),
   )
   for (const name of STOP_SIGNALS) {
     process.on(name, onStopSignal)
   }
   const credential = await issueBridgeCredential(credentialRoot, process.pid)
   try {
-    await serveWithCredential(projectDir, credential, controller.signal, roleStateRoot)
+    await serveWithCredential(projectDir, credential, controller.signal, stateRoot)
   } finally {
     await removeBridgeCredential(credential)
   }
@@ -119,13 +116,13 @@ async function serveWithCredential(
   projectDir: string,
   credential: BridgeCredential,
   stop: AbortSignal,
-  roleStateRoot: string,
+  stateRoot: string,
 ): Promise<void> {
   const queue = createBridgeQueue()
   const lifecycle = await startClaudeServer(engineConfig(projectDir, credential), queue, {
     createHost: createClaudeHost,
     serve: serveMcp,
-    roleStateRoot,
+    roleStateRoot: stateRoot,
     credentialPath: credential.path,
     createRoleBridge,
     roles: createRoleSupervisor({

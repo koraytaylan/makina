@@ -7,7 +7,7 @@
 
 /** The text an unknown expansion stands for: a wildcard, so the literal text before it alone decides. */
 const UNKNOWN = "*"
-/** The environment the screen reads: the hook's own, which holds the values bash expands from the role's. */
+/** The environment the screen reads: the rules file's, which holds the values bash expands in the role's shell. */
 type ShellEnvironment = Readonly<Record<string, string | undefined>>
 
 /** The values a command's expansions resolve to: its PWD, its own assignments, the home directory. */

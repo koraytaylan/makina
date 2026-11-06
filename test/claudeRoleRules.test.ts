@@ -199,10 +199,10 @@ test("parseRules refuses a non-list, an oversized list and malformed rules witho
 })
 
 test("parseRoleRulesFile refuses unknown keys, relative confinement and relative protected paths", () => {
-  const valid = { rules: [], confinement: null, protectedPaths: [] }
-  expect(parseRoleRulesFile(valid)).toEqual({ rules: [], confinement: null, protectedPaths: [] })
+  const valid = { rules: [], confinement: null, protectedPaths: [], environment: {} }
+  expect(parseRoleRulesFile(valid)).toEqual(valid)
   expect(() => parseRoleRulesFile({ ...valid, extra: 1 })).toThrow(
-    "refused: role rules file must hold exactly rules, confinement and protectedPaths",
+    "refused: role rules file must hold exactly rules, confinement, protectedPaths and environment",
   )
   const relative = { ...valid, confinement: { ...CONFINEMENT, checkout: "relative/checkout" } }
   expect(() => parseRoleRulesFile(relative)).toThrow(CONFINEMENT_REFUSAL)
@@ -281,17 +281,16 @@ test("the MCP config points only at the loopback bridge with the role's bearer t
   })
 })
 
-test("the rules file carries the rules, the confinement and the protected paths, never the bridge token", () => {
+test("the rules file carries the rules, the confinement, the protected paths and the environment, never the bridge token", () => {
   const { rulesFile } = roleFlags(developerSpec())
   expect(rulesFile).toEqual({
     rules: DEVELOPER_RULES,
     confinement: CONFINEMENT,
     protectedPaths: [STATE_DIR, PLUGIN_CODE_ROOT],
+    environment: expect.any(Object),
   })
   expect(JSON.stringify(rulesFile)).not.toContain(TOKEN)
-  expect(roleFlags(developerSpec({ confinement: undefined })).rulesFile).toMatchObject({
-    confinement: null,
-  })
+  expect(roleFlags(developerSpec({ confinement: undefined })).rulesFile.confinement).toBeNull()
 })
 
 test("the Grep and Glob tool names map to the grep and glob rule actions", () => {

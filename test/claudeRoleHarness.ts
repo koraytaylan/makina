@@ -164,7 +164,10 @@ export interface Verdict {
 }
 
 /** The verdict inside one hook answer. */
-export function verdictOf(answer: Record<string, unknown>): Verdict {
+export function verdictOf(answer: Record<string, unknown> | undefined): Verdict {
+  if (answer === undefined) {
+    throw new Error("the hook gave no answer")
+  }
   const specific = answer.hookSpecificOutput as Record<string, unknown>
   return {
     decision: specific.permissionDecision,
@@ -261,14 +264,18 @@ export async function factoryTaskCheckoutNamed(root: string, name: string): Prom
 }
 
 /**
- * Runs `body` as a host without bubblewrap. The login PATH every shell uses holds Git and setsid alone, so the
- * real probes fail: the start gate refuses a role and the hook refuses its Bash. The sandbox probes memoized for the
- * hook are cleared for the body and restored after it.
+ * Runs `body` as a host without bubblewrap. The login PATH every shell uses holds Git and setsid alone, plus what
+ * `furnish` adds, so the real probes fail: the start gate refuses a role and the hook refuses its Bash. The sandbox
+ * probes memoized for the hook are cleared for the body and restored after it.
  */
-export async function withoutBubblewrap<T>(body: () => Promise<T>): Promise<T> {
+export async function withoutBubblewrap<T>(
+  body: () => Promise<T>,
+  furnish?: (bare: string) => Promise<void>,
+): Promise<T> {
   const bare = await scratch()
   await symlink(String(Bun.which("git")), join(bare, "git"))
   await symlink(String(Bun.which("setsid")), join(bare, "setsid"))
+  await furnish?.(bare)
   const probes = [SANDBOX_REGISTRY_KEY, CHECKOUT_ONLY_SANDBOX_REGISTRY_KEY].map((key) =>
     reloadSafeRegistry<SandboxProbe>(key, () => ({})),
   )

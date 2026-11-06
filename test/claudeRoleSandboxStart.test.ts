@@ -72,6 +72,30 @@ function bindRealRuntime(stateRoot: string): void {
 /** The state a role start writes, which a refused start must leave absent. */
 const STARTED_STATE = [RULES_FILE, MCP_CONFIG_FILE, ROLE_RECORD_FILE]
 
+/** The mode of the fake program below. */
+const EXECUTABLE_MODE = 0o755
+/** A bubblewrap too old to clear an environment: it rejects `--clearenv` and accepts every other view. */
+const BUBBLEWRAP_WITHOUT_CLEARENV = `#!/bin/sh
+case " $* " in
+  *" --clearenv "*) exit 1 ;;
+esac
+exit 0
+`
+
+test("a bubblewrap that cannot clear an environment refuses the start, plain and checkout-only alike", async () => {
+  const f = await fixture(implementingArchitectRules())
+  const plain = roleSpec(f, implementingArchitectRules())
+  const checkoutOnly = roleSpec(f, readOnlyArchitectRules())
+  await withoutBubblewrap(
+    async () => {
+      await expect(requireRoleSandbox(plain)).rejects.toThrow(SANDBOX_REQUIRED_MESSAGE)
+      await expect(requireRoleSandbox(checkoutOnly)).rejects.toThrow(SANDBOX_REQUIRED_MESSAGE)
+    },
+    (bare) =>
+      writeFile(join(bare, "bwrap"), BUBBLEWRAP_WITHOUT_CLEARENV, { mode: EXECUTABLE_MODE }),
+  )
+})
+
 test("without bubblewrap a role does not start: the refusal is plain, and it writes no role state", async () => {
   const directory = await checkout(scratch)
   const stateRoot = join(await realpath(await scratch()), "state")

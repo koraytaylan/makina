@@ -93,4 +93,4 @@ async function removeOrphanState(stateDir: string): Promise<void> {
   await rm(stateDir, { recursive: true, force: true })
 }
 
-export { makeOwnedStateDirectory, OWNER_RECORD_FILE, removeOrphanState }
+export { makeOwnedStateDirectory, OWNER_RECORD_FILE, readStateOwner, removeOrphanState }

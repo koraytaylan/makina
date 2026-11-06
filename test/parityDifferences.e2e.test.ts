@@ -9,20 +9,25 @@ import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
+import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "../src/claude/roleHook.ts"
 import { recordTaskStage } from "../src/claude/runBoard.ts"
 import { NO_COORDINATOR_MESSAGE } from "../src/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "../src/claude/settingsPane.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { readFactoryConfigText } from "../src/config.ts"
 import { MODEL_ROLES } from "../src/configModels.ts"
+import { BASH_PROGRAM } from "../src/execution.ts"
+import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import { branchExists } from "../src/gitRepository.ts"
 import { ROLE_LABELS } from "../src/modelPicker.ts"
 import { noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
 import { startMakina } from "../src/plugin.ts"
+import { confinedCommand } from "../src/roleConfinement.ts"
 import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
 import type { ToolCalling } from "../src/types.ts"
 import { engineConfig } from "./claudeLifecycleFixtures.ts"
+import { ask, CONFINEMENT, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
 import { withStateHome } from "./env.ts"
 import { removeFixtures, scratchDirectories } from "./execution.ts"
 import { registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
@@ -364,6 +369,24 @@ function failedBatchDifference(): void {
   )
 }
 
+/** A role's shell: OpenCode's keeps its session's environment; the second host's gets the role's recorded one. */
+function shellEnvironmentDifference(): void {
+  test("a role shell: OpenCode's inherits its environment; the second host's runs in the foreground with the role's recorded one", async () => {
+    expect(confinedCommand("env", BASH_PROGRAM, CONFINEMENT)).not.toContain("--args")
+    try {
+      const f = await fixture(implementingArchitectRules())
+      const verdict = await ask(f, "Bash", { command: "env" })
+      expect(String(verdict.input?.command)).toContain("--args")
+      expect(verdict.input).toMatchObject({
+        [BASH_TIMEOUT]: ROLE_BASH_TIMEOUT_MS,
+        [RUN_IN_BACKGROUND]: false,
+      })
+    } finally {
+      await removeRoleHookFixtures()
+    }
+  })
+}
+
 describe("documented differences between the two hosts", () => {
   deliveryDifference()
   finalReportDifference()
@@ -375,4 +398,5 @@ describe("documented differences between the two hosts", () => {
   orchestratorModelDifference()
   bareImplementDifference()
   failedBatchDifference()
+  shellEnvironmentDifference()
 })

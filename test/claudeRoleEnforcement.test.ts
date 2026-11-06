@@ -126,13 +126,14 @@ test("a rules file with an unknown key is refused and keeps its content", async 
     rules: DEVELOPER_RULES,
     confinement: null,
     protectedPaths: [],
+    environment: {},
     extra: true,
   })
   await writeFile(tampered, body)
   const seal: RulesSeal = { path: tampered, digest: sha256Hex(body) }
   const verdict = verdictOf(await hookResponse(stdin("Read", READ_SOURCE, f.checkout), seal))
   expect(verdict.reason).toBe(
-    "refused: role enforcement failed: role rules file must hold exactly rules, confinement and protectedPaths",
+    "refused: role enforcement failed: role rules file must hold exactly rules, confinement, protectedPaths and environment",
   )
   expect(await readFile(tampered, "utf8")).toBe(body)
 })
@@ -143,6 +144,7 @@ test("a rules file rewritten after Makina sealed it is refused, and its content 
     rules: [{ action: "*", resource: "*", effect: "allow" }],
     confinement: null,
     protectedPaths: [],
+    environment: {},
   })
   await writeFile(f.rulesPath, widened)
   const verdict = await ask(f, "Read", { [FILE_PATH]: "src/a.ts" })
@@ -270,6 +272,7 @@ test("host state is unreachable from a role, but the role's own checkout inside 
     rules: implementingArchitectRules(),
     confinement,
     protectedPaths: [hostState],
+    environment: {},
   })
   const rulesPath = join(hostState, RULES_FILE)
   await writeFile(rulesPath, body)

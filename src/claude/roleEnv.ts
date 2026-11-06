@@ -5,6 +5,7 @@
  */
 
 import { asRefusal } from "../errorMessage.ts"
+import type { HostEnvironment } from "../hostEnvironment.ts"
 
 /** Names the role process never inherits: the session marker and the API key. */
 const SCRUBBED_NAMES: ReadonlySet<string> = new Set([
@@ -25,7 +26,7 @@ function isScrubbedName(name: string): boolean {
 }
 
 /** The host environment without scrubbed names and without unset values. */
-function scrubbedEnvironment(host: NodeJS.ProcessEnv): Record<string, string> {
+function scrubbedEnvironment(host: HostEnvironment): Record<string, string> {
   const environment: Record<string, string> = {}
   for (const [name, value] of Object.entries(host)) {
     if (value !== undefined && !isScrubbedName(name)) {
@@ -36,14 +37,14 @@ function scrubbedEnvironment(host: NodeJS.ProcessEnv): Record<string, string> {
 }
 
 /**
- * The complete environment of one role process. `roleVariables` (executionEnvironment and the PATH
- * overlay) may not name a scrubbed variable or one the spawner sets; a conflict is refused before
- * any process exists.
+ * The complete environment of one role process, or with no `spawnerVariables` that of its shell, which the rules
+ * file records. `roleVariables` (executionEnvironment and the PATH overlay) may not name a scrubbed variable or
+ * one the spawner sets; a conflict is refused before any process exists.
  */
 function roleEnvironment(
-  host: NodeJS.ProcessEnv,
+  host: HostEnvironment,
   roleVariables: Readonly<Record<string, string>>,
-  spawnerVariables: Readonly<Record<string, string>>,
+  spawnerVariables: Readonly<Record<string, string>> = {},
 ): Record<string, string> {
   for (const name of Object.keys(roleVariables)) {
     if (isScrubbedName(name)) {

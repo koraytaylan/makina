@@ -472,6 +472,8 @@ each small edit. A role's request to run a shell command in the background runs
 it in the foreground instead (with no command timeout unless one was given), so
 interrupting or stopping the role also stops the command: a background job would
 outlive the interrupt and its completion notice would restart the stopped role.
+On Claude Code a role's every shell command runs in the foreground with the Bash
+tool's longest timeout, ten minutes, whatever the role asked for.
 Task gates run with restored approved plan artifacts; changing those artifacts
 invalidates the proof, and task/integration reviewers cannot accept a checkout
 they changed without fresh verification and independent review.
@@ -968,7 +970,8 @@ On Linux, install [bubblewrap](https://github.com/containers/bubblewrap)
 a role probes bubblewrap at every start, and a role that cannot create its sandbox
 does not start, with the refusal `bubblewrap cannot create the sandbox a factory
 role runs its shell in, so the role does not start; ...`, so no Bash command of a
-role runs without it:
+role runs without it. Version 0.5 or later is required, since an older bubblewrap
+cannot clear a shell's environment and is refused the same way:
 
 ```sh
 sudo apt install bubblewrap   # Debian, Ubuntu
@@ -1241,8 +1244,12 @@ Two mechanisms enforce it:
   still refuse it.
   Writes elsewhere, including `/tmp`, system directories and caches outside those
   trees, fail with `Read-only file system`; a write to `TMPDIR` never reaches the
-  host. The shell cannot see other processes, and the network and environment are
-  unchanged.
+  host. The shell cannot see other processes, and the network is unchanged. On
+  OpenCode the environment is unchanged too. On Claude Code the shell runs with
+  exactly the role's recorded environment: yours without `CLAUDECODE`, `CLAUDE_*`,
+  `ANTHROPIC_API_KEY`, `CDPATH` and `OLDPWD`, under the role's own variables and its
+  `TMPDIR`. Bubblewrap reads them from a private file (`--args <descriptor>`), so no
+  value appears on a command line.
 
 On OpenCode, without bubblewrap the shell is not sandboxed. Instead Makina
 fingerprints the main working tree (HEAD plus staged, unstaged and untracked

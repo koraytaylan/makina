@@ -5,6 +5,8 @@ export interface HookInput {
   readonly toolName: string
   readonly toolInput: Record<string, unknown>
   readonly cwd: string
+  /** The subagent making the call; absent on a session's own calls. */
+  readonly agentId?: string | undefined
 }
 
 /** The hook's answer: an allow (optionally with the rewritten tool input) or a deny with its reason. */

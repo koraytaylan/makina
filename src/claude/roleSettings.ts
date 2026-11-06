@@ -10,6 +10,7 @@ import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { shellQuote } from "../execution.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../externalKeys.ts"
 import { canonicalPathSync } from "../fsCanonicalPath.ts"
+import { hostEnvironment } from "../hostEnvironment.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { inPathTree } from "../planPaths.ts"
 import { PLUGIN_CODE_ROOT } from "../roleCheckoutOnly.ts"
@@ -20,6 +21,7 @@ import {
   ROLE_SESSION_HEADER,
 } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
+import { roleEnvironment } from "./roleEnv.ts"
 import { MAX_RULES_FILE_BYTES, parseRoleRulesFile, permittedTools } from "./roleRules.ts"
 
 /**
@@ -150,6 +152,7 @@ function roleFlags(spec: RoleSpec): RoleFlags {
     rules: spec.rules,
     confinement: spec.confinement ?? null,
     protectedPaths: protectedRolePaths(spec),
+    environment: roleEnvironment(hostEnvironment(), spec.env),
   })
   // The hook reads the rules file whole and refuses a larger one on every call, so a role never starts with one.
   if (Buffer.byteLength(JSON.stringify(rulesFile), "utf8") > MAX_RULES_FILE_BYTES) {

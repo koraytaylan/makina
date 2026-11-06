@@ -17,6 +17,7 @@ import { gitOk } from "./git.ts"
 import { commonDirectoryAndOwner } from "./gitRepository.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { inPathTree } from "./planPaths.ts"
+import { environmentFileOption, environmentFileRedirection } from "./roleShellEnvironment.ts"
 import { runShell } from "./runShell.ts"
 
 /** The per-user runtime root: each user's runtime directory, with its GnuPG agent socket directory, lies under it. */
@@ -103,8 +104,8 @@ function confinementMaskWords(
 }
 
 /** `command` run by `shell` in the sandbox view `view` (its bubblewrap words), which dies with this process. */
-function sandboxedShell(view: string, shell: string, command: string): string {
-  return `exec ${BWRAP_PREFIX} ${view} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}`
+function sandboxedShell(view: string, shell: string, command: string, file: string | undefined) {
+  return `exec ${BWRAP_PREFIX} ${view}${environmentFileOption(file)} --die-with-parent -- ${shellQuote(shell)} -c ${shellQuote(command)}${environmentFileRedirection(file)}`
 }
 
 /** The bubblewrap words of a scope's writable, held and scratch parts, in the order they must be mounted. */
@@ -149,7 +150,7 @@ export function confinedCommand(
     ...writableScopeWords(scope),
     ...after,
   ].join(" ")
-  return sandboxedShell(words, shell, command)
+  return sandboxedShell(words, shell, command, scope.environmentFile)
 }
 
 /**
@@ -187,7 +188,7 @@ export function checkoutOnlyCommand(
     ...writableScopeWords(scope),
     ...after,
   ].join(" ")
-  return sandboxedShell(all, shell, command)
+  return sandboxedShell(all, shell, command, scope.environmentFile)
 }
 
 /**
@@ -244,11 +245,11 @@ export function sandboxProbeCommand(words: readonly string[]): string {
 }
 
 /**
- * The probe of the plain role sandbox: the view {@link confinedCommand} gives a role's shell, with its own
- * process namespace and `/proc`, so a host that can build the namespace but not the mount fails here.
+ * The probe of the plain role sandbox: the view {@link confinedCommand} gives a role's shell, with its own process
+ * namespace, `/proc` and the `extra` words it needs, so a host that can build the namespace but not the mount fails here.
  */
-export function plainSandboxProbeCommand(): string {
-  return sandboxProbeCommand([...PROCESS_NAMESPACE_WORDS])
+export function plainSandboxProbeCommand(extra: readonly string[] = []): string {
+  return sandboxProbeCommand([...PROCESS_NAMESPACE_WORDS, ...extra])
 }
 
 /**
@@ -381,9 +382,10 @@ export interface WritableScope {
   scratch?: string
 }
 
-/** A sandboxed shell's scope: what it may write, and the protected-state `masks` it must not reach. */
+/** A sandboxed shell's scope: what it may write, the `masks` it must not reach, and the file replacing its environment. */
 export interface ConfinedShellScope extends WritableScope {
   masks?: readonly ConfinementMask[]
+  environmentFile?: string
 }
 
 /** The scope of a sandboxed shell that may write nothing but its role's own trees. */

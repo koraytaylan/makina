@@ -24,7 +24,12 @@ const MAX_RULE_TEXT_LENGTH = 4096
 const BRIDGE_TOOL_PREFIX = mcpToolPrefix(MAKINA_MCP_SERVER)
 const RULE_KEYS = ["action", "resource", "effect"]
 const CONFINEMENT_KEYS = ["checkout", "repository", "gitDirectory", "commonDirectory"]
-const RULES_FILE_KEYS = ["rules", "confinement", "protectedPaths"]
+const RULES_FILE_KEYS = ["rules", "confinement", "protectedPaths", "environment"]
+/** A variable name a shell can be given: not empty, and free of the `=` and NUL an environment entry cannot hold. */
+const ENVIRONMENT_NAME_PATTERN = /^[^=\0]+$/u
+/** The NUL no environment value can hold. */
+const NUL_CHARACTER = "\0"
+const ROLE_ENVIRONMENT_REFUSAL = "role environment must map variable names to text values"
 
 /** The built-in tool catalogue of Claude Code 2.1.312, as its init events list them. */
 const BUILT_IN_TOOL_NAMES =
@@ -58,12 +63,17 @@ const TOOL_ACTIONS: ReadonlyMap<string, string> = new Map([
 
 const MAKINA_PERMISSION_NAMES: readonly string[] = Object.values(MAKINA_PERMISSIONS)
 
-/** The rules file the hook reads: the rules, the confinement of its writes and shell, and the paths it protects. */
+/**
+ * The rules file the hook reads: the rules, the confinement of its writes and shell, the paths it protects and
+ * the environment that scopes the role, so the hook needs nothing from its own process to judge a call.
+ */
 interface RoleRulesFile {
   rules: PermissionRule[]
   confinement: Confinement | null
   /** Role state the role may not read, write or see: state directories and the bridge credential. */
   protectedPaths: string[]
+  /** The exact environment of the role's shell, from which its readable and writable trees are derived. */
+  environment: Record<string, string>
 }
 
 /**
@@ -240,11 +250,32 @@ function parseConfinement(value: unknown): Confinement | null {
   }
 }
 
+/** Validates a rules file's environment: every entry a name and a text value a shell can be given. */
+function parseRoleEnvironment(value: unknown): Record<string, string> {
+  if (!isPlainRecord(value)) {
+    throw new Error(asRefusal(ROLE_ENVIRONMENT_REFUSAL))
+  }
+  const environment: Record<string, string> = {}
+  for (const [name, text] of Object.entries(value)) {
+    if (
+      !ENVIRONMENT_NAME_PATTERN.test(name) ||
+      typeof text !== "string" ||
+      text.includes(NUL_CHARACTER)
+    ) {
+      throw new Error(asRefusal(ROLE_ENVIRONMENT_REFUSAL))
+    }
+    environment[name] = text
+  }
+  return environment
+}
+
 /** Validates a rules file as the hook reads it, failing closed on any unknown or malformed field. */
 function parseRoleRulesFile(value: unknown): RoleRulesFile {
   if (!(isPlainRecord(value) && hasExactKeys(value, RULES_FILE_KEYS))) {
     throw new Error(
-      asRefusal("role rules file must hold exactly rules, confinement and protectedPaths"),
+      asRefusal(
+        "role rules file must hold exactly rules, confinement, protectedPaths and environment",
+      ),
     )
   }
   if (!(Array.isArray(value.protectedPaths) && value.protectedPaths.every(isAbsoluteRulePath))) {
@@ -254,6 +285,7 @@ function parseRoleRulesFile(value: unknown): RoleRulesFile {
     rules: parseRules(value.rules),
     confinement: parseConfinement(value.confinement),
     protectedPaths: [...value.protectedPaths],
+    environment: parseRoleEnvironment(value.environment),
   }
 }
 

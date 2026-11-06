@@ -6,15 +6,15 @@
 
 import { homedir } from "node:os"
 import { dirname } from "node:path"
-import { env as processEnvironment } from "node:process"
 import { asRefusal } from "../errorMessage.ts"
 import { canonicalPath } from "../fsCanonicalPath.ts"
+import { hostEnvironment } from "../hostEnvironment.ts"
 import { planningCheckouts } from "../planningRecords.ts"
 import { inPathTree } from "../planPaths.ts"
 import { roleWritableScope } from "../roleCheckoutOnly.ts"
 import { ownWritableTrees } from "../roleConfinement.ts"
 import type { RoleSpec } from "./roleContract.ts"
-import { scrubbedEnvironment } from "./roleEnv.ts"
+import { roleEnvironment } from "./roleEnv.ts"
 import { hardLinkRefusal, type LinkCheck } from "./roleHardLinks.ts"
 import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
 
@@ -24,8 +24,8 @@ import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
  * checkout and Git directory a mask may hold, the shared Git directory the shell binds back, and every tree the shell can
  * write. The writable trees are its own (ownWritableTrees) and the scope's (the build directory, declared toolchains,
  * signing home); the scope's pinned programs and scratch directory are read-only or hidden under the shell. The hook
- * derives the scope from the same variables: the scrubbed host environment under the role's own. A role with no
- * confinement can write only its checkout.
+ * derives the scope from the same variables, which the rules file records: the scrubbed host environment under the
+ * role's own. A role with no confinement can write only its checkout.
  */
 async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
   const protectedPaths = protectedRolePaths(spec)
@@ -44,8 +44,10 @@ async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
       unwritableTrees: [],
     }
   }
-  const variables = { ...scrubbedEnvironment(processEnvironment), ...spec.env }
-  const { scope } = await roleWritableScope(spec.confinement, variables)
+  const { scope } = await roleWritableScope(
+    spec.confinement,
+    roleEnvironment(hostEnvironment(), spec.env),
+  )
   const { checkout, gitDirectory, commonDirectory } = spec.confinement
   const writable = [...ownWritableTrees(spec.confinement), ...scope.writable]
   const unwritable = [

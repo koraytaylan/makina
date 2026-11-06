@@ -8,18 +8,22 @@
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { checkoutOnlySandboxProbeCommand, confinesToCheckout } from "../roleCheckoutOnly.ts"
 import { plainSandboxProbeCommand, runSandboxProbe } from "../roleConfinement.ts"
+import { CLEAR_ENVIRONMENT_WORD } from "../roleShellEnvironment.ts"
 import type { RoleSpec } from "./roleContract.ts"
 
 /** The refusal a role gets when this host cannot create the sandbox its shell runs in. Plain text, no markup. */
 const SANDBOX_REQUIRED_MESSAGE =
-  "bubblewrap cannot create the sandbox a factory role runs its shell in, so the role does not start; install bubblewrap and allow unprivileged user namespaces"
+  "bubblewrap cannot create the sandbox a factory role runs its shell in, so the role does not start; install bubblewrap 0.5 or later and allow unprivileged user namespaces"
 
-/** The probe a role's start runs: its checkout-only view when its rules confine it to its checkout, else the plain view. */
+/**
+ * The probe a role's start runs: its checkout-only view when its rules confine it to its checkout, else the plain
+ * view, each with the word that clears the environment, since every Claude Code role shell runs with its own.
+ */
 function probeCommandOf(spec: RoleSpec): string {
   if (confinesToCheckout(spec.rules)) {
-    return checkoutOnlySandboxProbeCommand()
+    return checkoutOnlySandboxProbeCommand([CLEAR_ENVIRONMENT_WORD])
   }
-  return plainSandboxProbeCommand()
+  return plainSandboxProbeCommand([CLEAR_ENVIRONMENT_WORD])
 }
 
 /**
