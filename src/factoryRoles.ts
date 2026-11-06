@@ -76,6 +76,8 @@ function reviewerRules(plan: Plan): PermissionRule[] {
  * planning run would mutate host-owned Git and run state from inside a role.
  */
 const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
+  // Only a coordinator holds the task tool, and a host that drives its own stages has none to offer.
+  MAKINA_PERMISSIONS.task,
   MAKINA_PERMISSIONS.implement,
   MAKINA_PERMISSIONS.repair,
   MAKINA_PERMISSIONS.repairFeedback,
