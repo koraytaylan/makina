@@ -5,12 +5,7 @@ import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import type { TaskStageEvent } from "../src/factoryTypes.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
-import {
-  completeReport,
-  failedReport,
-  INVALID_REPORT,
-  planBlockerReport,
-} from "./developerReport.ts"
+import { completeReport, INVALID_REPORT, planBlockerReport } from "./developerReport.ts"
 import { sh } from "./execution.ts"
 import { conflictingReadmeHarness } from "./factoryE2eConflictHelpers.ts"
 import type { Script } from "./factoryE2eFakeSession.ts"
