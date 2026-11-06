@@ -1,9 +1,12 @@
 import { rm } from "node:fs/promises"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { doublingBackoffMs } from "./backoff.ts"
+import { errorMessage } from "./errorMessage.ts"
 import { executionEnvironment, removeBuildDirectory } from "./execution.ts"
 import { gitOk, WITHOUT_HOOKS } from "./git.ts"
 import { noop } from "./noop.ts"
-import { createSerializer, forEachSequentially } from "./sequential.ts"
+import { createSerializer, forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 
 const worktreeQueue = createSerializer()
 
@@ -32,9 +35,30 @@ interface WorktreeRecord {
   prunable: boolean
 }
 
+/**
+ * What a listing dies on when it reads a registration another checkout's `worktree add` or `remove` has
+ * half written; {@link serializedWorktree} orders those two with each other, never with a reader, and
+ * no queue reaches another process.
+ */
+const HALF_WRITTEN_REGISTRATION = /failed to read .*\/worktrees\/[^/]+\/commondir/u
+/** Readings of a half-written registration before it counts as broken, about 300 ms of backoff. */
+const WORKTREE_LISTING_ATTEMPTS = 6
+const WORKTREE_LISTING_BACKOFF_MS = 10
+
 /** The NUL-separated porcelain worktree listing of the repository containing `cwd`. */
 function listWorktrees(cwd: string): Promise<string> {
-  return gitOk(cwd, ["worktree", "list", "--porcelain", "-z"])
+  return repeatSequentially(async (attempt) => {
+    try {
+      return await gitOk(cwd, ["worktree", "list", "--porcelain", "-z"])
+    } catch (error) {
+      const retries = attempt + 1 < WORKTREE_LISTING_ATTEMPTS
+      if (!(retries && HALF_WRITTEN_REGISTRATION.test(errorMessage(error)))) {
+        throw error
+      }
+      await delay(doublingBackoffMs(WORKTREE_LISTING_BACKOFF_MS, attempt + 1))
+      return REPEAT
+    }
+  })
 }
 
 /** Parse one raw record of a {@link listWorktrees} stream; undefined when it names no worktree. */
