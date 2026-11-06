@@ -9,9 +9,9 @@ import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import { repairRefusedAdmission } from "./pluginAdmissionRepair.ts"
 import type {
   CancelCause,
+  ImplementDependencies,
   MakinaTool,
   MakinaToolResult,
-  PluginWorkflows,
   RunDependencies,
   ToolExecution,
 } from "./pluginContract.ts"
@@ -49,20 +49,6 @@ function implementToolDefinition(dependencies: ImplementDependencies): MakinaToo
  * name the plan.
  */
 const UNFRAMED_INTERRUPTION = `Makina factory report:\n\n${INTERRUPTED_BEFORE_START}`
-
-/** Host capabilities the implementation tool binds to each run. */
-type ImplementDependencies = Pick<
-  PluginWorkflows,
-  | "modelExists"
-  | "log"
-  | "api"
-  | "lifetime"
-  | "repairs"
-  | "keepRunLocationLoaded"
-  | "toolCalling"
-  | "drivesStages"
-  | "onTaskStage"
->
 
 /**
  * Execute inside the host's model/tool lifecycle, not inside the command's HTTP

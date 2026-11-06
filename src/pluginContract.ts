@@ -142,7 +142,8 @@ interface MakinaSetupOptions {
   log?: Log
 }
 
-type AutoResumeScope = Pick<
+/** Host capabilities the implementation tool binds to each run. */
+type ImplementDependencies = Pick<
   PluginWorkflows,
   | "api"
   | "modelExists"
@@ -153,7 +154,9 @@ type AutoResumeScope = Pick<
   | "toolCalling"
   | "drivesStages"
   | "onTaskStage"
-> & {
+>
+
+type AutoResumeScope = ImplementDependencies & {
   /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
   directory: string | undefined
   /** This instance's own conversation, the fallback a saved run reports to once its invoking session is unreadable. */
@@ -221,6 +224,7 @@ async function canonicalDirectory(directory: string): Promise<string> {
 export type {
   AutoResumeScope,
   CancelCause,
+  ImplementDependencies,
   LoadedResume,
   LockWaitBudget,
   Log,
