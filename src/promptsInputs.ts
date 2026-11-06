@@ -69,8 +69,10 @@ Read the records this task's packet depends on; they are authoritative contract,
 }
 
 /**
- * The role's makina_verify catalog; a developer is also told that passing all of
- * it, not predicting a tool's verdict, is what finishes its work.
+ * The role's makina_verify catalog. A developer answers only for its own files:
+ * a failure it cannot reach from its touches is the host's to judge, because the
+ * host's gate sweep runs only on a COMPLETE report, so a developer that stays to
+ * fix such a failure never reaches the verdict that would excuse it.
  */
 export function checkCatalog(checks: Gate[], architect: boolean, toolCalling: ToolCalling): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
@@ -79,5 +81,5 @@ export function checkCatalog(checks: Gate[], architect: boolean, toolCalling: To
     return `Configured gates available through ${verify}: ${usage}`
   }
   return `Every check this task is accepted against: ${usage}
-Your work is done only when every one of these checks passes: before reporting COMPLETE, run ${verify} with ${VERIFY_ALL_ARGUMENT}=true and fix every failure it shows (formatting, lints, tests) instead of predicting a tool's verdict. The host runs the same checks on your report and returns any failure to you in this conversation.`
+Before reporting, run ${verify} with ${VERIFY_ALL_ARGUMENT}=true once and fix every failure your own files cause (formatting, lints, tests) instead of predicting a tool's verdict. A check that fails for a cause outside your touches is not yours to fix, even when it is on this list: report COMPLETE, name it in summary, and leave failed empty. The host runs the same checks on your report, judges such a failure against this task's base, and returns any failure that is yours in this conversation.`
 }

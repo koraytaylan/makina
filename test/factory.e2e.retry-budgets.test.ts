@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { PARENT_ID_KEY, PROVIDER_ID_KEY } from "../src/externalKeys.ts"
-import { failedReport } from "./developerReport.ts"
+import { failedReport, offSchemaReport } from "./developerReport.ts"
 import { sh } from "./execution.ts"
 import {
   DEFAULT_DEVELOPER_ATTEMPTS,
@@ -58,7 +58,7 @@ test(
           }
           const failure = `Failed check ${ordinal}: exit 1, expected input rejected${choice8}`
           history.push(reason, `Approach ${ordinal}`, failure)
-          return failedReport(reason, [`Approach ${ordinal}`], [failure])
+          return offSchemaReport(reason, [`Approach ${ordinal}`], [failure])
         },
         takeover: ({ prompt }) => {
           for (const prior of history) {

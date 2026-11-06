@@ -181,6 +181,8 @@ export interface FactoryConfig {
   concurrency: number
   /** Fresh implementation retries; developers transfer to takeover when exhausted, assigned architects retain ownership. */
   developerRetries: number
+  /** Model steps one developer turn may spend before it is stopped and escalated. */
+  developerSteps: number
   /** Gate failures a live implementation session may correct in place before the fresh-retry path. */
   gateCorrections: number
   agentRetries: number

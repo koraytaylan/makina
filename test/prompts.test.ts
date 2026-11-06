@@ -53,8 +53,13 @@ test("developers report actionable failures and architects take over without red
   expect(developer).toContain("never end your turn with a promise to report later")
   expect(developer).toContain("finish related edits before requesting the focused task proof")
   expect(developer).toContain("You have NO raw shell access")
-  expect(developer).toContain("run makina_verify with all=true and fix every failure")
-  expect(developer).toContain("returns any failure to you in this conversation")
+  expect(developer).toContain(
+    "run makina_verify with all=true once and fix every failure your own files cause",
+  )
+  expect(developer).toContain("A check that fails for a cause outside your touches is not yours")
+  expect(developer).toContain("do not deliberate")
+  expect(developer).toContain("stop at once and report FAILED")
+  expect(developer).toContain("returns any failure that is yours in this conversation")
   expect(developer).not.toContain("deferred")
   const architect = architectTakeoverPacket(input)
   expect(architect).toContain("Address this task yourself")
@@ -219,9 +224,16 @@ test("a developer packet names its live check catalog, so it never asks for a li
   expect(packets.task).toContain("list them once with")
 })
 
+test("a developer's gate correction has no open-ended verify loop and stops at what it cannot fix", () => {
+  const developer = gateCorrectionPacket("proof -> exit 1", "/repo/task", "code-mode", false)
+  expect(developer).toContain("run makina_verify with all=true once your edits are done")
+  expect(developer).toContain("such as a file outside your touches, stop and report FAILED")
+  expect(developer).not.toContain("until every check passes")
+})
+
 test("code-mode packets name the core tools they call (verify, repair, implement, validate_plan) by permission", () => {
   expect(developBriefPacket(input)).toContain("run makina_verify with all=true")
-  expect(gateCorrectionPacket("proof -> exit 1", "/repo/task", "code-mode")).toContain(
+  expect(gateCorrectionPacket("proof -> exit 1", "/repo/task", "code-mode", true)).toContain(
     "run makina_verify with all=true until every check passes",
   )
   const repair = repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })
@@ -233,11 +245,11 @@ test("code-mode packets name the core tools they call (verify, repair, implement
 test("direct-host packets name the core tools they call (verify, repair, implement, validate_plan) by bare MCP name and never by permission name", () => {
   const direct = { ...input, toolCalling: "direct" as const }
   const developer = developBriefPacket(direct)
-  expect(developer).toContain("run verify with all=true and fix every failure")
+  expect(developer).toContain("run verify with all=true once and fix every failure")
   expect(developer).toContain("use verify to request its focused check while iterating")
   const architect = architectTakeoverPacket(direct)
   expect(architect).toContain("request any configured gate with verify")
-  expect(gateCorrectionPacket("proof -> exit 1", "/repo/task", "direct")).toContain(
+  expect(gateCorrectionPacket("proof -> exit 1", "/repo/task", "direct", true)).toContain(
     "run verify with all=true until every check passes",
   )
   const review = reviewBriefPacket({

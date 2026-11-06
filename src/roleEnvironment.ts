@@ -18,7 +18,10 @@ async function isolateRoleEnvironment(
   api: SessionApi,
   isolate: NonNullable<SessionApi["environment"]>,
   sessionId: string,
-  options: Pick<SpawnOptions, "directory" | "permissions" | "toolchains" | "readable">,
+  options: Pick<
+    SpawnOptions,
+    "directory" | "permissions" | "toolchains" | "readable" | "stepLimit"
+  >,
 ): Promise<void> {
   const { directory } = options
   const environment = await executionEnvironment(directory)
@@ -39,6 +42,7 @@ async function isolateRoleEnvironment(
           variables,
           checkout: directory,
           checkoutOnly: confinesToCheckout(options.permissions),
+          stepLimit: options.stepLimit,
         },
         { signal },
       ),

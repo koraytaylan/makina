@@ -72,9 +72,9 @@ async function resolveTaskConflict(
 /**
  * Run one conflict worker and classify its failure as ordinary implementation
  * does: a lost or silent session abandons the replayed merge and restarts the
- * landing on the session-recovery budget, a terminal provider failure or a
- * reported plan blocker goes straight to the architect, and only an ordinary
- * failed or invalid report or leftover markers spend a developer retry.
+ * landing on the session-recovery budget, a terminal turn failure or a FAILED
+ * report goes straight to the architect, and only an invalid report or
+ * leftover markers spend a developer retry.
  * @returns True once every conflicted path is free of conflict markers.
  */
 async function runConflictImplementation(
@@ -152,8 +152,8 @@ async function abortConflictMerge(worktree: string): Promise<void> {
 
 /**
  * Abandon the replayed merge and send a failed conflict worker to its
- * classified path: a structural blocker gets one architect owner without
- * spending a developer retry, an ordinary failure spends one.
+ * classified path: a reported failure gets one architect owner without spending
+ * a developer retry, a reply with no valid report spends one.
  * @returns False, since the conflict stays unresolved; a terminal task failure throws.
  */
 async function rerouteConflict(context: TaskRunContext, reroute: WorkerReroute): Promise<false> {

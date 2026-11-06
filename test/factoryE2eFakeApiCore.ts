@@ -13,6 +13,7 @@ export class FakeApiCore {
   readonly prompts: string[] = []
   /** Session creations: title, model, directory, permissions. */
   readonly created: Record<string, unknown>[] = []
+  readonly environments: { [SESSION_ID_FIELD]: string; stepLimit?: number }[] = []
   readonly creators: Array<string | undefined> = []
   /** Session IDs the factory removed. */
   readonly removed: string[] = []
@@ -105,7 +106,8 @@ export class FakeApiCore {
     return Promise.resolve(undefined)
   }
 
-  environment(): Promise<void> {
+  environment(input: { [SESSION_ID_FIELD]: string; stepLimit?: number }): Promise<void> {
+    this.environments.push(input)
     return Promise.resolve()
   }
 

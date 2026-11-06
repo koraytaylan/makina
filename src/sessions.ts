@@ -64,6 +64,8 @@ interface SessionApi {
       variables: Record<string, string>
       checkout: string
       checkoutOnly?: boolean
+      /** {@link SpawnOptions.stepLimit}; a host without a per-step hook does not enforce it. */
+      stepLimit?: number
     },
     options?: { signal?: AbortSignal },
   ) => Promise<unknown>
@@ -160,6 +162,8 @@ interface SpawnOptions {
   readable?: readonly string[]
   /** The task the role works on, when its host drives the task's stages. */
   task?: RoleTaskRef
+  /** Model steps one turn of this role may spend; absent leaves only the wall-clock turn limit. */
+  stepLimit?: number
 }
 
 /** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */

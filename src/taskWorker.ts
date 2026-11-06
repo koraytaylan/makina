@@ -40,8 +40,8 @@ function implementationBrief(context: TaskRunContext): string {
 }
 
 /**
- * Where a failed implementation turn goes: a structural blocker escalates to
- * one architect owner, an ordinary failure spends a retry.
+ * Where a failed implementation turn goes: a worker that reported failure, or a
+ * terminal turn failure, escalates to one architect owner; anything else spends a retry.
  */
 interface WorkerReroute {
   route: "escalate" | "retry"
@@ -51,8 +51,9 @@ interface WorkerReroute {
 }
 
 /**
- * Classify an implementation worker's reply. A reported plan blocker
- * escalates; a FAILED report, or a reply without a valid report, retries.
+ * Classify an implementation worker's reply. A FAILED report escalates, since
+ * a worker that stopped has an issue to hand over rather than an attempt to
+ * repeat, and a reply without a valid report retries.
  * Both ordinary implementation and conflict resolution route through this one
  * rule set so the blocker policy cannot drift between them.
  * @param reply The worker's raw reply text.
@@ -72,15 +73,16 @@ function classifyWorkerReply(
     return { route: "escalate", evidence: `Plan contract blocker: ${detail}`, planBlocker: true }
   }
   if (report.status === "FAILED") {
-    return { route: "retry", evidence: detail }
+    return { route: "escalate", evidence: detail }
   }
   return undefined
 }
 
 /**
  * Classify an implementation worker's thrown turn failure. Callers rethrow
- * stops and recoverable sessions first; what remains is a terminal provider
- * failure, which escalates, or an ordinary failure, which retries.
+ * stops and recoverable sessions first; what remains is a terminal turn failure
+ * (a provider's, or a developer past its step limit), which escalates, or an
+ * ordinary failure, which retries.
  * @param error The non-recoverable error the worker turn threw.
  * @param prefix The caller's evidence prefix naming the failed worker.
  */
@@ -169,6 +171,7 @@ async function developTask(
       permissions: implementationPermissions(role, plan, task),
       verification: implementationChecks(context, role),
       unrestrictedVerification: role === "architect",
+      stepLimit: (role === "developer" && config.developerSteps) || undefined,
       model,
     })
   }

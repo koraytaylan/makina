@@ -18,6 +18,7 @@ const taskGrainRefusal = /task_grain must be 'intern', 'standard', or 'coarse'/u
 const EXPECTED_DEFAULT_AGENT_RETRIES = 3
 const EXPECTED_DEFAULT_DEVELOPER_RETRIES = 3
 const EXPECTED_DEFAULT_GATE_CORRECTIONS = 3
+const EXPECTED_DEFAULT_DEVELOPER_STEPS = 100
 const EXPECTED_DEFAULT_BACKOFF_MS = 500
 const EXPECTED_DEFAULT_PLAN_CRITIC_ITERATIONS = 3
 const EXPECTED_DEFAULT_INTEGRATION_ITERATIONS = 3
@@ -76,6 +77,15 @@ test("gate corrections default to three and accept only positive integers", () =
   expect(parseFactoryConfig("[caps]\ngate_corrections = 1").gateCorrections).toBe(1)
   expect(() => parseFactoryConfig("[caps]\ngate_corrections = 0")).toThrow(
     "caps.gate_corrections must be an integer >= 1",
+  )
+})
+
+test("developer steps default to one hundred and accept only positive integers", () => {
+  const withSteps = (steps: number) => ["[caps]", `developer_steps = ${steps}`].join("\n")
+  expect(parseFactoryConfig("").developerSteps).toBe(EXPECTED_DEFAULT_DEVELOPER_STEPS)
+  expect(parseFactoryConfig(withSteps(1)).developerSteps).toBe(1)
+  expect(() => parseFactoryConfig(withSteps(0))).toThrow(
+    "caps.developer_steps must be an integer >= 1",
   )
 })
 

@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import type { Info } from "@opencode/plugin/promise/tool"
 import { fixtureScratchRoot } from "../src/execution.ts"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { gitOk } from "../src/git.ts"
 import { pluginSessions } from "../src/opencode/pluginSessions.ts"
 import { finishRoleSession } from "../src/roleFinish.ts"
@@ -142,4 +143,32 @@ async function pluginSessionsFixture(cleanups: Array<() => Promise<void>>) {
   }
 }
 
-export { pluginSessionsFixture, roleCheckout }
+type ContextCallback = (event: unknown) => Promise<void> | undefined
+
+/** An adapter over a host whose `context` hook callbacks the test invokes as the host's step would. */
+async function holdingAdapter(observe?: (name: string, callback: ContextCallback) => void) {
+  const contexts: ContextCallback[] = []
+  const context = {
+    session: {
+      hook: (name: string, callback: ContextCallback) => {
+        observe?.(name, callback)
+        if (name === "context") {
+          contexts.push(callback)
+        }
+        return Promise.resolve({ dispose: () => Promise.resolve() })
+      },
+    },
+    shell: { hook: () => Promise.resolve({ dispose: () => Promise.resolve() }) },
+    tool: {
+      transform: () => Promise.resolve({ dispose: () => Promise.resolve() }),
+      hook: () => Promise.resolve({ dispose: () => Promise.resolve() }),
+    },
+  } as unknown as PluginContext
+  const adapter = await pluginSessions(context)
+  const step = (sessionId: string, messages: unknown[] = []) =>
+    contexts.map((callback) => callback({ [SESSION_ID_FIELD]: sessionId, messages }))
+  return { adapter, step }
+}
+
+export type { ContextCallback }
+export { holdingAdapter, pluginSessionsFixture, roleCheckout }

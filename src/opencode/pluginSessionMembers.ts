@@ -45,6 +45,7 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
         variables: Record<string, string>
         checkout: string
         checkoutOnly?: boolean
+        stepLimit?: number
       },
       options?: { signal?: AbortSignal },
     ) => {
@@ -71,6 +72,7 @@ function roleEnvironmentMembers(registry: EnvironmentRegistry, owner: symbol) {
         sandboxed,
         checkoutOnly,
         writable,
+        stepLimit: input.stepLimit,
       })
     },
     clearEnvironment: (input: { [SESSION_ID_FIELD]: string }) => {

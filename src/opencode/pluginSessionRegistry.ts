@@ -19,6 +19,10 @@ interface RoleEnvironment {
   clearedContext?: Set<string>
   /** Present for a role confined to its checkout (confinesToCheckout): what its shell hides and keeps. */
   checkoutOnly?: CheckoutOnlyScope
+  /** Model steps one turn may spend; a step past it fails the turn. */
+  stepLimit?: number
+  /** Model steps of the current turn. */
+  steps?: number
 }
 
 /**

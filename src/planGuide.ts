@@ -194,8 +194,8 @@ Saved structural blockers are additionally checked against their actual preserve
 implementation and approved gates in isolation, without accepting or landing it.
 All saved failed tasks are replayed regardless of failure label, including tasks
 that reached architect takeover or failed during independent review delivery.
-During implementation, reported plan/authority blockers, repeated/deadline task
-gate failures and exhausted/unusable review delivery transfer directly to one
+During implementation, a developer's FAILED report, repeated/deadline task gate
+failures and exhausted/unusable review delivery transfer directly to one
 architect for in-scope resolution; changing requirements needs authorized
 stopped-run repair, and gates plus fresh pinned independent review remain required.
 ${phrases.implement} <number or docs/plans/NNNN-slug> explicitly after approval.

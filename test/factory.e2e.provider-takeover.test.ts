@@ -2,7 +2,7 @@ import { expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { runFactory } from "../src/factory.ts"
 import { gitOk } from "../src/git.ts"
 import { noop } from "../src/noop.ts"
@@ -21,7 +21,20 @@ import { neutralView } from "./neutralSession.ts"
 
 registerFactoryE2eHooks()
 
-test("terminal implementation provider failures transfer directly to the architect without wasting developer retries", async () => {
+const STEP_LIMIT = 7
+const STEP_LIMIT_FAILURE = "role turn spent its 2 model steps without reporting"
+
+test.each([
+  [
+    "a provider rejection",
+    {
+      type: "provider.invalid-request",
+      status: 400,
+      message: "provider rejected the request",
+    },
+  ],
+  ["a developer past its step limit", { type: "unknown", message: STEP_LIMIT_FAILURE }],
+])("%s transfers directly to the architect without wasting developer retries", async (_, error) => {
   const h = await harness("provider-developer-failure", "true", {
     develop: DEVELOP,
     takeover: DEVELOP,
@@ -45,11 +58,7 @@ test("terminal implementation provider failures transfer directly to the archite
           type: "idle",
           id: "terminal-provider-error",
           outcome: "failed",
-          error: {
-            type: "provider.invalid-request",
-            status: 400,
-            message: "provider rejected the request",
-          },
+          error,
         },
       ]
     }
@@ -64,6 +73,7 @@ test("terminal implementation provider failures transfer directly to the archite
     expect(takeover).toContain(
       "Worker report and diagnosis:\nNo implementation reply was available.\nHost evidence:",
     )
+    expect(takeover).toContain(error.message)
     expect(
       h.api.created.filter((entry) => String(entry.title).startsWith("Developer: 0101")),
     ).toHaveLength(1)
@@ -77,6 +87,29 @@ test("terminal implementation provider failures transfer directly to the archite
     stub.mockRestore()
   }
 })
+
+test(
+  "only a developer's session carries the step limit",
+  async () => {
+    const h = await harness("developer-step-limit", "true", {
+      develop: () => failedReport("Needs an architect", ["Read the packet"], ["outside touches"]),
+      takeover: ({ prompt }) => shellFreeWork(prompt),
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.developerSteps = STEP_LIMIT
+    expect(await h.run()).toStartWith("completed:")
+    const limitOf = (title: string) => {
+      const index = h.api.created.findIndex((entry) => String(entry.title).startsWith(title))
+      const id = `child-${index + 1}`
+      return h.api.environments.find((entry) => entry[SESSION_ID_FIELD] === id)?.stepLimit
+    }
+    expect(limitOf("Developer: 0101")).toBe(STEP_LIMIT)
+    expect(limitOf("Architect: 0101")).toBeUndefined()
+    expect(limitOf("Reviewer: 0101")).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
 
 test("failed baseline feasibility refuses before dispatch or repository mutation", async () => {
   const root = await approvedCheckFixture()
@@ -126,7 +159,9 @@ test(
     expect(await h.run()).toStartWith("completed:")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     expect(checkpoint?.phase).toBe("landed")
-    expect(checkpoint?.tasks["add-math-functions"].developerFailureCount).toBe(1)
+    const task = checkpoint?.tasks["add-math-functions"]
+    expect(task?.architectTakenOver).toBe(true)
+    expect(task?.developerFailureCount).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

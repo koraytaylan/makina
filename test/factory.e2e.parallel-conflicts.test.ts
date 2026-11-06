@@ -144,7 +144,7 @@ test(
 )
 
 test.each(["report", "markers"])(
-  "failed conflict %s retries carry diagnostics and transfer to the architect",
+  "a failed conflict %s carries its diagnostics to the architect",
   async (failureKind) => {
     const h = await harness(
       `conflict-${failureKind}-history`,
@@ -160,7 +160,7 @@ test.each(["report", "markers"])(
         },
         review: ACCEPT,
         resolve: async ({ prompt, ordinal }) => {
-          if (ordinal <= 2) {
+          if (ordinal <= ((failureKind === "report" && 1) || 2)) {
             if (failureKind === "report") {
               return failedReport(
                 "Cannot reconcile the headings",

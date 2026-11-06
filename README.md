@@ -276,7 +276,15 @@ home that cannot be read or written is recorded in the diagnostics log and never
 fails a gate, and a host failure while running a role's catalog is returned to
 the role as `ok: false`.
 
-Developer failures, host gate failures, and review rejections share one task retry
+A developer does what its packet states and does not deliberate: a report of
+`FAILED` goes straight to the architect below, never to another developer, and on
+OpenCode a developer turn that spends `caps.developer_steps` model steps
+(default 100) without reporting is stopped and goes the same way, its edits kept.
+On Claude Code a developer turn has only the wall-clock limit. A failed check
+whose cause lies outside the developer's `touches` is not its to fix: it reports
+`COMPLETE`, and the host's gate sweep judges that failure against the task's base.
+Host gate failures, review rejections and implementation turns with no valid
+report share one task retry
 budget: `caps.developer_retries = 3` permits the initial implementation plus three
 fresh developer retries, without resetting the count when an intermediate check
 passes; each retry receives the complete accumulated reports, any orchestrator
@@ -410,7 +418,7 @@ its repair with a fresh campaign, whose ceiling and amendment escalations restar
 while the reviewed head and open findings carry over. A host-owned baseline recovery after
 repair starts a fresh integration campaign because the approved contract changed;
 it does not carry the superseded campaign's rounds or findings forward.
-Reported plan/authority blockers, repeated/deadline task-gate failures and
+A developer's `FAILED` report, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
 approved contract. When that architect itself reports that the approved plan
@@ -1096,6 +1104,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.gate_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.reviewer_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |
 | `caps.developer_retries` | `3` | fresh retries after the initial failed implementation, then direct architect takeover |
+| `caps.developer_steps` | `100` | model steps one developer turn may spend on OpenCode before it is stopped and the task goes to its architect, edits kept; Claude Code does not read it |
 | `caps.gate_corrections` | `3` | task gate failures returned to the live implementation session, which keeps its context, for an in-place correction before a failure spends a fresh retry |
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |

@@ -78,12 +78,14 @@ export function touchesRule(architect: boolean): string {
   if (architect) {
     return "The `touches` list is a hint, not a limit; stay within the task's intent."
   }
-  return "Your edits are limited to the exact files in `touches`: the host refuses any other edit and fails the gate for any changed path outside them. A change that needs another file means the task is under-scoped; report it as a blocker."
+  return "Your edits are limited to the exact files in `touches`: the host refuses any other edit and fails the gate for any changed path outside them. A change that needs another file means the task is under-scoped; stop and report it as a blocker."
 }
 
 /** Developer rules: edit-tool implementation plus the shared shell-free execution boundary. */
 export function developerExecutionRules(toolCalling: ToolCalling): string {
-  return `- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
+  return `- Do exactly what the packet states and nothing else: do not deliberate, research beyond what your edits need, or weigh alternatives; take no initiative.
+- Do not guess or work around anything. When something you need is missing, ambiguous, contradictory, outside your touches or refused by a tool, stop at once and report FAILED with what you found and what you need; an architect takes it from there with your edits in place. A refused path stays refused under every other spelling, so never try one.
+- Use read/grep/glob and edit tools for implementation; finish related edits before requesting the focused task proof.
 ${checkoutScopeRule()}
 ${toolEconomyRule(toolCalling)}
 - A check you did not wait for is not evidence.

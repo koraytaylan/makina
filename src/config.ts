@@ -87,6 +87,7 @@ function initialConfig(): FactoryConfig {
     landStrategy: "squash",
     concurrency: 1,
     developerRetries: 3,
+    developerSteps: 100,
     gateCorrections: 3,
     agentRetries: 3,
     agentRetryBackoffMs: 500,

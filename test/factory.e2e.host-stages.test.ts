@@ -3,7 +3,7 @@ import { expect, test } from "bun:test"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import type { TaskStageEvent } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
-import { failedReport, planBlockerReport } from "./developerReport.ts"
+import { failedReport, INVALID_REPORT, planBlockerReport } from "./developerReport.ts"
 import type { Script } from "./factoryE2eFakeSession.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
@@ -12,9 +12,11 @@ import {
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP, devWork } from "./factoryE2eScripts.ts"
-import { interruptedByKillSwitch } from "./factoryE2eTaskHelpers.ts"
+import { interruptedByKillSwitch, shellFreeWork } from "./factoryE2eTaskHelpers.ts"
 
 registerFactoryE2eHooks()
+
+const FIRST_TASK_FILE = "0101-add-math-functions"
 
 const PLAN = "0001-add-math-module"
 const FIRST_TASK = "add-math-functions"
@@ -183,7 +185,7 @@ test(
       develop: ({ prompt }) => {
         developers += 1
         if (developers === 1) {
-          return failedReport("API rejects nulls", ["Used the API"], ["proof: exit 1"])
+          return INVALID_REPORT
         }
         return devWork(prompt)
       },
@@ -192,9 +194,37 @@ test(
     })
     expect(await run.h.run()).toStartWith("completed:")
     const retry = run.h.api.prompts.find((text) => text.includes("# Failed implementation history"))
-    expect(retry).toContain("API rejects nulls")
+    expect(retry).toContain("did not return a valid report")
     expect(retry).not.toContain("rchestrator instructions")
     expect((await run.taskState())?.developerFailureCount).toBe(1)
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a developer's FAILED report reaches the architect with no developer retry",
+  async () => {
+    let developers = 0
+    const run = await hostDriven("host-stages-escalation", {
+      develop: ({ task, prompt }) => {
+        if (task !== FIRST_TASK_FILE) {
+          return devWork(prompt)
+        }
+        developers += 1
+        return failedReport("API rejects nulls", ["Used the API"], ["proof: exit 1"])
+      },
+      takeover: ({ prompt }) => {
+        expect(prompt).toContain("API rejects nulls")
+        return shellFreeWork(prompt)
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    expect(await run.h.run()).toStartWith("completed:")
+    expect(developers).toBe(1)
+    const state = await run.taskState()
+    expect(state?.architectTakenOver).toBe(true)
+    expect(state?.developerFailureCount).toBeUndefined()
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

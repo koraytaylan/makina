@@ -3,6 +3,7 @@ import type { FactoryConfig } from "./types.ts"
 
 type CapSetting =
   | "developerRetries"
+  | "developerSteps"
   | "gateCorrections"
   | "agentRetries"
   | "agentRetryBackoffMs"
@@ -12,6 +13,7 @@ type CapSetting =
 /** Each `[caps]` TOML key paired with the positive-integer config setting it overrides. */
 const CAP_KEYS: ReadonlyArray<readonly [tomlKey: string, setting: CapSetting]> = [
   ["developer_retries", "developerRetries"],
+  ["developer_steps", "developerSteps"],
   ["gate_corrections", "gateCorrections"],
   ["agent_retries", "agentRetries"],
   ["agent_retry_backoff_ms", "agentRetryBackoffMs"],

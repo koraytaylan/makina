@@ -36,10 +36,10 @@ test("a reply without a valid report retries with the caller's own missing-repor
   })
 })
 
-test("an ordinary failed report retries with its reason and every failed check", () => {
+test("an ordinary failed report escalates with its reason and every failed check, and names no plan blocker", () => {
   const reply = failedReport("API rejects nulls", ["Used the API"], ["proof: exit 1", "lint: 2"])
   expect(classifyWorkerReply(reply, MISSING)).toEqual({
-    route: "retry",
+    route: "escalate",
     evidence: "API rejects nulls\nproof: exit 1\nlint: 2",
   })
 })

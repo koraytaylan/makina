@@ -1,15 +1,18 @@
 import { afterEach, expect, test } from "bun:test"
-import type { Context as PluginContext } from "@opencode/plugin/promise/plugin"
 import {
   CLEARED_TOOL_OUTPUT,
   CONTEXT_CLEAR_TRIGGER_BYTES,
   KEPT_RECENT_TOOL_OUTPUTS,
 } from "../src/contextBudget.ts"
 import { errorMessage } from "../src/errorMessage.ts"
-import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { MESSAGE_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { ANCHOR_FRAME } from "../src/opencode/locationAnchor.ts"
-import { pluginSessions } from "../src/opencode/pluginSessions.ts"
-import { pluginSessionsFixture, roleCheckout } from "./pluginSessionsFixture.ts"
+import {
+  type ContextCallback,
+  holdingAdapter,
+  pluginSessionsFixture,
+  roleCheckout,
+} from "./pluginSessionsFixture.ts"
 import { within } from "./timing.ts"
 
 const cleanups: Array<() => Promise<void>> = []
@@ -20,33 +23,8 @@ afterEach(async () => {
 const committedCheckout = () => roleCheckout(cleanups)
 const fixture = () => pluginSessionsFixture(cleanups)
 
-type ContextCallback = (event: unknown) => Promise<void> | undefined
-
-/** An adapter over a host whose `context` hook callbacks the test invokes as the host's step would. */
-async function holdingAdapter() {
-  const contexts: ContextCallback[] = []
-  const context = {
-    session: {
-      hook: (name: string, callback: ContextCallback) => {
-        if (name === "context") {
-          contexts.push(callback)
-        }
-        return Promise.resolve({ dispose: () => Promise.resolve() })
-      },
-    },
-    shell: { hook: () => Promise.resolve({ dispose: () => Promise.resolve() }) },
-    tool: {
-      transform: () => Promise.resolve({ dispose: () => Promise.resolve() }),
-      hook: () => Promise.resolve({ dispose: () => Promise.resolve() }),
-    },
-  } as unknown as PluginContext
-  const adapter = await pluginSessions(context)
-  const step = (sessionId: string, messages: unknown[] = []) =>
-    contexts.map((callback) => callback({ [SESSION_ID_FIELD]: sessionId, messages }))
-  return { adapter, step }
-}
-
 const SETTLE_MS = 20
+const UNLIMITED_ROLE_STEPS = 150
 const SHELL_TIMEOUT_MS = 5000
 
 /** Tool outputs in a request that the context bound must trim. */
@@ -79,6 +57,44 @@ test("a factory role's requests clear old tool outputs, while other sessions' re
   step("unrelated", other)
   expect(JSON.stringify(role)).toContain(CLEARED_TOOL_OUTPUT)
   expect(JSON.stringify(other)).toBe(untouched)
+})
+
+test("a role turn past its step limit fails before that model request, and its next prompt renews the limit", async () => {
+  const prompts: ContextCallback[] = []
+  const { adapter, step } = await holdingAdapter((name, callback) => {
+    if (name === "prompt") {
+      prompts.push(callback)
+    }
+  })
+  cleanups.push(adapter.dispose)
+  await adapter.api.environment?.({
+    [SESSION_ID_FIELD]: "developer",
+    variables: {},
+    checkout: await committedCheckout(),
+    stepLimit: 2,
+  })
+  step("developer")
+  step("developer")
+  const exceeded = "role turn spent its 2 model steps without reporting"
+  expect(() => step("developer")).toThrow(exceeded)
+  expect(() => step("developer")).toThrow(exceeded)
+  for (const prompt of prompts) {
+    prompt({ [SESSION_ID_FIELD]: "developer", [MESSAGE_ID_KEY]: "next" })
+  }
+  expect(step("developer")).toEqual([undefined])
+})
+
+test("a role with no step limit keeps stepping", async () => {
+  const { adapter, step } = await holdingAdapter()
+  cleanups.push(adapter.dispose)
+  await adapter.api.environment?.({
+    [SESSION_ID_FIELD]: "architect",
+    variables: {},
+    checkout: await committedCheckout(),
+  })
+  for (let spent = 0; spent < UNLIMITED_ROLE_STEPS; spent += 1) {
+    expect(step("architect")).toEqual([undefined])
+  }
 })
 
 test("a held session step stays executing until released, and the release fails it before any model request", async () => {

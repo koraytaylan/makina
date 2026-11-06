@@ -4,7 +4,7 @@ import { clearOldContext } from "../contextBudget.ts"
 import { noop } from "../noop.ts"
 import type { SessionApi } from "../sessions.ts"
 import { type ExecutionHold, isAnchorTranscript } from "./locationAnchor.ts"
-import type { EnvironmentRegistry } from "./pluginSessionRegistry.ts"
+import type { EnvironmentRegistry, RoleEnvironment } from "./pluginSessionRegistry.ts"
 
 /**
  * Hold registered sessions' steps in the host's `context` hook, which runs inside
@@ -12,7 +12,7 @@ import type { EnvironmentRegistry } from "./pluginSessionRegistry.ts"
  * hold claims (a turn the host resumed after a restart) fails at once, so it
  * never reaches a model either. A factory role's request is bounded by clearing
  * its oldest tool outputs and older reasoning; the stored transcript is never
- * changed.
+ * changed. A role past its step limit fails here, before that model request.
  */
 function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
   return context.session.hook("context", (event: SessionContext) => {
@@ -26,10 +26,19 @@ function registerHolds(context: PluginContext, registry: EnvironmentRegistry) {
     }
     const role = registry.sessions.get(event.sessionID)
     if (role) {
+      spendRoleStep(role)
       role.clearedContext ??= new Set()
       clearOldContext(event.messages, role.clearedContext)
     }
   })
+}
+
+/** Count one model step of `role`'s turn, failing it past the role's step limit. */
+function spendRoleStep(role: RoleEnvironment): void {
+  role.steps = (role.steps ?? 0) + 1
+  if (role.stepLimit !== undefined && role.steps > role.stepLimit) {
+    throw new Error(`role turn spent its ${role.stepLimit} model steps without reporting`)
+  }
 }
 
 /** Register a hold for `sessionID`; releasing it fails the held step and forgets it. */
@@ -59,10 +68,17 @@ function holdExecution(
   return { engaged, release }
 }
 
-/** Record each admitted prompt message so delivery can prove host-observed admission. */
+/**
+ * Record each admitted prompt message so delivery can prove host-observed admission, and start the
+ * role's new turn with its full step limit.
+ */
 function registerAdmissions(context: PluginContext, registry: EnvironmentRegistry) {
   return context.session.hook("prompt", (event) => {
     registry.prompts.get(event.sessionID)?.observed.add(event.messageID)
+    const role = registry.sessions.get(event.sessionID)
+    if (role) {
+      role.steps = 0
+    }
   })
 }
 

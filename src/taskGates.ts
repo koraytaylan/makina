@@ -93,7 +93,12 @@ async function correctGatesInSession(
   )
   const turn = await implementationTurn(
     state,
-    gateCorrectionPacket(evidence, context.worktree, deps.toolCalling),
+    gateCorrectionPacket(
+      evidence,
+      context.worktree,
+      deps.toolCalling,
+      implementationRole(context) === "architect",
+    ),
     tstate.implementation?.instructions ?? "",
     `gate correction ${tstate.gateCorrections}/${deps.config.gateCorrections}`,
   )

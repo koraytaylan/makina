@@ -4,6 +4,7 @@
  * silently drifting. Shared outcomes live in `test/parity.e2e.test.ts`.
  */
 import { describe, expect, test } from "bun:test"
+import { join } from "node:path"
 import { startPlanAuthor } from "../src/author.ts"
 import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
@@ -17,6 +18,7 @@ import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandTe
 import { readFactoryConfigText } from "../src/config.ts"
 import { MODEL_ROLES } from "../src/configModels.ts"
 import { BASH_PROGRAM } from "../src/execution.ts"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import { branchExists } from "../src/gitRepository.ts"
 import { ROLE_LABELS } from "../src/modelPicker.ts"
@@ -28,7 +30,13 @@ import { notifier, REPORT_FRAME } from "../src/sessionActivity.ts"
 import type { ToolCalling } from "../src/types.ts"
 import { engineConfig } from "./claudeLifecycleFixtures.ts"
 import { ask, CONFINEMENT, fixture, removeRoleHookFixtures } from "./claudeRoleHarness.ts"
-import { withStateHome } from "./env.ts"
+import {
+  boundSession,
+  checkout,
+  createRole,
+  unbindHarnessRuntime,
+} from "./claudeSessionApiHarness.ts"
+import { TMP_VARIABLE, withStateHome } from "./env.ts"
 import { removeFixtures, scratchDirectories } from "./execution.ts"
 import { registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { neutralView } from "./neutralSession.ts"
@@ -55,9 +63,11 @@ import { mathRepository } from "./planFixture.ts"
 import { PlanningApi } from "./planningApi.ts"
 import { signal } from "./planningApiState.ts"
 import { makinaHost } from "./pluginHooks.ts"
+import { holdingAdapter } from "./pluginSessionsFixture.ts"
 
 const { hostFor } = parityLifecycle()
 const planningRoot = scratchDirectories("parity-planning-")
+const stepLimitCheckout = scratchDirectories("parity-step-limit-")
 registerFactoryE2eHooks()
 
 /** Main-chat delivery: OpenCode carries the steer mode; the second host publishes a report with none. */
@@ -387,6 +397,43 @@ function shellEnvironmentDifference(): void {
   })
 }
 
+/** A role's step limit: OpenCode counts each model step; the second host has no per-step hook and keeps only the wall-clock limit. */
+function stepLimitDifference(): void {
+  test("a developer's step limit: OpenCode fails the step past it; the second host accepts the spawn and runs the turn", async () => {
+    const directory = await checkout(stepLimitCheckout)
+    const opencode = await holdingAdapter()
+    try {
+      await opencode.adapter.api.environment?.({
+        [SESSION_ID_FIELD]: "developer",
+        variables: {},
+        checkout: directory,
+        stepLimit: 1,
+      })
+      opencode.step("developer")
+      expect(() => opencode.step("developer")).toThrow(
+        "role turn spent its 1 model steps without reporting",
+      )
+    } finally {
+      await opencode.adapter.dispose()
+    }
+
+    const second = await boundSession(stepLimitCheckout)
+    try {
+      const sessionId = await createRole(second.api, second.directory)
+      await second.api.environment?.({
+        [SESSION_ID_FIELD]: sessionId,
+        variables: { [TMP_VARIABLE]: join(second.directory, "tmp") },
+        checkout: second.directory,
+        stepLimit: 1,
+      })
+      await second.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })
+      expect(second.h.processes[0]?.sent).toEqual([{ admissionId: "msg_1", text: "go" }])
+    } finally {
+      unbindHarnessRuntime()
+    }
+  })
+}
+
 /** A role's turn: OpenCode prompts its native child session; the second host runs a background agent. */
 function roleAgentDifference(): void {
   test(
@@ -411,5 +458,6 @@ describe("documented differences between the two hosts", () => {
   bareImplementDifference()
   failedBatchDifference()
   shellEnvironmentDifference()
+  stepLimitDifference()
   roleAgentDifference()
 })

@@ -38,7 +38,7 @@ Reply with ONLY one fenced JSON object containing status (COMPLETE or FAILED), s
 Include files changed and the Done when command with its actual host output in summary; COMPLETE is only a request for host verification, never acceptance.
 If blocked or unsuccessful, use FAILED, explain why in reason, and list exactly what failed; preserve partial work and do not hide failures or repeat an approach already disproved by the failure history.
 For COMPLETE, reason must be empty and failed must be empty.
-If the approved packet contains contradictory acceptance requirements, lacks required authority or needs an unauthorized scope decision, return FAILED with optional "blocker":"plan", concrete source/boundary evidence and the required correction; the host transfers a developer's blocker directly to an architect for bounded diagnosis and in-scope resolution, not more developer retries. An architect must resolve it without changing the approved contract or report blocker: plan with the exact correction needed, which the host escalates once to a plan amendment architect; no role may waive gates or silently amend requirements.
+A developer's FAILED reaches an architect directly, never another developer. If the approved packet contains contradictory acceptance requirements, lacks required authority or needs an unauthorized scope decision, add optional "blocker":"plan" with concrete source/boundary evidence and the required correction. An architect must resolve it without changing the approved contract or report blocker: plan with the exact correction needed, which the host escalates once to a plan amendment architect; no role may waive gates or silently amend requirements.
 Example failure:
 \`\`\`json
 {"status":"FAILED","summary":"Partial implementation in src/example.ts; proof exits 1.","attempted":["Implemented the existing API and ran the proof"],"reason":"The existing API cannot represent the required value","failed":["proof command: exit 1, expected value missing"]}
@@ -88,14 +88,23 @@ ${developerReportContract()}`
 export const GATE_CORRECTION_LEAD =
   "The host ran every acceptance check on your report and some failed, so the task is not done."
 
-/** Return failed host gates to the live implementer, which keeps its context, for an in-place correction. */
+/**
+ * Return failed host gates to the live implementer, which keeps its context, for an in-place
+ * correction. A developer gets no open-ended loop: one it cannot fix from its touches is an
+ * architect's, reached by reporting FAILED.
+ */
 export function gateCorrectionPacket(
   evidence: string,
   worktree: string,
   toolCalling: ToolCalling,
+  architect: boolean,
 ): string {
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
-  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — run ${verify} with ${VERIFY_ALL_ARGUMENT}=true until every check passes, then report again. A failure marked pre-existing is not yours to fix.
+  let scope = `run ${verify} with ${VERIFY_ALL_ARGUMENT}=true once your edits are done, then report again. When a fix needs anything you cannot do, such as a file outside your touches, stop and report FAILED.`
+  if (architect) {
+    scope = `run ${verify} with ${VERIFY_ALL_ARGUMENT}=true until every check passes, then report again.`
+  }
+  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — ${scope} A failure marked pre-existing is not yours to fix.
 
 ${evidence}
 

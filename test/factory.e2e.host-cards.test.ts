@@ -5,7 +5,12 @@ import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import type { TaskStageEvent } from "../src/factoryTypes.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
-import { completeReport, failedReport, planBlockerReport } from "./developerReport.ts"
+import {
+  completeReport,
+  failedReport,
+  INVALID_REPORT,
+  planBlockerReport,
+} from "./developerReport.ts"
 import { sh } from "./execution.ts"
 import { conflictingReadmeHarness } from "./factoryE2eConflictHelpers.ts"
 import type { Script } from "./factoryE2eFakeSession.ts"
@@ -92,7 +97,7 @@ test(
         develop: async ({ prompt }) => {
           developers += 1
           if (developers === 1) {
-            return failedReport("API rejects nulls", ["Used the API"], ["proof: exit 1"])
+            return INVALID_REPORT
           }
           if (prompt.includes(GATE_CORRECTION_LEAD)) {
             await writeFile(join(correctionCheckout, ".gate-magic"), "ok")

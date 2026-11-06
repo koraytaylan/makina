@@ -446,9 +446,10 @@ reviewers must check these manually:
 
 ## Safety: roles, sessions and budgets
 
-- Reported plan/authority blockers and exhausted review delivery must reach one
-  bounded architect resolution attempt, and that architect's own plan blocker
-  must reach one bounded plan amendment escalation before the task fails.
+- A developer's `FAILED` report, a developer turn past its step limit (OpenCode)
+  and exhausted review delivery must reach one bounded architect resolution
+  attempt, never another developer, and that architect's own plan blocker must
+  reach one bounded plan amendment escalation before the task fails.
 - Architects cannot silently amend plans, substitute models, waive gates or
   approve their own work.
 - Role and planning prompts stay generic and match the receiving role's tool
@@ -552,6 +553,9 @@ reviewers must check these manually:
   ceiling.
 - Exhausted development transfers actual ownership to the architect rather than
   starting an unbounded retry loop.
+- A developer does what its packet states and stops to escalate on anything it
+  cannot do; a failure outside its touches is never its to fix, and its
+  `COMPLETE` is what reaches the host's judgement of that failure.
 - Integration progress (total rounds, best blocking-finding count, consecutive
   non-converging rounds) is checkpointed.
 - A round is productive only when its fix commits and the next complete review

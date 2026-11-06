@@ -72,7 +72,7 @@ test.each([
       h.api.created.filter(
         (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
       ),
-    ).toHaveLength(2)
+    ).toHaveLength(1)
     expect(
       h.api.created.filter((entry) => String(entry.title).includes("— takeover · ")),
     ).toHaveLength(1 + corrections)
@@ -81,9 +81,7 @@ test.each([
     ]
     expect(taskCheckpoint?.stage).toBe("failed")
     expect(taskCheckpoint?.architectCorrections).toBe(corrections)
-    expect(taskCheckpoint?.developerFailures).toHaveLength(
-      h.config.developerRetries + 2 + corrections,
-    )
+    expect(taskCheckpoint?.developerFailures).toHaveLength(2 + corrections)
     expect(taskCheckpoint?.failureReason).toContain(cause)
     expect(h.api.interrupted).toHaveLength(h.api.created.length)
   },
