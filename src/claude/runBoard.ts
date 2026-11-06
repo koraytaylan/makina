@@ -12,6 +12,7 @@ import { printableStart } from "../excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import type { TaskStageEvent } from "../factoryTypes.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import type { RoleTaskRef } from "../sessionShapes.ts"
 import { PANE_TEXT_CHARACTERS, type PaneTaskStatus } from "./paneModel.ts"
 
 /** How many tasks the board remembers; the task least recently heard of is dropped first. */
@@ -19,6 +20,8 @@ const MAX_BOARD_ENTRIES = 256
 
 /** The registry name the board lives under. */
 const RUN_BOARD_REGISTRY_NAME = "claude-run-board"
+/** The registry name of each task's latest role agent. */
+const RUN_BOARD_AGENTS_REGISTRY_NAME = "claude-run-board-agents"
 
 /** The card stage of a stage the core calls by another name; the rest keep theirs. */
 const CARD_STAGE_NAMES: Readonly<Record<string, string>> = { registered: "setup", gate: "gates" }
@@ -49,6 +52,8 @@ interface TaskCard {
   readonly stageElapsedMs: number
   readonly note?: string
   readonly model?: string
+  /** The task's latest role agent, which a press on the card opens. */
+  readonly agentId?: string
 }
 
 /** The cards of the live runs, by {@link boardKey}. */
@@ -56,6 +61,10 @@ type RunBoardView = ReadonlyMap<string, TaskCard>
 
 function boardEntries(): Map<string, BoardEntry> {
   return reloadSafeRegistry(RUN_BOARD_REGISTRY_NAME, () => new Map<string, BoardEntry>())
+}
+
+function boardAgents(): Map<string, string> {
+  return reloadSafeRegistry(RUN_BOARD_AGENTS_REGISTRY_NAME, () => new Map<string, string>())
 }
 
 /** The key of one task of one plan; a NUL appears in neither. */
@@ -104,6 +113,20 @@ function recordTaskStage(event: TaskStageEvent): void {
   })
 }
 
+/** Records the agent a task's latest role runs as, which stays the card's agent through the host's own stages. */
+function recordTaskAgent({ plan, task }: RoleTaskRef, agentId: string): void {
+  const agents = boardAgents()
+  const key = boardKey(plan, task)
+  agents.delete(key)
+  agents.set(key, agentId)
+  for (const oldest of agents.keys()) {
+    if (agents.size <= MAX_BOARD_ENTRIES) {
+      break
+    }
+    agents.delete(oldest)
+  }
+}
+
 /**
  * The entry a task shows: its reported one, else one read from the checkpoint while it runs, whose
  * clock starts now and restarts when the checkpoint moves on. A task at rest needs no entry.
@@ -133,6 +156,7 @@ function currentEntry(
 /** The cards of every task of the live runs the board can say anything about, as of `now`. */
 function runBoardView(plans: readonly DashboardPlan[], now: number): RunBoardView {
   const entries = boardEntries()
+  const agents = boardAgents()
   const cards = new Map<string, TaskCard>()
   for (const plan of plans.filter((candidate) => executionMayBeLive(candidate.execution))) {
     for (const task of plan.tasks) {
@@ -141,7 +165,8 @@ function runBoardView(plans: readonly DashboardPlan[], now: number): RunBoardVie
       if (entry !== undefined) {
         const { stage, stageAt, note, model } = entry
         const status = CARD_STATUSES[stage] ?? IN_PROGRESS_KEY
-        cards.set(key, { status, stage, stageElapsedMs: now - stageAt, note, model })
+        const agentId = agents.get(key)
+        cards.set(key, { status, stage, stageElapsedMs: now - stageAt, note, model, agentId })
       }
     }
   }
@@ -149,4 +174,12 @@ function runBoardView(plans: readonly DashboardPlan[], now: number): RunBoardVie
 }
 
 export type { RunBoardView, TaskCard }
-export { boardKey, MAX_BOARD_ENTRIES, RUN_BOARD_REGISTRY_NAME, recordTaskStage, runBoardView }
+export {
+  boardKey,
+  MAX_BOARD_ENTRIES,
+  RUN_BOARD_AGENTS_REGISTRY_NAME,
+  RUN_BOARD_REGISTRY_NAME,
+  recordTaskAgent,
+  recordTaskStage,
+  runBoardView,
+}

@@ -4,7 +4,9 @@ import { PANE_TEXT_CHARACTERS } from "../src/claude/paneModel.ts"
 import {
   boardKey,
   MAX_BOARD_ENTRIES,
+  RUN_BOARD_AGENTS_REGISTRY_NAME,
   RUN_BOARD_REGISTRY_NAME,
+  recordTaskAgent,
   recordTaskStage,
   runBoardView,
 } from "../src/claude/runBoard.ts"
@@ -38,6 +40,7 @@ function cardAt(now: number, overrides?: Partial<DashboardTask>) {
 
 beforeEach(() => {
   reloadSafeRegistry(RUN_BOARD_REGISTRY_NAME, () => new Map()).clear()
+  reloadSafeRegistry(RUN_BOARD_AGENTS_REGISTRY_NAME, () => new Map()).clear()
 })
 
 test("a reported stage gives a card its stage, clock, note and model", () => {
@@ -154,4 +157,21 @@ test("the board drops the task least recently heard of past its bound", () => {
   expect(held.size).toBe(MAX_BOARD_ENTRIES)
   expect(held.has(KEY)).toBe(false)
   expect(cardAt(STARTED_AT, { status: "todo" })).toBeUndefined()
+})
+
+test("a task's latest role agent stays on its card through the stages no model works", () => {
+  report("develop")
+  recordTaskAgent({ plan: PLAN, task: TASK }, "agent-1")
+  recordTaskAgent({ plan: PLAN, task: TASK }, "agent-2")
+  report("gate", STARTED_AT + LATER_MS)
+  expect(cardAt(STARTED_AT + LATER_MS)).toMatchObject({ stage: "gates", agentId: "agent-2" })
+})
+
+test("the board's agents are bounded, the least recently heard dropped first", () => {
+  for (let index = 0; index <= MAX_BOARD_ENTRIES; index += 1) {
+    recordTaskAgent({ plan: PLAN, task: `T${index}` }, `agent-${index}`)
+  }
+  const agents = reloadSafeRegistry(RUN_BOARD_AGENTS_REGISTRY_NAME, () => new Map())
+  expect(agents.size).toBe(MAX_BOARD_ENTRIES)
+  expect(agents.has(boardKey(PLAN, "T0"))).toBe(false)
 })

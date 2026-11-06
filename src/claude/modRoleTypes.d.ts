@@ -5,11 +5,14 @@
  */
 
 import type {
+  AGENT_ID_KEY,
+  AGENT_TYPE_KEY,
   CACHE_CREATION_INPUT_TOKENS_KEY,
   CACHE_READ_INPUT_TOKENS_KEY,
   INPUT_TOKENS_KEY,
   OUTPUT_TOKENS_KEY,
   TASK_ID_KEY,
+  TRANSCRIPT_PATH_KEY,
 } from "../externalKeys.ts"
 import type { RoleAgentSpec } from "./roleWire.ts"
 
@@ -71,6 +74,13 @@ type ModCompactResult =
     }
   | { readonly skip: string }
 
+/** classic.SubagentStart input: which agent started, and the session's transcript. */
+interface ModSubagentStart {
+  readonly [AGENT_ID_KEY]: string
+  readonly [AGENT_TYPE_KEY]: string
+  readonly [TRANSCRIPT_PATH_KEY]: string
+}
+
 /** One agent of this session, as `$.agent.list()` gives it. */
 interface ModAgentInfo {
   readonly id: string
@@ -125,6 +135,7 @@ export type {
   ModMessage,
   ModPromptSubmit,
   ModSpawnInput,
+  ModSubagentStart,
   ModTool,
   ModToolCheck,
   ModTurnComplete,

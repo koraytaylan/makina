@@ -41,6 +41,12 @@ const MAX_EARLY_TURN_ENDS = 64
 /** Attempts at posting one role event before the turn is left for the engine's own check of the agent. */
 const ROLE_EVENT_ATTEMPTS = 5
 
+/** Agent transcripts the mod remembers at once; past it the oldest is forgotten. */
+const MAX_AGENT_TRANSCRIPTS = 256
+
+/** The file ending of a session's transcript; its agents' transcripts lie under the same name without it. */
+const TRANSCRIPT_SUFFIX = ".jsonl"
+
 /** One role turn's end, as the host told it. */
 type HeardTurn = Pick<ModTurnComplete, "turnId" | "reason" | "usage"> & {
   readonly agentId: string
@@ -56,14 +62,39 @@ interface RoleMemory {
   readonly admissions: Map<string, string>
   /** Turn ends heard before their spawn answered. */
   readonly early: Map<string, HeardTurn>
+  /** Each agent's transcript, heard when it started. */
+  readonly transcripts: Map<string, string>
 }
 
 /** The shared role memory. */
 function roleMemory(): RoleMemory {
   return reloadSafeRegistry(
     ROLE_MEMORY_REGISTRY_NAME,
-    (): RoleMemory => ({ offers: 0, spawning: 0, admissions: new Map(), early: new Map() }),
+    (): RoleMemory => ({
+      offers: 0,
+      spawning: 0,
+      admissions: new Map(),
+      early: new Map(),
+      transcripts: new Map(),
+    }),
   )
+}
+
+/**
+ * Remembers where a starting agent's transcript will be: beside the session's own, under its name. A failed turn
+ * raises no event that says so, and only that file tells a provider's answer from a lost connection.
+ */
+function rememberAgentTranscript(agentId: string, sessionTranscript: string): void {
+  if (!sessionTranscript.endsWith(TRANSCRIPT_SUFFIX)) {
+    return
+  }
+  const { transcripts } = roleMemory()
+  const base = sessionTranscript.slice(0, -TRANSCRIPT_SUFFIX.length)
+  transcripts.set(agentId, `${base}/subagents/agent-${agentId}${TRANSCRIPT_SUFFIX}`)
+  const [oldest] = transcripts.keys()
+  if (transcripts.size > MAX_AGENT_TRANSCRIPTS && oldest !== undefined) {
+    transcripts.delete(oldest)
+  }
 }
 
 /**
@@ -143,6 +174,14 @@ function postRoleEvent(
   })
 }
 
+/** The transcript of a turn an API error ended, or null for any other turn. */
+function failedTurnTranscript(turn: HeardTurn): string | null {
+  if (turn.reason !== "error") {
+    return null
+  }
+  return roleMemory().transcripts.get(turn.agentId) ?? null
+}
+
 /** Sends a turn's reply and end to the engine, parts first. A reply over the bound sends no part: the engine refuses it. */
 async function relayTurn(
   $: ModHookContext,
@@ -169,6 +208,7 @@ async function relayTurn(
     units: reply.text.length,
     usage: wireUsage(turn.usage),
     unread: reply.unread,
+    transcript: failedTurnTranscript(turn),
   }
   await postRoleEvent($, end, signal)
 }
@@ -233,9 +273,11 @@ function settleEarlyTurnEnds($: ModHookContext, signal: AbortSignal): void {
 export type { HeardTurn }
 export {
   dispatchTurn,
+  MAX_AGENT_TRANSCRIPTS,
   MAX_EARLY_TURN_ENDS,
   ROLE_EVENT_ATTEMPTS,
   ROLE_MEMORY_REGISTRY_NAME,
+  rememberAgentTranscript,
   replyOfMessages,
   roleMemory,
   settleEarlyTurnEnds,

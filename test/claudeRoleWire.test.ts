@@ -36,6 +36,7 @@ const END = {
   units: 2,
   usage: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0, model: "claude-fake-1" },
   unread: null,
+  transcript: null,
 }
 const SPEC = {
   name: "r-1234abcd",
@@ -162,4 +163,38 @@ test("a role event is held to its bounds: a part within its total, a turn end in
     { kind: "other" },
   ]
   expect(refused.filter(isRoleWireEvent)).toEqual([])
+})
+
+test("the probe's requests take exactly their fields", () => {
+  expect(isRoleRequestPayload({ kind: "role.host" })).toBe(true)
+  expect(isRoleRequestPayload({ kind: "role.host", extra: 1 })).toBe(false)
+  expect(isRoleRequestPayload({ kind: "role.refusals", agentId: AGENT })).toBe(true)
+  expect(isRoleRequestPayload({ kind: "role.refusals", agentId: "../escape" })).toBe(false)
+  expect(parseRoleAnswer({ outcome: "refusals", count: 2 })).toEqual({
+    outcome: "refusals",
+    count: 2,
+  })
+  expect(parseRoleAnswer({ outcome: "refusals", count: -1 })).toBeUndefined()
+  expect(parseRoleAnswer({ outcome: "host", release: null })).toEqual({
+    outcome: "host",
+    release: null,
+  })
+  expect(parseRoleAnswer({ outcome: "host", release: 2 })).toBeUndefined()
+})
+
+test("a turn end's transcript must be an absolute path or null", () => {
+  const end = {
+    kind: "end",
+    admissionId: null,
+    agentId: AGENT,
+    turnId: "t",
+    reason: "error",
+    units: 0,
+    usage: null,
+    unread: null,
+  }
+  expect(isRoleWireEvent({ ...end, transcript: null })).toBe(true)
+  expect(isRoleWireEvent({ ...end, transcript: "/a/b.jsonl" })).toBe(true)
+  expect(isRoleWireEvent({ ...end, transcript: "relative.jsonl" })).toBe(false)
+  expect(isRoleWireEvent(end)).toBe(false)
 })

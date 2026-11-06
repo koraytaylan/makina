@@ -1,26 +1,26 @@
 /**
  * The two host adapters the Phase 6 parity suite drives the same core through. The OpenCode host maps a
- * native session fake through `neutralView`; the second host binds `createClaudeSessionApi` to a fake
- * role runtime. `parityLifecycle` owns the per-file environment, scratch directories and cleanup.
+ * native session fake through `neutralView`; the second host binds `createClaudeSessionApi` to the
+ * driver of role agents over a fake mod. `parityLifecycle` owns the per-file environment, scratch directories and cleanup.
  */
 import { afterEach, beforeEach } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import { settleAll } from "../src/dispose.ts"
-import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
+import { IS_API_ERROR_MESSAGE_KEY, PROVIDER_ID_KEY, SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { promptAndExtract } from "../src/promptTurn.ts"
 import { PROVIDER_TRANSPORT_ERROR_TYPE } from "../src/sessionFailure.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
 import {
-  type Api,
-  apiFailure,
-  bind,
-  environmentedRole,
-  type Harness,
-  harness,
-  turn,
-  unbindHarnessRuntime,
-} from "./claudeSessionApiHarness.ts"
+  type AgentHarness,
+  agentHarness,
+  agentRole,
+  promptedAgent,
+  spawnedAgent,
+} from "./claudeRoleAgentHarness.ts"
+import { failureOf } from "./claudeRoleLifecycleFixtures.ts"
+import type { Api } from "./claudeSessionApiHarness.ts"
 import { assignEnv, captureEnv } from "./env.ts"
 import { scratchDirectories } from "./execution.ts"
 import { API_FAILURE_TEXT } from "./fixtures/claudeStubRecords.ts"
@@ -35,7 +35,9 @@ import {
   planRepository,
   SECOND_HOST,
 } from "./parityFixtures.ts"
-import { pollUntil } from "./timing.ts"
+
+/** The kind of API failure a refused connection is recorded with. */
+const SERVER_ERROR_KIND = "server_error"
 
 /** Core-facing calls a scenario asserts on, counted the same way on both hosts. */
 interface CoreCalls {
@@ -57,6 +59,8 @@ interface Hosted {
   readonly attachmentOutcome: () => Promise<string>
   /** Runs one role turn whose provider connection fails, and returns the error the core's turn rejects with. */
   readonly lostConnectionFailure: () => Promise<Error>
+  /** Admits one role turn and answers how many background agents the host then runs for it. */
+  readonly agentsOfRoleTurn: () => Promise<number>
   readonly close: () => Promise<void>
 }
 
@@ -89,7 +93,9 @@ function admitting(api: SessionApi, rejectWith: Error | undefined): SessionApi {
 }
 
 /** The text records of a host's bridge payloads, skipping payloads that carry no text. */
-function reportedRecords(payloads: Harness["published"]): Array<{ text: string; kind?: string }> {
+function reportedRecords(
+  payloads: AgentHarness["published"],
+): Array<{ text: string; kind?: string }> {
   const records: Array<{ text: string; kind?: string }> = []
   for (const payload of payloads) {
     if ("text" in payload) {
@@ -116,8 +122,6 @@ async function attachmentResult(api: SessionApi): Promise<string> {
   }
 }
 
-const SEND_POLL_BUDGET = { attempts: 200, intervalMs: 5 }
-
 /** The core's one role turn of a lost-connection scenario, with no retry that could resubmit it. */
 function roleTurn(api: SessionApi, sessionId: string): Promise<Error> {
   return failureOf(promptAndExtract(api, sessionId, "do the task", { retries: 0, backoffMs: 1 }))
@@ -142,16 +146,15 @@ function openCodeLostConnection(): Promise<Error> {
   return roleTurn(neutralView(native as never), "child-role")
 }
 
-/** A second-host role whose process writes the API failure record of a refused connection. */
-async function secondHostLostConnection(h: Harness, api: Api, root: string): Promise<Error> {
-  const failing = roleTurn(api, await environmentedRole(api, root))
-  await pollUntil(() => (h.processes[0]?.sent.length ?? 0) > 0, SEND_POLL_BUDGET)
-  const [fake] = h.processes
-  fake?.emit(apiFailure())
-  fake?.emit({
-    ...turn(fake.sent[0]?.admissionId ?? "", "failed"),
-    error: API_FAILURE_TEXT,
-  })
+/** A second-host role whose agent's transcript ends on the API failure record of a refused connection. */
+async function secondHostLostConnection(h: AgentHarness, api: Api, root: string): Promise<Error> {
+  const hosted = { ...h, api, checkout: root }
+  const failing = roleTurn(api, await agentRole(hosted))
+  const agent = await spawnedAgent(hosted)
+  const transcript = join(h.stateRoot, "agent-transcript.jsonl")
+  const record = { [IS_API_ERROR_MESSAGE_KEY]: true, error: SERVER_ERROR_KIND }
+  await writeFile(transcript, `${JSON.stringify(record)}\n`)
+  h.mod.endTurn(agent.id, { reason: "error", text: API_FAILURE_TEXT, usage: null, transcript })
   return failing
 }
 
@@ -184,12 +187,16 @@ function openCodeHost(root: string, rejectWith?: Error): Hosted {
     readMainTranscript: () => core.context(MAIN_SESSION_REF),
     attachmentOutcome: () => attachmentResult(core),
     lostConnectionFailure: openCodeLostConnection,
+    agentsOfRoleTurn: async () => {
+      await core.prompt({ [SESSION_ID_FIELD]: "child-role", text: "do the task", id: "msg_role" })
+      return 0
+    },
     close: () => Promise.resolve(),
   }
 }
 
-/** The second host: the engine's session API over a fake role runtime, observed at its bridge. */
-function secondHost(h: Harness, root: string, rejectWith?: Error): Hosted {
+/** The second host: the engine's session API over role agents and a fake mod, observed at its bridge. */
+function secondHost(h: AgentHarness, root: string, rejectWith?: Error): Hosted {
   const calls: CoreCalls = { creates: 0, notices: 0 }
   const engine = createClaudeSessionApi({ sessionId: MAIN_CHAT, projectDir: root })
   const api = counted(admitting(engine.api, rejectWith), calls)
@@ -202,6 +209,11 @@ function secondHost(h: Harness, root: string, rejectWith?: Error): Hosted {
     readMainTranscript: () => engine.api.context(MAIN_SESSION_REF),
     attachmentOutcome: () => attachmentResult(engine.api),
     lostConnectionFailure: () => secondHostLostConnection(h, engine.api as Api, root),
+    agentsOfRoleTurn: async () => {
+      const hosted = { ...h, api: engine.api as Api, checkout: root }
+      await promptedAgent(hosted, await agentRole(hosted))
+      return h.mod.agents.length
+    },
     close: () => engine.dispose(),
   }
 }
@@ -219,7 +231,7 @@ function parityLifecycle(): {
   const stagingScratch = scratchDirectories("parity-drafts-")
   const stateScratch = scratchDirectories("parity-state-")
   const hosted: Hosted[] = []
-  let bound = false
+  const bound: AgentHarness[] = []
 
   beforeEach(async () => {
     assignEnv("MAKINA_DRAFTS_DIR", await stagingScratch())
@@ -227,9 +239,9 @@ function parityLifecycle(): {
   })
 
   afterEach(async () => {
-    if (bound) {
-      unbindHarnessRuntime()
-      bound = false
+    for (const h of bound.splice(0)) {
+      h.agents.close()
+      h.unbind()
     }
     await settleAll(
       hosted.splice(0).map((host) => host.close()),
@@ -246,10 +258,10 @@ function parityLifecycle(): {
       if (name === OPENCODE) {
         host = openCodeHost(root, rejectWith)
       } else {
-        const h = await harness(stateScratch)
-        h.facts.value = { model: MAIN_MODEL, effort: MAIN_EFFORT }
-        bind(h)
-        bound = true
+        const h = await agentHarness(stateScratch, {
+          facts: { model: MAIN_MODEL, effort: MAIN_EFFORT },
+        })
+        bound.push(h)
         host = secondHost(h, root, rejectWith)
       }
       hosted.push(host)

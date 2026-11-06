@@ -8,10 +8,21 @@
 import { isRoleAgentType } from "../../claude-guard/hooks/guardSupport.ts"
 import { errorMessage, plainCauseText } from "../errorMessage.ts"
 import { excerpt } from "../excerpt.ts"
-import { SHELL_ID_KEY, TASK_ID_KEY } from "../externalKeys.ts"
+import {
+  AGENT_ID_KEY,
+  AGENT_TYPE_KEY,
+  SHELL_ID_KEY,
+  TASK_ID_KEY,
+  TRANSCRIPT_PATH_KEY,
+} from "../externalKeys.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
-import { dispatchTurn, roleMemory, settleEarlyTurnEnds } from "./modRoleTurns.ts"
+import {
+  dispatchTurn,
+  rememberAgentTranscript,
+  roleMemory,
+  settleEarlyTurnEnds,
+} from "./modRoleTurns.ts"
 import { logDebug, sleepFor } from "./modSupport.ts"
 import type { ModHookContext, ModOn, ModToolCall } from "./modTypes.js"
 import {
@@ -22,6 +33,7 @@ import {
 } from "./roleWire.ts"
 import {
   type AgentStatus,
+  ENDED_AGENT_STATUSES,
   type ListedRoleAgent,
   MAX_LISTED_ROLE_AGENTS,
   MAX_ROLE_REASON_CHARACTERS,
@@ -30,8 +42,6 @@ import {
 
 /** The statuses of an agent that holds one of the host's concurrent slots. */
 const SLOT_STATUSES: ReadonlySet<string> = new Set(["pending", "running", "waiting"])
-/** The statuses of an agent that no longer runs. */
-const ENDED_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "killed"])
 
 /** How often a stop rereads the agent list, and how many times before it answers unconfirmed: a stop lands in ms. */
 const STOP_CONFIRM_POLL_MS = 50
@@ -150,7 +160,7 @@ async function stopRole(
   let polls = 0
   return repeatSequentially(async () => {
     const status = await agentStatus($, agentId)
-    if (status === undefined || ENDED_STATUSES.has(status)) {
+    if (status === undefined || ENDED_AGENT_STATUSES.has(status)) {
       return { outcome: "stopped", status: status ?? null }
     }
     polls += 1
@@ -169,14 +179,30 @@ async function listRoles($: ModHookContext): Promise<RoleAnswer> {
     .filter((agent) => isRoleAgentType(agent.type))
     .map(({ id, status }) => ({ id, status: status as AgentStatus }))
   const ordered: ListedRoleAgent[] = [
-    ...roles.filter((agent) => !ENDED_STATUSES.has(agent.status)),
-    ...roles.filter((agent) => ENDED_STATUSES.has(agent.status)),
+    ...roles.filter((agent) => !ENDED_AGENT_STATUSES.has(agent.status)),
+    ...roles.filter((agent) => ENDED_AGENT_STATUSES.has(agent.status)),
   ]
   return {
     outcome: "listed",
     agents: ordered.slice(0, MAX_LISTED_ROLE_AGENTS),
     omitted: Math.max(ordered.length - MAX_LISTED_ROLE_AGENTS, 0),
   }
+}
+
+/** How many tool calls in an agent's transcript were refused. */
+async function countRefusals($: ModHookContext, agentId: string): Promise<RoleAnswer> {
+  const messages = await $.session.messages({ agentId })
+  if ("deny" in messages) {
+    return { outcome: "failed", reason: excerpt(messages.deny, MAX_ROLE_REASON_CHARACTERS) }
+  }
+  const uses = messages.flatMap((message) => message.toolUses)
+  return { outcome: "refusals", count: uses.filter((use) => use.isError === true).length }
+}
+
+/** The release of the build the session runs on. */
+async function hostRelease($: ModHookContext): Promise<RoleAnswer> {
+  const { base } = await $.session.version()
+  return { outcome: "host", release: base ?? null }
 }
 
 /** Runs one role request on the host. */
@@ -194,6 +220,10 @@ function executeRoleRequest(
       return sendToRole($, request)
     case "role.stop":
       return stopRole($, request.agentId, signal)
+    case "role.refusals":
+      return countRefusals($, request.agentId)
+    case "role.host":
+      return hostRelease($)
     default:
       return listRoles($)
   }
@@ -243,6 +273,12 @@ function registerRoleHooks(on: ModOn, signal: AbortSignal): void {
       return next(e)
     }
     return { isOffered: false }
+  })
+  on("classic.SubagentStart", (_context, e, next) => {
+    if (isRoleAgentType(e[AGENT_TYPE_KEY])) {
+      rememberAgentTranscript(e[AGENT_ID_KEY], e[TRANSCRIPT_PATH_KEY])
+    }
+    return next(e)
   })
   on("turn.complete", ($, e, next) => {
     if (e.agentId !== undefined) {

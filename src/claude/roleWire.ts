@@ -63,6 +63,17 @@ interface RoleListRequest {
   readonly kind: "role.list"
 }
 
+/** Counts the tool calls refused in a role agent's transcript, which is what the start probe proves. */
+interface RoleRefusalsRequest {
+  readonly kind: "role.refusals"
+  readonly agentId: string
+}
+
+/** Names the host build the session runs on. */
+interface RoleHostRequest {
+  readonly kind: "role.host"
+}
+
 /** One role request the engine queues for the mod. */
 type RoleRequestPayload =
   | RoleRegisterRequest
@@ -70,6 +81,8 @@ type RoleRequestPayload =
   | RoleSendRequest
   | RoleStopRequest
   | RoleListRequest
+  | RoleRefusalsRequest
+  | RoleHostRequest
 
 /** Whether a value is a string of at most the role text bound. */
 function isRoleText(value: unknown): value is string {
@@ -166,8 +179,10 @@ function isRoleRequestPayload(value: unknown): value is RoleRequestPayload {
     case "role.send":
       return isSendRequest(value)
     case "role.stop":
+    case "role.refusals":
       return hasExactKeys(value, ["kind", "agentId"]) && isAgentId(value.agentId)
     case "role.list":
+    case "role.host":
       return hasExactKeys(value, ["kind"])
     default:
       return false
@@ -180,6 +195,7 @@ export {
   isAgentId,
   isPositiveCount,
   isRoleAgentSpec,
+  isRolePath,
   isRoleRequestPayload,
   isRoleText,
 }

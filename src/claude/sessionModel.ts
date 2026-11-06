@@ -26,6 +26,14 @@ function isEffortLevel(value: string): value is ClaudeEffort {
   return (CLAUDE_EFFORT_LEVELS as readonly string[]).includes(value)
 }
 
+/** A model name without its context-window suffix. */
+function withoutContextWindow(model: string): string {
+  if (model.endsWith(CONTEXT_WINDOW_SUFFIX)) {
+    return model.slice(0, -CONTEXT_WINDOW_SUFFIX.length)
+  }
+  return model
+}
+
 /** The effort levels as a list in words: `low, medium or high`. */
 function effortListText(): string {
   const last = CLAUDE_EFFORT_LEVELS.at(-1) ?? ""
@@ -51,6 +59,19 @@ export const CLAUDE_MODEL_GRAMMAR: ModelGrammar = {
     asRefusal(
       `${role} "${excerpt(value, CLAUDE_MODEL_REFERENCE_MAX_CHARS)}" is not available to Claude Code`,
     ),
+}
+
+/**
+ * Whether the reported model is the pinned one. A full id must match exactly; an alias pin names its
+ * family, so only that family's full id (claude-<alias>-...) matches, never another model.
+ */
+export function modelMatches(reported: string, pinned: string): boolean {
+  const model = withoutContextWindow(reported)
+  const alias = withoutContextWindow(pinned)
+  if (model === alias) {
+    return true
+  }
+  return !alias.startsWith("claude-") && model.startsWith(`claude-${alias}-`)
 }
 
 export function formatModel(pin: ClaudePin): string {

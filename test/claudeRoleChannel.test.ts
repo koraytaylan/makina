@@ -43,6 +43,7 @@ function end(units: number, fields: Partial<RoleTurnEnd> = {}): RoleTurnEnd {
     units,
     usage: null,
     unread: null,
+    transcript: null,
     ...fields,
   }
 }
@@ -140,6 +141,7 @@ test("a reply's parts join in order whichever order they arrive in", async () =>
       turnId: "turn-1",
       reason: "answer",
       usage: null,
+      transcript: null,
       text: "hello world",
       failure: undefined,
     },

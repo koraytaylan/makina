@@ -3,9 +3,10 @@ import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { OWNER_RECORD_FILE } from "../src/claude/roleStateOwner.ts"
-import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
+import { createClaudeSessionApi } from "../src/claude/sessionApi.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import { claudeModelRefusal, parseClaudeModelReference } from "../src/claude/sessionModel.ts"
+import { bindClaudeRoleRuntime } from "../src/claude/sessionRuntime.ts"
 import {
   type Api,
   bind,

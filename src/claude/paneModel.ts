@@ -11,6 +11,7 @@ import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { parseJsonTextOrError } from "../jsonSpans.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import { TASK_STATUSES } from "../types.ts"
+import { isAgentId } from "./roleWire.ts"
 
 /** The id the pane opens under; the pane is the dashboard the /makina command opens. */
 const PANE_ID = SUMMARY_COMMAND_NAME
@@ -68,6 +69,8 @@ interface PaneTask {
   readonly tokens?: string
   readonly note?: string
   readonly model?: string
+  /** The agent a press on the task's card opens. */
+  readonly agentId?: string
 }
 
 /** The task rows, running first, and the line that counts the tasks left out. */
@@ -118,6 +121,7 @@ const TASK_KEYS: ReadonlySet<string> = new Set([
   "tokens",
   "note",
   "model",
+  "agentId",
 ])
 
 /** Whether a value is one line of pane text the model may carry. */
@@ -173,7 +177,7 @@ function parseTask(value: unknown): PaneTask | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, TASK_KEYS))) {
     return undefined
   }
-  const { status, id, title, stage, elapsed, stageElapsed, tokens, note, model } = value
+  const { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId } = value
   if (!isPaneTaskStatus(status) || typeof id !== "string" || id.length > PANE_FIELD_CHARACTERS) {
     return undefined
   }
@@ -185,12 +189,13 @@ function parseTask(value: unknown): PaneTask | undefined {
       isOptionalField(elapsed) &&
       isOptionalField(stageElapsed) &&
       isOptionalField(tokens) &&
-      isOptionalField(model)
+      isOptionalField(model) &&
+      (agentId === undefined || isAgentId(agentId))
     )
   ) {
     return undefined
   }
-  return { status, id, title, stage, elapsed, stageElapsed, tokens, note, model }
+  return { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId }
 }
 
 /** Parses the task section, or refuses it when any row is refused or there are too many. */

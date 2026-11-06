@@ -1,49 +1,45 @@
 /**
- * A role turn admitted while its process starts. The admission waits for the start (the hard-link check, the
- * spawn and the initialize handshake, each bounded on its own) for at most ADMISSION_START_WAIT_MS, well inside
- * the host's request deadline: a start that settles in that window is reported by the admission as before, and a
- * slower one keeps running behind the admitted turn, so it is never timed out and restarted. The turn's wait then
- * covers the start: it reports a failed start as an undelivered turn, which the core admits again (starting the
- * process again) exactly as it does when a start fails during the admission, and a start an interrupt cancelled as
- * an interrupted turn.
+ * A role turn admitted while its role starts. The admission waits for the start (the hard-link check and then a
+ * process's spawn and handshake, or an agent's spawn and its wait for a slot, each bounded on its own) for at most
+ * ADMISSION_START_WAIT_MS, well inside the host's request deadline: a start that settles in that window is reported
+ * by the admission as before, and a slower one keeps running behind the admitted turn, so it is never timed out and
+ * restarted. The turn's wait then covers the start: it reports a failed start as an undelivered turn, which the core
+ * admits again exactly as it does when a start fails during the admission, and a start an interrupt cancelled as an
+ * interrupted turn.
  */
 
 import { errorMessage } from "../errorMessage.ts"
 import { SessionInterruptedError } from "../sessionInterruptedError.ts"
 import { HOST_REQUEST_TIMEOUT_MS, TURN_INTERRUPTED_MESSAGE } from "../sessions.ts"
 import { SessionUndeliveredError } from "../sessionUndeliveredError.ts"
-import { ensureProcess } from "./sessionRoleProcess.ts"
-import type { ClaudeRoleRuntime, PendingStart, RoleSession } from "./sessionState.ts"
-import { allEvents } from "./sessionTranscript.ts"
+import type { PendingStart, RoleSession } from "./sessionState.ts"
 
 /** The parts the host's request deadline is split into; an admission waits for its start for one of them. */
 const ADMISSION_DEADLINE_SHARES = 3
 
 /**
- * The longest an admission waits for its role's process to start before it admits the turn as starting: a third
- * of the host's request deadline, so the admission always answers inside that deadline.
+ * The longest an admission waits for its role to start before it admits the turn as starting: a third of the host's
+ * request deadline, so the admission always answers inside that deadline.
  */
 const ADMISSION_START_WAIT_MS = HOST_REQUEST_TIMEOUT_MS / ADMISSION_DEADLINE_SHARES
 
-/** What a role's turn is admitted with: its id and text, and the environment its process starts in. */
-interface PendingTurn {
+/** Starts a role behind its admitted turn and delivers the turn; a rejection is the failed start. */
+type TurnLaunch = (pending: PendingStart, signal: AbortSignal) => Promise<void>
+
+/** A turn to admit while its role starts: its id, how long the admission waits, and what starts the role. */
+interface StartingTurn {
   readonly id: string
-  readonly text: string
-  readonly env: Readonly<Record<string, string>>
+  readonly windowMs: number
+  readonly launch: TurnLaunch
 }
 
 /**
- * Admits `turn` and starts the role's process behind it: once the process runs, the turn is sent and recorded as
- * an admission. A start that fails records its failure for the turn's wait; an abort (an interrupt, a close)
- * cancels the start, and the supervisor closes the process it was starting.
+ * Admits the turn `id` and starts the role behind it. A start that fails records its failure for the turn's wait; an
+ * abort (an interrupt, a close) cancels the start.
  */
-function startPendingTurn(
-  runtime: ClaudeRoleRuntime,
-  role: RoleSession,
-  turn: PendingTurn,
-): PendingStart {
+function startPendingTurn(role: RoleSession, id: string, launch: TurnLaunch): PendingStart {
   const pending: PendingStart = {
-    id: turn.id,
+    id,
     controller: new AbortController(),
     settled: Promise.resolve(),
     failure: undefined,
@@ -53,12 +49,7 @@ function startPendingTurn(
   const { signal } = pending.controller
   pending.settled = (async () => {
     try {
-      const process = await ensureProcess(runtime, role, turn.env, signal)
-      signal.throwIfAborted()
-      const start = allEvents(role).length
-      pending.sending = true
-      await process.send(turn.id, turn.text, signal)
-      role.admissions.push({ id: turn.id, text: turn.text, start, process })
+      await launch(pending, signal)
       if (role.pending === pending) {
         role.pending = undefined
       }
@@ -70,20 +61,19 @@ function startPendingTurn(
 }
 
 /**
- * Admits `turn` on a role with no live process: its process starts behind it, and the admission waits up to
- * ADMISSION_START_WAIT_MS for that start. A start that fails in the window is thrown here and leaves the turn
- * unadmitted; an abort of the admission's `signal` in the window cancels the start and throws the abort's reason.
- * A start still running when the window ends stays pending, and the turn's wait covers it.
+ * Admits the turn `id` on a role with nothing running: `launch` starts it behind the turn, and the admission waits
+ * up to `windowMs` for that start. A start that fails in the window is thrown here and leaves the turn unadmitted; an
+ * abort of the admission's `signal` in the window cancels the start and throws the abort's reason. A start still
+ * running when the window ends stays pending, and the turn's wait covers it.
  */
 async function admitStartingTurn(
-  runtime: ClaudeRoleRuntime,
   role: RoleSession,
-  turn: PendingTurn,
+  { id, windowMs, launch }: StartingTurn,
   signal: AbortSignal,
 ): Promise<void> {
-  const pending = startPendingTurn(runtime, role, turn)
+  const pending = startPendingTurn(role, id, launch)
   role.pending = pending
-  const window = AbortSignal.timeout(runtime.admissionStartWaitMs ?? ADMISSION_START_WAIT_MS)
+  const window = AbortSignal.timeout(windowMs)
   const outcome = await settledWithin(pending, AbortSignal.any([signal, window]))
   if (outcome === "waiting") {
     if (!signal.aborted) {
@@ -159,8 +149,8 @@ async function awaitPendingStart(role: RoleSession, signal: AbortSignal): Promis
   if (pending.interrupted) {
     throw interruptedTurn(pending)
   }
-  // Nothing was delivered, so the core admits the turn again, which starts the process again, as it does for a
-  // start that fails during the admission; the start's own cause is the message either way.
+  // Nothing was delivered, so the core admits the turn again, which starts the role again, as it does for a start
+  // that fails during the admission; the start's own cause is the message either way.
   throw new SessionUndeliveredError(errorMessage(pending.failure), { cause: pending.failure })
 }
 
@@ -186,4 +176,11 @@ function dropFailedStart(role: RoleSession): void {
   }
 }
 
-export { admitStartingTurn, awaitPendingStart, cancelPendingStart, dropFailedStart, startingTurn }
+export {
+  ADMISSION_START_WAIT_MS,
+  admitStartingTurn,
+  awaitPendingStart,
+  cancelPendingStart,
+  dropFailedStart,
+  startingTurn,
+}

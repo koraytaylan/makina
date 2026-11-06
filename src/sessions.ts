@@ -16,7 +16,13 @@
 import { PARENT_ID_KEY, PROMPT_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { repositoryRoot } from "./gitRepository.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
-import type { ModelGrammar, SessionInfo, SessionSpec, TranscriptMessage } from "./sessionShapes.ts"
+import type {
+  ModelGrammar,
+  RoleTaskRef,
+  SessionInfo,
+  SessionSpec,
+  TranscriptMessage,
+} from "./sessionShapes.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 import { TransientError } from "./transientError.ts"
 import type { Gate, PermissionRule } from "./types.ts"
@@ -152,6 +158,8 @@ interface SpawnOptions {
   toolchains?: readonly string[]
   /** Trees outside the checkout a checkout-only role reads but never writes. */
   readable?: readonly string[]
+  /** The task the role works on, when its host drives the task's stages. */
+  task?: RoleTaskRef
 }
 
 /** Retry and delivery policy for a prompt; retries count attempts after the initial submission. */

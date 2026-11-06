@@ -17,8 +17,9 @@ import type {
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { parseRoleStreamLine } from "../src/claude/roleStream.ts"
 import { RUN_EVENTS_REGISTRY_NAME } from "../src/claude/runEvents.ts"
-import { bindClaudeRoleRuntime, createClaudeSessionApi } from "../src/claude/sessionApi.ts"
-import type { ClaudeRoleRuntime } from "../src/claude/sessionState.ts"
+import { createClaudeSessionApi } from "../src/claude/sessionApi.ts"
+import { bindClaudeRoleRuntime } from "../src/claude/sessionRuntime.ts"
+import type { ProcessRoleRuntime } from "../src/claude/sessionState.ts"
 import { errorMessage } from "../src/errorMessage.ts"
 import { registryKey } from "../src/hostRegistry.ts"
 import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
@@ -51,7 +52,7 @@ interface RealRoles {
 }
 
 interface Harness {
-  readonly runtime: ClaudeRoleRuntime
+  readonly runtime: ProcessRoleRuntime
   readonly processes: FakeRoleProcess[]
   readonly published: HostRequestPayload[]
   readonly registered: string[]
@@ -95,7 +96,7 @@ async function harness(makeScratch: () => Promise<string>, real?: RealRoles): Pr
   const facts: { value: MainSessionFacts | undefined } = { value: undefined }
   const pendingStarts: Error[] = []
   const pendingGates: Promise<void>[] = []
-  const runtime: ClaudeRoleRuntime = {
+  const runtime: ProcessRoleRuntime = {
     roles: createRoleSupervisor({
       executable: real?.executable ?? ROLE_EXECUTABLE,
       graceMs: 0,

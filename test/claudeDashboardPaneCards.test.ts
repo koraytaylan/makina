@@ -173,3 +173,21 @@ test("sixteen cards at their longest still fit one reply, the tasks left out cou
   expect(shown).toBeLessThan(MAX_PANE_TASK_ROWS)
   expect(model.tasks.overflow).toBe(`+${MAX_PANE_TASK_ROWS - shown} more`)
 })
+
+test("a card's agent reaches its row, and a malformed agent id refuses the model", () => {
+  const task = dashboardTask({ id: "T1", status: IN_PROGRESS_KEY })
+  const plan = liveRun([task])
+  const card: TaskCard = {
+    status: IN_PROGRESS_KEY,
+    stage: "develop",
+    stageElapsedMs: 0,
+    agentId: "agent-1",
+  }
+  const board = new Map([[boardKey(plan.slug, "T1"), card]])
+  const model = dashboardPaneModel([plan], { board })
+  expect(model.tasks.rows[0]?.agentId).toBe("agent-1")
+  expect(parsePaneModel(encodePaneModel(model))?.tasks.rows[0]?.agentId).toBe("agent-1")
+  const [row] = model.tasks.rows
+  const forged = { ...model, tasks: { rows: [{ ...row, agentId: "../escape" }] } }
+  expect(parsePaneModel(JSON.stringify(forged))).toBeUndefined()
+})

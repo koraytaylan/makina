@@ -10,18 +10,44 @@ import { ROLE_CLEANUP_LABEL, type RoleProcess, type RoleSpec } from "./roleContr
 import { bridgeToolNamesOf } from "./roleRules.ts"
 import { makeOwnedStateDirectory } from "./roleStateOwner.ts"
 import { refusal } from "./sessionErrors.ts"
-import type { ClaudeRoleRuntime, RoleSession } from "./sessionState.ts"
+import type { ProcessRoleRuntime, RoleSession } from "./sessionState.ts"
 import { hasExited, runningTurn } from "./sessionTranscript.ts"
 
+/**
+ * The role's live process, or undefined when none is running. A process that just exited is awaited so
+ * the supervisor's restart, if any, has run before the answer is read; `signal` ends the waiting, so a
+ * cancelled turn never waits out a slow restart.
+ */
+async function liveProcess(
+  runtime: ProcessRoleRuntime,
+  role: RoleSession,
+  signal: AbortSignal,
+): Promise<RoleProcess | undefined> {
+  // A launch still starting, or a restart already launched after an exit, has no session id until its start
+  // spawns, so every answer waits for the current start rather than returning a process that refuses turns.
+  await unlessAborted(runtime.roles.startSettled(role.sessionId), signal)
+  const current = runtime.roles.process(role.sessionId)
+  if (current === undefined || !hasExited(current)) {
+    return current
+  }
+  await unlessAborted(current.exited, signal)
+  await unlessAborted(runtime.roles.startSettled(role.sessionId), signal)
+  const relaunched = runtime.roles.process(role.sessionId)
+  if (relaunched === undefined || hasExited(relaunched)) {
+    return undefined
+  }
+  return relaunched
+}
+
 /** The refusal of a clear that meets a turn still running or starting after the grace. */
-const STILL_RUNNING_REFUSAL =
+export const STILL_RUNNING_REFUSAL =
   "a role session is still running its turn; interrupt it before clearing its environment"
 
 /**
  * Waits a bounded grace for a turn still starting (sessionRoleStart.ts) to be sent or fail, then refuses while it
  * still starts; a turn its start sent is then a running turn.
  */
-async function settleStartingTurn(role: RoleSession): Promise<void> {
+export async function settleStartingTurn(role: RoleSession): Promise<void> {
   const { pending } = role
   if (pending === undefined || pending.failure !== undefined) {
     return
@@ -42,7 +68,7 @@ async function settleStartingTurn(role: RoleSession): Promise<void> {
  * Resolves once `work` settles, or rejects with the abort's reason when `signal` aborts first. Only the waiting
  * stops: a supervisor start keeps running, and its own close is what cancels it.
  */
-function unlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
+export function unlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<void> {
   if (signal.aborted) {
     return Promise.reject(signal.reason)
   }
@@ -63,37 +89,11 @@ function unlessAborted(work: Promise<unknown>, signal: AbortSignal): Promise<voi
 }
 
 /**
- * The role's live process, or undefined when none is running. A process that just exited is awaited so
- * the supervisor's restart, if any, has run before the answer is read; `signal` ends the waiting, so a
- * cancelled turn never waits out a slow restart.
- */
-async function liveProcess(
-  runtime: ClaudeRoleRuntime,
-  role: RoleSession,
-  signal: AbortSignal,
-): Promise<RoleProcess | undefined> {
-  // A launch still starting, or a restart already launched after an exit, has no session id until its start
-  // spawns, so every answer waits for the current start rather than returning a process that refuses turns.
-  await unlessAborted(runtime.roles.startSettled(role.sessionId), signal)
-  const current = runtime.roles.process(role.sessionId)
-  if (current === undefined || !hasExited(current)) {
-    return current
-  }
-  await unlessAborted(current.exited, signal)
-  await unlessAborted(runtime.roles.startSettled(role.sessionId), signal)
-  const relaunched = runtime.roles.process(role.sessionId)
-  if (relaunched === undefined || hasExited(relaunched)) {
-    return undefined
-  }
-  return relaunched
-}
-
-/**
  * Starts the role's process through the supervisor, or returns the live one. A start the supervisor
  * refuses or fails leaves no process behind, since the supervisor closes its own failed start.
  */
 export async function ensureProcess(
-  runtime: ClaudeRoleRuntime,
+  runtime: ProcessRoleRuntime,
   role: RoleSession,
   env: Readonly<Record<string, string>>,
   signal: AbortSignal,

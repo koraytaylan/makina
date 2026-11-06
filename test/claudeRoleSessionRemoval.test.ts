@@ -5,6 +5,7 @@ import { join } from "node:path"
 import { createRoleSupervisor, type RoleSupervisor } from "../src/claude/roleProcesses.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { removeSession } from "../src/claude/sessionRoles.ts"
+import { PROCESS_DRIVER } from "../src/claude/sessionRuntime.ts"
 import type { RoleSession, SessionContext } from "../src/claude/sessionState.ts"
 import { ROLE_EXECUTABLE } from "../src/roleHomeTrees.ts"
 import { FakeRoleProcess } from "./claudeFakeRoleProcess.ts"
@@ -66,6 +67,9 @@ async function roleWithState(
     },
     pin: { model: "haiku", effort: "low" },
     rules: [],
+    task: undefined,
+    driver: PROCESS_DRIVER,
+    agent: undefined,
     environment: undefined,
     bridge: undefined,
     bridgeToken: undefined,

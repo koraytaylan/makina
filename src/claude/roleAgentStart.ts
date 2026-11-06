@@ -1,0 +1,169 @@
+/**
+ * Starting a role agent's turn: a first turn passes the role's start checks and spawns its agent once the host has a
+ * slot, in the order the roles came, and a later turn is a send, which resumes an agent that has ended. A queued spawn
+ * is never aborted, since it may already run: an abort is read between attempts, and what a late one left running is
+ * stopped.
+ */
+
+import { rm } from "node:fs/promises"
+import { roleSpawnDescription } from "../../claude-guard/hooks/guardSupport.ts"
+import { failAfterCleanup } from "../dispose.ts"
+import { abortableDelay } from "../pluginLifetime.ts"
+import { REPEAT, repeatSequentially } from "../sequential.ts"
+import {
+  bindAgent,
+  prepareRoleAgent,
+  type RoleTurnStart,
+  writePromptFile,
+} from "./roleAgentLaunch.ts"
+import {
+  type AgentState,
+  answerReason,
+  askMod,
+  closeOpenTurn,
+  registerType,
+  stopAgent,
+} from "./roleAgentState.ts"
+import { type AgentRole, type AgentTurn, endTurn, failedEnd } from "./roleAgentTurns.ts"
+import { watchTurns } from "./roleAgentWatch.ts"
+import { ROLE_CLEANUP_LABEL } from "./roleContract.ts"
+import type { RoleSpawnRequest } from "./roleWire.ts"
+import type { RoleAnswer } from "./roleWireAnswers.ts"
+import { recordTaskAgent } from "./runBoard.ts"
+import { refusal } from "./sessionErrors.ts"
+import { modelMatches } from "./sessionModel.ts"
+import type { RoleSession } from "./sessionState.ts"
+
+/** Spawns one agent once the host has a slot for it, within the wait bound. */
+function spawnWhenFree(
+  state: AgentState,
+  request: RoleSpawnRequest,
+  signal: AbortSignal,
+): Promise<RoleAnswer> {
+  const { timing } = state
+  const deadline = Date.now() + timing.spawnWaitMs
+  return repeatSequentially(async () => {
+    signal.throwIfAborted()
+    const answer = await askMod(state, request)
+    if (answer.outcome !== "full") {
+      return answer
+    }
+    if (Date.now() >= deadline) {
+      throw refusal(`no slot of the host's ${request.ceiling} agents came free for a role`)
+    }
+    await abortableDelay(timing.slotPollMs, signal)
+    return REPEAT
+  })
+}
+
+/** Makes a spawned agent the role's: its binding lets its hook answer, and its first turn goes on the record. */
+async function adoptAgent(
+  state: AgentState,
+  { role, turn }: RoleTurnStart,
+  spawned: { readonly agentId: string; readonly model: string },
+  rulesDigest: string,
+): Promise<void> {
+  const { agent, task, pin } = role
+  if (agent === undefined) {
+    throw refusal("a role agent was spawned for a role with no state")
+  }
+  const { agentId, model } = spawned
+  agent.agentId = agentId
+  state.live.set(agentId, role)
+  try {
+    await bindAgent(state.options, role, agentId, rulesDigest)
+  } catch (error) {
+    agent.agentId = undefined
+    state.live.delete(agentId)
+    return failAfterCleanup(error, [() => stopAgent(state, agentId)], ROLE_CLEANUP_LABEL)
+  }
+  agent.turns.push(turn)
+  watchTurns(state)
+  if (task !== undefined) {
+    recordTaskAgent(task, agentId)
+  }
+  if (!modelMatches(model, pin.model)) {
+    closeOpenTurn(state, turn)
+    endTurn(turn, failedEnd(`a role pinned to ${pin.model} was started on ${model}`))
+    await stopAgent(state, agentId)
+  }
+}
+
+/** Runs `work` with the turn open and its prompt in its file, which the mod reads before it answers. */
+async function withPromptFile(
+  state: AgentState,
+  { role, turn }: Pick<RoleTurnStart, "role" | "turn">,
+  agent: AgentRole,
+  work: (promptFile: string) => Promise<void>,
+): Promise<void> {
+  const promptFile = await writePromptFile(agent.stateDir, turn.id, turn.text)
+  state.open.set(turn.id, { role, turn })
+  try {
+    await work(promptFile)
+  } catch (error) {
+    closeOpenTurn(state, turn)
+    throw error
+  } finally {
+    await rm(promptFile, { force: true })
+  }
+}
+
+/** Runs a role's first turn: its start checks, its state, and its agent once the host has a slot. */
+async function launchAgent(
+  state: AgentState,
+  start: RoleTurnStart,
+  signal: AbortSignal,
+): Promise<void> {
+  const { options } = state
+  const { role, turn } = start
+  const credential = options.credentials.add(role.sessionId)
+  const prepared = await prepareRoleAgent(options, { ...start, credential }, signal).catch(
+    (error: unknown) => {
+      options.credentials.remove(role.sessionId)
+      throw error
+    },
+  )
+  const { agent } = prepared
+  role.agent = agent
+  state.started.add(role)
+  await withPromptFile(state, start, agent, async (promptFile) => {
+    const request: RoleSpawnRequest = {
+      kind: "role.spawn",
+      admissionId: turn.id,
+      type: await registerType(state, agent),
+      description: roleSpawnDescription(role.title, role.sessionId),
+      promptFile,
+      ceiling: options.ceiling,
+    }
+    const answer = await state.spawnInOrder(() => spawnWhenFree(state, request, signal))
+    if (answer.outcome !== "spawned") {
+      throw refusal(`the host did not start a role's agent: ${answerReason(answer)}`)
+    }
+    await adoptAgent(state, start, answer, prepared.rulesDigest)
+  })
+}
+
+/** Delivers a later turn to a role's agent. */
+function sendTurn(
+  state: AgentState,
+  role: RoleSession,
+  agent: AgentRole,
+  turn: AgentTurn,
+): Promise<void> {
+  return withPromptFile(state, { role, turn }, agent, async (promptFile) => {
+    await registerType(state, agent)
+    const answer = await askMod(state, {
+      kind: "role.send",
+      admissionId: turn.id,
+      agentId: agent.agentId ?? "",
+      promptFile,
+    })
+    if (answer.outcome !== "delivered") {
+      throw refusal(`the host did not take a role's turn: ${answerReason(answer)}`)
+    }
+    agent.turns.push(turn)
+    watchTurns(state)
+  })
+}
+
+export { launchAgent, sendTurn }

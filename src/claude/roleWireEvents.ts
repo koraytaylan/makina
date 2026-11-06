@@ -7,7 +7,7 @@
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainJsonObject } from "../record.ts"
 import { isBoundedNonEmptyString } from "./bridgeGuards.ts"
 import { MAX_PAYLOAD_BYTES } from "./bridgeProtocol.ts"
-import { isAgentId, isPositiveCount, isRoleText } from "./roleWire.ts"
+import { isAgentId, isPositiveCount, isRolePath, isRoleText } from "./roleWire.ts"
 
 /** Longest turn id a turn end carries. */
 const MAX_TURN_ID_LENGTH = 128
@@ -55,7 +55,8 @@ interface RoleReplyPart {
 /**
  * How a role agent's turn ended, after its reply's parts. `admissionId` is null for a turn no admission opened; the
  * engine records that turn and takes no reply from it. `units` is the reply's length, which proves the parts whole;
- * `unread` says why the mod could not read the reply at all.
+ * `unread` says why the mod could not read the reply at all. `transcript` names the agent's transcript on a turn an
+ * API error ended, the one place that tells a provider's answer from a lost connection.
  */
 interface RoleTurnEnd {
   readonly kind: "end"
@@ -66,6 +67,7 @@ interface RoleTurnEnd {
   readonly units: number
   readonly usage: RoleTurnUsage | null
   readonly unread: string | null
+  readonly transcript: string | null
 }
 
 /** One event the mod posts on host_role_event. */
@@ -108,6 +110,7 @@ function isTurnEnd(value: Record<string, unknown>): boolean {
       "units",
       "usage",
       "unread",
+      "transcript",
     ]) &&
     (value.admissionId === null || isRoleText(value.admissionId)) &&
     isAgentId(value.agentId) &&
@@ -115,7 +118,8 @@ function isTurnEnd(value: Record<string, unknown>): boolean {
     TURN_END_REASONS.some((reason) => reason === value.reason) &&
     isNonNegativeSafeInteger(value.units) &&
     (value.usage === null || isTurnUsage(value.usage)) &&
-    (value.unread === null || typeof value.unread === "string")
+    (value.unread === null || typeof value.unread === "string") &&
+    (value.transcript === null || isRolePath(value.transcript))
   )
 }
 

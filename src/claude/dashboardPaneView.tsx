@@ -8,7 +8,7 @@
  * header with the run state (a spinner while work runs, advanced by the refresh tick), the live
  * runs, a progress bar and tally of their tasks, then a colored card per running task with its stage,
  * clocks and six-cell track, the WAITING and DONE task rows, the PLANNING, PLANS and RECENT sections,
- * and a footer naming the stop command. Before the first model arrives, or when reading it failed,
+ * and a footer naming the stop command and the press that opens a card's agent. Before the first model arrives, or when reading it failed,
  * the tree shows that state in one line instead.
  */
 
@@ -37,10 +37,14 @@ import { PANE_TITLE, type PaneModel, type PaneSection, type PaneTask } from "./p
 /** What the pane holds: its model, the line naming why no model is shown, or nothing yet. */
 type PaneState = PaneModel | string | undefined
 
-/** How the pane is drawn this time: the refresh tick's count and the body's width in cells. */
+/**
+ * How the pane is drawn this time: the refresh tick's count, the body's width in cells, and what a press on a
+ * card's agent does, which a drawing with nobody to press leaves out.
+ */
 interface PaneView {
   readonly frame: number
   readonly columns: number
+  readonly openAgent?: (task: PaneTask) => void
 }
 
 /** The body width assumed when the surface does not say, and the narrowest the drawing lays out for. */
@@ -52,6 +56,8 @@ const LOADING_TEXT = `Loading the ${PANE_TITLE} dashboard...`
 
 /** The footer: how to stop the work the pane shows. */
 const FOOTER_TEXT = `/${STOP_COMMAND_NAME} stops every run`
+/** What the footer leads with while a card can be pressed. */
+const PRESS_HINT_TEXT = "Press a task to open its agent"
 
 /** Cells a task row keeps for its icon and the gaps between its parts. */
 const TASK_ROW_GAPS = 4
@@ -102,6 +108,28 @@ function detailOf(parts: readonly (string | undefined)[]): string {
 }
 
 /**
+ * A card's title line: a press on it opens the task's agent where the surface draws buttons and the task has an
+ * agent, and it is a plain row otherwise. A surface finds a button again by its key after a redraw.
+ */
+function cardTitle(
+  elements: ModElements,
+  task: PaneTask,
+  view: PaneView,
+  title: readonly ModNode[],
+): ModNode {
+  const { Box, Text, Button } = elements
+  const { openAgent } = view
+  if (Button === undefined || openAgent === undefined || task.agentId === undefined) {
+    return <Box flexDirection="row">{title}</Box>
+  }
+  return (
+    <Button key={`task-${task.id}`} onPress={() => openAgent(task)}>
+      <Text>{title}</Text>
+    </Button>
+  )
+}
+
+/**
  * A running task's card: its spinner, id and title in a border of its stage's color, then its stage,
  * note and model with the stage clock, then its track with the total clock and spend.
  */
@@ -124,11 +152,11 @@ function taskCard(elements: ModElements, task: PaneTask, view: PaneView): ModNod
       borderColor={color}
       borderDimColor={true}
     >
-      <Box flexDirection="row">
-        <Text color={color}>{`${spinnerFrame(view.frame)} `}</Text>
-        <Text weight="bold">{task.id}</Text>
-        <Text>{` ${truncate(task.title, room)}`}</Text>
-      </Box>
+      {cardTitle(elements, task, view, [
+        <Text color={color}>{`${spinnerFrame(view.frame)} `}</Text>,
+        <Text weight="bold">{task.id}</Text>,
+        <Text>{` ${truncate(task.title, room)}`}</Text>,
+      ])}
       <Box flexDirection="row" justifyContent="space-between">
         <Text>
           <Text color={color} weight="bold">
@@ -287,7 +315,7 @@ function dashboardPaneTree(
   if (typeof state === "string") {
     return <Text>{state}</Text>
   }
-  const fitted = { frame: view.frame, columns: Math.max(MIN_PANE_COLUMNS, view.columns) }
+  const fitted = { ...view, columns: Math.max(MIN_PANE_COLUMNS, view.columns) }
   const nodes: ModNode[] = [headerRows(elements, state, fitted)]
   if (tallyTotal(state.tally) > 0) {
     nodes.push(progressRows(elements, state, fitted.columns))
@@ -298,12 +326,13 @@ function dashboardPaneTree(
     ...textSection(elements, "PLANS", state.plans),
     ...textSection(elements, "RECENT", state.events),
   )
+  const pressable = state.tasks.rows.some((task) => task.agentId !== undefined)
   return (
     <Box flexDirection="column">
       {nodes}
       <Box marginTop={1}>
         <Text dimColor={true} italic={true}>
-          {FOOTER_TEXT}
+          {(pressable && `${PRESS_HINT_TEXT} · ${FOOTER_TEXT}`) || FOOTER_TEXT}
         </Text>
       </Box>
     </Box>
@@ -311,4 +340,4 @@ function dashboardPaneTree(
 }
 
 export type { PaneState, PaneView }
-export { DEFAULT_PANE_COLUMNS, dashboardPaneTree, FOOTER_TEXT, LOADING_TEXT }
+export { DEFAULT_PANE_COLUMNS, dashboardPaneTree, FOOTER_TEXT, LOADING_TEXT, PRESS_HINT_TEXT }

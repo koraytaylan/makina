@@ -31,7 +31,7 @@ limits are in [Claude Code plugin](#claude-code-plugin).
 | `/makina-init [path]` | Initializes the current checkout, or a relative/absolute directory path (spaces allowed; missing parent folders are created). `~` and `~/...` expand to your home directory; `~user` is refused rather than treated as a relative folder. Relative paths resolve from the current session directory; an explicit path initializes that exact folder rather than its enclosing repository. New/unborn repositories start with `main`, an empty `chore: initial commit`, then `develop` checked out; existing history and unrelated staged files are preserved, and existing repositories must already be on `develop`. Creates `docs/plans/README.md` with the plan authoring/execution/status contract and `.makina/.gitignore` for runtime artifacts and local `factory.toml` settings; existing scaffold files are never overwritten. Commits only newly created scaffold files on `develop` as `chore(makina): initialize plan scaffold` and reports the committed paths; reruns with no new files create no commit and report `nothing new to commit`. If that commit fails (for example a rejecting hook), the files it would have committed are unstaged and removed before the error is reported, so a rerun recreates and commits them. Moves the same current session through the host API, confirming visible location or a matching durable `session.moved` event within 30 seconds rather than confusing admission with completion or waiting for the invoking chat to become idle; move failures retain the initialized repository and report a blocker. The outcome, success or failure, is displayed as an informational notice without starting a model turn. Requires a configured Git identity. |
 | `/makina-plan <objective>` | **On Claude Code** it runs in this session without a model turn and prints one start line: a structured discovery proposes the plans, its open decisions are asked one by one in dialogs, each with its header chip and the recommended option listed first and marked `(Recommended)`, nothing is authored until they are answered, and a dismissed dialog (or a non-interactive session, where no dialog can be asked) ends the planning with a summary listing the unanswered decisions, never a guessed answer; a malformed proposal or revision gets exactly one format correction in its own session, and a reply still malformed fails the planning with the parse error; the ready planning branch is reported as a summary. A planning that fails or stops after its branch exists keeps the unreviewed batch, as on OpenCode, and its summary names the branch, checkout, record and reserved plans, then the `/makina-repair planning:<branch-slug>/<NNNN-slug>` that continues it and the Git commands that discard it; a later `/makina-plan` is told such a batch covers no goal, so the same objective is planned beside it under the next free numbers and a suffixed branch. The main chat can still call the `plan` tool (`mcp__plugin_makina_makina__plan`). **On OpenCode** it records the request and planning role in this chat, returning after admission; the main chat acknowledges and performs preflight itself, then calls `makina_plan` for discovery and authoring. Discovery proposes approach, plan count, boundaries, dependencies and material choices; only meaningful decisions pause for user input. Per-plan architects delegate every task packet to its own reviewer-role author; fresh independent architects resolve medium-or-higher findings in scoped plan reviews, then a separate high-level cross-plan review. One total `concurrency` cap covers all active workers, including nested packet authors; waiting architects release their slots. The host serializes scoped commits on each worker's behalf in a dedicated checkout on `plans/<one-to-three-word-slug>` (`-2`, `-3`, etc. on collisions), without switching or changing the user's checkout. Results return through the main chat's tool, never an idle child-only conversation. |
 | `/makina-approve <branch or N>` | On Claude Code it runs in this session without a model turn: a bare or targeted `/makina-approve` in an interactive session asks in a dialog first (its `Approve it ✓` choice or Cancel; only the picked confirm choice approves, so typed text never does, and cancelling admits nothing), and otherwise it only names the batch it would land and approves with `--yes`. Explicitly approves the entire reviewed batch: validates its exact reviewed commit, clean planning checkout, and all plan contracts, then prepares a squash commit in isolation and fast-forwards the configured `base_branch` checkout to it. Requires the invoking checkout to be clean and on that base branch; conflicts, changed review evidence, and numeric plan collisions refuse without modifying it. Retains the planning branch and worker commits; never implements or deletes an unapproved batch. With no argument, selects the only pending (unapproved) planning batch, since approved branches stay listed after approval; when none is pending, a lone retained approved batch reports its idempotent approval; otherwise the candidate branches are listed and the command is refused directly, without a background start. The proofs run as host-owned background work: the command returns once admitted, the report arrives in the invoking conversation when they settle, and `/makina-stop` or a plugin unload cancels them before anything lands. |
-| `/makina` | **OpenCode**: opens the TUI dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval. **Claude Code**: in an interactive session, bare `/makina` opens the dashboard pane with the same plans and live runs; where no pane is drawn, it prints the text summary below. |
+| `/makina` | **OpenCode**: opens the TUI dashboard for published plans, pending planning batches, and legacy drafts; expand a plan to browse its documents and task packets. Pending plans show their planning branch and explicit approval command and cannot run before approval. **Claude Code**: in an interactive session, bare `/makina` opens the dashboard pane with the same plans and live runs, and pressing a running task's card opens its role's agent in the main view; where no pane is drawn, it prints the text summary below. |
 | dashboard pane (Claude Code) | Not a command: the pane `/makina` opens in an interactive session, titled `Makina`. Its header names the state (a spinner and `running` while a run is live or this conversation's planning is under way, `◼ stopping` once every live run was asked to stop, `✗ error` when nothing is live and a plan's run failed or cannot be read, else `○ idle`), the summary header line and one line per live run; then a progress bar and tally of the live runs' tasks; the tasks in `RUNNING`, `WAITING` and `DONE` sections (at most 16, running first, then `+N more`); `PLANNING` with this conversation's planning phase and the branches awaiting approval; `PLANS` with one row per plan (or the no-plans text); the newest run events under `RECENT`; and a footer naming `/makina-stop`. Under `RUNNING` each task is a card with a dim round border in its stage's color: a spinner with the task's id and title; the stage in bold with its note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or `replay`), the role's model and the time in that stage; then a track of six cells (setup, develop, gates, review, land, teardown), done cells green, the current one in the stage's color and the rest faint, with the task's total run time and token spend after `Σ`. The stages and their colors: `setup` subtle, `develop` suggestion, `architect` claude, `amend` remember, `gates` plan-mode, `review` auto-accept, `land` permission, `teardown` success; a gate correction or conflict replay moves back to its real cell. After a plugin reload a running task shows the stage its checkpoint holds, and its stage clock restarts. `WAITING` rows are dim. `DONE` rows show `✓` done, `✗` failed or `⏸` stopped with the run time and spend at right, and a failed or stopped task's cause under its row. Sections with nothing to show are left out. It refreshes about once a second while open. Where the terminal is too narrow to draw it, `/makina` prints the text summary instead. |
 | progress band (Claude Code) | Not a command: while a run may be live, an interactive session shows a band above the prompt with the run's plan, phase and task counts, for example `0001-add-widget · running · ████░░░░░░ 2/5`. It draws nothing when no run is live, and shows `makina: run progress could not be read` when the run progress cannot be read. It refreshes about once a second while a run is live. |
 | `/makina-implement <plan-dir or N>` | **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself, with no task orchestrator (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts the one approved plan waiting to be implemented: a published plan the dashboard would let you run (not a proposal, not landed, not running, stopping or behind an unverified lock) whose own record is not completed. With none it is refused with `No approved plan is waiting to be implemented; nothing was started.` With several, an interactive session asks in a `Makina` dialog which one to start (the first four by plan number; `/makina-implement <number>` starts any other), and dismissing the dialog, or typing text that is not an offered plan, runs nothing (`/makina-implement cancelled; nothing changed.`); a non-interactive session refuses, naming the waiting plans. The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; a role-and-task-ID-titled orchestrator runs each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
@@ -50,8 +50,9 @@ On Claude Code the plugin's commands `/makina-init`, `/makina-stop`, `/makina-st
 
 On Claude Code the engine serves the core tools `plan`, `implement`, `repair`,
 `verify`, `validate_plan` and `config` as MCP tools named
-`mcp__plugin_makina_makina__<name>` in the main session (a role process loads the
-engine as the server `makina`, so it sees `mcp__makina__<name>`), plus the bridge
+`mcp__plugin_makina_makina__<name>` in the main session and in its role agents (with
+`MAKINA_ROLE_RUNTIME=process`, below, a role process loads the engine as the server
+`makina`, so it sees `mcp__makina__<name>`), plus the bridge
 tools `host_poll`, `host_reply`, `host_facts`, `host_command` and
 `host_hello` that the mod uses. Its registered commands are
 exactly `/makina-init`, `/makina-stop`, `/makina-stop-plan`, `/makina-config`,
@@ -919,7 +920,6 @@ or hard-linked to another name) is refused before anything changes, as is a
 snapshot home or checkout whose path holds the list separator, or a checkout `live`
 would name whose path begins or ends with whitespace, and a list your environment exports that the written settings now
 override is reported.
-Role processes never load the folders that list names, makina's own included.
 A session already running keeps the snapshot it started from, and
 `bun scripts/plugin-snapshot.ts live` names the checkout's two folders instead. To try
 this checkout for one session without deploying, load both folders directly and empty the
@@ -941,10 +941,46 @@ and it passes every other agent and prompt through untouched. The engine lives w
 the session: loading the plugin serves it, and session exit or `/reload-plugins`
 unloads it, which aborts active runs, saves their checkpoints and leaves a resume
 marker, so the next session adopts and resumes them. Each factory role runs as a
-headless `claude -p` process in its own checkout, so `claude` must be on `PATH`
-for runs to start. Roles are confined as [Role confinement](#role-confinement)
-describes. Claude Code roles also need bubblewrap, below: a role does not start
-without it.
+background subagent of this session, in its own checkout, on the model and effort
+its role is pinned to; it shows in Claude Code's own tasks list under its title.
+Roles are confined as [Role confinement](#role-confinement) describes, by a hook
+carried on each role's agent type, which holds with no plugin loaded. Claude Code
+roles also need bubblewrap, below: a role does not start without it. A role
+receives your user-level `CLAUDE.md` in its system prompt and never a project's,
+so a checkout a role can write cannot steer a reviewer.
+
+Roles run under Claude Code's concurrent subagent limit
+(`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, 20 by default), which `concurrency` may not
+exceed and which your main model's own agents share. A role that finds no free
+slot waits its turn for up to 30 minutes, then its turn fails naming the limit.
+
+Pressing a running task's card in the dashboard pane puts that task's latest role in
+the main view, live; Escape goes back. The press needs a keyboard focus on the pane
+or, in fullscreen, a click. Typing there reaches the role, as it is your authority
+to do: a line typed while the role is running becomes part of its turn, with no
+trace Makina can see, and a line typed at a role that finished resumes it only
+while its type is offered, which is a turn nothing admitted, kept on record in the
+plugin's diagnostics; its reply is never taken as a report. Gates and independent
+review judge the work either way.
+
+A `/reload-plugins` that restarts the engine cannot reach a running role in time.
+The unload writes each role's stop marker, which refuses all its tools at once, and
+the next load stops every leftover agent and confirms it before it adopts any run;
+it keeps every resume marker when one cannot be confirmed. A command a role already
+had running ends at that stop or at its 10-minute bound, inside its sandbox. A
+`/clear` ends none of this: running roles carry on.
+
+On a Claude Code build Makina has not been proven on, a notice says so once and the
+first role waits while one small agent is started, refused by its hook and stopped,
+which spends one short turn on that role's model. A build that fails this probe
+refuses roles, naming the build and what failed; the next role tries again.
+
+Until the role process layer is removed, one setting puts roles back on one
+headless `claude -p` process each: `MAKINA_ROLE_RUNTIME=process` in `env` of
+`~/.claude/settings.json`, read when a session's engine starts, with `claude` on
+`PATH`. Any other value refuses the engine's start. Role processes never load the
+plugin folders the settings list, makina's own included, and with them the pane's
+cards do not open an agent.
 
 The commands and their Claude Code behaviour are in the [Commands](#commands)
 table and the paragraphs after it. `/makina-init` scaffolds and commits, then asks
@@ -1469,8 +1505,14 @@ headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
   `CLAUDE_CODE_SESSION_ID` once, and the main model can read the bridge token
   file; the mod API cannot hide a bridge tool, so `host_poll`, `host_reply`,
   `host_facts`, `host_command` and `host_hello` are advertised to the main
-  model; and the CLI loads its built-in plugins into every role process. Each
-  limit is recorded in `docs/claude-code-port.md` (Known gaps).
+  model; a role agent runs inside this session, so your other plugins stay loaded
+  and their hooks run on a role's tool calls, where one that answers a permission
+  check with a broad allow would override a role's hook; a provider connection that
+  stays silent holds a role until its four-hour turn bound; and a role's failed
+  turn is told a provider's answer from a lost connection by a field of Claude
+  Code's agent transcript that no contract promises, so anything it cannot prove
+  fails the role's turn rather than restarting it. Each limit is recorded in
+  `docs/claude-code-port.md` (Known gaps).
 
 OpenCode task orchestrator turns have no overall deadline, but are nudged after ten idle
 minutes as described above; every other role turn (development, reviews,

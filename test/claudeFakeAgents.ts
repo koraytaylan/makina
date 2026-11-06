@@ -15,15 +15,26 @@ function noRoleService(): Promise<never> {
 
 /** A mod context's services with the ones a test with no role never reaches filled in. */
 function withIdleRoleServices<
-  T extends { readonly clock: object; readonly fs: object; readonly session: object },
+  T extends {
+    readonly clock: object
+    readonly fs: object
+    readonly session: object
+    readonly ui: object
+  },
 >(base: T) {
   return {
     ...base,
+    ui: { view: noRoleService, ...base.ui },
     agent: { register: noRoleService, spawn: noRoleService, list: () => Promise.resolve([]) },
     tool: { call: noRoleService },
     clock: { ...base.clock, now: () => Promise.resolve(0) },
     fs: { write: noRoleService, exists: () => Promise.resolve(false), ...base.fs },
-    session: { messages: noRoleService, send: noRoleService, ...base.session },
+    session: {
+      messages: noRoleService,
+      send: noRoleService,
+      version: noRoleService,
+      ...base.session,
+    },
   }
 }
 

@@ -118,8 +118,9 @@ async function startMakina(
     )
   }
   if (host.resumesSavedRuns !== false) {
-    const { directory, currentSessionId } = host
-    holdAutoResume({ ...workflows, directory, currentSessionId, lockWait: autoResumeLockWait }, log)
+    const { directory, currentSessionId, beforeAdoption } = host
+    const lockWait = autoResumeLockWait
+    holdAutoResume({ ...workflows, directory, currentSessionId, lockWait, beforeAdoption }, log)
   }
   return async () => {
     lifetime.end()

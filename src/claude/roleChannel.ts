@@ -41,6 +41,8 @@ interface RoleTurn {
   readonly text: string
   /** Why the reply was not read; its `text` is then empty. */
   readonly failure: string | undefined
+  /** The agent's transcript, on a turn an API error ended and the mod knows its path. */
+  readonly transcript: string | null
 }
 
 /** The engine's calls on the wire. */
@@ -92,8 +94,8 @@ function joinedReply(
 
 /** The turn a turn end closes: its reply joined, or the failure that replaces it. */
 function settledTurn(end: RoleTurnEnd, open: OpenReply | undefined): RoleTurn {
-  const { admissionId, agentId, turnId, reason, usage } = end
-  const turn = { admissionId, agentId, turnId, reason, usage }
+  const { admissionId, agentId, turnId, reason, usage, transcript } = end
+  const turn = { admissionId, agentId, turnId, reason, usage, transcript }
   if (end.unread !== null) {
     return { ...turn, text: "", failure: end.unread }
   }

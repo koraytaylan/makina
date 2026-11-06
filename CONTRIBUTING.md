@@ -23,7 +23,8 @@ article below is a citable body of law.
 
 - This is a Bun-hosted, strict TypeScript ESM project with two host adapters: a
   plugin for OpenCode V2 (`src/index.ts`, `src/tui.ts`) and a Claude Code plugin
-  (`src/claude/`, `.claude-plugin/`, `hooks/`). It is not either host
+  (`src/claude/`, `.claude-plugin/`, `hooks/`) with its companion guard plugin
+  (`claude-guard/`), which must load with it. It is not either host
   itself; it uses Bun's test runner and has no separate build script.
 - OpenTUI and Solid render the TUI pages and footer, not React or browser DOM
   components.
@@ -35,7 +36,8 @@ article below is a citable body of law.
 - The Claude Code host uses only documented Claude Code plugin, hook and MCP
   APIs; never guess private Claude Code APIs or patch Claude Code. The mod
   (`src/claude/register.ts`) runs in Claude's loader, so it imports only pure
-  local modules and no package.
+  local modules and no package. The guard plugin
+  (`claude-guard/hooks/guardRegister.ts`) is held to the same rule.
 
 ## Dependencies and repository hygiene
 
@@ -263,14 +265,10 @@ reviewers must check these manually:
   `test/claudeModUiHarness.ts`), `test/claudeLifecycleFixtures.ts`,
   `test/claudeMcpHarness.ts` and `test/claudeModLoopHarness.ts`, the role-process
   harnesses `test/claudeRoleHarness.ts`, `test/claudeRoleBridgeHarness.ts`,
-  `test/claudeRoleLifecycleFixtures.ts`, `test/claudeRoleProcessHarness.ts`,
+  `test/claudeRoleLifecycleFixtures.ts`, `test/claudeRoleAgentHarness.ts`,
+  `test/claudeFakeMod.ts`,
   `test/claudeSessionApiHarness.ts`, the round-16 role and router modules
-  `test/claudeFakeRoleProcess.ts`, `test/claudeServerRouter.test.ts`,
-  `test/claudeRoleStreamFailure.test.ts` and `test/claudeSessionApiFailure.test.ts`,
-  the stub fixtures
-  `test/fixtures/claudeStub.ts`, `test/fixtures/claudeStubExit.ts`,
-  `test/fixtures/claudeStubNames.ts`, `test/fixtures/claudeStubRecords.ts` and
-  `test/fixtures/claudeStubTurns.ts`, the
+  `test/claudeServerRouter.test.ts` and `test/claudeSessionApiFailure.test.ts`, the
   host-neutral `test/neutralSession.ts`, and `commitAll` from `src/gitTree.ts`) and
   extend them in place.
 - Stay independent of the developer's machine: never assign `process.env`
@@ -492,24 +490,28 @@ reviewers must check these manually:
   repository's main working tree fails instead. On Claude Code the same sandbox
   is required: a role does not start, and its shell never runs, unless bubblewrap
   creates the sandbox, and the role's file tools refuse a path elsewhere in the
-  repository.
+  repository. On Claude Code a role is a background subagent of the invoking
+  session. Its registered type names its tools explicitly and carries its
+  PreToolUse command hook, so enforcement holds with no mod loaded; that hook
+  refuses on every failure, on a missing binding, and once its role's stop marker
+  exists or its engine is gone.
 - Every factory role (planning roles, developers, reviewers, architects, the
-  task orchestrator and the repair coordinator, architect and reviewer) reaches
-  only its own checkout and the trees its spawn names readable: its rules end
+  task orchestrator and the repair coordinator, on a host that runs them,
+  architect and reviewer) reaches only its own checkout and the trees its spawn names readable: its rules end
   with a blanket `external_directory` deny, both hosts refuse every file-tool
   path outside the checkout, and its shell runs in a bubblewrap sandbox. On
   OpenCode, where no sandbox is available, a role's shell keeps the plain write
   confinement and never loses the shell. On Claude Code, bubblewrap is required
   for every factory role without exception: a role does not start unless the
-  real bubblewrap binary creates its sandbox, and its shell never runs without
-  one. In that sandbox the shell's root is read-only (`--ro-bind / /`), and only
+  real bubblewrap binary creates its sandbox, probed by the host before the role
+  is spawned, and its shell never runs without one. In that sandbox the shell's root is read-only (`--ro-bind / /`), and only
   the declared writable trees are writable: the checkout, its Git directories,
   its build directory, the writable trees of the plan's declared toolchains and,
   when Git there signs, the signing home. Toolchain bin directories and the Bun
   install cache stay read-only even inside a writable tree. The sandbox masks the
   home directory, every per-user and scratch root, the repository's main working
   tree, other processes and every protected asset (the shared role state root with every
-  bridge token and rules file, the state home, the main session's bridge
+  role binding, credential and rules file, the state home, the main session's bridge
   credential and the plugin's code root),
   and it never binds a tree of OpenCode, Makina or Claude Code itself. The start
   check refuses any writable name for protected state: a role does not start
@@ -605,6 +607,10 @@ reviewers must check these manually:
 - Track every spawned role session (consultations and replacements included) via
   `spawnTrackedSession` until its finish is confirmed, recheck `runStopRequested`
   before a replacement, and pass the active signal to every host lookup.
+- On Claude Code the host stops a role through the host's task stop and confirms
+  the stopped status before judging its checkout.
+- A load adopts no run until every role agent of this session without a live role
+  is stopped and confirmed.
 - Classify a stop, unload or interrupt (marker or signal;
   `SessionInterruptedError` survives a failed interrupt confirmation) before
   failure handling: it never fails a task, spends a budget, escalates or rewrites
@@ -623,7 +629,11 @@ reviewers must check these manually:
   cannot acquire the lock never rewrites it.
 - Unload aborts and drains only this instance's runs, sessions and hooks, keeps
   the raw-shell restriction until they drain, and decides auto-resume only after
-  the predecessor saves its checkpoint, so a stop during the drain wins.
+  the predecessor saves its checkpoint, so a stop during the drain wins. On Claude
+  Code a `/reload-plugins` cannot reach a role agent, so the unload writes each
+  role's stop marker, which refuses all its tools, and the next load stops and
+  confirms the agent before adopting any run; a command that was already running
+  ends at that stop or at its host time bound, inside its sandbox.
 - A stopped or failed run must name its actual cause and the last integration
   action in the report and checkpoint; never report only that the run stopped.
 - Local `.makina/factory.toml` settings are ignored by Git by default: a run adds

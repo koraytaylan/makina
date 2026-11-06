@@ -387,6 +387,18 @@ function shellEnvironmentDifference(): void {
   })
 }
 
+/** A role's turn: OpenCode prompts its native child session; the second host runs a background agent. */
+function roleAgentDifference(): void {
+  test(
+    "a role's turn: OpenCode prompts its child session; the second host starts one background agent",
+    async () => {
+      expect(await (await hostFor(OPENCODE, true)).agentsOfRoleTurn()).toBe(0)
+      expect(await (await hostFor(SECOND_HOST, true)).agentsOfRoleTurn()).toBe(1)
+    },
+    PARITY_TEST_TIMEOUT_MS,
+  )
+}
+
 describe("documented differences between the two hosts", () => {
   deliveryDifference()
   finalReportDifference()
@@ -399,4 +411,5 @@ describe("documented differences between the two hosts", () => {
   bareImplementDifference()
   failedBatchDifference()
   shellEnvironmentDifference()
+  roleAgentDifference()
 })

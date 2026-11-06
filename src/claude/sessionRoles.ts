@@ -21,10 +21,12 @@ import {
 import {
   closeLiveProcesses,
   closeRole,
+  ensureProcess,
   removeStateDirectory,
   settleRunningTurn,
 } from "./sessionRoleProcess.ts"
 import {
+  ADMISSION_START_WAIT_MS,
   admitStartingTurn,
   awaitPendingStart,
   cancelPendingStart,
@@ -32,10 +34,10 @@ import {
   startingTurn,
 } from "./sessionRoleStart.ts"
 import {
-  type ClaudeRoleRuntime,
   type EnvironmentInput,
   isStringRecord,
   ownedRole,
+  type ProcessRoleRuntime,
   type RoleReservation,
   type RoleSession,
   requireTitle,
@@ -58,13 +60,20 @@ async function confinementOf(directory: string): Promise<Confinement> {
  * The role's process when it passed its whole start and has not exited, read without waiting on a start or a
  * restart; a process still in its handshake is not started, so a turn never reaches it before its checks pass.
  */
-function startedProcess(runtime: ClaudeRoleRuntime, role: RoleSession): RoleProcess | undefined {
+function startedProcess(runtime: ProcessRoleRuntime, role: RoleSession): RoleProcess | undefined {
   const process = runtime.roles.startedProcess(role.sessionId)
   if (process === undefined || hasExited(process)) {
     return
   }
   return process
 }
+
+/** The refusal of a turn while the role's last one still runs or starts. */
+export const TURN_RUNNING_REFUSAL =
+  "a role session is still running a turn; prompt it after the turn settles"
+/** The refusal of a turn before the role has its environment. */
+export const NO_ENVIRONMENT_REFUSAL =
+  "a role session has no environment; set it before prompting the role"
 
 /** Validates a create input completely, so a refusal reserves nothing. */
 export async function reserveRole(input: SessionSpec): Promise<RoleReservation> {
@@ -85,7 +94,7 @@ export async function reserveRole(input: SessionSpec): Promise<RoleReservation> 
   // The same validator checks the rules when the role's flags are built, so a create accepts exactly what a prompt will.
   const rules = parseRules(input.rules)
   const confinement = await confinementOf(directory)
-  return { title, checkout: directory, confinement, pin, rules }
+  return { title, checkout: directory, confinement, pin, rules, task: input.task }
 }
 
 /**
@@ -95,7 +104,7 @@ export async function reserveRole(input: SessionSpec): Promise<RoleReservation> 
  * slower than the admission window keeps running behind the admitted turn (sessionRoleStart.ts).
  */
 export async function promptRole(
-  runtime: ClaudeRoleRuntime,
+  runtime: ProcessRoleRuntime,
   role: RoleSession,
   input: PromptInput,
   signal: AbortSignal,
@@ -108,18 +117,33 @@ export async function promptRole(
     return { id: admissionId }
   }
   if (runningTurn(role) !== undefined || startingTurn(role) !== undefined) {
-    throw refusal("a role session is still running a turn; prompt it after the turn settles")
+    throw refusal(TURN_RUNNING_REFUSAL)
   }
   const env = role.environment
   if (env === undefined) {
-    throw refusal("a role session has no environment; set it before prompting the role")
+    throw refusal(NO_ENVIRONMENT_REFUSAL)
   }
   // A failed start no wait read belongs to a turn the core abandoned; it must never fail this one.
   dropFailedStart(role)
   const process = startedProcess(runtime, role)
   if (process === undefined) {
     // No started process: a first start, or a restart still in flight, runs under the admission window.
-    await admitStartingTurn(runtime, role, { id: admissionId, text: input.text, env }, signal)
+    await admitStartingTurn(
+      role,
+      {
+        id: admissionId,
+        windowMs: runtime.admissionStartWaitMs ?? ADMISSION_START_WAIT_MS,
+        launch: async (pending, startSignal) => {
+          const started = await ensureProcess(runtime, role, env, startSignal)
+          startSignal.throwIfAborted()
+          const start = allEvents(role).length
+          pending.sending = true
+          await started.send(admissionId, input.text, startSignal)
+          role.admissions.push({ id: admissionId, text: input.text, start, process: started })
+        },
+      },
+      signal,
+    )
     return { id: admissionId }
   }
   const start = allEvents(role).length

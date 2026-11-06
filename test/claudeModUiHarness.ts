@@ -33,6 +33,17 @@ export const RECORDING_FORM_ELEMENTS = {
   ),
 } as ModElements
 
+/** The recording element table plus a `Button`, which keeps its props as the form elements do. */
+export const RECORDING_PRESSABLE_ELEMENTS = {
+  ...RECORDING_ELEMENTS,
+  ...Object.fromEntries(
+    (["Button"] as const).map((name) => [
+      name,
+      (props: Record<string, unknown> | null) => ({ type: name, props }) as ModElement,
+    ]),
+  ),
+} as ModElements
+
 /**
  * The recording element table that keeps every element's props, so a test reads a card's colors,
  * border and layout with {@link drawnElements}.

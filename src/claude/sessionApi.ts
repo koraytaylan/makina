@@ -1,13 +1,12 @@
 /**
- * SessionApi of the Claude Code engine. A role session is a headless `claude -p` process that the
- * engine starts lazily in its reserved checkout and drives over stream-json; its tools reach the
- * core through the bridge. The main session's transcript is not readable by the engine, so its
- * facts come from the mod and its prompts and notices are published to the bridge producer.
+ * SessionApi of the Claude Code engine. A role session is reserved at create and started lazily by its
+ * prompt, in its checkout, by the way of running roles the engine bound (a background subagent, or a
+ * headless `claude -p` process under the revert setting). The main session's transcript is not readable
+ * by the engine, so its facts come from the mod and its prompts and notices are published to the bridge producer.
  */
 
 import { randomUUID } from "node:crypto"
 import { settleAll } from "../dispose.ts"
-import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { createKeyedSerializer } from "../sequential.ts"
 import type { SessionInfo, SessionSpec, TranscriptMessage } from "../sessionShapes.ts"
 import { HOST_REQUEST_TIMEOUT_MS, type PromptInput, type SessionApi } from "../sessions.ts"
@@ -22,58 +21,17 @@ import {
   MODEL_EFFORT_SEPARATOR,
   parseClaudeModelReference,
 } from "./sessionModel.ts"
-import { closeRole, removeStateDirectory } from "./sessionRoleProcess.ts"
+import { reserveRole, setEnvironment } from "./sessionRoles.ts"
+import { boundAgentDriver, boundRuntime, mainFacts, PROCESS_DRIVER } from "./sessionRuntime.ts"
 import {
-  clearRoleEnvironment,
-  interruptRoleTurn,
-  promptRole,
-  removeSession,
-  reserveRole,
-  setEnvironment,
-  waitRole,
-} from "./sessionRoles.ts"
-import {
-  type ClaudeRoleRuntime,
   type ClaudeSessionConfig,
   type ClaudeSessionHost,
   ownedRole,
+  type RoleDriver,
   type RoleSession,
   requireTitle,
   type SessionContext,
 } from "./sessionState.ts"
-import { roleTranscript } from "./sessionTranscript.ts"
-
-interface RoleRuntimeRegistry {
-  runtime: ClaudeRoleRuntime | undefined
-}
-
-function runtimeRegistry(): RoleRuntimeRegistry {
-  return reloadSafeRegistry<RoleRuntimeRegistry>("claude-role-runtime", () => ({
-    runtime: undefined,
-  }))
-}
-
-/**
- * Binds the role runtime the session methods drive. The returned function unbinds it, but only while
- * it is still the bound runtime, so an unload never unbinds a successor.
- */
-function bindClaudeRoleRuntime(runtime: ClaudeRoleRuntime): () => void {
-  const registry = runtimeRegistry()
-  registry.runtime = runtime
-  return () => {
-    if (registry.runtime === runtime) {
-      registry.runtime = undefined
-    }
-  }
-}
-
-function boundRuntime(): ClaudeRoleRuntime {
-  const { runtime } = runtimeRegistry()
-  if (runtime === undefined) {
-    throw refusal("the Claude Code role runtime is not running, so role sessions cannot be driven")
-  }
-  return runtime
-}
 
 function hasAttachments(input: PromptInput): boolean {
   return (input.files?.length ?? 0) + (input.skills?.length ?? 0) + (input.agents?.length ?? 0) > 0
@@ -119,6 +77,8 @@ async function createSession(context: SessionContext, input: SessionSpec): Promi
   context.roles.set(sessionId, {
     ...reservation,
     sessionId,
+    driver: boundAgentDriver() ?? PROCESS_DRIVER,
+    agent: undefined,
     environment: undefined,
     bridge: undefined,
     bridgeToken: undefined,
@@ -135,7 +95,7 @@ function getSession(context: SessionContext, sessionId: string): SessionInfo {
     return {
       id: sessionId,
       directory: context.config.projectDir,
-      model: mainModel(runtimeRegistry().runtime?.mainFacts()),
+      model: mainModel(mainFacts()),
     }
   }
   const role = ownedRole(context, sessionId)
@@ -183,7 +143,7 @@ function promptSession(
     if (promptSignal.aborted) {
       return Promise.reject(refusal("prompt to a role session was aborted before it was sent"))
     }
-    return promptRole(boundRuntime(), role, input, promptSignal)
+    return role.driver.prompt(role, input, promptSignal)
   })
 }
 
@@ -205,14 +165,16 @@ function waitSession(
   if (isMainSession(context, sessionId)) {
     throw mainTranscriptRefusal("turn")
   }
-  return waitRole(ownedRole(context, sessionId), hostRequestSignal(signal))
+  const role = ownedRole(context, sessionId)
+  return role.driver.wait(role, hostRequestSignal(signal))
 }
 
 function contextSession(context: SessionContext, sessionId: string): TranscriptMessage[] {
   if (isMainSession(context, sessionId)) {
     throw mainTranscriptRefusal("transcript")
   }
-  return roleTranscript(ownedRole(context, sessionId))
+  const role = ownedRole(context, sessionId)
+  return role.driver.transcript(role)
 }
 
 function interruptSessionApi(
@@ -223,7 +185,18 @@ function interruptSessionApi(
   if (isMainSession(context, sessionId)) {
     throw refusal("the main session's turn is interrupted through the mod, not Claude Code")
   }
-  return interruptRoleTurn(ownedRole(context, sessionId), hostRequestSignal(signal))
+  const role = ownedRole(context, sessionId)
+  return role.driver.interrupt(role, hostRequestSignal(signal))
+}
+
+/** The driver of a role, or the one a removal of an unknown role finds nothing with. */
+function driverOf(context: SessionContext, sessionId: string): RoleDriver {
+  return context.roles.get(sessionId)?.driver ?? PROCESS_DRIVER
+}
+
+/** The ids of every turn admitted to a role, whichever way it runs. */
+function admittedIds(role: RoleSession): readonly string[] {
+  return [...role.admissions, ...(role.agent?.turns ?? [])].map((turn) => turn.id)
 }
 
 /** Builds the SessionApi for one engine instance; the process-wide role runtime is read at each call. */
@@ -245,9 +218,11 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
     move: ({ sessionID, directory }) => attempt(() => moveSession(context, sessionID, directory)),
     environment: (input) => attempt(() => setEnvironment(context, input)),
     clearEnvironment: ({ sessionID }) =>
-      context.serial.run(sessionID, () => clearRoleEnvironment(context, sessionID)),
+      context.serial.run(sessionID, () =>
+        driverOf(context, sessionID).clearEnvironment(context, sessionID),
+      ),
     remove: ({ sessionID }) =>
-      context.serial.run(sessionID, () => removeSession(context, sessionID)),
+      context.serial.run(sessionID, () => driverOf(context, sessionID).remove(context, sessionID)),
     prompt: (input, options) => attempt(() => promptSession(context, input, options?.signal)),
     wait: ({ sessionID }, options) =>
       attempt(() => waitSession(context, sessionID, options?.signal)),
@@ -257,31 +232,34 @@ function createClaudeSessionApi(config: ClaudeSessionConfig): ClaudeSessionHost 
       attempt(() => interruptSessionApi(context, sessionID, options?.signal)),
     ownsCompactedTurn: ({ sessionID, promptID }) => {
       const role = context.roles.get(sessionID)
-      return (
-        role !== undefined && role.admissions.length === 1 && role.admissions[0]?.id === promptID
-      )
+      if (role === undefined || role.agent?.foreignTurns) {
+        return false
+      }
+      const admitted = admittedIds(role)
+      return admitted.length === 1 && admitted[0] === promptID
     },
-    foreignAdmission: ({ sessionID, promptID }) =>
-      context.roles.get(sessionID)?.admissions.some((admission) => admission.id !== promptID) ??
-      false,
+    foreignAdmission: ({ sessionID, promptID }) => {
+      const role = context.roles.get(sessionID)
+      if (role === undefined) {
+        return false
+      }
+      return (role.agent?.foreignTurns ?? 0) > 0 || admittedIds(role).some((id) => id !== promptID)
+    },
   }
   return {
     api,
     dispose: () => {
       const owned = [...context.roles.values()]
       context.roles.clear()
-      return settleAll(owned.map(closeAndRemoveRole), `${ROLE_CLEANUP_LABEL} unload failed`)
+      return settleAll(
+        owned.map((role) => role.driver.unload(role)),
+        `${ROLE_CLEANUP_LABEL} unload failed`,
+      )
     },
   }
-}
-
-/** Closes a role at unload and removes its state directory once the close succeeded, as a removal does. */
-async function closeAndRemoveRole(role: RoleSession): Promise<void> {
-  await closeRole(role)
-  await removeStateDirectory(role, true)
 }
 
 /** The SessionApi this engine serves; roles are bound to their checkout at create. */
 export type ClaudeSessionApi = SessionApi & { readonly bindsCheckoutAtCreate: true }
 
-export { bindClaudeRoleRuntime, createClaudeSessionApi, publishToMod }
+export { createClaudeSessionApi, publishToMod }

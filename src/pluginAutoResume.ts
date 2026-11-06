@@ -58,8 +58,12 @@ function autoResumeGuard(): Set<string> {
  * in a subdirectory scans the same root that implementation commands use.
  */
 async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> {
-  const { directory, log } = scope
+  const { directory, log, beforeAdoption, lifetime } = scope
   if (!directory) {
+    return
+  }
+  if (beforeAdoption !== undefined && !(await beforeAdoption(lifetime.signal))) {
+    log(`auto-resume was held back for ${directory}, so every resume marker stays`)
     return
   }
   // A folder outside Git cannot own a factory run.

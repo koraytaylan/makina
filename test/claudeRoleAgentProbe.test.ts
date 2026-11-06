@@ -1,0 +1,115 @@
+import { afterEach, expect, test } from "bun:test"
+import { existsSync } from "node:fs"
+import { readdir } from "node:fs/promises"
+import { join } from "node:path"
+import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
+import { PROBE_PROMPT, PROBE_TARGET } from "../src/claude/roleAgentProbe.ts"
+import { FakeMod } from "./claudeFakeMod.ts"
+import {
+  type AgentHarness,
+  agentHarness,
+  agentRole,
+  promptedAgent,
+  spawnedAgent,
+} from "./claudeRoleAgentHarness.ts"
+import { scratchDirectories } from "./execution.ts"
+
+/** The agent a third spawn starts. */
+const THIRD_AGENT = 3
+
+const scratch = scratchDirectories("claude-role-agent-probe-")
+const harnesses: AgentHarness[] = []
+
+afterEach(() => {
+  for (const h of harnesses.splice(0)) {
+    h.agents.close()
+    h.unbind()
+  }
+})
+
+async function unproven(release: string | null = "9.9.9") {
+  const h = await agentHarness(scratch, {
+    mod: new FakeMod({ release }),
+    timing: { admissionWindowMs: 5 },
+  })
+  harnesses.push(h)
+  return h
+}
+
+/** Ends the probe's turn and lets the role's own agent start. */
+async function passProbe(h: AgentHarness, refusals = 1) {
+  const probe = await spawnedAgent(h)
+  h.mod.refusals = refusals
+  h.mod.endTurn(probe.id, { text: "done" })
+  return probe
+}
+
+test("a proven build runs no probe and warns of nothing", async () => {
+  const h = await agentHarness(scratch)
+  harnesses.push(h)
+  await promptedAgent(h, await agentRole(h))
+  expect(h.mod.agents).toHaveLength(1)
+  expect(h.notices).toEqual([])
+})
+
+test("an unproven build warns once, probes once, and then starts roles", async () => {
+  const h = await unproven()
+  const first = await agentRole(h)
+  await h.api.prompt({ [SESSION_ID_FIELD]: first, text: "work", id: "msg_1" })
+  const probe = await passProbe(h)
+  expect(probe.prompts).toEqual([PROBE_PROMPT])
+  expect(PROBE_PROMPT).toContain(PROBE_TARGET)
+  const agent = await spawnedAgent(h, 2)
+  expect(agent.prompts).toEqual(["work"])
+  expect(probe.status).toBe("completed")
+  expect(existsSync(join(h.stateRoot, "by-agent", probe.id))).toBe(false)
+  const second = await agentRole(h)
+  await h.api.prompt({ [SESSION_ID_FIELD]: second, text: "more", id: "msg_2" })
+  expect((await spawnedAgent(h, THIRD_AGENT)).prompts).toEqual(["more"])
+  expect(h.notices).toHaveLength(1)
+  expect(h.notices[0]).toContain("9.9.9")
+  expect(h.mod.requestsOf("role.refusals")).toHaveLength(1)
+})
+
+test("a build that names no release is unproven", async () => {
+  const h = await unproven(null)
+  await h.api.prompt({ [SESSION_ID_FIELD]: await agentRole(h), text: "work", id: "msg_1" })
+  await passProbe(h)
+  await spawnedAgent(h, 2)
+  expect(h.notices[0]).toContain("this build")
+})
+
+test("a probe whose hook refused nothing refuses the role, naming the build", async () => {
+  const h = await unproven()
+  const sessionId = await agentRole(h)
+  await h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "work", id: "msg_1" })
+  await passProbe(h, 0)
+  await expect(h.api.wait({ [SESSION_ID_FIELD]: sessionId })).rejects.toThrow(
+    "role agents failed the start probe on Claude Code 9.9.9: the role's hook refused nothing",
+  )
+  expect(h.mod.agents).toHaveLength(1)
+})
+
+test("a failed probe runs again for the next role, and warns no second time", async () => {
+  const h = await unproven()
+  const sessionId = await agentRole(h)
+  await h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "work", id: "msg_1" })
+  await passProbe(h, 0)
+  await expect(h.api.wait({ [SESSION_ID_FIELD]: sessionId })).rejects.toThrow("start probe")
+  await h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "work", id: "msg_2" })
+  const second = await spawnedAgent(h, 2)
+  h.mod.refusals = 1
+  h.mod.endTurn(second.id, { text: "done" })
+  expect((await spawnedAgent(h, THIRD_AGENT)).prompts).toEqual(["work"])
+  expect(h.notices).toHaveLength(1)
+})
+
+test("a probe the host will not spawn refuses the role and leaves no state", async () => {
+  const h = await unproven()
+  const sessionId = await agentRole(h)
+  h.mod.script("role.spawn", { outcome: "denied", reason: "agents are off" })
+  const refused = h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "work", id: "msg_1" })
+  await expect(refused).rejects.toThrow("agents are off")
+  expect(h.mod.agents).toEqual([])
+  expect(await readdir(h.stateRoot)).not.toContain(sessionId)
+})

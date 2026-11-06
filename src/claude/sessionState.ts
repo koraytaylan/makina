@@ -5,27 +5,69 @@
 import { isPlainRecord } from "../record.ts"
 import type { Confinement } from "../roleConfinement.ts"
 import type { createKeyedSerializer } from "../sequential.ts"
-import type { SessionApi } from "../sessions.ts"
+import type { RoleTaskRef, TranscriptMessage } from "../sessionShapes.ts"
+import type { PromptInput, SessionApi } from "../sessions.ts"
 import type { PermissionRule } from "../types.ts"
 import type { HostRequestPayload } from "./bridgeRequests.ts"
 import type { McpToolCallResult } from "./contract.ts"
+import type { AgentRole } from "./roleAgentTurns.ts"
 import type { ClaudePin, MainSessionFacts, RoleBridge, RoleProcess } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
 import type { ClaudeSessionApi } from "./sessionApi.ts"
 import { notThisSession, refusal } from "./sessionErrors.ts"
 
-/** Process-wide wiring of the role runtime: processes, bridge, tool routing and main-session facts. */
-export interface ClaudeRoleRuntime {
-  /** Starts, ends and records every role process; the engine's single owner of role processes. */
-  readonly roles: RoleSupervisor
-  readonly bridge: RoleBridge
-  /** Absolute parent of each role's private state directory, which holds its owner record, role record, rules file and MCP config (that config carries the role's bridge token). */
+/**
+ * What one way of running roles does for the session API. Each role keeps the driver it was created under, so a
+ * teardown reaches it whatever is bound by then.
+ */
+export interface RoleDriver {
+  /** Admits one turn; see {@link SessionApi.prompt}. */
+  readonly prompt: (
+    role: RoleSession,
+    input: PromptInput,
+    signal: AbortSignal,
+  ) => Promise<{ id: string }>
+  /** Waits for the last admitted turn; a role lost under it rejects with a lost session. */
+  readonly wait: (role: RoleSession, signal: AbortSignal) => Promise<void>
+  /** The role's transcript so far, each turn's prompt followed by what the turn came to. */
+  readonly transcript: (role: RoleSession) => TranscriptMessage[]
+  /** Stops the live turn and confirms it; a role with no live turn has nothing to stop. */
+  readonly interrupt: (role: RoleSession, signal: AbortSignal) => Promise<void>
+  /** Drops a role's environment once it stopped; a turn still running after the grace refuses. */
+  readonly clearEnvironment: (context: SessionContext, sessionId: string) => Promise<void>
+  /** Ends a role and removes it; a role that could not be stopped stays mapped. */
+  readonly remove: (context: SessionContext, sessionId: string) => Promise<void>
+  /** Ends a role at unload and removes its state once it is confirmed over. */
+  readonly unload: (role: RoleSession) => Promise<void>
+}
+
+/** Process-wide wiring every way of running roles shares: state, main-session facts and the queue to the mod. */
+export interface RoleRuntimeBase {
+  /** Absolute parent of each role's private state directory, which holds its owner record, role record, rules file and its credential, or a role process's MCP config with its bridge token. */
   readonly stateRoot: string
   /**
    * Absolute paths no role may read, write or reach through its shell: the state root, which holds
-   * every role's bridge token and rules file, and the main session's bridge credential.
+   * every role's binding, credential and rules file, and the main session's bridge credential.
    */
   readonly protectedPaths: readonly string[]
+  /** The main session's model and effort as the mod last reported them. */
+  readonly mainFacts: () => MainSessionFacts | undefined
+  /** Queues one payload for the mod's bridge poll; throws when the queue refuses it. */
+  readonly publish: (payload: HostRequestPayload) => void
+}
+
+/** Roles as background subagents of the session: the mod runs what the driver asks. */
+export interface AgentRoleRuntime extends RoleRuntimeBase {
+  readonly agents: RoleDriver
+  readonly roles?: undefined
+}
+
+/** Roles as one headless `claude -p` process each: processes, bridge and tool routing. */
+export interface ProcessRoleRuntime extends RoleRuntimeBase {
+  readonly agents?: undefined
+  /** Starts, ends and records every role process; the engine's single owner of role processes. */
+  readonly roles: RoleSupervisor
+  readonly bridge: RoleBridge
   /** Runs one role-visible tool for the role session that called it. */
   readonly invokeTool: (
     sessionId: string,
@@ -33,13 +75,12 @@ export interface ClaudeRoleRuntime {
     args: unknown,
     signal: AbortSignal,
   ) => Promise<McpToolCallResult>
-  /** The main session's model and effort as the mod last reported them. */
-  readonly mainFacts: () => MainSessionFacts | undefined
-  /** Queues one payload for the mod's bridge poll; throws when the queue refuses it. */
-  readonly publish: (payload: HostRequestPayload) => void
   /** How long an admission waits for its role's process to start; absent means a third of the request deadline. */
   readonly admissionStartWaitMs?: number
 }
+
+/** The role runtime the session API drives. */
+export type ClaudeRoleRuntime = AgentRoleRuntime | ProcessRoleRuntime
 
 /** The main session this engine answers for and the directory it reports. */
 export interface ClaudeSessionConfig {
@@ -73,6 +114,8 @@ export interface RoleReservation {
   readonly confinement: Confinement
   readonly pin: ClaudePin
   readonly rules: readonly PermissionRule[]
+  /** The task the role works on, when its host drives the task's stages. */
+  readonly task: RoleTaskRef | undefined
 }
 
 /**
@@ -98,6 +141,10 @@ export interface PendingStart {
 
 export interface RoleSession extends RoleReservation {
   readonly sessionId: string
+  /** How this role runs, chosen when it is created. */
+  readonly driver: RoleDriver
+  /** What the driver of roles as agents keeps; undefined until the role's first start, and for a process role. */
+  agent: AgentRole | undefined
   environment: Readonly<Record<string, string>> | undefined
   bridge: RoleBridge | undefined
   bridgeToken: string | undefined

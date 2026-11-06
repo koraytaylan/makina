@@ -1,22 +1,22 @@
 /**
  * Server lifecycle of the Claude Code engine: one startMakina load per MCP server process, the
- * reaping of role processes an earlier engine left behind before any run is adopted, the role
- * bridge, the token-checked bridge and core tool router, and one idempotent unload shared by input
- * end, the stop signal and a failed reply write. The unload drains the roles while the role bridge
- * still serves them, then closes the bridge and the bridge queue.
+ * reaping of role processes an earlier engine left behind before any run is adopted, the roles (as
+ * agents, or under the revert setting as processes with their bridge), the token-checked bridge and
+ * core tool router, and one idempotent unload shared by input end, the stop signal and a failed reply
+ * write. The unload writes every role agent's stop marker first, since the engine has about half a
+ * second before it is killed and the mod goes before it does; it drains role processes while the
+ * role bridge still serves them, then closes the bridge and the bridge queue.
  */
 
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
 import { appendDiagnostic } from "../diagnostics.ts"
 import { disposeInOrder, failAfterCleanup } from "../dispose.ts"
-import { asRefusal, errorCode, errorMessage } from "../errorMessage.ts"
-import { canonicalPathSync } from "../fsCanonicalPath.ts"
+import { errorMessage } from "../errorMessage.ts"
 import { unlessMissing } from "../fsPath.ts"
-import { ignoreRejection, noop } from "../noop.ts"
+import { ignoreRejection } from "../noop.ts"
 import { startMakina } from "../plugin.ts"
 import { forEachSequentially } from "../sequential.ts"
-import { makinaStateHome } from "../stateHome.ts"
 import type { BridgeProducer } from "./bridgeQueue.ts"
 import { createCallAdmission } from "./callAdmission.ts"
 import type {
@@ -27,21 +27,24 @@ import type {
   LineWriter,
   McpToolDefinition,
 } from "./contract.ts"
+import { bindRoles, startRoleAgents } from "./lifecycleRoles.ts"
 import type { serveMcp } from "./mcpServe.ts"
+import type { RoleAgentOptions } from "./roleAgentState.ts"
+import type { RoleAgents } from "./roleAgents.ts"
 import { createRoleChannel } from "./roleChannel.ts"
-import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
+import type { RoleBridge } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
 import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
 import {
   createMainSessionFacts,
   createRoleCredentials,
   type MainSessionFactsStore,
+  type RoleCredentials,
 } from "./roleRegistry.ts"
 import { removeOrphanState } from "./roleStateOwner.ts"
-import { bindClaudeRoleRuntime } from "./sessionApi.ts"
 import { untilStopped } from "./stopInput.ts"
 import { toMcpTool } from "./toolMapping.ts"
-import { callCoreTool, type RouterContext, serverRouter } from "./toolRouter.ts"
+import { type RouterContext, serverRouter } from "./toolRouter.ts"
 
 /** Owner named in the aggregated failure of server startup or unload cleanup. */
 const SERVER_CLEANUP_LABEL = "claude server"
@@ -85,10 +88,12 @@ interface ClaudeServerDeps {
    */
   readonly createRoleBridge?: (definitions: () => readonly McpToolDefinition[]) => RoleBridge
   /**
-   * The role supervisor. Absent when this engine has no role process driver: it then drives no role
-   * and adopts no saved run, since it could not drive one.
+   * The role supervisor, for roles as processes. Absent, and with no `agentRoles` either, this engine
+   * drives no role and adopts no saved run, since it could not drive one.
    */
   readonly roles?: RoleSupervisor
+  /** Runs roles as subagents of the session; needs `roleStateRoot`. */
+  readonly agentRoles?: Pick<RoleAgentOptions, "timing" | "checkStart">
 }
 
 /** Unload is idempotent: the first call runs the ordered teardown, later calls share its promise. */
@@ -166,12 +171,13 @@ function routerContext(
   config: ClaudeEngineConfig,
   parts: ClaudeHostParts,
   queue: BridgeProducer,
-  facts: MainSessionFactsStore,
+  roles: Pick<LoadedEngine, "agents" | "credentials"> & { readonly facts: MainSessionFactsStore },
 ): RouterContext {
-  // No role runs as an agent yet, so a turn end reaching this channel names something no engine admitted.
-  const roleChannel = createRoleChannel(queue, (turn) => {
+  // With roles as processes no agent is this engine's, so a turn end reaching this channel names something it never admitted.
+  const orphanChannel = createRoleChannel(queue, (turn) => {
     ignoreRejection(appendDiagnostic(`role agent ${turn.agentId} ended a turn nothing admitted`))
   })
+  const { agents, facts, credentials } = roles
   return {
     config,
     parts,
@@ -182,10 +188,42 @@ function routerContext(
       commands: parts.commands,
       facts,
       command: { projectDir: config.projectDir, sessionId: config.sessionId },
-      roleEvent: roleChannel.receive,
+      roleEvent: agents?.receiveEvent ?? orphanChannel.receive,
     },
     admission: createCallAdmission(),
-    roles: createRoleCredentials(),
+    roles: credentials,
+  }
+}
+
+/** What one engine's load built: its host parts, its unload, and its roles' credentials and agents. */
+interface LoadedEngine {
+  readonly parts: ClaudeHostParts
+  readonly unloadMakina: () => Promise<void>
+  readonly credentials: RoleCredentials
+  readonly agents: RoleAgents | undefined
+}
+
+/** Reaps what an earlier engine left, then loads Makina; a load that fails closes the bridge queue. */
+async function loadEngine(
+  config: ClaudeEngineConfig,
+  queue: BridgeProducer,
+  deps: ClaudeServerDeps,
+): Promise<LoadedEngine> {
+  try {
+    if (deps.roleStateRoot !== undefined) {
+      await reapOrphanRoles(deps.roleStateRoot)
+    }
+    const parts = deps.createHost(config)
+    const credentials = createRoleCredentials()
+    const agents = startRoleAgents(deps, queue, credentials)
+    const unloadMakina = await startMakina({
+      ...parts.host,
+      resumesSavedRuns: deps.roles !== undefined || agents !== undefined,
+      ...(agents !== undefined && { beforeAdoption: agents.sweep }),
+    })
+    return { parts, unloadMakina, credentials, agents }
+  } catch (error) {
+    return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
   }
 }
 
@@ -199,27 +237,14 @@ async function startClaudeServer(
   queue: BridgeProducer,
   deps: ClaudeServerDeps,
 ): Promise<ClaudeServerLifecycle> {
-  let parts: ClaudeHostParts
-  let unloadMakina: () => Promise<void>
-  try {
-    if (deps.roleStateRoot !== undefined) {
-      await reapOrphanRoles(deps.roleStateRoot)
-    }
-    parts = deps.createHost(config)
-    unloadMakina = await startMakina({
-      ...parts.host,
-      resumesSavedRuns: deps.roles !== undefined,
-    })
-  } catch (error) {
-    return failAfterCleanup(error, [() => queue.close()], SERVER_CLEANUP_LABEL)
-  }
+  const { parts, unloadMakina, credentials, agents } = await loadEngine(config, queue, deps)
   const facts = createMainSessionFacts()
   let bridge: RoleBridge | undefined
   let unbindRuntime: () => void
   try {
     bridge = deps.createRoleBridge?.(() => parts.tools().map(toMcpTool))
     // Bound before any role can be prompted; the session API reads it at each call, so no turn runs earlier.
-    unbindRuntime = bindRoles(deps, { bridge, mainFacts: facts.current, parts, queue })
+    unbindRuntime = bindRoles(deps, { agents, bridge, mainFacts: facts.current, parts, queue })
   } catch (error) {
     return failAfterCleanup(
       error,
@@ -233,12 +258,20 @@ async function startClaudeServer(
       SERVER_CLEANUP_LABEL,
     )
   }
-  const context = routerContext(config, parts, queue, facts)
-  // Unload order mirrors plugin.ts: lifetime end, abort, settle, planning, repairs, and the sessions
-  // (which end their roles) inside unloadMakina. Then the runtime is unbound, the roles drain while
-  // the bridge still serves them, the bridge closes, and the queue closes last, after the drain's reports.
+  const context = routerContext(config, parts, queue, { facts, credentials, agents })
+  // The stop markers come first and alone reach a role agent for certain. The rest mirrors plugin.ts:
+  // lifetime end, abort, settle, planning, repairs, and the sessions (which end their roles) inside
+  // unloadMakina. Then the runtime is unbound, the roles drain while the bridge still serves them, the
+  // bridge closes, and the queue closes last, after the drain's reports.
   const unload = unloadOnce([
+    async () => {
+      await agents?.markStopped()
+    },
     () => unloadMakina(),
+    () => {
+      agents?.close()
+      return Promise.resolve()
+    },
     () => {
       unbindRuntime()
       return Promise.resolve()
@@ -253,64 +286,6 @@ async function startClaudeServer(
     run: (input, output, signal) =>
       serveUntilStopped({ serve: deps.serve, context, unload }, input, output, signal),
   }
-}
-
-/**
- * The canonical form of a path the roles must never reach. A path that cannot be resolved (a symbolic
- * loop, an unreadable ancestor) refuses the start, naming the path, rather than throwing a raw errno.
- */
-function resolveProtectedPath(path: string): string {
-  try {
-    return canonicalPathSync(path)
-  } catch (error) {
-    throw new Error(
-      asRefusal(`protected path ${path} could not be resolved: ${errorCode(error)}`),
-      {
-        cause: error,
-      },
-    )
-  }
-}
-
-/**
- * Binds the role runtime the session API drives, when this engine supervises roles. The returned
- * function unbinds it; an engine without roles binds nothing.
- */
-function bindRoles(
-  deps: ClaudeServerDeps,
-  wiring: {
-    readonly bridge: RoleBridge | undefined
-    readonly mainFacts: () => MainSessionFacts
-    readonly parts: ClaudeHostParts
-    /** Where the main session's prompts and notices are queued for the mod. */
-    readonly queue: BridgeProducer
-  },
-): () => void {
-  const { roles, roleStateRoot, credentialPath } = deps
-  const { bridge, mainFacts, parts, queue } = wiring
-  if (roles === undefined || bridge === undefined || roleStateRoot === undefined) {
-    return noop
-  }
-  return bindClaudeRoleRuntime({
-    roles,
-    bridge,
-    stateRoot: roleStateRoot,
-    protectedPaths: [
-      roleStateRoot,
-      // Host-owned records (proofs, attempts, approval, planning) live under the state home.
-      makinaStateHome(),
-      ...[credentialPath].filter((path): path is string => path !== undefined),
-    ].map(resolveProtectedPath),
-    invokeTool: (sessionId, name, args, signal) =>
-      callCoreTool({ tools: parts.tools, sessionId, signal }, name, args),
-    mainFacts,
-    publish: (payload) => {
-      const accepted = queue.enqueue(payload)
-      if (!accepted.ok) {
-        throw new Error(asRefusal(accepted.message))
-      }
-    },
-  })
 }
 
 export type { ClaudeServerDeps }

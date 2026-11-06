@@ -23,6 +23,9 @@ const AGENT_STATUSES = [
 ] as const
 type AgentStatus = (typeof AGENT_STATUSES)[number]
 
+/** The statuses of an agent that no longer runs. */
+const ENDED_AGENT_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "killed"])
+
 /** What a role request came to, carried on host_reply. */
 type RoleAnswer =
   | { readonly outcome: "registered"; readonly agent: string }
@@ -38,6 +41,9 @@ type RoleAnswer =
       readonly agents: readonly { readonly id: string; readonly status: AgentStatus }[]
       readonly omitted: number
     }
+  | { readonly outcome: "refusals"; readonly count: number }
+  /** The release of the session's build; null when the build states none. */
+  | { readonly outcome: "host"; readonly release: string | null }
   | { readonly outcome: "failed"; readonly reason: string }
 
 /** One listed role agent. */
@@ -107,10 +113,17 @@ function isRoleAnswer(value: Record<string, unknown>): value is RoleAnswer {
       return hasExactKeys(value, ["outcome", "status"]) && isAgentStatus(value.status)
     case "listed":
       return hasExactKeys(value, ["outcome", "agents", "omitted"]) && isListedAnswer(value)
+    case "refusals":
+      return hasExactKeys(value, ["outcome", "count"]) && isNonNegativeSafeInteger(value.count)
+    case "host":
+      return (
+        hasExactKeys(value, ["outcome", "release"]) &&
+        (value.release === null || isRoleText(value.release))
+      )
     default:
       return false
   }
 }
 
 export type { AgentStatus, ListedRoleAgent, RoleAnswer }
-export { MAX_LISTED_ROLE_AGENTS, MAX_ROLE_REASON_CHARACTERS, parseRoleAnswer }
+export { ENDED_AGENT_STATUSES, MAX_LISTED_ROLE_AGENTS, MAX_ROLE_REASON_CHARACTERS, parseRoleAnswer }

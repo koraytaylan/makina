@@ -22,6 +22,7 @@ import type {
   ModMessage,
   ModPromptSubmit,
   ModSpawnInput,
+  ModSubagentStart,
   ModTool,
   ModToolCheck,
   ModTurnComplete,
@@ -42,6 +43,7 @@ interface ModEvents {
   readonly "prompt.submit": ModPromptSubmit
   readonly "session.compact": ModCompactInput
   readonly "tool.check": ModToolCheck
+  readonly "classic.SubagentStart": ModSubagentStart
 }
 
 /** session.start input: the session's launch directory and interactivity. */
@@ -195,6 +197,8 @@ interface ModUi {
   panes: () => Promise<readonly ModUiPane[]>
   invalidate: (event: "ui.render") => void
   resolve: (e: ModUiRender) => ModElements
+  /** Puts an agent's transcript in the main view, only in answer to the person's own input. */
+  view: (view: { readonly agentId: string }) => Promise<{ readonly deny?: string }>
 }
 
 /** Result of `prompt.submit`: the prompt it submitted, or the reason a hook dropped it. */
@@ -217,10 +221,11 @@ interface ModTurn {
 
 /**
  * Session services: `model` reads the main session's model reference in the host grammar, `messages` an agent's
- * transcript, and `send` queues a message for an agent, which resumes it when it has ended.
+ * transcript, `send` queues a message for an agent, which resumes it when it has ended, and `version` names the build.
  */
 interface ModSession {
   model: () => string | Promise<string>
+  version: () => Promise<{ readonly base?: string }>
   messages: (input: {
     readonly agentId: string
   }) => Promise<readonly ModMessage[] | { readonly deny: string }>

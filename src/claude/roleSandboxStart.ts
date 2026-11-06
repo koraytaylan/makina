@@ -19,7 +19,7 @@ const SANDBOX_REQUIRED_MESSAGE =
  * The probe a role's start runs: its checkout-only view when its rules confine it to its checkout, else the plain
  * view, each with the word that clears the environment, since every Claude Code role shell runs with its own.
  */
-function probeCommandOf(spec: RoleSpec): string {
+function probeCommandOf(spec: Pick<RoleSpec, "rules">): string {
   if (confinesToCheckout(spec.rules)) {
     return checkoutOnlySandboxProbeCommand([CLEAR_ENVIRONMENT_WORD])
   }
@@ -31,7 +31,7 @@ function probeCommandOf(spec: RoleSpec): string {
  * check runs before the role writes any state or spawns any process; a probe whose outcome is unknown refuses
  * the start too, since an unknown answer is not a sandbox.
  */
-async function requireRoleSandbox(spec: RoleSpec): Promise<void> {
+async function requireRoleSandbox(spec: Pick<RoleSpec, "rules" | "cwd">): Promise<void> {
   const command = probeCommandOf(spec)
   let available: boolean
   try {

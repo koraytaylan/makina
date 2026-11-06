@@ -182,6 +182,7 @@ function createChildSession(
     // A host enforcing the checkout-only rule natively must also let the role read its readable trees.
     rules: [...options.permissions, ...readableTreeRules(options.readable ?? [])],
     model: options.model,
+    ...(options.task !== undefined && { task: options.task }),
   }
   return boundedHostRequest((signal) => api.create(spec, { signal }), HOST_REQUEST_TIMEOUT_MS)
 }

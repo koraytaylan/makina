@@ -3,10 +3,11 @@
  */
 
 import { isPlainRecord } from "../record.ts"
-import { CONTEXT_WINDOW_SUFFIX, type RoleFlags, type RoleSpec } from "./roleContract.ts"
+import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 import { type JsonRecord, ROLE_PERMISSION_MODE, type Session } from "./roleSession.ts"
 import { failSession } from "./roleSessionRecords.ts"
 import type { RoleInitLine } from "./roleStream.ts"
+import { modelMatches } from "./sessionModel.ts"
 
 /** Reasons a stream init does not match the role; undefined when it is acceptable. */
 function initProblem(init: RoleInitLine, spec: RoleSpec, flags: RoleFlags): string | undefined {
@@ -27,21 +28,6 @@ function initProblem(init: RoleInitLine, spec: RoleSpec, flags: RoleFlags): stri
     return `role init offers denied tools: ${denied.join(", ")}`
   }
   return mcpProblem(init, flags)
-}
-
-/**
- * Whether the reported model is the pinned one. A full id must match exactly; an alias pin names its
- * family, so only that family's full id (claude-<alias>-...) matches, never another model.
- */
-function modelMatches(reported: string, pinned: string): boolean {
-  let alias = pinned
-  if (pinned.endsWith(CONTEXT_WINDOW_SUFFIX)) {
-    alias = pinned.slice(0, -CONTEXT_WINDOW_SUFFIX.length)
-  }
-  if (reported === alias) {
-    return true
-  }
-  return !alias.startsWith("claude-") && reported.startsWith(`claude-${alias}-`)
 }
 
 /** Every configured MCP server must be listed connected, and nothing unconfigured may be listed. */

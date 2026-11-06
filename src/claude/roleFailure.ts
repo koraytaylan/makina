@@ -23,14 +23,15 @@ const PERMANENT_CONNECTION_ERRORS: ReadonlySet<unknown> = new Set([
   "gateway_content_type",
 ])
 
-/** Whether an API failure record reports a lost provider connection: a server error with no HTTP status. */
+/** Whether an API failure of this kind and status is a lost connection: a server error no HTTP status answered. */
+function isLostConnection(kind: unknown, status: unknown): boolean {
+  return kind === SERVER_ERROR_KIND && (status === undefined || status === null)
+}
+
+/** Whether an API failure record reports a lost provider connection. */
 function isProviderTransportFailure(record: JsonRecord): boolean {
   const { error, api_error: errorName, api_error_status: status } = record
-  return (
-    error === SERVER_ERROR_KIND &&
-    (status === undefined || status === null) &&
-    !PERMANENT_CONNECTION_ERRORS.has(errorName)
-  )
+  return isLostConnection(error, status) && !PERMANENT_CONNECTION_ERRORS.has(errorName)
 }
 
 /** The failure text of an errored result: its diagnostics, else its subtype, else a generic error. */
@@ -57,6 +58,7 @@ function failureText(record: JsonRecord): string {
 
 export {
   failureText,
+  isLostConnection,
   isProviderTransportFailure,
   MAX_FAILURE_DIAGNOSTIC_CHARACTERS,
   MAX_FAILURE_DIAGNOSTICS,

@@ -11,7 +11,9 @@ import {
   bridgeTokenRelativePath,
 } from "../src/claude/bridgeProtocol.ts"
 import { frameChunks } from "../src/claude/mcpMessages.ts"
+import { ROLE_RUNTIME_PROCESS } from "../src/claude/roleRuntimeSetting.ts"
 import { stopSignalHandler } from "../src/claude/server.ts"
+import { MAKINA_ROLE_RUNTIME_KEY } from "../src/externalKeys.ts"
 import {
   CREDENTIAL_ROOT_VARIABLE,
   initializeRequest,
@@ -71,6 +73,7 @@ type ServerProcess = Subprocess<"pipe", "pipe", "pipe" | "ignore">
 async function spawnEntry(
   sessionId: string,
   stderr: "pipe" | "ignore",
+  env: Readonly<Record<string, string>> = {},
 ): Promise<{ server: ServerProcess; credentialRoot: string }> {
   const project = await scratch()
   const stateHome = await scratch()
@@ -82,6 +85,7 @@ async function spawnEntry(
       [SESSION_VARIABLE]: sessionId,
       [STATE_HOME_VARIABLE]: stateHome,
       [CREDENTIAL_ROOT_VARIABLE]: credentialRoot,
+      ...env,
     },
     stdin: "pipe",
     stdout: "pipe",
@@ -109,28 +113,69 @@ test("a failed reply write unloads the served session and exits the server with 
   }
 })
 
+/** Initializes a spawned server, reads its credential, and sends one held poll. */
+async function polled(server: ServerProcess, credentialRoot: string) {
+  const replies = linesOf(server.stdout)
+  const send = sender(server)
+  send(JSON.parse(initializeRequest(INITIALIZE_ID)))
+  await within(replies.next(), "initialize reply", REPLY_TIMEOUT_MS)
+  // The credential is written before the server serves its first line, so it is current now.
+  const [instance] = await readdir(join(credentialRoot, BRIDGE_TOKEN_DIRECTORY))
+  const token = (
+    await readFile(join(credentialRoot, bridgeTokenRelativePath(instance ?? "")), "utf8")
+  ).trim()
+  send({
+    jsonrpc: "2.0",
+    id: POLL_ID,
+    method: "tools/call",
+    params: {
+      name: BRIDGE_POLL_TOOL,
+      arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "signal-loop", token },
+    },
+  })
+  return { replies, send, token }
+}
+
+test("an engine of role agents asks the mod for its agents before it adopts a run, and a stop meanwhile exits 0", async () => {
+  const { server, credentialRoot } = await spawnEntry("sweep-session", "ignore")
+  try {
+    const { replies } = await polled(server, credentialRoot)
+    const answered: string[] = []
+    await within(replyWithId(replies, POLL_ID, answered), "poll reply", REPLY_TIMEOUT_MS)
+    const poll = JSON.parse(answered.at(-1) ?? "")
+    const { items } = JSON.parse(poll.result.content[0].text)
+    expect(items.map((item: { payload: unknown }) => item.payload)).toEqual([{ kind: "role.list" }])
+    server.kill("SIGTERM")
+    expect(await within(server.exited, "server exit", REPLY_TIMEOUT_MS)).toBe(0)
+  } finally {
+    server.kill("SIGKILL")
+    await server.exited
+  }
+})
+
+test("a value the role runtime setting cannot mean refuses the server's start", async () => {
+  const { server } = await spawnEntry("setting-session", "pipe", {
+    [MAKINA_ROLE_RUNTIME_KEY]: "agents-please",
+  })
+  try {
+    const stderr = new Response(server.stderr as ReadableStream).text()
+    expect(await within(server.exited, "server exit", REPLY_TIMEOUT_MS)).toBe(1)
+    expect(await within(stderr, "server stderr", REPLY_TIMEOUT_MS)).toContain(
+      `refused: ${MAKINA_ROLE_RUNTIME_KEY} must be unset or ${ROLE_RUNTIME_PROCESS}`,
+    )
+  } finally {
+    server.kill("SIGKILL")
+    await server.exited
+  }
+})
+
 for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) {
-  test(`${signal} unloads a served session: a held host_poll is answered closed and the server exits 0`, async () => {
-    const { server, credentialRoot } = await spawnEntry("signal-session", "ignore")
+  test(`${signal} unloads a served session of role processes: a held host_poll is answered closed and the server exits 0`, async () => {
+    const { server, credentialRoot } = await spawnEntry("signal-session", "ignore", {
+      [MAKINA_ROLE_RUNTIME_KEY]: ROLE_RUNTIME_PROCESS,
+    })
     try {
-      const replies = linesOf(server.stdout)
-      const send = sender(server)
-      send(JSON.parse(initializeRequest(INITIALIZE_ID)))
-      await within(replies.next(), "initialize reply", REPLY_TIMEOUT_MS)
-      // The credential is written before the server serves its first line, so it is current now.
-      const [instance] = await readdir(join(credentialRoot, BRIDGE_TOKEN_DIRECTORY))
-      const token = (
-        await readFile(join(credentialRoot, bridgeTokenRelativePath(instance ?? "")), "utf8")
-      ).trim()
-      send({
-        jsonrpc: "2.0",
-        id: POLL_ID,
-        method: "tools/call",
-        params: {
-          name: BRIDGE_POLL_TOOL,
-          arguments: { waitMs: BRIDGE_POLL_WAIT_MS, loopId: "signal-loop", token },
-        },
-      })
+      const { replies, send, token } = await polled(server, credentialRoot)
       // Stdin is read in order, so the facts reply proves the poll line was read before the signal.
       send({
         jsonrpc: "2.0",

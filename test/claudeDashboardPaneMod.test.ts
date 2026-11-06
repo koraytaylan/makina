@@ -5,7 +5,7 @@ import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCat
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
 import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
-import { refreshOpenPane } from "../src/claude/modPane.ts"
+import { openTaskAgent, refreshOpenPane } from "../src/claude/modPane.ts"
 import { refreshTick } from "../src/claude/modStatus.ts"
 import type { ModHookContext, ModUiRender } from "../src/claude/modTypes.js"
 import { SPINNER } from "../src/claude/paneDraw.ts"
@@ -249,4 +249,40 @@ test("each refresh tick moves an active pane's spinner one frame, and the hook l
   expect(unsized.map((drawn) => emptyBar(drawnText(drawn)))).toEqual(
     Array.from({ length: unsized.length }, () => "░".repeat(BAR_CELLS_AT_DEFAULT)),
   )
+})
+
+/** A running task with an agent to open. */
+const PRESSED_TASK = {
+  status: "in_progress",
+  id: "T1",
+  title: "Add it",
+  agentId: "agent-1",
+} as const
+
+test("a press puts the task's agent in the main view", async () => {
+  const { ctx } = paneContext()
+  const asked: unknown[] = []
+  ctx.ui.view = (view) => {
+    asked.push(view)
+    return Promise.resolve({})
+  }
+  openTaskAgent(ctx, PRESSED_TASK)
+  await Bun.sleep(0)
+  expect(asked).toEqual([{ agentId: "agent-1" }])
+})
+
+test("a press the host denies, or that fails, is a toast naming the task", async () => {
+  const { ctx } = paneContext()
+  const toasts: string[] = []
+  ctx.ui.toast = (text) => toasts.push(text)
+  ctx.ui.view = () => Promise.resolve({ deny: "no agent holds the id" })
+  openTaskAgent(ctx, PRESSED_TASK)
+  await Bun.sleep(0)
+  ctx.ui.view = () => Promise.reject(new Error("the session draws none"))
+  openTaskAgent(ctx, PRESSED_TASK)
+  await Bun.sleep(0)
+  expect(toasts).toHaveLength(2)
+  expect(toasts[0]).toContain("task T1")
+  expect(toasts[0]).toContain("no agent holds the id")
+  expect(toasts[1]).toContain("task T1 did not open")
 })

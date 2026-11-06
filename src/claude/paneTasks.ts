@@ -61,6 +61,7 @@ function statusOf({ task, card }: LiveTask): PaneTaskStatus {
 function cardFields(card: TaskCard): Partial<PaneTask> {
   return {
     stageElapsed: paneText(formatClock(card.stageElapsedMs), PANE_FIELD_CHARACTERS),
+    ...(card.agentId !== undefined && { agentId: card.agentId }),
     ...(card.note !== undefined && { note: paneText(card.note) }),
     ...(card.model !== undefined && {
       model: paneText(card.model.replace(MODEL_VENDOR_PREFIX, ""), PANE_FIELD_CHARACTERS),

@@ -9,6 +9,12 @@ import type { PermissionRule } from "./types.ts"
 /** How one turn ended; `interrupted` only when this engine asked for the interrupt. */
 export type TurnOutcome = "succeeded" | "failed" | "interrupted"
 
+/** The task a role session works on, for a host that shows it beside that task. */
+export interface RoleTaskRef {
+  readonly plan: string
+  readonly task: string
+}
+
 /** Everything a host needs to create a session bound to one checkout. */
 export interface SessionSpec {
   readonly title: string
@@ -18,6 +24,8 @@ export interface SessionSpec {
   readonly rules: readonly PermissionRule[]
   /** Host grammar string, always explicit, never a catalog default. */
   readonly model: string
+  /** Present on a role of a task its host drives. */
+  readonly task?: RoleTaskRef
 }
 
 /** The session facts the core reads back; `directory` replaces the Code Mode host's `location`. */

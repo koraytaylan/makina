@@ -82,6 +82,11 @@ interface MakinaHost {
    */
   readonly resumesSavedRuns?: boolean
   /**
+   * Settles what must be settled before startup adopts a saved run, and says whether it was: false keeps every
+   * resume marker for the next load. Absent, adoption waits for nothing.
+   */
+  readonly beforeAdoption?: (signal: AbortSignal) => Promise<boolean>
+  /**
    * This direct-calling host drives task and repair stages itself, with no coordinator model: the
    * core advances each driver in a loop. Absent, a coordinator session drives them.
    */
@@ -163,6 +168,8 @@ type AutoResumeScope = ImplementDependencies & {
   currentSessionId: string | undefined
   /** Backoff budget for a predecessor's still-held run lock. */
   lockWait: LockWaitBudget
+  /** The host's gate on adoption. */
+  beforeAdoption?: MakinaHost["beforeAdoption"]
 }
 
 /** One marked run, with the directory this instance loaded for. */

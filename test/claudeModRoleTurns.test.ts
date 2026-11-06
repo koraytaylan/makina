@@ -1,7 +1,13 @@
 import { beforeEach, expect, test } from "bun:test"
 import { BRIDGE_ROLE_EVENT_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { applyRoleRequest } from "../src/claude/modRoles.ts"
-import { ROLE_EVENT_ATTEMPTS, replyOfMessages } from "../src/claude/modRoleTurns.ts"
+import {
+  MAX_AGENT_TRANSCRIPTS,
+  ROLE_EVENT_ATTEMPTS,
+  rememberAgentTranscript,
+  replyOfMessages,
+  roleMemory,
+} from "../src/claude/modRoleTurns.ts"
 import type { ModMessage } from "../src/claude/modRoleTypes.js"
 import type { ModHookContext } from "../src/claude/modTypes.js"
 import { MAX_ROLE_REPLY_UNITS, ROLE_REPLY_PART_UNITS } from "../src/claude/roleWireEvents.ts"
@@ -96,6 +102,7 @@ test("a role turn's end goes to the engine in parts, then its end, byte for byte
       model: USAGE.model,
     },
     unread: null,
+    transcript: null,
   })
 })
 
@@ -260,4 +267,28 @@ test("a turn end the engine never takes is given up after its attempts, on the d
   expect(await pollUntil(() => harness.debugLogs.length === 1, WAIT)).toBe(true)
   expect(posts).toBe(ROLE_EVENT_ATTEMPTS)
   expect(harness.debugLogs[0]).toContain(`the turn of role agent ${AGENT} did not reach the engine`)
+})
+
+test("a failed role turn names its agent's transcript, and an answered one does not", async () => {
+  rememberAgentTranscript(AGENT, "/home/u/.claude/projects/p/session.jsonl")
+  const { $, harness } = roleHarness()
+  const memory = roleMemory()
+  memory.admissions.set(AGENT, ADMISSION)
+  await completeTurn($, AGENT, { reason: "error" })
+  expect(await pollUntil(() => postedEvents(harness).length > 0, WAIT)).toBe(true)
+  expect(postedEvents(harness).at(-1)).toMatchObject({
+    kind: "end",
+    reason: "error",
+    transcript: `/home/u/.claude/projects/p/session/subagents/agent-${AGENT}.jsonl`,
+  })
+})
+
+test("a session transcript of another shape names no agent transcript, and the memory stays bounded", () => {
+  rememberAgentTranscript("agent-other", "/home/u/session.log")
+  expect(roleMemory().transcripts.size).toBe(0)
+  for (let index = 0; index <= MAX_AGENT_TRANSCRIPTS; index += 1) {
+    rememberAgentTranscript(`agent-${index}`, "/home/u/session.jsonl")
+  }
+  expect(roleMemory().transcripts.size).toBe(MAX_AGENT_TRANSCRIPTS)
+  expect(roleMemory().transcripts.has("agent-0")).toBe(false)
 })

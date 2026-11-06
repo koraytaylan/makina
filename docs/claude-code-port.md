@@ -78,11 +78,18 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    the existing *load*: it adopts and auto-resumes runs. No new daemon is added,
    so the "runs, stops and resume" articles hold unchanged. The resume path
    absorbs the fact that stdio MCP background work does not survive exit.
-3. **Role sessions are headless Claude Code processes, not subagents.** The
-   subagent route fails the "child sessions never wake the parent" requirement:
-   each completion hands back to the main loop, a hook can only run for 10 s, and
-   `$.agent.spawn` ignores `cwd`. Each role session is therefore a `claude -p`
-   process that the engine starts through `src/claude/roleProcess.ts`:
+3. **Role sessions are background subagents of the session.** The engine decides
+   and the mod executes: it registers a content-addressed agent type, spawns, sends,
+   stops and lists (`src/claude/roleAgents.ts`, `src/claude/modRoles.ts`). The
+   companion `makina-guard` plugin places each agent in its checkout, since
+   `$.agent.spawn` takes no `cwd` and a spawner's own hooks are skipped for an agent it
+   spawned outside a live frame, and it drops the hand-backs and notifications that
+   would wake the main model. A role's later turns are sends in a window where its
+   type is offered; replies come back byte-exact from `$.session.messages`, in parts.
+
+   Until the process layer is deleted, `MAKINA_ROLE_RUNTIME=process` keeps the route
+   this decision first took: each role session is a `claude -p` process that the
+   engine starts through `src/claude/roleProcess.ts`:
 
    ```text
    claude -p --input-format stream-json --output-format stream-json --verbose
@@ -133,8 +140,13 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
      without `--bare` (that requires an API key). Roles show in the Makina
      dashboard pane and progress band, not in Claude Code's agent list.
 
-4. **Enforcement lives inside each role process.** The engine writes each role's
-   rules file (`rules.json`) and seals it with its SHA-256 in the role's
+4. **Enforcement lives on each role's agent type.** The type carries the PreToolUse
+   command hook (`src/claude/roleHook.ts`), so it holds with no mod loaded and past
+   an unload; `onFailure: "block"` and `|| exit 2` make every failure of the hook a
+   refusal. The hook finds its role by `agent_id` through a binding file holding the
+   rules' digest, and it refuses an agent with no binding, a stopped role and a role
+   whose engine is gone. Under `MAKINA_ROLE_RUNTIME=process` the engine instead
+   seals the rules file (`rules.json`) with its SHA-256 in the role's
    environment (`MAKINA_ROLE_RULES_SHA256`). The PreToolUse command hook
    (`src/claude/roleHook.ts`, passed through `--settings`) reads the file only when
    its digest matches, refuses any other content, and judges each call:
@@ -254,7 +266,10 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
    refuses, preserving "bind role sessions to the correct checkout before
    prompting". `environment` and `interrupt` stay required.
 6. **Two bridges.**
-   - **Role to engine.** The engine serves a loopback HTTP MCP endpoint
+   - **Role to engine.** A role agent calls `verify` over the main session's own
+     stdio server, and its hook stamps the role's credential on each call, which
+     the router binds to the role's session and a role lane admits. Only under
+     `MAKINA_ROLE_RUNTIME=process` the engine serves a loopback HTTP MCP endpoint
      (`127.0.0.1`, ephemeral port). Each role has its own bearer token and session
      id. A request needs the token and an `x-makina-session` header that names the
      token's role, so a token alone reaches nothing. The role's MCP config carries
@@ -316,9 +331,11 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
     | `ui.dialog.prompt` (base branch, concurrency) | a text field on the same panel, saved through the existing config editor |
     | `ui.toast` | `$.ui.toast` |
 
-11. **Stop maps onto process control.**
-    - A role stops through the engine's `control_request` interrupt; its process
-      stays usable.
+11. **Stop maps onto the host's task stop.**
+    - A role agent stops through `TaskStop`, and the engine confirms the stopped
+      status before it judges the checkout; the agent can be sent a later turn.
+      A role process (`MAKINA_ROLE_RUNTIME=process`) stops through the engine's
+      `control_request` interrupt; its process stays usable.
     - The supervisor's drain refuses every later start, then closes each role
       and resolves only once every close has settled. A role whose close fails
       stays tracked with its process, so the drain rejects and a later end or
@@ -330,13 +347,17 @@ Code owns its lifetime exactly as OpenCode owns the server plugin's.
       spawn through `spawnTrackedSession`. A stop interrupts the sessions a
       self-repair recorded, and unload interrupts any chat session a finish left
       live.
-    - Unload order: sessions dispose, the role runtime unbinds, roles drain while
-      the bridge still serves them, then the bridge and the queue close.
+    - Unload order: the role agents' stop markers, then sessions dispose, the role
+      runtime unbinds, role processes drain while the bridge still serves them,
+      then the bridge and the queue close. A `/reload-plugins` takes the mod first
+      and gives the engine about half a second, so only the markers reach a role
+      for certain; the next load stops and confirms what is left before it adopts
+      a run.
 
 12. **Concurrency respects the host cap.** Claude Code runs at most
     `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` (default 20) subagents. Config
-    validation refuses a `concurrency` above it, rather than letting spawns
-    queue silently.
+    validation refuses a `concurrency` above it, and a spawn at the ceiling, which
+    the host refuses at once, waits in order in the engine, for at most 30 minutes.
 
 ### Packaging
 
@@ -500,6 +521,28 @@ Open items, each with the blocker that keeps it open. None waives a Safety artic
    `echo hello-probe` through `--safe-mode --settings '{PreToolUse Bash hook: exit 2}'`
    and the hook's marker never fired, so it would remove role enforcement. Blocker:
    Claude Code platform.
+
+8. **Reload residue.** `/reload-plugins` takes the mod first and gives a restarted
+   engine about half a second, so it cannot stop a role agent. The unload writes
+   each role's stop marker, which refuses all its tools, and the next load stops and
+   confirms the agents before it adopts a run. A command already running ends at that
+   stop or at its 600 s bound, inside its sandbox. Blocker: Claude Code platform.
+9. **Other plugins on role agents.** A role agent runs in the session, so the
+   `--strict-mcp-config` isolation of a role process is gone: other plugins' hooks run
+   on its tool calls, and a `tool.check` that answers allow overrides a role's
+   PreToolUse deny. Blocker: Claude Code platform.
+10. **Silent provider connection.** A connection that stays silent keeps an agent
+    `running`; only the four-hour role turn limit bounds it. Blocker: Claude Code
+    platform.
+11. **Provider status of a failed turn.** `turn.complete` carries no status and
+    transcript rows carry it in prose, so the engine reads `apiErrorStatus` from the
+    agent's transcript, a record no contract promises, at a path derived from the
+    session transcript `classic.SubagentStart` names, since `classic.SubagentStop` does
+    not fire on a failed turn. What it cannot prove fails the turn as permanent.
+    Blocker: Claude Code mod API.
+12. **Lines typed into a viewed role.** A line typed into a running agent raises no
+    plugin event and lands in its turn, so the engine cannot record it; only a turn
+    with no admission is recorded as a foreign admission. Blocker: Claude Code mod API.
 
 The mod's commands, reports and stop surfaces, the dashboard pane, the progress
 band and the settings panel are built on this engine; the README's Claude Code

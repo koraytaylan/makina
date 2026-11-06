@@ -27,7 +27,7 @@ import { protectedRolePaths, protectedStateRolePaths } from "./roleSettings.ts"
  * derives the scope from the same variables, which the rules file records: the scrubbed host environment under the
  * role's own. A role with no confinement can write only its checkout.
  */
-async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
+async function linkCheckOf(spec: Omit<RoleSpec, "bridge">): Promise<LinkCheck> {
   const protectedPaths = protectedRolePaths(spec)
   const stateTrees = protectedStateRolePaths(spec)
   const hostCheckoutTrees = await Promise.all(
@@ -73,7 +73,10 @@ async function linkCheckOf(spec: RoleSpec): Promise<LinkCheck> {
  * state or for its plugin code, or a file of role state has a name the check cannot see (roleHardLinks.ts). The check
  * reads only the trees, so a refused start writes nothing.
  */
-async function requireSafeWritableTrees(spec: RoleSpec, signal: AbortSignal): Promise<void> {
+async function requireSafeWritableTrees(
+  spec: Omit<RoleSpec, "bridge">,
+  signal: AbortSignal,
+): Promise<void> {
   const check = await linkCheckOf(spec)
   const home = await canonicalPath(spec.env.HOME || homedir())
   const refusal = writableTreeRefusal(check, home) ?? (await hardLinkRefusal(check, signal))

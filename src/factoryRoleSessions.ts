@@ -130,11 +130,19 @@ type TrackedSessionDeps = Pick<FactoryDeps, "api" | "trackSession" | "untrackSes
  * its current plan's declared toolchains in its shell unless the spawn names its own.
  */
 async function spawnTrackedSession(
-  deps: TrackedSessionDeps & { plan?: Pick<Plan, "toolchains"> },
+  deps: TrackedSessionDeps & { plan?: Pick<Plan, "toolchains"> & Partial<Pick<Plan, "slug">> } & {
+    drivenTask?: string
+  },
   options: SpawnOptions,
 ): Promise<string> {
   const toolchains = options.toolchains ?? deps.plan?.toolchains
-  const id = await spawnSession(deps.api, { ...options, toolchains })
+  const plan = deps.plan?.slug
+  const task = deps.drivenTask
+  const id = await spawnSession(deps.api, {
+    ...options,
+    toolchains,
+    ...(plan !== undefined && task !== undefined && { task: { plan, task } }),
+  })
   deps.trackSession?.(id)
   return id
 }

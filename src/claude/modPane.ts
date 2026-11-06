@@ -8,13 +8,20 @@
 import { PRODUCT_NAME, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { plainCauseText } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { ignoreRejection } from "../noop.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { DEFAULT_PANE_COLUMNS, dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { reportedText } from "./modLoopDelivery.ts"
 import { drawSettingsPane, settingsCommandReply } from "./modSettings.ts"
 import { engineCommandOutcome, logDebug, toastText } from "./modSupport.ts"
 import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
-import { PANE_ID, PANE_REQUEST_ARGUMENT, PANE_TITLE, parsePaneModel } from "./paneModel.ts"
+import {
+  PANE_ID,
+  PANE_REQUEST_ARGUMENT,
+  PANE_TITLE,
+  type PaneTask,
+  parsePaneModel,
+} from "./paneModel.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
 /** Registry name of the pane state the dashboard render hook draws, shared by the command and the refresh tick. */
@@ -166,6 +173,27 @@ function advancePaneSpinner(): void {
   paneHolder().frame += 1
 }
 
+/** Puts a task's agent in the main view, in answer to the person's press; a refusal is told as a toast naming the task. */
+function openTaskAgent($: ModHookContext, task: PaneTask): void {
+  const { agentId, id } = task
+  if (agentId === undefined) {
+    return
+  }
+  const refused = (reason: string): void => {
+    $.ui.toast(toastText(`${PRODUCT_NAME}: the agent of task ${id} did not open: ${reason}`))
+  }
+  ignoreRejection(
+    $.ui.view({ agentId }).then(
+      ({ deny }) => {
+        if (deny !== undefined) {
+          refused(deny)
+        }
+      },
+      (error: unknown) => refused(plainCauseText(error)),
+    ),
+  )
+}
+
 /** The pane body's width in cells as the surface reports it, or the default width when it does not. */
 function paneColumns(e: ModUiRender): number {
   const columns = e.props?.bodyColumns
@@ -189,7 +217,11 @@ function registerDashboardPane(on: ModOn): void {
     }
     const { state, frame } = paneHolder()
     return Promise.resolve(
-      dashboardPaneTree($.ui.resolve(e), state, { frame, columns: paneColumns(e) }),
+      dashboardPaneTree($.ui.resolve(e), state, {
+        frame,
+        columns: paneColumns(e),
+        openAgent: (task) => openTaskAgent($, task),
+      }),
     )
   })
 }
@@ -198,6 +230,7 @@ export {
   advancePaneSpinner,
   DASHBOARD_PANE_OPENED_TEXT,
   openDashboardPane,
+  openTaskAgent,
   PANE_UNREADABLE_TEXT,
   paneCommandReply,
   refreshOpenPane,

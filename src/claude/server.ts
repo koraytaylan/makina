@@ -1,8 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Stdio entry of the Claude Code engine, the command the plugin manifest's `mcpServers` runs for each
- * session. It issues this process's bridge token, starts the role bridge, then serves MCP over stdin
- * and stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the
+ * session. It issues this process's bridge token, then serves MCP over stdin and stdout until input ends or a stop signal (SIGINT, SIGTERM, SIGHUP) arrives; both end in the
  * lifecycle's one unload, and a repeated stop signal forces the exit once a bounded drain elapses.
  */
 
@@ -19,7 +18,7 @@ import {
 } from "./bridgeTokenFile.ts"
 import type { ClaudeEngineConfig } from "./contract.ts"
 import { createClaudeHost } from "./host.ts"
-import { startClaudeServer } from "./lifecycle.ts"
+import { type ClaudeServerDeps, startClaudeServer } from "./lifecycle.ts"
 import { frameChunks } from "./mcpMessages.ts"
 import { serveMcp } from "./mcpServe.ts"
 import { roleStateRoot } from "./roleAgentBinding.ts"
@@ -27,6 +26,7 @@ import { createRoleBridge } from "./roleBridge.ts"
 import { createRoleProcessFactory } from "./roleProcess.ts"
 import { createRoleSupervisor } from "./roleProcesses.ts"
 import { killOwnedRoleGroups } from "./roleProcessRegistry.ts"
+import { rolesRunAsProcesses } from "./roleRuntimeSetting.ts"
 import { roleFlags } from "./roleSettings.ts"
 import { ROLE_CLOSE_GRACE_MS } from "./sessionRoleProcess.ts"
 
@@ -111,6 +111,21 @@ async function serveSession(credentialRoot: string): Promise<void> {
   }
 }
 
+/** How this engine runs its roles: as subagents, unless the revert setting puts them back on processes. */
+function roleDeps(): Pick<ClaudeServerDeps, "agentRoles" | "createRoleBridge" | "roles"> {
+  if (!rolesRunAsProcesses()) {
+    return { agentRoles: {} }
+  }
+  return {
+    createRoleBridge,
+    roles: createRoleSupervisor({
+      createProcess: createRoleProcessFactory(roleFlags),
+      executable: ROLE_EXECUTABLE,
+      graceMs: ROLE_CLOSE_GRACE_MS,
+    }),
+  }
+}
+
 /** Starts the lifecycle with `credential` and serves stdio until input ends or `stop` aborts. */
 async function serveWithCredential(
   projectDir: string,
@@ -124,12 +139,7 @@ async function serveWithCredential(
     serve: serveMcp,
     roleStateRoot: stateRoot,
     credentialPath: credential.path,
-    createRoleBridge,
-    roles: createRoleSupervisor({
-      createProcess: createRoleProcessFactory(roleFlags),
-      executable: ROLE_EXECUTABLE,
-      graceMs: ROLE_CLOSE_GRACE_MS,
-    }),
+    ...roleDeps(),
   })
   // A closed reader makes stdout emit 'error' as well as failing the write callback. Both report to
   // the latest write's failure callback, so neither escapes as an uncaught exception.

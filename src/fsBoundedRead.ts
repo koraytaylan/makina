@@ -65,4 +65,37 @@ async function readBoundedStateFile(path: string, maxBytes: number): Promise<str
   return bytes?.toString("utf8")
 }
 
-export { BOUNDED_READ_FLAGS, readBoundedStateBytes, readBoundedStateFile, readToLimit }
+/**
+ * The last `maxBytes` bytes of a host state file as UTF-8 text, for a record too long to read whole: undefined when
+ * the file is missing, a refusal when the path is not a regular file, and never a link followed. The text may begin
+ * inside a line, and inside a character.
+ */
+async function readStateFileTail(path: string, maxBytes: number): Promise<string | undefined> {
+  const handle = await unlessMissing(open(path, BOUNDED_READ_FLAGS))
+  if (handle === undefined) {
+    return undefined
+  }
+  let text: string
+  try {
+    const stat = await handle.stat()
+    if (!stat.isFile()) {
+      throw new Error(asRefusal(`${path} is not a regular file`))
+    }
+    const start = Math.max(stat.size - maxBytes, 0)
+    const buffer = Buffer.alloc(Math.min(stat.size, maxBytes))
+    const { bytesRead } = await handle.read(buffer, 0, buffer.length, start)
+    text = buffer.subarray(0, bytesRead).toString("utf8")
+  } catch (error) {
+    return failAfterCleanup(error, [() => handle.close()], `reading ${path}`)
+  }
+  await handle.close()
+  return text
+}
+
+export {
+  BOUNDED_READ_FLAGS,
+  readBoundedStateBytes,
+  readBoundedStateFile,
+  readStateFileTail,
+  readToLimit,
+}

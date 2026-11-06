@@ -44,6 +44,7 @@ function guardContext(files: Readonly<Record<string, string>> = {}) {
     env: { get: (name: string) => Promise.resolve(stateVariables[name]) },
     clock: {},
     session: {},
+    ui: {},
     fs: {
       exists: (path: string) => Promise.resolve(Object.hasOwn(files, path)),
       read: (path: string) => {

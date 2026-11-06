@@ -2,7 +2,7 @@
  * Binds the host-neutral core (`startMakina`) to the Claude Code engine: the
  * session directory, the `<model>#<effort>` model grammar, the tool and command
  * registrations the MCP server serves, and the session adapter that drives role
- * sessions through their processes and the bridge.
+ * sessions.
  */
 
 import { isAbsolute } from "node:path"
@@ -20,7 +20,7 @@ import {
 } from "./contract.ts"
 import { bindDirectWorkflows } from "./directBinding.ts"
 import { DIRECT_COMMAND_NAMES } from "./directCommands.ts"
-import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcessAdmission.ts"
+import { roleCeiling } from "./roleRuntimeSetting.ts"
 import { recordTaskStage } from "./runBoard.ts"
 import { createClaudeSessionApi } from "./sessionApi.ts"
 import { CLAUDE_MODEL_GRAMMAR } from "./sessionModel.ts"
@@ -127,8 +127,8 @@ function engineHostParts(
     drivesStages: true,
     onTaskStage: recordTaskStage,
     stopPlanDescription: CLAUDE_STOP_PLAN_DESCRIPTION,
-    // Each role runs as a headless Claude Code process; config refuses a concurrency the host cannot start.
-    concurrencyCeiling: MAX_CONCURRENT_ROLE_PROCESSES,
+    // Each role takes a slot of the host's subagent limit; config refuses a concurrency the host cannot start.
+    concurrencyCeiling: roleCeiling(),
     modelExists: claudeModelLookup,
     // The plan, implement and repair command runs start their workflows through this binding.
     bindDirectWorkflows,
