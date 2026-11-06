@@ -14,6 +14,18 @@ const MAX_RUN_EVENT_CHARACTERS = 500
 /** The registry name the ring lives under. */
 const RUN_EVENTS_REGISTRY_NAME = "claude-run-events"
 
+/** A session id as a role's start notice names it, with its brackets and the space before them. */
+const ROLE_SESSION_ID =
+  / ?[([]?\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b[)\]]?/gu
+
+/** Events the pane does not list, as {@link readableEvent} says. */
+const UNREADABLE_EVENTS: readonly RegExp[] = [
+  /^A role finished\.$/u,
+  /^Task \S+: [a-z]+\.$/u,
+  /^Integration gates \d+\/\d+ — true \(/u,
+  /^[{[]/u,
+]
+
 interface RunEventRing {
   readonly events: string[]
 }
@@ -22,10 +34,30 @@ function runEventRing(): RunEventRing {
   return reloadSafeRegistry<RunEventRing>(RUN_EVENTS_REGISTRY_NAME, () => ({ events: [] }))
 }
 
-/** Records one run event, excerpted to its bound, dropping the oldest once the ring holds MAX_RUN_EVENTS. */
+/**
+ * An event as a person reads it, or undefined when it tells them nothing: a card already shows a
+ * task's stage and a role's end, a gate that is the shell's `true` proves nothing, a role's reply
+ * is no event, and a session id means nothing to them.
+ */
+function readableEvent(text: string): string | undefined {
+  const shown = text.replace(ROLE_SESSION_ID, "").trim()
+  if (shown === "" || UNREADABLE_EVENTS.some((pattern) => pattern.test(shown))) {
+    return undefined
+  }
+  return shown
+}
+
+/**
+ * Records one run event a person would read, excerpted to its bound, dropping the oldest once the
+ * ring holds MAX_RUN_EVENTS.
+ */
 function recordRunEvent(text: string): void {
+  const shown = readableEvent(text)
+  if (shown === undefined) {
+    return
+  }
   const { events } = runEventRing()
-  events.push(excerpt(text, MAX_RUN_EVENT_CHARACTERS))
+  events.push(excerpt(shown, MAX_RUN_EVENT_CHARACTERS))
   events.splice(0, Math.max(0, events.length - MAX_RUN_EVENTS))
 }
 
@@ -38,6 +70,7 @@ export {
   MAX_RUN_EVENT_CHARACTERS,
   MAX_RUN_EVENTS,
   RUN_EVENTS_REGISTRY_NAME,
+  readableEvent,
   recentRunEvents,
   recordRunEvent,
 }

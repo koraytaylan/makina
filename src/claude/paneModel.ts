@@ -32,7 +32,7 @@ const MAX_PANE_TASK_ROWS = 16
  * Most characters one line of the pane keeps, the header and a task title included. The pane text is
  * well formed before it is encoded, so a lone surrogate cannot expand to six characters under JSON.
  */
-const PANE_TEXT_CHARACTERS = 80
+const PANE_TEXT_CHARACTERS = 160
 
 /** Most characters of a task row's short fields: its id, stage, model, clocks and token total. */
 const PANE_FIELD_CHARACTERS = 32

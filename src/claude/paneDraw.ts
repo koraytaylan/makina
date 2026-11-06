@@ -70,7 +70,7 @@ const STAGE_COLORS: Readonly<Record<string, string>> = {
   amend: "remember",
   gates: "planMode",
   review: "autoAccept",
-  land: "permission",
+  land: "warning",
   teardown: "success",
 }
 
@@ -94,17 +94,14 @@ const TASK_GROUPS: readonly {
   { title: "DONE", row: "finished", statuses: ["done", "failed", "stopped"] },
 ]
 
-/** The statuses the bar fills, in the order of its runs: finished work first, then work under way. */
-const BAR_STATUSES: readonly PaneTaskStatus[] = [
-  "done",
-  "failed",
-  "stopped",
-  "in_review",
-  "in_progress",
-]
+/** The statuses the bar fills, in the order of its runs: only finished work, as the band counts it. */
+const BAR_STATUSES: readonly PaneTaskStatus[] = ["done", "failed", "stopped"]
 
-/** The order the tally under the bar lists the statuses in: the bar's own, then the work still to do. */
-const TALLY_ORDER: readonly PaneTaskStatus[] = [...BAR_STATUSES, "todo", "unknown"]
+/**
+ * The order the tally under the bar lists the statuses in: the bar's own, then the work under way
+ * and still to do. A task in review is running, as the RUNNING group lists it.
+ */
+const TALLY_ORDER: readonly PaneTaskStatus[] = [...BAR_STATUSES, "in_progress", "todo", "unknown"]
 
 /** One run of the progress bar: how many cells it spans, its color, and whether it is the empty rest. */
 interface BarSegment {
@@ -173,6 +170,14 @@ function tasksWith(rows: readonly PaneTask[], statuses: readonly PaneTaskStatus[
 /** How many tasks the tally counts in all. */
 function tallyTotal(tally: PaneTally): number {
   return Object.values(tally).reduce((sum, count) => sum + count, 0)
+}
+
+/** How many tasks the tally line shows under `status`, which counts a task in review as running. */
+function tallyCount(tally: PaneTally, status: PaneTaskStatus): number {
+  if (status === IN_PROGRESS_KEY) {
+    return tally[IN_PROGRESS_KEY] + tally[IN_REVIEW_KEY]
+  }
+  return tally[status]
 }
 
 /** The bar's counter and percentage: done tasks of all, and that share rounded, or a dash with none. */
@@ -258,6 +263,7 @@ export {
   TALLY_ORDER,
   TASK_GROUPS,
   TASK_STYLES,
+  tallyCount,
   tallyTotal,
   tasksWith,
   truncate,

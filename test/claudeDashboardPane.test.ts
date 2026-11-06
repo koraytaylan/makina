@@ -118,7 +118,7 @@ test("a live run's tasks are rows with their stage, run time and spend, running 
       id: "T4",
       title: "Running",
       stage: "develop",
-      elapsed: "1m 05s",
+      elapsed: "1m 5s",
       tokens: "1.5k tok",
     },
     { status: "in_review", id: "T5", title: "Reviewing" },

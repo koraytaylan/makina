@@ -28,6 +28,7 @@ import {
   TASK_GROUPS,
   TASK_STYLES,
   type TaskRowKind,
+  tallyCount,
   tallyTotal,
   tasksWith,
   truncate,
@@ -236,12 +237,14 @@ function progressRows(elements: ModElements, model: PaneModel, columns: number):
       </Text>
     )
   })
-  const tally = TALLY_ORDER.filter((status) => model.tally[status] > 0).map((status) => (
-    <Text color={TASK_STYLES[status].color}>
-      {`${TASK_STYLES[status].icon} ${model.tally[status]} `}
-      <Text dimColor={true}>{TASK_STYLES[status].label}</Text>
-    </Text>
-  ))
+  const tally = TALLY_ORDER.filter((status) => tallyCount(model.tally, status) > 0).map(
+    (status) => (
+      <Text color={TASK_STYLES[status].color}>
+        {`${TASK_STYLES[status].icon} ${tallyCount(model.tally, status)} `}
+        <Text dimColor={true}>{TASK_STYLES[status].label}</Text>
+      </Text>
+    ),
+  )
   return (
     <Box flexDirection="column" marginTop={1}>
       <Box flexDirection="row">
@@ -326,7 +329,8 @@ function dashboardPaneTree(
     ...textSection(elements, "PLANS", state.plans),
     ...textSection(elements, "RECENT", state.events),
   )
-  const pressable = state.tasks.rows.some((task) => task.agentId !== undefined)
+  const running = tasksWith(state.tasks.rows, ["in_progress", "in_review"])
+  const pressable = running.some((task) => task.agentId !== undefined)
   return (
     <Box flexDirection="column">
       {nodes}

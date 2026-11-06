@@ -8,7 +8,7 @@
 import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
 import { printableStart } from "../excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
-import { formatClock } from "../progress.ts"
+import { formatDuration } from "../progress.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import {
   PANE_FIELD_CHARACTERS,
@@ -60,7 +60,7 @@ function statusOf({ task, card }: LiveTask): PaneTaskStatus {
 /** A card's fields on a task row: its stage clock, why the stage runs, and the role's model. */
 function cardFields(card: TaskCard): Partial<PaneTask> {
   return {
-    stageElapsed: paneText(formatClock(card.stageElapsedMs), PANE_FIELD_CHARACTERS),
+    stageElapsed: paneText(formatDuration(card.stageElapsedMs), PANE_FIELD_CHARACTERS),
     ...(card.agentId !== undefined && { agentId: card.agentId }),
     ...(card.note !== undefined && { note: paneText(card.note) }),
     ...(card.model !== undefined && {
@@ -82,7 +82,7 @@ function taskRow(entry: LiveTask): PaneTask {
     row.stage = paneText(stage, PANE_FIELD_CHARACTERS)
   }
   if (task.elapsedMs !== undefined) {
-    row.elapsed = paneText(formatClock(task.elapsedMs), PANE_FIELD_CHARACTERS)
+    row.elapsed = paneText(formatDuration(task.elapsedMs), PANE_FIELD_CHARACTERS)
   }
   if (task.tokens !== undefined) {
     row.tokens = paneText(formatTokenTotal(task.tokens), PANE_FIELD_CHARACTERS)

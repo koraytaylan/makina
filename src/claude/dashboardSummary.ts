@@ -64,12 +64,24 @@ function runParts(plan: DashboardPlan): string[] {
   return parts
 }
 
+/**
+ * A plan's name, its title when that says more than the slug, and its status, which a live run's
+ * parts state better than a packet that still reads to do.
+ */
+function planHead(plan: DashboardPlan): string {
+  let name = plan.slug
+  if (plan.title !== plan.slug) {
+    name = `${plan.slug} (${excerpt(plan.title, MAX_PLAN_TITLE_CHARACTERS)})`
+  }
+  if (executionMayBeLive(plan.execution)) {
+    return name
+  }
+  return `${name}: ${plan.status}`
+}
+
 /** The separated parts of one plan's summary line, before the line is bounded. */
 function planParts(plan: DashboardPlan): string[] {
-  const parts = [
-    `${plan.slug} (${excerpt(plan.title, MAX_PLAN_TITLE_CHARACTERS)}): ${plan.status}`,
-    ...runParts(plan),
-  ]
+  const parts = [planHead(plan), ...runParts(plan)]
   const cause = runReason(plan.lockError, plan.checkpoint)
   if (cause !== undefined && CAUSE_LABELS.has(plan.execution)) {
     parts.push(truncateReason(cause))

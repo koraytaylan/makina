@@ -150,6 +150,24 @@ function planningActive(planning?: DirectPlanningPhase): boolean {
   return planning !== undefined && planning.phase !== "ready"
 }
 
+/** The line under the header: a failure at rest says so, where the summary would read idle. */
+function headerText(
+  plans: readonly DashboardPlan[],
+  state: PaneRunState,
+  planning: boolean,
+): string {
+  if (state !== "error") {
+    return summaryHeader(plans, planning)
+  }
+  const failed = plans.filter(failedAtRest).length
+  return `${countOf(failed, "plan")} failed; no run is live; ${countOf(plans.length, "plan")}.`
+}
+
+/** Whether a plan with no live run ended failed, or its state cannot be read. */
+function failedAtRest(plan: DashboardPlan): boolean {
+  return plan.execution === "failed" || plan.checkpointError !== undefined
+}
+
 /** The state the header names; planning under way or one run still working outweighs a stop. */
 function paneRunState(
   plans: readonly DashboardPlan[],
@@ -162,7 +180,7 @@ function paneRunState(
   if (live.length > 0) {
     return "stopping"
   }
-  if (plans.some((plan) => plan.execution === "failed" || plan.checkpointError !== undefined)) {
+  if (plans.some(failedAtRest)) {
     return "error"
   }
   return "idle"
@@ -209,16 +227,23 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
   const live = plans.filter((plan) => executionMayBeLive(plan.execution))
   const tasks = liveTasks(live, extras.board)
   const events = [...(extras.events ?? [])].reverse().map((event) => paneText(event))
+  const state = paneRunState(plans, live, extras.planning)
   const fixed = {
-    header: paneText(summaryHeader(plans, planningActive(extras.planning))),
-    state: paneRunState(plans, live, extras.planning),
+    header: paneText(headerText(plans, state, planningActive(extras.planning))),
+    state,
     tally: tallyOf(tasks),
+  }
+  // A live run has its own row above, and a checkout with plans is not one with none.
+  const atRest = plans.filter((plan) => !executionMayBeLive(plan.execution))
+  let noPlans: string | undefined = NO_PLANS_TEXT
+  if (plans.length > 0) {
+    noPlans = undefined
   }
   return fittedModel(fixed, {
     runs: draft(live.map(runRow), MAX_PANE_ROWS, undefined, summaryOverflow("run")),
     planning: draft(planningRows(plans, extras.planning), MAX_PANE_ROWS, undefined, moreOverflow),
     tasks: draft(rankedRows(tasks), MAX_PANE_TASK_ROWS, undefined, moreOverflow),
-    plans: draft(plans.map(planRow), MAX_PANE_ROWS, NO_PLANS_TEXT, summaryOverflow("plan")),
+    plans: draft(atRest.map(planRow), MAX_PANE_ROWS, noPlans, summaryOverflow("plan")),
     events: draft(events, MAX_PANE_ROWS, undefined, moreOverflow),
   })
 }

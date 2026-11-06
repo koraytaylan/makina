@@ -51,9 +51,8 @@ test("an empty checkout draws the idle header, the no-plans text under PLANS and
 
 /** The progress bar, counter and tally a 40-column pane draws for one done, one running and one waiting task. */
 const LIVE_BAR_AND_TALLY = [
-  "███████████",
   "██████████",
-  "░░░░░░░░░░",
+  "░░░░░░░░░░░░░░░░░░░░░",
   " 1/3",
   " 33%",
   "✓ 1 ",
@@ -75,9 +74,6 @@ const LIVE_REST = [
   "T1",
   " Done",
   "",
-  "PLANS ",
-  "1",
-  "· 0001-add-widget (Add widget): Pending; run running; progress 0/1 tasks",
   "RECENT ",
   "1",
   "· T3 started",
@@ -151,14 +147,17 @@ test("a narrow pane cuts a task's title to the room its id and details leave", (
 })
 
 test("rows past the cap draw the overflow line under the plans and after the run rows", () => {
-  const plans = Array.from({ length: MAX_PANE_ROWS + 1 }, (_, index) =>
-    numberedPlan(index + 1, { execution: "running" }),
+  const plans = Array.from({ length: MAX_PANE_ROWS + 1 }, (_, index) => numberedPlan(index + 1))
+  const live = plans.map((plan) => ({ ...plan, execution: "running" as const }))
+  const drawn = drawnText(
+    dashboardPaneTree(RECORDING_ELEMENTS, dashboardPaneModel([...plans, ...live])),
   )
-  const drawn = drawnText(dashboardPaneTree(RECORDING_ELEMENTS, dashboardPaneModel(plans)))
   const pointer = `/${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`
   const plansAt = drawn.indexOf("PLANS ")
   expect(drawn.slice(plansAt + 2, plansAt + 2 + MAX_PANE_ROWS)).toEqual(
-    Array.from({ length: MAX_PANE_ROWS }, (_, index) => numberedPlanRow(index + 1)),
+    Array.from({ length: MAX_PANE_ROWS }, (_, index) =>
+      numberedPlanRow(index + 1).replace("run running", "run not started"),
+    ),
   )
   expect(drawn[plansAt + 2 + MAX_PANE_ROWS]).toBe(`1 plan not shown; ${pointer}`)
   expect(drawn).toContain(`1 run not shown; ${pointer}`)

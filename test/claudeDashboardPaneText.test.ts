@@ -5,11 +5,11 @@ import { PANE_TEXT_CHARACTERS } from "../src/claude/paneModel.ts"
 import { dashboardTask, numberedPlan, planFixture } from "./claudeDashboardPaneFixtures.ts"
 
 /** The length of the over-long title the cut test builds. */
-const LONG_TEXT_LENGTH = 400
+const LONG_TEXT_LENGTH = 800
 
 test("a row over the bound keeps its start and ends in a cut mark, never a middle omission", () => {
   const title = `Start of the title ${"w".repeat(LONG_TEXT_LENGTH)} end of the title`
-  const [row] = dashboardPaneModel([planFixture({ title })]).plans.rows
+  const [row] = dashboardPaneModel([planFixture()], { events: [title] }).events.rows
   expect(row).toHaveLength(PANE_TEXT_CHARACTERS)
   expect(row).toContain("Start of the title")
   expect(row).not.toContain("end of the title")

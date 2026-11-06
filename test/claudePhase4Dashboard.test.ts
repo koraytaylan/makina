@@ -19,7 +19,7 @@ const BASE_OID = "c".repeat(OID_LENGTH)
 const RUN_SPAN_MS = 90_000
 /** The shape of a plan line with no run, and of one with a live run; the plan's own status text is not matched. */
 const IDLE_PLAN_LINE = /; run not started; progress 0\/1 tasks$/u
-const RUNNING_PLAN_LINE = /^0001-add-widget \(Add widget\): .+; run running; progress 0\/1 tasks/u
+const RUNNING_PLAN_LINE = /^0001-add-widget \(Add widget\); run running; progress 0\/1 tasks/u
 /** The run time a live run's line ends with, a minute and some seconds into the run. */
 const ELAPSED_SUFFIX = /; elapsed 1m \d+s$/u
 /** Mode that denies every read of a plan document, and the mode that restores it. */

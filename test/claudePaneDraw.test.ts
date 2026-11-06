@@ -11,6 +11,7 @@ import {
   TALLY_ORDER,
   TASK_GROUPS,
   TASK_STYLES,
+  tallyCount,
   tallyTotal,
   tasksWith,
   truncate,
@@ -46,6 +47,9 @@ const TRACK_CELLS = 6
 /** The bar widths the arithmetic tests lay out. */
 const BAR_WIDTH = 10
 const NARROW_BAR = 3
+
+/** Two tasks running and one in review. */
+const RUNNING_WITH_REVIEW = 3
 
 test("the spinner cycles through its frames for any refresh count, negative included", () => {
   expect(spinnerFrame(0)).toBe(SPINNER[0])
@@ -106,19 +110,29 @@ test("the bar's runs span each status's share of the width and always sum to it"
   )
   expect(segments).toEqual([
     { cells: DONE_COUNT, color: "success", empty: false },
-    { cells: RUNNING_COUNT, color: "suggestion", empty: false },
-    { cells: TODO_COUNT, color: "subtle", empty: true },
+    { cells: RUNNING_COUNT + TODO_COUNT, color: "subtle", empty: true },
   ])
   const all = progressBar(
     tally([
       ["done", 1],
       ["failed", 1],
-      ["in_review", 1],
+      ["stopped", 1],
     ]),
     BAR_WIDTH,
   )
   expect(all.reduce((sum, segment) => sum + segment.cells, 0)).toBe(BAR_WIDTH)
   expect(all.every((segment) => !segment.empty)).toBe(true)
+})
+
+test("work under way leaves the bar empty, as the band's count does, and the tally counts review as running", () => {
+  const working = tally([
+    ["in_progress", 2],
+    ["in_review", 1],
+  ])
+  expect(progressBar(working, BAR_WIDTH)).toEqual([
+    { cells: BAR_WIDTH, color: "subtle", empty: true },
+  ])
+  expect(tallyCount(working, "in_progress")).toBe(RUNNING_WITH_REVIEW)
 })
 
 test("a status with tasks keeps a cell while an empty cell is left, so it never vanishes from the bar", () => {
@@ -142,7 +156,7 @@ test("each stage has the card color the table gives it, and an unknown stage dra
     ["amend", "remember"],
     ["gates", "planMode"],
     ["review", "autoAccept"],
-    ["land", "permission"],
+    ["land", "warning"],
     ["teardown", "success"],
     ["mystery", "text"],
   ] as const
@@ -168,7 +182,7 @@ test("a track has six cells: done ones green, the current one in its stage's col
     ],
     [["gates", "planMode"]],
     [["review", "autoAccept"]],
-    [["land", "permission"]],
+    [["land", "warning"]],
     [["teardown", "success"]],
   ].flatMap((stages, done) => stages.map(([stage, color]) => ({ stage, done, color })))
   for (const { stage, done, color } of cellsAt) {
