@@ -32,6 +32,7 @@ import {
   taskStage,
   taskTurnOptions,
 } from "./taskRunState.ts"
+import { reportTaskStage } from "./taskStages.ts"
 import { TransientError } from "./transientError.ts"
 import { DEFAULT_FINDING_SEVERITY, type Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
@@ -97,16 +98,17 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   }
   tstate.stage = "review"
   await saveCheckpoint(root, checkpoint)
-  await taskStage(deps, "review")
+  const stage = reviewStageDetail(context)
+  await taskStage(deps, "review", stage)
   const review = await taskReviewDiff(worktree, {
     planBranch: checkpoint.planBranch,
     planPath: plan.relPath,
   })
   const { diff, head: reviewedHead } = review
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
-  const model = resolvedRoleModel(config, "reviewer")
+  const { model } = stage
   log(
-    `task ${task.id}: review round ${tstate.reviewAttempts + 1} — a fresh read-only subagent on ${model} judges the diff`,
+    `task ${task.id}: review ${stage.note} — a fresh read-only subagent on ${model} judges the diff`,
   )
   const packet = `${taskReviewPacket(context, diff, instructions)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
   const reviewerSessionId = await spawnTrackedSession(deps, {
@@ -192,18 +194,30 @@ async function assertReadOnlyReview(worktree: string, pinned: CheckoutState): Pr
   }
 }
 
+/** What a review's stage reports say: its round and the reviewer's model. */
+function reviewStageDetail({ deps, tstate }: TaskRunContext) {
+  return {
+    note: `round ${tstate.reviewAttempts + 1}`,
+    model: resolvedRoleModel(deps.config, "reviewer"),
+  }
+}
+
 function taskReviewVerdict(
   context: TaskRunContext,
   sessionId: string,
   packet: string,
 ): Promise<Verdict | null> {
-  const { deps } = context
+  const { deps, task } = context
   return promptVerdictWithFormatRetry(deps.api, sessionId, {
     packet,
     retryPacket: verdictRetryPacket(),
     options: taskTurnOptions(deps),
     parse: parseVerdict,
     announce: (verdict) => announceTaskVerdict(context, sessionId, verdict),
+    onFormatRetry: () => {
+      const stage = reviewStageDetail(context)
+      reportTaskStage(deps, task.id, "review", { ...stage, note: `${stage.note} · fmt` })
+    },
   })
 }
 

@@ -15,6 +15,7 @@ import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { resolveTaskConflict } from "./taskConflict.ts"
 import { type TaskLandingRun, taskStage } from "./taskRunState.ts"
+import { reportTaskStage } from "./taskStages.ts"
 
 /**
  * Plan-branch landing attempts one task may spend, persisted as `mergeAttempts`
@@ -161,12 +162,12 @@ async function finishTaskLanding(
 }
 
 /**
- * Remove a landed task's checkout, branch and gate build output. Each step is
- * attempted on its own, in order, and every failure is logged, never thrown:
- * the landing record and checkpoint are already durable, so a cleanup failure
- * can only leave named leftovers, which are pruned when the plan lands. A
- * resume runs it for a landing it adopts from the crash window before the
- * landing's checkpoint save.
+ * Remove a landed task's checkout, branch and gate build output, the task's
+ * scripted teardown. Each step is attempted on its own, in order, and every
+ * failure is logged and named in a stage report, never thrown: the landing
+ * record and checkpoint are already durable, so a cleanup failure can only leave
+ * named leftovers, which are pruned when the plan lands. A resume runs it for a
+ * landing it adopts from the crash window before the landing's checkpoint save.
  */
 async function cleanUpLandedTask(
   deps: FactoryDeps,
@@ -175,6 +176,7 @@ async function cleanUpLandedTask(
   const { root, log } = deps
   const { checkpoint, task } = options
   const { branch: taskBranch, worktree } = checkpoint.tasks[task.id]
+  reportTaskStage(deps, task.id, "teardown")
   const steps: CleanupStep[] = [
     [
       "checkout removal",
@@ -184,9 +186,10 @@ async function cleanUpLandedTask(
     // The landed checkout is gone, so its gate build output and scratch must not outlive it.
     ["build output cleanup", () => removeBuildDirectory(worktree)],
   ]
-  await runCleanupSteps(steps, (label, error) =>
-    log(`task ${task.id}: landed ${label} failed: ${errorMessage(error)}`),
-  )
+  await runCleanupSteps(steps, (label, error) => {
+    log(`task ${task.id}: landed ${label} failed: ${errorMessage(error)}`)
+    reportTaskStage(deps, task.id, "teardown", { note: `${label} failed` })
+  })
 }
 
 export { cleanUpLandedTask, landTask }

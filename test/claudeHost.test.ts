@@ -3,6 +3,7 @@ import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { boundDirectWorkflows } from "../src/claude/directBinding.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcessAdmission.ts"
+import { recordTaskStage } from "../src/claude/runBoard.ts"
 import { NOT_THIS_SESSION_REFUSAL } from "../src/claude/sessionErrors.ts"
 import {
   CLAUDE_MODEL_REFERENCE_MAX_CHARS,
@@ -257,8 +258,10 @@ test("the Claude host declares its role-process cap as the concurrent subagent c
   expect(host.concurrencyCeiling).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
 })
 
-test("the Claude host drives its own task and repair stages", () => {
-  expect(createClaudeHost(engineConfig("/repo")).host.drivesStages).toBe(true)
+test("the Claude host drives its own task and repair stages and feeds its run board", () => {
+  const { host } = createClaudeHost(engineConfig("/repo"))
+  expect(host.drivesStages).toBe(true)
+  expect(host.onTaskStage).toBe(recordTaskStage)
 })
 
 test("the engine binds the core's direct workflows while it is loaded and unbinds them on unload", async () => {

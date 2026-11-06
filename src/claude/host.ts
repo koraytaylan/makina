@@ -21,6 +21,7 @@ import {
 import { bindDirectWorkflows } from "./directBinding.ts"
 import { DIRECT_COMMAND_NAMES } from "./directCommands.ts"
 import { MAX_CONCURRENT_ROLE_PROCESSES } from "./roleProcessAdmission.ts"
+import { recordTaskStage } from "./runBoard.ts"
 import { createClaudeSessionApi } from "./sessionApi.ts"
 import { CLAUDE_MODEL_GRAMMAR } from "./sessionModel.ts"
 
@@ -124,6 +125,7 @@ function engineHostParts(
     toolCalling: "direct",
     // The core advances each task and repair itself; no coordinator model stands between stages.
     drivesStages: true,
+    onTaskStage: recordTaskStage,
     stopPlanDescription: CLAUDE_STOP_PLAN_DESCRIPTION,
     // Each role runs as a headless Claude Code process; config refuses a concurrency the host cannot start.
     concurrencyCeiling: MAX_CONCURRENT_ROLE_PROCESSES,

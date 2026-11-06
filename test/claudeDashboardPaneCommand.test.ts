@@ -82,7 +82,7 @@ test("the pane reply carries the asking session's planning phase and the newest 
     try {
       const asked = await read(PANE_SESSION_ID)
       expect(asked?.planning.rows).toEqual(["Planning: waiting for your decisions"])
-      expect(asked?.active).toBe(true)
+      expect(asked?.state).toBe("running")
       expect(asked?.events.rows.slice(0, 2)).toEqual(["newest pane event", "older pane event"])
       expect((await read())?.planning.rows).toEqual([])
       expect(sessions).toEqual([PANE_SESSION_ID])

@@ -6,10 +6,12 @@ import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
+import { boardKey, runBoardView } from "../src/claude/runBoard.ts"
 import { IMPLEMENT_COMMAND_NAME, REPAIR_COMMAND_NAME } from "../src/commandText.ts"
 import { noop } from "../src/noop.ts"
 import { startMakina } from "../src/plugin.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "../src/sequential.ts"
+import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
 import { engineConfig } from "./claudeLifecycleFixtures.ts"
 import {
   assistant,
@@ -31,6 +33,8 @@ registerFactoryE2eHooks()
 setDefaultTimeout(E2E_TEST_TIMEOUT_MS)
 
 const scratch = scratchDirectories("claude-host-stages-")
+/** The fixture plan's first task. */
+const FIRST_TASK = "add-math-functions"
 /** The title every coordinator session would carry, for either a task or a repair. */
 const COORDINATOR_TITLE = /orchestrator/iu
 /** Polls of the role answer loop, a bound well past the test timeout. */
@@ -109,6 +113,14 @@ test("/makina-implement lands a plan on the second host with no coordinator and 
     expect(titles.some((title) => title.startsWith("Reviewer: 0101"))).toBe(true)
     expect(titles.filter((title) => COORDINATOR_TITLE.test(title))).toEqual([])
     expect(h.offered.flat()).not.toContain("task")
+    // The engine's own listener heard the run: the card of a landed task reads done.
+    const live = planFixture({
+      slug: PLAN_SLUG,
+      execution: "running",
+      tasks: [dashboardTask({ id: FIRST_TASK })],
+    })
+    const card = runBoardView([live], Date.now()).get(boardKey(PLAN_SLUG, FIRST_TASK))
+    expect(card).toMatchObject({ status: "done", stage: "done" })
   } finally {
     await unload()
   }

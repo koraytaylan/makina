@@ -25,6 +25,7 @@ const ACTIVITY_FILE = "activity.json"
 const MILLISECONDS_PER_SECOND = 1000
 const SECONDS_PER_MINUTE = 60
 const MINUTES_PER_HOUR = 60
+const CLOCK_FIELD_WIDTH = 2
 const MAX_REASONABLE_ETA_HOURS = 6
 const MAX_REASONABLE_ETA_MS =
   MAX_REASONABLE_ETA_HOURS * MINUTES_PER_HOUR * SECONDS_PER_MINUTE * MILLISECONDS_PER_SECOND
@@ -138,6 +139,23 @@ function formatDuration(durationMs: number): string {
   return `${hours}h ${minutes % MINUTES_PER_HOUR}m`
 }
 
+/** A running clock's label, zero-padded so it keeps its width: `4s`, `3m 12s`, `1h 05m`. */
+function formatClock(durationMs: number): string {
+  const seconds = Math.max(0, Math.floor(durationMs / MILLISECONDS_PER_SECOND))
+  if (seconds < SECONDS_PER_MINUTE) {
+    return `${seconds}s`
+  }
+  const minutes = Math.floor(seconds / SECONDS_PER_MINUTE)
+  if (minutes < MINUTES_PER_HOUR) {
+    return `${minutes}m ${clockField(seconds % SECONDS_PER_MINUTE)}s`
+  }
+  return `${Math.floor(minutes / MINUTES_PER_HOUR)}h ${clockField(minutes % MINUTES_PER_HOUR)}m`
+}
+
+function clockField(value: number): string {
+  return String(value).padStart(CLOCK_FIELD_WIDTH, "0")
+}
+
 /**
  * Human ETA label: `remaining ∞` when the total is unknown or the estimate is
  * unavailable or unreasonably large, and `estimating remaining` while a known
@@ -210,6 +228,7 @@ export {
   clearFactoryActivity,
   estimateRemainingMs,
   factoryActivityPath,
+  formatClock,
   formatDuration,
   formatRemaining,
   readFactoryActivity,

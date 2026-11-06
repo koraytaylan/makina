@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { requestStop } from "../src/checkpointStop.ts"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { gitOk } from "../src/git.ts"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { sh } from "./execution.ts"
@@ -27,6 +28,7 @@ export async function conflictingReadmeHarness(
       join(checkoutOf(prompt), "bun.lock"),
       `# ${(prompt.includes("0101-") && "mathmod") || "mathops"}\n`,
     ),
+  host: { drivesStages?: true; onTaskStage?: FactoryDeps["onTaskStage"] } = {},
 ): Promise<Harness> {
   const h = await harness(
     name,
@@ -41,7 +43,7 @@ export async function conflictingReadmeHarness(
       resolve,
       integration: ACCEPT,
     },
-    { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
+    { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n', ...host },
   )
   h.config.gates.push(WHITESPACE_CHECK)
   return h

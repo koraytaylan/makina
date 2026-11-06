@@ -78,6 +78,7 @@ function pluginWorkflows(
     keepRunLocationLoaded: host.keepRunLocationLoaded,
     toolCalling: toolCallingOf(host),
     drivesStages: host.drivesStages,
+    onTaskStage: host.onTaskStage,
   }
 }
 

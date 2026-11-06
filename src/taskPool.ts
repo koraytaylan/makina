@@ -4,6 +4,7 @@ import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from "./factoryTypes.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
+import { reportTaskStage } from "./taskStages.ts"
 import type { Plan, Task, TaskStatus } from "./types.ts"
 
 /** Retry failed tasks but refuse a checkpoint claiming completion absent from the committed packets. */
@@ -47,6 +48,9 @@ function landedCount(runnable: readonly Task[], isDone: (task: Task) => boolean)
  */
 async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { config } = deps
+  for (const task of context.pool.queue) {
+    reportTaskStage(deps, task.id, "queued")
+  }
   const workers = Array.from(
     { length: Math.min(config.concurrency, context.pool.queue.length) },
     () => runTaskWorker(deps, context),

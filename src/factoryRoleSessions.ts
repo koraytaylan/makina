@@ -104,13 +104,16 @@ async function promptVerdictWithFormatRetry<T>(
     options: PromptOptions
     parse: (text: string) => T | null
     announce: (verdict: T) => Promise<T>
+    /** Told just before the format correction is prompted. */
+    onFormatRetry?: () => void
   },
 ): Promise<T | null> {
-  const { packet, retryPacket, options, parse, announce } = turn
+  const { packet, retryPacket, options, parse, announce, onFormatRetry } = turn
   const first = parse(await promptAndExtract(api, sessionId, packet, options))
   if (first !== null) {
     return announce(first)
   }
+  onFormatRetry?.()
   const retried = parse(await promptAndExtract(api, sessionId, retryPacket, options))
   if (retried === null) {
     return null

@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test"
 import {
+  PENDING_TRACK_CELL,
   progressBar,
   progressText,
+  REACHED_TRACK_CELL,
   SPINNER,
   spinnerFrame,
+  stageColor,
+  stageTrack,
+  TALLY_ORDER,
   TASK_GROUPS,
+  TASK_STYLES,
   tallyTotal,
   tasksWith,
   truncate,
@@ -33,6 +39,9 @@ const SPREAD_COUNTS = [
   ["unknown", TODO_COUNT],
 ] as const
 const SPREAD_TOTAL = 6
+
+/** How many cells a card's track has. */
+const TRACK_CELLS = 6
 
 /** The bar widths the arithmetic tests lay out. */
 const BAR_WIDTH = 10
@@ -122,4 +131,69 @@ test("a status with tasks keeps a cell while an empty cell is left, so it never 
   )
   expect(segments[0]).toEqual({ cells: 1, color: "error", empty: false })
   expect(segments.reduce((sum, segment) => sum + segment.cells, 0)).toBe(BAR_WIDTH)
+})
+
+test("each stage has the card color the table gives it, and an unknown stage draws in plain text color", () => {
+  const colors = [
+    ["queued", "subtle"],
+    ["setup", "subtle"],
+    ["develop", "suggestion"],
+    ["architect", "claude"],
+    ["amend", "remember"],
+    ["gates", "planMode"],
+    ["review", "autoAccept"],
+    ["land", "permission"],
+    ["teardown", "success"],
+    ["mystery", "text"],
+  ] as const
+  for (const [stage, color] of colors) {
+    expect(stageColor(stage)).toBe(color)
+  }
+})
+
+test("a task status's stopped style is a warning pause, counted with the bar's finished statuses", () => {
+  expect(TASK_STYLES.stopped).toEqual({ icon: "⏸", color: "warning", label: "stopped" })
+  expect(TALLY_ORDER).toContain("stopped")
+  const [segment] = progressBar(tally([["stopped", 1]]), BAR_WIDTH)
+  expect(segment).toEqual({ cells: BAR_WIDTH, color: "warning", empty: false })
+})
+
+test("a track has six cells: done ones green, the current one in its stage's color and the rest faint", () => {
+  const cellsAt = [
+    [["setup", "subtle"]],
+    [
+      ["develop", "suggestion"],
+      ["architect", "claude"],
+      ["amend", "remember"],
+    ],
+    [["gates", "planMode"]],
+    [["review", "autoAccept"]],
+    [["land", "permission"]],
+    [["teardown", "success"]],
+  ].flatMap((stages, done) => stages.map(([stage, color]) => ({ stage, done, color })))
+  for (const { stage, done, color } of cellsAt) {
+    const track = stageTrack(stage)
+    expect(track).toHaveLength(TRACK_CELLS)
+    expect(track.slice(0, done)).toEqual(
+      Array.from({ length: done }, () => ({
+        text: REACHED_TRACK_CELL,
+        color: "success",
+        dim: false,
+      })),
+    )
+    expect(track[done]).toEqual({ text: REACHED_TRACK_CELL, color, dim: false })
+    expect(track.slice(done + 1)).toEqual(
+      Array.from({ length: TRACK_CELLS - done - 1 }, () => ({
+        text: PENDING_TRACK_CELL,
+        color: "subtle",
+        dim: true,
+      })),
+    )
+  }
+})
+
+test("a queued or unknown stage reaches no cell of the track", () => {
+  for (const stage of ["queued", "mystery"]) {
+    expect(stageTrack(stage).every((cell) => cell.dim)).toBe(true)
+  }
 })

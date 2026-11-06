@@ -1,6 +1,8 @@
-/** Prepares a task's owned checkout: ownership checks, worktree attachment, a reviewable baseline and the task claim. */
+/** Prepares a task's owned checkout, the task's scripted setup: ownership checks, worktree attachment, a reviewable baseline and the task claim. */
 import { saveCheckpoint, taskBranchName, taskState, taskWorktreePath } from "./checkpoint.ts"
+import { errorMessage, isRefusal, refusalOf, refusalReason } from "./errorMessage.ts"
 import { assertOwnedBranchCheckout, writeTaskStatus } from "./factoryContext.ts"
+import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskRunContext, TaskRunOptions } from "./factoryTypes.ts"
 import { pathPresent } from "./fsPath.ts"
 import { gitOk, shortOid } from "./git.ts"
@@ -11,24 +13,67 @@ import { serializedWorktree } from "./gitWorktree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { collectInstructionFiles } from "./promptsInstructions.ts"
 import { AmbiguousReviewBaseline, restartTaskBranch, reviewBaseline } from "./reviewDiff.ts"
+import { forEachSequentially } from "./sequential.ts"
+import { reportTaskStage } from "./taskStages.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 
-/** Refuse checkpoint paths outside task ownership, then attach and claim the task's checkout. */
+/** The setup steps of a task, in order; each is named in the stage reports and in its failure. */
+const SETUP_STEPS: readonly (readonly [string, (context: TaskRunContext) => Promise<void>])[] = [
+  ["ownership", assertOwnedTaskPaths],
+  ["checkpoint", recordTaskStart],
+  ["worktree", attachTaskWorktree],
+  ["baseline", ensureReviewableBaseline],
+  ["claim", claimTask],
+  ["instructions", collectTaskInstructions],
+]
+
+/** Run a task's setup steps with no model, each announced before it runs. */
 async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<TaskRunContext> {
+  const context = taskRunContext(deps, options)
+  await forEachSequentially(SETUP_STEPS, async ([step, run]) => {
+    reportTaskStage(deps, context.task.id, "setup", { note: step })
+    await run(context).catch(async (error: unknown) => {
+      throw await setupFailure(deps, context.task.id, step, error)
+    })
+  })
+  return context
+}
+
+/**
+ * A setup step's failure as a stage-driving host reports it: the task, the step and the cause, with
+ * the original kept as the cause and a refusal still a refusal; under a run stop the task reads
+ * stopped, never failed. Any other host keeps the error as it is.
+ */
+async function setupFailure(
+  deps: FactoryDeps,
+  task: string,
+  step: string,
+  error: unknown,
+): Promise<unknown> {
+  if (!deps.drivesStages) {
+    return error
+  }
+  const cause = errorMessage(error)
+  const named = `setup: ${step}: ${refusalReason(cause)}`
+  let stage = "failed"
+  if (await runStopRequested(deps)) {
+    stage = "stopped"
+  }
+  reportTaskStage(deps, task, stage, { note: named })
+  if (isRefusal(cause)) {
+    return new Error(refusalOf(`task ${task} ${named}`), { cause: error })
+  }
+  return new Error(`task ${task} ${named}`, { cause: error })
+}
+
+/** The context of one task run; building it touches nothing. */
+function taskRunContext(deps: FactoryDeps, options: TaskRunOptions): TaskRunContext {
   const { checkpoint, task, statuses, serialized, contract } = options
   const tstate = taskState(checkpoint, task.id)
   const { root, plan } = deps
   const worktree = taskWorktreePath(root, plan.slug, task.id)
   const taskBranch = taskBranchName(plan.slug, task.id)
-  if (
-    (tstate.worktree && tstate.worktree !== worktree) ||
-    (tstate.branch && tstate.branch !== taskBranch)
-  ) {
-    throw new Error(
-      `refused: task ${task.id} checkpoint points outside its owned worktree or branch`,
-    )
-  }
-  const context: TaskRunContext = {
+  return {
     deps: { ...deps, recordTokens: tokenRecorder(tstate, "tokens") },
     checkpoint,
     task,
@@ -41,16 +86,33 @@ async function prepareTask(deps: FactoryDeps, options: TaskRunOptions): Promise<
     developed: false,
     instructions: { agreements: [], readmes: [] },
   }
+}
+
+/** Refuse checkpoint paths outside task ownership. */
+function assertOwnedTaskPaths({ task, tstate, worktree, taskBranch }: TaskRunContext) {
+  if (
+    (tstate.worktree && tstate.worktree !== worktree) ||
+    (tstate.branch && tstate.branch !== taskBranch)
+  ) {
+    return Promise.reject(
+      new Error(`refused: task ${task.id} checkpoint points outside its owned worktree or branch`),
+    )
+  }
+  return Promise.resolve()
+}
+
+/** Persist the task's owned paths and start before any Git work. */
+async function recordTaskStart(context: TaskRunContext): Promise<void> {
+  const { deps, checkpoint, tstate } = context
   tstate.worktree = context.worktree
   tstate.branch = context.taskBranch
   tstate.startedAt ??= Date.now()
   tstate.finishedAt = undefined
-  await saveCheckpoint(root, checkpoint)
-  await attachTaskWorktree(context)
-  await ensureReviewableBaseline(context)
-  await claimTask(context)
-  context.instructions = await collectInstructionFiles(context.worktree, task.touches)
-  return context
+  await saveCheckpoint(deps.root, checkpoint)
+}
+
+async function collectTaskInstructions(context: TaskRunContext): Promise<void> {
+  context.instructions = await collectInstructionFiles(context.worktree, context.task.touches)
 }
 
 /**

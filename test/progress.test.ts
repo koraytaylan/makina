@@ -7,6 +7,7 @@ import {
   clearFactoryActivity,
   estimateRemainingMs,
   type FactoryActivity,
+  formatClock,
   formatDuration,
   formatRemaining,
   readFactoryActivity,
@@ -101,6 +102,13 @@ test("durations render seconds, then minutes and seconds, then hours and minutes
   expect(formatDuration(SUB_MINUTE_MS)).toBe("42s")
   expect(formatDuration(MINUTES_DURATION_MS)).toBe("2m 5s")
   expect(formatDuration(LONG_DURATION_MS)).toBe("1h 1m")
+})
+
+test("a clock label is zero-padded and rounds down, so it keeps its width as it ticks", () => {
+  expect(formatClock(SUB_MINUTE_MS)).toBe("42s")
+  expect(formatClock(MINUTES_DURATION_MS)).toBe("2m 05s")
+  expect(formatClock(LONG_DURATION_MS)).toBe("1h 01m")
+  expect(formatClock(-1)).toBe("0s")
 })
 
 test("completed work reports no remaining time", () => {

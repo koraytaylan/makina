@@ -85,12 +85,10 @@ async function runConflictImplementation(
   const packet = `${resolveConflictPacket(conflicts, worktree)}\n\n${implementationBrief(context)}\n\n${failureHistoryPacket(tstate)}`
   let reply: string
   try {
-    reply = await developTask(
-      context,
-      packet,
-      `Resolve conflicts in ${conflicts.join(", ")}`,
-      " — conflict resolution",
-    )
+    reply = await developTask(context, packet, {
+      instructions: `Resolve conflicts in ${conflicts.join(", ")}`,
+      titleSuffix: " — conflict resolution",
+    })
   } catch (error) {
     await rethrowIfStopping(deps, error)
     if (isRecoverableRoleSession(error)) {
@@ -175,7 +173,7 @@ async function replayTaskContext(
   const { checkpoint, task, serialized, statuses, contract } = options
   const tstate = checkpoint.tasks[task.id]
   return {
-    deps,
+    deps: { ...deps, stageNote: "replay" },
     checkpoint,
     task,
     serialized,

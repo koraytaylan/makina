@@ -33,6 +33,39 @@ export const RECORDING_FORM_ELEMENTS = {
   ),
 } as ModElements
 
+/**
+ * The recording element table that keeps every element's props, so a test reads a card's colors,
+ * border and layout with {@link drawnElements}.
+ */
+export const RECORDING_STYLED_ELEMENTS = Object.fromEntries(
+  (["Box", "Text"] as const).map((name) => [
+    name,
+    (props: Record<string, unknown> | null) =>
+      ({ type: name, props, children: props?.children }) as ModElement,
+  ]),
+) as ModElements
+
+/** One element of a drawn tree with the props it was drawn with. */
+export interface DrawnElement {
+  readonly type: string
+  readonly props: Record<string, unknown>
+  readonly children: unknown
+}
+
+/** Every element a tree drawn with {@link RECORDING_STYLED_ELEMENTS} holds, in document order. */
+export function drawnElements(node: unknown): DrawnElement[] {
+  if (typeof node === "function") {
+    return drawnElements(node())
+  }
+  if (Array.isArray(node)) {
+    return node.flatMap(drawnElements)
+  }
+  if (node !== null && typeof node === "object" && "children" in node) {
+    return [node as DrawnElement, ...drawnElements(node.children)]
+  }
+  return []
+}
+
 /** Every form element a drawn tree holds, in document order, as the props it was drawn with. */
 export function drawnForms(node: unknown): Record<string, unknown>[] {
   if (typeof node === "function") {

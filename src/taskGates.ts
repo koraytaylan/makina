@@ -95,6 +95,7 @@ async function correctGatesInSession(
     state,
     gateCorrectionPacket(evidence, context.worktree, deps.toolCalling),
     tstate.implementation?.instructions ?? "",
+    `gate correction ${tstate.gateCorrections}/${deps.config.gateCorrections}`,
   )
   if ("progress" in turn) {
     return turn.progress

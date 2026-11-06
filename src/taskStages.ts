@@ -1,6 +1,6 @@
 /** Stages a host drives itself: the advance loop that replaces a coordinator, and the task stage reports it keeps. */
 import { errorMessage } from "./errorMessage.ts"
-import type { FactoryDeps, TaskOutcome, TaskRunContext } from "./factoryTypes.ts"
+import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskStageEvent } from "./factoryTypes.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskDriveResult } from "./taskOrchestrator.ts"
@@ -26,22 +26,46 @@ function driveHostStages(driver: TaskDriver, signal: AbortSignal): Promise<TaskD
   })
 }
 
-/** Tell the host's listener about one stage; a listener failure is logged and never changes the task. */
-function reportTaskStage(deps: FactoryDeps, task: string, stage: string): void {
+/** What a stage report says besides the stage itself. */
+type TaskStageDetail = Pick<TaskStageEvent, "note" | "model">
+
+/** The note of a report: its own, then why these deps report at all. */
+function stageNoteOf(deps: Pick<FactoryDeps, "stageNote">, note?: string): string | undefined {
+  return [note, deps.stageNote].filter((part) => part !== undefined).join(" · ") || undefined
+}
+
+/**
+ * Tell a stage-driving host's listener about one stage; a coordinator's host hears nothing, and a
+ * listener failure is logged and never changes the task.
+ */
+function reportTaskStage(
+  deps: FactoryDeps,
+  task: string,
+  stage: string,
+  detail: TaskStageDetail = {},
+): void {
+  if (!deps.drivesStages) {
+    return
+  }
   try {
-    deps.onTaskStage?.({ plan: deps.plan.slug, task, stage, at: Date.now() })
+    const note = stageNoteOf(deps, detail.note)
+    deps.onTaskStage?.({ plan: deps.plan.slug, task, stage, at: Date.now(), ...detail, note })
   } catch (error) {
     deps.log(`task ${task}: the ${stage} stage report failed: ${errorMessage(error)}`)
   }
 }
 
 /** Announce a stage of the task these deps drive; deps outside a host-driven task announce nothing. */
-async function announceHostStage(deps: FactoryDeps, stage: string): Promise<void> {
+async function announceHostStage(
+  deps: FactoryDeps,
+  stage: string,
+  detail?: TaskStageDetail,
+): Promise<void> {
   const { drivenTask: task } = deps
   if (task === undefined) {
     return
   }
-  reportTaskStage(deps, task, stage)
+  reportTaskStage(deps, task, stage, detail)
   await roleMilestone(deps.api, deps.invokingSessionID, `Task ${task}: ${stage}.`, { task, stage })
 }
 
@@ -55,7 +79,8 @@ async function finishHostStages(context: TaskRunContext, outcome: TaskOutcome): 
     return
   }
   const stage = outcomeStage(outcome)
-  reportTaskStage(deps, task.id, stage)
+  // A landed task's report has no cause; a failed or stopped task's names it on its row.
+  reportTaskStage(deps, task.id, stage, { note: (!outcome.ok && outcome.detail) || undefined })
   if (tstate.stage === "failed") {
     return
   }
@@ -70,4 +95,5 @@ async function finishHostStages(context: TaskRunContext, outcome: TaskOutcome): 
   )
 }
 
-export { announceHostStage, driveHostStages, finishHostStages }
+export type { TaskStageDetail }
+export { announceHostStage, driveHostStages, finishHostStages, reportTaskStage }

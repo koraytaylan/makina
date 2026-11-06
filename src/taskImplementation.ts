@@ -49,11 +49,12 @@ async function implementationTurn(
   state: TaskDriveState,
   prompt: string,
   instructions: string,
+  note?: string,
 ): Promise<{ progress: TaskProgress } | { reply: string }> {
   const { context } = state
   let reply: string
   try {
-    reply = await developTask(context, prompt, instructions)
+    reply = await developTask(context, prompt, { instructions, note })
   } catch (error) {
     await rethrowIfStopping(context.deps, error)
     if (isRecoverableRoleSession(error)) {

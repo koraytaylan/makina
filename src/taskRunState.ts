@@ -8,13 +8,13 @@ import type { FactoryDeps, TaskOutcome, TaskRunContext, TaskRunOptions } from ".
 import type { PromptOptions } from "./sessions.ts"
 import { orchestratorStage } from "./taskOrchestratorReport.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
-import { announceHostStage } from "./taskStages.ts"
+import { announceHostStage, type TaskStageDetail } from "./taskStages.ts"
 
-function taskStage(deps: FactoryDeps, stage: string): Promise<void> {
+function taskStage(deps: FactoryDeps, stage: string, detail?: TaskStageDetail): Promise<void> {
   if (deps.taskOrchestrator) {
     return orchestratorStage(deps.taskOrchestrator, stage)
   }
-  return announceHostStage(deps, stage)
+  return announceHostStage(deps, stage, detail)
 }
 
 /** Task role turns stop with the task's own signal, not only the run's. */

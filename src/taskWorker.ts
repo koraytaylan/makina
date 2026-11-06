@@ -118,12 +118,30 @@ function implementationChecks(context: TaskRunContext, role: "developer" | "arch
   return acceptanceChecks(deps.plan, task, deps.config)
 }
 
+/** What one implementation turn adds to its packet: the guidance, a session title's suffix and a stage note. */
+interface DevelopOptions {
+  readonly instructions?: string
+  readonly titleSuffix?: string
+  readonly note?: string
+}
+
+/** Why this turn is not the first: the architect's takeover, or the developer retry it spends. */
+function implementationNote({ deps, tstate }: TaskRunContext): string | undefined {
+  if (tstate.architectTakenOver) {
+    return "takeover"
+  }
+  const failures = tstate.developerFailureCount ?? 0
+  if (failures === 0) {
+    return undefined
+  }
+  return `retry ${failures}/${deps.config.developerRetries}`
+}
+
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
 async function developTask(
   context: TaskRunContext,
   prompt: string,
-  instructions = "",
-  titleSuffix?: string,
+  { instructions = "", titleSuffix, note }: DevelopOptions = {},
 ): Promise<string> {
   const { deps, checkpoint, task, tstate, worktree } = context
   const { api, config, invokingSessionID, log, plan, root } = deps
@@ -142,7 +160,7 @@ async function developTask(
   tstate.stage = stage
   tstate.implementation = { role, instructions, report: "" }
   await saveCheckpoint(root, checkpoint)
-  await taskStage(deps, stage)
+  await taskStage(deps, stage, { note: note ?? implementationNote(context), model })
   if (!context.developerSessionId) {
     context.developerSessionId = await spawnTrackedSession(deps, {
       [PARENT_ID_KEY]: invokingSessionID,

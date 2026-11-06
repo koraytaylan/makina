@@ -22,8 +22,10 @@ interface FactoryDeps {
   drivesStages?: true
   /** The task id, in the task-scoped copy of a run whose host drives its stages. */
   drivenTask?: string
-  /** Receives each stage a host-driven task enters, then its outcome. */
+  /** Receives every task's stages on a host that drives them: queued, setup through teardown, then its outcome. */
   onTaskStage?: (event: TaskStageEvent) => void
+  /** Why this task-scoped copy reports its stages: a conflict replay says `replay` on each. */
+  stageNote?: string
   /** Cancellation of the running task stage: the task tool call, or the host's stage drive. */
   taskSignal?: AbortSignal
   /** Run cancellation: dashboard stop, plugin unload, or caller interruption. */
@@ -43,12 +45,17 @@ interface FactoryDeps {
   modelExists?: ReadinessModelLookup
 }
 
-/** One stage a host-driven task reached; `note` qualifies it, as a retry or round count does. */
+/**
+ * One stage a host-driven task reached. `note` qualifies it, as a retry or round count does, and
+ * names the step or cause of a setup, teardown or terminal report; `model` is the role's model on a
+ * stage a model works.
+ */
 interface TaskStageEvent {
   plan: string
   task: string
   stage: string
   note?: string
+  model?: string
   at: number
 }
 

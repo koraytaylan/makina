@@ -1,22 +1,21 @@
 /**
  * The dashboard pane's model built from the dashboard data (P5-D1): one run row per plan whose run may
  * still be live, the conversation's planning phase and the pending planning branches, one task row per
- * task of each live run (running first), one plan row per plan in the wording the text summary uses,
- * and the engine's recent run events, newest first. The builder is pure over its inputs; the command
- * loads them and sends the encoded model back. The encoded model always fits one command reply: rows
- * are dropped, least important first, and counted in their section's overflow line until it does.
+ * task of each live run with its run-board card (running first), one plan row per plan in the wording
+ * the text summary uses, and the engine's recent run events, newest first. The builder is pure over
+ * its inputs; the reply loads them and encodes the model. The encoded model always fits one command
+ * reply: rows are dropped, least important first, and counted in their section's overflow line until
+ * it does.
  */
 
 import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { countOf } from "../countText.ts"
+import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
-import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
-import { printableStart } from "../excerpt.ts"
-import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
+import { type DashboardPlan, RUN_STATE_LABELS } from "../dashboardTypes.ts"
 import type { DirectPlanningPhase } from "../planningDirect.ts"
-import { formatDuration } from "../progress.ts"
-import { formatTokenTotal } from "../tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
+import type { CommandContext } from "./commandSupport.ts"
 import {
   NO_PLANS_TEXT,
   planParts,
@@ -24,36 +23,30 @@ import {
   SUMMARY_SEPARATOR,
   summaryHeader,
 } from "./dashboardSummary.ts"
+import { boundPlanningPhase } from "./directBinding.ts"
 import {
   encodePaneModel,
   MAX_PANE_ROWS,
   MAX_PANE_TASK_ROWS,
-  PANE_FIELD_CHARACTERS,
-  PANE_TASK_STATUSES,
-  PANE_TEXT_CHARACTERS,
   type PaneModel,
-  type PaneTally,
+  type PaneRunState,
   type PaneTask,
-  type PaneTaskStatus,
 } from "./paneModel.ts"
+import { liveTasks, paneText, rankedRows, tallyOf } from "./paneTasks.ts"
+import { type RunBoardView, runBoardView } from "./runBoard.ts"
+import { recentRunEvents } from "./runEvents.ts"
+
+/** A run's execution label once it was asked to stop. */
+const STOPPING_LABEL = RUN_STATE_LABELS.stopping
 
 /**
- * The order tasks are listed in, and so kept when rows are capped: running and in-review work first,
- * then failures, then work still to do, then finished work.
+ * What the pane shows besides the plans: the conversation's planning phase, the recent run events,
+ * oldest first, and the run board's cards of the live runs' tasks.
  */
-const TASK_RANK: Readonly<Record<PaneTaskStatus, number>> = {
-  [IN_PROGRESS_KEY]: 0,
-  [IN_REVIEW_KEY]: 0,
-  failed: 1,
-  todo: 2,
-  unknown: 2,
-  done: 3,
-}
-
-/** What the pane shows besides the plans: the conversation's planning phase and the recent run events, oldest first. */
 interface PaneExtras {
   readonly planning?: DirectPlanningPhase
   readonly events?: readonly string[]
+  readonly board?: RunBoardView
 }
 
 /** A section before it is fitted: the rows still shown, how many were left out, and its texts. */
@@ -85,15 +78,6 @@ function summaryOverflow(noun: string): (hidden: number) => string {
 /** The line that counts the task, planning or event rows left out. */
 function moreOverflow(hidden: number): string {
   return `+${hidden} more`
-}
-
-/**
- * Pane text is printable, bounded and well formed: a lone surrogate would expand to six characters
- * under JSON. A line over the bound keeps its start and ends in a cut mark, since a pane line is read
- * from its start and a middle cut would hide what it is about.
- */
-function paneText(text: string, limit = PANE_TEXT_CHARACTERS): string {
-  return printableStart(text, limit).toWellFormed()
 }
 
 /** A draft of at most `cap` rows, the rest counted as hidden. */
@@ -133,42 +117,6 @@ function runRow(plan: DashboardPlan): string {
   return paneText([plan.slug, ...runParts(plan)].join(SUMMARY_SEPARATOR))
 }
 
-/** One task's row: its status, id and title, then its stage, run time and spend once known. */
-function taskRow(task: DashboardTask): PaneTask {
-  const row: { -readonly [Key in keyof PaneTask]: PaneTask[Key] } = {
-    status: task.status,
-    id: paneText(task.id, PANE_FIELD_CHARACTERS),
-    title: paneText(task.title),
-  }
-  if (task.stage !== undefined && task.stage.trim() !== "") {
-    row.stage = paneText(task.stage, PANE_FIELD_CHARACTERS)
-  }
-  if (task.elapsedMs !== undefined) {
-    row.elapsed = paneText(formatDuration(task.elapsedMs), PANE_FIELD_CHARACTERS)
-  }
-  if (task.tokens !== undefined) {
-    row.tokens = paneText(formatTokenTotal(task.tokens), PANE_FIELD_CHARACTERS)
-  }
-  return row
-}
-
-/** The tasks of the live runs that run: a legacy gated packet is never run or counted. */
-function liveTasks(live: readonly DashboardPlan[]): DashboardTask[] {
-  return live.flatMap((plan) => plan.tasks.filter((task) => task.gated !== true))
-}
-
-/** How many of `tasks` hold each status. */
-function tallyOf(tasks: readonly DashboardTask[]): PaneTally {
-  const tally = Object.fromEntries(PANE_TASK_STATUSES.map((status) => [status, 0])) as Record<
-    PaneTaskStatus,
-    number
-  >
-  for (const task of tasks) {
-    tally[task.status] += 1
-  }
-  return tally
-}
-
 /**
  * The line naming where the conversation's own planning stands while it works; a ready phase has
  * none, since its branch is listed while it awaits approval and an approved or removed branch is no
@@ -202,9 +150,27 @@ function planningActive(planning?: DirectPlanningPhase): boolean {
   return planning !== undefined && planning.phase !== "ready"
 }
 
-/** The model of every draft, with the header, activity and tally the fitting never changes. */
+/** The state the header names; planning under way or one run still working outweighs a stop. */
+function paneRunState(
+  plans: readonly DashboardPlan[],
+  live: readonly DashboardPlan[],
+  planning?: DirectPlanningPhase,
+): PaneRunState {
+  if (planningActive(planning) || live.some((plan) => plan.execution !== STOPPING_LABEL)) {
+    return "running"
+  }
+  if (live.length > 0) {
+    return "stopping"
+  }
+  if (plans.some((plan) => plan.execution === "failed" || plan.checkpointError !== undefined)) {
+    return "error"
+  }
+  return "idle"
+}
+
+/** The model of every draft, with the header, state and tally the fitting never changes. */
 function assemble(
-  fixed: Pick<PaneModel, "header" | "active" | "tally">,
+  fixed: Pick<PaneModel, "header" | "state" | "tally">,
   drafts: PaneDrafts,
 ): PaneModel {
   return {
@@ -223,7 +189,7 @@ function assemble(
  * the bound, so the loop always ends fitting.
  */
 function fittedModel(
-  fixed: Pick<PaneModel, "header" | "active" | "tally">,
+  fixed: Pick<PaneModel, "header" | "state" | "tally">,
   drafts: PaneDrafts,
 ): PaneModel {
   let model = assemble(fixed, drafts)
@@ -241,22 +207,32 @@ function fittedModel(
 /** The pane model of a checkout's loaded plans and the conversation's planning and run events. */
 function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras = {}): PaneModel {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution))
-  const tasks = liveTasks(live)
-  const ranked = [...tasks].sort((left, right) => TASK_RANK[left.status] - TASK_RANK[right.status])
+  const tasks = liveTasks(live, extras.board)
   const events = [...(extras.events ?? [])].reverse().map((event) => paneText(event))
   const fixed = {
     header: paneText(summaryHeader(plans, planningActive(extras.planning))),
-    active: live.length > 0 || planningActive(extras.planning),
+    state: paneRunState(plans, live, extras.planning),
     tally: tallyOf(tasks),
   }
   return fittedModel(fixed, {
     runs: draft(live.map(runRow), MAX_PANE_ROWS, undefined, summaryOverflow("run")),
     planning: draft(planningRows(plans, extras.planning), MAX_PANE_ROWS, undefined, moreOverflow),
-    tasks: draft(ranked.map(taskRow), MAX_PANE_TASK_ROWS, undefined, moreOverflow),
+    tasks: draft(rankedRows(tasks), MAX_PANE_TASK_ROWS, undefined, moreOverflow),
     plans: draft(plans.map(planRow), MAX_PANE_ROWS, NO_PLANS_TEXT, summaryOverflow("plan")),
     events: draft(events, MAX_PANE_ROWS, undefined, moreOverflow),
   })
 }
 
+/** The encoded pane model of the context's checkout and conversation, as of now. */
+async function dashboardPaneReply(context: CommandContext): Promise<string> {
+  const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
+  const extras = {
+    planning: boundPlanningPhase(context.sessionId),
+    events: recentRunEvents(),
+    board: runBoardView(plans, Date.now()),
+  }
+  return encodePaneModel(dashboardPaneModel(plans, extras))
+}
+
 export type { PaneExtras }
-export { dashboardPaneModel }
+export { dashboardPaneModel, dashboardPaneReply }

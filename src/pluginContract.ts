@@ -4,7 +4,7 @@ import { resolve } from "node:path"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { DirectWorkflows } from "./directWorkflows.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
-import type { FactoryDeps } from "./factoryTypes.ts"
+import type { FactoryDeps, TaskStageEvent } from "./factoryTypes.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import { unlessAbsent } from "./fsPath.ts"
 import type { MakinaPermissionName } from "./permissions.ts"
@@ -86,6 +86,8 @@ interface MakinaHost {
    * core advances each driver in a loop. Absent, a coordinator session drives them.
    */
   readonly drivesStages?: true
+  /** Receives each stage of a task this host drives. Absent, stages are reported to no one. */
+  readonly onTaskStage?: (event: TaskStageEvent) => void
   /** The most concurrent subagents the host runs; `concurrency` above it is refused. Absent means no ceiling. */
   readonly concurrencyCeiling?: number
   /**
@@ -118,6 +120,8 @@ interface PluginWorkflows {
   toolCalling: ToolCalling
   /** The host's own stage drive, bound to every run. */
   drivesStages: MakinaHost["drivesStages"]
+  /** The host's listener for those stages, bound to every run. */
+  onTaskStage: MakinaHost["onTaskStage"]
 }
 
 /** Bounded backoff an auto-resume spends waiting for an unloaded predecessor's run lock. */
@@ -148,6 +152,7 @@ type AutoResumeScope = Pick<
   | "keepRunLocationLoaded"
   | "toolCalling"
   | "drivesStages"
+  | "onTaskStage"
 > & {
   /** The directory this instance loaded for, naming the checkout scanned for interrupted runs. */
   directory: string | undefined

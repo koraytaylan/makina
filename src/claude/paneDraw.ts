@@ -1,13 +1,13 @@
 /**
- * What the dashboard pane draws, as plain values: the spinner, each task status's icon, color and
- * label, the task groups the pane lists, the progress bar's segments and the text cut that fits a
- * row. Pure, so the mod can load it and the arithmetic is tested without a surface. Colors are
- * Claude Code theme keys, so they follow the person's theme.
+ * What the dashboard pane draws, as plain values: the spinner, each run state's and task status's
+ * mark and color, each stage's color and track, the task groups the pane lists, the progress bar's
+ * segments and the text cut that fits a row. Pure, so the mod can load it and the arithmetic is
+ * tested without a surface. Colors are Claude Code theme keys, so they follow the person's theme.
  */
 
 import { codePointPrefix } from "../excerpt.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
-import type { PaneTally, PaneTask, PaneTaskStatus } from "./paneModel.ts"
+import type { PaneRunState, PaneTally, PaneTask, PaneTaskStatus } from "./paneModel.ts"
 
 /** The spinner's frames; the refresh tick advances it one frame per refresh. */
 const SPINNER = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const
@@ -22,7 +22,17 @@ const EMPTY_CELL = "░"
 /** The theme color of the bar's empty run and of quiet text. */
 const SUBTLE_COLOR = "subtle"
 
+/** The theme color of a stage the pane has no color for. */
+const TEXT_COLOR = "text"
+
+/** The cells of a card's track: a reached stage's, and a stage still ahead. */
+const REACHED_TRACK_CELL = "━━"
+const PENDING_TRACK_CELL = "──"
+
 const PERCENT = 100
+
+/** How a task group draws its rows. */
+type TaskRowKind = "card" | "waiting" | "finished"
 
 /** How one task status is drawn: its icon, theme color and tally label. */
 interface StatusStyle {
@@ -38,20 +48,60 @@ const TASK_STYLES: Readonly<Record<PaneTaskStatus, StatusStyle>> = {
   todo: { icon: "○", color: SUBTLE_COLOR, label: "to do" },
   unknown: { icon: "?", color: "warning", label: "unknown" },
   done: { icon: "✓", color: "success", label: "done" },
+  stopped: { icon: "⏸", color: "warning", label: "stopped" },
 }
 
-/** The task groups the pane lists, in order, each with the statuses it holds. */
+/** The header's mark, label and color per run state; a running state's mark is the spinner. */
+const RUN_STATE_STYLES: Readonly<
+  Record<PaneRunState, { readonly mark?: string; readonly label: string; readonly color: string }>
+> = {
+  idle: { mark: "○", label: "idle", color: SUBTLE_COLOR },
+  running: { label: "running", color: "suggestion" },
+  stopping: { mark: "◼", label: "stopping", color: "warning" },
+  error: { mark: "✗", label: "error", color: "error" },
+}
+
+/** The color of each stage a card can show. */
+const STAGE_COLORS: Readonly<Record<string, string>> = {
+  queued: SUBTLE_COLOR,
+  setup: SUBTLE_COLOR,
+  develop: "suggestion",
+  architect: "claude",
+  amend: "remember",
+  gates: "planMode",
+  review: "autoAccept",
+  land: "permission",
+  teardown: "success",
+}
+
+/** The six stages of a card's track, in order. */
+const TRACK_STAGES = ["setup", "develop", "gates", "review", "land", "teardown"] as const
+
+/** The track stage of a stage that shares another's cell. */
+const TRACK_STAGE_OF: Readonly<Record<string, (typeof TRACK_STAGES)[number]>> = {
+  architect: "develop",
+  amend: "develop",
+}
+
+/** The task groups the pane lists, in order, each with how it draws a row and the statuses it holds. */
 const TASK_GROUPS: readonly {
   readonly title: string
+  readonly row: TaskRowKind
   readonly statuses: readonly PaneTaskStatus[]
 }[] = [
-  { title: "RUNNING", statuses: ["in_progress", "in_review"] },
-  { title: "WAITING", statuses: ["todo", "unknown"] },
-  { title: "DONE", statuses: ["done", "failed"] },
+  { title: "RUNNING", row: "card", statuses: ["in_progress", "in_review"] },
+  { title: "WAITING", row: "waiting", statuses: ["todo", "unknown"] },
+  { title: "DONE", row: "finished", statuses: ["done", "failed", "stopped"] },
 ]
 
 /** The statuses the bar fills, in the order of its runs: finished work first, then work under way. */
-const BAR_STATUSES: readonly PaneTaskStatus[] = ["done", "failed", "in_review", "in_progress"]
+const BAR_STATUSES: readonly PaneTaskStatus[] = [
+  "done",
+  "failed",
+  "stopped",
+  "in_review",
+  "in_progress",
+]
 
 /** The order the tally under the bar lists the statuses in: the bar's own, then the work still to do. */
 const TALLY_ORDER: readonly PaneTaskStatus[] = [...BAR_STATUSES, "todo", "unknown"]
@@ -63,10 +113,40 @@ interface BarSegment {
   readonly empty: boolean
 }
 
+/** One cell of a card's track. */
+interface TrackCell {
+  readonly text: string
+  readonly color: string
+  readonly dim: boolean
+}
+
 /** The spinner frame of one refresh count; any integer, negative included, picks a frame. */
 function spinnerFrame(frame: number): string {
   const index = ((Math.trunc(frame) % SPINNER.length) + SPINNER.length) % SPINNER.length
   return SPINNER[index]
+}
+
+/** The color of a stage; a stage the pane does not know draws in plain text color. */
+function stageColor(stage: string): string {
+  return STAGE_COLORS[stage] ?? TEXT_COLOR
+}
+
+/**
+ * One cell per track stage: the ones behind `stage` in the done color, its own in its color, the
+ * rest faint. A stage on no cell, as a queued task's, leaves all six faint; a corrected task's stage
+ * moves back to its real cell, so a later cell goes faint again.
+ */
+function stageTrack(stage: string): TrackCell[] {
+  const current = TRACK_STAGES.findIndex((name) => name === (TRACK_STAGE_OF[stage] ?? stage))
+  return TRACK_STAGES.map((_, index) => {
+    if (index < current) {
+      return { text: REACHED_TRACK_CELL, color: "success", dim: false }
+    }
+    if (index === current) {
+      return { text: REACHED_TRACK_CELL, color: stageColor(stage), dim: false }
+    }
+    return { text: PENDING_TRACK_CELL, color: SUBTLE_COLOR, dim: true }
+  })
 }
 
 /**
@@ -161,15 +241,20 @@ function progressBar(tally: PaneTally, width: number): BarSegment[] {
   return segments
 }
 
-export type { BarSegment, StatusStyle }
+export type { BarSegment, StatusStyle, TaskRowKind, TrackCell }
 export {
   EMPTY_CELL,
   FILLED_CELL,
+  PENDING_TRACK_CELL,
   progressBar,
   progressText,
+  REACHED_TRACK_CELL,
+  RUN_STATE_STYLES,
   SPINNER,
   SUBTLE_COLOR,
   spinnerFrame,
+  stageColor,
+  stageTrack,
   TALLY_ORDER,
   TASK_GROUPS,
   TASK_STYLES,

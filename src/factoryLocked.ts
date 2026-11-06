@@ -24,6 +24,7 @@ import { committedTaskLanding } from "./repair.ts"
 import { createSerializer, forEachSequentially, mapSequentially } from "./sequential.ts"
 import { cleanUpLandedTask } from "./taskLanding.ts"
 import { createTaskPool, landedCount, runnableTasks, runTaskWorkers } from "./taskPool.ts"
+import { reportTaskStage } from "./taskStages.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 
 /**
@@ -192,6 +193,7 @@ async function adoptCommittedLandings(
       `task ${task.id}: adopted landing ${shortOid(oid)} recorded on ${checkpoint.planBranch} before its checkpoint save`,
     )
     await cleanUpLandedTask(deps, { checkpoint, task })
+    reportTaskStage(deps, task.id, "done")
   })
 }
 

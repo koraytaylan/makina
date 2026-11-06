@@ -9,6 +9,7 @@ import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
+import { recordTaskStage } from "../src/claude/runBoard.ts"
 import { NO_COORDINATOR_MESSAGE } from "../src/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "../src/claude/settingsPane.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
@@ -148,23 +149,23 @@ function commandDifferences(): void {
 /** Stages: an OpenCode coordinator drives each task; the second host drives them itself. */
 function stageDriveDifference(): void {
   test(
-    "a task's stages: OpenCode runs a coordinator on models.orchestrator; the second host runs none and lands the same",
+    "a task's stages: OpenCode runs a coordinator on models.orchestrator and reports no stage; the second host runs none, reports scripted setup and teardown to its cards and lands the same",
     async () => {
       const opencode = await hostFor(OPENCODE, true)
-      const coordinated = await stageDrive(
-        "parity-coordinated",
-        makinaHost(opencode.api, opencode.root).host.drivesStages,
-      )
+      const { host } = makinaHost(opencode.api, opencode.root)
+      expect(host.onTaskStage).toBeUndefined()
+      const coordinated = await stageDrive("parity-coordinated", host.drivesStages)
       expect(coordinated.outcome).toStartWith("completed:")
+      expect(coordinated.stages).toEqual([])
       expect(coordinated.coordinators.length).toBeGreaterThan(0)
       expect(JSON.stringify(coordinated.coordinators[0])).toContain("orchestrator-model")
       expect(coordinated.models).toContain(`orchestrator ${ORCHESTRATOR_MODEL}`)
 
-      const driven = await stageDrive(
-        "parity-driven",
-        createClaudeHost(engineConfig("/repo")).host.drivesStages,
-      )
+      const second = createClaudeHost(engineConfig("/repo")).host
+      expect(second.onTaskStage).toBe(recordTaskStage)
+      const driven = await stageDrive("parity-driven", second.drivesStages)
       expect(driven.outcome).toStartWith("completed:")
+      expect(driven.stages).toEqual(expect.arrayContaining(["queued", "setup", "teardown", "done"]))
       expect(driven.coordinators).toEqual([])
       expect(driven.models).not.toContain("orchestrator")
     },

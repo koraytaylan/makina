@@ -5,10 +5,11 @@
 /**
  * The drawing of the dashboard pane (P5-D1, P5-D7): the mod's ui.render hook for the Pane component
  * returns this tree, built from the element table the platform hands the hook. The tree shows a
- * header with the run state (a spinner while work is active, advanced by the refresh tick), the live
- * runs, a progress bar and tally of their tasks, then the RUNNING, WAITING and DONE task groups and
- * the PLANNING, PLANS and RECENT sections, and a footer naming the stop command. Before the first
- * model arrives, or when reading it failed, the tree shows that state in one line instead.
+ * header with the run state (a spinner while work runs, advanced by the refresh tick), the live
+ * runs, a progress bar and tally of their tasks, then a colored card per running task with its stage,
+ * clocks and six-cell track, the WAITING and DONE task rows, the PLANNING, PLANS and RECENT sections,
+ * and a footer naming the stop command. Before the first model arrives, or when reading it failed,
+ * the tree shows that state in one line instead.
  */
 
 import { STOP_COMMAND_NAME } from "../commandText.ts"
@@ -18,11 +19,15 @@ import {
   FILLED_CELL,
   progressBar,
   progressText,
+  RUN_STATE_STYLES,
   SUBTLE_COLOR,
   spinnerFrame,
+  stageColor,
+  stageTrack,
   TALLY_ORDER,
   TASK_GROUPS,
   TASK_STYLES,
+  type TaskRowKind,
   tallyTotal,
   tasksWith,
   truncate,
@@ -50,6 +55,10 @@ const FOOTER_TEXT = `/${STOP_COMMAND_NAME} stops every run`
 
 /** Cells a task row keeps for its icon and the gaps between its parts. */
 const TASK_ROW_GAPS = 4
+/** Cells a card's title line keeps for its spinner, its gaps and the card's border. */
+const CARD_TITLE_GAPS = 10
+/** How far a finished task's note sits under its row. */
+const NOTE_INDENT = 2
 /** Cells the bar's row keeps for the spaces before its counter and percentage. */
 const BAR_GAPS = 3
 
@@ -87,19 +96,76 @@ function textRows(elements: ModElements, section: PaneSection): ModNode[] {
   return rows
 }
 
-/** One task's row: its icon (the spinner while it runs), id and title, then its stage, run time and spend. */
-function taskRow(elements: ModElements, task: PaneTask, view: PaneView): ModNode {
+/** The parts of `parts` a task has, joined as one dim detail. */
+function detailOf(parts: readonly (string | undefined)[]): string {
+  return parts.filter((part) => part !== undefined).join(" · ")
+}
+
+/**
+ * A running task's card: its spinner, id and title in a border of its stage's color, then its stage,
+ * note and model with the stage clock, then its track with the total clock and spend.
+ */
+function taskCard(elements: ModElements, task: PaneTask, view: PaneView): ModNode {
   const { Box, Text } = elements
-  const { icon: still, color } = TASK_STYLES[task.status]
-  let icon = still
-  if (task.status === "in_progress") {
-    icon = spinnerFrame(view.frame)
-  }
-  const detail = [task.stage, task.elapsed, task.tokens]
-    .filter((part) => part !== undefined)
-    .join(" · ")
-  const room = view.columns - task.id.length - detail.length - TASK_ROW_GAPS
+  const stage = task.stage ?? ""
+  const color = stageColor(stage)
+  const detail = detailOf([task.note, task.model])
+  const totals = detailOf([task.elapsed, task.tokens])
+  const room = view.columns - task.id.length - CARD_TITLE_GAPS
+  const track = stageTrack(stage).map((cell) => (
+    <Text color={cell.color} dimColor={cell.dim}>{`${cell.text} `}</Text>
+  ))
   return (
+    <Box
+      flexDirection="column"
+      marginTop={1}
+      paddingLeft={1}
+      borderStyle="round"
+      borderColor={color}
+      borderDimColor={true}
+    >
+      <Box flexDirection="row">
+        <Text color={color}>{`${spinnerFrame(view.frame)} `}</Text>
+        <Text weight="bold">{task.id}</Text>
+        <Text>{` ${truncate(task.title, room)}`}</Text>
+      </Box>
+      <Box flexDirection="row" justifyContent="space-between">
+        <Text>
+          <Text color={color} weight="bold">
+            {stage}
+          </Text>
+          <Text dimColor={true} wrap="truncate-end">
+            {detail && ` · ${detail}`}
+          </Text>
+        </Text>
+        <Text dimColor={true}>{task.stageElapsed ?? ""}</Text>
+      </Box>
+      <Box flexDirection="row" justifyContent="space-between">
+        <Text>{track}</Text>
+        <Text dimColor={true}>{totals && `Σ ${totals}`}</Text>
+      </Box>
+    </Box>
+  )
+}
+
+/** A waiting task's dim row. */
+function waitingRow(elements: ModElements, task: PaneTask, view: PaneView): ModNode {
+  const { Text } = elements
+  const room = view.columns - task.id.length - TASK_ROW_GAPS
+  return (
+    <Text dimColor={true} wrap="truncate-end">
+      {`${TASK_STYLES[task.status].icon} ${task.id} ${truncate(task.title, room)}`}
+    </Text>
+  )
+}
+
+/** A finished task's row: its icon, id and title, its run time and spend, then the note naming its failure. */
+function finishedRow(elements: ModElements, task: PaneTask, view: PaneView): ModNode {
+  const { Box, Text } = elements
+  const { icon, color } = TASK_STYLES[task.status]
+  const detail = detailOf([task.elapsed, task.tokens])
+  const room = view.columns - task.id.length - detail.length - TASK_ROW_GAPS
+  const rows: ModNode[] = [
     <Box flexDirection="row" justifyContent="space-between">
       <Text wrap="truncate-end">
         <Text color={color}>{`${icon} `}</Text>
@@ -107,9 +173,24 @@ function taskRow(elements: ModElements, task: PaneTask, view: PaneView): ModNode
         {` ${truncate(task.title, room)}`}
       </Text>
       <Text dimColor={true}>{detail}</Text>
-    </Box>
-  )
+    </Box>,
+  ]
+  if (task.note !== undefined) {
+    rows.push(
+      <Box paddingLeft={NOTE_INDENT}>
+        <Text color={color} dimColor={true} wrap="truncate-end">
+          {task.note}
+        </Text>
+      </Box>,
+    )
+  }
+  return <Box flexDirection="column">{rows}</Box>
 }
+
+/** How each task group draws its rows. */
+const GROUP_ROWS: Readonly<
+  Record<TaskRowKind, (elements: ModElements, task: PaneTask, view: PaneView) => ModNode>
+> = { card: taskCard, waiting: waitingRow, finished: finishedRow }
 
 /** The progress bar with its counter and percentage, then the tally of every status. */
 function progressRows(elements: ModElements, model: PaneModel, columns: number): ModNode {
@@ -150,16 +231,13 @@ function progressRows(elements: ModElements, model: PaneModel, columns: number):
 /** The header: the pane's name and the run state, then the summary line and one line per live run. */
 function headerRows(elements: ModElements, model: PaneModel, view: PaneView): ModNode {
   const { Box, Text } = elements
-  let state = { text: "○ idle", color: SUBTLE_COLOR }
-  if (model.active) {
-    state = { text: `${spinnerFrame(view.frame)} running`, color: "suggestion" }
-  }
+  const { mark = spinnerFrame(view.frame), label, color } = RUN_STATE_STYLES[model.state]
   return (
     <Box flexDirection="column">
       <Box flexDirection="row" justifyContent="space-between">
         <Text weight="bold" color="claude">{`⬢ ${PANE_TITLE}`}</Text>
-        <Text weight="bold" color={state.color}>
-          {state.text}
+        <Text weight="bold" color={color}>
+          {`${mark} ${label}`}
         </Text>
       </Box>
       {dimLine(elements, model.header)}
@@ -175,7 +253,7 @@ function taskSections(elements: ModElements, model: PaneModel, view: PaneView): 
     if (tasks.length === 0) {
       return []
     }
-    const rows = tasks.map((task) => taskRow(elements, task, view))
+    const rows = tasks.map((task) => GROUP_ROWS[group.row](elements, task, view))
     return [sectionBox(elements, group.title, tasks.length, rows)]
   })
   if (model.tasks.overflow !== undefined) {

@@ -1,5 +1,5 @@
 /**
- * The dashboard pane's model as the Claude Code mod draws it: a header, whether work is active, the
+ * The dashboard pane's model as the Claude Code mod draws it: a header, the run state, the
  * task tally of the live runs, then the run, planning, task, plan and event sections, each with its
  * rows, the text it shows when it has none, and a line naming the rows left out. The engine builds
  * the model from the dashboard data (dashboardPane.ts) and sends it as JSON through the host_command
@@ -33,12 +33,19 @@ const MAX_PANE_TASK_ROWS = 16
  */
 const PANE_TEXT_CHARACTERS = 80
 
-/** Most characters of a task row's short fields: its id, stage, run time and token total. */
+/** Most characters of a task row's short fields: its id, stage, model, clocks and token total. */
 const PANE_FIELD_CHARACTERS = 32
 
-/** A task row's status: a canonical task status, or `unknown` for a malformed packet's. */
-const PANE_TASK_STATUSES = [...TASK_STATUSES, "unknown"] as const
+/**
+ * A task row's status: a canonical task status, `unknown` for a malformed packet's, or `stopped` for
+ * a task a run stop interrupted, which stays resumable and never counts as failed.
+ */
+const PANE_TASK_STATUSES = [...TASK_STATUSES, "unknown", "stopped"] as const
 type PaneTaskStatus = (typeof PANE_TASK_STATUSES)[number]
+
+/** The run state the pane's header names. */
+const PANE_RUN_STATES = ["idle", "running", "stopping", "error"] as const
+type PaneRunState = (typeof PANE_RUN_STATES)[number]
 
 /** One section of the pane: its rows, the text it shows with none, and the line that counts rows left out. */
 interface PaneSection {
@@ -47,14 +54,20 @@ interface PaneSection {
   readonly overflow?: string
 }
 
-/** One task of a live run; `elapsed` and `tokens` are already formatted by the engine. */
+/**
+ * One task of a live run. `elapsed`, `stageElapsed` and `tokens` are already formatted by the engine;
+ * `note` qualifies the stage or names a failure, and `model` is the model of the role working it.
+ */
 interface PaneTask {
   readonly status: PaneTaskStatus
   readonly id: string
   readonly title: string
   readonly stage?: string
   readonly elapsed?: string
+  readonly stageElapsed?: string
   readonly tokens?: string
+  readonly note?: string
+  readonly model?: string
 }
 
 /** The task rows, running first, and the line that counts the tasks left out. */
@@ -67,12 +80,13 @@ interface PaneTaskSection {
 type PaneTally = Readonly<Record<PaneTaskStatus, number>>
 
 /**
- * The whole pane. `active` is true while a run may be live or planning is under way, so the mod
- * spins its header; `tally` drives the progress bar.
+ * The whole pane. `state` names what the header shows: `running` while a run may be live or planning
+ * is under way, `stopping` once every live run was asked to stop, `error` when nothing is live and a
+ * plan's run failed or cannot be read, else `idle`. `tally` drives the progress bar.
  */
 interface PaneModel {
   readonly header: string
-  readonly active: boolean
+  readonly state: PaneRunState
   readonly tally: PaneTally
   readonly runs: PaneSection
   readonly planning: PaneSection
@@ -83,7 +97,7 @@ interface PaneModel {
 
 const MODEL_KEYS = [
   "header",
-  "active",
+  "state",
   "tally",
   "runs",
   "planning",
@@ -100,7 +114,10 @@ const TASK_KEYS: ReadonlySet<string> = new Set([
   "title",
   "stage",
   "elapsed",
+  "stageElapsed",
   "tokens",
+  "note",
+  "model",
 ])
 
 /** Whether a value is one line of pane text the model may carry. */
@@ -125,6 +142,10 @@ function hasOnlyKeys(value: Record<string, unknown>, keys: ReadonlySet<string>):
 
 function isPaneTaskStatus(value: unknown): value is PaneTaskStatus {
   return PANE_TASK_STATUSES.some((status) => status === value)
+}
+
+function isPaneRunState(value: unknown): value is PaneRunState {
+  return PANE_RUN_STATES.some((state) => state === value)
 }
 
 /** Encodes the model as the JSON text the bridge carries. */
@@ -152,21 +173,24 @@ function parseTask(value: unknown): PaneTask | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, TASK_KEYS))) {
     return undefined
   }
-  const { status, id, title, stage, elapsed, tokens } = value
+  const { status, id, title, stage, elapsed, stageElapsed, tokens, note, model } = value
   if (!isPaneTaskStatus(status) || typeof id !== "string" || id.length > PANE_FIELD_CHARACTERS) {
     return undefined
   }
   if (
     !(
       isPaneText(title) &&
+      isOptionalText(note) &&
       isOptionalField(stage) &&
       isOptionalField(elapsed) &&
-      isOptionalField(tokens)
+      isOptionalField(stageElapsed) &&
+      isOptionalField(tokens) &&
+      isOptionalField(model)
     )
   ) {
     return undefined
   }
-  return { status, id, title, stage, elapsed, tokens }
+  return { status, id, title, stage, elapsed, stageElapsed, tokens, note, model }
 }
 
 /** Parses the task section, or refuses it when any row is refused or there are too many. */
@@ -221,23 +245,30 @@ function parsePaneModel(text: string): PaneModel | undefined {
   ) {
     return undefined
   }
-  const { header, active } = parsed.value
+  const { header, state } = parsed.value
   const tally = parseTally(parsed.value.tally)
   const tasks = parseTaskSection(parsed.value.tasks)
   const sections = parseTextSections(parsed.value)
   if (
-    !isPaneText(header) ||
-    typeof active !== "boolean" ||
+    !(isPaneText(header) && isPaneRunState(state)) ||
     tally === undefined ||
     tasks === undefined ||
     sections === undefined
   ) {
     return undefined
   }
-  return { header, active, tally, tasks, ...sections }
+  return { header, state, tally, tasks, ...sections }
 }
 
-export type { PaneModel, PaneSection, PaneTally, PaneTask, PaneTaskSection, PaneTaskStatus }
+export type {
+  PaneModel,
+  PaneRunState,
+  PaneSection,
+  PaneTally,
+  PaneTask,
+  PaneTaskSection,
+  PaneTaskStatus,
+}
 export {
   encodePaneModel,
   MAX_PANE_ROWS,

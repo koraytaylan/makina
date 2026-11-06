@@ -61,6 +61,7 @@ type ImplementDependencies = Pick<
   | "keepRunLocationLoaded"
   | "toolCalling"
   | "drivesStages"
+  | "onTaskStage"
 >
 
 /**
@@ -98,6 +99,7 @@ async function implementTool(
         [INVOKING_SESSION_ID_KEY]: execution.sessionID,
         toolCalling: dependencies.toolCalling,
         drivesStages: dependencies.drivesStages,
+        onTaskStage: dependencies.onTaskStage,
       },
       input.plan.trim(),
     )

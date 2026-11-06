@@ -1,4 +1,6 @@
+import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import type { DashboardPlan, DashboardTask } from "../src/dashboardTypes.ts"
+
 /** A plan of the dashboard data with no run, overridable per test. */
 export function planFixture(overrides: Partial<DashboardPlan> = {}): DashboardPlan {
   return {
@@ -31,4 +33,10 @@ export function dashboardTask(overrides: Partial<DashboardTask> = {}): Dashboard
     filePath: "tasks/T1.md",
     ...overrides,
   }
+}
+
+/** The pane model of `plan` as JSON with one field replaced, for the refusal tests. */
+export function modelJsonWith(field: string, value: unknown, plan: DashboardPlan): string {
+  const model = dashboardPaneModel([plan], { events: ["one event"] })
+  return JSON.stringify({ ...model, [field]: value })
 }

@@ -26,7 +26,7 @@ import type { FactoryConfig, Plan } from "./types.ts"
 async function runDependencies(
   context: Pick<
     RunDependencies,
-    "api" | "log" | "root" | "invokingSessionID" | "toolCalling" | "drivesStages"
+    "api" | "log" | "root" | "invokingSessionID" | "toolCalling" | "drivesStages" | "onTaskStage"
   >,
   planArg: string,
 ): Promise<RunDependencies> {

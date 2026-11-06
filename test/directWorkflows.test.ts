@@ -227,9 +227,14 @@ test("a host that drives its stages resumes an unloaded run with no coordinator"
   expect(await eventually(() => readAutoResumeMarker(root, RESULT_SLUG) !== undefined)).toBe(true)
   await first.dispose()
   api.onDevelop = undefined
-  await directInstance(neutralView(api), root, HOST_DRIVEN)
+  const stages: string[] = []
+  await directInstance(neutralView(api), root, {
+    ...HOST_DRIVEN,
+    onTaskStage: (event) => stages.push(event.stage),
+  })
   await api.waitForReportContaining("completed: plan 0001-result")
   expect(strayRoles(api)).toEqual([])
+  expect(stages).toEqual(expect.arrayContaining(["setup", "develop", "teardown", "done"]))
 })
 
 test("a host that drives its stages repairs with no coordinator and reports the verified outcome", async () => {

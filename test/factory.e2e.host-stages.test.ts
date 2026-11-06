@@ -21,6 +21,8 @@ const FIRST_TASK = "add-math-functions"
 const COORDINATOR_TITLE = "Task orchestrator"
 const INVOKING_CHAT = "fake-parent"
 const ORCHESTRATOR_MODEL = "test/orchestrator-model"
+/** The stages no role works, which the stage tests here leave out; the card tests pin them. */
+const SCRIPTED_STAGES: ReadonlySet<string> = new Set(["queued", "setup", "teardown"])
 
 /** A harness run as a host that drives its stages, collecting its stage reports. */
 async function hostDriven(name: string, script: Script, configText?: string) {
@@ -31,7 +33,9 @@ async function hostDriven(name: string, script: Script, configText?: string) {
     onTaskStage: (event) => events.push(event),
   })
   const stagesOf = (task: string) =>
-    events.filter((event) => event.task === task).map((event) => event.stage)
+    events
+      .filter((event) => event.task === task && !SCRIPTED_STAGES.has(event.stage))
+      .map((event) => event.stage)
   const taskState = async () => (await loadCheckpoint(h.root, PLAN))?.tasks[FIRST_TASK]
   const milestones = () => h.api.activity.map((entry) => String(entry.description))
   return { h, events, stagesOf, taskState, milestones }
@@ -53,10 +57,11 @@ test(
     expect(h.api.created.every((entry) => entry.parentID === INVOKING_CHAT)).toBe(true)
     expect(h.api.prompts.filter((text) => text.includes("orchestrator instructions"))).toEqual([])
     expect(run.stagesOf(FIRST_TASK)).toEqual(["develop", "gate", "review", "land", "done"])
-    expect(run.events[0]).toEqual({
+    expect(run.events.find((event) => event.stage === "develop")).toEqual({
       plan: PLAN,
       task: FIRST_TASK,
       stage: "develop",
+      model: expect.any(String),
       at: expect.any(Number),
     })
     expect((await run.taskState())?.orchestratorSessionID).toBeUndefined()
@@ -136,6 +141,7 @@ test(
     expect(stopped?.transientRetries).toBe(0)
     expect(stopped?.failureReason).toBeUndefined()
     expect(run.stagesOf(FIRST_TASK)).toEqual(["develop", "stopped"])
+    expect(run.events.at(-1)?.note).toContain("stopped at develop")
     expect(run.milestones().filter((text) => text.includes("failed:"))).toEqual([])
     expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
       `mark task ${FIRST_TASK} failed`,

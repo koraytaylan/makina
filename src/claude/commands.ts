@@ -48,14 +48,12 @@ import {
 import { CommandRefusal } from "./commandRefusal.ts"
 import { isCommandName } from "./commandRegistry.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
-import { dashboardPaneModel } from "./dashboardPane.ts"
+import { dashboardPaneReply } from "./dashboardPane.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
-import { boundPlanningPhase } from "./directBinding.ts"
 import { implementChoicesReply, runImplement, runPlan, runRepair } from "./directCommands.ts"
-import { encodePaneModel, PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
+import { PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
 import { planQuestionReply } from "./planQuestions.ts"
 import { progressBandReply } from "./progressBand.ts"
-import { recentRunEvents } from "./runEvents.ts"
 import { runConfig, runModel, runModelReset, settingsPaneReply } from "./settingsCommands.ts"
 import { SETTINGS_REQUEST_ARGUMENT } from "./settingsPane.ts"
 
@@ -223,9 +221,7 @@ async function runSummary(args: string, context: CommandContext): Promise<string
  */
 async function runModRequest(args: string, context: CommandContext): Promise<string> {
   if (args === PANE_REQUEST_ARGUMENT) {
-    const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
-    const extras = { planning: boundPlanningPhase(context.sessionId), events: recentRunEvents() }
-    return encodePaneModel(dashboardPaneModel(plans, extras))
+    return await dashboardPaneReply(context)
   }
   if (args === BAND_REQUEST_ARGUMENT) {
     return progressBandReply(context.projectDir, context.sessionId)

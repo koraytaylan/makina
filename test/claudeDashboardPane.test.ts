@@ -15,7 +15,12 @@ import {
 import { MAX_RUN_EVENTS } from "../src/claude/runEvents.ts"
 import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardTask } from "../src/dashboardTypes.ts"
-import { dashboardTask, numberedPlan, planFixture } from "./claudeDashboardPaneFixtures.ts"
+import {
+  dashboardTask,
+  modelJsonWith,
+  numberedPlan,
+  planFixture,
+} from "./claudeDashboardPaneFixtures.ts"
 
 /** The length of the over-long titles and quote runs the bound tests build. */
 const LONG_TEXT_LENGTH = 400
@@ -40,14 +45,13 @@ function liveRun(tasks: DashboardTask[], index = 1) {
 
 /** A pane model as JSON with one field replaced, for the refusal tests. */
 function withField(field: string, value: unknown): string {
-  const model = dashboardPaneModel([liveRun([dashboardTask()])], { events: ["one event"] })
-  return JSON.stringify({ ...model, [field]: value })
+  return modelJsonWith(field, value, liveRun([dashboardTask()]))
 }
 
 test("an empty checkout's model names the missing plans and has no other row", () => {
   expect(dashboardPaneModel([])).toEqual({
     header: "idle; no run is live; 0 plans.",
-    active: false,
+    state: "idle",
     tally: NO_TASKS,
     runs: { rows: [] },
     planning: { rows: [] },
@@ -67,17 +71,17 @@ test("a plan with no live run gets a plan row, no run row and no task row, and i
   expect(model.runs).toEqual({ rows: [] })
   expect(model.tasks).toEqual({ rows: [] })
   expect(model.tally).toEqual(NO_TASKS)
-  expect(model.active).toBe(false)
+  expect(model.state).toBe("idle")
 })
 
-test("a live run gets a run row with its state, progress and run time, and the model is active", () => {
+test("a live run gets a run row with its state, progress and run time, and the model runs", () => {
   const model = dashboardPaneModel([
     planFixture({ execution: "running", elapsedMs: 90_000 }),
     numberedPlan(2),
   ])
   expect(model.header).toBe("1 run live; 2 plans.")
   expect(model.runs.rows).toEqual([RUN_ROW])
-  expect(model.active).toBe(true)
+  expect(model.state).toBe("running")
 })
 
 test("rows past the row cap are counted in the overflow line, not drawn", () => {
@@ -114,7 +118,7 @@ test("a live run's tasks are rows with their stage, run time and spend, running 
       id: "T4",
       title: "Running",
       stage: "develop",
-      elapsed: "1m 5s",
+      elapsed: "1m 05s",
       tokens: "1.5k tok",
     },
     { status: "in_review", id: "T5", title: "Reviewing" },
@@ -148,20 +152,20 @@ test("the planning section names the conversation's working phase, then each pen
     numberedPlan(2, { staged: true, planningBranch: "plans/widget" }),
   ]
   const phases = [
-    [{ phase: "discovering" }, "Planning: discovering how to split the work", true],
-    [{ phase: "deciding" }, "Planning: waiting for your decisions", true],
-    [{ phase: "authoring", plans: 2 }, "Planning: authoring 2 plans", true],
+    [{ phase: "discovering" }, "Planning: discovering how to split the work"],
+    [{ phase: "deciding" }, "Planning: waiting for your decisions"],
+    [{ phase: "authoring", plans: 2 }, "Planning: authoring 2 plans"],
   ] as const
-  for (const [planning, row, active] of phases) {
+  for (const [planning, row] of phases) {
     const model = dashboardPaneModel(pending, { planning })
     expect(model.planning.rows).toEqual([row, "plans/widget: awaiting approval"])
-    expect(model.active).toBe(active)
+    expect(model.state).toBe("running")
   }
   // A ready phase never adds a row: its branch is listed while pending, and an approved one is gone.
   for (const branch of ["plans/widget", "plans/approved"]) {
     const ready = dashboardPaneModel(pending, { planning: { phase: "ready", branch } })
     expect(ready.planning.rows).toEqual(["plans/widget: awaiting approval"])
-    expect(ready.active).toBe(false)
+    expect(ready.state).toBe("idle")
   }
   expect(dashboardPaneModel(pending).planning.rows).toEqual(["plans/widget: awaiting approval"])
 })
