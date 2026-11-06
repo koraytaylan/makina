@@ -84,6 +84,9 @@ test("spawns a child session with the parsed model ref", async () => {
   expect(variables.CARGO_TARGET_DIR).toBe(`${buildDirectory("/wt")}/target`)
   // Role shells keep the checkout's target even after a command unsets CARGO_TARGET_DIR.
   expect(variables.CARGO_BUILD_TARGET_DIR).toBe(variables.CARGO_TARGET_DIR)
+  // A role that can leave its checkout finds the cargo that keeps each checkout's target apart.
+  expect(variables.PATH).toStartWith(`${buildDirectory("/wt")}/cargo-shim:`)
+  await access(`${buildDirectory("/wt")}/cargo-shim/cargo`)
   await access(variables.TMPDIR)
   expect(directory).toBe("/wt")
   expect(created).toMatchObject({

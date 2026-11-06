@@ -1,7 +1,8 @@
 /** Isolated build environments of role children: creation, host binding and disposal. */
 
 import { executionEnvironment } from "./execution.ts"
-import { SESSION_ID_FIELD } from "./externalKeys.ts"
+import { PATH_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { cargoShimPath } from "./roleCargo.ts"
 import { checkoutOnlyVariables, confinesToCheckout } from "./roleCheckoutOnly.ts"
 import { executionPathVariables } from "./runShell.ts"
 import {
@@ -29,10 +30,13 @@ async function isolateRoleEnvironment(
   roleEnvironments.set(api, environments)
   environments.set(sessionId, environment.dispose)
   // Role shells search the same login-shell PATH as host gates, so a proof a role reruns finds the same tools.
-  const variables = {
+  const variables: Record<string, string> = {
     ...environment.variables,
     ...(await executionPathVariables()),
     ...checkoutOnlyVariables(options),
+  }
+  if (!confinesToCheckout(options.permissions)) {
+    variables[PATH_KEY] = await cargoShimPath(directory, variables[PATH_KEY])
   }
   await boundedHostRequest(
     (signal) =>
