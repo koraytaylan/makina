@@ -3,7 +3,14 @@ import { symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { parseRoleRulesFile, rulesFileDigest } from "../src/claude/roleRules.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
-import { DEVELOPER_RULES, fixture, removeRoleHookFixtures, roleSpec } from "./claudeRoleHarness.ts"
+import { globExpansions } from "../src/claude/roleShellPaths.ts"
+import {
+  DEVELOPER_RULES,
+  fixture,
+  removeRoleHookFixtures,
+  roleSpec,
+  scratch,
+} from "./claudeRoleHarness.ts"
 import { ALLOW_ALL, bash, ruleName } from "./claudeRoleShellScreenFixture.ts"
 
 afterEach(removeRoleHookFixtures)
@@ -21,6 +28,10 @@ describe("a Bash command that does not name protected state runs", () => {
     'for f in *.ts; do echo "$f"; done',
     'echo "$SCREEN_TEST_UNSET_VARIABLE" && ls',
     "make check",
+    "echo [z-a]",
+    "ls [z-ax]*",
+    "cat [\\\\d-z].txt",
+    "echo [a-\\\\d]",
   ]
   for (const command of ordinary) {
     test(`\`${command}\` is allowed in the role's checkout`, async () => {
@@ -52,6 +63,42 @@ describe("a Bash command that does not name protected state runs", () => {
     expect((await bash(f, `cat ${f.rulesPath}`)).reason).toBe(
       "refused: Bash is not allowed for this role",
     )
+  })
+})
+
+describe("a glob's bracket is read as bash reads it, and no bracket text breaks the screen", () => {
+  /** The names `pattern` matches among `names`, in a fresh directory. */
+  async function matches(names: readonly string[], pattern: string): Promise<string[]> {
+    const directory = await scratch()
+    await Promise.all(names.map((name) => writeFile(join(directory, name), "")))
+    const paths = await globExpansions(`${directory}/${pattern}`)
+    return (paths ?? []).map((path) => basename(path)).toSorted()
+  }
+
+  test("a reversed range matches nothing, while the rest of its bracket still matches", async () => {
+    expect(await matches(["a", "x", "z"], "[z-a]")).toEqual([])
+    expect(await matches(["a", "x", "z"], "[z-ax]")).toEqual(["x"])
+  })
+
+  test("a negated bracket keeps its negation, spelled either way, around a reversed range", async () => {
+    expect(await matches(["a", "x"], "[!a]")).toEqual(["x"])
+    expect(await matches(["a", "x"], "[^a]")).toEqual(["x"])
+    expect(await matches(["a", "x"], "[!z-a]")).toEqual(["a", "x"])
+  })
+
+  test("a bracket's own syntax characters match as themselves", async () => {
+    expect(await matches(["a", "-", "z"], "[a\\-z]")).toEqual(["-", "a", "z"])
+    expect(await matches(["a", "d", "-"], "[\\d-]")).toEqual(["-", "d"])
+    expect(await matches(["^", "a"], "[a^]")).toEqual(["^", "a"])
+    expect(await matches(["a", "b", "c"], "[a-c]")).toEqual(["a", "b", "c"])
+  })
+
+  test("a link a reversed-range bracket still matches is refused where it leads", async () => {
+    const f = await fixture(ALLOW_ALL)
+    await symlink(f.rulesPath, join(f.checkout, "rlink"))
+    const verdict = await bash(f, "cat [z-ar]link")
+    expect(verdict.decision).toBe("deny")
+    expect(String(verdict.reason)).toContain("holds role state")
   })
 })
 

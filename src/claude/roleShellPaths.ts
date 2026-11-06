@@ -24,6 +24,60 @@ const PROC_PROCESS_COMPONENT = 2
 /** The index of the `/proc/<process>/<entry>` entry's component in a path split on `/`, after the leading empty one. */
 const PROC_ENTRY_COMPONENT = 3
 
+/** The characters with a syntax of their own inside a regular expression class. */
+const CLASS_SYNTAX = /[-\\\]^[]/u
+
+/** One regular expression class member spelled literally. */
+function classLiteral(character: string): string {
+  return character.replace(CLASS_SYNTAX, "\\$&")
+}
+
+/** One bracket character at `index`, a backslash taking the next as a literal, and the index after it. */
+function bracketCharacter(
+  characters: readonly string[],
+  index: number,
+): { character: string; next: number } {
+  const character = characters[index] ?? ""
+  const escaped = characters[index + 1]
+  if (character === "\\" && escaped !== undefined) {
+    return { character: escaped, next: index + 2 }
+  }
+  return { character, next: index + 1 }
+}
+
+/**
+ * The regular expression source of a glob bracket's `body`. Each member is rebuilt from its own characters, so a
+ * body no regular expression accepts cannot throw: a reversed range matches nothing, as bash reads it, while the
+ * rest of the bracket still matches.
+ */
+function bracketSource(body: string): string {
+  const characters = Array.from(body.replace(NEGATION_PREFIX, ""))
+  let source = ""
+  let index = 0
+  while (index < characters.length) {
+    const low = bracketCharacter(characters, index)
+    index = low.next
+    if (characters[index] === "-" && index + 1 < characters.length) {
+      const high = bracketCharacter(characters, index + 1)
+      index = high.next
+      if (compareCodePoints(low.character, high.character) <= 0) {
+        source += `${classLiteral(low.character)}-${classLiteral(high.character)}`
+      }
+    } else {
+      source += classLiteral(low.character)
+    }
+  }
+  if (NEGATION_PREFIX.test(body)) {
+    return `[^${source}]`
+  }
+  return `[${source}]`
+}
+
+/** The order of two single characters by code point, the order a regular expression range must keep. */
+function compareCodePoints(left: string, right: string): number {
+  return (left.codePointAt(0) ?? 0) - (right.codePointAt(0) ?? 0)
+}
+
 /** A regular expression source for one glob component, reading `*`, `?` and a `[...]` class as bash does. */
 function componentPattern(component: string): RegExp {
   let source = ""
@@ -36,7 +90,7 @@ function componentPattern(component: string): RegExp {
     } else if (c === "[" && component.indexOf("]", i + 2) >= 0) {
       const close = component.indexOf("]", i + 2)
       const body = component.slice(i + 1, close)
-      source += `[${body.replace(NEGATION_PREFIX, "^")}]`
+      source += bracketSource(body)
       i = close
     } else {
       source += c.replace(/[$()*+.?[\\\]^{|}]/gu, "\\$&")
@@ -79,8 +133,8 @@ async function expandComponent(
 }
 
 /** The character that opens a glob, so the text before it is the static prefix a match must start with. */
-/** The leading `!` of a bracket expression, which a glob spells as a negation. */
-const NEGATION_PREFIX = /^!/u
+/** The leading `!` or `^` of a bracket expression, which a glob reads as a negation. */
+const NEGATION_PREFIX = /^[!^]/u
 
 export const WILDCARD = /[*?[]/u
 
