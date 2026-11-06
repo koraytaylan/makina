@@ -72,7 +72,7 @@ function reviewerRules(plan: Plan): PermissionRule[] {
 
 /**
  * Lifecycle tools an implementing factory architect (task takeover, integration
- * fixer, plan amender) must never call: a nested implementation, repair or
+ * fixer, plan amender) must never call: a nested task, implementation, repair or
  * planning run would mutate host-owned Git and run state from inside a role.
  */
 const IMPLEMENTING_ARCHITECT_DENIED_ACTIONS: readonly string[] = [
