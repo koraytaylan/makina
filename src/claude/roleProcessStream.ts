@@ -14,7 +14,6 @@ import { checkInit } from "./roleProcessInit.ts"
 import { untrackRoleProcess } from "./roleProcessRegistry.ts"
 import {
   type ChildProcess,
-  ControlRefusedError,
   MAX_ROLE_STREAM_LINE_BYTES,
   NEWLINE,
   type Session,
@@ -154,9 +153,13 @@ function answerControl(session: Session, line: RoleControlLine): void {
   session.controls.delete(line.requestId)
   if (line.error === undefined) {
     waiter.resolve(line.response)
-  } else {
-    waiter.reject(new ControlRefusedError(asRefusal(`role control request: ${line.error}`)))
+    return
   }
+  // Cleared here rather than by the waiter: the record that settles the turn can follow in the same read.
+  if (session.pendingTurn !== undefined) {
+    session.pendingTurn.interruptRequested = false
+  }
+  waiter.reject(new Error(asRefusal(`role control request: ${line.error}`)))
 }
 
 /** Reaps leftovers in the group the moment the leader exits, then waits a bounded time for stdio to drain. */

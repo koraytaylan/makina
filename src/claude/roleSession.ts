@@ -70,12 +70,6 @@ const TERMINATE_GRACE_MS = 5000
 
 const NEWLINE = 0x0a
 
-/**
- * A control request Claude answered with a refusal. Unlike a timeout or an abort, a refusal is a known
- * outcome: the request was not carried out.
- */
-class ControlRefusedError extends Error {}
-
 interface Turn {
   readonly admissionId: string
   /** Index in the process's events of the turn's first event; its assistant records are the turn's own. */
@@ -134,7 +128,6 @@ interface Session {
 
 export type { ChildProcess, GroupSignal, JsonRecord, RoleFlagsOf, Session, Turn, TurnResult }
 export {
-  ControlRefusedError,
   MAX_ABANDONED_CONTROL_REQUESTS,
   MAX_ROLE_PROCESS_EVENTS,
   MAX_ROLE_PROCESS_TEXT_CHARACTERS,

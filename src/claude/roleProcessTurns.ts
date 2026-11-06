@@ -7,7 +7,6 @@ import { ignoreRejection, noop } from "../noop.ts"
 import type { TurnEvent } from "./roleContract.ts"
 import { removePidRecord } from "./roleProcessRegistry.ts"
 import {
-  ControlRefusedError,
   type JsonRecord,
   MAX_ROLE_TURN_BYTES,
   ROLE_CONTROL_TIMEOUT_MS,
@@ -166,8 +165,8 @@ export function awaitTurn(
 
 /**
  * Sends the role's control interrupt. The running turn is marked before the request is written, since
- * its outcome is unknown until answered; a refusal clears the mark, so the turn's own failure is not
- * settled as an interrupt. The process stays usable.
+ * its outcome is unknown until answered; a refusal clears the mark as it is read, so the turn's own failure
+ * is not settled as an interrupt. The process stays usable.
  */
 export async function interruptRoleProcess(session: Session, signal: AbortSignal): Promise<void> {
   requireLive(session)
@@ -175,14 +174,7 @@ export async function interruptRoleProcess(session: Session, signal: AbortSignal
   if (turn !== undefined) {
     turn.interruptRequested = true
   }
-  try {
-    await sendControl(session, { subtype: "interrupt" }, signal, ROLE_CONTROL_TIMEOUT_MS)
-  } catch (error) {
-    if (turn !== undefined && error instanceof ControlRefusedError) {
-      turn.interruptRequested = false
-    }
-    throw error
-  }
+  await sendControl(session, { subtype: "interrupt" }, signal, ROLE_CONTROL_TIMEOUT_MS)
 }
 
 /**
