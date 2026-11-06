@@ -174,6 +174,18 @@ test("only the invoking conversation's location adopts an interrupted run, not a
   expect(await resumed).toContain("completed: plan 0001-result")
 })
 
+test("a marked run whose engine died before recording the unload's stop is resumed", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  await interruptedRun(api)
+  const interruptedOutcome = backgroundRunOutcome(backgroundRunKey(root, RESULT_SLUG))
+  const statePath = join(root, ".makina/factory", RESULT_SLUG, "state.json")
+  const state = await Bun.file(statePath).json()
+  await writeFile(statePath, JSON.stringify({ ...state, phase: "running", stopReason: undefined }))
+  await command(api)
+  expect(await resumedOutcome(interruptedOutcome)).toContain("completed: plan 0001-result")
+})
+
 test("a plugin load ignores saved runs that no unload marked for resume", async () => {
   await repository()
   const api = new CommandSessions(() => root)

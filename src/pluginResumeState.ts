@@ -57,21 +57,35 @@ function failedRunReport(checkpoint: Checkpoint): string {
 
 /**
  * A saved run is resumable only when a host unload, not a user stop,
- * interrupted it: the run itself, or the automatic repair of its failure.
+ * interrupted it: the run itself, or the automatic repair of its failure, whether or not its engine
+ * lived to record that.
  */
 async function resumableCheckpoint(
   root: string,
   slug: string,
 ): Promise<ResumableCheckpoint | undefined> {
   const checkpoint = await loadCheckpoint(root, slug)
+  const reason = readAutoResumeMarker(root, slug)?.reason
   const interrupted =
     isUnloadStopCause(checkpoint?.stopReason) ||
-    (checkpoint?.phase === "failed" &&
-      readAutoResumeMarker(root, slug)?.reason === SELF_REPAIR_REASON)
+    (checkpoint?.phase === "failed" && reason === SELF_REPAIR_REASON) ||
+    (reason === UNLOAD_REASON && diedUnwinding(checkpoint))
   if (!checkpoint?.invokingSessionID || checkpoint.phase === "landed" || !interrupted) {
     return undefined
   }
   return checkpoint as ResumableCheckpoint
+}
+
+/**
+ * Whether a marked run's engine ended before it could record the unload's stop: a host grants a dying
+ * engine a moment, and a role still working outlasts it, so the checkpoint still reads as working.
+ * Only the marker says what happened; this is judged once no live lock guards the checkpoint.
+ */
+function diedUnwinding(checkpoint: Checkpoint | undefined): boolean {
+  return (
+    checkpoint?.stopReason === undefined &&
+    (checkpoint?.phase === "running" || checkpoint?.phase === "integrating")
+  )
 }
 
 /**
