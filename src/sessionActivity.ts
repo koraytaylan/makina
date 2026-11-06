@@ -36,10 +36,7 @@ function framedKind(text: string): FramedKind | undefined {
 
 /** The body of a framed message, exactly as its sender passed it; a message without a frame is returned unchanged. */
 function unframed(text: string): string {
-  const prefix = FRAME_PREFIXES.find(([, candidate]) => text.startsWith(candidate))?.[1]
-  if (prefix === undefined) {
-    return text
-  }
+  const prefix = FRAME_PREFIXES.find(([, candidate]) => text.startsWith(candidate))?.[1] ?? ""
   return text.slice(prefix.length)
 }
 
