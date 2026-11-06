@@ -2,17 +2,14 @@ import { afterEach, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { realpath, stat } from "node:fs/promises"
 import { join } from "node:path"
+import { ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import {
   PID_RECORD_FILE,
   readPidRecord,
   reapRecordedRoleProcess,
 } from "../src/claude/roleProcessRegistry.ts"
-import {
-  MCP_CONFIG_FILE,
-  ROLE_RECORD_FILE,
-  RULES_FILE,
-} from "../src/claude/roleProcessStateFiles.ts"
+import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStateFiles.ts"
 import {
   MAX_ROLE_STREAM_LINE_BYTES,
   MAX_ROLE_TURN_BYTES,

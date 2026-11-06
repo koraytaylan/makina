@@ -54,6 +54,7 @@ function bridgeCall(
     commands,
     facts: createMainSessionFacts(),
     command: { projectDir: "/unused-by-this-test" },
+    roleEvent: () => ({ ok: true }),
   }
   return routeCall(
     context,

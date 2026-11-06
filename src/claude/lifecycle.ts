@@ -28,10 +28,15 @@ import type {
   McpToolDefinition,
 } from "./contract.ts"
 import type { serveMcp } from "./mcpServe.ts"
+import { createRoleChannel } from "./roleChannel.ts"
 import type { MainSessionFacts, RoleBridge } from "./roleContract.ts"
 import type { RoleSupervisor } from "./roleProcesses.ts"
 import { reapRecordedRoleProcess } from "./roleProcessRegistry.ts"
-import { createMainSessionFacts, type MainSessionFactsStore } from "./roleRegistry.ts"
+import {
+  createMainSessionFacts,
+  createRoleCredentials,
+  type MainSessionFactsStore,
+} from "./roleRegistry.ts"
 import { removeOrphanState } from "./roleStateOwner.ts"
 import { bindClaudeRoleRuntime } from "./sessionApi.ts"
 import { untilStopped } from "./stopInput.ts"
@@ -163,6 +168,10 @@ function routerContext(
   queue: BridgeProducer,
   facts: MainSessionFactsStore,
 ): RouterContext {
+  // No role runs as an agent yet, so a turn end reaching this channel names something no engine admitted.
+  const roleChannel = createRoleChannel(queue, (turn) => {
+    ignoreRejection(appendDiagnostic(`role agent ${turn.agentId} ended a turn nothing admitted`))
+  })
   return {
     config,
     parts,
@@ -173,8 +182,10 @@ function routerContext(
       commands: parts.commands,
       facts,
       command: { projectDir: config.projectDir, sessionId: config.sessionId },
+      roleEvent: roleChannel.receive,
     },
     admission: createCallAdmission(),
+    roles: createRoleCredentials(),
   }
 }
 

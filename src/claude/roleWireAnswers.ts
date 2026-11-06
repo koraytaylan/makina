@@ -1,0 +1,116 @@
+/**
+ * The answers of the role wire: what a role request came to, carried back on host_reply, so the delivery that applies
+ * a request once also carries its answer. It imports only pure modules, so the mod can load it.
+ */
+
+import { hasExactKeys, isNonNegativeSafeInteger, isPlainJsonObject } from "../record.ts"
+import { isAgentId, isRoleText } from "./roleWire.ts"
+
+/** Most characters of a refusal or failure a role answer carries, so an answer stays inside one bridge payload. */
+const MAX_ROLE_REASON_CHARACTERS = 512
+/** Most agents one list answer carries; live ones come first and the rest are counted in `omitted`. */
+const MAX_LISTED_ROLE_AGENTS = 256
+
+/** Where an agent's loop stands, in Claude Code's words. */
+const AGENT_STATUSES = [
+  "pending",
+  "running",
+  "waiting",
+  "idle",
+  "completed",
+  "failed",
+  "killed",
+] as const
+type AgentStatus = (typeof AGENT_STATUSES)[number]
+
+/** What a role request came to, carried on host_reply. */
+type RoleAnswer =
+  | { readonly outcome: "registered"; readonly agent: string }
+  | { readonly outcome: "spawned"; readonly agentId: string; readonly model: string }
+  /** The host's concurrent subagent limit is reached; the engine waits for a slot. */
+  | { readonly outcome: "full" }
+  | { readonly outcome: "denied"; readonly reason: string }
+  | { readonly outcome: "delivered" }
+  | { readonly outcome: "stopped"; readonly status: AgentStatus | null }
+  | { readonly outcome: "unconfirmed"; readonly status: AgentStatus }
+  | {
+      readonly outcome: "listed"
+      readonly agents: readonly { readonly id: string; readonly status: AgentStatus }[]
+      readonly omitted: number
+    }
+  | { readonly outcome: "failed"; readonly reason: string }
+
+/** One listed role agent. */
+type ListedRoleAgent = Extract<RoleAnswer, { readonly outcome: "listed" }>["agents"][number]
+
+/** Whether a value is one of Claude Code's agent statuses. */
+function isAgentStatus(value: unknown): value is AgentStatus {
+  return AGENT_STATUSES.some((status) => status === value)
+}
+
+/** Whether a value is one listed agent with exactly its fields. */
+function isListedAgent(value: unknown): value is ListedRoleAgent {
+  return (
+    isPlainJsonObject(value) &&
+    hasExactKeys(value, ["id", "status"]) &&
+    isAgentId(value.id) &&
+    isAgentStatus(value.status)
+  )
+}
+
+/** Whether a record is a list answer: its agents within their bound, and the count left out. */
+function isListedAnswer(value: Record<string, unknown>): boolean {
+  const { agents, omitted } = value
+  return (
+    Array.isArray(agents) &&
+    agents.length <= MAX_LISTED_ROLE_AGENTS &&
+    agents.every(isListedAgent) &&
+    isNonNegativeSafeInteger(omitted)
+  )
+}
+
+/** The answer of a settled role request, or undefined for any payload that is not exactly one. */
+function parseRoleAnswer(value: unknown): RoleAnswer | undefined {
+  if (!isPlainJsonObject(value)) {
+    return undefined
+  }
+  const { handledBy: _handledBy, ...answer } = value
+  if (isRoleAnswer(answer)) {
+    return answer
+  }
+  return undefined
+}
+
+/** Whether a record, its handler left aside, is exactly an answer of its outcome. */
+function isRoleAnswer(value: Record<string, unknown>): value is RoleAnswer {
+  switch (value.outcome) {
+    case "registered":
+      return hasExactKeys(value, ["outcome", "agent"]) && isRoleText(value.agent)
+    case "spawned":
+      return (
+        hasExactKeys(value, ["outcome", "agentId", "model"]) &&
+        isAgentId(value.agentId) &&
+        isRoleText(value.model)
+      )
+    case "full":
+    case "delivered":
+      return hasExactKeys(value, ["outcome"])
+    case "denied":
+    case "failed":
+      return hasExactKeys(value, ["outcome", "reason"]) && typeof value.reason === "string"
+    case "stopped":
+      return (
+        hasExactKeys(value, ["outcome", "status"]) &&
+        (value.status === null || isAgentStatus(value.status))
+      )
+    case "unconfirmed":
+      return hasExactKeys(value, ["outcome", "status"]) && isAgentStatus(value.status)
+    case "listed":
+      return hasExactKeys(value, ["outcome", "agents", "omitted"]) && isListedAnswer(value)
+    default:
+      return false
+  }
+}
+
+export type { AgentStatus, ListedRoleAgent, RoleAnswer }
+export { MAX_LISTED_ROLE_AGENTS, MAX_ROLE_REASON_CHARACTERS, parseRoleAnswer }

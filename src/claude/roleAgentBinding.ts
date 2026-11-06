@@ -9,6 +9,11 @@
 
 import { mkdir } from "node:fs/promises"
 import { join } from "node:path"
+import {
+  AGENT_BINDINGS_DIRECTORY,
+  AGENT_ID_PATTERN,
+  ROLE_STATE_DIRECTORY,
+} from "../../claude-guard/hooks/guardSupport.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { readBoundedStateFile } from "../fsBoundedRead.ts"
 import {
@@ -26,12 +31,10 @@ import { ownerIsLive } from "./roleProcessRegistry.ts"
 import { stateFiles } from "./roleProcessStateFiles.ts"
 import { readStateOwner } from "./roleStateOwner.ts"
 
-/** Directory under the state home whose per-role subdirectories hold each role's private state: its owner, pid and role records, rules file and MCP config. */
-const ROLE_STATE_DIRECTORY = "claude-roles"
-/** Directory under the role state root holding one binding file per role agent. */
-const AGENT_BINDINGS_DIRECTORY = "by-agent"
 /** The marker in a role's state directory that refuses all its tools once the role is stopped. */
 const ROLE_STOPPED_FILE = "stopped"
+/** The file in a role's state directory holding the credential its hook stamps on the role's engine calls. */
+const ROLE_CREDENTIAL_FILE = "credential"
 
 /**
  * How long a hook waits for its agent's binding. The engine records it after the spawn answers, and an agent's
@@ -41,8 +44,8 @@ const AGENT_BINDING_WAIT_MS = 5000
 const AGENT_BINDING_POLL_MS = 100
 /** Byte bound on a binding file, which holds one id and one digest. */
 const MAX_AGENT_BINDING_BYTES = 1024
-/** An agent id as a binding file's name: no separator or dot can leave the bindings directory. */
-const AGENT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/u
+/** Byte bound on a role's credential file. */
+const MAX_ROLE_CREDENTIAL_BYTES = 1024
 const AGENT_BINDING_KEYS = ["roleId", "rulesDigest"]
 
 /** What one role agent is bound to. */
@@ -93,6 +96,23 @@ async function writeAgentBinding(
 /** Marks a role stopped: from this write on its hook refuses every tool. */
 function markRoleStopped(stateDir: string): Promise<void> {
   return writeFileAtomic(join(stateDir, ROLE_STOPPED_FILE), "", { mode: PRIVATE_FILE_MODE })
+}
+
+/** Records the credential a role's hook stamps on its engine calls. */
+function writeRoleCredential(stateDir: string, credential: string): Promise<void> {
+  return writeFileAtomic(join(stateDir, ROLE_CREDENTIAL_FILE), credential, {
+    mode: PRIVATE_FILE_MODE,
+  })
+}
+
+/** The credential recorded for a role; a role without one is refused, since its calls would carry no identity. */
+async function readRoleCredential(stateDir: string): Promise<string> {
+  const path = join(stateDir, ROLE_CREDENTIAL_FILE)
+  const credential = await readBoundedStateFile(path, MAX_ROLE_CREDENTIAL_BYTES)
+  if (!credential) {
+    throw new Error(asRefusal(`role credential ${path} is missing`))
+  }
+  return credential
 }
 
 /** Validates a binding file's text, failing closed on any other shape. */
@@ -163,6 +183,8 @@ export {
   boundRoleSeal,
   liveAgentBindings,
   markRoleStopped,
+  readRoleCredential,
   roleStateRoot,
   writeAgentBinding,
+  writeRoleCredential,
 }

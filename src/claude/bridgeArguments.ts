@@ -17,7 +17,9 @@ import {
 } from "./bridgeGuards.ts"
 import {
   type BridgeRefusalReason,
+  bridgeRefusal,
   type CommandRequest,
+  type HostRoleEventResult,
   MAX_COMMAND_ARGS_LENGTH,
   MAX_LOOP_ID_LENGTH,
   type PollRequest,
@@ -25,6 +27,7 @@ import {
 } from "./bridgeProtocol.ts"
 import { commandLabel } from "./commandCatalog.ts"
 import { isCommandName, MAX_COMMAND_NAME_LENGTH } from "./commandRegistry.ts"
+import { isRoleWireEvent, type RoleWireEvent } from "./roleWireEvents.ts"
 
 /** A host_command the parser refused: its reason, and the refusal text that names the command and says nothing ran. */
 interface CommandRejection {
@@ -85,6 +88,23 @@ function parseHostReplyArguments(
   return { id, payload }
 }
 
+/** Parses untrusted host_role_event arguments; returns the refusal instead of throwing. */
+function parseHostRoleEventArguments(
+  input: unknown,
+): RoleWireEvent | Extract<HostRoleEventResult, { readonly ok: false }> {
+  if (!(isPlainJsonObject(input) && hasExactKeys(input, ["event", "token"]))) {
+    return bridgeRefusal("invalid-arguments", asRefusal("role event arguments are invalid"))
+  }
+  const { event } = input
+  if (!(isBridgeJson(event) && isRoleWireEvent(event))) {
+    return bridgeRefusal("invalid-arguments", asRefusal("role event is not a known event"))
+  }
+  if (!isWithinPayloadBound(event)) {
+    return bridgeRefusal("payload-too-large", asRefusal("role event is too large for the bridge"))
+  }
+  return event
+}
+
 /**
  * Parses untrusted host_command arguments; returns a rejection instead of throwing. The name is only
  * shape-checked here: the router refuses a name outside the command table as unknown-command.
@@ -115,4 +135,9 @@ function parseHostCommandArguments(input: unknown): CommandRequest | CommandReje
   return { name, args }
 }
 
-export { parseHostCommandArguments, parseHostPollArguments, parseHostReplyArguments }
+export {
+  parseHostCommandArguments,
+  parseHostPollArguments,
+  parseHostReplyArguments,
+  parseHostRoleEventArguments,
+}

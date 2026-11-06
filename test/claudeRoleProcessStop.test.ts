@@ -2,8 +2,8 @@ import { afterEach, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
+import { ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
-import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStateFiles.ts"
 import { SESSION_ID } from "./claudeRoleHarness.ts"
 import {
   CLOSE_GRACE_MS,

@@ -15,6 +15,8 @@ import { createMainSessionFacts } from "../src/claude/roleRegistry.ts"
 import { type BridgeContext, routeCall } from "../src/claude/toolRouter.ts"
 import { factoryConfigPath } from "../src/config.ts"
 import { gitOk } from "../src/git.ts"
+import { noop } from "../src/noop.ts"
+import { withIdleRoleServices } from "./claudeFakeAgents.ts"
 import {
   BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
@@ -52,6 +54,7 @@ export function engineBridge(projectDir: string, token = BRIDGE_TEST_TOKEN): Bri
     commands: createCommandRegistry(),
     facts: createMainSessionFacts(),
     command: { projectDir },
+    roleEvent: () => ({ ok: true }),
   }
 }
 
@@ -121,13 +124,14 @@ export function commandRunHandler(hooks: Map<string, unknown>, name: string): Co
 /** The hooks the mod registered: plain events by name, command runs under `command.run:<name>`, filtered render hooks under `ui.render:<component>`. */
 export function captureMod(): Map<string, unknown> {
   const hooks = new Map<string, unknown>()
-  const on = ((event: string, second: unknown, third?: unknown): void => {
+  const on = ((event: string, second: unknown, third?: unknown) => {
     if (typeof second === "function") {
       hooks.set(event, second)
-      return
+      return { catch: noop }
     }
     const filter = second as { readonly command?: string; readonly component?: string }
     hooks.set(`${event}:${filter.command ?? filter.component}`, third)
+    return { catch: noop }
   }) as unknown as ModOn
   register(on)
   return hooks
@@ -145,7 +149,7 @@ export function modContext(
   const toasts: string[] = []
   const logs: { readonly text: string; readonly to: "transcript" | "debug" }[] = []
   const periodic: { readonly ms: number; readonly fire: () => void }[] = []
-  const ctx: ModHookContext = {
+  const ctx: ModHookContext = withIdleRoleServices({
     plugin: { name: "makina", root },
     clock: {
       after: () => ({ cancel: () => undefined }),
@@ -199,7 +203,7 @@ export function modContext(
         return Promise.resolve(undefined)
       },
     },
-  }
+  })
   return { ctx, registered, aborts, calls, statuses, toasts, logs, periodic }
 }
 

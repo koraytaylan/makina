@@ -5,6 +5,7 @@
 
 import { readdir } from "node:fs/promises"
 import { join } from "node:path"
+import { ROLE_RECORD_FILE } from "../../claude-guard/hooks/guardSupport.ts"
 import { asRefusal, errorMessage } from "../errorMessage.ts"
 import { readBoundedStateFile } from "../fsBoundedRead.ts"
 import { lstatIfPresent, PRIVATE_FILE_MODE, unlessMissing, writeFileAtomic } from "../fsPath.ts"
@@ -21,7 +22,6 @@ const RULES_FILE = "rules.json"
 const CLAUDE_PROJECTS_DIRECTORY = "projects"
 const TRANSCRIPT_SUFFIX = ".jsonl"
 
-const ROLE_RECORD_FILE = "role.json"
 /** Largest role record read back: the record is a few keys, so this bound only refuses a runaway file. */
 const MAX_ROLE_RECORD_BYTES = 65_536
 
@@ -91,7 +91,6 @@ export {
   CLAUDE_PROJECTS_DIRECTORY,
   MAX_ROLE_RECORD_BYTES,
   MCP_CONFIG_FILE,
-  ROLE_RECORD_FILE,
   ROLE_RECORD_MALFORMED,
   RULES_FILE,
   readRoleRecord,

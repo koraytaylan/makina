@@ -1,17 +1,14 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
 import { ROLE_RULES_VARIABLE, SCRUBBED_PREFIX } from "../src/claude/roleEnv.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { ROLE_SETTING_SOURCES } from "../src/claude/roleProcessArguments.ts"
 import { processIdentity } from "../src/claude/roleProcessIdentity.ts"
 import { PID_RECORD_FILE } from "../src/claude/roleProcessRegistry.ts"
 import { AUTO_MEMORY_VARIABLE } from "../src/claude/roleProcessStart.ts"
-import {
-  MAX_ROLE_RECORD_BYTES,
-  ROLE_RECORD_FILE,
-  RULES_FILE,
-} from "../src/claude/roleProcessStateFiles.ts"
+import { MAX_ROLE_RECORD_BYTES, RULES_FILE } from "../src/claude/roleProcessStateFiles.ts"
 import { MAX_ABANDONED_CONTROL_REQUESTS, ROLE_PERMISSION_MODE } from "../src/claude/roleSession.ts"
 import { spawnRoleProcess } from "../src/runShell.ts"
 import { forEachSequentially } from "../src/sequential.ts"

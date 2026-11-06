@@ -22,6 +22,7 @@ import { type HostRequestPayload, isHostRequestPayload } from "./bridgeRequests.
 import { runModLoop } from "./modLoop.ts"
 import { type ModLoopPorts, newDeliveryState, REFUSED_CAUSES } from "./modLoopDelivery.ts"
 import { askPlanningQuestions } from "./modQuestions.ts"
+import { applyRoleRequest } from "./modRoles.ts"
 import { redrawRunViews } from "./modStatus.ts"
 import { summaryLines, summaryRows } from "./modSummary.ts"
 import {
@@ -34,6 +35,7 @@ import {
 } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
+import { isRoleRequestPayload, type RoleRequestPayload } from "./roleWire.ts"
 
 /** Transcript text of a loop that another poll superseded; the mod restarts it under a new id. */
 const SUPERSEDED_LOOP_TEXT =
@@ -222,8 +224,9 @@ function bridgePorts(
 }
 
 /**
- * Delivers one queued request on Claude's surface and resolves the payload the engine acks. Every
- * request of a known kind then re-reads and redraws the run views, so a ui.refresh (and any run
+ * Delivers one queued request on Claude's surface and resolves the payload the engine acks. A role
+ * request goes to its executor, whose answer that payload carries. Every
+ * other request of a known kind then re-reads and redraws the run views, so a ui.refresh (and any run
  * event) shows at once. A payload of no known kind is acknowledged as unrecognized, after a
  * transcript line, so the queue is not wedged and nothing is applied, and nothing is redrawn.
  */
@@ -239,6 +242,9 @@ async function applyRequest(
       `an update from ${PANE_TITLE} was not recognized and was skipped; reload the plugin if this repeats`,
     )
     return { handledBy: MOD_HANDLER, outcome: "unrecognized" }
+  }
+  if (isRoleRequestPayload(payload)) {
+    return { handledBy: MOD_HANDLER, ...(await applyRoleRequest($, payload, signal)) }
   }
   const outcome = await deliverKnownRequest($, payload)
   await redrawAfterDelivery($, signal)
@@ -297,7 +303,7 @@ function deliverSummary($: ModHookContext, text: string): BridgeJson {
  */
 async function deliverKnownRequest(
   $: ModHookContext,
-  payload: HostRequestPayload,
+  payload: Exclude<HostRequestPayload, RoleRequestPayload>,
 ): Promise<BridgeJson> {
   if (payload.kind === "report") {
     const submitted = await $.prompt.submit({ text: payload.text })

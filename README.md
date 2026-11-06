@@ -909,9 +909,10 @@ next section describes.
 ### Claude Code plugin
 
 `bun run deploy` installs the plugin for every new Claude Code session: it names
-the snapshot directory in `env.CLAUDE_CODE_PLUGIN_DIRS` of
+the snapshot directory and its `claude-guard` folder, the companion `makina-guard`
+plugin, in `env.CLAUDE_CODE_PLUGIN_DIRS` of
 `~/.claude/settings.json` (under `CLAUDE_CONFIG_DIR` when that is set), in place of
-any entry naming a snapshot, this checkout or another folder of the makina plugin
+any entry naming a snapshot, this checkout or another folder of either plugin
 (another clone, for instance), and keeps every other folder and setting. A settings file it cannot read or replace safely (not a JSON object, an
 `env` that is not an object, a plugin folder list that is not a string, read-only,
 or hard-linked to another name) is refused before anything changes, as is a
@@ -920,19 +921,23 @@ would name whose path begins or ends with whitespace, and a list your environmen
 override is reported.
 Role processes never load the folders that list names, makina's own included.
 A session already running keeps the snapshot it started from, and
-`bun scripts/plugin-snapshot.ts live` names the checkout itself instead. To try
-this checkout for one session without deploying, load it directly and empty the
+`bun scripts/plugin-snapshot.ts live` names the checkout's two folders instead. To try
+this checkout for one session without deploying, load both folders directly and empty the
 list for that session, since a plugin loaded twice starts no engine server (name
 any other plugin folders you keep in the list yourself):
 
 ```sh
 claude --settings '{"env":{"CLAUDE_CODE_PLUGIN_DIRS":""}}' \
-  --plugin-dir /home/you/Workspace/makina/opencode-makina
+  --plugin-dir /home/you/Workspace/makina/opencode-makina \
+  --plugin-dir /home/you/Workspace/makina/opencode-makina/claude-guard
 ```
 
 The checkout's `.claude-plugin/plugin.json` names the plugin and starts the engine
 as a stdio MCP server, and `hooks/hooks.json` loads the mod
-(`src/claude/register.ts`); the engine runs with `bun`, so `bun` must be on `PATH`. The engine lives with
+(`src/claude/register.ts`); the engine runs with `bun`, so `bun` must be on `PATH`.
+The guard plugin in `claude-guard/` holds the hooks the mod itself cannot run for
+agents it spawned; it clears the permission check on the mod's own engine calls,
+and it passes every other agent and prompt through untouched. The engine lives with
 the session: loading the plugin serves it, and session exit or `/reload-plugins`
 unloads it, which aborts active runs, saves their checkpoints and leaves a resume
 marker, so the next session adopts and resumes them. Each factory role runs as a

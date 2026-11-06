@@ -9,7 +9,13 @@ import {
   MAX_BRIDGE_CALLS_IN_FLIGHT,
   MAX_CORE_CALLS_IN_FLIGHT,
   MAX_POLL_CALLS_IN_FLIGHT,
+  subagentCeiling,
 } from "../src/claude/callAdmission.ts"
+import { MAX_CONCURRENT_ROLE_PROCESSES } from "../src/claude/roleProcessAdmission.ts"
+import {
+  CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY,
+  MAKINA_ROLE_CREDENTIAL_KEY,
+} from "../src/externalKeys.ts"
 
 const CORE_LIMIT = MAX_CORE_CALLS_IN_FLIGHT
 const POLL_LIMIT = MAX_POLL_CALLS_IN_FLIGHT
@@ -52,4 +58,28 @@ test("releasing a call frees its slot once, and a repeated release frees nothing
   first?.()
   expect(admission.admit("makina_plan")).toBeFunction()
   expect(admission.admit("makina_plan")).toBeUndefined()
+})
+
+test("a call the role hook stamped runs in the role lane, sized to the host's subagents, apart from the core lane", () => {
+  const roleCalls = 2
+  const stamped = { [MAKINA_ROLE_CREDENTIAL_KEY]: "credential" }
+  const admission = createCallAdmission(roleCalls)
+  const held = Array.from({ length: roleCalls }, () => admission.admit("verify", stamped))
+  expect(held.every((release) => release !== undefined)).toBe(true)
+  expect(admission.admit("verify", stamped)).toBeUndefined()
+  expect(admission.admit("verify", {})).toBeFunction()
+  held[0]?.()
+  expect(admission.admit("verify", stamped)).toBeFunction()
+})
+
+test("the subagent ceiling follows the host's variable both ways, and nonsense counts as unset", () => {
+  const ceiling = (value: string | undefined) =>
+    subagentCeiling({ [CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS_KEY]: value })
+  const lower = 2
+  const higher = 40
+  expect(ceiling(String(lower))).toBe(lower)
+  expect(ceiling(String(higher))).toBe(higher)
+  for (const value of [undefined, "", "0", "-1", "many"]) {
+    expect(ceiling(value)).toBe(MAX_CONCURRENT_ROLE_PROCESSES)
+  }
 })

@@ -131,6 +131,7 @@ test("host_facts stores the main session's model and effort, and refuses a wrong
     commands: createCommandRegistry(),
     facts,
     command: { projectDir: "/unused-by-this-test" },
+    roleEvent: () => ({ ok: true }),
   }
   const session = { tools: () => [], sessionId: undefined, signal: signal() }
   const recorded = await routeCall(bridge, session, {

@@ -5,6 +5,7 @@
  */
 import { mkdir, readdir, readFile, utimes, writeFile } from "node:fs/promises"
 import { delimiter, join } from "node:path"
+import { GUARD_PLUGIN_FOLDER } from "../scripts/claudeSettings.ts"
 import {
   COMPLETE_MARKER,
   RETAINED_SNAPSHOT_MS,
@@ -55,6 +56,11 @@ async function writeSettings(paths: SnapshotPaths, env: Record<string, unknown>)
   await writeFile(paths.claudeSettings, `${JSON.stringify({ env, model: "opus" }, null, 2)}\n`)
 }
 
+/** The two entries a deploy names for the plugin folder `directory`: makina and its guard plugin. */
+function pluginEntries(directory: string): string[] {
+  return [directory, join(directory, GUARD_PLUGIN_FOLDER)]
+}
+
 /** The plugin folder list the settings file at `path` names. */
 async function pluginDirs(path: string): Promise<string[]> {
   const settings = JSON.parse(await readFile(path, "utf8")) as { env?: Record<string, string> }
@@ -97,6 +103,7 @@ export {
   commitRevision,
   deployLeftovers,
   pluginDirs,
+  pluginEntries,
   SECOND_REVISION,
   THIRD_REVISION,
   writeSettings,

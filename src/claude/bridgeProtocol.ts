@@ -157,6 +157,16 @@ interface HostCommandArguments {
 /** Result of host_command: the text the mod shows as the command's output, or the refusal. */
 type HostCommandResult = { readonly ok: true; readonly text: string } | BridgeRefusal
 
+/** Arguments of the host_role_event MCP tool, which carries one RoleWireEvent as `event`. */
+interface HostRoleEventArguments {
+  readonly event: BridgeJson
+  /** Bridge credential, which the model can also read; the mod's tool.call deny on host_* calls is the gate. */
+  readonly token: string
+}
+
+/** Result of host_role_event: the event was taken, or the refusal. */
+type HostRoleEventResult = { readonly ok: true } | BridgeRefusal
+
 /** Result of host_hello: the instance that names this engine's credential file. */
 interface HostHelloResult {
   readonly ok: true
@@ -175,6 +185,9 @@ const BRIDGE_FACTS_TOOL = "host_facts"
 /** Name of the command bridge tool that runs one mod command in the engine and returns its text. */
 const BRIDGE_COMMAND_TOOL = "host_command"
 
+/** Name of the bridge tool through which the mod posts a role agent's turn end, in parts. */
+const BRIDGE_ROLE_EVENT_TOOL = "host_role_event"
+
 /** Name of the one bridge tool that takes no credential: it names the engine instance whose credential file to read. */
 const BRIDGE_HELLO_TOOL = "host_hello"
 
@@ -185,6 +198,7 @@ const BRIDGE_TOOL_NAMES = [
   BRIDGE_FACTS_TOOL,
   BRIDGE_COMMAND_TOOL,
   BRIDGE_HELLO_TOOL,
+  BRIDGE_ROLE_EVENT_TOOL,
 ] as const
 
 /** Longest argument text a mod command accepts; a longer one is refused as invalid-arguments. */
@@ -229,6 +243,8 @@ export type {
   HostReplyArguments,
   HostReplyResult,
   HostRequest,
+  HostRoleEventArguments,
+  HostRoleEventResult,
   PollRequest,
   ReplyRequest,
 }
@@ -244,6 +260,7 @@ export {
   BRIDGE_REFUSAL_REASONS,
   BRIDGE_REPLY_TOOL,
   BRIDGE_RETRY_BACKOFF_MS,
+  BRIDGE_ROLE_EVENT_TOOL,
   BRIDGE_TOKEN_DIRECTORY,
   BRIDGE_TOOL_NAMES,
   bridgeRefusal,

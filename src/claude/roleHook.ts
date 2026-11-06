@@ -3,19 +3,27 @@
  * JSON on stdin, and it answers allow or deny (with an optional rewritten input) on stdout. Any failure
  * answers a deny: a hook that crashed would let the call through. It finds the role's rules through the
  * seal in a role process's environment or, for a role agent, through the binding of its agent id; all it
- * judges comes from those rules, never from the environment it happens to run in.
+ * judges comes from those rules, never from the environment it happens to run in. A role agent's engine calls also
+ * get the role's credential stamped on them here, since those calls share the main session's server.
  */
 
+import { dirname } from "node:path"
 import process from "node:process"
 import { PRODUCT_NAME } from "../commandText.ts"
 import { asRefusal, errorMessage, refusalReason } from "../errorMessage.ts"
+import { MAKINA_ROLE_CREDENTIAL_KEY } from "../externalKeys.ts"
 import { readBoundedStateBytes } from "../fsBoundedRead.ts"
 import { canonicalPath } from "../fsCanonicalPath.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import { inPathTree } from "../planPaths.ts"
 import { isPlainRecord } from "../record.ts"
 import { sha256Hex } from "../sha256.ts"
-import { type AgentBindings, boundRoleSeal, liveAgentBindings } from "./roleAgentBinding.ts"
+import {
+  type AgentBindings,
+  boundRoleSeal,
+  liveAgentBindings,
+  readRoleCredential,
+} from "./roleAgentBinding.ts"
 import { ROLE_RULES_DIGEST_VARIABLE, ROLE_RULES_VARIABLE } from "./roleEnv.ts"
 import { decideFileUse } from "./roleFileUse.ts"
 import { ALLOW, type HookInput, type HookVerdict, refuse } from "./roleFileVerdict.ts"
@@ -23,6 +31,7 @@ import { roleShellCommand, type SealedRules } from "./roleHookShell.ts"
 import {
   actionOfTool,
   BYTES_PER_KIBIBYTE,
+  isRoleAgentEngineTool,
   MAX_RULES_FILE_BYTES,
   parseRoleRulesFile,
   type RoleRulesFile,
@@ -30,6 +39,7 @@ import {
 } from "./roleRules.ts"
 import { HOOK_EVENT } from "./roleSettings.ts"
 import { protectedShellRefusal } from "./roleShellAccess.ts"
+import { HANDBACK_TOOL } from "./roleWire.ts"
 
 /** Bound on the hook's stdin: one tool call's JSON, which carries the whole edit or command. */
 const MAX_HOOK_INPUT_KIBIBYTES = 4096
@@ -45,12 +55,6 @@ const RUN_IN_BACKGROUND = "run_in_background"
 const BASH_TIMEOUT = "timeout"
 /** The longest wait Claude Code's Bash tool takes, in milliseconds. */
 const ROLE_BASH_TIMEOUT_MS = 600_000
-
-/**
- * The tool a subagent hands its reply back with. Only the host's own classifier may allow it, and it reaches
- * nothing the role could use, so the hook gives it no answer at all rather than a refusal the agent would retry.
- */
-const HANDBACK_TOOL = "SubagentHandback"
 
 /** The JSON Claude Code reads from a PreToolUse hook's stdout. */
 function hookOutput(verdict: HookVerdict): Record<string, unknown> {
@@ -202,6 +206,27 @@ async function misplacedAgentRefusal(
   )
 }
 
+/**
+ * An allowed engine call of a role agent with the role's credential stamped on it, whatever the model put there: the
+ * call reaches the engine over the main session's server, so the stamp is what names the role it runs for.
+ */
+async function stampedVerdict(
+  input: HookInput,
+  verdict: HookVerdict,
+  stateDir: string,
+): Promise<HookVerdict> {
+  if (verdict.decision === "deny" || !isRoleAgentEngineTool(input.toolName)) {
+    return verdict
+  }
+  return {
+    decision: "allow",
+    updatedInput: {
+      ...input.toolInput,
+      [MAKINA_ROLE_CREDENTIAL_KEY]: await readRoleCredential(stateDir),
+    },
+  }
+}
+
 /** Judges one tool call by a role process's seal, or by the binding of the agent that made the call. */
 async function judgeToolCall(
   input: HookInput,
@@ -213,7 +238,11 @@ async function judgeToolCall(
     return decideToolUse(input, await readRulesFile(seal))
   }
   const sealed = await readRulesFile(await boundRoleSeal(agents, agentId))
-  return (await misplacedAgentRefusal(input.cwd, sealed.file)) ?? decideToolUse(input, sealed)
+  const misplaced = await misplacedAgentRefusal(input.cwd, sealed.file)
+  if (misplaced !== undefined) {
+    return misplaced
+  }
+  return stampedVerdict(input, await decideToolUse(input, sealed), dirname(sealed.path))
 }
 
 /**
@@ -273,4 +302,4 @@ if (import.meta.main) {
 }
 
 export type { RulesSeal }
-export { BASH_TIMEOUT, HANDBACK_TOOL, hookResponse, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND }
+export { BASH_TIMEOUT, hookResponse, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND }

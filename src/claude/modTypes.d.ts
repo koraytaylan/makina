@@ -6,7 +6,26 @@
  * spikes confirmed on Claude Code 2.1.312.
  */
 
+import type { SHELL_ID_KEY, TASK_ID_KEY } from "../externalKeys.ts"
 import type { ClaudeCommandSpec } from "./commandCatalog.ts"
+import type {
+  ModHandler,
+  ModRegistration,
+  ModResult,
+  ModStreamEvent,
+  ModStreamHandler,
+} from "./modHookTypes.js"
+import type {
+  ModAgent,
+  ModAgentOffer,
+  ModCompactInput,
+  ModMessage,
+  ModPromptSubmit,
+  ModSpawnInput,
+  ModTool,
+  ModToolCheck,
+  ModTurnComplete,
+} from "./modRoleTypes.js"
 
 /** Events the mod hooks, keyed by name. */
 interface ModEvents {
@@ -17,6 +36,12 @@ interface ModEvents {
   readonly "turn.step": ModTurnStep
   readonly "command.run": ModCommandRun
   readonly "ui.render": ModUiRender
+  readonly "agent.offer": ModAgentOffer
+  readonly "agent.spawn": ModSpawnInput
+  readonly "turn.complete": ModTurnComplete
+  readonly "prompt.submit": ModPromptSubmit
+  readonly "session.compact": ModCompactInput
+  readonly "tool.check": ModToolCheck
 }
 
 /** session.start input: the session's launch directory and interactivity. */
@@ -30,9 +55,15 @@ interface ModSessionEnd {
   readonly reason: string
 }
 
-/** tool.call input: the tool's full MCP name, as Claude Code reports it. */
+/** tool.call input: the tool's full MCP name, as Claude Code reports it, and the arguments the role deny reads. */
 interface ModToolCall {
   readonly tool: string
+  /** TaskStop's target. */
+  readonly [TASK_ID_KEY]?: unknown
+  /** TaskStop's older spelling of its target. */
+  readonly [SHELL_ID_KEY]?: unknown
+  /** SendMessage's recipient. */
+  readonly to?: unknown
 }
 
 /** turn.start input: the id of the model turn that starts, and the subagent it runs in, absent on the main loop. */
@@ -55,8 +86,9 @@ interface ModUiRender {
   readonly props?: { readonly bodyColumns?: unknown }
 }
 
-/** turn.step input: the effort the step runs at, as Claude reports it, and the subagent it runs in, absent on the main loop. */
+/** turn.step input: the model and effort the step runs at, as Claude reports them, and the subagent it runs in, absent on the main loop. */
 interface ModTurnStep {
+  readonly model?: string
   readonly effort: string | number
   readonly agentId?: string
 }
@@ -66,10 +98,11 @@ interface ModTimer {
   cancel: () => void
 }
 
-/** Clock services: `after` schedules a callback once; `every` calls it each period until its timer is cancelled. */
+/** Clock services: `after` schedules a callback once; `every` calls it each period until its timer is cancelled; `now` reads the time. */
 interface ModClock {
   after: (ms: number, fn: () => void) => ModTimer
   every: (ms: number, fn: () => void) => ModTimer
+  now: () => Promise<number>
 }
 
 /** Plugin identity: the manifest name and the plugin's own folder. */
@@ -182,9 +215,21 @@ interface ModTurn {
   readonly abort: (input: { readonly turnId: string }) => Promise<unknown>
 }
 
-/** Session services: `model` reads the main session's model reference in the host grammar. */
+/**
+ * Session services: `model` reads the main session's model reference in the host grammar, `messages` an agent's
+ * transcript, and `send` queues a message for an agent, which resumes it when it has ended.
+ */
 interface ModSession {
   model: () => string | Promise<string>
+  messages: (input: {
+    readonly agentId: string
+  }) => Promise<readonly ModMessage[] | { readonly deny: string }>
+  send: (input: {
+    readonly to: { readonly agentId: string }
+    readonly text: string
+  }) => Promise<
+    { readonly isDelivered: true } | { readonly isDelivered: false; readonly reason: string }
+  >
 }
 
 /**
@@ -198,6 +243,9 @@ interface ModSettings {
 /** Filesystem services on absolute paths. */
 interface ModFs {
   read: (path: string) => Promise<string>
+  /** Writes a file whole, creating it and its directories as needed. */
+  write: (path: string, text: string) => Promise<void>
+  exists: (path: string) => Promise<boolean>
 }
 
 /** Process environment: `get` resolves the variable's value, or undefined when it is unset. */
@@ -218,38 +266,16 @@ interface ModHookContext {
   readonly env: ModEnv
   readonly command: ModCommand
   readonly turn: ModTurn
+  readonly agent: ModAgent
+  readonly tool: ModTool
 }
-
-/** Who issued a tool call: the plugin that owns the tool, or the core engine for model calls. */
-interface ModOrigin {
-  readonly plugin: string
-}
-
-/** Continues the hook chain; `origin` is present on tool.call only. */
-type ModNext<E> = ((event: E) => Promise<unknown>) & { readonly origin?: ModOrigin }
-
-/** A hook body: it receives `$`, the event, and `next` to continue the hook chain. */
-type ModHandler<E> = ($: ModHookContext, event: E, next: ModNext<E>) => Promise<unknown>
-
-/** Events whose hook streams: the loader requires an async generator that yields the chunks and returns the result. */
-type ModStreamEvent = "turn.step"
-
-/** Continues a streaming hook chain; the chunks it yields and its return value come back through `yield*`. */
-type ModStreamNext<E> = (event: E) => AsyncGenerator<unknown, unknown, undefined>
-
-/** A streaming hook body, an async generator over the chain's chunks. */
-type ModStreamHandler<E> = (
-  $: ModHookContext,
-  event: E,
-  next: ModStreamNext<E>,
-) => AsyncGenerator<unknown, unknown, undefined>
 
 /** Registers a handler for one hooked event: a streaming event takes a generator handler, every other a promise handler. */
 interface ModOn {
   <K extends Exclude<keyof ModEvents, ModStreamEvent>>(
     event: K,
-    handler: ModHandler<ModEvents[K]>,
-  ): void
+    handler: ModHandler<ModEvents[K], ModResult<K>>,
+  ): ModRegistration<ModEvents[K], ModResult<K>>
   <K extends ModStreamEvent>(event: K, handler: ModStreamHandler<ModEvents[K]>): void
   /** A command.run handler for one named command: it fires only for that command's invocations. */
   (
@@ -284,10 +310,12 @@ export type {
   ModAskOptions,
   ModElement,
   ModElements,
+  ModEvents,
   ModHookContext,
   ModNode,
   ModOn,
   ModSubmitResult,
+  ModToolCall,
   ModUiRender,
   Register,
 }

@@ -2,11 +2,11 @@ import { afterEach, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
 import { chmod, mkdir, readFile, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { readPidRecord } from "../src/claude/roleProcessRegistry.ts"
 import {
   CLAUDE_PROJECTS_DIRECTORY,
-  ROLE_RECORD_FILE,
   ROLE_RECORD_MALFORMED,
 } from "../src/claude/roleProcessStateFiles.ts"
 import { PRIVATE_DIRECTORY_MODE } from "../src/fsPath.ts"

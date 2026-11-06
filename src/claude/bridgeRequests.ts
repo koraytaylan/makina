@@ -14,9 +14,10 @@ import {
   MIN_DECISION_OPTIONS,
   type PlanningQuestion,
 } from "../planningQuestion.ts"
-import { isNonNegativeSafeInteger, isPlainJsonObject } from "../record.ts"
+import { hasExactKeys, isNonNegativeSafeInteger, isPlainJsonObject } from "../record.ts"
 import { isBridgeJson } from "./bridgeGuards.ts"
 import type { BridgeJson } from "./bridgeProtocol.ts"
+import { isRoleRequestPayload, type RoleRequestPayload } from "./roleWire.ts"
 
 /** Fields of a ui.refresh payload: its kind alone. */
 const KIND_ONLY_FIELDS = 1
@@ -82,12 +83,7 @@ type HostRequestPayload =
   | SummaryRequestPayload
   | QuestionRequestPayload
   | UiRefreshRequestPayload
-
-/** Whether a record has exactly the given keys, so a misspelled or extra field is refused. */
-function hasExactKeys(record: Record<string, unknown>, keys: readonly string[]): boolean {
-  const own = Object.keys(record)
-  return own.length === keys.length && keys.every((key) => Object.hasOwn(record, key))
-}
+  | RoleRequestPayload
 
 /** Whether a value is a nonblank string of at most `limit` code points. */
 function isBoundedText(value: unknown, limit: number): value is string {
@@ -133,6 +129,9 @@ function isQuestionPayload(record: Record<string, unknown>): boolean {
 function isHostRequestPayload(value: unknown): value is HostRequestPayload & BridgeJson {
   if (!(isPlainJsonObject(value) && isBridgeJson(value))) {
     return false
+  }
+  if (isRoleRequestPayload(value)) {
+    return true
   }
   const fieldCount = Object.keys(value).length
   if (value.kind === "ui.refresh") {

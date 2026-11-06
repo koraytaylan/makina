@@ -15,11 +15,12 @@
  *   bun scripts/plugin-snapshot.ts refresh   the same: snapshot HEAD and reload the plugin once
  *   bun scripts/plugin-snapshot.ts live      point the entries and the Claude Code settings back at the checkout
  *
- * Claude Code loads the same snapshot: each install names the snapshot directory
- * in `env.CLAUDE_CODE_PLUGIN_DIRS` of the Claude Code user settings in place of any
- * absolute or `~/` entry naming a snapshot, this checkout or another folder of the
- * same plugin (`live` names the checkout there instead), so a new session loads the
- * deployed commit while a running session keeps the directory it started from.
+ * Claude Code loads the same snapshot: each install names the snapshot directory and
+ * its guard plugin folder in `env.CLAUDE_CODE_PLUGIN_DIRS` of the Claude Code user
+ * settings in place of any absolute or `~/` entry naming a snapshot, this checkout or
+ * another folder of either plugin (`live` names the checkout's two folders there
+ * instead), so a new session loads the deployed commit while a running session keeps
+ * the directory it started from.
  * Claude Code keeps a linked plugin folder at its link path, so a stable link
  * retargeted on each deploy would change a running session's files; each entry is
  * therefore the concrete snapshot directory, and the prune keeps every snapshot
@@ -50,6 +51,7 @@ import { forEachSequentially } from "../src/sequential.ts"
 import {
   claudeSettingsPath,
   environmentOnlyDirs,
+  GUARD_PLUGIN_FOLDER,
   readPluginDirs,
   requireListable,
   writePluginDirs,
@@ -71,8 +73,8 @@ import {
 const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
 /** Name of the Git archive a snapshot is extracted from. */
 const ARCHIVE_NAME = "snapshot.tar"
-/** The paths a snapshot serves to a host: the sources, and the Claude Code manifest and hooks it loads. */
-const SERVED_PATHS = ["src", ".claude-plugin", "hooks"] as const
+/** The paths a snapshot serves to a host: the sources, and the Claude Code manifest, hooks and guard plugin it loads. */
+const SERVED_PATHS = ["src", ".claude-plugin", "hooks", GUARD_PLUGIN_FOLDER] as const
 /** The scheme of the module URL entrySource writes. */
 const FILE_URL_PREFIX = "file:"
 /** The module specifier an entry re-exports, as the JSON string literal entrySource writes. */
@@ -209,10 +211,10 @@ async function pointedSnapshots(paths: SnapshotPaths): Promise<string[]> {
 }
 
 /**
- * Plans naming `pluginDir` in the Claude Code settings' plugin folder list in place of every entry of makina's own
- * (a snapshot, this checkout or another folder of the same plugin), keeping every other entry: `previous` is every
- * snapshot a replaced entry named, and `write` writes the list. The settings are read again here, after the snapshot
- * was built, so an edit Claude Code made to them since the first check survives the write.
+ * Plans naming `pluginDir` and its guard plugin in the Claude Code settings' plugin folder list in place of every
+ * entry of makina's own (a snapshot, this checkout or another folder of either plugin), keeping every other entry:
+ * `previous` is every snapshot a replaced entry named, and `write` writes the list. The settings are read again here,
+ * after the snapshot was built, so an edit Claude Code made to them since the first check survives the write.
  */
 async function planClaudeSettings(
   paths: SnapshotPaths,
@@ -221,7 +223,11 @@ async function planClaudeSettings(
   const read = await readPluginDirs(paths.claudeSettings)
   const judge = await makinaEntryJudge(paths)
   const judged = await Promise.all(read.entries.map(judge))
-  const entries = [...read.entries.filter((_, index) => !judged[index]?.ours), pluginDir]
+  const entries = [
+    ...read.entries.filter((_, index) => !judged[index]?.ours),
+    pluginDir,
+    join(pluginDir, GUARD_PLUGIN_FOLDER),
+  ]
   return {
     previous: judged.flatMap(({ snapshot }) => snapshot ?? []),
     write: async () => {

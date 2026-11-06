@@ -8,7 +8,7 @@ import { canonicalPath } from "../src/fsCanonicalPath.ts"
 import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { relativeInside } from "../src/planPaths.ts"
-import { entryPath, pluginName } from "./claudeSettings.ts"
+import { entryPath, GUARD_PLUGIN_FOLDER, pluginName } from "./claudeSettings.ts"
 
 /** The name prefix of a snapshot being assembled; never named by an entry. */
 const STAGING_PREFIX = ".staging-"
@@ -140,17 +140,20 @@ interface EntryJudgement {
 }
 
 /**
- * The judge of plugin folder entries for `paths`: an entry is makina's own when its real path is this checkout, a
- * snapshot under the snapshot home, or another folder whose manifest names the same plugin (another clone, or a
- * snapshot under another home), so the plugin is never listed twice. A relative entry is never makina's own.
+ * The judge of plugin folder entries for `paths`: an entry is makina's own when its real path is this checkout or its
+ * guard plugin, anything under the snapshot home, or another folder whose manifest names either plugin (another clone,
+ * or a snapshot under another home), so neither plugin is ever listed twice. A relative entry is never makina's own.
  */
 async function makinaEntryJudge(
   paths: SnapshotPaths,
 ): Promise<(entry: string) => Promise<EntryJudgement>> {
-  const [repository, snapshotHome, name] = await Promise.all([
+  const guardFolder = join(paths.repository, GUARD_PLUGIN_FOLDER)
+  const [repository, guard, snapshotHome, ...names] = await Promise.all([
     realPathOf(paths.repository),
+    realPathOf(guardFolder),
     realPathOf(paths.snapshotHome),
     pluginName(paths.repository),
+    pluginName(guardFolder),
   ])
   return async (entry) => {
     const path = entryPath(entry)
@@ -159,10 +162,12 @@ async function makinaEntryJudge(
     }
     const real = await realPathOf(path)
     const snapshot = snapshotOf(paths, real, snapshotHome)
+    const named = await pluginName(real)
     const ours =
       real === repository ||
+      real === guard ||
       snapshot !== undefined ||
-      (name !== undefined && (await pluginName(real)) === name)
+      names.some((name) => name !== undefined && name === named)
     return { ours, snapshot }
   }
 }

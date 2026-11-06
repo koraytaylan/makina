@@ -4,6 +4,7 @@
  * the host's own vocabulary; this module decides which Claude tools each action covers.
  */
 
+import { MOD_PLUGIN_NAME } from "../../claude-guard/hooks/guardSupport.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { bareToolName, MAKINA_MCP_SERVER, MAKINA_PERMISSIONS } from "../permissions.ts"
 import { hasExactKeys, isPlainRecord } from "../record.ts"
@@ -11,7 +12,8 @@ import type { Confinement } from "../roleConfinement.ts"
 import { sha256Hex } from "../sha256.ts"
 import { touchCovers } from "../touchClaims.ts"
 import type { PermissionRule } from "../types.ts"
-import { mcpToolPrefix } from "./mcpToolNames.ts"
+import { mcpToolPrefix, pluginMcpServerName } from "./mcpToolNames.ts"
+import { parseRoleEnvironment } from "./roleEnv.ts"
 
 const MAX_ROLE_RULES = 512
 /** The unit the rules-file bound is named in. */
@@ -22,14 +24,13 @@ const MAX_RULES_FILE_BYTES = MAX_RULES_FILE_KIBIBYTES * BYTES_PER_KIBIBYTE
 const MAX_RULE_TEXT_LENGTH = 4096
 /** The prefix of the role server's tool names, as Claude Code spells MCP tools. */
 const BRIDGE_TOOL_PREFIX = mcpToolPrefix(MAKINA_MCP_SERVER)
+/** The same prefix for a role agent, which reaches those tools on the mod's own plugin server. */
+const ROLE_AGENT_TOOL_PREFIX = mcpToolPrefix(
+  pluginMcpServerName(MOD_PLUGIN_NAME, MAKINA_MCP_SERVER),
+)
 const RULE_KEYS = ["action", "resource", "effect"]
 const CONFINEMENT_KEYS = ["checkout", "repository", "gitDirectory", "commonDirectory"]
 const RULES_FILE_KEYS = ["rules", "confinement", "protectedPaths", "environment"]
-/** A variable name a shell can be given: not empty, and free of the `=` and NUL an environment entry cannot hold. */
-const ENVIRONMENT_NAME_PATTERN = /^[^=\0]+$/u
-/** The NUL no environment value can hold. */
-const NUL_CHARACTER = "\0"
-const ROLE_ENVIRONMENT_REFUSAL = "role environment must map variable names to text values"
 
 /** The built-in tool catalogue of Claude Code 2.1.312, as its init events list them. */
 const BUILT_IN_TOOL_NAMES =
@@ -41,6 +42,9 @@ const BUILT_IN_TOOLS: readonly string[] = BUILT_IN_TOOL_NAMES.split(" ")
 
 /** Tools every role may use whatever its rules say: they only load other tool definitions. */
 const ALWAYS_ALLOWED_TOOLS: readonly string[] = ["ToolSearch"]
+
+/** The tool that starts a subagent, as a role process knows it. */
+const TASK_TOOL = "Task"
 
 /** The built-in search tool whose path defaults to the checkout when it names none. */
 const GREP_TOOL = "Grep"
@@ -58,7 +62,7 @@ const TOOL_ACTIONS: ReadonlyMap<string, string> = new Map([
   ["Bash", "shell"],
   ["WebFetch", "webfetch"],
   ["WebSearch", "websearch"],
-  ["Task", "subagent"],
+  [TASK_TOOL, "subagent"],
 ])
 
 const MAKINA_PERMISSION_NAMES: readonly string[] = Object.values(MAKINA_PERMISSIONS)
@@ -98,11 +102,19 @@ function actionOfTool(toolName: string): string | undefined {
   if (builtIn !== undefined) {
     return builtIn
   }
-  if (!toolName.startsWith(BRIDGE_TOOL_PREFIX)) {
+  const prefix = [BRIDGE_TOOL_PREFIX, ROLE_AGENT_TOOL_PREFIX].find((candidate) =>
+    toolName.startsWith(candidate),
+  )
+  if (prefix === undefined) {
     return undefined
   }
-  const bare = toolName.slice(BRIDGE_TOOL_PREFIX.length)
+  const bare = toolName.slice(prefix.length)
   return MAKINA_PERMISSION_NAMES.find((name) => bareToolName(name) === bare)
+}
+
+/** Whether a call goes to the engine over the mod's server, where it must carry its role's identity. */
+function isRoleAgentEngineTool(toolName: string): boolean {
+  return toolName.startsWith(ROLE_AGENT_TOOL_PREFIX)
 }
 
 /** Whether a rule's action text covers `action`; `*` covers every action. */
@@ -250,25 +262,6 @@ function parseConfinement(value: unknown): Confinement | null {
   }
 }
 
-/** Validates a rules file's environment: every entry a name and a text value a shell can be given. */
-function parseRoleEnvironment(value: unknown): Record<string, string> {
-  if (!isPlainRecord(value)) {
-    throw new Error(asRefusal(ROLE_ENVIRONMENT_REFUSAL))
-  }
-  const environment: Record<string, string> = {}
-  for (const [name, text] of Object.entries(value)) {
-    if (
-      !ENVIRONMENT_NAME_PATTERN.test(name) ||
-      typeof text !== "string" ||
-      text.includes(NUL_CHARACTER)
-    ) {
-      throw new Error(asRefusal(ROLE_ENVIRONMENT_REFUSAL))
-    }
-    environment[name] = text
-  }
-  return environment
-}
-
 /** Validates a rules file as the hook reads it, failing closed on any unknown or malformed field. */
 function parseRoleRulesFile(value: unknown): RoleRulesFile {
   if (!(isPlainRecord(value) && hasExactKeys(value, RULES_FILE_KEYS))) {
@@ -291,11 +284,13 @@ function parseRoleRulesFile(value: unknown): RoleRulesFile {
 
 export {
   actionOfTool,
+  BRIDGE_TOOL_PREFIX,
   BUILT_IN_TOOLS,
   BYTES_PER_KIBIBYTE,
   bridgeToolNamesOf,
   GLOB_TOOL,
   GREP_TOOL,
+  isRoleAgentEngineTool,
   MAX_ROLE_RULES,
   MAX_RULE_TEXT_LENGTH,
   MAX_RULES_FILE_BYTES,
@@ -303,8 +298,10 @@ export {
   parseRoleRulesFile,
   parseRules,
   permittedTools,
+  ROLE_AGENT_TOOL_PREFIX,
   type RoleRulesFile,
   rulesFileDigest,
   ruleVerdict,
+  TASK_TOOL,
   TOOL_ACTIONS,
 }

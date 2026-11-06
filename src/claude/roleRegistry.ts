@@ -65,6 +65,19 @@ interface MainSessionFactsStore {
   readonly current: () => MainSessionFacts
 }
 
+/**
+ * The credentials the role hook stamps on a role agent's calls: each one names the role whose session the call runs
+ * in. It is a role's identity and no more, since a role agent's calls reach the engine over the main session's server.
+ */
+interface RoleCredentials {
+  /** Mints the credential of a role and returns it; a role holds one at a time. */
+  readonly add: (roleId: string) => string
+  /** Forgets a role's credential; an unknown role is a no-op. */
+  readonly remove: (roleId: string) => void
+  /** The role a credential belongs to, comparing every credential in constant time. */
+  readonly roleOf: (credential: string) => string | undefined
+}
+
 /** Whether two token strings are equal, compared in constant time over their bytes. */
 function tokensEqual(given: string, expected: string): boolean {
   const left = new TextEncoder().encode(given)
@@ -114,6 +127,30 @@ function validateRegistration(
     throw new Error(`role tool ${missing} is not an installed tool`)
   }
   return offered
+}
+
+/** Creates an empty credential store; each engine keeps one. */
+function createRoleCredentials(): RoleCredentials {
+  const credentials = new Map<string, string>()
+  return {
+    add: (roleId) => {
+      const credential = newCredential()
+      credentials.set(roleId, credential)
+      return credential
+    },
+    remove: (roleId) => {
+      credentials.delete(roleId)
+    },
+    roleOf: (given) => {
+      let found: string | undefined
+      for (const [roleId, credential] of credentials) {
+        if (tokensEqual(given, credential)) {
+          found = roleId
+        }
+      }
+      return found
+    },
+  }
 }
 
 /** Creates one registry whose role protocols advertise the tools `definitions` returns. */
@@ -203,9 +240,10 @@ function createMainSessionFacts(): MainSessionFactsStore {
   }
 }
 
-export type { HostFactsResult, MainSessionFactsStore, RoleEntry, RoleRegistry }
+export type { HostFactsResult, MainSessionFactsStore, RoleCredentials, RoleEntry, RoleRegistry }
 export {
   createMainSessionFacts,
+  createRoleCredentials,
   createRoleRegistry,
   FACTS_INVALID_MESSAGE,
   MAX_FACT_LENGTH,

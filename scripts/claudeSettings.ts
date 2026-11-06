@@ -3,7 +3,7 @@
  * `env.CLAUDE_CODE_PLUGIN_DIRS`, whose every folder each new session loads as a
  * plugin. A deploy reads and checks the settings before it changes anything, then
  * rewrites only makina's own entries (a snapshot, this checkout or another folder of
- * the same plugin), keeping every other entry and setting, the file's permission bits
+ * makina or its guard plugin), keeping every other entry and setting, the file's permission bits
  * and a linked file's link. A file it cannot replace safely, a hard-linked one among
  * them, is refused unchanged.
  */
@@ -30,6 +30,8 @@ import { CLAUDE_HOME_DIRECTORY } from "../src/roleHomeTrees.ts"
 const CLAUDE_SETTINGS_FILE = "settings.json"
 /** A plugin folder's manifest, which names the plugin. */
 const PLUGIN_MANIFEST = join(".claude-plugin", "plugin.json")
+/** The folder of the guard plugin inside makina's own: Claude Code loads it as a second plugin, from its own list entry. */
+const GUARD_PLUGIN_FOLDER = "claude-guard"
 /** Byte bound for a plugin manifest read to learn its name. */
 const MAX_PLUGIN_MANIFEST_BYTES = 65_536
 /** The prefix Claude Code expands to the home directory in a plugin folder entry. */
@@ -232,6 +234,7 @@ export {
   claudeSettingsPath,
   entryPath,
   environmentOnlyDirs,
+  GUARD_PLUGIN_FOLDER,
   PLUGIN_MANIFEST,
   pluginName,
   readPluginDirs,

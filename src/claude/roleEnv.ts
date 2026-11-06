@@ -6,6 +6,7 @@
 
 import { asRefusal } from "../errorMessage.ts"
 import type { HostEnvironment } from "../hostEnvironment.ts"
+import { isPlainRecord } from "../record.ts"
 
 /** Names the role process never inherits: the session marker and the API key. */
 const SCRUBBED_NAMES: ReadonlySet<string> = new Set([
@@ -20,6 +21,12 @@ const SCRUBBED_PREFIX = "CLAUDE_"
 const ROLE_RULES_VARIABLE = "MAKINA_ROLE_RULES"
 /** The variable carrying the SHA-256 the engine sealed the rule file with; the hook refuses any other file. */
 const ROLE_RULES_DIGEST_VARIABLE = "MAKINA_ROLE_RULES_SHA256"
+
+/** A variable name a shell can be given: not empty, and free of the `=` and NUL an environment entry cannot hold. */
+const ENVIRONMENT_NAME_PATTERN = /^[^=\0]+$/u
+/** The NUL no environment value can hold. */
+const NUL_CHARACTER = "\0"
+const ROLE_ENVIRONMENT_REFUSAL = "role environment must map variable names to text values"
 
 function isScrubbedName(name: string): boolean {
   return SCRUBBED_NAMES.has(name) || name.startsWith(SCRUBBED_PREFIX)
@@ -61,8 +68,28 @@ function roleEnvironment(
   return { ...scrubbedEnvironment(host), ...roleVariables, ...spawnerVariables }
 }
 
+/** Validates a rules file's environment: every entry a name and a text value a shell can be given. */
+function parseRoleEnvironment(value: unknown): Record<string, string> {
+  if (!isPlainRecord(value)) {
+    throw new Error(asRefusal(ROLE_ENVIRONMENT_REFUSAL))
+  }
+  const environment: Record<string, string> = {}
+  for (const [name, text] of Object.entries(value)) {
+    if (
+      !ENVIRONMENT_NAME_PATTERN.test(name) ||
+      typeof text !== "string" ||
+      text.includes(NUL_CHARACTER)
+    ) {
+      throw new Error(asRefusal(ROLE_ENVIRONMENT_REFUSAL))
+    }
+    environment[name] = text
+  }
+  return environment
+}
+
 export {
   isScrubbedName,
+  parseRoleEnvironment,
   ROLE_RULES_DIGEST_VARIABLE,
   ROLE_RULES_VARIABLE,
   roleEnvironment,

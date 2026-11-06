@@ -3,15 +3,12 @@ import { existsSync } from "node:fs"
 import { link, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
 import { LOOPBACK_HOST } from "../src/claude/bridgeProtocol.ts"
 import { SESSION_ID_FIELD } from "../src/claude/contract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { createRoleSupervisor } from "../src/claude/roleProcesses.ts"
-import {
-  MCP_CONFIG_FILE,
-  ROLE_RECORD_FILE,
-  RULES_FILE,
-} from "../src/claude/roleProcessStateFiles.ts"
+import { MCP_CONFIG_FILE, RULES_FILE } from "../src/claude/roleProcessStateFiles.ts"
 import { requireRoleSandbox, SANDBOX_REQUIRED_MESSAGE } from "../src/claude/roleSandboxStart.ts"
 import { roleFlags } from "../src/claude/roleSettings.ts"
 import { bindClaudeRoleRuntime } from "../src/claude/sessionApi.ts"

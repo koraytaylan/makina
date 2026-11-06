@@ -26,7 +26,7 @@ import {
   parseToolPayload,
 } from "./bridgeReplies.ts"
 import { commandLabel } from "./commandCatalog.ts"
-import { mcpToolName } from "./mcpToolNames.ts"
+import { mcpToolName, pluginMcpServerName } from "./mcpToolNames.ts"
 import type { ModHookContext } from "./modTypes.js"
 
 /** Refusal shown to the model when it calls a host-only bridge tool directly. */
@@ -135,7 +135,7 @@ function logDebug($: ModHookContext, text: string): void {
  * plugin's server `plugin_<plugin>_<server key>`.
  */
 function pluginMcpToolName(pluginName: string, tool: string): string {
-  return mcpToolName(`plugin_${pluginName}_${MAKINA_MCP_SERVER}`, tool)
+  return mcpToolName(pluginMcpServerName(pluginName, MAKINA_MCP_SERVER), tool)
 }
 
 /** Whether a tool call names one of this plugin's host-only bridge tools. */

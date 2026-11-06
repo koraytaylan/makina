@@ -16,6 +16,7 @@ import {
   type HostPollResult,
   type HostReplyResult,
   type HostRequest,
+  type HostRoleEventResult,
 } from "./bridgeProtocol.ts"
 
 /** What an unreadable result says in the transcript; the person never sees the tool name it came from. */
@@ -102,6 +103,15 @@ function parseHostFactsResult(value: unknown): { readonly ok: true } | BridgeRef
   return { ok: true }
 }
 
+/** Validates host_role_event's raw result; throws on any shape it does not recognize. */
+function parseHostRoleEventResult(value: unknown): HostRoleEventResult {
+  const envelope = parseBridgeEnvelope(value)
+  if ("refusal" in envelope) {
+    return envelope.refusal
+  }
+  return { ok: true }
+}
+
 /** Validates host_command's raw result; throws on any shape it does not recognize. */
 function parseHostCommandResult(value: unknown): HostCommandResult {
   const envelope = parseBridgeEnvelope(value)
@@ -162,5 +172,6 @@ export {
   parseHostHelloInstance,
   parseHostPollResult,
   parseHostReplyResult,
+  parseHostRoleEventResult,
   parseToolPayload,
 }

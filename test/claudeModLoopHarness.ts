@@ -12,6 +12,8 @@ import { type ModLoopExit, runModLoop } from "../src/claude/modLoop.ts"
 import { type ModLoopPorts, newDeliveryState } from "../src/claude/modLoopDelivery.ts"
 import type { ModHookContext, ModOn } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
+import { noop } from "../src/noop.ts"
+import { withIdleRoleServices } from "./claudeFakeAgents.ts"
 import {
   BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
@@ -79,7 +81,7 @@ export function hookContext(
   const timers: { readonly ms: number; cancelled: boolean; fire: () => void }[] = []
   const reads: string[] = []
   const toasts: string[] = []
-  const $: ModHookContext = {
+  const $: ModHookContext = withIdleRoleServices({
     plugin: { name: "makina", root: "/plugin/root" },
     prompt: {
       submit: ({ text }: { readonly text: string }) => Promise.resolve({ text }),
@@ -132,7 +134,7 @@ export function hookContext(
     },
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
-  }
+  })
   return { $, calls, replies, logs, debugLogs, timers, reads, toasts }
 }
 
@@ -141,6 +143,7 @@ export function captureHooks(): Record<string, (...args: unknown[]) => unknown> 
   const handlers: Record<string, (...args: unknown[]) => unknown> = {}
   const on = (event: string, handler: (...args: unknown[]) => unknown) => {
     handlers[event] = handler
+    return { catch: noop }
   }
   register(on as unknown as ModOn)
   return handlers

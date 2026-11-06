@@ -4,10 +4,10 @@ import { existsSync } from "node:fs"
 import { readFile, realpath } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
+import { ROLE_RECORD_FILE } from "../claude-guard/hooks/guardSupport.ts"
 import { ROLE_SESSION_ID_REFUSAL } from "../src/claude/roleContract.ts"
 import { createRoleProcessFactory } from "../src/claude/roleProcess.ts"
 import { PID_RECORD_FILE, reapRecordedRoleProcess } from "../src/claude/roleProcessRegistry.ts"
-import { ROLE_RECORD_FILE } from "../src/claude/roleProcessStateFiles.ts"
 import {
   MAX_ROLE_PROCESS_EVENTS,
   MAX_TERMINAL_EVENTS_PAST_BOUND,

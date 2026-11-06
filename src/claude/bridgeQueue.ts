@@ -7,10 +7,12 @@
  * close() marks that shared state closed and discards its queued items.
  */
 
+import { asRefusal } from "../errorMessage.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { encodedByteLength } from "./bridgeGuards.ts"
 import { pollAnswer } from "./bridgePoll.ts"
 import {
+  type BridgeJson,
   type BridgeRefusal,
   bridgeRefusal,
   type HostReplyResult,
@@ -44,11 +46,21 @@ type EnqueueResult = EnqueueAccepted | BridgeRefusal
 interface BridgeProducer extends BridgeQueue {
   /** Queues one request for the mod; refuses without mutating when the queue is closed or the payload is unknown or oversized. */
   readonly enqueue: (payload: HostRequestPayload) => EnqueueResult
+  /**
+   * Queues one request and resolves with the payload the mod replies with. It rejects with a refusal when the request
+   * is refused or the queue closes first, and when `signal` aborts first, which takes the request off the queue.
+   */
+  readonly request: (payload: HostRequestPayload, signal: AbortSignal) => Promise<BridgeJson>
 }
 
-/** Acks an unacked item, or classifies an id that already left the queue. */
-function settleReply(state: QueueState, id: string): HostReplyResult {
+/** The refusal of a request that waits on a closed queue. */
+const CLOSED_QUEUE_MESSAGE = "the connection to Claude Code is closed"
+
+/** Acks an unacked item and hands its payload to a waiting producer, or classifies an id that already left the queue. */
+function settleReply(state: QueueState, { id, payload }: ReplyRequest): HostReplyResult {
   if (detach(state, id) !== undefined) {
+    state.waiters.get(id)?.resolve(payload)
+    state.waiters.delete(id)
     return { ok: true, id, status: "acked" }
   }
   if (state.settled.has(id)) {
@@ -58,17 +70,21 @@ function settleReply(state: QueueState, id: string): HostReplyResult {
 }
 
 /** Answers one host_reply: the refusal for a closed queue, otherwise the ack. */
-function reply(state: QueueState, args: ReplyRequest): HostReplyResult {
+function answerReply(state: QueueState, args: ReplyRequest): HostReplyResult {
   if (state.closed) {
-    return bridgeRefusal("closed", "the connection to Claude Code is closed")
+    return bridgeRefusal("closed", CLOSED_QUEUE_MESSAGE)
   }
-  return settleReply(state, args.id)
+  return settleReply(state, args)
 }
 
-/** Marks the state closed, resolves the held poll and discards the queued items. */
+/** Marks the state closed, resolves the held poll, refuses every waiting producer and discards the queued items. */
 function closeState(state: QueueState): void {
   state.closed = true
   state.held?.settle(pollAnswer([], true))
+  for (const waiter of state.waiters.values()) {
+    waiter.reject(new Error(asRefusal(CLOSED_QUEUE_MESSAGE)))
+  }
+  state.waiters.clear()
   state.unacked.clear()
   state.settled.clear()
 }
@@ -97,7 +113,7 @@ function nextRequestId(): string {
  */
 function enqueue(state: QueueState, payload: HostRequestPayload): EnqueueResult {
   if (state.closed) {
-    return bridgeRefusal("closed", "the connection to Claude Code is closed")
+    return bridgeRefusal("closed", CLOSED_QUEUE_MESSAGE)
   }
   if (!isHostRequestPayload(payload)) {
     return bridgeRefusal("invalid-arguments", "host request payload is not a known request kind")
@@ -120,6 +136,42 @@ function enqueue(state: QueueState, payload: HostRequestPayload): EnqueueResult 
   return { ok: true, id, status: "queued" }
 }
 
+/** Queues `payload` and waits for the mod's reply to it; see {@link BridgeProducer.request}. */
+function requestReply(
+  state: QueueState,
+  payload: HostRequestPayload,
+  signal: AbortSignal,
+): Promise<BridgeJson> {
+  return new Promise<BridgeJson>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(new Error(asRefusal("the request was cancelled before it was queued")))
+      return
+    }
+    const accepted = enqueue(state, payload)
+    if (!accepted.ok) {
+      reject(new Error(asRefusal(accepted.message)))
+      return
+    }
+    const { id } = accepted
+    const cancel = (): void => {
+      state.waiters.delete(id)
+      detach(state, id)
+      reject(new Error(asRefusal("the request was cancelled before the mod answered it")))
+    }
+    signal.addEventListener("abort", cancel, { once: true })
+    state.waiters.set(id, {
+      resolve: (answer) => {
+        signal.removeEventListener("abort", cancel)
+        resolve(answer)
+      },
+      reject: (error) => {
+        signal.removeEventListener("abort", cancel)
+        reject(error)
+      },
+    })
+  })
+}
+
 /**
  * Creates the bridge queue over the shared registry state. A closed state belongs to an unloaded
  * predecessor, so a successor in this process starts fresh.
@@ -133,8 +185,9 @@ function createBridgeQueue(): BridgeProducer {
   }
   return {
     poll: (args: PollRequest, cancel: AbortSignal) => poll(state, args, cancel),
-    reply: (args) => reply(state, args),
+    reply: (args) => answerReply(state, args),
     enqueue: (payload) => enqueue(state, payload),
+    request: (payload, signal) => requestReply(state, payload, signal),
     close: () => {
       if (!state.closed) {
         closeState(state)

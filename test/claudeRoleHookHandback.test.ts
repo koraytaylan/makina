@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
-import { HANDBACK_TOOL, hookResponse } from "../src/claude/roleHook.ts"
+import { hookResponse } from "../src/claude/roleHook.ts"
+import { HANDBACK_TOOL } from "../src/claude/roleWire.ts"
 import { implementingArchitectRules } from "../src/factoryRoles.ts"
 import {
   fixture,

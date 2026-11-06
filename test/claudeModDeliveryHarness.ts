@@ -4,8 +4,10 @@ import {
   type BridgeJson,
   type HostRequest,
 } from "../src/claude/bridgeProtocol.ts"
-import type { ModHookContext, ModSubmitResult } from "../src/claude/modTypes.js"
+import type { ModHookContext, ModOn, ModSubmitResult } from "../src/claude/modTypes.js"
 import { register } from "../src/claude/register.ts"
+import { noop } from "../src/noop.ts"
+import { withIdleRoleServices } from "./claudeFakeAgents.ts"
 import {
   BRIDGE_TEST_INSTANCE,
   BRIDGE_TEST_TOKEN,
@@ -113,7 +115,7 @@ export const LIVE_SIGNAL = new AbortController().signal
 /** Recording services for applyRequest and the facts post; each surface's calls are kept apart. */
 export function deliveryHarness(options: HarnessOptions = {}) {
   const records = newRecords()
-  const $ = {
+  const $ = withIdleRoleServices({
     plugin: { name: "makina", root: "/plugin/root" },
     env: { get: () => Promise.resolve(undefined) },
     clock: {
@@ -136,7 +138,7 @@ export function deliveryHarness(options: HarnessOptions = {}) {
     settings: { read: options.settings ?? (() => Promise.resolve({})) },
     command: { register: () => Promise.resolve(undefined) },
     turn: { abort: () => Promise.resolve(undefined) },
-  }
+  })
   const { invalidations: _counted, ...lists } = records
   return { $, ...lists, invalidations: () => records.invalidations }
 }
@@ -149,8 +151,10 @@ export function delivered(payload: unknown, id = "req-7"): HostRequest {
 /** The turn.step handler the mod registers, captured through its register call. */
 export function turnStepHandler(): TurnStepHandler {
   const handlers = new Map<string, unknown>()
-  register((event: string, handler: unknown) => {
+  const on = (event: string, handler: unknown) => {
     handlers.set(event, handler)
-  })
+    return { catch: noop }
+  }
+  register(on as unknown as ModOn)
   return handlers.get("turn.step") as TurnStepHandler
 }

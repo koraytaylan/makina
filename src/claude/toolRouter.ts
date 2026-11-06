@@ -5,6 +5,7 @@
  */
 
 import { asRefusal, errorMessage, isRefusal } from "../errorMessage.ts"
+import { MAKINA_ROLE_CREDENTIAL_KEY } from "../externalKeys.ts"
 import { parseJsonText } from "../jsonSpans.ts"
 import type { MakinaTool } from "../pluginContract.ts"
 import { isPlainRecord } from "../record.ts"
@@ -12,6 +13,7 @@ import {
   parseHostCommandArguments,
   parseHostPollArguments,
   parseHostReplyArguments,
+  parseHostRoleEventArguments,
 } from "./bridgeArguments.ts"
 import { isBridgeToolName } from "./bridgeGuards.ts"
 import {
@@ -19,8 +21,7 @@ import {
   BRIDGE_FACTS_TOOL,
   BRIDGE_HELLO_TOOL,
   BRIDGE_POLL_TOOL,
-  BRIDGE_POLL_WAIT_MS,
-  BRIDGE_REPLY_TOOL,
+  BRIDGE_ROLE_EVENT_TOOL,
   type BridgeRefusalReason,
   type BridgeToolName,
   bridgeRefusal,
@@ -28,7 +29,9 @@ import {
   type HostHelloResult,
   type HostPollResult,
   type HostReplyResult,
+  type HostRoleEventResult,
 } from "./bridgeProtocol.ts"
+import { BRIDGE_TOOL_DEFINITIONS } from "./bridgeToolDefinitions.ts"
 import type { CallAdmission } from "./callAdmission.ts"
 import type { CommandContext } from "./commandSupport.ts"
 import { runHostCommand } from "./commands.ts"
@@ -38,24 +41,26 @@ import {
   type ClaudeHostParts,
   type CommandRegistry,
   type McpToolCallResult,
-  type McpToolDefinition,
   mcpTextResult,
   SESSION_ID_FIELD,
 } from "./contract.ts"
 import type { McpRouter } from "./mcpProtocol.ts"
-import { PANE_TITLE } from "./paneModel.ts"
 import {
   type HostFactsResult,
   type MainSessionFactsStore,
+  type RoleCredentials,
   tokenMatches,
   UNAUTHORIZED_MESSAGE,
 } from "./roleRegistry.ts"
+import type { RoleWireEvent } from "./roleWireEvents.ts"
 import { toMcpTool } from "./toolMapping.ts"
 
 /** Refusal text of a core tool call made before the host reported a session id. */
 const NO_SESSION_MESSAGE = "no Claude Code session id for this tool call"
 /** Refusal text of a call whose lane is at its in-flight limit; the caller retries once one settles. */
 const LANE_FULL_MESSAGE = "too many calls to this tool are in flight; retry once one settles"
+/** Refusal text of a core tool call whose stamped role credential names no live role. */
+const UNKNOWN_ROLE_MESSAGE = "this call carries no role credential the engine issued"
 
 /** The state a bridge tool call reads: the credential, the queue and the command registry. */
 interface BridgeContext {
@@ -68,6 +73,8 @@ interface BridgeContext {
   readonly facts: MainSessionFactsStore
   /** Where a host_command runs: the directory the engine was launched in. */
   readonly command: CommandContext
+  /** Takes one role turn event the mod posts through host_role_event. */
+  readonly roleEvent: (event: RoleWireEvent) => HostRoleEventResult
 }
 
 /** The state a core tool call reads: the installed tools and this session's id and signal. */
@@ -75,53 +82,9 @@ interface CoreSession {
   readonly tools: () => readonly MakinaTool[]
   readonly sessionId: string | undefined
   readonly signal: AbortSignal
+  /** Resolves a role agent's stamped credential; absent where no call can carry one. */
+  readonly roles?: RoleCredentials
 }
-
-/** One bridge tool's definition; every bridge call carries the bridge token. */
-function bridgeTool(
-  name: BridgeToolName,
-  properties: Record<string, unknown>,
-  required: readonly string[],
-): McpToolDefinition {
-  const inputSchema = {
-    type: "object",
-    properties: { ...properties, token: { type: "string" } },
-    required: [...required, "token"],
-    additionalProperties: false,
-  }
-  return {
-    name,
-    description: `Internal bridge for the ${PANE_TITLE} mod: ${name}. Never call.`,
-    inputSchema,
-  }
-}
-
-/** Definitions of the bridge tools tools/list advertises; the model must never call them. */
-const BRIDGE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
-  bridgeTool(
-    BRIDGE_POLL_TOOL,
-    {
-      waitMs: { type: "integer", minimum: 0, maximum: BRIDGE_POLL_WAIT_MS },
-      loopId: { type: "string" },
-    },
-    ["waitMs", "loopId"],
-  ),
-  bridgeTool(BRIDGE_REPLY_TOOL, { id: { type: "string" }, payload: {} }, ["id", "payload"]),
-  bridgeTool(BRIDGE_FACTS_TOOL, { model: { type: "string" }, effort: { type: "string" } }, [
-    "model",
-    "effort",
-  ]),
-  bridgeTool(BRIDGE_COMMAND_TOOL, { name: { type: "string" }, args: { type: "string" } }, [
-    "name",
-    "args",
-  ]),
-  // The one bridge tool without a credential: it names the file the credential is read from.
-  {
-    name: BRIDGE_HELLO_TOOL,
-    description: `Internal bridge for the ${PANE_TITLE} mod: ${BRIDGE_HELLO_TOOL}. Never call.`,
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-  },
-]
 
 /** The refusal of a bridge call whose arguments did not parse, named for the tool it reached. */
 function parsedRefusal(name: BridgeToolName, reason: BridgeRefusalReason): HostPollResult {
@@ -141,6 +104,15 @@ function commandResult(context: BridgeContext, args: unknown): Promise<HostComma
   )
 }
 
+/** Takes one role event: its arguments are parsed, then the event goes to the engine's role channel. */
+function roleEventResult(context: BridgeContext, args: unknown): HostRoleEventResult {
+  const parsed = parseHostRoleEventArguments(args)
+  if ("ok" in parsed) {
+    return parsed
+  }
+  return context.roleEvent(parsed)
+}
+
 /** Runs one bridge call; past host_hello, the token is checked before any argument is parsed or state read. */
 function bridgeResult(
   context: BridgeContext,
@@ -152,6 +124,7 @@ function bridgeResult(
   | HostReplyResult
   | HostFactsResult
   | HostHelloResult
+  | HostRoleEventResult
   | Promise<HostPollResult>
   | Promise<HostCommandResult> {
   if (name === BRIDGE_HELLO_TOOL) {
@@ -165,6 +138,9 @@ function bridgeResult(
   }
   if (name === BRIDGE_COMMAND_TOOL) {
     return commandResult(context, args)
+  }
+  if (name === BRIDGE_ROLE_EVENT_TOOL) {
+    return roleEventResult(context, args)
   }
   if (name === BRIDGE_POLL_TOOL) {
     const parsed = parseHostPollArguments(args)
@@ -189,7 +165,29 @@ function isRefusedOutcome(content: string): boolean {
   return isPlainRecord(framed) && framed.ok === false
 }
 
-/** Runs one core tool with this session's id and signal; a thrown failure becomes an isError result. */
+/**
+ * The session a core call runs in and the arguments its tool sees. A call the role hook stamped runs in that role's
+ * session with the stamp taken off, and any other runs in this session; undefined refuses a stamp that names no role.
+ */
+function callBinding(
+  session: CoreSession,
+  args: unknown,
+): { readonly sessionId: string | undefined; readonly args: unknown } | undefined {
+  if (!(isPlainRecord(args) && Object.hasOwn(args, MAKINA_ROLE_CREDENTIAL_KEY))) {
+    return { sessionId: session.sessionId, args }
+  }
+  const { [MAKINA_ROLE_CREDENTIAL_KEY]: credential, ...input } = args
+  if (typeof credential !== "string") {
+    return undefined
+  }
+  const roleId = session.roles?.roleOf(credential)
+  if (roleId === undefined) {
+    return undefined
+  }
+  return { sessionId: roleId, args: input }
+}
+
+/** Runs one core tool in its bound session with this session's signal; a thrown failure becomes an isError result. */
 async function callCoreTool(
   session: CoreSession,
   name: string,
@@ -199,12 +197,16 @@ async function callCoreTool(
   if (tool === undefined) {
     return mcpTextResult(`unknown tool ${name}`, true)
   }
-  if (session.sessionId === undefined) {
+  const binding = callBinding(session, args)
+  if (binding === undefined) {
+    return mcpTextResult(asRefusal(UNKNOWN_ROLE_MESSAGE), true)
+  }
+  if (binding.sessionId === undefined) {
     return mcpTextResult(asRefusal(NO_SESSION_MESSAGE), true)
   }
   try {
-    const result = await tool.execute(args, {
-      [SESSION_ID_FIELD]: session.sessionId,
+    const result = await tool.execute(binding.args, {
+      [SESSION_ID_FIELD]: binding.sessionId,
       signal: session.signal,
     })
     return mcpTextResult(result.content, result.failed === true || isRefusedOutcome(result.content))
@@ -232,6 +234,7 @@ interface RouterContext {
   readonly parts: ClaudeHostParts
   readonly bridge: BridgeContext
   readonly admission: CallAdmission
+  readonly roles: RoleCredentials
 }
 
 /**
@@ -251,11 +254,11 @@ function laneFullResult(name: string): McpToolCallResult {
  * reading the input never waits on it.
  */
 function serverRouter(context: RouterContext, stop: AbortSignal): McpRouter {
-  const { config, parts, bridge, admission } = context
+  const { config, parts, bridge, admission, roles } = context
   return {
     list: () => [...BRIDGE_TOOL_DEFINITIONS, ...parts.tools().map(toMcpTool)],
     call: async (name, args, cancel) => {
-      const release = admission.admit(name)
+      const release = admission.admit(name, args)
       if (release === undefined) {
         return laneFullResult(name)
       }
@@ -263,6 +266,7 @@ function serverRouter(context: RouterContext, stop: AbortSignal): McpRouter {
         tools: parts.tools,
         sessionId: config.sessionId,
         signal: AbortSignal.any([stop, cancel]),
+        roles,
       }
       try {
         return await routeCall(bridge, session, { name, args, cancel })
@@ -274,7 +278,6 @@ function serverRouter(context: RouterContext, stop: AbortSignal): McpRouter {
 }
 
 export {
-  BRIDGE_TOOL_DEFINITIONS,
   type BridgeContext,
   callCoreTool,
   LANE_FULL_MESSAGE,
@@ -282,4 +285,5 @@ export {
   type RouterContext,
   routeCall,
   serverRouter,
+  UNKNOWN_ROLE_MESSAGE,
 }

@@ -7,6 +7,7 @@
 import { encodedByteLength } from "./bridgeGuards.ts"
 import { forgetOldestSettled } from "./bridgePoll.ts"
 import {
+  type BridgeJson,
   type HostRequest,
   MAX_POLL_BYTES,
   MAX_POLL_ITEMS,
@@ -14,10 +15,18 @@ import {
 } from "./bridgeProtocol.ts"
 import type { HeldPoll } from "./bridgeQueuePoll.ts"
 
+/** A producer waiting for the payload the mod replies to one request with. */
+interface ReplyWaiter {
+  readonly resolve: (payload: BridgeJson) => void
+  readonly reject: (error: Error) => void
+}
+
 /** Process-wide queue state, registered once so a reloaded module reuses it. */
 interface QueueState {
   closed: boolean
   readonly unacked: Map<string, HostRequest>
+  /** The requests whose producer waits for the mod's reply, by queue id. */
+  readonly waiters: Map<string, ReplyWaiter>
   /** Ids acked recently, so a repeated reply reports already-acked. */
   readonly settled: Set<string>
   held: HeldPoll | undefined
@@ -25,7 +34,13 @@ interface QueueState {
 
 /** Builds an empty, open queue. */
 function createState(): QueueState {
-  return { closed: false, unacked: new Map(), settled: new Set(), held: undefined }
+  return {
+    closed: false,
+    unacked: new Map(),
+    waiters: new Map(),
+    settled: new Set(),
+    held: undefined,
+  }
 }
 
 /**
@@ -63,5 +78,5 @@ function detach(state: QueueState, id: string): HostRequest | undefined {
   return request
 }
 
-export type { QueueState }
+export type { QueueState, ReplyWaiter }
 export { createState, deliverQueued, detach }

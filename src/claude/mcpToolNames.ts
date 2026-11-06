@@ -6,6 +6,11 @@
 const MCP_TOOL_NAME_SEPARATOR = "__"
 const MCP_TOOL_NAME_PREFIX = "mcp__"
 
+/** The server name Claude Code gives the MCP server `serverKey` of the plugin `pluginName`, as tool names spell it. */
+export function pluginMcpServerName(pluginName: string, serverKey: string): string {
+  return `plugin_${pluginName}_${serverKey}`
+}
+
 /** The prefix shared by every tool of the MCP server `serverName`, including the separator. */
 export function mcpToolPrefix(serverName: string): string {
   return `${MCP_TOOL_NAME_PREFIX}${serverName}${MCP_TOOL_NAME_SEPARATOR}`

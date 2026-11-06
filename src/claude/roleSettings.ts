@@ -14,6 +14,7 @@ import { hostEnvironment } from "../hostEnvironment.ts"
 import { MAKINA_MCP_SERVER } from "../permissions.ts"
 import { inPathTree } from "../planPaths.ts"
 import { PLUGIN_CODE_ROOT } from "../roleCheckoutOnly.ts"
+import type { BridgeJson } from "./bridgeProtocol.ts"
 import {
   AUTHORIZATION_HEADER,
   BEARER_SCHEME,
@@ -22,7 +23,12 @@ import {
 } from "./bridgeProtocol.ts"
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 import { roleEnvironment } from "./roleEnv.ts"
-import { MAX_RULES_FILE_BYTES, parseRoleRulesFile, permittedTools } from "./roleRules.ts"
+import {
+  MAX_RULES_FILE_BYTES,
+  parseRoleRulesFile,
+  permittedTools,
+  type RoleRulesFile,
+} from "./roleRules.ts"
 
 /**
  * Seconds Claude Code waits for one PreToolUse hook run. A timed-out or crashed hook would
@@ -69,26 +75,30 @@ function codeRootBunCommand(program: string, args: readonly string[] = []): stri
  * deployed snapshot among them) loads into the role.
  */
 function roleSettingsContent(): Record<string, unknown> {
-  const command = codeRootBunCommand(HOOK_PROGRAM)
   return {
     env: { [CLAUDE_CODE_PLUGIN_DIRS_KEY]: "" },
     // A host message sent to a role must not wake it into an unsolicited turn.
     crossSessionInbound: CROSS_SESSION_INBOUND,
-    hooks: {
-      [HOOK_EVENT]: [
-        {
-          matcher: "*",
-          hooks: [
-            {
-              type: "command",
-              command,
-              timeout: HOOK_TIMEOUT_SECONDS,
-              onFailure: HOOK_FAILURE_BLOCKS,
-            },
-          ],
-        },
-      ],
-    },
+    hooks: enforcementHooks(codeRootBunCommand(HOOK_PROGRAM)),
+  }
+}
+
+/** The settings `hooks` value that runs `command` as the blocking PreToolUse hook of every tool. */
+function enforcementHooks(command: string): Record<string, BridgeJson> {
+  return {
+    [HOOK_EVENT]: [
+      {
+        matcher: "*",
+        hooks: [
+          {
+            type: "command",
+            command,
+            timeout: HOOK_TIMEOUT_SECONDS,
+            onFailure: HOOK_FAILURE_BLOCKS,
+          },
+        ],
+      },
+    ],
   }
 }
 
@@ -97,7 +107,7 @@ function roleSettingsContent(): Record<string, unknown> {
  * judged this way so a link into the plugin's code cannot pass the guard, and the protected paths are
  * canonical so a bubblewrap mask lands on the real state rather than a link to it.
  */
-function canonicalRolePath(spec: RoleSpec, label: string, path: string): string {
+function canonicalRolePath(spec: Pick<RoleSpec, "title">, label: string, path: string): string {
   try {
     return canonicalPathSync(path)
   } catch (error) {
@@ -114,7 +124,7 @@ function canonicalRolePath(spec: RoleSpec, label: string, path: string): string 
  * The canonical role state of a role: every mask path its spec names (the state root, the state home and the bridge
  * credential). Each of its files must have every name the start check can see (roleHardLinks.ts).
  */
-function protectedStateRolePaths(spec: RoleSpec): string[] {
+function protectedStateRolePaths(spec: Omit<RoleSpec, "bridge">): string[] {
   return spec.maskPaths.map((path) => canonicalRolePath(spec, "protected path", path))
 }
 
@@ -122,7 +132,7 @@ function protectedStateRolePaths(spec: RoleSpec): string[] {
  * The canonical protected paths of a role: its role state, then the plugin's own code root. These are the trees the
  * role's shell masks, and the trees whose inodes a writable tree must not share (roleHardLinks.ts).
  */
-function protectedRolePaths(spec: RoleSpec): string[] {
+function protectedRolePaths(spec: Omit<RoleSpec, "bridge">): string[] {
   return [
     ...protectedStateRolePaths(spec),
     canonicalRolePath(spec, "plugin code root", PLUGIN_CODE_ROOT),
@@ -130,15 +140,10 @@ function protectedRolePaths(spec: RoleSpec): string[] {
 }
 
 /**
- * The claude command line parts for one role. Validates the spec first and throws a refusal for any
- * field the enforcement cannot honour, so a role never starts with rules it cannot apply.
+ * The rules file of one role, validated in full: it throws a refusal for any field the enforcement cannot honour,
+ * so a role never starts with rules it cannot apply.
  */
-function roleFlags(spec: RoleSpec): RoleFlags {
-  if (!isLoopbackUrl(spec.bridge.url) || spec.bridge.token.length === 0) {
-    throw new Error(
-      asRefusal(`role ${spec.title} needs a loopback connection URL and a bearer token`),
-    )
-  }
+function roleRulesFile(spec: Omit<RoleSpec, "bridge">): RoleRulesFile {
   // A spawn cwd inside the plugin's code would hand the role the hook and its modules: the file tools and the
   // confined shell both reach that tree through the checkout, so such a role never starts. The cwd is judged
   // whether or not the spec is confined, since the process starts there either way.
@@ -160,6 +165,17 @@ function roleFlags(spec: RoleSpec): RoleFlags {
       asRefusal(`role ${spec.title} rules exceed ${MAX_RULES_FILE_BYTES} bytes once serialized`),
     )
   }
+  return rulesFile
+}
+
+/** The claude command line parts for one role; a spec the enforcement cannot honour is refused. */
+function roleFlags(spec: RoleSpec): RoleFlags {
+  if (!isLoopbackUrl(spec.bridge.url) || spec.bridge.token.length === 0) {
+    throw new Error(
+      asRefusal(`role ${spec.title} needs a loopback connection URL and a bearer token`),
+    )
+  }
+  const rulesFile = roleRulesFile(spec)
   const { allowed, disallowed } = permittedTools(rulesFile.rules)
   return {
     allowedTools: allowed,
@@ -187,6 +203,7 @@ export {
   CROSS_SESSION_INBOUND,
   canonicalRolePath,
   codeRootBunCommand,
+  enforcementHooks,
   HOOK_EVENT,
   HOOK_FAILURE_BLOCKS,
   HOOK_PROGRAM,
@@ -195,4 +212,5 @@ export {
   protectedRolePaths,
   protectedStateRolePaths,
   roleFlags,
+  roleRulesFile,
 }

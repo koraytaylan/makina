@@ -8,7 +8,6 @@ import {
   CLAUDE_SETTINGS_FILE,
   claudeSettingsPath,
   environmentOnlyDirs,
-  PLUGIN_MANIFEST,
   readPluginDirs,
 } from "../scripts/claudeSettings.ts"
 import {
@@ -35,6 +34,7 @@ import {
   commitRevision,
   deployLeftovers,
   pluginDirs,
+  pluginEntries,
   SECOND_REVISION,
   writeSettings,
 } from "./pluginSnapshotFixtures.ts"
@@ -61,7 +61,7 @@ test("an install names its snapshot in place of the previous one, keeping every 
   )
   await chmod(paths.claudeSettings, SETTINGS_MODE)
   const first = await installSnapshot(paths)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, first])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, ...pluginEntries(first)])
   await commitRevision(paths.repository, SECOND_REVISION)
   const previousUmask = process.umask(STRICT_UMASK)
   let second: string
@@ -70,7 +70,7 @@ test("an install names its snapshot in place of the previous one, keeping every 
   } finally {
     process.umask(previousUmask)
   }
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, second])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, ...pluginEntries(second)])
   const settings = JSON.parse(await readFile(paths.claudeSettings, "utf8"))
   expect(settings.model).toBe("opus")
   expect(settings.env[KEPT_VARIABLE]).toBe("1")
@@ -82,9 +82,12 @@ test("live names the checkout in place of the snapshot, and the next install rep
   await writeSettings(paths, Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, OTHER_PLUGIN]]))
   await installSnapshot(paths)
   await pointEntriesLive(paths)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, paths.repository])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual([
+    OTHER_PLUGIN,
+    ...pluginEntries(paths.repository),
+  ])
   const snapshot = await installSnapshot(paths)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, snapshot])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, ...pluginEntries(snapshot)])
 })
 
 test("an entry naming a snapshot or the checkout with a trailing slash, or the home as ~, is recognised as ours, and a relative entry never is", async () => {
@@ -109,7 +112,7 @@ test("an entry naming a snapshot or the checkout with a trailing slash, or the h
   expect(await pluginDirs(paths.claudeSettings)).toEqual([
     OTHER_PLUGIN,
     relativeToCheckout,
-    snapshot,
+    ...pluginEntries(snapshot),
   ])
 })
 
@@ -131,13 +134,13 @@ test("an entry with surrounding spaces, or spelled through a link to the checkou
     Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, entries.join(delimiter)]]),
   )
   const snapshot = await installSnapshot(paths)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, snapshot])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual([OTHER_PLUGIN, ...pluginEntries(snapshot)])
 })
 
 test("an install creates a missing settings file, and writes a linked one through its link, present or dangling", async () => {
   const paths = await checkout(fixture)
   const snapshot = await installSnapshot(paths)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([snapshot])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual(pluginEntries(snapshot))
   await forEachSequentially([true, false], async (present) => {
     const linked = await checkout(fixture)
     const target = join(linked.repository, "..", "dotfiles", "settings.json")
@@ -149,7 +152,7 @@ test("an install creates a missing settings file, and writes a linked one throug
     await symlink(target, linked.claudeSettings)
     const linkedSnapshot = await installSnapshot(linked)
     expect((await lstat(linked.claudeSettings)).isSymbolicLink()).toBe(true)
-    expect(await pluginDirs(target)).toEqual([linkedSnapshot])
+    expect(await pluginDirs(target)).toEqual(pluginEntries(linkedSnapshot))
   })
 })
 
@@ -236,7 +239,7 @@ test("the environment's list is never copied into the settings, only reported wh
   ).toEqual([OTHER_PLUGIN])
   const [loaded = ""] = await runCommand(paths, "install")
   const snapshot = loaded.slice(loaded.lastIndexOf(" ") + 1)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([snapshot])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual(pluginEntries(snapshot))
   // Once the settings declare a list, even an empty one, it already overrides the environment's.
   expect(
     environmentOnlyDirs(await readPluginDirs(paths.claudeSettings), paths.environmentPluginDirs),
@@ -258,30 +261,14 @@ describe.skipIf(RUNS_AS_ROOT)("an unreadable directory on the way", () => {
     try {
       await writeSettings(paths, Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, unreadable]]))
       const snapshot = await installSnapshot(paths)
-      expect(await pluginDirs(paths.claudeSettings)).toEqual([unreadable, snapshot])
+      expect(await pluginDirs(paths.claudeSettings)).toEqual([
+        unreadable,
+        ...pluginEntries(snapshot),
+      ])
     } finally {
       await chmod(locked, OWNER_ALL)
     }
   })
-})
-
-test("an entry naming another folder of the same plugin, such as another clone, is replaced so it never loads twice", async () => {
-  const paths = await checkout(fixture)
-  const withManifest = async (folder: string, name: string): Promise<string> => {
-    await mkdir(join(folder, PLUGIN_MANIFEST, ".."), { recursive: true })
-    await writeFile(join(folder, PLUGIN_MANIFEST), JSON.stringify({ name }))
-    return folder
-  }
-  await withManifest(paths.repository, "makina")
-  const clone = await withManifest(join(paths.repository, "..", "other-clone"), "makina")
-  // A folder of another plugin, with a manifest of its own, stays.
-  const another = await withManifest(join(paths.repository, "..", "another-plugin"), "another")
-  await writeSettings(
-    paths,
-    Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, [another, clone].join(delimiter)]]),
-  )
-  const snapshot = await installSnapshot(paths)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([another, snapshot])
 })
 
 test("the environment's list is reported without makina's own entries, which the settings already name once", async () => {

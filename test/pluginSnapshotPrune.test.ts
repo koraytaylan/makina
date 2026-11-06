@@ -20,6 +20,7 @@ import {
   checkout,
   commitRevision,
   pluginDirs,
+  pluginEntries,
   SECOND_REVISION,
   THIRD_REVISION,
   writeSettings,
@@ -267,5 +268,5 @@ test("a directory under the snapshot home named after no commit is replaced in t
   await mkdir(scratchDirectory, { recursive: true })
   await writeSettings(paths, Object.fromEntries([[CLAUDE_CODE_PLUGIN_DIRS_KEY, scratchDirectory]]))
   const snapshot = await installSnapshot(paths)
-  expect(await pluginDirs(paths.claudeSettings)).toEqual([snapshot])
+  expect(await pluginDirs(paths.claudeSettings)).toEqual(pluginEntries(snapshot))
 })
