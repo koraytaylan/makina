@@ -2,7 +2,7 @@ import { createHash, type Hash } from "node:crypto"
 import { realpath } from "node:fs/promises"
 import { join } from "node:path"
 import { gitOk } from "./git.ts"
-import { currentBranch, revParse, tryRepositoryRoot } from "./gitRepository.ts"
+import { tryRepositoryRoot } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { frameRecord, type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
@@ -40,7 +40,10 @@ const SNAPSHOT_SUMMARY = [
   "--ignore-submodules=none",
 ]
 const SUMMARY_HEADER_PREFIX = "# "
-const UNBORN_SUMMARY = "# branch.oid (initial)"
+const SUMMARY_HEAD_PREFIX = "# branch.oid "
+const SUMMARY_BRANCH_PREFIX = "# branch.head "
+const SUMMARY_DETACHED = /^\(detached\)$/u
+const UNBORN_SUMMARY = `${SUMMARY_HEAD_PREFIX}(initial)`
 const UNTRACKED_SUMMARY_PREFIX = "? "
 const IGNORED_SUMMARY_PREFIX = "! "
 /** In a summary's tracked change `1 XY ...`, the offset of X, the index's column, and its unchanged mark. */
@@ -77,7 +80,21 @@ function frameRepository(hash: Hash, directory: string): Promise<void> {
 }
 
 async function snapshotRepository(hash: Hash, directory: string, depth: number): Promise<void> {
-  const records = (await gitOk(directory, SNAPSHOT_SUMMARY)).split("\0").filter(Boolean)
+  await frameSummarized(hash, directory, depth, await summaryRecords(directory))
+}
+
+/** A checkout's status summary, one record per header and change. */
+async function summaryRecords(directory: string): Promise<string[]> {
+  return (await gitOk(directory, SNAPSHOT_SUMMARY)).split("\0").filter(Boolean)
+}
+
+/** Frame a repository from its status summary, reading only what the summary shows is there. */
+async function frameSummarized(
+  hash: Hash,
+  directory: string,
+  depth: number,
+  records: readonly string[],
+): Promise<void> {
   if (records.includes(UNBORN_SUMMARY)) {
     if (depth === 0) {
       throw new Error(`checkout has no HEAD commit: ${directory}`)
@@ -190,13 +207,22 @@ interface CheckoutState {
   snapshot: string
 }
 
-/** Read a checkout's HEAD, branch, cleanliness and content snapshot, one after another. */
+/** Read a checkout's HEAD, branch, cleanliness and content snapshot. */
 async function checkoutState(worktree: string): Promise<CheckoutState> {
-  const head = await revParse(worktree, "HEAD")
-  const branch = await currentBranch(worktree)
-  const clean = await statusClean(worktree)
-  const snapshot = await checkoutSnapshot(worktree)
-  return { head, branch, clean, snapshot }
+  const records = await summaryRecords(worktree)
+  const hash = createHash("sha256")
+  await frameSummarized(hash, worktree, 0, records)
+  return {
+    head: summaryHeader(records, SUMMARY_HEAD_PREFIX),
+    branch: summaryHeader(records, SUMMARY_BRANCH_PREFIX).replace(SUMMARY_DETACHED, ""),
+    clean: await statusClean(worktree),
+    snapshot: hash.digest("hex"),
+  }
+}
+
+/** The value of the status summary's header with this prefix, which Git always writes. */
+function summaryHeader(records: readonly string[], prefix: string): string {
+  return records.find((record) => record.startsWith(prefix))?.slice(prefix.length) ?? ""
 }
 
 /** Whether two reads name the same HEAD, branch and checkout content. */
