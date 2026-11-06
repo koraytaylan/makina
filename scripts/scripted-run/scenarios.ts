@@ -75,7 +75,10 @@ async function openRun(
 }
 
 /** Waits for the run to end, ends the session, and files what the fake saw; returns what went wrong. */
-async function finishRun({ model, session, tag, root }: OpenRun): Promise<string[]> {
+async function finishRun(
+  { model, session, tag, root }: OpenRun,
+  endedPhases: ReadonlySet<string> = ENDED_PHASES,
+): Promise<string[]> {
   let seen = false
   let phase = "none"
   await pollUntil(RUN_TIMEOUT_MS, async () => {
@@ -84,7 +87,7 @@ async function finishRun({ model, session, tag, root }: OpenRun): Promise<string
       phase = "cleaned"
     }
     seen ||= phase !== "none"
-    return ENDED_PHASES.has(phase)
+    return endedPhases.has(phase)
   })
   await session.frame("end")
   await Bun.sleep(FINAL_FRAME_DELAY_MS)

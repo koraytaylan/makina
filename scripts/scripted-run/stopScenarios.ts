@@ -23,6 +23,8 @@ const CARD_TITLE_OFFSET = 5
 const LIST_DWELL_MS = 30_000
 const LIST_RETURN_HINT = "esc returns to it"
 const SESSION_PROCESS = "claude"
+/** A resumed run starts from `stopped`, so here only its true ends count. */
+const SETTLED_PHASES: ReadonlySet<string> = new Set(["landed", "failed", "cleaned"])
 
 /** A gate that holds the matching calls until released, and counts how many it holds. */
 function holdingGate(holds: (role: string, step: number) => boolean) {
@@ -122,7 +124,9 @@ const escInMainChat: Scenario = async (root) => {
     throw new Error(`the stopped prompt is not in the box:\n${session.screen()}`)
   }
   session.key("Enter")
-  failures.push(...(await finishRun(open)), ...restartedRoles(model))
+  // A main turn asks again after each stop, so only a role's second start means a key restarted it.
+  const restarted = restartedRoles(model).filter((text) => !text.startsWith(MAIN_ROLE))
+  failures.push(...(await finishRun(open)), ...restarted)
   return failures
 }
 
@@ -169,12 +173,13 @@ function endSessionsIn(repo: string): void {
 /**
  * Left from an agent view moves the conversation into a forked background session, which leaves the
  * roles behind and the run with no agents: the run stands still. The next session in the checkout, once
- * both have ended, must pick it up and land it.
+ * both have ended, must pick it up and land it. The developers are held before their first write: a
+ * checkout a developer left dirty goes to an automatic repair, whose architect this script does not play.
  */
 const backgroundSession: Scenario = async (root) => {
   const task = "roman-numerals"
   const developers = holdingGate(
-    (role, step) => role.startsWith(DEVELOPER_PREFIX) && step === HELD_STEP,
+    (role, step) => role.startsWith(DEVELOPER_PREFIX) && step === 0,
   )
   const open = await openRun(root, "background-session", [])
   const { model, session } = open
@@ -198,7 +203,7 @@ const backgroundSession: Scenario = async (root) => {
   await Bun.sleep(KEY_SETTLE_MS)
   await session.start()
   await session.frame("next-session")
-  return finishRun(open)
+  return finishRun(open, SETTLED_PHASES)
 }
 
 export { backgroundSession, escInAgentView, escInMainChat }
