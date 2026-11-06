@@ -31,6 +31,7 @@ const MOD_GRAPH_FILES = [
   "src/claude/modLoopDelivery.ts",
   "src/claude/modPane.ts",
   "src/claude/modQuestions.ts",
+  "src/claude/modSummary.ts",
   "src/claude/modSettings.ts",
   "src/claude/modStatus.ts",
   "src/claude/modSupport.ts",

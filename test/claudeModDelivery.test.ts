@@ -2,12 +2,8 @@ import { expect, test } from "bun:test"
 import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
 import { isWithinPayloadBound } from "../src/claude/bridgeGuards.ts"
 import { type BridgeJson, MAX_PAYLOAD_BYTES } from "../src/claude/bridgeProtocol.ts"
-import {
-  applyRequest,
-  MAX_DROP_REASON_CHARACTERS,
-  MAX_SUMMARY_LINES,
-  MOD_HANDLER,
-} from "../src/claude/modBridge.ts"
+import { applyRequest, MAX_DROP_REASON_CHARACTERS, MOD_HANDLER } from "../src/claude/modBridge.ts"
+import { MAX_SUMMARY_LINES } from "../src/claude/modSummary.ts"
 import { MAX_TRANSCRIPT_LINE_CHARACTERS, TOAST_CHARACTERS } from "../src/claude/modSupport.ts"
 import { PLAN_COMMAND_NAME } from "../src/commandText.ts"
 import { codePointPrefix, END_CUT_MARK, excerpt } from "../src/excerpt.ts"
@@ -141,14 +137,14 @@ test("an activity is a debug line only and redraws once, and a ui.refresh is ack
   expect(h.prompts).toEqual([])
 })
 
-test("a summary is written on the transcript line by line with a toast of its first line, and starts no prompt", async () => {
+test("a summary is written on one transcript row with a toast of its first line, and starts no prompt", async () => {
   const h = deliveryHarness()
   const text = "\nRun landed.\n\nAll 3 tasks done.\u0007"
   expect(await applyRequest(h.$, delivered({ kind: "summary", text }), LIVE_SIGNAL)).toEqual({
     handledBy: MOD_HANDLER,
     outcome: "logged",
   })
-  expect(h.logs).toEqual(["Run landed.", "All 3 tasks done. "])
+  expect(h.logs).toEqual(["Run landed. · All 3 tasks done. "])
   expect(h.toasts).toEqual(["Run landed."])
   expect(h.prompts).toEqual([])
   expect(h.timers).toEqual([])
@@ -159,12 +155,23 @@ test("a summary of many lines shows its first lines and counts the rest, and its
   const first = `${"Run landed with a long headline ".repeat(10)}end`
   const lines = [first, ...Array.from({ length: MAX_SUMMARY_LINES + 1 }, (_, line) => `${line}`)]
   await applyRequest(h.$, delivered({ kind: "summary", text: lines.join("\n") }), LIVE_SIGNAL)
-  expect(h.logs).toHaveLength(MAX_SUMMARY_LINES)
-  expect(h.logs.slice(0, 2)).toEqual([first, "0"])
-  expect(h.logs.at(-1)).toBe("...and 3 more lines of the summary")
+  expect(h.logs).toHaveLength(1)
+  expect(h.logs[0]).toStartWith(`${first} · 0 · 1 · `)
+  expect(h.logs[0]).toEndWith("· ...and 3 more lines of the summary")
   expect(h.toasts[0]).toBe(
     `${codePointPrefix(first, TOAST_CHARACTERS - END_CUT_MARK.length).trimEnd()}${END_CUT_MARK}`,
   )
+})
+
+test("a summary too long for one row spills into further rows at its line breaks, losing none", async () => {
+  const h = deliveryHarness()
+  const line = "x".repeat(MAX_TRANSCRIPT_LINE_CHARACTERS - 1)
+  await applyRequest(
+    h.$,
+    delivered({ kind: "summary", text: `${line}\nsecond\nthird` }),
+    LIVE_SIGNAL,
+  )
+  expect(h.logs).toEqual([line, "second · third"])
 })
 
 /** The objective of the plan start the held-summary tests run. */
@@ -194,5 +201,5 @@ test("a summary that arrives while a makina command runs is toasted at once and 
   expect(h.logs).toEqual([])
   expect(h.timers).toHaveLength(1)
   h.timers[0]?.()
-  expect(h.logs).toEqual(["Planning failed.", "No model."])
+  expect(h.logs).toEqual(["Planning failed. · No model."])
 })

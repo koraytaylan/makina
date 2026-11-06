@@ -23,6 +23,7 @@ import { runModLoop } from "./modLoop.ts"
 import { type ModLoopPorts, newDeliveryState, REFUSED_CAUSES } from "./modLoopDelivery.ts"
 import { askPlanningQuestions } from "./modQuestions.ts"
 import { redrawRunViews } from "./modStatus.ts"
+import { summaryLines, summaryRows } from "./modSummary.ts"
 import {
   callBridgeTool,
   logDebug,
@@ -56,12 +57,6 @@ const DELIVERY_REGISTRY_NAME = "claudeModDelivery"
 
 /** Registry name of the makina command runs in progress and the summaries held until they return. */
 const COMMAND_RUNS_REGISTRY_NAME = "claudeModCommandRuns"
-
-/**
- * Most transcript lines one summary shows: the summary payload is bounded in bytes, not lines, so a
- * summary of many short lines shows its first ones and counts the rest on its last line.
- */
-const MAX_SUMMARY_LINES = 200
 
 /**
  * The makina command runs in progress in this session, and the transcript lines of each summary held
@@ -264,26 +259,13 @@ async function redrawAfterDelivery($: ModHookContext, signal: AbortSignal): Prom
 }
 
 /**
- * The transcript lines of a summary: its nonblank lines in order, at most MAX_SUMMARY_LINES, the last
- * of them then counting the lines left out.
- */
-function summaryLines(text: string): string[] {
-  const lines = text.split("\n").filter((line) => line.trim() !== "")
-  if (lines.length <= MAX_SUMMARY_LINES) {
-    return lines
-  }
-  const shown = lines.slice(0, MAX_SUMMARY_LINES - 1)
-  return [...shown, `...and ${lines.length - shown.length} more lines of the summary`]
-}
-
-/**
- * Writes a summary's lines on the transcript, one printable, bounded line each, in order. A system row
- * appended to the conversation is stored but never drawn live, so the summary goes to the transcript,
- * which is.
+ * Writes a summary on the transcript in as few printable, bounded rows as hold it. A system row
+ * appended to the conversation is stored but never drawn live, so the summary goes to the
+ * transcript, which is.
  */
 function showSummary($: ModHookContext, lines: readonly string[]): void {
-  for (const line of lines) {
-    logTranscript($, line)
+  for (const row of summaryRows(lines)) {
+    logTranscript($, row)
   }
 }
 
@@ -349,7 +331,6 @@ export {
   applyRequest,
   COMMAND_RUNS_REGISTRY_NAME,
   MAX_DROP_REASON_CHARACTERS,
-  MAX_SUMMARY_LINES,
   MOD_HANDLER,
   SUPERSEDED_LOOP_TEXT,
   settleHeldPoll,
