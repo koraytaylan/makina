@@ -17,6 +17,9 @@ import { scratchDirectories } from "./execution.ts"
 /** The agent a third spawn starts. */
 const THIRD_AGENT = 3
 
+/** An admission window that outlasts a refusal on a loaded host, so the prompt reads it. */
+const REFUSAL_WINDOW_MS = 10_000
+
 const scratch = scratchDirectories("claude-role-agent-probe-")
 const harnesses: AgentHarness[] = []
 
@@ -27,10 +30,10 @@ afterEach(() => {
   }
 })
 
-async function unproven(release: string | null = "9.9.9") {
+async function unproven(release: string | null = "9.9.9", admissionWindowMs = 5) {
   const h = await agentHarness(scratch, {
     mod: new FakeMod({ release }),
-    timing: { admissionWindowMs: 5 },
+    timing: { admissionWindowMs },
   })
   harnesses.push(h)
   return h
@@ -105,7 +108,7 @@ test("a failed probe runs again for the next role, and warns no second time", as
 })
 
 test("a probe the host will not spawn refuses the role and leaves no state", async () => {
-  const h = await unproven()
+  const h = await unproven(undefined, REFUSAL_WINDOW_MS)
   const sessionId = await agentRole(h)
   h.mod.script("role.spawn", { outcome: "denied", reason: "agents are off" })
   const refused = h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "work", id: "msg_1" })

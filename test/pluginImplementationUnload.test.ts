@@ -180,10 +180,11 @@ test("an unload during auto-resume admission keeps the marker for the next plugi
   const admissions = attemptRecordDirectory(root, RESULT_SLUG, "admissions")
   const refusedByUnload = () =>
     existsSync(admissions) &&
-    readdirSync(admissions).some(
-      (name) =>
-        JSON.parse(readFileSync(join(admissions, name), "utf8")).reason ===
+    readdirSync(admissions).some((name) =>
+      // A record still being written reads as not there yet.
+      readFileSync(join(admissions, name), "utf8").includes(
         "stopped safely before admission: plugin unloaded",
+      ),
     )
   expect(await eventually(refusedByUnload)).toBe(true)
   expect(readAutoResumeMarker(root, RESULT_SLUG)).toBeDefined()

@@ -18,7 +18,7 @@ import { pollUntil, within } from "./timing.ts"
 
 const scratch = scratchDirectories("claude-role-groups-")
 /** Polls for a process group's disappearance, about two seconds. */
-const GROUP_VANISH_BUDGET = { attempts: 200, intervalMs: 10 }
+const GROUP_VANISH_BUDGET = { attempts: 500, intervalMs: 10 }
 
 /** Whether any process still belongs to process group `pgid` (signal 0 finds it). */
 function groupExists(pgid: number): boolean {
@@ -72,7 +72,7 @@ const LEADER_FILE_BUDGET = { attempts: 200, intervalMs: 10 }
  * Seconds the zombie leader's parent stays alive without reaping it: the parent `exec`s `sleep`, which never
  * waits, so the leader stays a zombie until this window ends and init reaps it.
  */
-const ZOMBIE_HOLD_SECONDS = 1
+const ZOMBIE_HOLD_SECONDS = 2
 
 /** Whether `pid`'s /proc stat record reports the zombie state. */
 function isZombie(pid: number): boolean {

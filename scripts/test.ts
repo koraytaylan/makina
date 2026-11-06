@@ -1,8 +1,10 @@
 import { availableParallelism } from "node:os"
+import { join } from "node:path"
 import process from "node:process"
 import { fileURLToPath } from "node:url"
 
 const COVERAGE_THRESHOLD_PERCENT = 80
+const EMPTY_TIMINGS = '{"version":1,"files":{}}\n'
 
 /**
  * Copy one child stream to its parent stream as each chunk arrives, so a slow
@@ -24,12 +26,29 @@ async function tee(stream: ReadableStream<Uint8Array>, sink: NodeJS.WriteStream)
 // coverage too: without it, removing that setting would drop the summary and
 // silently disable the threshold below. Workers keep their modules across files, so a file pays for
 // its tests and not for loading the whole source tree again.
-const parallel = `--parallel=${availableParallelism()}`
-const proc = Bun.spawn([process.execPath, "test", "--coverage", parallel, "--no-isolate"], {
-  cwd: fileURLToPath(new URL("..", import.meta.url)),
-  stdout: "pipe",
-  stderr: "pipe",
-})
+const root = fileURLToPath(new URL("..", import.meta.url))
+// The last run's file durations, in the ignored coverage directory, start the slowest files first,
+// so no slow file begins late and leaves the other workers idle.
+const timings = Bun.file(join(root, "coverage", "test-timings.json"))
+if (!(await timings.exists())) {
+  await Bun.write(timings, EMPTY_TIMINGS)
+}
+const proc = Bun.spawn(
+  [
+    process.execPath,
+    "test",
+    "--coverage",
+    `--parallel=${availableParallelism()}`,
+    "--no-isolate",
+    `--timings=${timings.name}`,
+    "--update-timings",
+  ],
+  {
+    cwd: root,
+    stdout: "pipe",
+    stderr: "pipe",
+  },
+)
 
 const [output, errors, exitCode] = await Promise.all([
   tee(proc.stdout, process.stdout),

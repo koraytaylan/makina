@@ -35,6 +35,9 @@ async function harness(options?: Parameters<typeof agentHarness>[1]) {
 }
 
 /** The stop marker's path of a role. */
+/** How long a loaded host may take to reach a role's spawn. */
+const SPAWN_BUDGET = { attempts: 500, intervalMs: 10 }
+
 function stoppedMarker(h: AgentHarness, sessionId: string): string {
   return join(h.stateRoot, sessionId, "stopped")
 }
@@ -170,6 +173,7 @@ test("an unload during a start gives up in its grace and keeps the role for the 
   h.mod.holds.set("role.spawn", new Promise(() => undefined))
   const sessionId = await agentRole(h)
   await h.api.prompt({ [SESSION_ID_FIELD]: sessionId, text: "go", id: "msg_1" })
+  await pollUntil(() => h.mod.requestsOf("role.spawn").length > 0, SPAWN_BUDGET)
   await h.agents.markStopped()
   await within(h.dispose(), "the unload")
   expect(existsSync(stoppedMarker(h, sessionId))).toBe(true)

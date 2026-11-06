@@ -19,7 +19,9 @@ const cache = join(taskScratchRoot() ?? join(homedir(), ".cache"), "makina-test-
 mkdirSync(cache, { recursive: true })
 for (const name of readdirSync(cache)) {
   const path = join(cache, name)
-  if (Date.now() - statSync(path).mtimeMs > STALE_MS) {
+  // Another worker pruning the same directory may have removed it since the listing.
+  const modified = statSync(path, { throwIfNoEntry: false })?.mtimeMs
+  if (modified !== undefined && Date.now() - modified > STALE_MS) {
     rmSync(path, { recursive: true, force: true })
   }
 }
@@ -28,6 +30,14 @@ Bun.env.XDG_STATE_HOME = mkdtempSync(join(cache, "run-"))
 // a process for every commit of the thousands the suite makes.
 Bun.env.GIT_CONFIG_GLOBAL = "/dev/null"
 Bun.env.GIT_CONFIG_NOSYSTEM = "1"
-Bun.env.GIT_CONFIG_COUNT = "1"
+Bun.env.GIT_CONFIG_COUNT = "5"
 Bun.env.GIT_CONFIG_KEY_0 = "maintenance.auto"
 Bun.env.GIT_CONFIG_VALUE_0 = "false"
+Bun.env.GIT_CONFIG_KEY_1 = "init.templateDir"
+Bun.env.GIT_CONFIG_VALUE_1 = ""
+Bun.env.GIT_CONFIG_KEY_2 = "core.preloadIndex"
+Bun.env.GIT_CONFIG_VALUE_2 = "false"
+Bun.env.GIT_CONFIG_KEY_3 = "user.name"
+Bun.env.GIT_CONFIG_VALUE_3 = "Makina Test"
+Bun.env.GIT_CONFIG_KEY_4 = "user.email"
+Bun.env.GIT_CONFIG_VALUE_4 = "test@example.invalid"
