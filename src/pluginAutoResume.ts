@@ -11,6 +11,7 @@ import { factoryStateSlugs, loadCheckpoint } from "./checkpoint.ts"
 import { LockHeldError, runIsStoppable, runLockIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import { errorMessage, isRefusal } from "./errorMessage.ts"
+import { pathPresent } from "./fsPath.ts"
 import { owningCheckoutRoot, tryRepositoryRoot } from "./gitRepository.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import type {
@@ -64,6 +65,10 @@ async function autoResumeInterruptedRuns(scope: AutoResumeScope): Promise<void> 
   }
   if (beforeAdoption !== undefined && !(await beforeAdoption(lifetime.signal))) {
     log(`auto-resume was held back for ${directory}, so every resume marker stays`)
+    return
+  }
+  // A location deleted since the host opened it, such as a finished checkout, holds no run to resume.
+  if (!(await pathPresent(directory))) {
     return
   }
   // A folder outside Git cannot own a factory run.

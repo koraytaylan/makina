@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test"
+import { join } from "node:path"
 import { readAutoResumeMarker, UNLOAD_REASON, writeAutoResumeMarker } from "../src/backgroundRun.ts"
 import { loadCheckpoint, saveCheckpoint } from "../src/checkpoint.ts"
 import { noop } from "../src/noop.ts"
@@ -37,4 +38,16 @@ test("a host gate that answers false adopts nothing, and tells its log why", asy
   expect(asked).toEqual([lifetime.signal])
   expect(readAutoResumeMarker(root, slug)).toBeDefined()
   expect(logged.join("\n")).toContain("every resume marker stays")
+})
+
+test("a location deleted since the host opened it has no run to resume, and logs no failure", async () => {
+  const logged: string[] = []
+  await autoResumeInterruptedRuns({
+    directory: join(await scratch(), "deleted"),
+    log: (line: string) => logged.push(line),
+    lifetime: new PluginLifetime(),
+    lockWait: DEFAULT_LOCK_WAIT,
+    keepRunLocationLoaded: noop,
+  } as unknown as AutoResumeScope)
+  expect(logged).toEqual([])
 })

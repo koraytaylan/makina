@@ -33,7 +33,7 @@ test("session.end settles the held poll with a zero-wait poll under a new loop i
   expect(ctx.calls[1]?.args.loopId).not.toBe(ctx.calls[0]?.args.loopId)
 })
 
-test("a failed session-end settle is reported on the transcript", async () => {
+test("a session-end settle that finds the engine gone goes to debug, not the transcript", async () => {
   const hooks = captureHooks()
   const ctx = hookContext([CLOSED])
   // The held loop's poll answers first; the settle's zero-wait poll then fails.
@@ -50,11 +50,12 @@ test("a failed session-end settle is reported on the transcript", async () => {
     intervalMs: POLL_INTERVAL_MS,
   })
   await hooks["session.end"](ctx.$, { reason: "other" }, passThrough)
-  await pollUntil(() => ctx.logs.length === 1, {
+  await pollUntil(() => ctx.debugLogs.length === 1, {
     attempts: POLL_ATTEMPTS,
     intervalMs: POLL_INTERVAL_MS,
   })
-  expect(ctx.logs).toEqual([
+  expect(ctx.logs).toEqual([])
+  expect(ctx.debugLogs).toEqual([
     "could not close the connection to Claude Code as the session closed: an unexpected error occurred",
   ])
 })

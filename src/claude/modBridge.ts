@@ -171,8 +171,8 @@ function startLoop($: ModHookContext, signal: AbortSignal, supersedes = 0): void
 /**
  * Sends a zero-wait host_poll under a new loop id at session end. The settle is best-effort: it
  * does not reach the server once the session has ended, so the close still waits out the held
- * poll (docs/claude-code-port.md, Known gaps). A failure, or a refusal the engine answers, is
- * reported on the transcript, since no caller awaits the settle.
+ * poll (docs/claude-code-port.md, Known gaps). A refusal the engine answers is reported on the
+ * transcript, since no caller awaits the settle, and an engine already gone goes to debug.
  */
 async function settleHeldPoll($: ModHookContext, signal: AbortSignal): Promise<void> {
   let failure: string | undefined
@@ -187,15 +187,16 @@ async function settleHeldPoll($: ModHookContext, signal: AbortSignal): Promise<v
       failure = REFUSED_CAUSES[reply.reason]
     }
   } catch (error) {
-    failure = plainCauseText(error)
+    // The engine goes with the session, so a poll that finds it gone says nothing a person can act on.
+    logDebug($, `${SETTLE_FAILED_TEXT}: ${plainCauseText(error)}`)
   }
   if (failure !== undefined) {
-    logTranscript(
-      $,
-      `could not close the connection to Claude Code as the session closed: ${failure}`,
-    )
+    logTranscript($, `${SETTLE_FAILED_TEXT}: ${failure}`)
   }
 }
+
+/** What a settle of the bridge at the session's end reports when it fails. */
+const SETTLE_FAILED_TEXT = "could not close the connection to Claude Code as the session closed"
 
 /** Identity of one loop: a clock stamp plus a random suffix, unique per session.start. */
 function newLoopId(): string {

@@ -92,7 +92,7 @@ test("a registration whose tools are at fault is refused, and stores nothing", (
     [`bridge tool ${BRIDGE_POLL_TOOL} cannot be offered to a role`, offered([BRIDGE_POLL_TOOL])],
     [`bridge tool ${BRIDGE_FACTS_TOOL} cannot be offered to a role`, offered([BRIDGE_FACTS_TOOL])],
     ["role tool task is already registered", offered(["task", "task"])],
-    ["role tool nowhere is not an installed tool", offered(["nowhere"])],
+    ["refused: role tool nowhere is not an installed tool", offered(["nowhere"])],
   ]
   for (const [message, attempt] of cases) {
     expect(thrownMessage(attempt)).toBe(message)

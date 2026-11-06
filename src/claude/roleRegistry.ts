@@ -124,7 +124,8 @@ function validateRegistration(
   const offered = definitions.filter((definition) => tools.includes(definition.name))
   const missing = tools.find((name) => !offered.some((definition) => definition.name === name))
   if (missing !== undefined) {
-    throw new Error(`role tool ${missing} is not an installed tool`)
+    // No retry installs a tool, so this is the role's settings to fix, not a failed delivery.
+    throw new Error(asRefusal(`role tool ${missing} is not an installed tool`))
   }
   return offered
 }
