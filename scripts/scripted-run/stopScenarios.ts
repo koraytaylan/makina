@@ -178,9 +178,7 @@ function endSessionsIn(repo: string): void {
  */
 const backgroundSession: Scenario = async (root) => {
   const task = "roman-numerals"
-  const developers = holdingGate(
-    (role, step) => role.startsWith(DEVELOPER_PREFIX) && step === 0,
-  )
+  const developers = holdingGate((role, step) => role.startsWith(DEVELOPER_PREFIX) && step === 0)
   const open = await openRun(root, "background-session", [])
   const { model, session } = open
   model.setGate(developers.gate)
