@@ -21,7 +21,10 @@ test(
         verdictReply("REJECT", [
           { title: "module contract misstates the error", severity: "major" },
         ]),
-      takeover: ({ prompt }) => devWork(prompt),
+      takeover: async ({ prompt, ordinal }) => {
+        await writeFile(join(checkoutOf(prompt), `pass-${ordinal}`), "another attempt\n")
+        return await devWork(prompt).catch(() => "Corrected the finding.")
+      },
       integration: ACCEPT,
     })
     h.config.developerRetries = 0

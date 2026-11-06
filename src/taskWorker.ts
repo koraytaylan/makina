@@ -1,4 +1,6 @@
 /** Task implementation workers: owner role, brief, reply classification, the worker turn and its retirement. */
+
+import { contentIdentity } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
@@ -23,7 +25,7 @@ import type { Gate, PermissionRule, Plan, Task } from "./types.ts"
  * Ordinary implementation and conflict resolution share this one choice.
  */
 function implementationBrief(context: TaskRunContext): string {
-  const { deps, task, worktree, instructions } = context
+  const { contractDrift, deps, task, worktree, instructions } = context
   const role = implementationRole(context)
   const input = {
     plan: deps.plan,
@@ -33,10 +35,11 @@ function implementationBrief(context: TaskRunContext): string {
     checks: implementationChecks(context, role),
     toolCalling: deps.toolCalling,
   }
+  const drift = (contractDrift && `\n\n${contractDrift}`) ?? ""
   if (role === "architect") {
-    return architectTakeoverPacket(input)
+    return `${architectTakeoverPacket(input)}${drift}`
   }
-  return developBriefPacket(input)
+  return `${developBriefPacket(input)}${drift}`
 }
 
 /**
@@ -48,6 +51,10 @@ interface WorkerReroute {
   evidence: string
   /** Set when the worker reported the approved plan contract itself as the blocker. */
   planBlocker?: true
+  /** Set when the worker itself reported this failure, rather than failing to report. */
+  reported?: true
+  /** Set when the turn left nothing a further architect could start from. */
+  stalled?: true
 }
 
 /**
@@ -73,7 +80,7 @@ function classifyWorkerReply(
     return { route: "escalate", evidence: `Plan contract blocker: ${detail}`, planBlocker: true }
   }
   if (report.status === "FAILED") {
-    return { route: "escalate", evidence: detail }
+    return { route: "escalate", evidence: detail, reported: true }
   }
   return undefined
 }
@@ -125,6 +132,8 @@ interface DevelopOptions {
   readonly instructions?: string
   readonly titleSuffix?: string
   readonly note?: string
+  /** What the turn starts from; a conflict resolution's merge has no such state to name. */
+  readonly workAtStart?: string
 }
 
 /** Why this turn is not the first: the architect's takeover, or the developer retry it spends. */
@@ -139,14 +148,41 @@ function implementationNote({ deps, tstate }: TaskRunContext): string | undefine
   return `retry ${failures}/${deps.config.developerRetries}`
 }
 
+/** The task's work under its approved contract: a plan amendment or any edit changes it, a host status write does not. */
+async function implementationWork({ checkpoint, deps, worktree }: TaskRunContext): Promise<string> {
+  const content = await contentIdentity(worktree, deps.plan.relPath)
+  return `${content}@${checkpoint.planApproved ?? checkpoint.base}`
+}
+
+/** A fresh implementation session for `role`, bound to the task's checkout and its verification. */
+function spawnImplementationSession(
+  context: TaskRunContext,
+  role: "developer" | "architect",
+  model: string,
+  titleSuffix: string | undefined,
+): Promise<string> {
+  const { deps, task, worktree } = context
+  const { config, invokingSessionID, plan } = deps
+  return spawnTrackedSession(deps, {
+    [PARENT_ID_KEY]: invokingSessionID,
+    title: `${(role === "architect" && "Architect") || "Developer"}: ${task.file}${titleSuffix ?? ((role === "architect" && task.role !== "architect" && " — takeover") || "")}`,
+    directory: worktree,
+    permissions: implementationPermissions(role, plan, task),
+    verification: implementationChecks(context, role),
+    unrestrictedVerification: role === "architect",
+    stepLimit: (role === "developer" && config.developerSteps) || undefined,
+    model,
+  })
+}
+
 /** Persist implementation context; failed workers are retired before a fresh retry or architect takeover. */
 async function developTask(
   context: TaskRunContext,
   prompt: string,
-  { instructions = "", titleSuffix, note }: DevelopOptions = {},
+  { instructions = "", titleSuffix, note, workAtStart }: DevelopOptions = {},
 ): Promise<string> {
-  const { deps, checkpoint, task, tstate, worktree } = context
-  const { api, config, invokingSessionID, log, plan, root } = deps
+  const { deps, checkpoint, task, tstate } = context
+  const { api, config, invokingSessionID, log, root } = deps
   const role = implementationRole(context)
   let stage: "architect" | "develop"
   if (role === "architect") {
@@ -160,21 +196,10 @@ async function developTask(
     log(`task ${task.id}: developing in a ${role} subagent on ${model} — ${task.title}`)
   }
   tstate.stage = stage
-  tstate.implementation = { role, instructions, report: "" }
+  tstate.implementation = { role, instructions, report: "", workAtStart }
   await saveCheckpoint(root, checkpoint)
   await taskStage(deps, stage, { note: note ?? implementationNote(context), model })
-  if (!context.developerSessionId) {
-    context.developerSessionId = await spawnTrackedSession(deps, {
-      [PARENT_ID_KEY]: invokingSessionID,
-      title: `${(role === "architect" && "Architect") || "Developer"}: ${task.file}${titleSuffix ?? ((role === "architect" && task.role !== "architect" && " — takeover") || "")}`,
-      directory: worktree,
-      permissions: implementationPermissions(role, plan, task),
-      verification: implementationChecks(context, role),
-      unrestrictedVerification: role === "architect",
-      stepLimit: (role === "developer" && config.developerSteps) || undefined,
-      model,
-    })
-  }
+  context.developerSessionId ??= await spawnImplementationSession(context, role, model, titleSuffix)
   const reply = await promptAndExtract(
     api,
     context.developerSessionId,
@@ -216,17 +241,20 @@ async function removeDeveloper(context: TaskRunContext): Promise<void> {
 /**
  * Move the task to its next implementation stage: persist the stage (and any
  * state the caller set beforehand) in the checkpoint before retiring the
- * current developer session, then announce the stage.
+ * current developer session, unless it stays for a correction, then announce the stage.
  */
 async function enterTaskStage(
   state: TaskDriveState,
   stage: TaskDriveState["stage"],
+  { keepSession = false }: { keepSession?: boolean } = {},
 ): Promise<void> {
   const { context } = state
   state.stage = stage
   context.tstate.stage = stage
   await saveCheckpoint(context.deps.root, context.checkpoint)
-  await removeDeveloper(context)
+  if (!keepSession) {
+    await removeDeveloper(context)
+  }
   await taskStage(context.deps, stage)
 }
 
@@ -246,5 +274,6 @@ export {
   enterTaskStage,
   implementationBrief,
   implementationRole,
+  implementationWork,
   removeDeveloper,
 }

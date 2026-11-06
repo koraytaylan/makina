@@ -13,6 +13,8 @@ interface TaskImplementation {
   role: ImplementationRole
   instructions: string
   report: string
+  /** The work and contract this turn started from ({@link TaskCheckpoint.rejectedWork}'s identity). */
+  workAtStart?: string
 }
 
 /** Every stage a failed implementation can be recorded at; the single source for `DeveloperFailure["stage"]`. */
@@ -56,8 +58,10 @@ export interface TaskCheckpoint {
   developerFailureCount?: number
   developerFailures?: DeveloperFailure[]
   implementation?: TaskImplementation
-  /** Once true, no further developer is authorized until an explicit retry of the failed task. */
+  /** Once true, no further developer is authorized, even after a retry of the failed task. */
   architectTakenOver?: boolean
+  /** The work and approved contract independent review last rejected; survives a retry, and any change to either supersedes it. */
+  rejectedWork?: string
   /** Correction passes a takeover architect spent after failed attempts; reset only by an explicit retry of the failed task. */
   architectCorrections?: number
   /** Plan-amendment escalations this task spent; reset only by an explicit retry of the failed task. */

@@ -139,6 +139,8 @@ interface TaskRunContext {
   developed: boolean
   instructions: InstructionFiles
   gatesOutput?: string
+  /** The host's warning about contract changes on this branch that no approved revision carries. */
+  contractDrift?: string
 }
 
 /** One settled integration round, which the checkpointed review loop turns into progress or an outcome. */

@@ -111,6 +111,23 @@ ${evidence}
 ${developerReportContract()}`
 }
 
+/** How a review correction opens, so a host-driven conversation can tell it from a fresh brief. */
+export const REVIEW_CORRECTION_LEAD = "Independent review rejected the work below."
+
+/** Review findings for the live architect that owns the rejected work. */
+export function reviewCorrectionPacket(
+  evidence: string,
+  worktree: string,
+  toolCalling: ToolCalling,
+): string {
+  const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
+  return `${REVIEW_CORRECTION_LEAD} Fix every finding yourself in this same checkout: ${worktree} — run ${verify} on what you changed, then report again. Work the review rejected cannot pass again unchanged. If a finding asks for something the approved contract cannot have, stop with blocker: plan and source-backed correction evidence.
+
+${evidence}
+
+${developerReportContract()}`
+}
+
 /** Exhausted retries transfer implementation to the architect, not another advisory conversation. */
 export function architectTakeoverPacket(input: PacketInput): string {
   let ownership: string
@@ -122,6 +139,7 @@ export function architectTakeoverPacket(input: PacketInput): string {
   return `${ownership} running in the task worktree: ${input.worktree} — run every command from there.
 Address this task yourself: inspect the accumulated failure history, diagnose the cause, and implement the repair directly; do not merely advise, return it to a developer, or spawn agents.
 For a review-session failure, diagnose the actual delivery/tool issue and preserve correct implementation; the host must still run gates and obtain a fresh independent reviewer on the pinned reviewer model. You cannot replace that reviewer, approve yourself, change models or weaken its checks. If a solution requires changing approved requirements, stop with blocker: plan and source-backed correction evidence instead of editing the plan: the host escalates it once to a plan amendment architect, then returns the task to you under the amended contract.
+Green gates prove only what the proofs on this branch assert, and every earlier report in the history is a claim. Before reporting COMPLETE, read the acceptance proofs' assertions against the approved contract yourself; restore anything weaker than that contract, or stop with blocker: plan. Stopping without changing anything fails the task, because no further architect is started on an unchanged checkout.
 
 ${developBody(input, true)}
 

@@ -193,7 +193,7 @@ test("an integration verdict recovered by the verdict retry is still reported in
   expect(milestones).toContain("Integration round 1: ACCEPT (0 findings).")
 })
 
-test("failed developer sessions are stopped and retained while retry budgets reset", async () => {
+test("failed sessions are stopped and retained while retry budgets reset and the architect keeps the task", async () => {
   const state = { broken: true }
   const isBroken = (): boolean => state.broken
   const h = await harness(
@@ -210,8 +210,11 @@ test("failed developer sessions are stopped and retained while retry budgets res
         }
         return devWork(prompt)
       },
-      takeover: () => {
-        throw new Error("architect model unavailable")
+      takeover: ({ prompt }) => {
+        if (isBroken()) {
+          throw new Error("architect model unavailable")
+        }
+        return devWork(prompt)
       },
       review: ACCEPT,
       integration: ACCEPT,
@@ -232,5 +235,6 @@ test("failed developer sessions are stopped and retained while retry budgets res
   expect(taskCheckpoint?.developerFailures).toHaveLength(
     DEFAULT_DEVELOPER_ATTEMPTS + 1 + MAX_TAKEOVER_CORRECTIONS,
   )
-  expect(taskCheckpoint?.architectTakenOver).toBe(false)
+  expect(taskCheckpoint?.architectTakenOver).toBe(true)
+  expect(taskCheckpoint?.architectCorrections).toBe(0)
 })

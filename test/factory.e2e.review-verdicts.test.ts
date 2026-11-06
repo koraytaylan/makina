@@ -116,8 +116,9 @@ test(
         }
         return verdictReply("ACCEPT")
       },
-      takeover: ({ prompt }) => {
+      takeover: async ({ prompt }) => {
         fixed = true
+        await devWork(prompt)
         return `Applied the fixes in ${checkoutOf(prompt)}; Done when passes: exit 0.`
       },
       integration: ACCEPT,

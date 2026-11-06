@@ -1,10 +1,11 @@
 import { expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { lstat, readFile, rename, symlink, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, rename, symlink, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
   checkoutSnapshot,
   checkoutState,
+  contentIdentity,
   frameUntrackedEntries,
   restoreCheckout,
   sameCheckout,
@@ -183,4 +184,23 @@ test("a snapshot tells staged from unstaged, sees untracked bytes and returns on
   await writeFile(join(root, "new.txt"), "two\n")
   const edited = await checkoutSnapshot(root)
   expect(new Set([clean, unstaged, staged, both, untracked, edited]).size).toBe(UNIQUE_SNAPSHOTS)
+})
+
+test("content identity follows the work, not its commits or the excluded tree", async () => {
+  const root = await repository()
+  await mkdir(join(root, "record"))
+  await writeFile(join(root, "record/status"), "todo\n")
+  await commitAll(root, "test: add a record", { withoutHooks: true })
+  const clean = await contentIdentity(root, "record")
+  await writeFile(join(root, "record/status"), "done\n")
+  await commitAll(root, "test: move the record", { withoutHooks: true })
+  expect(await contentIdentity(root, "record")).toBe(clean)
+  await writeFile(join(root, "input"), "edited\n")
+  const dirty = await contentIdentity(root, "record")
+  expect(dirty).not.toBe(clean)
+  await commitAll(root, "test: commit the edit", { withoutHooks: true })
+  expect(await contentIdentity(root, "record")).toBe(dirty)
+  await writeFile(join(root, "untracked"), "new\n")
+  expect(await contentIdentity(root, "record")).not.toBe(dirty)
+  expect(await gitOk(root, ["status", "--porcelain"])).toContain("?? untracked")
 })

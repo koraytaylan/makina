@@ -17,6 +17,7 @@ import { harness } from "./factoryE2eHarness.ts"
 import { preflightStarted, recordedLookups } from "./factoryE2eRunHelpers.ts"
 import {
   ACCEPT,
+  checkoutOf,
   DEVELOP,
   devWork,
   LEGACY_REVIEWER_ITERATIONS,
@@ -150,7 +151,10 @@ test("an architect takeover cannot approve itself even when gates pass", async (
   const h = await harness("edit-without-acceptance", "true", {
     develop: DEVELOP,
     review: () => verdictReply("REJECT", [{ title: "proof incomplete", severity: "major" }]),
-    takeover: () => "Fixed; gates pass.",
+    takeover: async ({ prompt, ordinal }) => {
+      await writeFile(join(checkoutOf(prompt), `attempt-${ordinal}`), "gates pass\n")
+      return "Fixed; gates pass."
+    },
     integration: ACCEPT,
   })
   const report = await h.run()

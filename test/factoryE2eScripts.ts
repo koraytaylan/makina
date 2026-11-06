@@ -1,8 +1,9 @@
 import { spyOn } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 import { REVIEW_ID_KEY } from "../src/externalKeys.ts"
 import { architectTaskChecks, taskChecks } from "../src/planChecks.ts"
+import { REVIEW_CORRECTION_LEAD } from "../src/prompts.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
 import { sh } from "./execution.ts"
 import type { Kind, Script, Scripted, ScriptHandler } from "./factoryE2eFakeSession.ts"
@@ -18,6 +19,16 @@ import {
   REVIEW_ID_PATTERN,
   TASK_WORKTREE_PATTERN,
 } from "./factoryE2eFixtures.ts"
+
+/** Passes each checkout has made, so a later pass is real work and not the same tree again. */
+const PASSES = new Map<string, number>()
+
+/** `source` as a checkout's next pass writes it: its first as given, each later one a revision. */
+function revisedSource(worktree: string, source: string): string {
+  const pass = (PASSES.get(worktree) ?? 0) + 1
+  PASSES.set(worktree, pass)
+  return (pass === 1 && source) || `${source}// revision ${pass}\n`
+}
 
 export function orchestratorDispatch(
   script: Script,
@@ -112,13 +123,20 @@ export function checkoutOf(prompt: string): string {
 export async function devWork(prompt: string): Promise<string> {
   const worktree = checkoutOf(prompt)
   await mkdir(join(worktree, "src"), { recursive: true })
+  if (prompt.includes(REVIEW_CORRECTION_LEAD)) {
+    await writeFile(
+      join(worktree, `closed-${basename(worktree)}`),
+      revisedSource(worktree, "closed\n"),
+    )
+    return "Closed the findings."
+  }
   if (prompt.includes("# Task 0101-add-math-functions")) {
-    await writeFile(join(worktree, "src", "mathmod.ts"), MATHMOD_TS)
+    await writeFile(join(worktree, "src", "mathmod.ts"), revisedSource(worktree, MATHMOD_TS))
     const check = await sh(worktree, "bun run checks/verify-mathmod.ts")
     return `Implemented. Ran the Done when: exit ${check.code}. Files changed: src/mathmod.ts.`
   }
   if (prompt.includes("# Task 0102-add-negate-function")) {
-    await writeFile(join(worktree, "src", "mathops.ts"), MATHOPS_TS)
+    await writeFile(join(worktree, "src", "mathops.ts"), revisedSource(worktree, MATHOPS_TS))
     const check = await sh(worktree, "bun run checks/verify-mathops.ts")
     return `Implemented. Ran the Done when: exit ${check.code}. Files changed: src/mathops.ts.`
   }

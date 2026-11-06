@@ -1,6 +1,6 @@
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { pathPresent } from "../src/fsPath.ts"
-import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
+import { GATE_CORRECTION_LEAD, REVIEW_CORRECTION_LEAD } from "../src/prompts.ts"
 import { executeTaskAction } from "../src/taskAction.ts"
 import { completeReport, failedReport } from "./developerReport.ts"
 import { FakeApiCore } from "./factoryE2eFakeApiCore.ts"
@@ -50,7 +50,7 @@ export class FakeApi extends FakeApiCore {
       return failureDelegate
     }
     // A gate correction continues the implementer's own conversation, whichever role owns it.
-    if (prompt.startsWith(GATE_CORRECTION_LEAD)) {
+    if (prompt.startsWith(GATE_CORRECTION_LEAD) || prompt.includes(REVIEW_CORRECTION_LEAD)) {
       if (session.lastKind === "takeover") {
         return { kind: "takeover", handler: this.script.takeover }
       }

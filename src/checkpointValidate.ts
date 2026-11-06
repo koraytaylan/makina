@@ -129,6 +129,7 @@ function validTaskCheckpoint(value: unknown): boolean {
     typeof record.branch === "string" &&
     validDeveloperState(record) &&
     isOptionalString(record.gateFailureFingerprint) &&
+    isOptionalString(record.rejectedWork) &&
     isOptionalString(record.failureReason) &&
     optionalOid(record.landingOid) &&
     ["startedAt", "finishedAt"].every(
@@ -173,7 +174,8 @@ function validImplementation(value: unknown): boolean {
   return (
     isImplementationRole(record.role) &&
     typeof record.instructions === "string" &&
-    typeof record.report === "string"
+    typeof record.report === "string" &&
+    isOptionalString(record.workAtStart)
   )
 }
 

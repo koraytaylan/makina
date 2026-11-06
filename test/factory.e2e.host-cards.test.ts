@@ -25,7 +25,15 @@ registerFactoryE2eHooks()
 const PLAN = "0001-add-math-module"
 const FIRST_TASK = "add-math-functions"
 const ACCEPTING: Script = { develop: DEVELOP, review: ACCEPT, integration: ACCEPT }
-const SETUP_STEPS = ["ownership", "checkpoint", "worktree", "baseline", "claim", "instructions"]
+const SETUP_STEPS = [
+  "ownership",
+  "checkpoint",
+  "worktree",
+  "baseline",
+  "claim",
+  "contract",
+  "instructions",
+]
 
 /** The stage reports of a run: every event, one task's, and its `stage (note)` lines. */
 function stageLog() {

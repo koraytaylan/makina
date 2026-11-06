@@ -4,6 +4,7 @@ import { isRecoverableRoleSession } from "./factoryRoleSessions.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { dirtyPlanRecordPaths } from "./integrationEdits.ts"
 import { restorePlanRecord } from "./planRecord.ts"
+import { reviewCorrectionPacket } from "./prompts.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { rerouteTask } from "./taskRetry.ts"
 import {
@@ -19,6 +20,7 @@ import {
   developTask,
   implementationBrief,
   implementationRole,
+  implementationWork,
   type WorkerReroute,
 } from "./taskWorker.ts"
 
@@ -27,9 +29,13 @@ async function advanceTaskImplementation(
   instructions: string,
 ): Promise<TaskProgress> {
   const { context } = state
+  const { reviewCorrection } = state
+  state.reviewCorrection = undefined
   const prompt = focusedPacket(
     context.deps,
-    `${implementationBrief(context)}\n\n${failureHistoryPacket(context.tstate, context.deps)}`,
+    (reviewCorrection &&
+      reviewCorrectionPacket(reviewCorrection, context.worktree, context.deps.toolCalling)) ||
+      `${implementationBrief(context)}\n\n${failureHistoryPacket(context.tstate, context.deps)}`,
     instructions,
   )
   const turn = await implementationTurn(state, prompt, instructions)
@@ -52,9 +58,10 @@ async function implementationTurn(
   note?: string,
 ): Promise<{ progress: TaskProgress } | { reply: string }> {
   const { context } = state
+  const workAtStart = await implementationWork(context)
   let reply: string
   try {
-    reply = await developTask(context, prompt, { instructions, note })
+    reply = await developTask(context, prompt, { instructions, note, workAtStart })
   } catch (error) {
     await rethrowIfStopping(context.deps, error)
     if (isRecoverableRoleSession(error)) {
@@ -67,16 +74,52 @@ async function implementationTurn(
       ),
     }
   }
-  const reroute =
+  const claimed =
     (await discardedPlanRecordEdits(context)) ??
     classifyWorkerReply(
       reply,
       "Implementation did not return a valid report with attempted approaches and failure diagnostics.",
     )
+  const reroute = (await stalledTurn(context, claimed)) ?? claimed
   if (reroute) {
     return { progress: await rerouteTask(state, reroute) }
   }
   return { reply }
+}
+
+/**
+ * Judge a reported turn by what it left in the checkout, never by its words. Work review already
+ * rejected cannot pass again, so reporting it COMPLETE reaches no gate or review; an architect's
+ * FAILED that changed nothing leaves a further architect only the same tree and evidence. A plan
+ * blocker is neither, because an amendment changes the contract. A turn with no valid report, or a
+ * failed session, is not a judgement and keeps its retry.
+ * @returns The reroute that replaces the turn's own, or undefined when the turn stands.
+ */
+async function stalledTurn(
+  context: TaskRunContext,
+  claimed: WorkerReroute | undefined,
+): Promise<WorkerReroute | undefined> {
+  if (claimed && !claimed.reported) {
+    return undefined
+  }
+  const { tstate } = context
+  const role = implementationRole(context)
+  const work = await implementationWork(context)
+  if (!claimed && work === tstate.rejectedWork) {
+    return {
+      route: "escalate",
+      stalled: true,
+      evidence: `The ${role} reported COMPLETE on exactly the work independent review rejected, under the same approved contract; submitting it again cannot pass.`,
+    }
+  }
+  if (claimed && role === "architect" && work === tstate.implementation?.workAtStart) {
+    return {
+      route: "escalate",
+      stalled: true,
+      evidence: `The architect reported failure and changed nothing:\n${claimed.evidence}`,
+    }
+  }
+  return undefined
 }
 
 /** Bound on the edited plan-record paths named in the evidence of a discarded edit. */

@@ -4,6 +4,7 @@ import { type FileHandle, open, unlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Writable } from "node:stream"
+import { GIT_INDEX_FILE_KEY } from "./externalKeys.ts"
 import { PRIVATE_FILE_MODE } from "./fsPath.ts"
 import { type HostEnvironment, hostEnvironment } from "./hostEnvironment.ts"
 
@@ -63,12 +64,22 @@ const gitEnvironment = (environment: HostEnvironment = hostEnvironment()): NodeJ
   [OPTIONAL_LOCKS_VARIABLE]: "0",
 })
 
+/** The environment of one Git invocation, with its private index if it has one. */
+function invocationEnvironment({ indexFile }: GitOptions): NodeJS.ProcessEnv {
+  if (indexFile === undefined) {
+    return gitEnvironment()
+  }
+  return { ...gitEnvironment(), [GIT_INDEX_FILE_KEY]: indexFile }
+}
+
 /** Optional per-invocation Git process inputs. */
 interface GitOptions {
   /** Text written to Git's standard input, which is then closed. */
   input?: string
   /** Kill Git after this many milliseconds; absent leaves the invocation unbounded. */
   timeoutMs?: number
+  /** A private index for this invocation, so it never touches the checkout's own. */
+  indexFile?: string
 }
 
 /**
@@ -133,7 +144,7 @@ function runGit(launch: GitLaunch): Promise<number> {
   const { cwd, args, command, options, stdout, stderr } = launch
   const child = spawn("git", args, {
     cwd,
-    env: gitEnvironment(),
+    env: invocationEnvironment(options),
     stdio: ["pipe", stdout, stderr],
   })
   const { stdin } = child

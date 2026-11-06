@@ -12,6 +12,9 @@ import {
   lastNoticeText,
 } from "./commandSessionWaits.ts"
 
+/** How an implementation role's packet opens, whether a developer or an architect owns the task. */
+const IMPLEMENTATION_PACKETS = ["You are the factory developer", "You are the task architect"]
+
 export class CommandSessions {
   /** The fixture root of the test that created this session. */
   private readonly currentRoot: () => string
@@ -189,7 +192,7 @@ export class CommandSessions {
       return this.actors.admit(sessionId, text, String(input.id), messages)
     }
     let reply = await this.repairReply(String(creation.title))
-    if (text.startsWith("You are the factory developer")) {
+    if (IMPLEMENTATION_PACKETS.some((packet) => text.startsWith(packet))) {
       await this.onDevelop?.()
       reply = await scriptedDeveloperReply(directory)
       this.onDevelop?.()

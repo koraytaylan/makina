@@ -31,8 +31,11 @@ test("retrying a failed task whose branch packet is already in progress claims i
         }
         return devWork(prompt)
       },
-      takeover: () => {
-        throw new Error("architect model unavailable")
+      takeover: ({ prompt }) => {
+        if (isBroken()) {
+          throw new Error("architect model unavailable")
+        }
+        return devWork(prompt)
       },
       review: ACCEPT,
       integration: ACCEPT,

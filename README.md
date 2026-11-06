@@ -262,8 +262,10 @@ shared node_modules.
 Before a developer's work counts as done, every gate it is accepted against
 must pass: its task checks first, then every configured gate and plan check.
 The developer sees that whole catalog through `makina_verify` and can run it in
-order with `all: true`; when it reports `COMPLETE`, the host runs the same
-sweep, and a failure goes back into the same developer conversation, which
+order with `all: true`; an `all` sweep answers one row per gate with only a
+failure's output, and an architect's sweeps only these same gates, its broader
+integration checks being marked `requestOnly` and run by name. When a developer
+reports `COMPLETE`, the host runs the same sweep, and a failure goes back into the same developer conversation, which
 keeps everything it already read, for an in-place correction
 (`caps.gate_corrections`, default three) before it spends a fresh retry. A
 plan-wide gate that fails is first run once on the task's base in a disposable
@@ -299,7 +301,15 @@ invalid or failed report, a failed or provider-refused session, a gate failure,
 timeout or identical repeat, or a review rejection, whatever its findings'
 severity, or failed review delivery); an architect-owned task spends its
 developer retries the same way; once those are spent the task fails with the
-full failure history;
+full failure history. A review rejection reaches the live architect in its own
+conversation, with its context and its edits. The host judges a turn by the
+checkout it left: reporting `COMPLETE` on work review already rejected under the
+same approved contract never reaches gates or review again, and that, an
+architect's `FAILED` report that changed nothing, or a gate failure it left
+unchanged fails the task at once with `No further architect was started`,
+because another architect would see the same checkout and the same evidence (a
+developer's resubmission goes to the architect instead). A `blocker: plan` report
+is exempt, because an amendment changes the contract;
 explicitly rerunning a failed task renews its budget while preserving the previous diagnostics.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.
@@ -630,7 +640,11 @@ recorded in the plan's `AUTHORIZATION.md`; a material scope or user-visible
 behavior change is never authorized, so the repair picks the correction closest
 to the plan's objective. Once the review is accepted and the host's continuation
 proof passes, the run is admitted again with its plan and settings reloaded,
-failed tasks retry with fresh budgets and integration starts a fresh campaign.
+failed tasks retry with fresh budgets, with an architect if one had taken the
+task over, and integration starts a fresh campaign. A task branch carrying a
+commit that changed the plan's `AUTHORIZATION.md` without reaching the plan branch
+goes to an architect before any role runs, and that architect and the reviewer are
+told which commits and files the approved contract does not authorize.
 A run that failed only because a role turn failed in delivery (a turn deadline,
 a compaction or provider failure) is first admitted again directly, without a
 repair, since no plan correction addresses it; if it fails that way again right

@@ -14,6 +14,7 @@ import { restorePlanRecord } from "./planRecord.ts"
 import { collectInstructionFiles } from "./promptsInstructions.ts"
 import { AmbiguousReviewBaseline, restartTaskBranch, reviewBaseline } from "./reviewDiff.ts"
 import { forEachSequentially } from "./sequential.ts"
+import { contractDriftWarning } from "./taskContractDrift.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 
@@ -24,6 +25,7 @@ const SETUP_STEPS: readonly (readonly [string, (context: TaskRunContext) => Prom
   ["worktree", attachTaskWorktree],
   ["baseline", ensureReviewableBaseline],
   ["claim", claimTask],
+  ["contract", checkContractDrift],
   ["instructions", collectTaskInstructions],
 ]
 
@@ -154,6 +156,7 @@ async function ensureReviewableBaseline(context: TaskRunContext): Promise<void> 
     developerFailures: undefined,
     implementation: undefined,
     architectTakenOver: false,
+    rejectedWork: undefined,
     failureReason: undefined,
   })
   await saveCheckpoint(root, checkpoint)
@@ -220,7 +223,6 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.mergeAttempts = 0
   tstate.transientRetries = 0
   tstate.developerFailureCount = 0
-  tstate.architectTakenOver = false
   tstate.architectCorrections = 0
   tstate.amendmentAttempts = 0
   tstate.toolchainAmendments = 0
@@ -231,6 +233,20 @@ async function claimTask(context: TaskRunContext): Promise<void> {
     await commitAll(worktree, `chore: retry task ${task.id}`)
   }
   log(`task ${task.id}: retrying with a fresh budget`)
+}
+
+/** Hand a branch carrying an unapproved contract change to an architect, warned, before any role runs. */
+async function checkContractDrift(context: TaskRunContext): Promise<void> {
+  const { checkpoint, deps, tstate, worktree } = context
+  context.contractDrift = await contractDriftWarning(
+    worktree,
+    checkpoint.planBranch,
+    deps.plan.relPath,
+  )
+  if (context.contractDrift) {
+    tstate.architectTakenOver = true
+    await saveCheckpoint(deps.root, checkpoint)
+  }
 }
 
 export { prepareTask }

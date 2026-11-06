@@ -26,7 +26,7 @@ import {
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP, devWork } from "./factoryE2eScripts.ts"
+import { ACCEPT, checkoutOf, DEVELOP, devWork } from "./factoryE2eScripts.ts"
 import { assignArchitect } from "./factoryE2eTaskHelpers.ts"
 
 registerFactoryE2eHooks()
@@ -37,10 +37,11 @@ test("architect-owned tasks start on the architect model and retain ownership th
     "true",
     {
       develop: DEVELOP,
-      takeover: ({ prompt, ordinal }) => {
+      takeover: async ({ prompt, ordinal }) => {
         expect(prompt).toContain("assigned implementation architect")
         expect(prompt).not.toContain("after developer retries were exhausted")
         if (ordinal === 1) {
+          await devWork(prompt)
           return failedReport(
             "Architect needs one correction",
             ["Inspected the scaffold"],
@@ -74,8 +75,14 @@ test("an assigned architect that keeps failing exhausts its retry budget and fai
     "true",
     {
       develop: DEVELOP,
-      takeover: () =>
-        failedReport("Architect cannot finish", ["Inspected the scaffold"], ["Still incomplete"]),
+      takeover: async ({ prompt, ordinal }) => {
+        await writeFile(join(checkoutOf(prompt), `attempt-${ordinal}`), "tried\n")
+        return failedReport(
+          "Architect cannot finish",
+          ["Inspected the scaffold"],
+          ["Still incomplete"],
+        )
+      },
       review: ACCEPT,
       integration: ACCEPT,
     },

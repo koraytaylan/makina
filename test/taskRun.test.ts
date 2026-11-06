@@ -41,6 +41,7 @@ test("an ordinary failed report escalates with its reason and every failed check
   expect(classifyWorkerReply(reply, MISSING)).toEqual({
     route: "escalate",
     evidence: "API rejects nulls\nproof: exit 1\nlint: 2",
+    reported: true,
   })
 })
 

@@ -1,9 +1,10 @@
-import { createHash, type Hash } from "node:crypto"
-import { realpath } from "node:fs/promises"
-import { join } from "node:path"
+import { createHash, type Hash, randomUUID } from "node:crypto"
+import { realpath, rm } from "node:fs/promises"
+import { join, resolve } from "node:path"
 import { gitOk } from "./git.ts"
 import { tryRepositoryRoot } from "./gitRepository.ts"
 import { statusClean } from "./gitStatus.ts"
+import { inPathTree } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { frameRecord, type SnapshotEntry, snapshotEntry } from "./snapshotEntries.ts"
 
@@ -151,6 +152,35 @@ function frameRepositoryUntracked(hash: Hash, directory: string, depth: number):
   })
 }
 
+/**
+ * What a checkout holds outside the `excluded` tree, whether committed or not: two states with the
+ * same content answer the same, so committing work changes nothing and neither does a host edit of
+ * that tree. Ignored build output never counts. A private index leaves the checkout's own index, a
+ * merge in progress included, untouched.
+ */
+async function contentIdentity(directory: string, excluded: string): Promise<string> {
+  const name = `makina-identity-${randomUUID()}`
+  const indexFile = resolve(
+    directory,
+    (await gitOk(directory, ["rev-parse", "--git-path", name])).trim(),
+  )
+  try {
+    await gitOk(directory, ["read-tree", "HEAD"], { indexFile })
+    await gitOk(directory, ["add", "--all"], { indexFile })
+    const tree = (await gitOk(directory, ["write-tree"], { indexFile })).trim()
+    const hash = createHash("sha256")
+    const entries = (await gitOk(directory, ["ls-tree", "-r", "-z", tree])).split("\0")
+    for (const entry of entries) {
+      if (entry !== "" && !inPathTree(entry.slice(entry.indexOf("\t") + 1), excluded)) {
+        frameRecord(hash, entry)
+      }
+    }
+    return hash.digest("hex")
+  } finally {
+    await rm(indexFile, { force: true })
+  }
+}
+
 /** Called for one untracked entry after it is framed; a throw aborts the fingerprint. */
 type UntrackedEntryVisitor = (path: string, entry: SnapshotEntry) => Promise<void> | void
 
@@ -280,6 +310,7 @@ export type { CheckoutState }
 export {
   checkoutSnapshot,
   checkoutState,
+  contentIdentity,
   DIRTY_STREAMS,
   forceRestore,
   frameRepository,

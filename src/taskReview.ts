@@ -33,6 +33,7 @@ import {
   taskTurnOptions,
 } from "./taskRunState.ts"
 import { reportTaskStage } from "./taskStages.ts"
+import { implementationRole, implementationWork } from "./taskWorker.ts"
 import { TransientError } from "./transientError.ts"
 import { DEFAULT_FINDING_SEVERITY, type Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
@@ -70,8 +71,15 @@ async function advanceTaskReview(
     state.stage = "land"
     return taskProgress(state, JSON.stringify(verdict))
   }
-  state.context.tstate.reviewAttempts += 1
-  return retryTaskImplementation(state, "review", rejectionChecklist(verdict))
+  const { context } = state
+  context.tstate.reviewAttempts += 1
+  context.tstate.rejectedWork = await implementationWork(context)
+  const evidence = rejectionChecklist(verdict)
+  if (implementationRole(context) === "architect" && context.developerSessionId) {
+    // The live architect holds the context, and a report-only diagnosis would forbid it to edit.
+    state.reviewCorrection = evidence
+  }
+  return retryTaskImplementation(state, "review", evidence)
 }
 
 /** One independent task review: its verdict, if valid, and the snapshot it judged. */
@@ -254,9 +262,10 @@ function taskReviewPacket(context: TaskRunContext, diff: string, instructions: s
   const evidence =
     context.gatesOutput ||
     "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when."
+  const drift = (context.contractDrift && `\n\n${context.contractDrift}`) ?? ""
   return focusedPacket(
     context.deps,
-    `${packet}\n\n# Host task gate evidence\n${evidence}`,
+    `${packet}${drift}\n\n# Host task gate evidence\n${evidence}`,
     instructions,
   )
 }

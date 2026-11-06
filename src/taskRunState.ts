@@ -27,6 +27,8 @@ interface TaskDriveState {
   stage: "develop" | "architect" | "gate" | "review" | "land"
   accepted: boolean
   acceptedHead?: string
+  /** Review findings for the live architect's next turn; a replaced session reads them from the failure history. */
+  reviewCorrection?: string
 }
 
 /**

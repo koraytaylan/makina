@@ -477,7 +477,8 @@ reviewers must check these manually:
   is accepted against (task checks, then every configured gate and plan check),
   a reviewer's its task checks; host-authorized architects may diagnose with
   shell/full checks but never bypass Git, plan-record, read-only, or acceptance
-  boundaries.
+  boundaries. An `all` sweep runs only the gates that judge the role's work, in a
+  reply bounded to fit one tool result; broader architect checks run by name.
 - A task is accepted only after its full gate sweep passes; a failure returns
   to the live implementation session within the checkpointed `gateCorrections`
   budget before the retry path, and a plan-wide failure is excused as
@@ -552,7 +553,20 @@ reviewers must check these manually:
   and review-recovery counters; cumulative rounds keep counting toward the
   ceiling.
 - Exhausted development transfers actual ownership to the architect rather than
-  starting an unbounded retry loop.
+  starting an unbounded retry loop, and that ownership survives a retry of the
+  failed task, which refreshes only the budgets.
+- The host judges a turn by what it left in the checkout, never by its words. An
+  architect's review rejection goes to the same live session, with authority to
+  edit, not to a report-only turn and a fresh architect. Work review rejected
+  under the same approved contract reaches no gate, review or architect again; a
+  developer's escalates, an architect's fails the task, and so does an architect
+  whose `FAILED` report or repeated gate failure left the checkout unchanged. A
+  plan blocker is exempt, because an amendment changes the contract, and a turn
+  with no judged outcome keeps its retry.
+- A branch carrying a commit that changed the plan's authorization record without
+  reaching the plan branch claims a contract no approved revision holds: before
+  any role runs, the host transfers the task to an architect, and that architect
+  and the independent reviewer are told which commits and files to distrust.
 - A developer does what its packet states and stops to escalate on anything it
   cannot do; a failure outside its touches is never its to fix, and its
   `COMPLETE` is what reaches the host's judgement of that failure.

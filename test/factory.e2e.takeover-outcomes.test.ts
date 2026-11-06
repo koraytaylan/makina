@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import { failedReport } from "./developerReport.ts"
@@ -13,7 +15,7 @@ import {
   WHITESPACE_CHECK,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP, devWork } from "./factoryE2eScripts.ts"
+import { ACCEPT, checkoutOf, DEVELOP, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -46,8 +48,9 @@ test.each([
             ["Tried the existing API"],
             ["Missing input fails"],
           ),
-        takeover: ({ prompt }) => {
+        takeover: async ({ prompt, ordinal }) => {
           expect(prompt).toContain("Existing API cannot represent the input")
+          await writeFile(join(checkoutOf(prompt), `attempt-${ordinal}`), "tried\n")
           if (failureKind === "session") {
             throw new Error("architect session unavailable")
           }
