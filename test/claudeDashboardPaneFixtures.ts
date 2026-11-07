@@ -1,6 +1,6 @@
 import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
-import { DASHBOARD_PANE_REGISTRY_NAME } from "../src/claude/modPane.ts"
+import { DASHBOARD_PANE_REGISTRY_NAME } from "../src/claude/modPaneRead.ts"
 import type { ModHookContext, ModUiRender } from "../src/claude/modTypes.js"
 import {
   encodePaneModel,

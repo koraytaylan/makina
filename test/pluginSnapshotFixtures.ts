@@ -40,6 +40,8 @@ async function checkout(fixture: () => Promise<string>): Promise<SnapshotPaths> 
     snapshotHome: join(scratch, "snapshot"),
     entryDir: join(scratch, "entries"),
     claudeSettings: join(scratch, "claude", "settings.json"),
+    // A fixture checkout holds no plugin for Claude Code to validate; the load check has its own tests.
+    validatePlugin: () => Promise.resolve([]),
   }
 }
 

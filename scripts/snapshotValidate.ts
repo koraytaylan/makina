@@ -1,0 +1,97 @@
+/**
+ * The deploy's load check: before a deploy names a snapshot in the Claude Code settings, Claude Code's own
+ * `claude plugin validate` reads each plugin folder the snapshot serves (makina and its guard plugin) the
+ * way a session loads it, and any error it reports refuses the deploy. A hooks module the mod loader
+ * refuses would otherwise reach every new session as a plugin that does not load.
+ */
+
+import { randomUUID } from "node:crypto"
+import { readFile, rm } from "node:fs/promises"
+import { join } from "node:path"
+import { shellQuote } from "../src/execution.ts"
+import { parseJsonTextOrError } from "../src/jsonSpans.ts"
+import { isPlainRecord } from "../src/record.ts"
+import { runShell } from "../src/runShell.ts"
+import { forEachSequentially } from "../src/sequential.ts"
+import { GUARD_PLUGIN_FOLDER } from "./claudeSettings.ts"
+
+/** The load errors Claude Code reports for one plugin folder; none means it loads. */
+type PluginValidator = (pluginDir: string, scratchDir: string) => Promise<readonly string[]>
+
+/** The longest a validation may take; it reads the manifest and compiles the hooks modules. */
+const VALIDATE_TIMEOUT_MS = 120_000
+
+/** The error of a report that is not the validator's JSON report. */
+const UNREADABLE_REPORT = "claude plugin validate did not write a readable report"
+
+/** The `path: message` lines of one report section's errors, or the unreadable line when it has no error list. */
+function sectionErrors(section: unknown): string[] {
+  if (!(isPlainRecord(section) && Array.isArray(section.errors))) {
+    return [UNREADABLE_REPORT]
+  }
+  return section.errors.map((error: unknown) => {
+    if (!isPlainRecord(error)) {
+      return UNREADABLE_REPORT
+    }
+    return `${String(error.path)}: ${String(error.message)}`
+  })
+}
+
+/**
+ * Every error of a validation report: the manifest's and each content file's, such as a hooks module the
+ * loader refuses. The plugin directory's submission findings and the folder digest are not load errors.
+ */
+function reportErrors(text: string): string[] {
+  const parsed = parseJsonTextOrError(text)
+  if ("error" in parsed || !isPlainRecord(parsed.value)) {
+    return [UNREADABLE_REPORT]
+  }
+  const { manifest, contents } = parsed.value
+  if (!Array.isArray(contents)) {
+    return [UNREADABLE_REPORT]
+  }
+  return [manifest, ...contents].flatMap(sectionErrors)
+}
+
+/**
+ * The load errors Claude Code reports for `pluginDir`. The report is written to a file in `scratchDir`,
+ * since a shell's captured output is bounded and the report is not.
+ */
+async function claudePluginErrors(pluginDir: string, scratchDir: string): Promise<string[]> {
+  const report = join(scratchDir, `validate-${randomUUID()}.json`)
+  try {
+    await runShell(
+      scratchDir,
+      `claude plugin validate --json ${shellQuote(pluginDir)} > ${shellQuote(report)}`,
+      undefined,
+      VALIDATE_TIMEOUT_MS,
+    )
+    const text = await readFile(report, "utf8").catch(() => "")
+    return reportErrors(text)
+  } finally {
+    await rm(report, { force: true })
+  }
+}
+
+/**
+ * Refuses a snapshot that Claude Code would not load: every plugin folder it serves must validate with no
+ * error. Nothing is named in the settings before this passes.
+ * @throws {Error} Naming the folder and its errors.
+ */
+async function requireLoadablePlugins(
+  snapshot: string,
+  scratchDir: string,
+  validate: PluginValidator = claudePluginErrors,
+): Promise<void> {
+  await forEachSequentially([snapshot, join(snapshot, GUARD_PLUGIN_FOLDER)], async (pluginDir) => {
+    const errors = await validate(pluginDir, scratchDir)
+    if (errors.length > 0) {
+      throw new Error(
+        `refused: Claude Code would not load ${pluginDir}, so nothing was deployed: ${errors.join("; ")}`,
+      )
+    }
+  })
+}
+
+export type { PluginValidator }
+export { claudePluginErrors, reportErrors, requireLoadablePlugins }

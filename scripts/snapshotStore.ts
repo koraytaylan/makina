@@ -9,6 +9,7 @@ import { lstatIfPresent, pathPresent, unlessAbsent, writeFileAtomic } from "../s
 import { gitOk } from "../src/git.ts"
 import { relativeInside } from "../src/planPaths.ts"
 import { entryPath, GUARD_PLUGIN_FOLDER, pluginName } from "./claudeSettings.ts"
+import type { PluginValidator } from "./snapshotValidate.ts"
 
 /** The name prefix of a snapshot being assembled; never named by an entry. */
 const STAGING_PREFIX = ".staging-"
@@ -31,6 +32,8 @@ interface SnapshotPaths {
   claudeSettings: string
   /** The plugin folder list in the deploy's environment, reported when the settings would override it. */
   environmentPluginDirs?: string
+  /** Reports the load errors of one plugin folder; Claude Code's own validator unless a test passes its own. */
+  validatePlugin?: PluginValidator
 }
 
 /**

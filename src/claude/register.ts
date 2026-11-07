@@ -17,8 +17,7 @@
 import { settleHeldPoll, startLoop } from "./modBridge.ts"
 import { type MainSession, registerCommandRuns, registerCommands } from "./modCommands.ts"
 import { postFactsForStep } from "./modFacts.ts"
-import { registerDashboardPane } from "./modPane.ts"
-import { openPlanAction } from "./modPlanActions.ts"
+import { registerDashboardPane } from "./modPaneRender.ts"
 import {
   aimsAtRoleAgent,
   ROLE_CHECK_FAILED_MESSAGE,
@@ -35,7 +34,7 @@ const CLEAR_END_REASON = "clear"
 
 export const register: Register = (on) => {
   const unload = new AbortController()
-  registerDashboardPane(on, openPlanAction)
+  registerDashboardPane(on)
   registerProgressBand(on)
   registerRoleHooks(on, unload.signal)
   let started = false

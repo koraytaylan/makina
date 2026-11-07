@@ -68,6 +68,7 @@ import {
   snapshotComplete,
   snapshotOf,
 } from "./snapshotStore.ts"
+import { requireLoadablePlugins } from "./snapshotValidate.ts"
 
 /** Entry files the host loads: each re-exports one module of the plugin source. */
 const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
@@ -246,6 +247,15 @@ async function installSnapshot(paths: SnapshotPaths): Promise<string> {
   const previous = await pointedSnapshots(paths)
   const snapshot = await snapshotCommit(paths)
   const settings = await planClaudeSettings(paths, snapshot)
+  await requireLoadablePlugins(snapshot, paths.snapshotHome, paths.validatePlugin).catch(
+    async (error: unknown) => {
+      // A snapshot no host was handed yet goes with the refusal; one a host may load stays for the prune.
+      if (![...previous, ...settings.previous].includes(snapshot)) {
+        await rm(snapshot, { recursive: true, force: true })
+      }
+      throw error
+    },
+  )
   // The new snapshot and the ones a host loaded until now are named as of now, which retention counts from; renewed
   // before the entries and settings stop naming them, so a concurrent deploy's prune never finds them unnamed and old.
   const keep = [snapshot, ...previous, ...settings.previous]

@@ -947,7 +947,10 @@ any entry naming a snapshot, this checkout or another folder of either plugin
 or hard-linked to another name) is refused before anything changes, as is a
 snapshot home or checkout whose path holds the list separator, or a checkout `live`
 would name whose path begins or ends with whitespace, and a list your environment exports that the written settings now
-override is reported.
+override is reported. Before the settings name a new snapshot, `claude plugin validate`
+must load both of its plugin folders with no error, so a hooks module Claude Code would refuse is never deployed: the
+deploy is refused naming the folder and its errors, and the settings, entries and the sessions that start next keep the
+snapshot they had.
 A session already running keeps the snapshot it started from, and
 `bun scripts/plugin-snapshot.ts live` names the checkout's two folders instead. To try
 this checkout for one session without deploying, load both folders directly and empty the

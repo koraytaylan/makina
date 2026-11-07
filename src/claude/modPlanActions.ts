@@ -18,7 +18,7 @@ import {
 } from "./commandConfirm.ts"
 import { whileCommandRuns } from "./modBridge.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
-import { refreshDashboardPane } from "./modPane.ts"
+import { refreshDashboardPane } from "./modPaneRead.ts"
 import { isMainChatSession, logTranscript, runCommandInEngine, toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import type { PanePlan, PanePlanAction } from "./panePlanModel.ts"
