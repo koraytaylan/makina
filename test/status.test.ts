@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { statusRecordPreserved } from "../src/planRecordRepair.ts"
 import { factoryRunsSections, recordPlanRun } from "../src/status.ts"
+import { completedSummary } from "../src/statusCompletion.ts"
 import { recordRollupRow } from "../src/statusRollup.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -131,5 +133,54 @@ describe("roll-up board row formatting", () => {
     expect(await readFile(join(plansDir, "STATUS.md"), "utf8")).toBe(
       "# board\n\n| 0001 | Add math | ✅ Complete | 2/2 | outcome | [status](0001-add-math/STATUS.md) |\n",
     )
+  })
+})
+
+const RECORD = [
+  "---",
+  "status: in_progress",
+  "---",
+  "# Plan 0012 — Stall — Spin — 🔄 In progress",
+  "",
+  "- **Status:** 🔄 In progress.",
+  "- **Goal:** Stall — and spin.",
+  "- **Progress:** 16/23 tasks done.",
+  "- **Integration:** `planned`.",
+  "",
+  "## Factory runs",
+  "",
+  "- 2026-01-01 00:00:00Z — **Status:** kept",
+  "",
+].join("\n")
+
+describe("a completed plan's STATUS.md summary", () => {
+  const facts = { landed: 23, skipped: 0, rounds: 3 }
+
+  test("states completion and keeps the title, the goal and the run history", () => {
+    const text = completedSummary(RECORD, facts)
+    expect(text).toContain("# Plan 0012 — Stall — Spin — ✅ Complete\n")
+    expect(text).toContain("- **Status:** ✅ Complete.\n")
+    expect(text).toContain("- **Goal:** Stall — and spin.\n")
+    expect(text).toContain("- **Progress:** 23/23 tasks done.\n")
+    expect(text).toContain("- **Integration:** accepted after 3 rounds.\n")
+    expect(text).toContain("- 2026-01-01 00:00:00Z — **Status:** kept\n")
+    expect(text).not.toContain("In progress")
+  })
+
+  test("names skipped gated tasks, and leaves a record without these lines as it was", () => {
+    expect(completedSummary(RECORD, { ...facts, skipped: 2 })).toContain(
+      "23/23 tasks done; 2 gated skipped.",
+    )
+    expect(completedSummary("# Plan\n", facts)).toBe("# Plan\n")
+  })
+
+  test("keeps a CRLF record's line endings", () => {
+    const text = completedSummary(RECORD.replaceAll("\n", "\r\n"), facts)
+    expect(text.replaceAll("\r\n", "")).not.toContain("\n")
+  })
+
+  test("still counts as the approved record, unlike any other edit of it", () => {
+    expect(statusRecordPreserved(RECORD, completedSummary(RECORD, facts))).toBe(true)
+    expect(statusRecordPreserved(RECORD, RECORD.replace("and spin", "only"))).toBe(false)
   })
 })

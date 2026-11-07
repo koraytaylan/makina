@@ -1,5 +1,12 @@
 /** Plan-record document roles and the masks that drop the fields the factory may rewrite before a comparison. */
-import { frontmatterHeaderPattern, lineBreakPattern } from "./patterns.ts"
+import {
+  frontmatterHeaderPattern,
+  lineBreakPattern,
+  planStatusBulletPattern,
+  statusHeadingPattern,
+  statusIntegrationBulletPattern,
+  statusProgressBulletPattern,
+} from "./patterns.ts"
 import { frontmatterKeyPattern } from "./planFrontmatter.ts"
 import { PLAN_SCOPE_DOCUMENT, PLAN_STATUS_DOCUMENT, TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 
@@ -93,12 +100,25 @@ function withoutFrontmatterKeys(text: string, entries: readonly RegExp[]): strin
   return `---\n${kept.join("\n")}\n---\n${body}`
 }
 
+/** The STATUS.md summary lines completion rewrites, each the first of its kind, emptied in place. */
+function withoutSummaryLines(text: string): string {
+  return [
+    statusHeadingPattern,
+    planStatusBulletPattern,
+    statusProgressBulletPattern,
+    statusIntegrationBulletPattern,
+  ].reduce((rest, line) => rest.replace(line, ""), text)
+}
+
 /** Normalize a plan document to the content the factory itself never changes. */
 function maskPlanDocument(kind: DocumentKind, text: string): string {
   if (kind === "task") {
     return withoutFrontmatterKeys(text, TASK_FACTORY_ENTRIES).trimEnd()
   }
-  if (kind === "plan" || kind === "status") {
+  if (kind === "status") {
+    return withoutFrontmatterKeys(withoutSummaryLines(text), PLAN_FACTORY_ENTRIES).trimEnd()
+  }
+  if (kind === "plan") {
     return withoutFrontmatterKeys(text, PLAN_FACTORY_ENTRIES).trimEnd()
   }
   return text

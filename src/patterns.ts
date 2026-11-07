@@ -69,6 +69,10 @@ const stopPlanCommandPrefixPattern = new RegExp(
 const initCommandPrefixPattern = new RegExp(`^\\/?${INIT_COMMAND_TEXT.name}(?:\\s+|$)`, "iu")
 // The legacy plan-level STATUS.md `- **Status:** <value>` bullet.
 const planStatusBulletPattern = /^- \*\*Status:\*\*\s*(?<status>.+)$/mu
+// A plan STATUS.md heading's trailing status, such as `# Plan 0012 — Title — 🔄 In progress`.
+const statusHeadingPattern = /^(?<title># .+ — )\p{Extended_Pictographic}.*$/mu
+const statusProgressBulletPattern = /^- \*\*Progress:\*\*.*$/mu
+const statusIntegrationBulletPattern = /^- \*\*Integration:\*\*.*$/mu
 const timestampMillisecondsPattern = /\.\d+Z$/u
 // A roll-up row's status-doc link, `[status](<slug>/STATUS.md)`, naming the plan the row belongs to.
 const rollupStatusLinkPattern = /\]\((?:\.\/)?(?<slug>[^()\s/]+)\/STATUS\.md\)/u
@@ -123,6 +127,9 @@ export {
   repairCommandPrefixPattern,
   rollupStatusLinkPattern,
   sectionHeadingPattern,
+  statusHeadingPattern,
+  statusIntegrationBulletPattern,
+  statusProgressBulletPattern,
   stopPlanCommandPrefixPattern,
   tableCellSeparatorPattern,
   tableDelimiterCellPattern,

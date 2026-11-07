@@ -1493,7 +1493,8 @@ and may not even be callable).
   resumes. Reaching the cap or ceiling does not land the branch, but every task
   stays landed and a resume continues at the next round.
 - **Landing**: completion is stamped in both records a dependent plan's start is
-  judged on — the plan's own `STATUS.md` (`status: completed`) and its
+  judged on — the plan's own `STATUS.md` (`status: completed`, with its heading and
+  its Status, Progress and Integration lines rewritten to match) and its
   `docs/plans/STATUS.md` roll-up row (appended when the board has none) — then
   `squash`/`merge` onto the base branch; the integration worktree and plan
   branch are purged.

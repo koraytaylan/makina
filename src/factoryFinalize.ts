@@ -12,6 +12,7 @@ import { PLAN_ROLLUP_RECORD, PLAN_SCOPE_DOCUMENT, planStatusPath } from "./planP
 import { approvedPlanRef, planRecordIntegrityIssues, restorePlanRecord } from "./planRecord.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import { recordPlanRun, writeStatusMarker } from "./status.ts"
+import { writeCompletionSummary } from "./statusCompletion.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "./statusRollup.ts"
 import { landedCount } from "./taskPool.ts"
 import type { Plan } from "./types.ts"
@@ -214,7 +215,13 @@ async function recordPlanCompletion(
     join(integrationWorktree, plan.relPath),
     `completed ${runnable.length}/${runnable.length}${(skipped.length > 0 && `, ${skipped.length} gated skipped`) || ""}; integration rounds ${integration.rounds}${(followUps.length > 0 && `; follow-ups (${followUps.length} minor integration finding(s)): ${followUps.join("; ")}`) || ""}`,
   )
-  await writeStatusMarker(planStatusPath(join(integrationWorktree, plan.relPath)), "completed")
+  const statusPath = planStatusPath(join(integrationWorktree, plan.relPath))
+  await writeStatusMarker(statusPath, "completed")
+  await writeCompletionSummary(statusPath, {
+    landed: runnable.length,
+    skipped: skipped.length,
+    rounds: integration.rounds,
+  })
   await writeStatusMarker(join(integrationWorktree, plan.relPath, PLAN_SCOPE_DOCUMENT), "completed")
   await recordRollupRow(
     integrationWorktree,
