@@ -28,9 +28,13 @@ let root = ""
 
 let setup: TestRendererSetup | undefined
 
+/** The fixture directory's name in a frame; its random suffix can spell any text a test says is absent. */
+const FIXTURE_DIRECTORY_PATTERN = /makina-dashboard-render-[0-9A-Za-z]+/gu
+
 /** Trim trailing blanks and empty lines so failure messages show real rendered content. */
 function visibleFrame(frame: string): string {
   return frame
+    .replace(FIXTURE_DIRECTORY_PATTERN, "makina-dashboard-render")
     .split("\n")
     .map((line) => line.trimEnd())
     .filter(Boolean)
