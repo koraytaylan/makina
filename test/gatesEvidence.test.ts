@@ -213,15 +213,29 @@ test("a byte cut inside a multibyte scalar advances to the next scalar boundary"
   expect(Buffer.byteLength(detail)).toBeGreaterThan(MAX_EVIDENCE_BYTES - EURO_BYTES)
 })
 
-test("many lines keep the last forty lines, matching the line bound exactly", async () => {
+test("many lines keep the first and last forty lines and count the lines between them", async () => {
   const [result] = await runGates(
     [{ name: "lines", command: `printf '\\n'; seq 1 ${TOTAL_LINES}; exit 1` }],
     process.cwd(),
     noop,
   )
   const lines = result?.output.split("\n") ?? []
+  const head = Array.from({ length: RETAINED_LINES }, (_, index) => String(index + 1))
   const firstRetained = TOTAL_LINES - RETAINED_LINES + 1
-  expect(lines.slice(1)).toEqual(
-    Array.from({ length: RETAINED_LINES }, (_, index) => String(index + firstRetained)),
-  )
+  const tail = Array.from({ length: RETAINED_LINES }, (_, index) => String(index + firstRetained))
+  // The gate header comes first, then the head, the omitted count and the tail.
+  expect(lines.slice(1)).toEqual([
+    ...head,
+    `[${TOTAL_LINES - 2 * RETAINED_LINES} lines omitted]`,
+    ...tail,
+  ])
+})
+
+test("a passing filtered suite keeps the named tests its runner printed first", async () => {
+  const filtered = Array.from({ length: RETAINED_LINES }, () => "running 0 tests").join("\n")
+  const command = `printf 'test seeding::named ... ok\\n%s\\n' '${filtered}'`
+  const [result] = await runGates([{ name: "filtered", command }], process.cwd(), noop)
+  expect(result?.passed).toBe(true)
+  expect(result?.output).toContain("test seeding::named ... ok")
+  expect(result?.output.split("\n").at(-1)).toBe("running 0 tests")
 })

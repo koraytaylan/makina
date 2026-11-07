@@ -70,6 +70,31 @@ function lastLines(output: string): string {
 }
 
 /**
+ * The first and the last {@link MAX_GATE_OUTPUT_LINES} lines of gate output, joined by
+ * the count of the lines between them, or the whole output when the two windows meet.
+ * A runner prints what it ran before its summary, so the head keeps evidence, such as
+ * the named tests of a filtered suite, that the tail alone would drop.
+ */
+function headAndTailLines(output: string): string {
+  const tail = lastLines(output)
+  const tailStart = output.length - tail.length
+  let headEnd = 0
+  for (let lines = 0; lines < MAX_GATE_OUTPUT_LINES; lines += 1) {
+    const newline = output.indexOf("\n", headEnd)
+    if (newline < 0 || newline + 1 >= tailStart) {
+      return output
+    }
+    headEnd = newline + 1
+  }
+  let omitted = 0
+  for (let index = output.indexOf("\n", headEnd); index >= 0 && index < tailStart; ) {
+    omitted += 1
+    index = output.indexOf("\n", index + 1)
+  }
+  return `${output.slice(0, headEnd)}[${omitted} lines omitted]\n${tail}`
+}
+
+/**
  * At most {@link MAX_GATE_OUTPUT_BYTES} trailing UTF-8 bytes of `detail`, cut on a
  * scalar boundary and prefixed with the number of omitted bytes.
  */
@@ -104,4 +129,4 @@ function gateBlocker(results: GateResult[], previous?: string): string | undefin
 }
 
 export type { GateProgress, GateResult, GateRunOptions }
-export { byteBounded, gateBlocker, lastLines }
+export { byteBounded, gateBlocker, headAndTailLines, lastLines }

@@ -1,11 +1,11 @@
 import { failureFingerprint, type GateExecution } from "./gateFingerprint.ts"
-import { byteBounded, lastLines } from "./gateResult.ts"
+import { byteBounded, headAndTailLines, lastLines } from "./gateResult.ts"
 import { runShell } from "./runShell.ts"
 import type { Gate } from "./types.ts"
 
 /**
- * Run one gate command, rendering byte-bounded evidence and fingerprinting a failure
- * from the line-bounded output before the byte bound applies.
+ * Run one gate command, rendering byte-bounded evidence from the output's head and tail
+ * lines and fingerprinting a failure from its tail lines before the byte bound applies.
  * @throws The abort reason when `signal` aborts, so a stop is never recorded as a gate failure.
  */
 async function runGate(
@@ -21,7 +21,7 @@ async function runGate(
   signal?.throwIfAborted()
   const header = `gate '${gate.name}' (${gate.command}) -> exit ${result.code}`
   const tail = lastLines(result.output)
-  const detail = byteBounded(tail)
+  const detail = byteBounded(headAndTailLines(result.output))
   let basis: string
   if (tail) {
     basis = `${header}\n${tail}`
