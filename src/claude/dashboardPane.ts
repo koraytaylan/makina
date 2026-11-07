@@ -1,14 +1,13 @@
 /**
- * The dashboard pane's model built from the dashboard data (P5-D1): one run row per plan whose run may
- * still be live, the conversation's planning phase and the pending planning branches, one task row per
- * task of each live run with its run-board card (running first), one plan row per plan in the wording
- * the text summary uses, and the engine's recent run events, newest first. The builder is pure over
- * its inputs; the reply loads them and encodes the model. The encoded model always fits one command
- * reply: rows are dropped, least important first, and counted in their section's overflow line until
- * it does.
+ * The dashboard pane's model built from the dashboard data (P5-D1): the conversation's planning phase
+ * and the pending planning branches, one task row per task of each live run with its run-board card
+ * (running first), the engine's recent run events, newest first, and one row per plan in the order
+ * the dashboard loads them (panePlans.ts). The builder is pure over its inputs; the reply loads them,
+ * keeps the plan rows for the mod's page requests and encodes the rest. That encoding always fits one
+ * command reply: rows are dropped, least important first, and counted in their section's overflow
+ * line until it does.
  */
 
-import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { countOf } from "../countText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
@@ -16,13 +15,7 @@ import { type DashboardPlan, RUN_STATE_LABELS } from "../dashboardTypes.ts"
 import type { DirectPlanningPhase } from "../planningDirect.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import type { CommandContext } from "./commandSupport.ts"
-import {
-  NO_PLANS_TEXT,
-  planParts,
-  runParts,
-  SUMMARY_SEPARATOR,
-  summaryHeader,
-} from "./dashboardSummary.ts"
+import { NO_PLANS_TEXT, summaryHeader } from "./dashboardSummary.ts"
 import { boundPlanningPhase } from "./directBinding.ts"
 import {
   encodePaneModel,
@@ -32,6 +25,7 @@ import {
   type PaneRunState,
   type PaneTask,
 } from "./paneModel.ts"
+import { panePlanDigest, planRow, rememberPanePlans } from "./panePlans.ts"
 import {
   finishedTasks,
   liveTasks,
@@ -56,72 +50,38 @@ interface PaneExtras {
   readonly board?: RunBoardView
 }
 
-/** A section before it is fitted: the rows still shown, how many were left out, and its texts. */
+/** A section before it is fitted: the rows still shown and how many were left out. */
 interface SectionDraft<Row> {
   readonly rows: Row[]
   hidden: number
-  readonly empty?: string
-  readonly overflow: (hidden: number) => string
 }
 
 /** Every section's draft; the keys are listed in DROP_ORDER, least important first. */
 interface PaneDrafts {
   readonly events: SectionDraft<string>
-  readonly plans: SectionDraft<string>
   readonly tasks: SectionDraft<PaneTask>
   readonly planning: SectionDraft<string>
-  readonly runs: SectionDraft<string>
 }
+
+/** What the fitting never changes; the plan index stands for its rows, which travel in pages. */
+type FixedFields = Pick<PaneModel, "header" | "state" | "tally" | "plans">
 
 /** The order rows are dropped in when the encoded model is over the reply bound. */
-const DROP_ORDER = ["events", "plans", "tasks", "planning", "runs"] as const
-
-/** The line that counts the plan or run rows left out, pointing at the text summary that lists them. */
-function summaryOverflow(noun: string): (hidden: number) => string {
-  return (hidden) =>
-    `${countOf(hidden, noun)} not shown; /${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`
-}
-
-/** The line that counts the task, planning or event rows left out. */
-function moreOverflow(hidden: number): string {
-  return `+${hidden} more`
-}
+const DROP_ORDER = ["events", "tasks", "planning"] as const
 
 /** A draft of at most `cap` rows, the rest counted as hidden. */
-function draft<Row>(
-  rows: readonly Row[],
-  cap: number,
-  empty: string | undefined,
-  overflow: (hidden: number) => string,
-): SectionDraft<Row> {
+function draft<Row>(rows: readonly Row[], cap: number): SectionDraft<Row> {
   const shown = rows.slice(0, cap)
-  return { rows: shown, hidden: rows.length - shown.length, empty, overflow }
+  return { rows: shown, hidden: rows.length - shown.length }
 }
 
-/** The finished section of a draft: its rows, its empty text (the plan section's) when it never had any, and its overflow line. */
-function section<Row>(drafted: SectionDraft<Row>): {
-  rows: Row[]
-  empty?: string
-  overflow?: string
-} {
-  const built: { rows: Row[]; empty?: string; overflow?: string } = { rows: drafted.rows }
-  if (drafted.rows.length + drafted.hidden === 0 && drafted.empty !== undefined) {
-    built.empty = drafted.empty
-  }
+/** The finished section of a draft: its rows and the line that counts the rows left out. */
+function section<Row>(drafted: SectionDraft<Row>): { rows: Row[]; overflow?: string } {
+  const built: { rows: Row[]; overflow?: string } = { rows: drafted.rows }
   if (drafted.hidden > 0) {
-    built.overflow = drafted.overflow(drafted.hidden)
+    built.overflow = `+${drafted.hidden} more`
   }
   return built
-}
-
-/** A plan's row: the summary's own plan line parts, bounded to one pane line. */
-function planRow(plan: DashboardPlan): string {
-  return paneText(planParts(plan).join(SUMMARY_SEPARATOR))
-}
-
-/** A live run's row: its slug, then the run parts the text summary shows for the same run. */
-function runRow(plan: DashboardPlan): string {
-  return paneText([plan.slug, ...runParts(plan)].join(SUMMARY_SEPARATOR))
 }
 
 /**
@@ -202,17 +162,12 @@ function paneRunState(
   return "idle"
 }
 
-/** The model of every draft, with the header, state and tally the fitting never changes. */
-function assemble(
-  fixed: Pick<PaneModel, "header" | "state" | "tally">,
-  drafts: PaneDrafts,
-): PaneModel {
+/** The model of every draft, with the fields the fitting never changes. */
+function assemble(fixed: FixedFields, drafts: PaneDrafts): PaneModel {
   return {
     ...fixed,
-    runs: section(drafts.runs),
     planning: section(drafts.planning),
     tasks: section(drafts.tasks),
-    plans: section(drafts.plans),
     events: section(drafts.events),
   }
 }
@@ -222,10 +177,7 @@ function assemble(
  * fits one command reply. With every row dropped the rest is a bounded handful of lines far under
  * the bound, so the loop always ends fitting.
  */
-function fittedModel(
-  fixed: Pick<PaneModel, "header" | "state" | "tally">,
-  drafts: PaneDrafts,
-): PaneModel {
+function fittedModel(fixed: FixedFields, drafts: PaneDrafts): PaneModel {
   let model = assemble(fixed, drafts)
   let key = DROP_ORDER.find((name) => drafts[name].rows.length > 0)
   while (key !== undefined && encodePaneModel(model).length > MAX_COMMAND_TEXT_CHARS) {
@@ -238,7 +190,11 @@ function fittedModel(
   return model
 }
 
-/** The pane model of a checkout's loaded plans and the conversation's planning and run events. */
+/**
+ * The pane model of a checkout's loaded plans and the conversation's planning and run events, with
+ * every plan's row in the order the plans came, which is the dashboard's, newest first. The fitting
+ * judges the encoded model, which leaves the plan rows out.
+ */
 function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras = {}): PaneModel {
   const live = plans.filter((plan) => executionMayBeLive(plan.execution))
   let tasks = liveTasks(live, extras.board)
@@ -248,29 +204,31 @@ function dashboardPaneModel(plans: readonly DashboardPlan[], extras: PaneExtras 
   const runCards = runCardRows(plans, extras.board)
   const events = [...(extras.events ?? [])].reverse().map((event) => paneText(event))
   const state = paneRunState(plans, live, extras.planning, runCards.length > 0)
+  const rows = plans.map(planRow)
   const fixed = {
     header: paneText(
       headerText(plans, state, planningActive(extras.planning), runCards.length > 0),
     ),
     state,
     tally: tallyOf(tasks),
-  }
-  // A live run has its own row above, and a checkout with plans is not one with none.
-  const atRest = plans.filter((plan) => !executionMayBeLive(plan.execution))
-  let noPlans: string | undefined = NO_PLANS_TEXT
-  if (plans.length > 0) {
-    noPlans = undefined
+    plans: {
+      total: rows.length,
+      digest: panePlanDigest(rows),
+      rows,
+      ...(rows.length === 0 && { empty: NO_PLANS_TEXT }),
+    },
   }
   return fittedModel(fixed, {
-    runs: draft(live.map(runRow), MAX_PANE_ROWS, undefined, summaryOverflow("run")),
-    planning: draft(planningRows(plans, extras.planning), MAX_PANE_ROWS, undefined, moreOverflow),
-    tasks: draft([...runCards, ...rankedRows(tasks)], MAX_PANE_TASK_ROWS, undefined, moreOverflow),
-    plans: draft(atRest.map(planRow), MAX_PANE_ROWS, noPlans, summaryOverflow("plan")),
-    events: draft(events, MAX_PANE_ROWS, undefined, moreOverflow),
+    planning: draft(planningRows(plans, extras.planning), MAX_PANE_ROWS),
+    tasks: draft([...runCards, ...rankedRows(tasks)], MAX_PANE_TASK_ROWS),
+    events: draft(events, MAX_PANE_ROWS),
   })
 }
 
-/** The encoded pane model of the context's checkout and conversation, as of now. */
+/**
+ * The encoded pane model of the context's checkout and conversation, as of now. Its plan rows stay
+ * here as the latest snapshot, for the page requests the reply's digest names.
+ */
 async function dashboardPaneReply(context: CommandContext): Promise<string> {
   const plans = await loadDashboardPlans(await checkoutRoot(context.projectDir))
   const extras = {
@@ -278,7 +236,9 @@ async function dashboardPaneReply(context: CommandContext): Promise<string> {
     events: recentRunEvents(),
     board: runBoardView(plans, Date.now()),
   }
-  return encodePaneModel(dashboardPaneModel(plans, extras))
+  const model = dashboardPaneModel(plans, extras)
+  rememberPanePlans(model.plans)
+  return encodePaneModel(model)
 }
 
 export type { PaneExtras }

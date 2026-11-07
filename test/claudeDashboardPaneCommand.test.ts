@@ -13,6 +13,7 @@ import {
   PANE_TITLE,
   parsePaneModel,
 } from "../src/claude/paneModel.ts"
+import { panePlansRequest, parsePanePlanPage } from "../src/claude/panePlanModel.ts"
 import { recordRunEvent } from "../src/claude/runEvents.ts"
 import { SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import { planDirPath } from "../src/planPaths.ts"
@@ -52,6 +53,34 @@ test("the engine answers the pane argument with the encoded model of the checkou
     )
     expect(model).toEqual(dashboardPaneModel([]))
     expect(model?.plans.empty).toBe("No Makina plans in this checkout yet.")
+  }))
+
+test("the pane's page request lists the checkout's plans newest first, as the dashboard loaded them", () =>
+  withStateHome("claude-dashboard-pane-order-", async () => {
+    const root = await repository(scratch)
+    const slugs = ["0003-third", "0001-first", "0002-second"]
+    await Promise.all(
+      slugs.map(async (slug) => {
+        const planDir = planDirPath(root, slug)
+        await mkdir(planDir, { recursive: true })
+        await writeFile(join(planDir, "STATUS.md"), `# Plan — ${slug}\n`)
+      }),
+    )
+    const request = (args: string) => command(root, MOD_REQUEST_COMMAND_NAME, args)
+    const head = parsePaneModel(textOf(await request(PANE_REQUEST_ARGUMENT)))
+    expect(head?.plans.total).toBe(slugs.length)
+    const digest = head?.plans.digest ?? ""
+    const page = parsePanePlanPage(textOf(await request(panePlansRequest(digest, 0))))
+    expect(page?.rows.map((row) => row.slug)).toEqual(["0003-third", "0002-second", "0001-first"])
+    expect(page?.digest).toBe(digest)
+  }))
+
+test("a malformed page request is refused as an unexpected mod request", () =>
+  withStateHome("claude-dashboard-pane-refused-", async () => {
+    const root = await repository(scratch)
+    const reply = await command(root, MOD_REQUEST_COMMAND_NAME, "--pane-plans nothex 0")
+    expect(reply).toMatchObject({ ok: false, reason: "invalid-arguments" })
+    expect(JSON.stringify(reply)).toContain("unexpected mod request")
   }))
 
 test("the pane reply carries the asking session's planning phase and the newest run event first, and no phase without a session or a bound core", () =>
@@ -127,7 +156,11 @@ test(`an interactive /${SUMMARY_COMMAND_NAME} draws the dashboard pane and answe
       "idle; no run is live; 1 plan.",
       "PLANS ",
       "1",
-      `· ${PANE_PLAN_SLUG} (${PANE_PLAN_TITLE}): —; run not started; progress —`,
+      "○ ",
+      PANE_PLAN_SLUG,
+      ` ${PANE_PLAN_TITLE}`,
+      "—",
+      "",
       FOOTER_TEXT,
     ])
     const other = { surface: "terminal", component: "Pane", requestId: "other-pane" }

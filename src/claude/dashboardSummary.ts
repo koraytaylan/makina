@@ -49,10 +49,7 @@ function planLine(plan: DashboardPlan): string {
   return printableExcerpt(planParts(plan).join(SUMMARY_SEPARATOR), MAX_PLAN_LINE_CHARACTERS)
 }
 
-/**
- * A plan's run parts: its run state and progress, then its run time and spend once known. The text
- * summary and the dashboard pane's run row both spell their run labels here, so one rename reaches both.
- */
+/** A plan's run parts: its run state and progress, then its run time and spend once known. */
 function runParts(plan: DashboardPlan): string[] {
   const parts = [`run ${plan.execution}`, `progress ${plan.progress}`]
   if (plan.elapsedMs !== undefined) {
@@ -79,20 +76,28 @@ function planHead(plan: DashboardPlan): string {
   return `${name}: ${plan.status}`
 }
 
-/** The separated parts of one plan's summary line, before the line is bounded. */
-function planParts(plan: DashboardPlan): string[] {
-  const parts = [planHead(plan), ...runParts(plan)]
+/**
+ * What a plan's summary line and its pane note both name: the cause of an ended run and any
+ * unreadable state the plan carries.
+ */
+function planCauses(plan: DashboardPlan): string[] {
+  const causes: string[] = []
   const cause = runReason(plan.lockError, plan.checkpoint)
   if (cause !== undefined && CAUSE_LABELS.has(plan.execution)) {
-    parts.push(truncateReason(cause))
+    causes.push(truncateReason(cause))
   }
   if (plan.checkpointError !== undefined) {
-    parts.push(`unreadable state: ${truncateReason(refusalReason(plan.checkpointError))}`)
+    causes.push(`unreadable state: ${truncateReason(refusalReason(plan.checkpointError))}`)
   }
   if (plan.readError !== undefined) {
-    parts.push(`unreadable: ${truncateReason(plan.readError)}`)
+    causes.push(`unreadable: ${truncateReason(plan.readError)}`)
   }
-  return parts
+  return causes
+}
+
+/** The separated parts of one plan's summary line, before the line is bounded. */
+function planParts(plan: DashboardPlan): string[] {
+  return [planHead(plan), ...runParts(plan), ...planCauses(plan)]
 }
 
 /**
@@ -166,8 +171,7 @@ export {
   dashboardSummaryPages,
   MAX_PLAN_TITLE_CHARACTERS,
   NO_PLANS_TEXT,
-  planParts,
-  runParts,
+  planCauses,
   SUMMARY_SEPARATOR,
   summaryHeader,
 }

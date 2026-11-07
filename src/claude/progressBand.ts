@@ -1,7 +1,7 @@
 /**
  * The progress band's model built from the run progress the OpenCode progress view reads (P5-D2).
  * A band is shown only while the session's run may be live, the same notion the dashboard pane uses
- * for its run rows; the model names the plan, the run's phase and its task counts. The engine
+ * for its live tasks; the model names the plan, the run's phase and its task counts. The engine
  * answers the band request with the encoded model, so the mod never reads plan state itself.
  */
 

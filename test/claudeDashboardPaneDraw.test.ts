@@ -2,9 +2,8 @@ import { expect, test } from "bun:test"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { dashboardPaneTree, FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
 import { SPINNER } from "../src/claude/paneDraw.ts"
-import { MAX_PANE_ROWS, type PaneModel, type PaneTask } from "../src/claude/paneModel.ts"
-import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
-import { dashboardTask, numberedPlan, planFixture } from "./claudeDashboardPaneFixtures.ts"
+import type { PaneModel, PaneTask } from "../src/claude/paneModel.ts"
+import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
 import {
   drawnElements,
   drawnText,
@@ -20,11 +19,6 @@ const FRAME = 3
 
 /** The header lines of an idle pane, before its summary line. */
 const IDLE_HEADER = ["⬢ Makina", "○ idle"]
-
-/** The drawn plan row of the numbered plan, with the status and progress the draw tests give it. */
-function numberedPlanRow(index: number): string {
-  return `· 000${index}-plan (Plan ${index}): Pending; run running; progress 0/1 tasks`
-}
 
 test("a pane whose model has not loaded yet draws the loading line", () => {
   expect(drawnText(dashboardPaneTree(RECORDING_ELEMENTS, undefined))).toEqual([
@@ -63,7 +57,7 @@ const LIVE_BAR_AND_TALLY = [
   "to do",
 ]
 
-/** The WAITING and DONE groups, the plan section, the event section and the footer of the same pane. */
+/** The WAITING and DONE groups, the event section, the plan table and the footer of the same pane. */
 const LIVE_REST = [
   "WAITING ",
   "1",
@@ -77,10 +71,17 @@ const LIVE_REST = [
   "RECENT ",
   "1",
   "· T3 started",
+  "PLANS ",
+  "1",
+  "● ",
+  "0001-add-widget",
+  " A…",
+  "running",
+  "  0/1 tasks",
   FOOTER_TEXT,
 ]
 
-test("a live run draws the spinner of the tick, its run row, the bar and tally, and its tasks in RUNNING, WAITING and DONE", () => {
+test("a live run draws the spinner of the tick, the bar and tally, its tasks in RUNNING, WAITING and DONE, and its plan row last", () => {
   const model = dashboardPaneModel(
     [
       planFixture({
@@ -101,7 +102,6 @@ test("a live run draws the spinner of the tick, its run row, the bar and tally, 
     "⬢ Makina",
     `${spin} running`,
     "1 run live; 1 plan.",
-    "· 0001-add-widget; run running; progress 0/1 tasks",
     ...LIVE_BAR_AND_TALLY,
     "RUNNING ",
     "1",
@@ -144,23 +144,6 @@ test("a narrow pane cuts a task's title to the room its id and details leave", (
   const cut = drawn.find((line) => line.startsWith("○ T1 a task"))
   expect(cut?.endsWith("…")).toBe(true)
   expect(cut?.length).toBeLessThan(title.length)
-})
-
-test("rows past the cap draw the overflow line under the plans and after the run rows", () => {
-  const plans = Array.from({ length: MAX_PANE_ROWS + 1 }, (_, index) => numberedPlan(index + 1))
-  const live = plans.map((plan) => ({ ...plan, execution: "running" as const }))
-  const drawn = drawnText(
-    dashboardPaneTree(RECORDING_ELEMENTS, dashboardPaneModel([...plans, ...live])),
-  )
-  const pointer = `/${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`
-  const plansAt = drawn.indexOf("PLANS ")
-  expect(drawn.slice(plansAt + 2, plansAt + 2 + MAX_PANE_ROWS)).toEqual(
-    Array.from({ length: MAX_PANE_ROWS }, (_, index) =>
-      numberedPlanRow(index + 1).replace("run running", "run not started"),
-    ),
-  )
-  expect(drawn[plansAt + 2 + MAX_PANE_ROWS]).toBe(`1 plan not shown; ${pointer}`)
-  expect(drawn).toContain(`1 run not shown; ${pointer}`)
 })
 
 /** The fields of a running card the card tests draw. */

@@ -1,0 +1,178 @@
+/**
+ * The dashboard pane's plan rows on the engine's side: one row per plan of the dashboard data, the
+ * digest that names a whole list, and the latest list kept for the mod's page requests. A page is
+ * served from that list with no disk read, so the mod's pages of one read all show the same plans.
+ */
+
+import type { DashboardPlan } from "../dashboardTypes.ts"
+import { reloadSafeRegistry } from "../hostRegistry.ts"
+import { normalizePlanStatus } from "../planStatus.ts"
+import { formatDuration } from "../progress.ts"
+import { sha256Hex } from "../sha256.ts"
+import { formatTokenTotal } from "../tokenUsage.ts"
+import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
+import { planCauses, SUMMARY_SEPARATOR } from "./dashboardSummary.ts"
+import { PANE_DIGEST_CHARACTERS, PANE_FIELD_CHARACTERS } from "./paneFields.ts"
+import {
+  encodePanePlanPage,
+  type PanePlan,
+  type PanePlanState,
+  parsePanePlansRequest,
+} from "./panePlanModel.ts"
+import { paneText } from "./paneTasks.ts"
+
+/** The registry name the latest plan rows live under. */
+const PANE_PLANS_REGISTRY_NAME = "claude-pane-plans"
+
+/** The execution label of a plan no run was observed for. */
+const NOT_STARTED = "not started"
+
+/** The dash the dashboard shows for a plan with no progress line. */
+const NO_PROGRESS = "—"
+
+/** The JSON text that separates two rows of a page. */
+const ROW_SEPARATOR_CHARACTERS = ",".length
+
+/** The rows one list of plans holds and the digest that names them, kept while the mod pages them. */
+interface PanePlanList {
+  digest: string
+  rows: readonly PanePlan[]
+}
+
+/** The state a plan's run shows as, for every run the dashboard observed. */
+const RUN_PLAN_STATES: Readonly<
+  Record<Exclude<DashboardPlan["execution"], typeof NOT_STARTED>, PanePlanState>
+> = {
+  running: "running",
+  repairing: "running",
+  "stop requested": "stopping",
+  complete: "done",
+  failed: "failed",
+  interrupted: "failed",
+  stopped: "stopped",
+  "lock unverified": "unknown",
+}
+
+/** The state of a plan with no run: a proposal awaits approval, else its own record says. */
+function restingState(plan: DashboardPlan): PanePlanState {
+  if (plan.staged) {
+    return "pending"
+  }
+  const status = normalizePlanStatus(plan.status)
+  if (status === "completed") {
+    return "done"
+  }
+  if (status === "failed") {
+    return "failed"
+  }
+  return "waiting"
+}
+
+/** A plan's state; unreadable host records outweigh any run or status they might otherwise show. */
+function planState(plan: DashboardPlan): PanePlanState {
+  if (
+    plan.checkpointError !== undefined ||
+    plan.readError !== undefined ||
+    plan.invalidRecord === true
+  ) {
+    return "unknown"
+  }
+  if (plan.execution === NOT_STARTED) {
+    return restingState(plan)
+  }
+  return RUN_PLAN_STATES[plan.execution]
+}
+
+/** A plan's status column: its run's label once a run was observed, else its own status. */
+function statusLabel(plan: DashboardPlan): string {
+  if (plan.execution === NOT_STARTED) {
+    return plan.status
+  }
+  return plan.execution
+}
+
+/** One short field of a plan row. */
+function field(text: string): string {
+  return paneText(text, PANE_FIELD_CHARACTERS)
+}
+
+/** One plan's row: its state, name and status, then what else the dashboard knows of it. */
+function planRow(plan: DashboardPlan): PanePlan {
+  const causes = planCauses(plan)
+  return {
+    state: planState(plan),
+    slug: paneText(plan.slug),
+    ...(plan.title !== plan.slug && { title: paneText(plan.title) }),
+    status: field(statusLabel(plan)),
+    ...(plan.progress !== NO_PROGRESS && { progress: field(plan.progress) }),
+    ...(plan.elapsedMs !== undefined && { elapsed: field(formatDuration(plan.elapsedMs)) }),
+    ...(plan.tokens !== undefined && { tokens: field(formatTokenTotal(plan.tokens)) }),
+    ...(causes.length > 0 && { note: paneText(causes.join(SUMMARY_SEPARATOR)) }),
+  }
+}
+
+/** The digest that names exactly these rows in this order. */
+function panePlanDigest(rows: readonly PanePlan[]): string {
+  return sha256Hex(JSON.stringify(rows)).slice(0, PANE_DIGEST_CHARACTERS)
+}
+
+/** The latest rows the pane model named; a fresh engine holds none. */
+function latestPanePlans(): PanePlanList {
+  return reloadSafeRegistry(
+    PANE_PLANS_REGISTRY_NAME,
+    (): PanePlanList => ({ digest: panePlanDigest([]), rows: [] }),
+  )
+}
+
+/** Keeps `plans` as the rows the mod's page requests read, in place of the ones before. */
+function rememberPanePlans({ digest, rows }: Readonly<PanePlanList>): void {
+  const latest = latestPanePlans()
+  latest.digest = digest
+  latest.rows = rows
+}
+
+/**
+ * Where the page from `start` ends: as many whole rows as its encoding fits in one command reply. A
+ * row is bounded far under the reply bound, so the first always fits and paging always advances.
+ */
+function pageEnd({ digest, rows }: PanePlanList, start: number): number {
+  if (start >= rows.length) {
+    return start
+  }
+  let end = start + 1
+  let length =
+    encodePanePlanPage({ digest, start, rows: [] }).length + JSON.stringify(rows[start]).length
+  while (end < rows.length) {
+    const next = length + ROW_SEPARATOR_CHARACTERS + JSON.stringify(rows[end]).length
+    if (next > MAX_COMMAND_TEXT_CHARS) {
+      break
+    }
+    length = next
+    end += 1
+  }
+  return end
+}
+
+/**
+ * The encoded page a page request names, or undefined for any other text. The page comes from the
+ * kept rows alone. A digest that is not the kept one gets no rows and the kept digest, which tells the
+ * mod its sequence went stale.
+ */
+function panePlansReply(args: string): string | undefined {
+  const request = parsePanePlansRequest(args)
+  if (request === undefined) {
+    return undefined
+  }
+  const { digest, start } = request
+  const latest = latestPanePlans()
+  if (digest !== latest.digest) {
+    return encodePanePlanPage({ digest: latest.digest, start, rows: [] })
+  }
+  return encodePanePlanPage({
+    digest,
+    start,
+    rows: latest.rows.slice(start, pageEnd(latest, start)),
+  })
+}
+
+export { panePlanDigest, panePlansReply, planRow, rememberPanePlans }

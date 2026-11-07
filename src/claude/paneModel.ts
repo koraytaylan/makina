@@ -1,16 +1,25 @@
 /**
  * The dashboard pane's model as the Claude Code mod draws it: a header, the run state, the
- * task tally of the live runs, then the run, planning, task, plan and event sections, each with its
- * rows, the text it shows when it has none, and a line naming the rows left out. The engine builds
- * the model from the dashboard data (dashboardPane.ts) and sends it as JSON through the host_command
- * bridge tool; this module only encodes, parses and bounds it, so the mod can load it inside
- * Claude's loader.
+ * task tally of the live runs, then the planning, task and event sections, each with its rows and a
+ * line naming the rows left out, and the index of every plan. The engine builds the model from the
+ * dashboard data (dashboardPane.ts) and sends it as JSON through the host_command bridge tool; this
+ * module only encodes, parses and bounds it, so the mod can load it inside Claude's loader. A plan
+ * list has no row cap but one reply does, so the model's own reply carries only the plan index, and
+ * the mod reads the rows in pages (panePlanModel.ts) named by the index's digest.
  */
 
 import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { parseJsonTextOrError } from "../jsonSpans.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
 import { TASK_STATUSES } from "../types.ts"
+import {
+  hasOnlyKeys,
+  isOptionalField,
+  isOptionalText,
+  isPaneText,
+  PANE_FIELD_CHARACTERS,
+} from "./paneFields.ts"
+import { type PanePlanIndex, parsePlanIndex } from "./panePlanModel.ts"
 import { isAgentId } from "./roleWire.ts"
 
 /** The id the pane opens under; the pane is the dashboard the /makina command opens. */
@@ -29,15 +38,6 @@ const MAX_PANE_ROWS = 8
 const MAX_PANE_TASK_ROWS = 16
 
 /**
- * Most characters one line of the pane keeps, the header and a task title included. The pane text is
- * well formed before it is encoded, so a lone surrogate cannot expand to six characters under JSON.
- */
-const PANE_TEXT_CHARACTERS = 160
-
-/** Most characters of a task row's short fields: its id, stage, model, clocks and token total. */
-const PANE_FIELD_CHARACTERS = 32
-
-/**
  * A task row's status: a canonical task status, `unknown` for a malformed packet's, or `stopped` for
  * a task a run stop interrupted, which stays resumable and never counts as failed.
  */
@@ -51,10 +51,9 @@ const RUN_SCOPE = "run"
 const PANE_RUN_STATES = ["idle", "running", "stopping", "error"] as const
 type PaneRunState = (typeof PANE_RUN_STATES)[number]
 
-/** One section of the pane: its rows, the text it shows with none, and the line that counts rows left out. */
+/** One section of the pane: its rows and the line that counts rows left out. */
 interface PaneSection {
   readonly rows: readonly string[]
-  readonly empty?: string
   readonly overflow?: string
 }
 
@@ -96,10 +95,9 @@ interface PaneModel {
   readonly header: string
   readonly state: PaneRunState
   readonly tally: PaneTally
-  readonly runs: PaneSection
   readonly planning: PaneSection
   readonly tasks: PaneTaskSection
-  readonly plans: PaneSection
+  readonly plans: PanePlanIndex
   readonly events: PaneSection
 }
 
@@ -107,14 +105,12 @@ const MODEL_KEYS = [
   "header",
   "state",
   "tally",
-  "runs",
   "planning",
   "tasks",
   "plans",
   "events",
 ] as const satisfies readonly (keyof PaneModel)[]
-const TEXT_SECTIONS = ["runs", "planning", "plans", "events"] as const
-const SECTION_KEYS: ReadonlySet<string> = new Set(["rows", "empty", "overflow"])
+const SECTION_KEYS: ReadonlySet<string> = new Set(["rows", "overflow"])
 const TASK_SECTION_KEYS: ReadonlySet<string> = new Set(["rows", "overflow"])
 const TASK_KEYS: ReadonlySet<string> = new Set([
   "status",
@@ -130,26 +126,6 @@ const TASK_KEYS: ReadonlySet<string> = new Set([
   "scope",
 ])
 
-/** Whether a value is one line of pane text the model may carry. */
-function isPaneText(value: unknown): value is string {
-  return typeof value === "string" && value.length <= PANE_TEXT_CHARACTERS
-}
-
-/** Whether a value is absent or a short task field within its bound. */
-function isOptionalField(value: unknown): value is string | undefined {
-  return value === undefined || (typeof value === "string" && value.length <= PANE_FIELD_CHARACTERS)
-}
-
-/** Whether a value is absent or one line of pane text. */
-function isOptionalText(value: unknown): value is string | undefined {
-  return value === undefined || isPaneText(value)
-}
-
-/** Whether every own key of a record is one of `keys`, so a misspelled key is refused. */
-function hasOnlyKeys(value: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
-  return Object.keys(value).every((key) => keys.has(key))
-}
-
 function isPaneTaskStatus(value: unknown): value is PaneTaskStatus {
   return PANE_TASK_STATUSES.some((status) => status === value)
 }
@@ -158,9 +134,9 @@ function isPaneRunState(value: unknown): value is PaneRunState {
   return PANE_RUN_STATES.some((state) => state === value)
 }
 
-/** Encodes the model as the JSON text the bridge carries. */
+/** Encodes the model as the JSON text the bridge carries, without its plan rows, which travel in pages. */
 function encodePaneModel(model: PaneModel): string {
-  return JSON.stringify(model)
+  return JSON.stringify({ ...model, plans: { ...model.plans, rows: [] } })
 }
 
 /** Parses one text section, or refuses it: rows are capped, every line is bounded and no key is unknown. */
@@ -168,14 +144,14 @@ function parseSection(value: unknown): PaneSection | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, SECTION_KEYS))) {
     return undefined
   }
-  const { rows, empty, overflow } = value
+  const { rows, overflow } = value
   if (!Array.isArray(rows) || rows.length > MAX_PANE_ROWS || !rows.every(isPaneText)) {
     return undefined
   }
-  if (!(isOptionalText(empty) && isOptionalText(overflow))) {
+  if (!isOptionalText(overflow)) {
     return undefined
   }
-  return { rows, empty, overflow }
+  return { rows, overflow }
 }
 
 /** Parses one task row, or refuses it: a known status, bounded fields and no unknown key. */
@@ -233,18 +209,6 @@ function parseTally(value: unknown): PaneTally | undefined {
   return value as PaneTally
 }
 
-/** The four text sections of a parsed record, or undefined when any of them is refused. */
-function parseTextSections(
-  record: Record<string, unknown>,
-): Record<(typeof TEXT_SECTIONS)[number], PaneSection> | undefined {
-  const sections = TEXT_SECTIONS.map((key) => parseSection(record[key]))
-  const [runs, planning, plans, events] = sections
-  if (runs === undefined || planning === undefined || plans === undefined || events === undefined) {
-    return undefined
-  }
-  return { runs, planning, plans, events }
-}
-
 /**
  * Parses the JSON the engine sent, or undefined when it is not a pane model. Any shape the mod does
  * not know, any key it does not expect, and any line over its bound is refused rather than drawn.
@@ -261,16 +225,20 @@ function parsePaneModel(text: string): PaneModel | undefined {
   const { header, state } = parsed.value
   const tally = parseTally(parsed.value.tally)
   const tasks = parseTaskSection(parsed.value.tasks)
-  const sections = parseTextSections(parsed.value)
+  const planning = parseSection(parsed.value.planning)
+  const plans = parsePlanIndex(parsed.value.plans)
+  const events = parseSection(parsed.value.events)
   if (
     !(isPaneText(header) && isPaneRunState(state)) ||
     tally === undefined ||
     tasks === undefined ||
-    sections === undefined
+    planning === undefined ||
+    plans === undefined ||
+    events === undefined
   ) {
     return undefined
   }
-  return { header, state, tally, tasks, ...sections }
+  return { header, state, tally, tasks, planning, plans, events }
 }
 
 export type {
@@ -286,11 +254,9 @@ export {
   encodePaneModel,
   MAX_PANE_ROWS,
   MAX_PANE_TASK_ROWS,
-  PANE_FIELD_CHARACTERS,
   PANE_ID,
   PANE_REQUEST_ARGUMENT,
   PANE_TASK_STATUSES,
-  PANE_TEXT_CHARACTERS,
   PANE_TITLE,
   parsePaneModel,
   RUN_SCOPE,

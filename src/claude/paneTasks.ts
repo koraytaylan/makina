@@ -11,10 +11,9 @@ import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import { formatDuration } from "../progress.ts"
 import { RUN_CARD_IDS } from "../taskStages.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
+import { PANE_FIELD_CHARACTERS, PANE_TEXT_CHARACTERS } from "./paneFields.ts"
 import {
-  PANE_FIELD_CHARACTERS,
   PANE_TASK_STATUSES,
-  PANE_TEXT_CHARACTERS,
   type PaneTally,
   type PaneTask,
   type PaneTaskStatus,

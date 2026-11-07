@@ -1,6 +1,6 @@
 /** The run board: stage reports, clocks, their bound, and what a reload rebuilds from the checkpoint. */
 import { beforeEach, expect, test } from "bun:test"
-import { PANE_TEXT_CHARACTERS } from "../src/claude/paneModel.ts"
+import { PANE_TEXT_CHARACTERS } from "../src/claude/paneFields.ts"
 import {
   boardKey,
   MAX_BOARD_ENTRIES,

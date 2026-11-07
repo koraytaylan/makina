@@ -2,12 +2,11 @@
 import { expect, test } from "bun:test"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
+import { PANE_FIELD_CHARACTERS, PANE_TEXT_CHARACTERS } from "../src/claude/paneFields.ts"
 import {
   encodePaneModel,
   MAX_PANE_TASK_ROWS,
-  PANE_FIELD_CHARACTERS,
   PANE_TASK_STATUSES,
-  PANE_TEXT_CHARACTERS,
   type PaneTally,
   type PaneTaskStatus,
   parsePaneModel,
@@ -19,6 +18,7 @@ import {
   dashboardTask,
   modelJsonWith,
   numberedPlan,
+  paneHead,
   planFixture,
 } from "./claudeDashboardPaneFixtures.ts"
 
@@ -108,7 +108,7 @@ test("a card sets its task's status, stage, stage clock, note and short model, a
     { status: "todo", id: "T5", title: "No card" },
   ])
   expect(model.tally).toEqual({ ...NO_TASKS, [IN_PROGRESS_KEY]: 2, stopped: 1, todo: 2 })
-  expect(parsePaneModel(encodePaneModel(model))).toEqual(model)
+  expect(parsePaneModel(encodePaneModel(model))).toEqual(paneHead(model))
 })
 
 test("a task row with an over-long or misspelled card field is refused, and a card's own text is bounded", () => {
@@ -168,7 +168,7 @@ test("sixteen cards at their longest still fit one reply, the tasks left out cou
   const model = dashboardPaneModel([plan], { board })
   const encoded = encodePaneModel(model)
   expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
-  expect(parsePaneModel(encoded)).toEqual(model)
+  expect(parsePaneModel(encoded)).toEqual(paneHead(model))
   const shown = model.tasks.rows.length
   expect(shown).toBeLessThan(MAX_PANE_TASK_ROWS)
   expect(model.tasks.overflow).toBe(`+${MAX_PANE_TASK_ROWS - shown} more`)
@@ -188,6 +188,6 @@ test("a card's agent reaches its row, and a malformed agent id refuses the model
   expect(model.tasks.rows[0]?.agentId).toBe("agent-1")
   expect(parsePaneModel(encodePaneModel(model))?.tasks.rows[0]?.agentId).toBe("agent-1")
   const [row] = model.tasks.rows
-  const forged = { ...model, tasks: { rows: [{ ...row, agentId: "../escape" }] } }
+  const forged = { ...paneHead(model), tasks: { rows: [{ ...row, agentId: "../escape" }] } }
   expect(parsePaneModel(JSON.stringify(forged))).toBeUndefined()
 })

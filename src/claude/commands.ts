@@ -52,6 +52,7 @@ import { dashboardPaneReply } from "./dashboardPane.ts"
 import { dashboardSummaryPages } from "./dashboardSummary.ts"
 import { implementChoicesReply, runImplement, runPlan, runRepair } from "./directCommands.ts"
 import { PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
+import { panePlansReply } from "./panePlans.ts"
 import { planQuestionReply } from "./planQuestions.ts"
 import { progressBandReply } from "./progressBand.ts"
 import { runConfig, runModel, runModelReset, settingsPaneReply } from "./settingsCommands.ts"
@@ -215,8 +216,8 @@ async function runSummary(args: string, context: CommandContext): Promise<string
 
 /**
  * The mod's own requests, which no slash command reaches: the dashboard pane's encoded model for the
- * checkout and the conversation, the progress band's reading for the session, the settings panel's
- * model, the plans a bare /makina-implement may start, or an answer to or dismissal of the planning
+ * checkout and the conversation, a page of its plan rows, the progress band's reading for the session,
+ * the settings panel's model, the plans a bare /makina-implement may start, or an answer to or dismissal of the planning
  * questions. Only these exact request forms are served; any other text is refused.
  */
 async function runModRequest(args: string, context: CommandContext): Promise<string> {
@@ -232,7 +233,7 @@ async function runModRequest(args: string, context: CommandContext): Promise<str
   if (args === IMPLEMENT_CHOICES_REQUEST_ARGUMENT) {
     return implementChoicesReply(context)
   }
-  const answered = planQuestionReply(args)
+  const answered = panePlansReply(args) ?? planQuestionReply(args)
   if (answered !== undefined) {
     return answered
   }

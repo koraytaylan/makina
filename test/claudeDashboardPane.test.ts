@@ -1,24 +1,24 @@
 import { expect, test } from "bun:test"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
+import { PANE_FIELD_CHARACTERS, PANE_TEXT_CHARACTERS } from "../src/claude/paneFields.ts"
 import {
   encodePaneModel,
   MAX_PANE_ROWS,
   MAX_PANE_TASK_ROWS,
-  PANE_FIELD_CHARACTERS,
   PANE_TASK_STATUSES,
-  PANE_TEXT_CHARACTERS,
   type PaneModel,
   type PaneTally,
   parsePaneModel,
 } from "../src/claude/paneModel.ts"
+import { panePlanDigest } from "../src/claude/panePlans.ts"
 import { MAX_RUN_EVENTS } from "../src/claude/runEvents.ts"
-import { SUMMARY_ARGUMENT_HINT, SUMMARY_COMMAND_NAME } from "../src/commandText.ts"
 import type { DashboardTask } from "../src/dashboardTypes.ts"
 import {
   dashboardTask,
   modelJsonWith,
   numberedPlan,
+  paneHead,
   planFixture,
 } from "./claudeDashboardPaneFixtures.ts"
 
@@ -26,8 +26,6 @@ import {
 const LONG_TEXT_LENGTH = 400
 /** How many plans the quote-heavy encoding test builds, past the row cap. */
 const QUOTED_PLAN_COUNT = 12
-/** The run row of the 90 second run the test fixes: its run time reads as the summary words it. */
-const RUN_ROW = "0001-add-widget; run running; progress 0/1 tasks; elapsed 1m 30s"
 /** A row count the reply tests send as a non-string row. */
 const NOT_A_ROW = 7
 /** Tasks past the task row cap the overflow test builds. */
@@ -53,44 +51,34 @@ test("an empty checkout's model names the missing plans and has no other row", (
     header: "idle; no run is live; 0 plans.",
     state: "idle",
     tally: NO_TASKS,
-    runs: { rows: [] },
     planning: { rows: [] },
     tasks: { rows: [] },
-    plans: { rows: [], empty: "No Makina plans in this checkout yet." },
+    plans: {
+      total: 0,
+      digest: panePlanDigest([]),
+      rows: [],
+      empty: "No Makina plans in this checkout yet.",
+    },
     events: { rows: [] },
   })
 })
 
-test("a plan with no live run gets a plan row, no run row and no task row, and is not active", () => {
+test("a plan with no live run gets a plan row and no task row, and is not active", () => {
   const model = dashboardPaneModel([planFixture({ tasks: [dashboardTask()] })])
   expect(model.header).toBe("idle; no run is live; 1 plan.")
   expect(model.plans.rows).toEqual([
-    "0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
+    {
+      state: "waiting",
+      slug: "0001-add-widget",
+      title: "Add widget",
+      status: "Pending",
+      progress: "0/1 tasks",
+    },
   ])
   expect(model.plans.empty).toBeUndefined()
-  expect(model.runs).toEqual({ rows: [] })
   expect(model.tasks).toEqual({ rows: [] })
   expect(model.tally).toEqual(NO_TASKS)
   expect(model.state).toBe("idle")
-})
-
-test("a live run gets a run row with its state, progress and run time, and the model runs", () => {
-  const model = dashboardPaneModel([
-    planFixture({ execution: "running", elapsedMs: 90_000 }),
-    numberedPlan(2),
-  ])
-  expect(model.header).toBe("1 run live; 2 plans.")
-  expect(model.runs.rows).toEqual([RUN_ROW])
-  expect(model.state).toBe("running")
-})
-
-test("rows past the row cap are counted in the overflow line, not drawn", () => {
-  const plans = Array.from({ length: MAX_PANE_ROWS + 1 }, (_, index) => numberedPlan(index + 1))
-  const model = dashboardPaneModel(plans)
-  expect(model.plans.rows).toHaveLength(MAX_PANE_ROWS)
-  expect(model.plans.overflow).toBe(
-    `1 plan not shown; /${SUMMARY_COMMAND_NAME} ${SUMMARY_ARGUMENT_HINT} lists them as text.`,
-  )
 })
 
 test("a live run's tasks are rows with their stage, run time and spend, running first, and a gated packet is left out", () => {
@@ -187,8 +175,8 @@ test("every row is one bounded line, however long or multi-line its title is", (
   const model = dashboardPaneModel([
     planFixture({ title, execution: "running", tasks: [dashboardTask({ id, title })] }),
   ])
-  const rows = [...model.plans.rows, ...model.runs.rows, model.tasks.rows[0].title]
-  for (const row of rows) {
+  const [plan] = model.plans.rows
+  for (const row of [plan.title ?? "", model.tasks.rows[0].title]) {
     expect(row).not.toContain("\n")
     expect(row.length).toBeLessThanOrEqual(PANE_TEXT_CHARACTERS)
   }
@@ -217,10 +205,10 @@ test("a model at every row limit whose text is all quotes still fits the bridge 
   const model = heaviestModel('"'.repeat(LONG_TEXT_LENGTH))
   const encoded = encodePaneModel(model)
   expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
-  expect(parsePaneModel(encoded)).toEqual(model)
+  expect(parsePaneModel(encoded)).toEqual(paneHead(model))
   expect(model.events.rows).toEqual([])
   expect(model.events.overflow).toBe(`+${MAX_RUN_EVENTS} more`)
-  expect(model.runs.rows.length).toBeGreaterThan(0)
+  expect(model.planning.rows.length).toBeGreaterThan(0)
 })
 
 test("a lone surrogate in any text is made well formed, so the model still fits the bridge reply cap", () => {
@@ -229,7 +217,7 @@ test("a lone surrogate in any text is made well formed, so the model still fits 
   expect(encoded.length).toBeLessThanOrEqual(MAX_COMMAND_TEXT_CHARS)
   // JSON escapes a lone surrogate as six characters, so an escape means a row was not made well formed.
   expect(encoded).not.toContain("\\ud800")
-  expect(parsePaneModel(encoded)).toEqual(model)
+  expect(parsePaneModel(encoded)).toEqual(paneHead(model))
 })
 
 test("a model under the reply cap keeps every row it was given", () => {
@@ -247,7 +235,7 @@ test("a pane model survives encoding and parsing unchanged", () => {
     [planFixture({ execution: "running", elapsedMs: 5000, tasks: [dashboardTask()] })],
     { planning: { phase: "discovering" }, events: ["started"] },
   )
-  expect(parsePaneModel(encodePaneModel(model))).toEqual(model)
+  expect(parsePaneModel(encodePaneModel(model))).toEqual(paneHead(model))
 })
 
 test("a reply that is not a pane model is refused, whatever its shape", () => {
@@ -263,12 +251,11 @@ test("a reply that is not a pane model is refused, whatever its shape", () => {
     withField("header", overlong),
     withField("active", "yes"),
     withField("extra", true),
-    withField("plans", { rows: tooMany }),
-    withField("plans", { rows: [overlong] }),
-    withField("runs", { rows: [NOT_A_ROW] }),
-    withField("plans", { rows: [], empty: overlong }),
-    withField("plans", { rows: [], empty: NOT_A_ROW }),
-    withField("plans", { rows: [], overflow: overlong }),
+    withField("runs", { rows: [] }),
+    withField("planning", { rows: tooMany }),
+    withField("planning", { rows: [overlong] }),
+    withField("planning", { rows: [NOT_A_ROW] }),
+    withField("planning", { rows: [], empty: "none" }),
     withField("events", { rows: [], overflow: NOT_A_ROW }),
     withField("planning", { rows: [], note: "x" }),
     withField("planning", "rows"),
@@ -288,7 +275,7 @@ test("a reply that is not a pane model is refused, whatever its shape", () => {
     withField("tally", { ...NO_TASKS, done: 1.5 }),
     withField("tally", { todo: 0 }),
     withField("tally", { ...NO_TASKS, paused: 0 }),
-    JSON.stringify({ header: "h", plans: { rows: [] }, runs: { rows: [] } }),
+    JSON.stringify({ header: "h", planning: { rows: [] } }),
   ]
   for (const text of refused) {
     expect(parsePaneModel(text)).toBeUndefined()

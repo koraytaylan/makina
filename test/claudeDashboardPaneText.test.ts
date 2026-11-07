@@ -1,7 +1,7 @@
 /** The pane's line cuts and its header while the conversation's planning works. */
 import { expect, test } from "bun:test"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
-import { PANE_TEXT_CHARACTERS } from "../src/claude/paneModel.ts"
+import { PANE_TEXT_CHARACTERS } from "../src/claude/paneFields.ts"
 import { dashboardTask, numberedPlan, planFixture } from "./claudeDashboardPaneFixtures.ts"
 
 /** The length of the over-long title the cut test builds. */

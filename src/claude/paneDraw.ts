@@ -166,6 +166,11 @@ function truncate(text: string, width: number): string {
   return `${codePointPrefix(text, room - ELLIPSIS.length)}${ELLIPSIS}`
 }
 
+/** The parts of `parts` a row has, joined as one detail. */
+function detailOf(parts: readonly (string | undefined)[]): string {
+  return parts.filter((part) => part !== undefined).join(" · ")
+}
+
 /** The tasks of `rows` whose status is one of `statuses`, in their order. */
 function tasksWith(rows: readonly PaneTask[], statuses: readonly PaneTaskStatus[]): PaneTask[] {
   return rows.filter((task) => task.scope === undefined && statuses.includes(task.status))
@@ -252,6 +257,7 @@ function progressBar(tally: PaneTally, width: number): BarSegment[] {
 
 export type { BarSegment, StatusStyle, TaskRowKind, TrackCell }
 export {
+  detailOf,
   EMPTY_CELL,
   FILLED_CELL,
   PENDING_TRACK_CELL,

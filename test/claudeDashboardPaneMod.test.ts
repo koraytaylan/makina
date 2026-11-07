@@ -1,29 +1,41 @@
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import { BAND_REQUEST_ARGUMENT } from "../src/claude/bandModel.ts"
-import { BRIDGE_COMMAND_TOOL } from "../src/claude/bridgeProtocol.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
 import { applyRequest, MOD_HANDLER } from "../src/claude/modBridge.ts"
 import { openTaskAgent, refreshOpenPane } from "../src/claude/modPane.ts"
 import { refreshTick } from "../src/claude/modStatus.ts"
-import type { ModHookContext, ModUiRender } from "../src/claude/modTypes.js"
 import { SPINNER } from "../src/claude/paneDraw.ts"
 import { encodePaneModel, PANE_ID, PANE_REQUEST_ARGUMENT } from "../src/claude/paneModel.ts"
+import { panePlansRequest } from "../src/claude/panePlanModel.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { captureMod, modContext, passThrough } from "./claudeBridgeHarness.ts"
-import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
+import { captureMod } from "./claudeBridgeHarness.ts"
+import {
+  dashboardTask,
+  drawPane,
+  engineRequests,
+  forgetPaneHolder,
+  mcpText,
+  paneContext,
+  paneReplies,
+  planFixture,
+} from "./claudeDashboardPaneFixtures.ts"
 import { answeringHello } from "./claudeMcpHarness.ts"
-import { drawnText, RECORDING_ELEMENTS } from "./claudeModUiHarness.ts"
+import { drawnText } from "./claudeModUiHarness.ts"
 
-/** What the pane draws for one plan with no live run: the idle header and summary line, the plan section and its row, and the footer. */
+/** What the pane draws for one plan with no live run: the idle header and summary line, the plan section and its table row, and the footer. */
 const DRAWN_ONE_PLAN_TEXT = [
   "⬢ Makina",
   "○ idle",
   "idle; no run is live; 1 plan.",
   "PLANS ",
   "1",
-  "· 0001-add-widget (Add widget): Pending; run not started; progress 0/1 tasks",
+  "○ ",
+  "0001-add-widget",
+  " Add widget",
+  "Pending",
+  "  0/1 tasks",
   FOOTER_TEXT,
 ]
 
@@ -34,48 +46,7 @@ const PERSISTENT_FAILURE_TICKS = 10
 const LINES_AFTER_REPEATED_FAILURE = 1
 const LINES_AFTER_REARMED_FAILURE = 2
 
-/** The MCP result an engine answer travels as: its JSON as the one text block. */
-function mcpText(value: unknown): unknown {
-  return { content: [{ type: "text", text: JSON.stringify(value) }] }
-}
-
-/**
- * A mod context with a placed pane; `logs` keeps its debug lines and `transcript` its transcript
- * lines. The test sets the engine.
- */
-function paneContext() {
-  const { ctx } = modContext("/unused-plugin-root", () => Promise.reject(new Error("no engine")))
-  const logs: string[] = []
-  const transcript: string[] = []
-  ctx.ui.log = (text, options) => {
-    if (options.to === "debug") {
-      logs.push(text)
-    } else {
-      transcript.push(text)
-    }
-  }
-  ctx.ui.panes = () => Promise.resolve([{ id: PANE_ID, isPlaced: true }])
-  ctx.ui.resolve = () => RECORDING_ELEMENTS
-  return { ctx, logs, transcript }
-}
-
-/** Draws the dashboard pane through its registered render hook, with the render input's props when given. */
-function drawPane(
-  hooks: Map<string, unknown>,
-  ctx: ModHookContext,
-  props?: Record<string, unknown>,
-): Promise<unknown> {
-  const draw = hooks.get("ui.render:Pane") as (
-    ctx: ModHookContext,
-    e: ModUiRender,
-    next: typeof passThrough,
-  ) => Promise<unknown>
-  return draw(
-    ctx,
-    { surface: "terminal", component: "Pane", requestId: PANE_ID, props },
-    passThrough,
-  )
-}
+beforeEach(forgetPaneHolder)
 
 test("a pane whose engine read fails shows the unreadable line and logs only the generic line to debug, never the request command", async () => {
   const hooks = captureMod()
@@ -109,11 +80,7 @@ test("a pane the engine refuses shows the unreadable line, and its refusal names
 test("a pane whose listing fails stops drawing the model it had, and shows the unreadable line", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
-  ctx.mcp.call = answeringHello(() =>
-    Promise.resolve(
-      mcpText({ ok: true, text: encodePaneModel(dashboardPaneModel([planFixture()])) }),
-    ),
-  )
+  engineRequests(ctx, paneReplies(dashboardPaneModel([planFixture()])))
   await refreshOpenPane(ctx, new AbortController().signal)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
   ctx.ui.panes = () => Promise.reject(new Error("panes down"))
@@ -123,20 +90,6 @@ test("a pane whose listing fails stops drawing the model it had, and shows the u
   ])
 })
 
-/** The request the mod sends for each pane or band read, in the order a redraw makes them. */
-function engineRequests(ctx: ModHookContext, replies: Record<string, unknown>) {
-  const requests: string[] = []
-  ctx.mcp.call = answeringHello((_server, tool, args) => {
-    if (tool !== BRIDGE_COMMAND_TOOL) {
-      return Promise.reject(new Error(`unexpected tool ${tool}`))
-    }
-    const argument = String(args.args)
-    requests.push(argument)
-    return Promise.resolve(mcpText(replies[argument]))
-  })
-  return requests
-}
-
 test("a ui.refresh request re-reads the pane and the band once and invalidates the render hook once", async () => {
   const hooks = captureMod()
   const { ctx } = paneContext()
@@ -144,11 +97,9 @@ test("a ui.refresh request re-reads the pane and the band once and invalidates t
   ctx.ui.invalidate = () => {
     invalidations += 1
   }
+  const model = dashboardPaneModel([planFixture()])
   const requests = engineRequests(ctx, {
-    [PANE_REQUEST_ARGUMENT]: {
-      ok: true,
-      text: encodePaneModel(dashboardPaneModel([planFixture()])),
-    },
+    ...paneReplies(model),
     [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
   })
   const outcome = await applyRequest(
@@ -157,7 +108,11 @@ test("a ui.refresh request re-reads the pane and the band once and invalidates t
     new AbortController().signal,
   )
   expect(outcome).toEqual({ handledBy: MOD_HANDLER, outcome: "refresh-acknowledged" })
-  expect(requests).toEqual([PANE_REQUEST_ARGUMENT, BAND_REQUEST_ARGUMENT])
+  expect(requests).toEqual([
+    PANE_REQUEST_ARGUMENT,
+    panePlansRequest(model.plans.digest, 0),
+    BAND_REQUEST_ARGUMENT,
+  ])
   expect(invalidations).toBe(1)
   expect(drawnText(await drawPane(hooks, ctx))).toEqual(DRAWN_ONE_PLAN_TEXT)
 })
@@ -227,7 +182,7 @@ test("each refresh tick moves an active pane's spinner one frame, and the hook l
   const { ctx } = paneContext()
   const running = planFixture({ execution: "running", tasks: [dashboardTask()] })
   engineRequests(ctx, {
-    [PANE_REQUEST_ARGUMENT]: { ok: true, text: encodePaneModel(dashboardPaneModel([running])) },
+    ...paneReplies(dashboardPaneModel([running])),
     [BAND_REQUEST_ARGUMENT]: { ok: true, text: "null" },
   })
   const { signal } = new AbortController()

@@ -1,0 +1,53 @@
+/**
+ * The bounds of the dashboard pane's wire and the guards that hold a parsed value to them, shared by
+ * the pane model and its plan rows. Pure, so the mod can load them.
+ */
+
+/**
+ * Most characters one line of the pane keeps, the header and a task title included. The pane text is
+ * well formed before it is encoded, so a lone surrogate cannot expand to six characters under JSON.
+ */
+const PANE_TEXT_CHARACTERS = 160
+
+/** Most characters of a row's short fields: a task's id, stage and model, a plan's status and progress, and their clocks and token totals. */
+const PANE_FIELD_CHARACTERS = 32
+
+/** The hex characters of a plan index's digest. */
+const PANE_DIGEST_CHARACTERS = 16
+const PANE_DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${PANE_DIGEST_CHARACTERS}}$`, "u")
+
+/** Whether a value is one line of pane text the model may carry. */
+function isPaneText(value: unknown): value is string {
+  return typeof value === "string" && value.length <= PANE_TEXT_CHARACTERS
+}
+
+/** Whether a value is absent or a short field within its bound. */
+function isOptionalField(value: unknown): value is string | undefined {
+  return value === undefined || (typeof value === "string" && value.length <= PANE_FIELD_CHARACTERS)
+}
+
+/** Whether a value is absent or one line of pane text. */
+function isOptionalText(value: unknown): value is string | undefined {
+  return value === undefined || isPaneText(value)
+}
+
+/** Whether every own key of a record is one of `keys`, so a misspelled key is refused. */
+function hasOnlyKeys(value: Record<string, unknown>, keys: ReadonlySet<string>): boolean {
+  return Object.keys(value).every((key) => keys.has(key))
+}
+
+/** Whether a value is a digest as the engine spells one. */
+function isPaneDigest(value: unknown): value is string {
+  return typeof value === "string" && PANE_DIGEST_PATTERN.test(value)
+}
+
+export {
+  hasOnlyKeys,
+  isOptionalField,
+  isOptionalText,
+  isPaneDigest,
+  isPaneText,
+  PANE_DIGEST_CHARACTERS,
+  PANE_FIELD_CHARACTERS,
+  PANE_TEXT_CHARACTERS,
+}

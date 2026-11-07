@@ -12,6 +12,12 @@ import { ignoreRejection } from "../noop.ts"
 import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import { DEFAULT_PANE_COLUMNS, dashboardPaneTree, type PaneState } from "./dashboardPaneView.tsx"
 import { reportedText } from "./modLoopDelivery.ts"
+import {
+  type HeldPlans,
+  NO_HELD_PLANS,
+  PANE_DATA_UNREADABLE_TEXT,
+  readPlanRows,
+} from "./modPanePlans.ts"
 import { drawSettingsPane, settingsCommandReply } from "./modSettings.ts"
 import { engineCommandOutcome, logDebug, toastText } from "./modSupport.ts"
 import type { ModHookContext, ModOn, ModUiRender } from "./modTypes.js"
@@ -19,14 +25,19 @@ import {
   PANE_ID,
   PANE_REQUEST_ARGUMENT,
   PANE_TITLE,
+  type PaneModel,
   type PaneTask,
   parsePaneModel,
 } from "./paneModel.ts"
 import { progressBandHolder } from "./progressBandHook.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
-/** Registry name of the pane state the dashboard render hook draws, shared by the command and the refresh tick. */
-const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPane"
+/**
+ * Registry name of the pane state the dashboard render hook draws, shared by the command and the
+ * refresh tick. A holder of an earlier shape stays behind under its own name across a plugin reload,
+ * so this name changes with the holder's or the model's shape.
+ */
+const DASHBOARD_PANE_REGISTRY_NAME = "claudeDashboardPaneState"
 
 /** The line /makina answers once the dashboard pane is drawn. */
 const DASHBOARD_PANE_OPENED_TEXT = `${PANE_TITLE} dashboard pane is open.`
@@ -40,16 +51,25 @@ const PANE_REFRESH_FAILED_TEXT = "the dashboard pane could not be refreshed"
 /** What a failure line calls the pane's internal request, in place of the request command's name. */
 const PANE_REQUEST_LABEL = "the dashboard request"
 
+/** What one read of the engine's pane came to: the model to draw and the plan rows it holds. */
+interface PaneRead {
+  readonly model: PaneModel
+  readonly plans: HeldPlans
+}
+
 /**
  * The pane state holder: the registry keeps it across reloads, so a reloaded module still draws the pane.
  * `failure` is the text of the last failure the pane logged, cleared by a success, so a run of identical
  * failures on the refresh tick writes one debug line. `frame` counts refresh ticks, and picks the
- * spinner frame the pane draws.
+ * spinner frame the pane draws. `plans` holds the plan rows last read whole, and `reading` numbers the
+ * reads, so a read a newer one overtook changes nothing.
  */
 interface PaneHolder {
   state: PaneState
   failure: string | undefined
   frame: number
+  plans: HeldPlans
+  reading: number
 }
 
 /** The shared pane state the render hook draws and the command and refresh tick fill. */
@@ -60,33 +80,59 @@ function paneHolder(): PaneHolder {
       state: undefined,
       failure: undefined,
       frame: 0,
+      plans: NO_HELD_PLANS,
+      reading: 0,
     }),
   )
+}
+
+/** The debug line of a failed read; its detail never shows the internal request command. */
+function readFailure(detail: string): string {
+  return `${PANE_REFRESH_FAILED_TEXT}: ${detail.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)}`
+}
+
+/** Reads the engine's pane model and any plan rows it changed, or says why it could not be read. */
+async function readPaneModel($: ModHookContext, held: HeldPlans): Promise<PaneRead | string> {
+  const request = (args: string) => engineCommandOutcome($, MOD_REQUEST_COMMAND_NAME, args)
+  try {
+    const outcome = await request(PANE_REQUEST_ARGUMENT)
+    if (!outcome.ok) {
+      return readFailure(outcome.text)
+    }
+    const model = parsePaneModel(outcome.text)
+    if (model === undefined) {
+      return readFailure(PANE_DATA_UNREADABLE_TEXT)
+    }
+    const plans = await readPlanRows(request, model.plans, held)
+    if (typeof plans === "string") {
+      return readFailure(plans)
+    }
+    return { model: { ...model, plans: { ...model.plans, rows: plans.rows } }, plans }
+  } catch {
+    return PANE_REFRESH_FAILED_TEXT
+  }
 }
 
 /**
  * Reads the engine's pane model into the pane state and returns why it could not be read, or undefined
  * once it was. A refused, failed or unreadable reply shows the unavailable line, so a stale model is
- * never drawn as current, and its detail never shows the internal request command.
+ * never drawn as current. A read that a newer one overtook leaves the pane to it.
  */
 async function readDashboardPane($: ModHookContext): Promise<string | undefined> {
-  try {
-    const outcome = await engineCommandOutcome($, MOD_REQUEST_COMMAND_NAME, PANE_REQUEST_ARGUMENT)
-    if (!outcome.ok) {
-      paneHolder().state = PANE_UNREADABLE_TEXT
-      return `${PANE_REFRESH_FAILED_TEXT}: ${outcome.text.replaceAll(commandLabel(MOD_REQUEST_COMMAND_NAME), PANE_REQUEST_LABEL)}`
-    }
-    const model = parsePaneModel(outcome.text)
-    if (model === undefined) {
-      paneHolder().state = PANE_UNREADABLE_TEXT
-      return `${PANE_REFRESH_FAILED_TEXT}: Claude Code sent dashboard data that cannot be read`
-    }
-    paneHolder().state = model
+  const holder = paneHolder()
+  holder.reading += 1
+  const { reading } = holder
+  const read = await readPaneModel($, holder.plans)
+  if (holder.reading !== reading) {
     return undefined
-  } catch {
-    paneHolder().state = PANE_UNREADABLE_TEXT
-    return PANE_REFRESH_FAILED_TEXT
   }
+  if (typeof read === "string") {
+    holder.state = PANE_UNREADABLE_TEXT
+    return read
+  }
+  holder.plans = read.plans
+  holder.state = read.model
+  return undefined
 }
 
 /** Refreshes the pane's model; a failure is logged once per run of identical failures, and a success clears the run. */
@@ -241,6 +287,7 @@ function registerDashboardPane(on: ModOn): void {
 export {
   advancePaneSpinner,
   DASHBOARD_PANE_OPENED_TEXT,
+  DASHBOARD_PANE_REGISTRY_NAME,
   openDashboardPane,
   openTaskAgent,
   PANE_UNREADABLE_TEXT,

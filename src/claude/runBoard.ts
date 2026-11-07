@@ -14,7 +14,8 @@ import type { TaskStageEvent } from "../factoryTypes.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import type { RoleTaskRef } from "../sessionShapes.ts"
 import { REPAIR_CARD, RUN_CARD_IDS } from "../taskStages.ts"
-import { PANE_TEXT_CHARACTERS, type PaneTaskStatus } from "./paneModel.ts"
+import { PANE_TEXT_CHARACTERS } from "./paneFields.ts"
+import type { PaneTaskStatus } from "./paneModel.ts"
 
 /** How many tasks the board remembers; the task least recently heard of is dropped first. */
 const MAX_BOARD_ENTRIES = 256
