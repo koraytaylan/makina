@@ -52,6 +52,37 @@ test("spawns at the host's limit wait in the order they came and start as slots 
   expect(last.prompts).toEqual(["third"])
 })
 
+test("a role whose start checks finish later keeps its place ahead of a role that came after it", async () => {
+  const { promise: secondChecked, resolve: finishSecondChecks } = Promise.withResolvers<void>()
+  let checks = 0
+  const h = await harness({
+    ceiling: 1,
+    timing: { admissionWindowMs: 5 },
+    // The second role's start checks are the slow ones, so the third finishes first.
+    checkStart: () => {
+      checks += 1
+      return (checks === 2 && secondChecked) || Promise.resolve()
+    },
+  })
+  const first = await agentRole(h)
+  const second = await agentRole(h)
+  const third = await agentRole(h)
+  const agent = await promptedAgent(h, first)
+  await h.api.prompt({ [SESSION_ID_FIELD]: second, text: "second", id: "msg_2" })
+  await h.api.prompt({ [SESSION_ID_FIELD]: third, text: "third", id: "msg_3" })
+  await Bun.sleep(SETTLE_MS)
+  h.mod.endTurn(agent.id, { text: "done" })
+  await Bun.sleep(SETTLE_MS)
+  // The free slot waits for the role that came first rather than going to the third.
+  expect(h.mod.agents).toHaveLength(1)
+  finishSecondChecks()
+  const next = await spawnedAgent(h, 2)
+  expect(next.prompts).toEqual(["second"])
+  h.mod.endTurn(next.id, { text: "done" })
+  const last = await spawnedAgent(h, THIRD_AGENT)
+  expect(last.prompts).toEqual(["third"])
+})
+
 test("a turn that waits for a slot past the bound fails as undelivered, naming the limit", async () => {
   const h = await harness({
     ceiling: 1,

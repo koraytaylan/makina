@@ -9,6 +9,7 @@ import { rm } from "node:fs/promises"
 import { roleSpawnDescription } from "../../claude-guard/hooks/guardSupport.ts"
 import { PRODUCT_NAME } from "../commandText.ts"
 import { failAfterCleanup } from "../dispose.ts"
+import { noop } from "../noop.ts"
 import { abortableDelay } from "../pluginLifetime.ts"
 import { REPEAT, repeatSequentially } from "../sequential.ts"
 import {
@@ -149,31 +150,46 @@ async function launchAgent(
 ): Promise<void> {
   const { options } = state
   const { role, turn } = start
-  const credential = options.credentials.add(role.sessionId)
-  const prepared = await prepareRoleAgent(options, { ...start, credential }, signal).catch(
-    (error: unknown) => {
-      options.credentials.remove(role.sessionId)
-      throw error
-    },
-  )
-  const { agent } = prepared
-  role.agent = agent
-  state.started.add(role)
-  await withPromptFile(state, start, agent, async (promptFile) => {
-    const request: RoleSpawnRequest = {
-      kind: "role.spawn",
-      admissionId: turn.id,
-      type: await registerType(state, agent),
-      description: roleSpawnDescription(role.title, role.sessionId),
-      promptFile,
-      ceiling: options.ceiling,
-    }
-    const answer = await state.spawnInOrder(() => spawnWhenFree(state, request, signal))
-    if (answer.outcome !== "spawned") {
-      throw refusal(`the host did not start a role's agent: ${answerReason(answer)}`)
-    }
-    await adoptAgent(state, start, answer, prepared.rulesDigest)
-  })
+  // The place in line is taken on arrival, before the start checks, so a role whose checks
+  // finish sooner never takes a slot ahead of one that came earlier.
+  const {
+    promise: requested,
+    resolve: request,
+    reject: withdraw,
+  } = Promise.withResolvers<RoleSpawnRequest>()
+  const spawned = state.spawnInOrder(async () => spawnWhenFree(state, await requested, signal))
+  // A launch that fails before its request withdraws it; the failure is its own, thrown below.
+  spawned.catch(noop)
+  try {
+    const credential = options.credentials.add(role.sessionId)
+    const prepared = await prepareRoleAgent(options, { ...start, credential }, signal).catch(
+      (error: unknown) => {
+        options.credentials.remove(role.sessionId)
+        throw error
+      },
+    )
+    const { agent } = prepared
+    role.agent = agent
+    state.started.add(role)
+    await withPromptFile(state, start, agent, async (promptFile) => {
+      request({
+        kind: "role.spawn",
+        admissionId: turn.id,
+        type: await registerType(state, agent),
+        description: roleSpawnDescription(role.title, role.sessionId),
+        promptFile,
+        ceiling: options.ceiling,
+      })
+      const answer = await spawned
+      if (answer.outcome !== "spawned") {
+        throw refusal(`the host did not start a role's agent: ${answerReason(answer)}`)
+      }
+      await adoptAgent(state, start, answer, prepared.rulesDigest)
+    })
+  } finally {
+    // Settling a request already made does nothing; an unmade one frees the place for the next role.
+    withdraw(new Error("the role's launch ended before it asked for a slot"))
+  }
 }
 
 /** Delivers a later turn to a role's agent. */
