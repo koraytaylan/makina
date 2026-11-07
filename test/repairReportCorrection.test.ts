@@ -1,6 +1,6 @@
 /** Architect repair report format corrections: one lossless correction that never fabricates evidence. */
 import { afterEach, expect, test } from "bun:test"
-import { completeReport } from "./developerReport.ts"
+import { completeReport, failedReport } from "./developerReport.ts"
 import {
   closeRepairFixtures,
   EXPECTED_ROLE_TURNS,
@@ -177,4 +177,82 @@ test("an architect format correction may serialize attempted records without fab
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
   expect(result.error).toContain("Repair attempt did not complete")
+})
+
+test("an architect turn that ends mid-work with no report continues its repair in the same session", async () => {
+  const h = await fixture()
+  let turns = 0
+  h.setWorker((role, text) => {
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    turns += 1
+    if (turns === 1) {
+      return Promise.resolve("Let me experiment with the post-stall lift next.")
+    }
+    expect(text).toContain("Your turn ended without the required report")
+    expect(text).not.toContain("Format correction only")
+    return Promise.resolve(completeReport("Recovered baseline"))
+  })
+  await h.invoke()
+  expect(JSON.parse((await h.feedback()).content).ok).toBe(true)
+  expect(turns).toBe(2)
+  expect(h.prompt.mock.calls.filter(([input]) => input.sessionID === "repair-role-1")).toHaveLength(
+    2,
+  )
+})
+
+test("a blocked status is corrected to FAILED, so the repair takes another architect pass, not an invalid end", async () => {
+  const h = await fixture()
+  const blocked = {
+    ...JSON.parse(failedReport("spin gate red", ["swept"], ["spin 0.39 turns"])),
+    status: "blocked",
+  }
+  let turns = 0
+  h.setWorker((role, text) => {
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    turns += 1
+    if (turns === 1) {
+      return Promise.resolve(JSON.stringify(blocked))
+    }
+    if (turns === 2) {
+      expect(text).toContain("write any other status, such as blocked or partial, as FAILED")
+      return Promise.resolve(JSON.stringify({ ...blocked, status: "FAILED" }))
+    }
+    return Promise.resolve(completeReport("Recovered baseline"))
+  })
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(true)
+  // The blocked pass, its format correction, then the fresh architect's completion.
+  const BlockedThenCorrectedThenFresh = 3
+  expect(turns).toBe(BlockedThenCorrectedThenFresh)
+})
+
+test("a format correction can never turn a blocked status into a completion", async () => {
+  const h = await fixture()
+  const blocked = {
+    ...JSON.parse(failedReport("spin gate red", ["swept"], ["spin 0.39 turns"])),
+    status: "blocked",
+  }
+  let turns = 0
+  h.setWorker((role) => {
+    if (role === "reviewer") {
+      return Promise.resolve(ACCEPT_REPAIR)
+    }
+    turns += 1
+    if (turns === 1) {
+      return Promise.resolve(JSON.stringify(blocked))
+    }
+    return Promise.resolve(
+      JSON.stringify({ ...blocked, status: "COMPLETE", reason: "", failed: [] }),
+    )
+  })
+  await h.invoke()
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("Invalid repair report")
+  expect(turns).toBe(2)
 })

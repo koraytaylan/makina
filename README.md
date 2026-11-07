@@ -735,6 +735,10 @@ a step Claude Code does not have, since the host alone advances its repairs.
 Every repair still requires a fresh independent review architect and is bounded by
 `integration_review_iterations`; an unclosed repair reports a concrete blocker,
 never a fabricated success or an endless retry loop.
+A repair architect whose turn ends with no report at all continues its repair once
+in the same session; a report with any status other than `COMPLETE` or `FAILED`
+(such as `blocked`) is corrected to `FAILED` and returns to a fresh architect, while
+a report still malformed after its single format correction ends the repair.
 On Claude Code a repair role session that is lost, stays silent or loses its provider
 connection restarts its stage in a fresh session without spending a pass, up to
 three restarts per repair; on OpenCode it returns to the repair architect as a

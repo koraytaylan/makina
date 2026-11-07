@@ -13,6 +13,10 @@ import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import type { PromptOptions } from "./sessions.ts"
 import type { Gate } from "./types.ts"
 
+/** The prompt that resumes an architect whose turn ended with no report at all. */
+const UNFINISHED_REPAIR_TURN =
+  "Your turn ended without the required report, so this repair pass is not finished. Continue the repair in this session with your tools, then end your turn with the report."
+
 /** A repair worker's role: the architect repairs, the reviewer independently reviews. */
 type RepairWorkerRole = Exclude<RepairRole, "orchestrator">
 
@@ -93,26 +97,36 @@ async function correctRepairReport(
   reply: string,
   signal: AbortSignal,
 ): Promise<string> {
-  const issue = reportFormatIssue(role, reply)
+  let report = reply
+  if (role === "architect" && !reply.includes("{")) {
+    // A turn that ended mid-work states no report to reformat, so the repair continues first.
+    report = await promptAndExtract(
+      context.deps.api,
+      id,
+      `${UNFINISHED_REPAIR_TURN}\n\n${roleContract(role)}`,
+      { ...context.turns, signal, attachments: undefined },
+    )
+  }
+  const issue = reportFormatIssue(role, report)
   if (!issue) {
-    return reply
+    return report
   }
   const before = await hostRepairSnapshot(context.checkout)
   const corrected = await promptAndExtract(
     context.deps.api,
     id,
-    `Format correction only, not another repair or review: ${issue}\nUse only evidence already collected in this session; do not inspect files, call tools, run proofs, edit, recover, or repeat the audit. Return the same decision and evidence in the required schema; never turn a failed proof into an expected failure. Preserve all existing fields and never add a decision field (status, verdict, blocker) the original lacked. Every attempted entry must be a string; if you embedded a structured proof record there, serialize that object losslessly as a JSON string rather than dropping it. For a missing expectedExitCode field, add it only if that check's own reviewer note already explicitly declares expectedExitCode; command output never declares an expectation. If evidence is missing, report that blocker, never fabricate it.\n\n${roleContract(role)}`,
+    `Format correction only, not another repair or review: ${issue}\nUse only evidence already collected in this session; do not inspect files, call tools, run proofs, edit, recover, or repeat the audit. Return the same decision and evidence in the required schema; never turn a failed proof into an expected failure. A status must be exactly COMPLETE or FAILED: write any other status, such as blocked or partial, as FAILED. Preserve all existing fields and never add a decision field (status, verdict, blocker) the original lacked. Every attempted entry must be a string; if you embedded a structured proof record there, serialize that object losslessly as a JSON string rather than dropping it. For a missing expectedExitCode field, add it only if that check's own reviewer note already explicitly declares expectedExitCode; command output never declares an expectation. If evidence is missing, report that blocker, never fabricate it.\n\n${roleContract(role)}`,
     { ...context.turns, signal, attachments: undefined },
   )
   // A changed repository is the role's fault; only a failed snapshot is the host's.
   if ((await hostRepairSnapshot(context.checkout)) !== before) {
     throw new Error("Report format correction changed the repository")
   }
-  if (role === "reviewer" && !sameReviewEvidence(reply, corrected)) {
-    return reply
+  if (role === "reviewer" && !sameReviewEvidence(report, corrected)) {
+    return report
   }
-  if (role === "architect" && !sameArchitectEvidence(reply, corrected)) {
-    return reply
+  if (role === "architect" && !sameArchitectEvidence(report, corrected)) {
+    return report
   }
   return corrected
 }

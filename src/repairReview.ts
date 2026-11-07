@@ -88,7 +88,8 @@ const FORMAT_ONLY_ARCHITECT_DEFAULTS: Readonly<Record<string, unknown>> = { reas
 
 /**
  * A formatting retry keeps the worker's own decision and evidence: the original must already
- * carry a valid status, every original field survives (attempted objects may only be serialized),
+ * carry a status, which may only be spelled as {@link correctedStatus} gives it, every other
+ * original field survives (attempted objects may only be serialized),
  * and nothing new is added except the empty `reason`/`failed` defaults, so a correction can never
  * fabricate a status, a blocker, or new failure evidence.
  */
@@ -98,10 +99,14 @@ function sameArchitectEvidence(original: string, corrected: string): boolean {
   if (!(before && after)) {
     return false
   }
-  if (before.status !== "COMPLETE" && before.status !== "FAILED") {
+  const status = correctedStatus(before.status)
+  if (status === undefined || after.status !== status) {
     return false
   }
   const preserved = Object.entries(before).every(([key, value]) => {
+    if (key === "status") {
+      return true
+    }
     if (key === "attempted") {
       return sameAttemptedEvidence(value, after[key])
     }
@@ -117,6 +122,22 @@ function sameArchitectEvidence(original: string, corrected: string): boolean {
           isDeepStrictEqual(after[key], FORMAT_ONLY_ARCHITECT_DEFAULTS[key]),
       )
   )
+}
+
+/**
+ * The status a format correction must give a report whose original status is `status`:
+ * that status when valid, `COMPLETE` for another spelling of it, and `FAILED` for any other
+ * word such as `blocked`, since only a completion claim may ever be accepted; undefined when
+ * the original states no status, which a correction may not invent.
+ */
+function correctedStatus(status: unknown): "COMPLETE" | "FAILED" | undefined {
+  if (typeof status !== "string" || status.trim() === "") {
+    return undefined
+  }
+  if (status.trim().toUpperCase() === "COMPLETE") {
+    return "COMPLETE"
+  }
+  return "FAILED"
 }
 
 function sameAttemptedEvidence(before: unknown, after: unknown): boolean {
