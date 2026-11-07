@@ -1,10 +1,17 @@
-import { afterEach } from "bun:test"
 import { execFile } from "node:child_process"
 import { chmod, mkdir, mkdtemp, readdir, rm } from "node:fs/promises"
 import { join, sep } from "node:path"
 import process from "node:process"
 import { buildDirectory, fixtureScratchRoot, removeBuildDirectory } from "../src/execution.ts"
 import { gitOk } from "../src/git.ts"
+
+/**
+ * Every {@link scratchDirectories} list, drained after each test by the preload's
+ * `afterEach` (test/stateIsolation.ts), which runs for every test file. A hook registered
+ * where a shared fixture module calls {@link scratchDirectories} would bind only to the
+ * first test file importing it in a worker, and every later file's fixtures would leak.
+ */
+const scratchLists: string[][] = []
 
 /** A path component naming Git metadata, which no gate ever runs inside. */
 const GIT_METADATA = ".git"
@@ -56,15 +63,19 @@ export async function removeFixtures(roots: readonly string[]): Promise<void> {
   )
 }
 
+/** Remove every fixture a {@link scratchDirectories} factory made during the finished test, with its build directories. */
+export function removeScratchDirectories(): Promise<void> {
+  return removeFixtures(scratchLists.flatMap((directories) => directories.splice(0)))
+}
+
 /**
- * Register an `afterEach` that removes every fixture the returned factory made during
- * the test, with its build directories, and return that factory: each call creates a
- * fresh `prefix`-named directory under the Makina cache, never the system temporary
- * directory. Call it once at a test file's top level; the list is private to that suite.
+ * A factory of fresh `prefix`-named fixture directories under the Makina cache, never
+ * the system temporary directory, each removed after the test that made it. It may be
+ * called at a test file's or a shared fixture module's top level alike.
  */
 export function scratchDirectories(prefix: string): () => Promise<string> {
   const directories: string[] = []
-  afterEach(() => removeFixtures(directories.splice(0)))
+  scratchLists.push(directories)
   return scratchInto(directories, prefix)
 }
 

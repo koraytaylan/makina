@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { appendFile, chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises"
-import { basename, join } from "node:path"
+import { join } from "node:path"
 import { gitOk } from "../src/git.ts"
 import { checkoutOnlyShellScope, checkoutOnlyVariables } from "../src/roleCheckoutOnly.ts"
 import { type Confinement, roleConfinement } from "../src/roleConfinement.ts"
@@ -188,8 +188,8 @@ test("a signing checkout keeps exactly what signing needs, and a non-signing one
   const root = await realpath(await scratch())
   await initTestRepository(root)
   const confinement = await roleConfinement(root)
-  const gnupg = join(root, "..", `${basename(root)}-gnupg`)
-  await mkdir(gnupg, { recursive: true })
+  // A scratch directory of its own, outside the checkout and removed with the other fixtures.
+  const gnupg = await realpath(await scratch())
   const variables = { ...homeVariables(root, ""), ...Object.fromEntries([["GNUPGHOME", gnupg]]) }
   expect((await checkoutOnlyShellScope(confinement, variables)).writable).not.toContain(gnupg)
   await gitOk(root, ["config", "commit.gpgsign", "true"])

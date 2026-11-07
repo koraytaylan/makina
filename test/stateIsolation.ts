@@ -2,12 +2,15 @@
  * Test preload: every test process keeps its host state (attempt records, planning
  * records, locks) in a private scratch state home under the task cache, never in the
  * developer's own state. Stale homes from earlier processes are pruned at start, since
- * bun test workers do not reliably run exit hooks.
+ * bun test workers do not reliably run exit hooks. A preload hook runs after every test of
+ * every file, so it removes the scratch fixtures each test created.
  */
+import { afterEach } from "bun:test"
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 import { taskScratchRoot } from "../src/execution.ts"
+import { removeScratchDirectories } from "./execution.ts"
 
 const SECONDS_PER_MINUTE = 60
 const MILLISECONDS_PER_SECOND = 1000
@@ -41,3 +44,5 @@ Bun.env.GIT_CONFIG_KEY_3 = "user.name"
 Bun.env.GIT_CONFIG_VALUE_3 = "Makina Test"
 Bun.env.GIT_CONFIG_KEY_4 = "user.email"
 Bun.env.GIT_CONFIG_VALUE_4 = "test@example.invalid"
+
+afterEach(removeScratchDirectories)
