@@ -4,7 +4,8 @@
  * asks first, confirming the dialog runs the command with --yes, and anything else (a cancel, a
  * dismissal or typed text) runs nothing. A non-interactive session has no dialog, so the command
  * keeps requiring --yes itself. A bare /makina-implement with several plans waiting asks which one
- * to start. The module imports only pure modules, so the mod can load it inside Claude's loader.
+ * to start, and a dashboard pane plan button confirms its start, resume or stop. The module imports
+ * only local modules and no package, so the mod can load it inside Claude's loader.
  */
 
 import {
@@ -16,7 +17,8 @@ import {
   STOP_COMMAND_NAME,
   STOP_SCOPE_TEXT,
 } from "../commandText.ts"
-import { parseConfirmation } from "./commandCatalog.ts"
+import { commandLabel, parseConfirmation } from "./commandCatalog.ts"
+import { toastText } from "./modSupport.ts"
 import type { ModHookContext } from "./modTypes.js"
 import { PANE_TITLE } from "./paneModel.ts"
 
@@ -66,6 +68,9 @@ const CANCEL_LABEL = "Cancel"
 const STOP_CONFIRM_LABEL = "Stop runs \u2713"
 const RESET_CONFIRM_LABEL = "Reset models \u2713"
 const APPROVE_CONFIRM_LABEL = "Approve it \u2713"
+const START_CONFIRM_LABEL = "Start it \u2713"
+const RESUME_CONFIRM_LABEL = "Resume it \u2713"
+const STOP_PLAN_CONFIRM_LABEL = "Stop it \u2713"
 
 /** The dialogs, keyed by the destructive command each one guards. */
 const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirmation>([
@@ -126,6 +131,13 @@ async function confirmedArguments(
   return undefined
 }
 
+/** The reply of a command the person cancelled at its dialog, which runs nothing, shown as a toast too. */
+function cancelledReply($: ModHookContext, name: string): string {
+  const text = `${commandLabel(name)} cancelled; nothing changed.`
+  $.ui.toast(toastText(text))
+  return text
+}
+
 /**
  * Asks which plan waiting to be implemented a bare /makina-implement starts. The first four by plan
  * number are offered, and with more the question names the typed command that starts any other.
@@ -147,10 +159,15 @@ async function chosenPlan(
 
 export {
   APPROVE_CONFIRM_LABEL,
+  askStep,
   CANCEL_LABEL,
+  cancelledReply,
   chosenPlan,
   confirmedArguments,
   DIALOG_OPTION_LIMIT,
   RESET_CONFIRM_LABEL,
+  RESUME_CONFIRM_LABEL,
+  START_CONFIRM_LABEL,
   STOP_CONFIRM_LABEL,
+  STOP_PLAN_CONFIRM_LABEL,
 }

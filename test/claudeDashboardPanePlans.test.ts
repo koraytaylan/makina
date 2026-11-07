@@ -38,6 +38,7 @@ test("a live run is a plan row with its state, progress and run time, and the mo
     status: "running",
     progress: "0/1 tasks",
     elapsed: "1m 30s",
+    action: "stop",
   })
   expect(model.plans.rows).toHaveLength(2)
   expect(model.state).toBe("running")

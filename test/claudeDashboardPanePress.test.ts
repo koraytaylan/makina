@@ -47,11 +47,14 @@ test("a press on a card with an agent opens that task's agent, and the footer sa
   expect(drawnText(tree)).toContain(`${PRESS_HINT_TEXT} · ${FOOTER_TEXT}`)
 })
 
-test("a card with no agent, or a surface with no buttons, draws a plain row and no press hint", () => {
+test("a card with no agent, a surface with no buttons, or a drawing with no handler, draws a plain row and no press hint", () => {
   const view = { frame: 0, columns: COLUMNS, openAgent: () => undefined }
   const unbound = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, runningCardModel(), view)
   expect(drawnForms(unbound)).toEqual([])
   expect(drawnText(unbound)).toContain(FOOTER_TEXT)
   const buttonless = dashboardPaneTree(RECORDING_ELEMENTS, runningCardModel("agent-1"), view)
   expect(drawnText(buttonless)).toContain("T1")
+  expect(drawnText(buttonless).at(-1)).toBe(FOOTER_TEXT)
+  const unhandled = dashboardPaneTree(RECORDING_PRESSABLE_ELEMENTS, runningCardModel("agent-1"))
+  expect(drawnText(unhandled).at(-1)).toBe(FOOTER_TEXT)
 })

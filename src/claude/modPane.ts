@@ -29,6 +29,7 @@ import {
   type PaneTask,
   parsePaneModel,
 } from "./paneModel.ts"
+import type { PanePlan } from "./panePlanModel.ts"
 import { progressBandHolder } from "./progressBandHook.ts"
 import { SETTINGS_PANE_ID } from "./settingsPane.ts"
 
@@ -262,9 +263,12 @@ function dockedRows(e: ModUiRender): number | undefined {
 
 /**
  * Registers the render hook that draws the dashboard pane and the settings panel; every other pane
- * passes through to the hooks beneath.
+ * passes through to the hooks beneath. A press on a plan row's button runs `planAction`.
  */
-function registerDashboardPane(on: ModOn): void {
+function registerDashboardPane(
+  on: ModOn,
+  planAction: ($: ModHookContext, plan: PanePlan) => void,
+): void {
   on("ui.render", { component: "Pane" }, ($, e, next) => {
     if (e.requestId === SETTINGS_PANE_ID) {
       return Promise.resolve(drawSettingsPane($, e))
@@ -279,6 +283,7 @@ function registerDashboardPane(on: ModOn): void {
         columns: paneColumns(e),
         rows: dockedRows(e),
         openAgent: (task) => openTaskAgent($, task),
+        planAction: (plan) => planAction($, plan),
       }),
     )
   })
@@ -292,6 +297,7 @@ export {
   openTaskAgent,
   PANE_UNREADABLE_TEXT,
   paneCommandReply,
+  refreshDashboardPane,
   refreshOpenPane,
   registerDashboardPane,
 }

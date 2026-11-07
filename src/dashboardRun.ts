@@ -14,6 +14,7 @@ import {
 import { truncateReason } from "./dashboardWaveLabels.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { sumTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
+import type { PlanStatus } from "./types.ts"
 
 /** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
 const LIVE_RUN_STATES: ReadonlySet<RunState> = new Set(["running", "integrating"])
@@ -216,6 +217,18 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
   return undefined
 }
 
+/** The plan status a plan's own record states once its implementation is complete. */
+const COMPLETED_PLAN_STATUS: PlanStatus = "completed"
+
+/**
+ * Whether a bare /makina-implement offers `plan`: the dashboard would let a person run it (not a
+ * proposal, not landed, not live or stopping, not behind an unverified lock) and its own record does
+ * not already state it completed.
+ */
+function offeredForImplementation(plan: DashboardPlan): boolean {
+  return runRefusal(plan) === undefined && plan.status !== COMPLETED_PLAN_STATUS
+}
+
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */
 function proposalRefusal(plan: DashboardPlan): string {
   if (plan.planningBranch) {
@@ -240,6 +253,7 @@ export {
   executionMayBeLive,
   LIVE_RUN_STATES,
   observeRunState,
+  offeredForImplementation,
   planExecution,
   REASON_RUN_STATES,
   RUN_ADMISSION_GRACE_MS,

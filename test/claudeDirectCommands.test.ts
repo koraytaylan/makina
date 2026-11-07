@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import { stopRequested } from "../src/checkpointStop.ts"
 import {
   commandUsage,
   IMPLEMENT_CHOICES_REQUEST_ARGUMENT,
@@ -8,6 +9,7 @@ import {
 } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
+import { planRow } from "../src/claude/panePlans.ts"
 import { askThroughMod } from "../src/claude/planQuestions.ts"
 import {
   IMPLEMENT_COMMAND_NAME,
@@ -15,6 +17,8 @@ import {
   REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "../src/commandText.ts"
+import { compareCodeUnits } from "../src/compare.ts"
+import { loadDashboardPlans } from "../src/dashboard.ts"
 import type { DirectWorkflows } from "../src/directWorkflows.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { planDirPath } from "../src/planPaths.ts"
@@ -190,6 +194,36 @@ test("the mod's implement-choices request lists the plans waiting, one per line 
     ok: true,
     text: `${PLAN_SLUG}\n${SECOND_SLUG}`,
   })
+})
+
+test("the pane's start and resume buttons offer exactly the plans the implement-choices request lists", async () => {
+  const root = await scratch()
+  await planRepository(root, true)
+  await addPlan(root, SECOND_SLUG, "todo")
+  await addPlan(root, COMPLETED_SLUG, "completed")
+  const rows = (await loadDashboardPlans(root)).map(planRow)
+  const offered = rows
+    .filter((row) => row.action === "start" || row.action === "resume")
+    .map((row) => row.slug)
+    .sort(compareCodeUnits)
+  const choices = await run(root, MOD_REQUEST_COMMAND_NAME, IMPLEMENT_CHOICES_REQUEST_ARGUMENT)
+  expect(choices).toEqual({ ok: true, text: offered.join("\n") })
+  expect(offered).toEqual([PLAN_SLUG, SECOND_SLUG])
+})
+
+test("a plan row's slug names its plan for both commands a button runs, with their typed refusals", async () => {
+  const root = await scratch()
+  await planRepository(root, true)
+  const starts = bindRecording({ content: "started", started: true })
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, PLAN_SLUG)).toMatchObject({ ok: true })
+  expect(starts).toEqual([{ kind: "implement", sessionId: SESSION, plan: PLAN_SLUG }])
+  // The stop resolves the slug to its plan, then refuses as typed: that plan has no active run.
+  expect(await run(root, STOP_PLAN_COMMAND_TEXT.name, PLAN_SLUG)).toEqual({
+    ok: false,
+    reason: "command-failed",
+    message: `/${STOP_PLAN_COMMAND_TEXT.name} did not run: no active Makina run for ${PLAN_SLUG}`,
+  })
+  expect(await stopRequested(root, PLAN_SLUG)).toBe(false)
 })
 
 test("implement checks its target read-only first, and a target it cannot load starts nothing", async () => {

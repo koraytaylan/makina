@@ -14,12 +14,11 @@ import {
 } from "../commandText.ts"
 import { compareCodeUnits } from "../compare.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
-import { runRefusal } from "../dashboardRun.ts"
+import { offeredForImplementation } from "../dashboardRun.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { parsePlanNumber } from "../planNumbers.ts"
 import { loadRunTarget } from "../pluginAdmission.ts"
 import type { MakinaToolResult } from "../pluginContract.ts"
-import type { PlanStatus } from "../types.ts"
 import { commandUsage } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import type { CommandContext } from "./commandSupport.ts"
@@ -80,21 +79,14 @@ async function runPlan(args: string, context: CommandContext): Promise<string> {
   )
 }
 
-/** The plan status a plan's own record states once its implementation is complete. */
-const COMPLETED_PLAN_STATUS: PlanStatus = "completed"
-
 /** The refusal of a bare /makina-implement when no plan waits to be implemented. */
 const NO_WAITING_PLAN_TEXT = "No approved plan is waiting to be implemented; nothing was started."
 
-/**
- * The published plans a bare /makina-implement may start, in plan-number order: the plans the
- * dashboard would let a person run (not a proposal, not landed, not live or stopping, not behind an
- * unverified lock) whose own record does not already state them completed.
- */
+/** The published plans a bare /makina-implement may start, in plan-number order. */
 async function implementCandidates(root: string): Promise<string[]> {
   const plans = await loadDashboardPlans(root)
   return plans
-    .filter((plan) => runRefusal(plan) === undefined && plan.status !== COMPLETED_PLAN_STATUS)
+    .filter(offeredForImplementation)
     .map((plan) => plan.slug)
     .sort(compareCodeUnits)
 }

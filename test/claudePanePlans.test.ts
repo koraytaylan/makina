@@ -123,7 +123,7 @@ test("a row shows its run's label once a run was observed, else the plan's statu
 test("a row leaves out what it does not have: a title like the slug, a dash of progress, a clock or spend", () => {
   expect(
     planRow(planFixture({ slug: "0002-same", title: "0002-same", progress: "—", status: "—" })),
-  ).toEqual({ state: "waiting", slug: "0002-same", status: "—" })
+  ).toEqual({ state: "waiting", slug: "0002-same", status: "—", action: "start" })
   expect(
     planRow(planFixture({ execution: "running", elapsedMs: ELAPSED_MS, tokens: TOKENS })),
   ).toMatchObject({ elapsed: "1m 30s", tokens: "1.5k tok" })

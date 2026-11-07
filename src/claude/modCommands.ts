@@ -16,7 +16,7 @@ import {
   MOD_REQUEST_COMMAND_NAME,
   parseConfirmation,
 } from "./commandCatalog.ts"
-import { chosenPlan, confirmedArguments } from "./commandConfirm.ts"
+import { cancelledReply, chosenPlan, confirmedArguments } from "./commandConfirm.ts"
 import { whileCommandRuns } from "./modBridge.ts"
 import { postFactsBeforeCommand } from "./modFacts.ts"
 import { openDashboardPane, paneCommandReply } from "./modPane.ts"
@@ -42,13 +42,6 @@ function registerCommands($: ModHookContext): void {
 interface MainSession {
   interactive: boolean
   turnId: string | undefined
-}
-
-/** The reply of a command the person cancelled at its dialog, which runs nothing, shown as a toast too. */
-function cancelledReply($: ModHookContext, name: string): string {
-  const text = `${commandLabel(name)} cancelled; nothing changed.`
-  $.ui.toast(toastText(text))
-  return text
 }
 
 /**

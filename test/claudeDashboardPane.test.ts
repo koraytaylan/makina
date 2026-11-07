@@ -73,6 +73,7 @@ test("a plan with no live run gets a plan row and no task row, and is not active
       title: "Add widget",
       status: "Pending",
       progress: "0/1 tasks",
+      action: "start",
     },
   ])
   expect(model.plans.empty).toBeUndefined()

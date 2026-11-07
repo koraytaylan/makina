@@ -38,7 +38,7 @@ const MANY_PLANS = 30
 /** The width that exactly keeps half for the name of {@link LIVE_ROW}, and the next one down. */
 const HALF_KEPT_WIDTH = 84
 /** Columns of the table of {@link LIVE_ROW} with and without its detail column. */
-const LIVE_COLUMNS: PlanColumns = { status: 7, progress: 10, detail: 17 }
+const LIVE_COLUMNS: PlanColumns = { status: 7, progress: 10, detail: 17, action: 0 }
 /** The lines of an idle pane above its first section: its name, its state and its summary. */
 const HEADER_LINES = 3
 
@@ -75,21 +75,22 @@ test("each plan state has its own mark and a color", () => {
 })
 
 test("the table's columns are as wide as their widest rows, and a column no row has is zero", () => {
-  expect(planColumns([LIVE_ROW, REST_ROW], WIDE)).toEqual(LIVE_COLUMNS)
-  expect(planColumns([REST_ROW], WIDE)).toEqual({
+  expect(planColumns([LIVE_ROW, REST_ROW], WIDE, false)).toEqual(LIVE_COLUMNS)
+  expect(planColumns([REST_ROW], WIDE, false)).toEqual({
     status: "todo".length,
     progress: 0,
     detail: 0,
+    action: 0,
   })
-  expect(planColumns([], WIDE)).toEqual({ status: 0, progress: 0, detail: 0 })
+  expect(planColumns([], WIDE, false)).toEqual({ status: 0, progress: 0, detail: 0, action: 0 })
 })
 
 test("the detail column shows only while the row keeps half the width for the name", () => {
   // The icon, the gap to the columns and two column gaps leave this room at exactly half.
   expect(planNameRoom(LIVE_COLUMNS, HALF_KEPT_WIDTH)).toBe(HALF_KEPT_WIDTH / 2)
-  expect(planColumns([LIVE_ROW], HALF_KEPT_WIDTH).detail).toBe(LIVE_COLUMNS.detail)
-  expect(planColumns([LIVE_ROW], HALF_KEPT_WIDTH - 1).detail).toBe(0)
-  expect(planColumns([LIVE_ROW], NARROW)).toEqual({ ...LIVE_COLUMNS, detail: 0 })
+  expect(planColumns([LIVE_ROW], HALF_KEPT_WIDTH, false).detail).toBe(LIVE_COLUMNS.detail)
+  expect(planColumns([LIVE_ROW], HALF_KEPT_WIDTH - 1, false).detail).toBe(0)
+  expect(planColumns([LIVE_ROW], NARROW, false)).toEqual({ ...LIVE_COLUMNS, detail: 0 })
 })
 
 test("the name's room counts only the columns drawn", () => {
@@ -97,22 +98,24 @@ test("the name's room counts only the columns drawn", () => {
   const status = "todo".length
   const progress = "1/2".length
   const room = WIDE - "○ ".length - gap - status
-  expect(planNameRoom({ status, progress: 0, detail: 0 }, WIDE)).toBe(room)
-  expect(planNameRoom({ status, progress, detail: 0 }, WIDE)).toBe(room - gap - progress)
+  expect(planNameRoom({ status, progress: 0, detail: 0, action: 0 }, WIDE)).toBe(room)
+  expect(planNameRoom({ status, progress, detail: 0, action: 0 }, WIDE)).toBe(room - gap - progress)
 })
 
 test("a row's right side pads to the columns, so rows of different widths line up", () => {
-  const columns = planColumns([LIVE_ROW, REST_ROW], WIDE)
+  const columns = planColumns([LIVE_ROW, REST_ROW], WIDE, false)
   const live = planCells(LIVE_ROW, columns)
   const rest = planCells(REST_ROW, columns)
   expect(live).toEqual({ status: "running", rest: "  2/10 tasks  1m 30s · 1.5k tok" })
   expect(rest.status).toBe("todo   ")
   expect(rest.rest).toBe(" ".repeat(live.rest.length))
   expect(planCells(LIVE_ROW, { ...columns, detail: 0 }).rest).toBe("  2/10 tasks")
-  expect(planCells(REST_ROW, { status: "todo".length, progress: 0, detail: 0 })).toEqual({
-    status: "todo",
-    rest: "",
-  })
+  expect(planCells(REST_ROW, { status: "todo".length, progress: 0, detail: 0, action: 0 })).toEqual(
+    {
+      status: "todo",
+      rest: "",
+    },
+  )
 })
 
 test("a plan's name is cut to its room, slug first, with the title in what is left", () => {
@@ -124,7 +127,7 @@ test("a plan's name is cut to its room, slug first, with the title in what is le
 })
 
 test("a body too narrow for its columns still cuts a name no shorter than its floor", () => {
-  const columns = planColumns([LIVE_ROW], TINY)
+  const columns = planColumns([LIVE_ROW], TINY, false)
   expect(planNameRoom(columns, TINY)).toBeLessThan(NAME_FLOOR)
   expect(planName(LIVE_ROW, planNameRoom(columns, TINY)).slug).toBe("0002-li…")
 })

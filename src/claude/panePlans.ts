@@ -4,6 +4,7 @@
  * served from that list with no disk read, so the mod's pages of one read all show the same plans.
  */
 
+import { canRequestStop, offeredForImplementation } from "../dashboardRun.ts"
 import type { DashboardPlan } from "../dashboardTypes.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { normalizePlanStatus } from "../planStatus.ts"
@@ -16,6 +17,7 @@ import { PANE_DIGEST_CHARACTERS, PANE_FIELD_CHARACTERS } from "./paneFields.ts"
 import {
   encodePanePlanPage,
   type PanePlan,
+  type PanePlanAction,
   type PanePlanState,
   parsePanePlansRequest,
 } from "./panePlanModel.ts"
@@ -91,23 +93,46 @@ function statusLabel(plan: DashboardPlan): string {
   return plan.execution
 }
 
+/**
+ * What a press on a plan's row may run: a stop while the dashboard would let a person stop it, else a
+ * start, or a resume of an observed run, exactly when a bare /makina-implement would offer it.
+ */
+function planAction(plan: DashboardPlan): PanePlanAction | undefined {
+  if (canRequestStop(plan)) {
+    return "stop"
+  }
+  if (!offeredForImplementation(plan)) {
+    return undefined
+  }
+  if (plan.execution === NOT_STARTED) {
+    return "start"
+  }
+  return "resume"
+}
+
 /** One short field of a plan row. */
 function field(text: string): string {
   return paneText(text, PANE_FIELD_CHARACTERS)
 }
 
-/** One plan's row: its state, name and status, then what else the dashboard knows of it. */
+/**
+ * One plan's row: its state, name and status, then what else the dashboard knows of it. A slug the
+ * pane bound cut names no plan a command could find, so its row has no action.
+ */
 function planRow(plan: DashboardPlan): PanePlan {
   const causes = planCauses(plan)
+  const slug = paneText(plan.slug)
+  const action = planAction(plan)
   return {
     state: planState(plan),
-    slug: paneText(plan.slug),
+    slug,
     ...(plan.title !== plan.slug && { title: paneText(plan.title) }),
     status: field(statusLabel(plan)),
     ...(plan.progress !== NO_PROGRESS && { progress: field(plan.progress) }),
     ...(plan.elapsedMs !== undefined && { elapsed: field(formatDuration(plan.elapsedMs)) }),
     ...(plan.tokens !== undefined && { tokens: field(formatTokenTotal(plan.tokens)) }),
     ...(causes.length > 0 && { note: paneText(causes.join(SUMMARY_SEPARATOR)) }),
+    ...(action !== undefined && slug === plan.slug && { action }),
   }
 }
 

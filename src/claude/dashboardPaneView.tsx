@@ -8,10 +8,10 @@
  * header with the run state (a spinner while work runs, advanced by the refresh tick), a progress
  * bar and tally of the live runs' tasks, a colored card per running task with its stage, clocks and
  * six-cell track, the WAITING and DONE task rows, the PLANNING and RECENT sections, the PLANS table of
- * every plan, and a footer naming the stop command and the press that opens a card's agent. PLANS is
- * the one section with no row cap: at rest it sits right under the header, and while work runs it
- * comes last, so it never pushes the work out of sight; a body taller than its room scrolls under the
- * surface's control. Before the first model arrives, or when reading it failed, the tree shows that
+ * every plan with its start, resume or stop buttons, and a footer naming the stop command and the
+ * presses the pane offers. PLANS is the one section with no row cap: at rest it sits right under the
+ * header, and while work runs it comes last, so it never pushes the work out of sight; a body taller
+ * than its room scrolls under the surface's control. Before the first model arrives, or when reading it failed, the tree shows that
  * state in one line instead.
  */
 
@@ -37,7 +37,7 @@ import {
   truncate,
 } from "./paneDraw.ts"
 import { PANE_TITLE, type PaneModel, type PaneSection, type PaneTask } from "./paneModel.ts"
-import { plansSection } from "./panePlansView.tsx"
+import { drawsPlanActions, type PlanPress, plansSection } from "./panePlansView.tsx"
 import { dimLine, noteLine, sectionBox } from "./paneSectionView.tsx"
 
 /** What the pane holds: its model, the line naming why no model is shown, or nothing yet. */
@@ -45,7 +45,7 @@ type PaneState = PaneModel | string | undefined
 
 /**
  * How the pane is drawn this time: the refresh tick's count, the body's width in cells, and what a press on a
- * card's agent does, which a drawing with nobody to press leaves out.
+ * card's agent or a plan row's button does, which a drawing with nobody to press leaves out.
  */
 interface PaneView {
   readonly frame: number
@@ -53,6 +53,7 @@ interface PaneView {
   /** The rows of a docked body, which the footer sits at the bottom of; an inline frame fits the tree. */
   readonly rows?: number
   readonly openAgent?: (task: PaneTask) => void
+  readonly planAction?: PlanPress
 }
 
 /** The body width assumed when the surface does not say, and the narrowest the drawing lays out for. */
@@ -66,6 +67,8 @@ const LOADING_TEXT = `Loading the ${PANE_TITLE} dashboard...`
 const FOOTER_TEXT = `/${STOP_COMMAND_NAME} stops every run`
 /** What the footer leads with while a card can be pressed. */
 const PRESS_HINT_TEXT = "Press a task to open its agent"
+/** What the footer leads with while a plan row draws a button. */
+const PLAN_PRESS_HINT_TEXT = "Press start or stop on a plan"
 
 /** Cells a task row keeps for its icon and the gaps between its parts. */
 const TASK_ROW_GAPS = 4
@@ -302,7 +305,7 @@ function dashboardPaneTree(
     return <Text>{state}</Text>
   }
   const fitted = { ...view, columns: Math.max(MIN_PANE_COLUMNS, view.columns) }
-  const plans = plansSection(elements, state.plans, fitted.columns)
+  const plans = plansSection(elements, state.plans, fitted.columns, view.planAction)
   const work = workSections(elements, state, fitted)
   const nodes: ModNode[] = [headerRows(elements, state, fitted)]
   if (state.state === "running" || state.state === "stopping") {
@@ -310,20 +313,45 @@ function dashboardPaneTree(
   } else {
     nodes.push(plans, ...work)
   }
-  const running = tasksWith(state.tasks.rows, ["in_progress", "in_review"])
-  const pressable = running.some((task) => task.agentId !== undefined)
   return (
     <Box flexDirection="column" minHeight={view.rows}>
       {nodes}
       <Box flexGrow={1} />
       <Box marginTop={1}>
         <Text dimColor={true} italic={true}>
-          {(pressable && `${PRESS_HINT_TEXT} · ${FOOTER_TEXT}`) || FOOTER_TEXT}
+          {footerText(elements, state, view)}
         </Text>
       </Box>
     </Box>
   )
 }
 
+/** The footer: the presses the drawing offers, a card's then a plan row's, then the stop command. */
+function footerText(elements: ModElements, model: PaneModel, view: PaneView): string {
+  const hints: string[] = []
+  const running = tasksWith(model.tasks.rows, ["in_progress", "in_review"])
+  const pressable =
+    elements.Button !== undefined &&
+    view.openAgent !== undefined &&
+    running.some((task) => task.agentId !== undefined)
+  if (pressable) {
+    hints.push(PRESS_HINT_TEXT)
+  }
+  if (
+    drawsPlanActions(elements, view.planAction) &&
+    model.plans.rows.some((plan) => plan.action !== undefined)
+  ) {
+    hints.push(PLAN_PRESS_HINT_TEXT)
+  }
+  return [...hints, FOOTER_TEXT].join(" · ")
+}
+
 export type { PaneState, PaneView }
-export { DEFAULT_PANE_COLUMNS, dashboardPaneTree, FOOTER_TEXT, LOADING_TEXT, PRESS_HINT_TEXT }
+export {
+  DEFAULT_PANE_COLUMNS,
+  dashboardPaneTree,
+  FOOTER_TEXT,
+  LOADING_TEXT,
+  PLAN_PRESS_HINT_TEXT,
+  PRESS_HINT_TEXT,
+}
