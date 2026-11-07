@@ -1181,7 +1181,10 @@ remain workflow contracts; tool access never marks work accepted or landed.
 
 Gates without `scope = "task"` judge each task after its task checks and run
 again at integration, after all tasks land on the plan branch; `scope = "task"`
-gates also serve fresh-checkout task witnesses, so keep them focused.
+gates also serve fresh-checkout task witnesses, so keep them focused. Only a
+failure the task's base already has is excused, so planning must keep every such
+gate and `PLAN.md` check green after each task: a plan that expects a test to fail
+until a later task lands is rejected in review, never accepted at run time.
 Task Done whens that require execution must be covered by approved task checks,
 otherwise implementation refuses before creating workers or changing the repository.
 Workers finish related edits before checking, and task reviewers consume the actual
