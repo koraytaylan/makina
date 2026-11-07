@@ -24,8 +24,9 @@
  *   what the link names; the screen judges the words it is given, not the tree it walks.
  * - The role's own `/proc/self` entries other than the refused ones (`environ`, `maps`, `status`) are not judged, and
  *   a process's `fd`, `fdinfo` and `map_files` are refused for every process, since a descriptor may open state.
- * The screen over-refuses by design: a word that is an ancestor of protected state (`ls /home/user` when the state
- * lies under it) is refused, since a search of it would reach the state.
+ * A word that is only an ancestor of protected state (`ls /home/user`) is not refused: the sandbox masks the state
+ * inside it, and words are read from the whole text, so an ancestor refusal also caught an awk program's `/ /` and a
+ * sed program's `//`, which no command meant as paths.
  */
 
 import { excerpt } from "../excerpt.ts"
@@ -43,7 +44,7 @@ import {
   globExpansions,
   isEnclosing,
   processTreeRefusal,
-  reachOf,
+  reachesProtected,
   WILDCARD,
 } from "./roleShellPaths.ts"
 import { type ShellEnvironment, shellNormalisedText } from "./roleShellWords.ts"
@@ -78,12 +79,7 @@ async function wordRefusal(
   if (wildcard !== null) {
     literal = candidate.slice(0, wildcard.index)
   }
-  const literalRefusal = reachRefusal(
-    named,
-    await canonicalPath(literal),
-    wildcard !== null,
-    context,
-  )
+  const literalRefusal = reachRefusal(named, await canonicalPath(literal), context)
   if (literalRefusal !== undefined || wildcard === null) {
     return literalRefusal
   }
@@ -91,21 +87,13 @@ async function wordRefusal(
   return expansionRefusal(named, candidate, context)
 }
 
-/** The refusal a resolved path's reach to protected state gives, or undefined when the reach is clear of it. */
-function reachRefusal(
-  named: string,
-  reach: string,
-  glob: boolean,
-  context: ScreenContext,
-): string | undefined {
-  for (const protectedPath of context.protectedPaths) {
-    const kind = reachOf(reach, glob, protectedPath, context.checkout)
-    if (kind === "inside") {
-      return `${named} holds role state and is not reachable from this role`
-    }
-    if (kind === "traversal") {
-      return `${named} contains role state and is not searchable from this role`
-    }
+/** The refusal for a resolved path inside protected state, or undefined when it lies outside. */
+function reachRefusal(named: string, reach: string, context: ScreenContext): string | undefined {
+  const reached = context.protectedPaths.some((path) =>
+    reachesProtected(reach, path, context.checkout),
+  )
+  if (reached) {
+    return `${named} holds role state and is not reachable from this role`
   }
   return undefined
 }
@@ -122,7 +110,7 @@ async function expansionRefusal(
   }
   const resolved = await Promise.all(expansions.map((expansion) => canonicalPath(expansion)))
   for (const path of resolved) {
-    const refusal = reachRefusal(named, path, false, context)
+    const refusal = reachRefusal(named, path, context)
     if (refusal !== undefined) {
       return refusal
     }

@@ -96,16 +96,7 @@ const NAMED_STATE_CASES: readonly [string, (f: Fixture) => string, string][] = [
     (f) => `node -e "require('fs').readFileSync('${f.rulesPath}')"`,
     "holds role state",
   ],
-  [
-    "through a search of the directory that holds it",
-    (f) => `grep -r x ${dirname(f.stateRoot)}`,
-    "contains role state",
-  ],
-  [
-    "through a listing of the directory that holds it",
-    (f) => `ls ${dirname(f.stateRoot)}/*`,
-    "contains role state",
-  ],
+  ["through a glob that expands to it", (f) => `ls ${dirname(f.stateRoot)}/*`, "holds role state"],
   [
     "through a procfs root",
     (f) => `cat /proc/self/root${f.rulesPath}`,
@@ -155,5 +146,27 @@ describe("a Bash command that names protected state is refused before it runs", 
       expect(verdict.decision).toBe("deny")
       expect(String(verdict.reason)).toContain("role state")
     }
+  })
+})
+
+/** Commands reviewers ran that name no protected state, which the screen once took for searches of the home or `/`. */
+const HARMLESS_COMMANDS: readonly [string, (f: Fixture) => string][] = [
+  ["an awk program's regular expression", () => `awk -F'|' '{gsub(/ /,"",$2)}' a.md`],
+  ["a sed program's empty replacement", () => "sed 's/id: //' a.md"],
+  ["the exit status of an earlier command", () => 'false; echo "fetch_exit=$?"'],
+  ["the home directory", () => "echo $HOME"],
+  ["a search of a tree the sandbox masks the state in", (f) => `grep -r x ${dirname(f.stateRoot)}`],
+]
+
+describe("a command that only passes near protected state", () => {
+  test.each(HARMLESS_COMMANDS)("%s is left to the sandbox", async (_name, command) => {
+    const f = await fixture(ALLOW_ALL)
+    const scoped = await withRoleVariables(f, ALLOW_ALL, { [HOME_VARIABLE]: dirname(f.stateRoot) })
+    expect((await bash(scoped, command(f))).decision).not.toBe("deny")
+  })
+
+  test("a process id still stands for any process", async () => {
+    const f = await fixture(ALLOW_ALL)
+    expect((await bash(f, "cat /proc/$$/environ")).decision).toBe("deny")
   })
 })

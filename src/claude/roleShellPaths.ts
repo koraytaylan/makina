@@ -139,28 +139,16 @@ const NEGATION_PREFIX = /^[!^]/u
 export const WILDCARD = /[*?[]/u
 
 /**
- * Whether a path reaches protected state: `inside` when the path lies in it (unless the state encloses the
- * role's own checkout and the path lies in that checkout), `traversal` when it is an ancestor that a search
- * would walk into. A glob is judged by its literal prefix, which every match starts with.
+ * Whether a path lies in protected state, unless that state encloses the role's own checkout and the path lies
+ * in that checkout.
  */
-export function reachOf(
+export function reachesProtected(
   reach: string,
-  glob: boolean,
   protectedPath: string,
   checkout: string | undefined,
-): "inside" | "traversal" | undefined {
-  const encloses = isEnclosing(protectedPath, checkout)
+): boolean {
   const inCheckout = checkout !== undefined && inPathTree(reach, checkout)
-  if (inPathTree(reach, protectedPath) && !(encloses && inCheckout)) {
-    return "inside"
-  }
-  if (glob && protectedPath.startsWith(reach)) {
-    return "traversal"
-  }
-  if (!glob && inPathTree(protectedPath, reach)) {
-    return "traversal"
-  }
-  return undefined
+  return inPathTree(reach, protectedPath) && !(isEnclosing(protectedPath, checkout) && inCheckout)
 }
 
 /** Whether protected state encloses the role's own checkout, which stays reachable from it. */

@@ -30,6 +30,8 @@ interface Step {
 const PLAIN_NAME = /^[A-Za-z_]\w*$/u
 const NAME_START = /^[A-Za-z_]\w*/u
 const SPECIAL_PARAMETER = /[@*#?$!\-0-9]/u
+/** The special parameters that hold a count, a status or shell flags, which never spell a path; `$$` and `$!` are process ids. */
+const PATHLESS_PARAMETER = /[#?-]/u
 const OPERATOR_CHARACTER = /[;&|<>(){},`]/u
 const OPENS_WORD = /[\s;&|(=:]/u
 const TILDE_ALONE_END = /[\s/;&|()]/u
@@ -200,6 +202,9 @@ function dollarStep(
   const name = NAME_START.exec(source.slice(i + 1))?.[0]
   if (name !== undefined) {
     return step(variableText(name, context), i + 1 + name.length, quote)
+  }
+  if (PATHLESS_PARAMETER.test(next)) {
+    return step("", i + 2, quote)
   }
   if (SPECIAL_PARAMETER.test(next)) {
     return step(UNKNOWN, i + 2, quote)
