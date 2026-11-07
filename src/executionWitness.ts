@@ -1,5 +1,3 @@
-import { loadCheckpoint } from "./checkpoint.ts"
-import { errorMessage } from "./errorMessage.ts"
 import { type ExecutionBaselineOptions, executionBaselineIssues } from "./executionBaseline.ts"
 import { applicableConstraints, executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { INTEGRATION_EXECUTION } from "./executionFields.ts"
@@ -8,23 +6,14 @@ import { logCheckoutCleanup } from "./lifecycle.ts"
 import {
   assertSourcesUnchanged,
   assertWitnessRecord,
-  changedTrackedPaths,
   guardedCheckout,
   pinSources,
   prove,
   seedFixtures,
 } from "./lifecycleProof.ts"
-import { noop } from "./noop.ts"
-import { pendingTasks, taskChecks } from "./planChecks.ts"
+import { pendingTasks } from "./planChecks.ts"
 import { forEachSequentially } from "./sequential.ts"
-import type {
-  ExecutionCheck,
-  ExecutionConstraint,
-  FactoryConfig,
-  Gate,
-  Plan,
-  Task,
-} from "./types.ts"
+import type { ExecutionCheck, ExecutionConstraint, Gate, Plan, Task } from "./types.ts"
 
 /**
  * Options of {@link runExecutionChecks}; execution witnesses never accept
@@ -181,85 +170,6 @@ async function proveWitnessRoute(directory: string, route: WitnessRoute): Promis
   return evidence
 }
 
-/** Cancellation and cleanup reporting of {@link replayPlanBlockers}. */
-interface ReplayOptions {
-  signal?: AbortSignal
-  /** Receives each failed replay checkout cleanup step; see {@link logCheckoutCleanup}. */
-  onCleanupFailure: CleanupFailure
-}
-
-/**
- * Reproduce structural failures against preserved implementation, not a
- * substitute compatibility program. Replayed gate output stays quiet, but each
- * failed cleanup step of a replay checkout reaches `onCleanupFailure` (see
- * {@link logCheckoutCleanup}) without changing the proof's outcome.
- */
-async function replayPlanBlockers(
-  root: string,
-  plan: Plan,
-  config: FactoryConfig,
-  options: ReplayOptions,
-): Promise<string[]> {
-  const { signal, onCleanupFailure } = options
-  const checkpoint = await loadCheckpoint(root, plan.slug)
-  const proof: string[] = []
-  if (!checkpoint || checkpoint.phase === "landed") {
-    return proof
-  }
-  const recordPrefix = await planRecordPrefix(root, plan)
-  await forEachSequentially(Object.entries(checkpoint.tasks), async ([id, progress]) => {
-    signal?.throwIfAborted()
-    if (progress.stage !== "failed") {
-      return
-    }
-    const task = plan.tasks.find((candidate) => candidate.id === id)
-    if (!task || task.status === "done") {
-      return
-    }
-    const check = plan.executionChecks?.find((candidate) => candidate.tasks.includes(id))
-    if (!check) {
-      throw new Error(`Missing execution route for original plan blocker '${id}'`)
-    }
-    const commandEvidence: string[] = []
-    try {
-      await guardedCheckout(
-        root,
-        progress.branch,
-        async (directory) => {
-          // No prototype fixtures here: this is the exact preserved implementation.
-          // Approved actions may add what the architect itself would create (such as an
-          // initial lockfile) but never rewrite, delete or stage its tracked bytes.
-          commandEvidence.push(...(await prove(check.actions ?? [], directory, noop, { signal })))
-          const rewritten = await changedTrackedPaths(directory)
-          if (rewritten.length > 0) {
-            throw new Error(
-              `Replay action changed the preserved implementation: ${rewritten.join(", ")}`,
-            )
-          }
-          // Like the real task gate sweep, a replayed gate may write only ignored output.
-          commandEvidence.push(
-            ...(await prove(taskChecks(task, config), directory, noop, {
-              signal,
-              rejectCheckoutChanges: true,
-            })),
-          )
-          await assertWitnessRecord(directory, recordPrefix)
-        },
-        { onCleanupFailure, scope: WITNESS_SCOPE },
-      )
-    } catch (error) {
-      throw new Error(
-        `Original plan blocker '${id}' (branch ${progress.branch}): ${errorMessage(error)}`,
-        { cause: error },
-      )
-    }
-    proof.push(
-      `Original plan blocker '${id}': approved actions left tracked files unchanged and actual task gates passed against preserved implementation in a fresh checkout\n${commandEvidence.join("\n")}`,
-    )
-  })
-  return proof
-}
-
 function integrationPreparation(plan: Plan): Gate[] {
   return [
     ...new Map(
@@ -271,4 +181,4 @@ function integrationPreparation(plan: Plan): Gate[] {
   ]
 }
 
-export { replayPlanBlockers, runExecutionChecks, WITNESS_SCOPE }
+export { runExecutionChecks, WITNESS_SCOPE }

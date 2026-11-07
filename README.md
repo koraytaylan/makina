@@ -238,7 +238,8 @@ both hosts.
 On Claude Code a task's setup and teardown are named stages the host scripts, with
 no model, and the dashboard pane shows them on the task's card. Setup checks
 ownership, records the task's start, attaches its worktree, proves a reviewable
-baseline, claims the task and collects its instruction files. Teardown removes the
+baseline, merges in any landed dependency a saved branch lacks, claims the task
+and collects its instruction files. Teardown removes the
 landed checkout, branch and build output. A failed setup step fails the run with
 the task, step and cause (`task <id> setup: worktree: <cause>`), and the card says
 the same. A failed teardown step is named on the card and logged, and never

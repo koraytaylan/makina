@@ -15,6 +15,7 @@ import { collectInstructionFiles } from "./promptsInstructions.ts"
 import { AmbiguousReviewBaseline, restartTaskBranch, reviewBaseline } from "./reviewDiff.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { contractDriftWarning } from "./taskContractDrift.ts"
+import { landedDependenciesMissing, mergeLandedDependencies } from "./taskDependencies.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import { tokenRecorder } from "./tokenUsage.ts"
 
@@ -24,6 +25,7 @@ const SETUP_STEPS: readonly (readonly [string, (context: TaskRunContext) => Prom
   ["checkpoint", recordTaskStart],
   ["worktree", attachTaskWorktree],
   ["baseline", ensureReviewableBaseline],
+  ["dependencies", carryLandedDependencies],
   ["claim", claimTask],
   ["contract", checkContractDrift],
   ["instructions", collectTaskInstructions],
@@ -126,16 +128,25 @@ async function collectTaskInstructions(context: TaskRunContext): Promise<void> {
  * and the task restarts from the plan tip with fresh retry counters.
  */
 async function ensureReviewableBaseline(context: TaskRunContext): Promise<void> {
-  const { deps, checkpoint, task, worktree, tstate, serialized } = context
-  const { root, plan, log } = deps
+  const { deps, checkpoint, worktree } = context
   try {
-    await reviewBaseline(worktree, { planBranch: checkpoint.planBranch, planPath: plan.relPath })
+    await reviewBaseline(worktree, {
+      planBranch: checkpoint.planBranch,
+      planPath: deps.plan.relPath,
+    })
     return
   } catch (error) {
     if (!(error instanceof AmbiguousReviewBaseline)) {
       throw error
     }
   }
+  await restartTask(context, "its review baseline was ambiguous")
+}
+
+/** Move a task's branch to the plan tip with fresh retry counters, its prior commits and uncommitted work kept on a preserved ref. */
+async function restartTask(context: TaskRunContext, reason: string): Promise<void> {
+  const { deps, checkpoint, task, worktree, tstate, serialized } = context
+  const { root, plan, log } = deps
   const planTip = await serialized(() => branchHead(root, checkpoint.planBranch))
   const prior = await restartTaskBranch({
     root,
@@ -161,8 +172,33 @@ async function ensureReviewableBaseline(context: TaskRunContext): Promise<void> 
   })
   await saveCheckpoint(root, checkpoint)
   log(
-    `task ${task.id}: restarted from ${shortOid(planTip)} because its review baseline was ambiguous; prior commits preserved at refs/makina/preserved/${plan.slug}/${task.id}/${prior}`,
+    `task ${task.id}: restarted from ${shortOid(planTip)} because ${reason}; prior commits preserved at refs/makina/preserved/${plan.slug}/${task.id}/${prior}`,
   )
+}
+
+/**
+ * Bring a saved branch up to the dependencies that landed after it forked, which a resumed task
+ * would otherwise be judged without, by gates no role of the task may fix. Work that conflicts with
+ * them restarts from the plan tip. A merged tree was never gated or reviewed, so a task saved past
+ * implementation returns to its gates.
+ */
+async function carryLandedDependencies(context: TaskRunContext): Promise<void> {
+  const { deps, checkpoint, task, worktree, tstate, serialized } = context
+  const missing = await landedDependenciesMissing(worktree, task, checkpoint)
+  if (missing.length === 0) {
+    return
+  }
+  const planTip = await serialized(() => branchHead(deps.root, checkpoint.planBranch))
+  const merge = { taskId: task.id, planTip, planPath: deps.plan.relPath }
+  if ((await mergeLandedDependencies(worktree, merge)) === "conflicted") {
+    await restartTask(context, `its work conflicts with landed ${missing.join(", ")}`)
+    return
+  }
+  if (tstate.stage === "review" || tstate.stage === "land") {
+    tstate.stage = "gate"
+  }
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(`task ${task.id}: merged ${shortOid(planTip)} to carry landed ${missing.join(", ")}`)
 }
 
 /**

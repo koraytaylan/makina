@@ -319,7 +319,9 @@ reviewers must check these manually:
   checkouts; repair must replay saved structural blockers against the preserved
   implementation's real gates; a correction that changes what a failed task's
   own proof states is committed, exactly that change, on the task's branch by
-  the repair, since replay judges that branch.
+  the repair, since replay judges that branch. A saved branch that lacks a
+  landed dependency takes the plan branch before its task resumes and before
+  replay, and work that conflicts with it restarts from the plan branch.
 - Assign architect-owned implementation directly for bootstrap/install/native
   work that requires shell authority; do not spend developer retries to acquire
   privileges.

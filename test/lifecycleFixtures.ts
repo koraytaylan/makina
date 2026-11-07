@@ -1,6 +1,12 @@
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { planBranchName, registeredTask, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import {
+  loadCheckpoint,
+  planBranchName,
+  registeredTask,
+  saveCheckpoint,
+  slugDir,
+} from "../src/checkpoint.ts"
 import { WITNESS_SCOPE } from "../src/executionWitness.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
@@ -186,6 +192,29 @@ export async function savedBlocker(root: string): Promise<void> {
       },
     },
   })
+}
+
+/**
+ * A saved blocker whose plan branch landed `landed` for it after its branch forked, as a prerequisite
+ * task, with every task of the returned plan depending on that landing.
+ */
+export async function blockerBehindDependency(root: string, landed: string): Promise<Plan> {
+  const plan = await loadPlan(join(root, REL))
+  plan.relPath = REL
+  await savedBlocker(root)
+  const saved = await loadCheckpoint(root, SLUG)
+  if (!saved) {
+    throw new Error("missing fixture checkpoint")
+  }
+  await writeFile(join(saved.integrationWorktree, landed), "landed\n")
+  await commitAll(saved.integrationWorktree, "feat: dependency")
+  const landingOid = await revParse(saved.integrationWorktree, "HEAD")
+  saved.tasks.prerequisite = { ...registeredTask(), stage: "done", landingOid }
+  await saveCheckpoint(root, saved)
+  return {
+    ...plan,
+    tasks: plan.tasks.map((task) => ({ ...task, dependsOn: ["prerequisite"] })),
+  }
 }
 
 export async function snapshotRepository(): Promise<string> {

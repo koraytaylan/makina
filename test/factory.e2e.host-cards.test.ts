@@ -30,6 +30,7 @@ const SETUP_STEPS = [
   "checkpoint",
   "worktree",
   "baseline",
+  "dependencies",
   "claim",
   "contract",
   "instructions",

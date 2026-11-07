@@ -3,14 +3,16 @@ import { chmod, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { parseFactoryConfig } from "../src/config.ts"
-import { replayPlanBlockers, runExecutionChecks, WITNESS_SCOPE } from "../src/executionWitness.ts"
+import { runExecutionChecks, WITNESS_SCOPE } from "../src/executionWitness.ts"
 import { verifyRepairFeasibility } from "../src/feasibility.ts"
 import { lstatIfPresent } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { isolatedCheckout, logCheckoutCleanup } from "../src/lifecycle.ts"
 import { guardedCheckout } from "../src/lifecycleProof.ts"
+import { noop } from "../src/noop.ts"
 import { OPENCODE_MODEL_GRAMMAR } from "../src/opencode/modelGrammar.ts"
+import { replayPlanBlockers } from "../src/planBlockerReplay.ts"
 import type { Gate } from "../src/types.ts"
 import {
   LOCK_SCRATCH_COMMAND,
@@ -20,6 +22,7 @@ import {
   unlockScratch,
 } from "./execution.ts"
 import {
+  blockerBehindDependency,
   executionChecks,
   fixture,
   INITIAL,
@@ -254,3 +257,32 @@ for (const [shape, place, message] of [
     expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
   })
 }
+
+/** Settings with one task gate. */
+function taskGate(name: string, command: string) {
+  const gate = [`name="${name}"`, 'scope="task"', `command="${command}"`]
+  return parseFactoryConfig(['base_branch="main"', "[[gates]]", ...gate].join("\n"))
+}
+
+test("replay judges a saved branch with the dependency that landed after it forked", async () => {
+  const { root } = await fixture()
+  const plan = await blockerBehindDependency(root, "landed.txt")
+  const saved = required(await loadCheckpoint(root, SLUG), "await loadCheckpoint root SLUG")
+  const { worktree } = required(saved.tasks.bootstrap, "saved tasks bootstrap")
+  await writeFile(join(worktree, "tests/bootstrap.test.ts"), PROBE)
+  await commitAll(worktree, "test: execution contract")
+  const config = taskGate("prerequisite", "test -f landed.txt")
+  const proof = await replayPlanBlockers(root, plan, config, { onCleanupFailure: noop })
+  expect(proof).toHaveLength(1)
+  expect(proof[0]).toStartWith("Original plan blocker 'bootstrap': approved actions")
+})
+
+test("replay of a branch that conflicts with its dependency reports the restart instead of failing", async () => {
+  const { root } = await fixture()
+  const plan = await blockerBehindDependency(root, "package.json")
+  const config = taskGate("unreachable", "false")
+  const proof = await replayPlanBlockers(root, plan, config, { onCleanupFailure: noop })
+  expect(proof).toEqual([
+    "Original plan blocker 'bootstrap': its branch conflicts with landed dependencies, so the resume restarts it from the plan branch and nothing preserved remains to replay",
+  ])
+})
