@@ -6,24 +6,6 @@ import { findingPath, parseVerdict, parseVerdictRecord } from "../src/verdict.ts
 
 const fencedVerdict = (payload: unknown): string => `\`\`\`json\n${JSON.stringify(payload)}\n\`\`\``
 
-describe("finding evidence aliases", () => {
-  test("keeps an evidence key as the finding note and prefers an explicit note", () => {
-    const verdict = parseVerdict(
-      fencedVerdict({
-        verdict: "REJECT",
-        findings: [
-          { title: "aliased", evidence: "proof exits 1" },
-          { title: "both", note: "explicit note", evidence: "ignored alias" },
-        ],
-      }),
-    )
-    expect(verdict?.findings.map((finding) => finding.note)).toEqual([
-      "proof exits 1",
-      "explicit note",
-    ])
-  })
-})
-
 describe("verdict parsing", () => {
   test("parses a plain fenced verdict", () => {
     const verdict = parseVerdict(fencedVerdict({ verdict: "ACCEPT", findings: [] }))

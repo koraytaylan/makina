@@ -47,6 +47,20 @@ function firstString(record: Record<string, unknown>, keys: readonly string[]): 
   return undefined
 }
 
+/** The string values among `keys`, one per line in key order, or undefined when there is none. */
+function joinedStrings(
+  record: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
+  const values = keys
+    .map((key) => record[key])
+    .filter((value): value is string => typeof value === "string")
+  if (values.length === 0) {
+    return undefined
+  }
+  return values.join("\n")
+}
+
 function parseFinding(item: unknown): Finding | null {
   let finding: Record<string, unknown>
   if (isPlainRecord(item)) {
@@ -54,7 +68,9 @@ function parseFinding(item: unknown): Finding | null {
   } else {
     finding = {}
   }
-  if (typeof finding.title !== "string" || finding.title.trim() === "") {
+  // A finding named by `summary` is still a defect; refusing it would discard the verdict.
+  const title = firstString(finding, ["title", "summary"])
+  if (title === undefined || title.trim() === "") {
     return null
   }
   let file: string | undefined
@@ -66,12 +82,12 @@ function parseFinding(item: unknown): Finding | null {
     ;({ fix } = finding)
   }
   return {
-    title: finding.title,
+    title,
     severity: parseSeverity(finding.severity),
     file,
-    // Reviewers following prose sometimes name the evidence key "evidence";
-    // keep it rather than silently dropping what the fixer must act on.
-    note: firstString(finding, ["note", "evidence"]),
+    // Reviewers following prose sometimes name the evidence key "evidence" or "detail", or give
+    // both; keep every one rather than silently dropping what the fixer must act on.
+    note: joinedStrings(finding, ["note", "evidence", "detail"]),
     fix,
     // Only an explicit true routes to a plan amendment; any other value is an ordinary finding.
     ...(finding.planRecord === true && { planRecord: true }),

@@ -1485,7 +1485,8 @@ and may not even be callable).
   failures to the live implementation session for in-place correction; a fresh reviewer each
   round verifies the Done when against host evidence and answers a verdict object the host
   reads directly from the reviewer child;
-  malformed verdict JSON gets one free retry; failures return the developer's
+  malformed verdict JSON gets one free retry, and a finding titled by `summary` or
+  explained by `detail` or `evidence` is read as its `title` and `note`; failures return the developer's
   diagnosis and host evidence to the orchestrator and its next fresh developer.
   Exhausting the shared developer retry budget transfers implementation to the
   architect, followed by gates and fresh independent acceptance; reviewers never edit.
