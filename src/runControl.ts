@@ -130,4 +130,4 @@ function startStopMonitor(options: {
 }
 
 export type { StopMonitor }
-export { interruptSession, parentAbortCause, startStopMonitor }
+export { interruptSession, parentAbortCause, STOP_POLL_INTERVAL_MS, startStopMonitor }

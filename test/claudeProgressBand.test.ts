@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { beforeEach, expect, test } from "bun:test"
 import {
   BAND_REQUEST_ARGUMENT,
   BAND_TEXT_CHARACTERS,
@@ -23,6 +23,14 @@ import { pinHermeticGitIdentity } from "./init.ts"
 pinHermeticGitIdentity()
 
 const scratch = scratchDirectories("claude-progress-band-")
+
+// The holder is process-wide: a dashboard pane test earlier in this worker may leave the pane
+// shown, which hides the band, so every test starts from a band that draws.
+beforeEach(() => {
+  const holder = progressBandHolder()
+  holder.state = undefined
+  holder.paneShown = undefined
+})
 
 /** The progress bar and count a run with two of five tasks done renders. */
 const BAR = "████░░░░░░ 2/5"

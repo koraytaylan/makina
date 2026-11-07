@@ -193,9 +193,9 @@ export class CommandSessions {
     }
     let reply = await this.repairReply(String(creation.title))
     if (IMPLEMENTATION_PACKETS.some((packet) => text.startsWith(packet))) {
+      // Awaited once: an unawaited second call raced a stop marker into the resumed run.
       await this.onDevelop?.()
       reply = await scriptedDeveloperReply(directory)
-      this.onDevelop?.()
     }
     const id = String(input.id)
     messages.push({ id, type: "user", content: [{ type: "text", text }] })

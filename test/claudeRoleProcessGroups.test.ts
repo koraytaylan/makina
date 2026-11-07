@@ -70,9 +70,15 @@ type SpawnedRole = ReturnType<typeof spawnRoleProcess>
 const LEADER_FILE_BUDGET = { attempts: 500, intervalMs: 10 }
 /**
  * Seconds the zombie leader's parent stays alive without reaping it: the parent `exec`s `sleep`, which never
- * waits, so the leader stays a zombie until this window ends and init reaps it.
+ * waits, so the leader stays a zombie until this window ends and init reaps it. A group keeps its zombie
+ * leader until then, so a reap's group settles only once this window has passed.
  */
 const ZOMBIE_HOLD_SECONDS = 3
+/**
+ * Bound on one zombie test: the leader file and the zombie state are each polled for about five seconds and
+ * the group settles only after the zombie hold, so Bun's default five seconds cut a test short under load.
+ */
+const ZOMBIE_TEST_TIMEOUT_MS = 20_000
 
 /** Whether `pid`'s /proc stat record reports the zombie state. */
 function isZombie(pid: number): boolean {
@@ -119,45 +125,57 @@ async function zombieLeaderGroup(
   return { pid, sessionId: randomUUID(), parent, exited }
 }
 
-test("a role whose leader is a zombie is reaped with its group, so the surviving child is signalled", async () => {
-  const root = await realpath(await scratch())
-  const { pid, sessionId, parent, exited } = await zombieLeaderGroup(root)
-  expect(isZombie(pid)).toBe(true)
-  expect((await processIdentity(pid))?.commandLine).toBe("")
-  expect(groupExists(pid)).toBe(true)
-  const identity = await within(processIdentity(pid), "zombie identity")
-  await writePidRecord(root, { pid, startTime: identity?.startTime ?? "", sessionId })
-  expect(await reapRecordedRoleProcess(root)).toBe("reaped")
-  expect(groupExists(pid)).toBe(false)
-  expect(await readPidRecord(root)).toBeUndefined()
-  parent.kill("SIGKILL")
-  await within(exited, "zombie parent exit")
-})
+test(
+  "a role whose leader is a zombie is reaped with its group, so the surviving child is signalled",
+  async () => {
+    const root = await realpath(await scratch())
+    const { pid, sessionId, parent, exited } = await zombieLeaderGroup(root)
+    expect(isZombie(pid)).toBe(true)
+    expect((await processIdentity(pid))?.commandLine).toBe("")
+    expect(groupExists(pid)).toBe(true)
+    const identity = await within(processIdentity(pid), "zombie identity")
+    await writePidRecord(root, { pid, startTime: identity?.startTime ?? "", sessionId })
+    expect(await reapRecordedRoleProcess(root)).toBe("reaped")
+    expect(groupExists(pid)).toBe(false)
+    expect(await readPidRecord(root)).toBeUndefined()
+    parent.kill("SIGKILL")
+    await within(exited, "zombie parent exit")
+  },
+  ZOMBIE_TEST_TIMEOUT_MS,
+)
 
-test("a zombie leader whose start time no longer matches is stale: its group is not signalled", async () => {
-  const root = await realpath(await scratch())
-  const { pid, sessionId, parent, exited } = await zombieLeaderGroup(root)
-  await writePidRecord(root, { pid, startTime: "0", sessionId })
-  expect(await reapRecordedRoleProcess(root)).toBe("stale")
-  expect(await readPidRecord(root)).toBeUndefined()
-  expect(groupExists(pid)).toBe(true)
-  // Cleanup: the group is still the test's own, so it is signalled directly, then the parent is ended.
-  signalProcessGroup(pid, "SIGKILL")
-  expect(await pollUntil(() => !groupExists(pid), GROUP_VANISH_BUDGET)).toBe(true)
-  parent.kill("SIGKILL")
-  await within(exited, "zombie parent exit")
-})
+test(
+  "a zombie leader whose start time no longer matches is stale: its group is not signalled",
+  async () => {
+    const root = await realpath(await scratch())
+    const { pid, sessionId, parent, exited } = await zombieLeaderGroup(root)
+    await writePidRecord(root, { pid, startTime: "0", sessionId })
+    expect(await reapRecordedRoleProcess(root)).toBe("stale")
+    expect(await readPidRecord(root)).toBeUndefined()
+    expect(groupExists(pid)).toBe(true)
+    // Cleanup: the group is still the test's own, so it is signalled directly, then the parent is ended.
+    signalProcessGroup(pid, "SIGKILL")
+    expect(await pollUntil(() => !groupExists(pid), GROUP_VANISH_BUDGET)).toBe(true)
+    parent.kill("SIGKILL")
+    await within(exited, "zombie parent exit")
+  },
+  ZOMBIE_TEST_TIMEOUT_MS,
+)
 
-test("a forced exit kills the group of a role whose leader is a zombie", async () => {
-  const stateRoot = await realpath(await scratch())
-  const dir = join(stateRoot, randomUUID())
-  await mkdir(dir)
-  const { pid, sessionId, parent, exited } = await zombieLeaderGroup(dir)
-  const identity = await within(processIdentity(pid), "zombie identity")
-  await writePidRecord(dir, { pid, startTime: identity?.startTime ?? "", sessionId })
-  expect(groupExists(pid)).toBe(true)
-  await killOwnedRoleGroups(stateRoot)
-  expect(await pollUntil(() => !groupExists(pid), GROUP_VANISH_BUDGET)).toBe(true)
-  parent.kill("SIGKILL")
-  await within(exited, "zombie parent exit")
-})
+test(
+  "a forced exit kills the group of a role whose leader is a zombie",
+  async () => {
+    const stateRoot = await realpath(await scratch())
+    const dir = join(stateRoot, randomUUID())
+    await mkdir(dir)
+    const { pid, sessionId, parent, exited } = await zombieLeaderGroup(dir)
+    const identity = await within(processIdentity(pid), "zombie identity")
+    await writePidRecord(dir, { pid, startTime: identity?.startTime ?? "", sessionId })
+    expect(groupExists(pid)).toBe(true)
+    await killOwnedRoleGroups(stateRoot)
+    expect(await pollUntil(() => !groupExists(pid), GROUP_VANISH_BUDGET)).toBe(true)
+    parent.kill("SIGKILL")
+    await within(exited, "zombie parent exit")
+  },
+  ZOMBIE_TEST_TIMEOUT_MS,
+)

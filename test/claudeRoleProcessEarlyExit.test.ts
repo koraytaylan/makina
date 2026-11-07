@@ -23,10 +23,11 @@ const EARLY_EXIT_STARTS = 30
 const START_WAIT_MS = 10_000
 const EARLY_EXIT_LAUNCHER = "#!/bin/sh\nexit 1\n"
 /**
- * Bound on the whole test: each start walks the plugin's own tree for its hard links (about 2 seconds for every start
- * on a checkout with installed dependencies), so the default five seconds cannot hold the repeated starts.
+ * Bound on the whole test, against a hang rather than a slow machine: each start walks the plugin's own tree for its
+ * hard links (about a quarter second idle, several times that while the full suite and other builds load the machine),
+ * so the repeated starts took 7 seconds idle and passed 30 seconds under load.
  */
-const EARLY_EXIT_TEST_TIMEOUT_MS = 30_000
+const EARLY_EXIT_TEST_TIMEOUT_MS = 120_000
 /** The refusals an early exit can name: its exit before the identity or the start, or a closed stdin once it exited. */
 const EARLY_EXIT_REFUSAL = /^refused: role (process exited|stdin is closed)/
 
