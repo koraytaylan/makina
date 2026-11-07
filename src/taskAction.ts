@@ -54,8 +54,14 @@ async function executeTaskAction(
     throw new Error(`refused: ${entry.poisoned}`)
   }
   const request = taskRequest(input)
-  if (entry.busy) {
-    throw new Error("refused: this task already has an action in flight")
+  if (entry.busy && entry.pending) {
+    // A client that gave up waiting on its call re-issues it while the host still runs the
+    // first; refusing it left the coordinator nothing to do but end its turn unfinished.
+    const joined = await joinInFlight(entry.pending, signal)
+    if (joined.ok) {
+      return joined.progress
+    }
+    return executeTaskAction(sessionId, input, signal)
   }
   if (entry.progress.done) {
     return entry.progress
@@ -79,6 +85,31 @@ async function executeTaskAction(
     } else {
       armIdleWatch(entry)
     }
+  }
+}
+
+/**
+ * Wait for the action already in flight on behalf of a re-issued call, whose own request is
+ * not run: its outcome, or `ok: false` when it failed, so the caller runs its request afresh
+ * under the checks a new call meets.
+ * @throws The re-issued call's abort reason when its own signal aborts first.
+ */
+async function joinInFlight(
+  pending: Promise<TaskProgress>,
+  signal: AbortSignal,
+): Promise<{ ok: true; progress: TaskProgress } | { ok: false }> {
+  signal.throwIfAborted()
+  const { promise: aborted, reject } = Promise.withResolvers<never>()
+  const onAbort = () => reject(signal.reason)
+  signal.addEventListener("abort", onAbort, { once: true })
+  try {
+    const settled = pending.then(
+      (progress) => ({ ok: true as const, progress }),
+      () => ({ ok: false as const }),
+    )
+    return await Promise.race([settled, aborted])
+  } finally {
+    signal.removeEventListener("abort", onAbort)
   }
 }
 

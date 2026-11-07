@@ -104,3 +104,72 @@ test.each([
     expect(prompt).not.toContain(otherHostName)
   },
 )
+
+test("a call re-issued while the first still runs joins that action and runs no second stage", async () => {
+  let advances = 0
+  const answers: unknown[] = []
+  const { promise: released, resolve: release } = Promise.withResolvers<void>()
+  const h = fixture(async (_text, id) => {
+    // The client gave up on the first call, so nothing reads it; the host keeps running it.
+    const abandoned = executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    const reissued = executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    release()
+    answers.push(...(await Promise.allSettled([abandoned, reissued])))
+    return "Task report"
+  })
+  const result = await driveTaskOrchestrator(
+    h.task,
+    driver(async () => {
+      advances += 1
+      await released
+      return COMPLETE
+    }),
+  )
+  expect(result.outcome.ok).toBe(true)
+  expect(advances).toBe(1)
+  const fulfilled = { status: "fulfilled", value: COMPLETE }
+  expect(answers).toEqual([fulfilled, fulfilled])
+})
+
+test("a re-issued call whose joined action failed runs its own request afresh", async () => {
+  let advances = 0
+  const h = fixture(async (_text, id) => {
+    const abandoned = executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    const reissued = executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    await expect(abandoned).rejects.toThrow("stage lost")
+    return `Task report: ${(await reissued).evidence}`
+  })
+  const result = await driveTaskOrchestrator(
+    h.task,
+    driver(() => {
+      advances += 1
+      if (advances === 1) {
+        return Promise.reject(new Error("stage lost"))
+      }
+      return Promise.resolve(COMPLETE)
+    }),
+  )
+  expect(result.outcome.ok).toBe(true)
+  expect(advances).toBe(2)
+})
+
+test("a re-issued call stops waiting when its own call is cancelled, leaving the action running", async () => {
+  const { promise: released, resolve: release } = Promise.withResolvers<void>()
+  const h = fixture(async (_text, id) => {
+    const running = executeTaskAction(id, { action: "advance" }, new AbortController().signal)
+    const cancel = new AbortController()
+    const reissued = executeTaskAction(id, { action: "advance" }, cancel.signal)
+    cancel.abort(new Error("client cancelled"))
+    await expect(reissued).rejects.toThrow("client cancelled")
+    release()
+    return `Task report: ${(await running).evidence}`
+  })
+  const result = await driveTaskOrchestrator(
+    h.task,
+    driver(async () => {
+      await released
+      return COMPLETE
+    }),
+  )
+  expect(result.outcome.ok).toBe(true)
+})
