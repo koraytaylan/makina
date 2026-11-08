@@ -44,6 +44,7 @@ import {
   MOD_REQUEST_COMMAND_NAME,
   MODEL_COMMAND_NAME,
   parseConfirmation,
+  RETRY_TASK_COMMAND_NAME,
 } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import { isCommandName } from "./commandRegistry.ts"
@@ -55,6 +56,7 @@ import { PANE_REQUEST_ARGUMENT, PANE_TITLE } from "./paneModel.ts"
 import { panePlansReply } from "./panePlans.ts"
 import { planQuestionReply } from "./planQuestions.ts"
 import { progressBandReply } from "./progressBand.ts"
+import { runRetryTask } from "./retryTaskCommand.ts"
 import { runConfig, runModel, runModelReset, settingsPaneReply } from "./settingsCommands.ts"
 import { SETTINGS_REQUEST_ARGUMENT } from "./settingsPane.ts"
 
@@ -256,6 +258,7 @@ const COMMAND_RUNS: Record<ClaudeCommandName, CommandRun> = {
   [PLAN_COMMAND_NAME]: runPlan,
   [IMPLEMENT_COMMAND_NAME]: runImplement,
   [REPAIR_COMMAND_NAME]: runRepair,
+  [RETRY_TASK_COMMAND_NAME]: runRetryTask,
 }
 
 /** Whether a name is one the catalog registers, so the engine serves it. */

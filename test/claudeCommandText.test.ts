@@ -4,6 +4,7 @@ import {
   CLAUDE_COMMAND_CATALOG,
   CLAUDE_STOP_PLAN_DESCRIPTION,
   MODEL_COMMAND_NAME,
+  RETRY_TASK_COMMAND_NAME,
 } from "../src/claude/commandCatalog.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
 import {
@@ -41,6 +42,7 @@ test("the catalog names exactly the mod commands, and only /makina and the direc
     PLAN_COMMAND_NAME,
     IMPLEMENT_COMMAND_NAME,
     REPAIR_COMMAND_NAME,
+    RETRY_TASK_COMMAND_NAME,
   ])
   const opensPane = CLAUDE_COMMAND_CATALOG.filter((spec) => "opensPane" in spec && spec.opensPane)
   expect(opensPane.map((spec) => spec.name)).toEqual([

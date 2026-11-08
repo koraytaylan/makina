@@ -76,6 +76,8 @@ interface TaskPoolState {
   failed: string[]
   queue: Task[]
   active: number
+  /** Workers still claiming tasks; one leaves in the same step that finds nothing left to claim. */
+  workers: number
   wakeups: Array<() => void>
 }
 

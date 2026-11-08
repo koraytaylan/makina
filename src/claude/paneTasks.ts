@@ -38,9 +38,10 @@ const TASK_RANK: Readonly<Record<PaneTaskStatus, number>> = {
 /** The vendor prefix a card leaves off a model id, as a card has little room. */
 const MODEL_VENDOR_PREFIX = /^claude-/u
 
-/** One task of a live run with its card, once the board can say anything about it. */
+/** One task of a live run with its plan's slug and its card, once the board can say anything about it. */
 interface LiveTask {
   readonly task: DashboardTask
+  readonly plan: string
   readonly card?: TaskCard
 }
 
@@ -70,13 +71,19 @@ function cardFields(card: TaskCard): Partial<PaneTask> {
   }
 }
 
-/** One task's row: its status, id and title, then its stage, clocks, spend and card fields once known. */
+/**
+ * One task's row: its status, id and title, then its stage, clocks, spend and card fields once known.
+ * A failed task names its plan for a retry when neither its id nor its plan's slug was cut.
+ */
 function taskRow(entry: LiveTask): PaneTask {
-  const { task, card } = entry
+  const { task, plan, card } = entry
   const row: { -readonly [Key in keyof PaneTask]: PaneTask[Key] } = {
     status: statusOf(entry),
     id: paneText(task.id, PANE_FIELD_CHARACTERS),
     title: paneText(task.title),
+  }
+  if (row.status === "failed" && row.id === task.id && paneText(plan) === plan) {
+    row.retryPlan = plan
   }
   const stage = card?.stage ?? task.stage
   if (stage !== undefined && stage.trim() !== "") {
@@ -99,7 +106,7 @@ function liveTasks(live: readonly DashboardPlan[], board?: RunBoardView): LiveTa
   return live.flatMap((plan) =>
     plan.tasks
       .filter((task) => task.gated !== true)
-      .map((task) => ({ task, card: board?.get(boardKey(plan.slug, task.id)) })),
+      .map((task) => ({ task, plan: plan.slug, card: board?.get(boardKey(plan.slug, task.id)) })),
   )
 }
 

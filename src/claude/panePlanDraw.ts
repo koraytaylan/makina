@@ -132,6 +132,7 @@ function planCells(plan: PanePlan, columns: PlanColumns): { status: string; rest
 export type { PlanColumns }
 export {
   actionCells,
+  BUTTON_CHROME_CELLS,
   PLAN_ACTION_LABELS,
   PLAN_STYLES,
   planCells,

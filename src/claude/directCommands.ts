@@ -166,4 +166,13 @@ async function runRepair(args: string, context: CommandContext): Promise<string>
   )
 }
 
-export { DIRECT_COMMAND_NAMES, implementChoicesReply, runImplement, runPlan, runRepair }
+export {
+  DIRECT_COMMAND_NAMES,
+  implementChoicesReply,
+  requireSessionId,
+  runImplement,
+  runPlan,
+  runRepair,
+  runTargetSlug,
+  startedLine,
+}

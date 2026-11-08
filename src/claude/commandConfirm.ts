@@ -4,7 +4,8 @@
  * asks first, confirming the dialog runs the command with --yes, and anything else (a cancel, a
  * dismissal or typed text) runs nothing. A non-interactive session has no dialog, so the command
  * keeps requiring --yes itself. A bare /makina-implement with several plans waiting asks which one
- * to start, and a dashboard pane plan button confirms its start, resume or stop. The module imports
+ * to start, a dashboard pane plan button confirms its start, resume or stop, and a failed task's button
+ * confirms its retry. The module imports
  * only local modules and no package, so the mod can load it inside Claude's loader.
  */
 
@@ -71,6 +72,7 @@ const APPROVE_CONFIRM_LABEL = "Approve it \u2713"
 const START_CONFIRM_LABEL = "Start it \u2713"
 const RESUME_CONFIRM_LABEL = "Resume it \u2713"
 const STOP_PLAN_CONFIRM_LABEL = "Stop it \u2713"
+const RETRY_CONFIRM_LABEL = "Retry it \u2713"
 
 /** The dialogs, keyed by the destructive command each one guards. */
 const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirmation>([
@@ -167,6 +169,7 @@ export {
   DIALOG_OPTION_LIMIT,
   RESET_CONFIRM_LABEL,
   RESUME_CONFIRM_LABEL,
+  RETRY_CONFIRM_LABEL,
   START_CONFIRM_LABEL,
   STOP_CONFIRM_LABEL,
   STOP_PLAN_CONFIRM_LABEL,

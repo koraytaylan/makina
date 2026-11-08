@@ -111,7 +111,7 @@ test("a live run's tasks are rows with their stage, run time and spend, running 
       tokens: "1.5k tok",
     },
     { status: "in_review", id: "T5", title: "Reviewing" },
-    { status: "failed", id: "T3", title: "Failed" },
+    { status: "failed", id: "T3", title: "Failed", retryPlan: "0001-plan" },
     { status: "todo", id: "T2", title: "To do" },
     { status: "done", id: "T1", title: "Done one" },
   ])

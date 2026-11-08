@@ -2,6 +2,7 @@ import type { Checkpoint } from "./checkpointTypes.ts"
 import { settleAll } from "./dispose.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from "./factoryTypes.ts"
+import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "./liveTaskRetry.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
 import { reportTaskStage } from "./taskStages.ts"
@@ -28,7 +29,7 @@ function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
   const runnable = runnableTasks(plan)
   const skipped = plan.tasks.filter((task) => task.gated).map((task) => task.id)
   const queue = runnable.filter((task) => statuses.get(task.id) !== "done")
-  return { statuses, runnable, skipped, failed: [], queue, active: 0, wakeups: [] }
+  return { statuses, runnable, skipped, failed: [], queue, active: 0, workers: 0, wakeups: [] }
 }
 
 /** The plan's tasks the factory runs: every task that is not gated. */
@@ -45,40 +46,102 @@ function landedCount(runnable: readonly Task[], isDone: (task: Task) => boolean)
  * Bound worker count and await every worker's settlement before reporting
  * aggregate failures. The caller persists the failed (or stopped) phase with
  * its actual cause, so no causeless failed checkpoint is ever published here.
+ * While the workers claim tasks, a person may retry a failed one in this run.
  */
 async function runTaskWorkers(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { config } = deps
-  for (const task of context.pool.queue) {
+  const { pool } = context
+  for (const task of pool.queue) {
     reportTaskStage(deps, task.id, "queued")
   }
-  const workers = Array.from(
-    { length: Math.min(config.concurrency, context.pool.queue.length) },
-    () => runTaskWorker(deps, context),
+  pool.workers = Math.min(config.concurrency, pool.queue.length)
+  const unregister = await registerLiveTaskRetry(deps.root, deps.plan.slug, (taskId) =>
+    retryFailedTask(deps, context, taskId),
   )
-  await settleAll(workers, "factory workers failed")
+  try {
+    const workers = Array.from({ length: pool.workers }, () => runTaskWorker(deps, context))
+    await settleAll(workers, "factory workers failed")
+  } finally {
+    unregister()
+  }
 }
 
-/** Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. */
+/**
+ * Take a task that failed in this run back into the queue, as a resume would retry it: the task
+ * claims afresh with fresh budgets, since its checkpoint stage is failed. A retry is refused once no
+ * worker claims tasks or a stop is requested, as nothing would run it then; the worker that ran the
+ * task is still claiming when the task joins the failed list, so a failure can always be retried.
+ */
+async function retryFailedTask(
+  deps: FactoryDeps,
+  context: TaskPoolContext,
+  taskId: string,
+): Promise<LiveTaskRetryOutcome> {
+  const { pool, contract } = context
+  if (await runStopRequested(deps)) {
+    return "not-live"
+  }
+  // A task's plan amendment may have replaced the contract the retry runs under.
+  const task = runnableTasks(contract.plan).find((candidate) => candidate.id === taskId)
+  if (task === undefined) {
+    return "unknown-task"
+  }
+  if (pool.workers === 0) {
+    return "not-live"
+  }
+  const failedAt = pool.failed.indexOf(taskId)
+  if (failedAt < 0) {
+    return "not-failed"
+  }
+  pool.failed.splice(failedAt, 1)
+  pool.statuses.set(taskId, "todo")
+  pool.queue.push(task)
+  reportTaskStage(deps, taskId, "queued")
+  deps.log(`task ${taskId}: retry requested; queued again with a fresh budget`)
+  for (const wake of pool.wakeups.splice(0)) {
+    wake()
+  }
+  return "retried"
+}
+
+/**
+ * Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. A
+ * worker leaves the pool's count in the same step that decides it is done, so a retry that finds a
+ * worker counted is always claimed by one.
+ */
 async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
   const { pool, checkpoint, serialized, contract } = context
-  // A worker must recheck the stop flag before claiming each task.
-  await repeatSequentially(async () => {
-    if (await runStopRequested(deps)) {
-      return
+  let counted = true
+  const leave = (): void => {
+    if (counted) {
+      counted = false
+      pool.workers -= 1
     }
-    const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
-    if (!task) {
-      if (pool.active === 0) {
+  }
+  try {
+    // A worker must recheck the stop flag before claiming each task.
+    await repeatSequentially(async () => {
+      if (await runStopRequested(deps)) {
+        leave()
         return
       }
-      await waitForTaskCompletion(pool)
+      const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
+      if (!task) {
+        if (pool.active === 0) {
+          leave()
+          return
+        }
+        await waitForTaskCompletion(pool)
+        return REPEAT
+      }
+      pool.queue.splice(pool.queue.indexOf(task), 1)
+      pool.active += 1
+      await executePoolTask(deps, { pool, checkpoint, serialized, contract, task })
       return REPEAT
-    }
-    pool.queue.splice(pool.queue.indexOf(task), 1)
-    pool.active += 1
-    await executePoolTask(deps, { pool, checkpoint, serialized, contract, task })
-    return REPEAT
-  })
+    })
+  } finally {
+    leave()
+  }
 }
 
 function waitForTaskCompletion(pool: TaskPoolState): Promise<void> {

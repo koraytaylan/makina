@@ -75,6 +75,11 @@ interface PaneTask {
   readonly agentId?: string
   /** Set on a card of the run itself, its integration or repair, which no task count includes. */
   readonly scope?: typeof RUN_SCOPE
+  /**
+   * The plan whose run a press on a failed task's retry button names, present only on a failed task
+   * whose plan slug and id are whole, since a cut one names nothing a command could find.
+   */
+  readonly retryPlan?: string
 }
 
 /** The task rows, running first, and the line that counts the tasks left out. */
@@ -124,6 +129,7 @@ const TASK_KEYS: ReadonlySet<string> = new Set([
   "model",
   "agentId",
   "scope",
+  "retryPlan",
 ])
 
 function isPaneTaskStatus(value: unknown): value is PaneTaskStatus {
@@ -159,8 +165,20 @@ function parseTask(value: unknown): PaneTask | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, TASK_KEYS))) {
     return undefined
   }
-  const { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId, scope } =
-    value
+  const {
+    status,
+    id,
+    title,
+    stage,
+    elapsed,
+    stageElapsed,
+    tokens,
+    note,
+    model,
+    agentId,
+    scope,
+    retryPlan,
+  } = value
   if (!isPaneTaskStatus(status) || typeof id !== "string" || id.length > PANE_FIELD_CHARACTERS) {
     return undefined
   }
@@ -174,12 +192,26 @@ function parseTask(value: unknown): PaneTask | undefined {
       isOptionalField(tokens) &&
       isOptionalField(model) &&
       (agentId === undefined || isAgentId(agentId)) &&
-      (scope === undefined || scope === RUN_SCOPE)
+      (scope === undefined || scope === RUN_SCOPE) &&
+      (retryPlan === undefined || (status === "failed" && isPaneText(retryPlan)))
     )
   ) {
     return undefined
   }
-  return { status, id, title, stage, elapsed, stageElapsed, tokens, note, model, agentId, scope }
+  return {
+    status,
+    id,
+    title,
+    stage,
+    elapsed,
+    stageElapsed,
+    tokens,
+    note,
+    model,
+    agentId,
+    scope,
+    retryPlan,
+  }
 }
 
 /** Parses the task section, or refuses it when any row is refused or there are too many. */

@@ -1,15 +1,15 @@
 /**
  * The Claude Code mod's Pane render hook: it draws the dashboard pane from the state modPaneRead.ts holds,
- * with a task card's press opening its agent and a plan button's press running its plan action, and it
- * draws the settings panel (modSettings.ts), which a bare /makina-config or /makina-model opens. It lives
- * apart from modPane.ts, so the press it reaches, which waits on the bridge, imports no module that
- * imports it back.
+ * with a task card's press opening its agent, a plan button's press running its plan action and a
+ * failed task's retry button retrying it, and it draws the settings panel (modSettings.ts), which a
+ * bare /makina-config or /makina-model opens. It lives apart from modPane.ts, so the press it reaches,
+ * which waits on the bridge, imports no module that imports it back.
  */
 
 import { DEFAULT_PANE_COLUMNS, dashboardPaneTree } from "./dashboardPaneView.tsx"
 import { openTaskAgent } from "./modPane.ts"
 import { paneHolder } from "./modPaneRead.ts"
-import { openPlanAction } from "./modPlanActions.ts"
+import { openPlanAction, openTaskRetry } from "./modPlanActions.ts"
 import { drawSettingsPane } from "./modSettings.ts"
 import type { ModOn, ModUiRender } from "./modTypes.js"
 import { PANE_ID } from "./paneModel.ts"
@@ -53,6 +53,7 @@ function registerDashboardPane(on: ModOn): void {
         rows: dockedRows(e),
         openAgent: (task) => openTaskAgent($, task),
         planAction: (plan) => openPlanAction($, plan),
+        retryTask: (task) => openTaskRetry($, task),
       }),
     )
   })

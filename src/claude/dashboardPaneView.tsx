@@ -38,6 +38,13 @@ import {
 } from "./paneDraw.ts"
 import { PANE_TITLE, type PaneModel, type PaneSection, type PaneTask } from "./paneModel.ts"
 import { drawsPlanActions, type PlanPress, plansSection } from "./panePlansView.tsx"
+import {
+  drawsRetry,
+  RETRY_PRESS_HINT_TEXT,
+  retryButton,
+  retryRoom,
+  type TaskRetryPress,
+} from "./paneRetryView.tsx"
 import { dimLine, noteLine, sectionBox } from "./paneSectionView.tsx"
 
 /** What the pane holds: its model, the line naming why no model is shown, or nothing yet. */
@@ -54,6 +61,7 @@ interface PaneView {
   readonly rows?: number
   readonly openAgent?: (task: PaneTask) => void
   readonly planAction?: PlanPress
+  readonly retryTask?: TaskRetryPress
 }
 
 /** The body width assumed when the surface does not say, and the narrowest the drawing lays out for. */
@@ -167,12 +175,16 @@ function waitingRow(elements: ModElements, task: PaneTask, view: PaneView): ModN
   )
 }
 
-/** A finished task's row: its icon, id and title, its run time and spend, then the note naming its failure. */
+/**
+ * A finished task's row: its icon, id and title, its run time and spend and a failed task's retry
+ * button, then the note naming its failure.
+ */
 function finishedRow(elements: ModElements, task: PaneTask, view: PaneView): ModNode {
   const { Box, Text } = elements
   const { icon, color } = TASK_STYLES[task.status]
   const detail = detailOf([task.elapsed, task.tokens])
-  const room = view.columns - task.id.length - detail.length - TASK_ROW_GAPS
+  const button = retryButton(elements, task, view.retryTask)
+  const room = view.columns - task.id.length - detail.length - TASK_ROW_GAPS - retryRoom(button)
   const rows: ModNode[] = [
     <Box flexDirection="row" justifyContent="space-between">
       <Text wrap="truncate-end">
@@ -180,7 +192,10 @@ function finishedRow(elements: ModElements, task: PaneTask, view: PaneView): Mod
         <Text weight="bold">{task.id}</Text>
         {` ${truncate(task.title, room)}`}
       </Text>
-      <Text dimColor={true}>{detail}</Text>
+      <Box flexDirection="row">
+        <Text dimColor={true}>{detail}</Text>
+        {button}
+      </Box>
     </Box>,
   ]
   if (task.note !== undefined) {
@@ -342,6 +357,9 @@ function footerText(elements: ModElements, model: PaneModel, view: PaneView): st
     model.plans.rows.some((plan) => plan.action !== undefined)
   ) {
     hints.push(PLAN_PRESS_HINT_TEXT)
+  }
+  if (model.tasks.rows.some((task) => drawsRetry(elements, task, view.retryTask))) {
+    hints.push(RETRY_PRESS_HINT_TEXT)
   }
   return [...hints, FOOTER_TEXT].join(" · ")
 }

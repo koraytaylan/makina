@@ -43,6 +43,9 @@ const MODEL_COMMAND_NAME = "makina-model"
 /** The stop-plan description of the second host: its confirmation is a dialog first, or the confirm flag. */
 const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every run in the checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`
 
+/** The name of the command that retries one failed task, which a failed task row's button runs. */
+const RETRY_TASK_COMMAND_NAME = "makina-retry-task"
+
 /**
  * The name of the mod's own requests to the engine: the dashboard pane's model and the progress band's
  * reading. It is deliberately absent from the catalog below, so Claude Code never registers it and no
@@ -117,6 +120,12 @@ const CLAUDE_COMMAND_CATALOG = [
     argumentHint: "[plan]",
     opensPane: true,
   },
+  {
+    name: RETRY_TASK_COMMAND_NAME,
+    description:
+      "Retry one failed task of a plan with a fresh budget: inside its run while the run is live, else by resuming the run, which retries every failed task.",
+    argumentHint: "<plan dir or number> <task id>",
+  },
 ] as const satisfies readonly ClaudeCommandSpec[]
 
 /** The name of every mod command. */
@@ -167,4 +176,5 @@ export {
   MOD_REQUEST_COMMAND_NAME,
   MODEL_COMMAND_NAME,
   parseConfirmation,
+  RETRY_TASK_COMMAND_NAME,
 }
