@@ -110,6 +110,8 @@ test("a dashboard stop request stops the background run and resume completes", a
   const { tool } = await command(api)
   api.onDevelop = () => requestStop(root, RESULT_SLUG, "dashboard")
   expect(await executeFactory(tool)).toContain("stopped safely:")
+  // A stop seen before landing makes the resume develop again, which must not stop it too.
+  api.onDevelop = undefined
   const state = await Bun.file(join(root, ".makina/factory/0001-result/state.json")).json()
   expect(state.phase).toBe("stopped")
   expect(await executeFactory(tool)).toContain("completed: plan 0001-result")
