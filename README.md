@@ -309,8 +309,11 @@ same approved contract never reaches gates or review again, and that, an
 architect's `FAILED` report that changed nothing, or a gate failure it left
 unchanged fails the task at once with `No further architect was started`,
 because another architect would see the same checkout and the same evidence (a
-developer's resubmission goes to the architect instead). A `blocker: plan` report
-is exempt, because an amendment changes the contract;
+developer's resubmission goes to the architect instead). A role reports
+`blocker: plan` only when no implementation inside its touches meets every frozen
+signature and the Done when, quoting the requirements that contradict; helpers,
+constructors and encodings the contract leaves open are its own to decide, not a
+blocker. A `blocker: plan` report is exempt, because an amendment changes the contract;
 explicitly rerunning a failed task renews its budget while preserving the previous diagnostics.
 Task worktree registration shares the landing queue so Git never scans another
 task's half-written worktree registration; model execution remains concurrent.

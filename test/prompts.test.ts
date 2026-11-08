@@ -95,6 +95,20 @@ test("developers report actionable failures and architects take over without red
   expect(diagnosis).toContain("report back to the task orchestrator")
 })
 
+test("a plan blocker is bounded to what no in-touches design can meet, for developers and architects", () => {
+  // What the contract leaves open (helpers, constructors, encodings) is the role's to decide.
+  for (const packet of [developBriefPacket(input), architectTakeoverPacket(input)]) {
+    expect(packet).toContain(
+      "A plan blocker means no implementation inside your touches meets every frozen signature and the Done when",
+    )
+    expect(packet).toContain("what the contract leaves open is yours to decide, not a blocker")
+    expect(packet).toContain(
+      "A second API is a replacement or duplicate of a frozen signature, never what one needs beneath it",
+    )
+    expect(packet).toContain("Before claiming a plan blocker, try the closest in-touches design")
+  }
+})
+
 test("a host that drives its own stages names no coordinator as the reader of a role's report", () => {
   const diagnosis = developerFailurePacket("proof -> exit 1", { drivesStages: true })
   expect(diagnosis).toContain("report back to the host without editing")
