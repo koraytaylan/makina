@@ -22,6 +22,7 @@ import {
 } from "../roleConfinement.ts"
 import { environmentArguments } from "../roleShellEnvironment.ts"
 import type { RoleRulesFile } from "./roleRules.ts"
+import { recordedShellCommand, shellJobsDirectory } from "./roleShellJobs.ts"
 
 /** The file beside a role's rules holding the words that give its shell its recorded environment. */
 const SHELL_ENVIRONMENT_FILE = "shell-environment"
@@ -66,15 +67,22 @@ async function confinementMasks(protectedPaths: readonly string[]): Promise<Conf
  * checkout-only shell, which hides the home directory and the per-user and scratch roots; it never falls back to
  * the plain sandbox, since that would show the home directory. Any other confined role gets the plain sandbox.
  * Both sandboxes mask the protected state wherever it lies, give the shell its own process namespace and replace
- * its environment with the role's recorded one, so nothing of the environment the hook runs in reaches it. The
- * static screen before this is an early refusal only; it is not what keeps the role's shell from protected state.
+ * its environment with the role's recorded one, so nothing of the environment the hook runs in reaches it. Inside
+ * the sandbox the command runs recorded as one of the role's shell jobs (roleShellJobs.ts), so a later call can see
+ * and stop it. The static screen before this is an early refusal only; it is not what keeps the role's shell from
+ * protected state.
  */
 async function roleShellCommand(
-  command: string,
+  given: string,
   sealed: SealedRules,
   confinement: Confinement,
 ): Promise<string | undefined> {
   const { file } = sealed
+  const jobs = shellJobsDirectory(file.environment)
+  let command = given
+  if (jobs !== undefined) {
+    command = recordedShellCommand(given, jobs)
+  }
   const masks = await confinementMasks(file.protectedPaths)
   if (confinesToCheckout(file.rules)) {
     if (!(await checkoutOnlySandboxAvailable(confinement.checkout))) {

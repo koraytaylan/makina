@@ -4,6 +4,7 @@
 
 import type { RoleFlags, RoleSpec } from "./roleContract.ts"
 import { ROLE_PERMISSION_MODE } from "./roleSession.ts"
+import { ROLE_SHELL_GUIDANCE } from "./roleShellJobs.ts"
 
 /** The only settings sources a role process loads: the user's own, never the writable checkout's project or local files. */
 const ROLE_SETTING_SOURCES = "user"
@@ -28,6 +29,8 @@ function roleArguments(
     spec.pin.effort,
     "--permission-mode",
     ROLE_PERMISSION_MODE,
+    "--append-system-prompt",
+    ROLE_SHELL_GUIDANCE,
   ]
   if (flags.allowedTools.length > 0) {
     args.push(`--allowedTools=${flags.allowedTools.join(",")}`)

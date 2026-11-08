@@ -26,12 +26,13 @@ import {
   HOOK_ABSTAINS,
   HOOK_PROGRAM,
 } from "./roleSettings.ts"
+import { ROLE_SHELL_GUIDANCE } from "./roleShellJobs.ts"
 import type { RoleAgentSpec } from "./roleWire.ts"
 
 /** The generic system prompt of a role; everything specific comes in the packet that is its first turn. */
 const ROLE_SYSTEM_PROMPT =
   "You are one role of a Makina factory run. Your first message is your complete task packet: follow it exactly, " +
-  "and end your turn with the report it asks for."
+  `and end your turn with the report it asks for.\n\n${ROLE_SHELL_GUIDANCE}`
 /** The line a role's system prompt introduces the person's own instructions with. */
 const USER_INSTRUCTIONS_HEADING = "The user's global instructions, which apply to all your work:"
 

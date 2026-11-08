@@ -1011,6 +1011,17 @@ it keeps every resume marker when one cannot be confirmed. A command a role alre
 had running ends at that stop or at its 10-minute bound, inside its sandbox. A
 `/clear` ends none of this: running roles carry on.
 
+A role's Bash call that outlives Claude Code's 10-minute wait keeps running in the
+background. Each call runs in its own process namespace with a private `/tmp` and
+`$TMPDIR`, and a role has no TaskStop, so the role cannot reach that command through
+`ps`, `pkill` or the output file Claude Code names. Instead every command a role runs
+is recorded in `shell-jobs` beside its `TMPDIR` in its build directory, which `$MAKINA_SHELL_JOBS`
+names: the command, its start time and its state (`running`, `exit <status>`,
+`stopped` or `killed`). `$MAKINA_SHELL_JOB` names the running command's own record,
+where it can keep output for later calls to read. A later call stops a job by
+creating its `stop` file, which ends every process of that call within seconds. The
+newest 32 jobs are kept, and each role is told all this in its system prompt.
+
 On a Claude Code build Makina has not been proven on, a notice says so once and the
 first role waits while one small agent is started, refused by its hook and stopped,
 which spends one short turn on that role's model. A build that fails this probe

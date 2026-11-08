@@ -51,7 +51,11 @@ const BASH_SANDBOX_REFUSAL =
 /** The Bash input field the hook forces to foreground, so a role's command always returns its output. */
 const RUN_IN_BACKGROUND = "run_in_background"
 
-/** The Bash input field the hook forces to the longest wait, since a shorter one moves a command to the background. */
+/**
+ * The Bash input field the hook forces to the longest wait, since a shorter one moves a command to the background
+ * sooner; a command that outlives even this one still moves there, where its shell job record (roleShellJobs.ts) is
+ * how the role sees and stops it.
+ */
 const BASH_TIMEOUT = "timeout"
 /** The longest wait Claude Code's Bash tool takes, in milliseconds. */
 const ROLE_BASH_TIMEOUT_MS = 600_000
