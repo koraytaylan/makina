@@ -7,8 +7,11 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { PLAN_SLUG } from "./liveSession.ts"
 import {
+  ARCHITECT_PACKET,
+  DEVELOPER_FAILURE,
   DEVELOPER_PACKET,
   developerReply,
+  fenced,
   REVIEWER_PACKET,
   roleScripts,
   solutionSteps,
@@ -18,24 +21,11 @@ import { finishRun, openRun, type Scenario } from "./scenarios.ts"
 import type { ScriptChooser } from "./scriptedModel.ts"
 
 const TASK = "roman-numerals"
-const ARCHITECT_PACKET = /You are the task architect[\s\S]*?task worktree: (\S+?)\.?\s/u
 const STALL_CAUSE = "No further architect was started"
 const REVIEW_CORRECTION = "Independent review rejected the work below."
-const DEVELOPER_FAILURE = {
-  status: "FAILED",
-  summary: "The packet cannot be met by a developer.",
-  attempted: ["Read the packet"],
-  reason: "A structural blocker",
-  failed: ["The packet"],
-}
 const REJECTION = {
   verdict: "REJECT",
   findings: [{ title: "the proof is weaker than the contract", severity: "major" }],
-}
-
-/** A reply as one fenced JSON block. */
-function fenced(value: unknown): string {
-  return `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``
 }
 
 /** Scripts the one task; every other task and role follows the ordinary run. */

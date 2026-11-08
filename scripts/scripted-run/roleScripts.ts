@@ -22,6 +22,15 @@ const ACCEPT_REPLY = `\`\`\`json\n${JSON.stringify({ verdict: "ACCEPT", findings
 const FILE_PATH_KEY = "file_path"
 const DEVELOPER_PACKET = taskPacket("developer")
 const REVIEWER_PACKET = taskPacket("reviewer")
+const ARCHITECT_PACKET = /You are the task architect[\s\S]*?task worktree: (\S+?)\.?\s/u
+/** A developer's report that it cannot meet its packet, which hands the task to an architect. */
+const DEVELOPER_FAILURE = {
+  status: "FAILED",
+  summary: "The packet cannot be met by a developer.",
+  attempted: ["Read the packet"],
+  reason: "A structural blocker",
+  failed: ["The packet"],
+}
 const INTEGRATION_PACKET = "You are the integration reviewer"
 const WORKTREES_SEGMENT = "/wt/"
 
@@ -33,6 +42,11 @@ function taskPacket(role: string): RegExp {
 /** The task a worktree path belongs to. */
 function taskOf(worktree: string): string {
   return worktree.slice(worktree.lastIndexOf(WORKTREES_SEGMENT) + WORKTREES_SEGMENT.length)
+}
+
+/** A reply as one fenced JSON block. */
+function fenced(value: unknown): string {
+  return `\`\`\`json\n${JSON.stringify(value)}\n\`\`\``
 }
 
 /** A developer's final report, in the shape the host parses. */
@@ -90,8 +104,11 @@ function roleScripts(probes: readonly BashProbe[]): ScriptChooser {
 
 export type { BashProbe }
 export {
+  ARCHITECT_PACKET,
+  DEVELOPER_FAILURE,
   DEVELOPER_PACKET,
   developerReply,
+  fenced,
   INTEGRATION_ROLE,
   MAIN_ROLE,
   MAIN_TURN_WORD,

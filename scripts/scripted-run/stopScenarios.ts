@@ -204,4 +204,4 @@ const backgroundSession: Scenario = async (root) => {
   return finishRun(open, SETTLED_PHASES)
 }
 
-export { backgroundSession, escInAgentView, escInMainChat }
+export { backgroundSession, escInAgentView, escInMainChat, holdingGate, waitFor }
