@@ -145,6 +145,10 @@ test(
     expect(seen.reviewAfterRetry).toContain(CLASSES[1].title)
     expect(seen.reviewAfterRetry).toContain(CLASSES[4].title)
     expect(seen.reviewAfterRetry).not.toContain(CLASSES[0].title)
+    // The failure names the classes still open, so the repair reads them.
+    const failure = h.logs.find((line) => line.includes("failed —"))
+    expect(failure).toContain("defect class")
+    expect(failure).toContain(CLASSES[1].title)
     const saved = await loadCheckpoint(h.root, PLAN_SLUG)
     expect(saved?.tasks[TASK]?.reviewLedger).toBeUndefined()
   },

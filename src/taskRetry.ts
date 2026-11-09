@@ -1,6 +1,7 @@
 /** Routes failed implementation: architect escalation, failure diagnosis and the developer, architect and takeover retry budgets. */
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { DeveloperFailure, TaskCheckpoint } from "./checkpointTypes.ts"
+import { countOf } from "./countText.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
@@ -231,9 +232,21 @@ async function retryArchitect(
   return terminalTaskProgress(
     await failTask(
       context,
-      `Architect takeover failed at ${stage}:\n${evidence}\n${failureHistoryPacket(tstate, deps)}`,
+      `Architect takeover failed at ${stage}: ${openClasses(tstate)}\n${evidence}\n${failureHistoryPacket(tstate, deps)}`,
     ),
   )
+}
+
+/**
+ * The defect classes the task's review has not closed, named first in the failure so the one-line
+ * cause the repair reads names them rather than the checklist's preamble.
+ */
+function openClasses(tstate: TaskCheckpoint): string {
+  const titles = (tstate.reviewLedger ?? []).map((finding) => finding.title)
+  if (titles.length === 0) {
+    return "no defect class is recorded"
+  }
+  return `${countOf(titles.length, "defect class")} still open: ${titles.join("; ")}`
 }
 
 /** Assigned architects retain bounded ownership across proof/review corrections, never spawning a developer. */
