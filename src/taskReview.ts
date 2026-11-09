@@ -4,6 +4,7 @@ import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { CHILD_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
 import { branchLabel, resolvedRoleModel, writeTaskStatus } from "./factoryContext.ts"
+import { compactFindings } from "./factoryFindings.ts"
 import {
   finishAfterTurn,
   isRecoverableRoleSession,
@@ -23,6 +24,7 @@ import { taskReviewDiff } from "./reviewDiff.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
+import { DEFECT_CLASS_RULE, rejectionChecklist, reviewLedgerSection } from "./taskReviewLedger.ts"
 import {
   assertOwnedTaskBranch,
   focusedPacket,
@@ -35,7 +37,7 @@ import {
 import { reportTaskStage } from "./taskStages.ts"
 import { implementationRole, implementationWork } from "./taskWorker.ts"
 import { TransientError } from "./transientError.ts"
-import { DEFAULT_FINDING_SEVERITY, type Verdict } from "./types.ts"
+import type { Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 
 async function advanceTaskReview(
@@ -65,6 +67,8 @@ async function advanceTaskReview(
     )
   }
   if (verdict.verdict === "ACCEPT") {
+    state.context.tstate.reviewLedger = undefined
+    state.context.tstate.reviewRejectedHead = undefined
     state.accepted = true
     // The review's read-only guard already proved HEAD is this snapshot with a clean tree.
     state.acceptedHead = reviewedHead
@@ -73,6 +77,11 @@ async function advanceTaskReview(
   }
   const { context } = state
   context.tstate.reviewAttempts += 1
+  context.tstate.reviewLedger = [
+    ...(context.tstate.reviewLedger ?? []),
+    ...compactFindings(verdict.findings),
+  ]
+  context.tstate.reviewRejectedHead = reviewedHead
   context.tstate.rejectedWork = await implementationWork(context)
   const evidence = rejectionChecklist(verdict)
   if (implementationRole(context) === "architect" && context.developerSessionId) {
@@ -114,11 +123,12 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   })
   const { diff, head: reviewedHead } = review
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
+  const ledger = await reviewLedgerSection(context, reviewedHead)
   const { model } = stage
   log(
     `task ${task.id}: review ${stage.note} — a fresh read-only subagent on ${model} judges the diff`,
   )
-  const packet = `${taskReviewPacket(context, diff, instructions)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
+  const packet = `${taskReviewPacket(context, diff, instructions, ledger)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
   const reviewerSessionId = await spawnTrackedSession(deps, {
     [PARENT_ID_KEY]: invokingSessionID,
     title: `Reviewer: ${task.file}`,
@@ -250,7 +260,12 @@ async function announceTaskVerdict(
   return verdict
 }
 
-function taskReviewPacket(context: TaskRunContext, diff: string, instructions: string): string {
+function taskReviewPacket(
+  context: TaskRunContext,
+  diff: string,
+  instructions: string,
+  ledger?: string,
+): string {
   const packet = reviewBriefPacket({
     plan: context.deps.plan,
     task: context.task,
@@ -263,39 +278,12 @@ function taskReviewPacket(context: TaskRunContext, diff: string, instructions: s
     context.gatesOutput ||
     "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when."
   const drift = (context.contractDrift && `\n\n${context.contractDrift}`) ?? ""
+  const history = (ledger && `\n\n${ledger}`) || ""
   return focusedPacket(
     context.deps,
-    `${packet}${drift}\n\n# Host task gate evidence\n${evidence}`,
+    `${packet}${drift}\n\n# Host task gate evidence\n${evidence}\n\n${DEFECT_CLASS_RULE}${history}`,
     instructions,
   )
-}
-
-function rejectionChecklist(verdict: Verdict): string {
-  const { findings } = verdict
-  return [
-    "Files to commit (fix these findings):",
-    ...findings.map((finding) => {
-      let choice6: string
-      if (finding.fix) {
-        choice6 = ` — ${finding.fix}`
-      } else {
-        choice6 = ""
-      }
-      return `- ${finding.file ?? "(file n/a)"}: ${finding.title}${choice6}`
-    }),
-    "Files to undo (collateral edits, if any): none known",
-    "",
-    "Reviewer notes:",
-    ...findings.map((finding) => {
-      let choice7: string
-      if (finding.note) {
-        choice7 = `\n  ${finding.note}`
-      } else {
-        choice7 = ""
-      }
-      return `- [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${choice7}`
-    }),
-  ].join("\n")
 }
 
 export { advanceTaskReview }

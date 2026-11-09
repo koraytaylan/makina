@@ -99,6 +99,56 @@ test(
 )
 
 test(
+  "review rounds converge: findings are defect classes, and a later round judges the ledger and the changes since",
+  async () => {
+    const finding = {
+      title: "every exported function lacks a usage comment",
+      severity: "major",
+      file: "src/mathmod.ts:4",
+      note: "add() and sub() have none",
+      fix: "comment every exported function",
+    }
+    let worktree = ""
+    let laterReview = ""
+    const h = await harness("review-ledger", "bun run checks/verify-mathmod.ts", {
+      develop: async ({ prompt }) => {
+        if (prompt.includes("Reviewer notes:")) {
+          await writeFile(join(worktree, "NOTES.md"), "every exported function is commented\n")
+          return "Commented every exported function; Done when exit 0."
+        }
+        worktree = checkoutOf(prompt)
+        return devWork(prompt)
+      },
+      review: ({ task, ordinal, prompt }) => {
+        if (task !== "0101-add-math-functions") {
+          return verdictReply("ACCEPT")
+        }
+        expect(prompt).toContain("one finding per defect class")
+        if (ordinal === 1) {
+          expect(prompt).not.toContain("# Review ledger")
+          return verdictReply("REJECT", [finding])
+        }
+        laterReview = prompt
+        return verdictReply("ACCEPT")
+      },
+      integration: ACCEPT,
+    })
+
+    expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
+    const checklist = h.api.prompts.find((text) => text.includes("Reviewer notes:"))
+    expect(checklist).toContain("fix every site of each defect class")
+    expect(laterReview).toContain("# Review ledger")
+    expect(laterReview).toContain(finding.title)
+    expect(laterReview).toContain("# Changes since the rejected snapshot")
+    expect(laterReview).toContain("+every exported function is commented")
+    expect(laterReview).toContain("raise a new defect class only for lines these changes touch")
+    const saved = await loadCheckpoint(h.root, "0001-add-math-module")
+    expect(saved?.tasks["add-math-functions"]?.reviewLedger).toBeUndefined()
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "developer retry exhaustion after review rejection: architect takeover requires fresh acceptance",
   async () => {
     let fixed = false

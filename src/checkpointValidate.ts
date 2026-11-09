@@ -130,6 +130,9 @@ function validTaskCheckpoint(value: unknown): boolean {
     validDeveloperState(record) &&
     isOptionalString(record.gateFailureFingerprint) &&
     isOptionalString(record.rejectedWork) &&
+    (record.reviewLedger === undefined ||
+      (Array.isArray(record.reviewLedger) && record.reviewLedger.every(validCheckpointFinding))) &&
+    optionalOid(record.reviewRejectedHead) &&
     isOptionalString(record.failureReason) &&
     optionalOid(record.landingOid) &&
     ["startedAt", "finishedAt"].every(

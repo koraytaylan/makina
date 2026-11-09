@@ -263,6 +263,8 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.amendmentAttempts = 0
   tstate.toolchainAmendments = 0
   tstate.implementation = undefined
+  tstate.reviewLedger = undefined
+  tstate.reviewRejectedHead = undefined
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
   // A failed run whose failure record was never committed already carries the claim.
   if (!(await statusClean(worktree))) {
