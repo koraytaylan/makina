@@ -56,7 +56,9 @@ test("the changes since a rejected snapshot exclude work a later plan-branch mer
   expect(changes).toContain("+corrected task")
   expect(changes).not.toContain("sibling.ts")
   expect(changes).not.toContain("STATUS.md")
-  const plainRange = await diffOmittingLockfiles(root, rejectedHead, review.head, { omittedPaths: [PLAN_PATH] })
+  const plainRange = await diffOmittingLockfiles(root, rejectedHead, review.head, {
+    omittedPaths: [PLAN_PATH],
+  })
   expect(plainRange).toContain("sibling.ts")
 })
 
