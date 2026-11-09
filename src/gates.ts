@@ -13,20 +13,18 @@ async function runGates(
   log: (message: string) => void,
   options: GateRunOptions = {},
 ): Promise<GateResult[]> {
-  const { signal, onProgress, rejectCheckoutChanges = false, excuse } = options
+  const { signal, onProgress, rejectCheckoutChanges = false } = options
   const results: GateResult[] = []
   const prepared = new Set<string>()
   // Gate commands can depend on earlier gate effects, so they run in order.
   await findSequentially(gates, async (gate, offset) => {
     signal?.throwIfAborted()
     onProgress?.({ index: offset + 1, total: gates.length, gate })
-    const proved = await preparedGate(gate, worktree, log, {
+    const result = await preparedGate(gate, worktree, log, {
       prepared,
       signal,
       rejectCheckoutChanges,
     })
-    const excusable = !(proved.passed || proved.timedOut || proved.violation || proved.preparation)
-    const result = (excusable && (await excuse?.(gate, proved))) || proved
     if (result.reused) {
       log(`gate '${gate.name}': reused host proof for identical inputs`)
     }

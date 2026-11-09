@@ -8,13 +8,12 @@ import { acceptanceChecks } from "../src/planChecks.ts"
 import { GATE_CORRECTION_LEAD } from "../src/prompts.ts"
 import { completeReport } from "./developerReport.ts"
 import {
-  BASE_GATE_TIMEOUT_MS,
   FACTORY_TEST_TIMEOUT_MS,
   MATHMOD_TS,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, checkoutOf, DEVELOP, devWork } from "./factoryE2eScripts.ts"
+import { ACCEPT, checkoutOf, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -57,21 +56,21 @@ test(
 )
 
 test(
-  "a plan-wide gate the task breaks, which passes on its base, is charged and corrected in place",
+  "a shared task-scoped gate the task breaks, which passes on its base, is charged and corrected in place",
   async () => {
     let checkout = ""
     const h = await harness("plan-wide-charged", "bun run checks/verify-mathmod.ts", {
       develop: async ({ task, prompt }) => {
         if (prompt.includes(GATE_CORRECTION_LEAD)) {
           await writeFile(join(checkout, "src", "mathmod.ts"), MATHMOD_TS)
-          return completeReport("Removed the marker the plan-wide check reported.")
+          return completeReport("Removed the marker the shared check reported.")
         }
         const reply = await devWork(prompt)
         if (task !== "0101-add-math-functions") {
           return reply
         }
         checkout = checkoutOf(prompt)
-        // A marker the task's own proof ignores but the plan-wide gate refuses.
+        // A marker the task's own proof ignores but the shared gate refuses.
         await writeFile(join(checkout, "src", "mathmod.ts"), `${MATHMOD_TS}// FIXME\n`)
         return reply
       },
@@ -79,47 +78,13 @@ test(
       integration: ACCEPT,
     })
     // The base has no source tree, so the gate passes there and the task's failure is its own.
-    h.config.gates.push({ name: "no-fixme", command: "! grep -rq FIXME src" })
+    h.config.gates.push({ name: "no-fixme", command: "! grep -rq FIXME src", scope: "task" })
     expect(await h.run()).toStartWith("completed:")
     const correction = h.api.prompts.find((text) => text.includes(GATE_CORRECTION_LEAD))
     expect(correction).toContain("gate 'no-fixme'")
     expect(correction).not.toContain("Pre-existing failure")
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     expect(checkpoint?.tasks["add-math-functions"]?.gateCorrections).toBe(1)
-    // The base verdict that charged the failure is remembered for later sweeps.
-    expect(Object.values(checkpoint?.baselineGates ?? {})).toContain(true)
-  },
-  FACTORY_TEST_TIMEOUT_MS,
-)
-
-test(
-  "a base run that times out proves nothing, so the task's plan-wide failure stays charged",
-  async () => {
-    const h = await harness("base-timeout", "bun run checks/verify-mathmod.ts", {
-      develop: DEVELOP,
-      takeover: DEVELOP,
-      review: ACCEPT,
-      integration: ACCEPT,
-    })
-    // Fails wherever the task's source exists; on the base it only outlasts its deadline.
-    h.config.gates.push({
-      name: "red-or-slow",
-      command: "if [ -d src ]; then exit 1; fi; sleep 5",
-      timeoutMs: BASE_GATE_TIMEOUT_MS,
-    })
-    h.config.gateCorrections = 1
-    h.config.developerRetries = 0
-    expect(await h.run()).not.toStartWith("completed:")
-    // The base was really run, in its disposable checkout, and only outlasted its deadline.
-    expect(
-      h.logs.some(
-        (line) => line.includes("gate 'red-or-slow': started in") && line.includes("/baseline"),
-      ),
-    ).toBe(true)
-    expect(h.logs.some((line) => line.includes("also fails on base"))).toBe(false)
-    const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-    // An inconclusive base verdict is never remembered for later tasks either.
-    expect(Object.keys(checkpoint?.baselineGates ?? {})).toEqual([])
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -134,7 +99,7 @@ test(
         if (owned) {
           // What makina_verify all=true runs for the developer: the same checked sweep.
           const results = await runGates(
-            acceptanceChecks(h.plan, owned, h.config),
+            acceptanceChecks(owned, h.config),
             checkoutOf(prompt),
             noop,
             {

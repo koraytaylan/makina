@@ -83,14 +83,81 @@ function integrationChecks(plan: Plan, config: FactoryConfig): Gate[] {
         name: `${task.id}/${gate.name}`,
       })),
     )
+  // The plan tier and the configured task gates are merged before the packet
+  // proofs, so a same-named declaration that contradicts the other is refused
+  // before any gate runs.
   return withSetup(
     mergeChecks(
-      mergeChecks(config.gates, plan.checks ?? [], FACTORY_CONFIGURATION),
+      mergeChecks(
+        configuredTaskGates(config),
+        planScopedChecks(plan, config),
+        FACTORY_CONFIGURATION,
+      ),
       packetChecks,
       "factory configuration or plan checks",
     ),
     plan.setupChecks,
   )
+}
+
+/**
+ * The gates that judge the combined plan tree: every configured gate that is
+ * not task-scoped, plus the plan's own approved checks. These are the
+ * repo-wide gates; they judge the plan branch as a whole, never one task's
+ * worktree, so they are charged to the plan tier and run where the plan
+ * branch lives. The plan's own setup checks are applied where the tier runs.
+ */
+function planScopedChecks(plan: Plan, config: FactoryConfig): Gate[] {
+  return dedupePlanTier(
+    mergeChecks(
+      config.gates.filter((gate) => gate.scope !== "task"),
+      plan.checks ?? [],
+      FACTORY_CONFIGURATION,
+    ),
+  )
+}
+
+/**
+ * The configured gates that judge one task's own work: a gate declared with
+ * task scope. They are charged to every task, so each task's sweep runs them
+ * beside the task's own proof.
+ */
+function configuredTaskGates(config: FactoryConfig): Gate[] {
+  return config.gates.filter((gate) => gate.scope === "task")
+}
+
+/**
+ * Drop a plan-tier gate that repeats an earlier plan-tier gate exactly: the
+ * same command with the same declared inputs and the same setup proves the
+ * same thing, so it is run once. Two declarations of one command under
+ * different names are one gate, not two, and the first declaration keeps its
+ * name. A task-scoped gate is never merged with a plan-tier gate: it judges one
+ * task's work beside that task's own proof.
+ */
+function dedupePlanTier(gates: Gate[]): Gate[] {
+  const seen = new Set<string>()
+  const unique: Gate[] = []
+  for (const gate of gates) {
+    const key = planTierKey(gate)
+    if (key === undefined) {
+      unique.push(gate)
+    } else if (!seen.has(key)) {
+      seen.add(key)
+      unique.push(gate)
+    }
+  }
+  return unique
+}
+
+/**
+ * The identity of a plan-tier gate's proof, or undefined for a task-scoped
+ * gate, which is never merged with a plan-tier gate.
+ */
+function planTierKey(gate: Gate): string | undefined {
+  if (gate.scope === "task") {
+    return undefined
+  }
+  return JSON.stringify([gate.command, gate.inputs ?? [], gate.setup ?? []])
 }
 
 function withSetup(gates: Gate[], setup?: Gate[]): Gate[] {
@@ -117,32 +184,22 @@ function withTaskChecks(base: Gate[], task: Task, config: FactoryConfig): Gate[]
 }
 
 /**
- * The plan-wide gates that also judge each task: every configured gate and
- * approved plan check (with plan setup) that the task's own checks do not
- * already name. A task is accepted against them as well, so an implementer
- * sees integration's verdict before its work leaves the task.
+ * Every gate a task is accepted against: the task tier, its own approved
+ * checks first and then the configured task-scoped gates. The repo-wide gates
+ * belong to the plan tier: they judge the combined plan tree, so they never
+ * run in a task's worktree and never charge one task the whole repository's
+ * build.
  */
-function planWideTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
-  const own = new Set(taskChecks(task, config).map((gate) => gate.name))
-  const planWide = withSetup(
-    mergeChecks(config.gates, plan.checks ?? [], FACTORY_CONFIGURATION),
-    plan.setupChecks,
-  )
-  // Merging validates that no plan-wide gate conflicts with a same-named task check.
-  return withTaskChecks(planWide, task, config).filter((gate) => !own.has(gate.name))
-}
-
-/** Every gate a task is accepted against: its own checks first, then the plan-wide gates. */
-function acceptanceChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
-  return [...taskChecks(task, config), ...planWideTaskChecks(plan, task, config)]
+function acceptanceChecks(task: Task, config: FactoryConfig): Gate[] {
+  return taskChecks(task, config)
 }
 
 /**
  * Takeover architects retain the current packet's advertised names as well as broader proofs;
- * those broader proofs judge integration, not this task, so only a request by name runs them.
+ * those broader proofs judge the plan, not this task, so only a request by name runs them.
  */
 function architectTaskChecks(plan: Plan, task: Task, config: FactoryConfig): Gate[] {
-  const accepted = new Set(acceptanceChecks(plan, task, config).map((gate) => gate.name))
+  const accepted = new Set(acceptanceChecks(task, config).map((gate) => gate.name))
   return withTaskChecks(architectBaseChecks(plan, config), task, config).map((gate) => {
     if (accepted.has(gate.name)) {
       return gate
@@ -210,7 +267,7 @@ export {
   integrationChecks,
   parsePlanChecks,
   pendingTasks,
-  planWideTaskChecks,
+  planScopedChecks,
   taskChecks,
   verificationIssue,
 }

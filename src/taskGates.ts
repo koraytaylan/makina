@@ -1,5 +1,4 @@
 /** Task gate stage: the acceptance gate sweep, touch confinement and in-session gate corrections. */
-import { preExistingFailure } from "./baselineGates.ts"
 import { checkoutSnapshot } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
@@ -10,7 +9,7 @@ import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
-import { acceptanceChecks, planWideTaskChecks } from "./planChecks.ts"
+import { acceptanceChecks } from "./planChecks.ts"
 import { inPathTree } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { gateCorrectionPacket } from "./prompts.ts"
@@ -152,22 +151,13 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   await restorePlanRecord(worktree, context.deps.plan.relPath)
   const gateHead = await revParse(worktree, "HEAD")
   const before = await checkoutSnapshot(worktree)
-  const planWide = new Set(
-    planWideTaskChecks(context.deps.plan, context.task, config).map((gate) => gate.name),
-  )
   const results = await runGates(
-    acceptanceChecks(context.deps.plan, context.task, config),
+    acceptanceChecks(context.task, config),
     worktree,
     context.deps.log,
     {
       signal: context.deps.taskSignal,
       rejectCheckoutChanges: true,
-      excuse: async (gate, failure) => {
-        if (!planWide.has(gate.name)) {
-          return
-        }
-        return await preExistingFailure(context, gate, failure)
-      },
     },
   )
   // Explicit untracked and ignored listing, so neither status.showUntrackedFiles nor a
@@ -189,7 +179,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   if (results.every((result) => result.passed) && (await checkoutSnapshot(worktree)) !== before) {
     results.push({ ...GATE_MUTATION_RESULT })
   }
-  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are every gate this task is accepted against, plan-wide gates included; a failure marked pre-existing also fails on the task's base, so it is not this task's finding.`
+  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. The plan's repo-wide gates judge the combined plan tree at the plan tier, not this worktree.`
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,

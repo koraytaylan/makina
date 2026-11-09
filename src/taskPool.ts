@@ -30,7 +30,16 @@ function createTaskPool(plan: Plan, checkpoint: Checkpoint): TaskPoolState {
   const runnable = runnableTasks(plan)
   const skipped = plan.tasks.filter((task) => task.gated).map((task) => task.id)
   const queue = runnable.filter((task) => statuses.get(task.id) !== "done")
-  return { statuses, runnable, skipped, failed: [], queue, active: 0, workers: 0, wakeups: [] }
+  return {
+    statuses,
+    runnable,
+    skipped,
+    failed: [],
+    queue,
+    active: 0,
+    workers: 0,
+    wakeups: [],
+  }
 }
 
 /** The plan's tasks the factory runs: every task that is not gated. */

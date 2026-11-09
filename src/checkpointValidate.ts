@@ -70,15 +70,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     optionalOid(record.planApproved) &&
     optionalSessionId(record.invokingSessionID) &&
     validIntegrationProgress(record.integration) &&
-    validBaselineGates(record.baselineGates) &&
     Object.values(record.tasks).every(validTaskCheckpoint)
-  )
-}
-
-function validBaselineGates(value: unknown): boolean {
-  return (
-    value === undefined ||
-    (isPlainRecord(value) && Object.values(value).every((passed) => typeof passed === "boolean"))
   )
 }
 

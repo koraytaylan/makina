@@ -116,15 +116,15 @@ function implementationRole(context: TaskRunContext): "developer" | "architect" 
 /**
  * The checks an implementation role's makina_verify session is bound to; its
  * packet names this same catalog, so the prompt never advertises a different one.
- * A developer gets every gate its work is accepted against, an architect every
- * configured gate.
+ * A developer gets the task tier it is accepted against, an architect the same
+ * task tier plus the plan tier's broader proofs, which run only by name.
  */
 function implementationChecks(context: TaskRunContext, role: "developer" | "architect"): Gate[] {
   const { deps, task } = context
   if (role === "architect") {
     return architectTaskChecks(deps.plan, task, deps.config)
   }
-  return acceptanceChecks(deps.plan, task, deps.config)
+  return acceptanceChecks(task, deps.config)
 }
 
 /** What one implementation turn adds to its packet: the guidance, a session title's suffix and a stage note. */

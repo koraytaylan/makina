@@ -33,8 +33,9 @@ test(
       develop: ({ prompt }) => {
         expect(prompt).toContain("You have NO raw shell access")
         expect(prompt).toContain('"name":"focused"')
-        // The developer's catalog holds every gate its task is accepted against.
-        expect(prompt).toContain('"name":"group"')
+        // The developer's catalog holds the task tier alone: the plan's own
+        // checks judge the combined plan tree at integration, not this task.
+        expect(prompt).not.toContain('"name":"group"')
         return shellFreeWork(prompt)
       },
       review: ({ prompt }) => {
@@ -42,8 +43,8 @@ test(
         expect(prompt).toContain("Verified task:")
         expect(prompt).toContain("verified")
         expect(prompt).toContain("-> exit 0")
-        // Plan-wide gates judge each task too, not only the integration.
-        expect(prompt).toContain("gate 'group' (git diff --check) -> exit 0")
+        // The task's own gates judge the task; the plan's gates judge the plan.
+        expect(prompt).not.toContain("gate 'group' (git diff --check) -> exit 0")
         return verdictReply("ACCEPT")
       },
       integration: ({ prompt }) => {

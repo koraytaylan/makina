@@ -16,11 +16,9 @@ interface GateResult {
   fingerprint?: string
   timedOut?: boolean
   reused?: boolean
-  /** A failure the caller proved pre-existing, so it is reported but not charged to the checkout. */
-  preExisting?: boolean
   /**
    * The host itself failed this proof (a changed checkout or shared Git state, or
-   * unkeyable or changed inputs); such a failure is never excused as pre-existing.
+   * unkeyable or changed inputs); such a failure is never the gate's own verdict.
    */
   violation?: boolean
   /** The gate's setup failed, so the gate command itself never ran. */
@@ -45,13 +43,6 @@ interface GateRunOptions {
    * project files (such as an initial lockfile) leave it unset.
    */
   rejectCheckoutChanges?: boolean
-  /**
-   * Judge a failed gate once more: a returned result replaces the failure (a
-   * pre-existing failure the checkout did not cause), and the sweep continues
-   * when it passes; undefined keeps the failure. A timeout, a failed setup or a
-   * host-detected violation is never offered for excuse.
-   */
-  excuse?: (gate: Gate, failure: GateResult) => Promise<GateResult | undefined>
 }
 
 /** The last {@link MAX_GATE_OUTPUT_LINES} lines of gate output. */

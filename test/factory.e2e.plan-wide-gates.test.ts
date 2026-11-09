@@ -16,23 +16,32 @@ import { checkoutOf, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
+/** The checkouts one gate ran in, read from the host's own gate log. */
+function gateWorktrees(logs: string[], gate: string): string[] {
+  return logs
+    .filter((line) => line.includes(`gate '${gate}': started`))
+    .map((line) => line.slice(line.indexOf("started in ") + "started in ".length))
+}
+
+/** A reviewer that rejects once, then accepts. */
+const REVIEW_ONCE = ({ ordinal }: { ordinal: number }) =>
+  ordinal === 1
+    ? verdictReply("REJECT", [{ title: "add task comment", fix: "Add a comment" }])
+    : verdictReply("ACCEPT")
+
+/** An integration reviewer that rejects once, then accepts. */
+const INTEGRATION_ONCE = ({ ordinal }: { ordinal: number }) =>
+  ordinal === 1
+    ? verdictReply("REJECT", [{ title: "clarify README", fix: "Clarify the README" }])
+    : verdictReply("ACCEPT")
+
 test(
-  "plan-wide gates judge each task against its base and integration rounds reuse the real proof",
+  "a repo-wide gate judges the plan branch at integration, never a task's worktree",
   async () => {
     const h = await harness("integration-only-gates", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
-      review: ({ ordinal }) => {
-        if (ordinal === 1) {
-          return verdictReply("REJECT", [{ title: "add task comment", fix: "Add a comment" }])
-        }
-        return verdictReply("ACCEPT")
-      },
-      integration: ({ ordinal }) => {
-        if (ordinal === 1) {
-          return verdictReply("REJECT", [{ title: "clarify README", fix: "Clarify the README" }])
-        }
-        return verdictReply("ACCEPT")
-      },
+      review: REVIEW_ONCE,
+      integration: INTEGRATION_ONCE,
       integrationFix: async ({ prompt }) => {
         await writeFile(join(checkoutOf(prompt), "README.md"), "# Verified math module\n")
         return "Clarified the README without changing proof inputs."
@@ -44,10 +53,20 @@ test(
       inputs: ["src/**", "checks/**"],
     })
     expect(await h.run()).toStartWith("completed:")
-    // The first task cannot satisfy the mathops gate yet; its base fails it too, so it is not charged.
-    expect(h.logs).toContainEqual(
-      expect.stringContaining("task add-math-functions: gate 'heavy' also fails on base"),
+    // The repo-wide gate judges the plan branch, so it never runs in a task's worktree.
+    const worktrees = gateWorktrees(h.logs, "heavy")
+    expect(worktrees.length).toBeGreaterThan(0)
+    for (const worktree of worktrees) {
+      expect(worktree).toContain("/wt/plan")
+    }
+    // A developer's catalog holds the task tier alone; the repo-wide gate is not offered.
+    const developers = h.api.prompts.filter((text) =>
+      text.startsWith("You are the factory developer"),
     )
+    expect(developers.length).toBeGreaterThan(0)
+    for (const prompt of developers) {
+      expect(prompt).not.toContain('"name":"heavy"')
+    }
     const integration = h.logs.findIndex((line) => line.includes("starting integration gates"))
     expect(integration).toBeGreaterThan(-1)
     const integrationLogs = h.logs.slice(integration)

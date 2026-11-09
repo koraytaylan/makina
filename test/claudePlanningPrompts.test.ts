@@ -84,7 +84,7 @@ test("the direct coordinator states the failed-result blocker rule exactly once"
   expect(planningCoordinator("ship it", "code-mode").split(blockerRule).length - 1).toBe(1)
 })
 
-test("planning tells authors and reviewers that plan-wide checks judge every task, with no planned failure", () => {
+test("planning tells authors and reviewers that a task-scoped check judges its own task, with no planned failure", () => {
   const author = planAuthorPrompt(PROMPT_RECORD, PROMPT_BRIEF, "", {
     toolCalling: "direct",
     gates: [],
@@ -92,10 +92,10 @@ test("planning tells authors and reviewers that plan-wide checks judge every tas
   const packet = packetPrompt("one", "WWSS-x.md", "brief", "direct")
   const review = planningReviewPrompt(PROMPT_RECORD, "direct", { plan: PROMPT_BRIEF })
   for (const prompt of [author, packet]) {
-    expect(prompt).toContain("Integration scope does NOT defer a check to the end")
-    expect(prompt).toContain("never plan a window in which a test fails until a later task lands")
+    expect(prompt).toContain("Integration scope defers a check to the finished integration")
+    expect(prompt).toContain("a task-scoped check must stay green after its own task lands")
   }
   expect(review).toContain(
-    "any plan-wide check or configured gate the plan expects to fail between tasks",
+    "any task-scoped check the plan expects to fail after its own task lands",
   )
 })

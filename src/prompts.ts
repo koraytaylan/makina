@@ -104,7 +104,7 @@ export function gateCorrectionPacket(
   if (architect) {
     scope = `run ${verify} with ${VERIFY_ALL_ARGUMENT}=true until every check passes, then report again.`
   }
-  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — ${scope} A failure marked pre-existing is not yours to fix.
+  return `${GATE_CORRECTION_LEAD} Fix the failures below in this same checkout: ${worktree} — ${scope}
 
 ${evidence}
 

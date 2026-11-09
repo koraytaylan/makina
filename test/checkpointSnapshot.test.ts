@@ -12,7 +12,6 @@ import { CHECKPOINT_PHASES, type Checkpoint, TASK_STAGES } from "../src/checkpoi
 import { ORCHESTRATOR_SESSION_ID_KEY, REVIEWER_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
 import { forEachSequentially } from "../src/sequential.ts"
-import { sha256Hex } from "../src/sha256.ts"
 import { baseCheckpoint, COMMIT_OID_LENGTH, SHA256_OID_LENGTH } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
@@ -125,24 +124,16 @@ test("valid amendment budget, landing OIDs and session IDs survive a snapshot ro
   })
 })
 
-test("gate corrections and base gate verdicts survive a snapshot round trip", async () => {
+test("gate corrections survive a snapshot round trip", async () => {
   root = await scratch()
   const checkpoint = baseCheckpoint(root)
-  checkpoint.baselineGates = { [sha256Hex("pass")]: true, [sha256Hex("fail")]: false }
   taskState(checkpoint, "a").gateCorrections = 2
   await saveCheckpoint(root, checkpoint)
   const loaded = await loadCheckpoint(root, "0001-a")
-  expect(loaded?.baselineGates).toEqual(checkpoint.baselineGates)
   expect(loaded?.tasks.a?.gateCorrections).toBe(2)
 })
 
 test.each([
-  [
-    "a non-boolean base gate verdict",
-    (checkpoint: Checkpoint) => {
-      checkpoint.baselineGates = { key: "false" } as unknown as Record<string, boolean>
-    },
-  ],
   [
     "a negative gate correction count",
     (checkpoint: Checkpoint) => {

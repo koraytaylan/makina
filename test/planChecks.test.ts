@@ -9,7 +9,7 @@ import {
   architectTaskChecks,
   integrationChecks,
   parsePlanChecks,
-  planWideTaskChecks,
+  planScopedChecks,
   taskChecks,
   verificationIssue,
 } from "../src/planChecks.ts"
@@ -48,34 +48,47 @@ test("approved packet commands acquire task authority without relying on local c
   expect(verificationIssue(plan, parseFactoryConfig(""))).toContain("no approved lightweight proof")
 })
 
-test("tasks are accepted against their own checks first and then every plan-wide gate", () => {
+test("a task is accepted against the task tier alone, and the repo-wide gates belong to the plan tier", () => {
   const config = { ...parseFactoryConfig(""), gates: [focused, { name: "lint", command: "lint" }] }
   const owned = { ...task, checks: [focused] }
   const approved = { ...plan, checks: [group], tasks: [owned] }
-  // A task-scoped configured gate is the task's own check, never listed twice.
-  expect(planWideTaskChecks(approved, owned, config).map((gate) => gate.name)).toEqual([
-    "lint",
-    "group",
-  ])
-  expect(acceptanceChecks(approved, owned, config).map((gate) => gate.name)).toEqual([
-    "focused",
-    "lint",
-    "group",
-  ])
-  // Other tasks' packet proofs judge only their own task and the integration.
-  expect(acceptanceChecks(approved, task, config).map((gate) => gate.name)).toEqual([
-    "focused",
-    "lint",
-    "group",
-  ])
+  // The task tier: the task's own proof and the configured task-scoped gates.
+  expect(acceptanceChecks(owned, config).map((gate) => gate.name)).toEqual(["focused"])
+  // The plan tier: the configured gate that is not task-scoped and the plan's own check.
+  expect(planScopedChecks(approved, config).map((gate) => gate.name)).toEqual(["lint", "group"])
+  // Another task's acceptance carries the task tier alone as well.
+  expect(acceptanceChecks(task, config).map((gate) => gate.name)).toEqual(["focused"])
 })
 
-test("a plan-wide gate that conflicts with a same-named task check is refused", () => {
+test("a plan check that conflicts with a same-named task check is refused", () => {
   const conflicting = { ...focused, command: "bun test other.test.ts" }
   const approved = { ...plan, checks: [{ ...conflicting, scope: "integration" as const }] }
+  const owned = { ...task, checks: [focused] }
   expect(() =>
-    planWideTaskChecks(approved, { ...task, checks: [focused] }, parseFactoryConfig("")),
+    architectTaskChecks({ ...approved, tasks: [owned] }, owned, parseFactoryConfig("")),
   ).toThrow("conflicts")
+  expect(verificationIssue({ ...approved, tasks: [owned] }, parseFactoryConfig(""))).toContain(
+    "conflicts",
+  )
+})
+
+test("two declarations of one command are one gate, and a different input closure stays its own gate", () => {
+  const config = {
+    ...parseFactoryConfig(""),
+    gates: [{ name: "compile", command: "bun run compile" }],
+  }
+  const same = { ...plan, checks: [{ name: "compile-again", command: "bun run compile" }] }
+  // The same command proves the same thing, so it runs once and keeps the first name.
+  expect(planScopedChecks(same, config).map((gate) => gate.name)).toEqual(["compile"])
+  // A declared input closure judges a different tree, so it is never merged away.
+  const declared = {
+    ...plan,
+    checks: [{ name: "compile-declared", command: "bun run compile", inputs: ["src/**"] }],
+  }
+  expect(planScopedChecks(declared, config).map((gate) => gate.name)).toEqual([
+    "compile",
+    "compile-declared",
+  ])
 })
 
 test("integration runs combined-tree task proofs as well as required group commands", () => {
@@ -198,7 +211,8 @@ test("architect takeover exposes the current packet check under its advertised l
   )
   expect(gates.find((gate) => gate.name === "focused")).toEqual(focused)
   expect(gates.find((gate) => gate.name === "proof/focused")?.command).toBe(focused.command)
-  expect(gates.find((gate) => gate.name === "group")).toEqual(group)
+  // The plan tier judges the plan, not this task, so it runs only by name.
+  expect(gates.find((gate) => gate.name === "group")).toEqual({ ...group, requestOnly: true })
 })
 
 test("malformed, no-op, duplicate and wrong-scope proof declarations fail closed", () => {

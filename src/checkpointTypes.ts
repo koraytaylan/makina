@@ -144,8 +144,6 @@ export interface Checkpoint {
   integration?: IntegrationProgress
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals
-  /** Whether a plan-wide gate passes on a task's base, keyed by a digest of the base commit and the gate. */
-  baselineGates?: Record<string, boolean>
   tasks: Record<string, TaskCheckpoint>
 }
 

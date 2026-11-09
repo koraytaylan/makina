@@ -478,17 +478,27 @@ reviewers must check these manually:
   evidence.
 - Developer/reviewer factory roles request only their host-bound check catalog
   through `makina_verify`, never raw shell: a developer's is every gate its task
-  is accepted against (task checks, then every configured gate and plan check),
+  is accepted against (its packet checks and the configured task-scoped gates),
   a reviewer's its task checks; host-authorized architects may diagnose with
   shell/full checks but never bypass Git, plan-record, read-only, or acceptance
   boundaries. An `all` sweep runs only the gates that judge the role's work, in a
   reply bounded to fit one tool result; broader architect checks run by name.
-- A task is accepted only after its full gate sweep passes; a failure returns
-  to the live implementation session within the checkpointed `gateCorrections`
-  budget before the retry path, and a plan-wide failure is excused as
-  pre-existing only when the gate's own command also fails on the task's review
-  base in a disposable checkout; a timeout, failed setup or host-detected
-  violation, on the task or the base, is never excused or remembered.
+- Gates are charged in two tiers, and a tier is decided by the gate's own
+  scope: the task tier is a packet's own checks plus the configured
+  task-scoped gates, and the plan tier is the configured gates that are not
+  task-scoped plus the plan's own checks. A task is judged only by the task
+  tier, in its own worktree; the plan tier judges the combined plan tree, on
+  the plan branch, and must pass before the plan lands. One command declared
+  twice is one gate, whatever it is named. Charging the plan tier to every
+  task is forbidden: it makes a plan's gate cost grow with its task count
+  instead of with the size of the repository.
+- A task is accepted only after its task-tier gate sweep passes; a failure
+  returns to the live implementation session within the checkpointed
+  `gateCorrections` budget before the retry path. Every failure in that sweep
+  is charged to the task: the task tier is the task's own contract, so a gate
+  that was already red before the task is a plan-level fact the plan's
+  repo-wide gates record at integration, never a task finding. A timeout, a
+  failed setup or a host-detected violation is never a gate's own verdict.
 - A factory role writes only inside its own checkout: on OpenCode its file tools
   refuse a path elsewhere in the repository, and its shell runs in a bubblewrap
   sandbox with the repository read-only except that checkout and its own Git

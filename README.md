@@ -263,20 +263,21 @@ approved frozen install without granting developers shell access or assuming
 shared node_modules.
 
 Before a developer's work counts as done, every gate it is accepted against
-must pass: its task checks first, then every configured gate and plan check.
-The developer sees that whole catalog through `makina_verify` and can run it in
+must pass: its own task checks and the configured task-scoped gates. The
+repo-wide gates belong to the plan instead: they judge the combined plan tree
+on the plan branch, once the plan is complete, and never run in one task's
+worktree.
+The developer sees its whole catalog through `makina_verify` and can run it in
 order with `all: true`; an `all` sweep answers one row per gate with only a
 failure's output, and an architect's sweeps only these same gates, its broader
 integration checks being marked `requestOnly` and run by name. When a developer
 reports `COMPLETE`, the host runs the same sweep, and a failure goes back into the same developer conversation, which
 keeps everything it already read, for an in-place correction
-(`caps.gate_corrections`, default three) before it spends a fresh retry. A
-plan-wide gate that fails is first run once on the task's base in a disposable
-checkout; if its command fails there too, the failure is reported as
-pre-existing and not charged to the task (integration still requires it), and
-each such base verdict is remembered in the checkpoint. A timeout, a failed setup
-or a gate that changed the checkout or shared Git state is never excused, and an
-inconclusive base run is not remembered. Proof persistence is a cache: a state
+(`caps.gate_corrections`, default three) before it spends a fresh retry. Every
+failure in that sweep is charged to the task: the task tier is the task's own
+contract, so a gate that was already red before the task is a plan-level fact
+the plan's repo-wide gates record at integration, not a task finding. Proof
+persistence is a cache: a state
 home that cannot be read or written is recorded in the diagnostics log and never
 fails a gate, and a host failure while running a role's catalog is returned to
 the role as `ok: false`.
@@ -1182,7 +1183,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
 | `caps.integration_review_iterations` | `3` | consecutive integration review rounds allowed without a strictly smaller finding count and complete coverage; convergent rounds continue up to four times this value in total, shared across resumes; main-chat planning's high-level integration review instead treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
-| `[[gates]]` | one `true`/`true` | every gate judges each task (a plan-wide gate that also fails on the task's base is reported but not charged) and runs again on the completed integration checkout |
+| `[[gates]]` | one `true`/`true` | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the combined plan tree on the completed integration checkout |
 | `gates.scope` | `"integration"` | explicit `"task"` gates run first and also serve fresh-checkout task witnesses; prefer them for fast, focused proofs |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means the checkout's complete content is the input |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
@@ -1207,7 +1208,8 @@ Factory developers and task reviewers cannot execute raw shell commands;
 they implement using file tools and request a host-bound check by name through
 `makina_verify` (without a name, it lists available checks; `all: true` runs the
 whole catalog in order). A developer's catalog is every gate its task is
-accepted against, plan-wide gates included; a reviewer's is its task checks.
+accepted against, its own task checks and the configured task-scoped gates; a
+reviewer's is its task checks.
 Commands, checkout, and deadlines come from the host, not the model; no worker
 can run a command outside its catalog, even through composed shell commands or
 interpreters.
@@ -1222,16 +1224,17 @@ writes only inside its own checkout (see [Role confinement](#role-confinement)).
 Role scope, bounded execution, memory checks, and independent host acceptance
 remain workflow contracts; tool access never marks work accepted or landed.
 
-Gates without `scope = "task"` judge each task after its task checks and run
-again at integration, after all tasks land on the plan branch; `scope = "task"`
-gates also serve fresh-checkout task witnesses, so keep them focused. Only a
-failure the task's base already has is excused, so planning must keep every such
-gate and `PLAN.md` check green after each task: a plan that expects a test to fail
-until a later task lands is rejected in review, never accepted at run time.
+Gates without `scope = "task"` judge the combined plan tree at integration,
+after all tasks land on the plan branch; `scope = "task"` gates also serve
+fresh-checkout task witnesses, so keep them focused, and they are the only
+gates a task is accepted against. Only a failure the task's base already has is
+excused, so planning must keep every task-scoped gate green after its own task
+lands; a plan-wide check may need a later task's work, because it is judged on
+the finished plan.
 Task Done whens that require execution must be covered by approved task checks,
 otherwise implementation refuses before creating workers or changing the repository.
 Workers finish related edits before checking, and task reviewers consume the actual
-host evidence instead of running another copy of a full suite; a plan-wide failure
+host evidence instead of running another copy of a full suite; a shared gate failure
 the evidence marks pre-existing is not a task-review finding.
 
 New plans carry executable authority with their approval rather than relying on

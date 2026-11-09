@@ -44,9 +44,6 @@ export const GATE_COUNT_ANNOUNCEMENT = /running \d+ approved/u
 
 export const FACTORY_TEST_TIMEOUT_MS = 180_000
 
-/** Deadline a plan-wide gate outlasts on the task base in the inconclusive-base test. */
-export const BASE_GATE_TIMEOUT_MS = 500
-
 /** How long a sibling review may stay in flight after a batch failure before the test gives up. */
 export const SIBLING_ABORT_DEADLINE_MS = 10_000
 

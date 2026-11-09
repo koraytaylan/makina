@@ -78,8 +78,10 @@ export function checkCatalog(checks: Gate[], architect: boolean, toolCalling: To
   const verify = permissionCallName(toolCalling, MAKINA_PERMISSIONS.verify)
   const usage = `${JSON.stringify(checks)}. This is the live catalog, so do not spend a step listing it again: request a check by name, never by command text, or run them all in order with ${VERIFY_ALL_ARGUMENT}=true.`
   if (architect) {
-    return `Configured gates available through ${verify}: ${usage}`
+    return `Configured gates available through ${verify}: ${usage}
+A check marked requestOnly judges the plan rather than this task; it runs only when you request it by name.`
   }
   return `Every check this task is accepted against: ${usage}
+These are this task's own focused proofs. The plan's repo-wide gates judge the combined plan tree, not this worktree, so they are not part of your catalog and are not yours to run.
 Before reporting, run ${verify} with ${VERIFY_ALL_ARGUMENT}=true once and fix every failure your own files cause (formatting, lints, tests) instead of predicting a tool's verdict. A check that fails for a cause outside your touches is not yours to fix, even when it is on this list: report COMPLETE, name it in summary, and leave failed empty. The host runs the same checks on your report, judges such a failure against this task's base, and returns any failure that is yours in this conversation.`
 }
