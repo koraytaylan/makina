@@ -124,6 +124,32 @@ export async function restartTaskBranch(input: {
 }
 
 /**
+ * The task's own changes since a rejected review snapshot, measured from that
+ * snapshot replayed onto the current review `base`, so integration work a later
+ * merge carried in (landed dependencies, an adopted amendment) is in both sides
+ * and never reads as the task's change.
+ * @returns The diff, or undefined when the replay conflicts outside the plan
+ * record and lockfiles, so no task-only delta exists.
+ */
+export async function changesSinceRejection(
+  worktree: string,
+  input: { base: string; rejectedHead: string; head: string; planPath: string },
+): Promise<string | undefined> {
+  const { base, rejectedHead, head, planPath } = input
+  const { code, tree, conflicts } = await mergeTree(worktree, base, rejectedHead)
+  if (code !== 0 && conflicts.some((path) => !omittedReviewPath(path, planPath))) {
+    return undefined
+  }
+  const replayed = await commitTree(
+    worktree,
+    tree,
+    [base, rejectedHead],
+    "chore: disposable rejected review snapshot",
+  )
+  return await diffOmittingLockfiles(worktree, replayed, head, [planPath])
+}
+
+/**
  * Combine ALL best ancestors, never guess a smaller diff or filter changes to the worker's touches hints.
  * The integration side is the local branch `planBranch` by its full ref, so a same-named tag never replaces it.
  */

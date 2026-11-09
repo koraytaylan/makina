@@ -123,7 +123,7 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   })
   const { diff, head: reviewedHead } = review
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
-  const ledger = await reviewLedgerSection(context, reviewedHead)
+  const ledger = await reviewLedgerSection(context, review)
   const { model } = stage
   log(
     `task ${task.id}: review ${stage.note} — a fresh read-only subagent on ${model} judges the diff`,

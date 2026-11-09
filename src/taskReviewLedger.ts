@@ -1,7 +1,7 @@
 /** The task review's convergence: findings reported per defect class and a later round bounded by its ledger. */
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
-import { diffOmittingLockfiles } from "./gitMerge.ts"
+import { changesSinceRejection } from "./reviewDiff.ts"
 import { DEFAULT_FINDING_SEVERITY, type Verdict } from "./types.ts"
 
 /**
@@ -12,13 +12,14 @@ const DEFECT_CLASS_RULE = `# How to report findings
 Report one finding per defect class: its title names the rule or requirement broken, and its note lists every site of that class in the diff under review, found by checking the whole diff for it, not a sample. A class with sites left unlisted comes back in the next round as a new finding, so list them all now.`
 
 /**
- * The ledger of a task's earlier rejected rounds and the changes since the last rejected snapshot,
- * so a later round judges what it was told to fix and the delta instead of sampling the whole diff
- * afresh; undefined for a first round.
+ * The ledger of a task's earlier rejected rounds and the task's own changes since the last rejected
+ * snapshot, measured against the current review `base` so merged-in integration work is not the
+ * task's delta, so a later round judges what it was told to fix and the delta instead of sampling
+ * the whole diff afresh; undefined for a first round.
  */
 async function reviewLedgerSection(
   context: TaskRunContext,
-  reviewedHead: string,
+  review: { head: string; base: string },
 ): Promise<string | undefined> {
   const { reviewLedger, reviewRejectedHead } = context.tstate
   if (!reviewLedger?.length || reviewRejectedHead === undefined) {
@@ -33,9 +34,14 @@ async function reviewLedgerSection(
     .join("\n")
   let changes: string
   try {
-    changes = await diffOmittingLockfiles(context.worktree, reviewRejectedHead, reviewedHead, [
-      context.deps.plan.relPath,
-    ])
+    changes =
+      (await changesSinceRejection(context.worktree, {
+        base: review.base,
+        rejectedHead: reviewRejectedHead,
+        head: review.head,
+        planPath: context.deps.plan.relPath,
+      })) ??
+      `(the changes since ${reviewRejectedHead} conflict with the work merged in since; judge the whole diff)`
   } catch (error) {
     changes = `(the changes since ${reviewRejectedHead} could not be computed: ${errorMessage(error)}; judge the whole diff)`
   }
