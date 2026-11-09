@@ -96,6 +96,11 @@ interface DashboardPlan {
    * `checkpointError` so an unreadable document never relabels the run state.
    */
   readError?: string
+  /**
+   * Why the plan's `depends_on` keeps it from starting, one line per blocking dependency, exactly
+   * as admission refuses it; present only on a published plan with such a dependency.
+   */
+  dependencyBlockers?: string[]
   /** Runtime label inferred from locks and checkpoints, independent of document status text. */
   execution: RunStateLabel
 }

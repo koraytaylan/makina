@@ -12,6 +12,12 @@ const PANE_TEXT_CHARACTERS = 160
 /** Most characters of a row's short fields: a task's id, stage and model, a plan's status and progress, and their clocks and token totals. */
 const PANE_FIELD_CHARACTERS = 32
 
+/**
+ * Most characters of why a blocked plan cannot start: never drawn as a pane line, it is shown when
+ * the plan's button is pressed, and keeps a plan row far under one command reply.
+ */
+const PANE_REASON_CHARACTERS = 600
+
 /** The hex characters of a plan index's digest. */
 const PANE_DIGEST_CHARACTERS = 16
 const PANE_DIGEST_PATTERN = new RegExp(`^[0-9a-f]{${PANE_DIGEST_CHARACTERS}}$`, "u")
@@ -49,5 +55,6 @@ export {
   isPaneText,
   PANE_DIGEST_CHARACTERS,
   PANE_FIELD_CHARACTERS,
+  PANE_REASON_CHARACTERS,
   PANE_TEXT_CHARACTERS,
 }

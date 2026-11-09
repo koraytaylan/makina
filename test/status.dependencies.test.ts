@@ -4,7 +4,11 @@ import { join } from "node:path"
 import process from "node:process"
 import { PLAN_ROLLUP_RECORD } from "../src/planPaths.ts"
 import { readPlanStatusMarker, readPlanStatusRecord } from "../src/status.ts"
-import { assessPlanCompletion, planStatusError } from "../src/statusDependencies.ts"
+import {
+  assessPlanCompletion,
+  planDependencyBlockers,
+  planStatusError,
+} from "../src/statusDependencies.ts"
 import { ROLLUP_COMPLETE, recordRollupRow } from "../src/statusRollup.ts"
 import { NO_ACCESS_MODE, scratchDirectories } from "./execution.ts"
 import { BOARD_HEADER, board, publishPlan } from "./statusHarness.ts"
@@ -43,6 +47,27 @@ test("planStatusError reports an unreadable dependency directory by its error, n
   }
   // Positive control: the same dependency releases once it is readable again.
   expect(await planStatusError(root, "0002-b", ["0001-a"])).toBeUndefined()
+})
+
+test("dependency blockers name missing plans first, then unfinished ones, and none once all complete", async () => {
+  const root = await scratch()
+  await publishPlan(root, "0001-a", "---\nstatus: todo\n---\n")
+  await board(root, "| 0001 | A | 📋 Planned | 0/1 | x | [status](0001-a/STATUS.md) |")
+  expect(await planDependencyBlockers(root, ["0001-a", "0009-gone"])).toEqual([
+    "0009-gone: no plan directory at docs/plans/0009-gone",
+    "0001-a is 'todo'",
+  ])
+  expect(await planStatusError(root, "0002-b", ["0001-a", "0009-gone"])).toBe(
+    [
+      "refused: plan '0002-b' depends on 0001-a, 0009-gone and cannot start yet",
+      "- 0009-gone: no plan directory at docs/plans/0009-gone",
+      "- 0001-a is 'todo'",
+    ].join("\n"),
+  )
+  await publishPlan(root, "0001-a", "---\nstatus: completed\n---\n")
+  await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
+  expect(await planDependencyBlockers(root, ["0001-a"])).toEqual([])
+  expect(await planDependencyBlockers(root, [])).toEqual([])
 })
 
 test("neither a single completed record nor an 'incomplete' row releases a dependency", async () => {

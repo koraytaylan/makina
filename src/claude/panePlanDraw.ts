@@ -24,6 +24,7 @@ const PLAN_ACTION_LABELS: Readonly<Record<PanePlanAction, string>> = {
   start: "start",
   resume: "resume",
   stop: "stop",
+  blocked: "blocked",
 }
 
 /** A plan row's mark and color per plan state. */

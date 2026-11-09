@@ -13,7 +13,11 @@ import { sha256Hex } from "../sha256.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { MAX_COMMAND_TEXT_CHARS } from "./bridgeProtocol.ts"
 import { planCauses, SUMMARY_SEPARATOR } from "./dashboardSummary.ts"
-import { PANE_DIGEST_CHARACTERS, PANE_FIELD_CHARACTERS } from "./paneFields.ts"
+import {
+  PANE_DIGEST_CHARACTERS,
+  PANE_FIELD_CHARACTERS,
+  PANE_REASON_CHARACTERS,
+} from "./paneFields.ts"
 import {
   encodePanePlanPage,
   type PanePlan,
@@ -95,7 +99,8 @@ function statusLabel(plan: DashboardPlan): string {
 
 /**
  * What a press on a plan's row may run: a stop while the dashboard would let a person stop it, else a
- * start, or a resume of an observed run, exactly when a bare /makina-implement would offer it.
+ * start, or a resume of an observed run, exactly when a bare /makina-implement would offer it, unless
+ * its dependencies keep it from starting, which a press only explains.
  */
 function planAction(plan: DashboardPlan): PanePlanAction | undefined {
   if (canRequestStop(plan)) {
@@ -104,10 +109,32 @@ function planAction(plan: DashboardPlan): PanePlanAction | undefined {
   if (!offeredForImplementation(plan)) {
     return undefined
   }
+  if (plan.dependencyBlockers !== undefined) {
+    return "blocked"
+  }
   if (plan.execution === NOT_STARTED) {
     return "start"
   }
   return "resume"
+}
+
+/**
+ * A plan row's action, with why its dependencies block it for a blocked one. A slug the pane bound cut
+ * names no plan a command could find, so its row has no action.
+ */
+function actionFields(plan: DashboardPlan, slug: string): Pick<PanePlan, "action" | "blocked"> {
+  const action = planAction(plan)
+  if (action === undefined || slug !== plan.slug) {
+    return {}
+  }
+  if (action !== "blocked") {
+    return { action }
+  }
+  const blockers = plan.dependencyBlockers ?? []
+  return {
+    action,
+    blocked: paneText(`${slug} cannot start yet: ${blockers.join("; ")}`, PANE_REASON_CHARACTERS),
+  }
 }
 
 /** One short field of a plan row. */
@@ -115,14 +142,10 @@ function field(text: string): string {
   return paneText(text, PANE_FIELD_CHARACTERS)
 }
 
-/**
- * One plan's row: its state, name and status, then what else the dashboard knows of it. A slug the
- * pane bound cut names no plan a command could find, so its row has no action.
- */
+/** One plan's row: its state, name and status, then what else the dashboard knows of it. */
 function planRow(plan: DashboardPlan): PanePlan {
   const causes = planCauses(plan)
   const slug = paneText(plan.slug)
-  const action = planAction(plan)
   return {
     state: planState(plan),
     slug,
@@ -132,7 +155,7 @@ function planRow(plan: DashboardPlan): PanePlan {
     ...(plan.elapsedMs !== undefined && { elapsed: field(formatDuration(plan.elapsedMs)) }),
     ...(plan.tokens !== undefined && { tokens: field(formatTokenTotal(plan.tokens)) }),
     ...(causes.length > 0 && { note: paneText(causes.join(SUMMARY_SEPARATOR)) }),
-    ...(action !== undefined && slug === plan.slug && { action }),
+    ...actionFields(plan, slug),
   }
 }
 

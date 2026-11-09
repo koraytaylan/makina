@@ -210,3 +210,15 @@ test("a press outside the main chat asks nothing and runs nothing", async () => 
   expect(h.calls).toEqual([])
   expect(h.toasts).toEqual([])
 })
+
+test("a blocked plan's press asks nothing, runs nothing and shows why its dependencies block it", async () => {
+  const blockers = ["0000-base is 'todo'"]
+  const h = await pressHarness({ dependencyBlockers: blockers }, [])
+  await h.press(`plan-${SLUG}-blocked`)
+  expect(await pollUntil(() => h.toasts.length > 0, POLL)).toBe(true)
+  const reason = `${SLUG} cannot start yet: ${blockers[0]}`
+  expect(h.toasts).toEqual([reason])
+  expect(h.transcript).toEqual([reason])
+  expect(h.asked).toEqual([])
+  expect(h.calls).toEqual([])
+})

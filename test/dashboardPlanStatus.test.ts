@@ -6,6 +6,7 @@ import type { DashboardTask } from "../src/dashboardTypes.ts"
 import { repoKey } from "../src/stateHome.ts"
 import { withDashboardState, writeDashboardFixtures } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
+import { BOARD_HEADER } from "./statusHarness.ts"
 
 const scratch = scratchDirectories("makina-dashboard-")
 
@@ -37,6 +38,42 @@ test("plan status follows the frontmatter the dependency gate reads, not a stale
       ["0003-legacy", "completed", "Shipped"],
       ["0002-landed", "completed", "—"],
       ["0001-authored", "todo", "—"],
+    ])
+  }))
+
+test("a published plan whose depends_on is unfinished names what blocks it, as admission would", () =>
+  withDashboardState(scratch, "blocked", async ({ root, stateBase }) => {
+    const plan = async (directory: string, planText: string, statusText: string) => {
+      await mkdir(directory, { recursive: true })
+      await writeFile(join(directory, "PLAN.md"), planText)
+      await writeFile(join(directory, "STATUS.md"), statusText)
+    }
+    const plans = join(root, "docs", "plans")
+    const dependent = "---\nobjective: Use it.\ndepends_on: [0001-base]\n---\n# Plan\n"
+    await plan(join(plans, "0001-base"), "---\nobjective: Base.\n---\n", "---\nstatus: todo\n---\n")
+    await plan(join(plans, "0002-user"), dependent, "---\nstatus: todo\n---\n")
+    await plan(join(plans, "0003-free"), "---\nobjective: Free.\n---\n", "---\nstatus: todo\n---\n")
+    await plan(
+      join(stateBase, "drafts", repoKey(root), "0011-draft"),
+      dependent,
+      "---\nstatus: todo\n---\n",
+    )
+    const blockers = async () =>
+      (await loadDashboardPlans(root)).map((entry) => [entry.slug, entry.dependencyBlockers])
+    expect(await blockers()).toEqual([
+      ["0011-draft", undefined],
+      ["0003-free", undefined],
+      ["0002-user", ["missing completion record in docs/plans/STATUS.md"]],
+      ["0001-base", undefined],
+    ])
+    await writeFile(join(plans, "0001-base", "STATUS.md"), "---\nstatus: completed\n---\n")
+    await writeFile(
+      join(plans, "STATUS.md"),
+      `# Plans\n\n${BOARD_HEADER}| 0001 | Base | ✅ Complete | 1/1 | ok | [status](0001-base/STATUS.md) |\n`,
+    )
+    expect((await blockers()).find(([slug]) => slug === "0002-user")).toEqual([
+      "0002-user",
+      undefined,
     ])
   }))
 

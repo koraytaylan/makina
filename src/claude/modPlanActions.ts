@@ -3,7 +3,8 @@
  * first, then runs exactly what the typed /makina-implement <plan>, /makina-stop-plan <plan> or
  * /makina-retry-task <plan> <task> runs, with the same refusals, shows the outcome as a toast and on
  * the transcript, since a press has no command output row, and reads the pane again. Only the main
- * chat runs a press.
+ * chat runs a press. A blocked plan's press runs nothing and shows why its dependencies block it the
+ * same way.
  */
 
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../commandText.ts"
@@ -40,8 +41,8 @@ interface PlanActionStep {
   readonly confirmLabel: string
 }
 
-/** Each plan action's command and dialog. */
-const PLAN_ACTION_STEPS: Readonly<Record<PanePlanAction, PlanActionStep>> = {
+/** Each plan action's command and dialog; a blocked plan's press runs no command. */
+const PLAN_ACTION_STEPS: Readonly<Record<Exclude<PanePlanAction, "blocked">, PlanActionStep>> = {
   start: {
     command: IMPLEMENT_COMMAND_NAME,
     question: (slug) => `Start implementing ${slug}?`,
@@ -67,6 +68,12 @@ interface PressStep {
   readonly args: string
 }
 
+/** Shows the outcome of a press as a toast and on the transcript. */
+function showOutcome($: ModHookContext, text: string): void {
+  $.ui.toast(toastText(text))
+  logTranscript($, text)
+}
+
 /**
  * Confirms the press and runs its command on a confirm; anything else runs nothing and says so. A run
  * is counted as a command run, so a summary that arrives meanwhile waits for it.
@@ -80,9 +87,7 @@ async function runConfirmedPress($: ModHookContext, step: PressStep): Promise<vo
   }
   await whileCommandRuns($, async () => {
     await postFactsBeforeCommand($)
-    const outcome = await runCommandInEngine($, command, args)
-    $.ui.toast(toastText(outcome.text))
-    logTranscript($, outcome.text)
+    showOutcome($, (await runCommandInEngine($, command, args)).text)
   })
   await refreshDashboardPane($)
   $.ui.invalidate("ui.render")
@@ -113,9 +118,18 @@ async function pressOnce(
   }
 }
 
-/** Runs a press on a plan row's button; a row with no action runs nothing. */
+/**
+ * Runs a press on a plan row's button: a blocked plan's shows why and runs nothing, and a row with no
+ * action runs nothing.
+ */
 async function pressPlanAction($: ModHookContext, plan: PanePlan): Promise<void> {
-  const { slug, action } = plan
+  const { slug, action, blocked } = plan
+  if (action === "blocked") {
+    if (blocked !== undefined) {
+      showOutcome($, blocked)
+    }
+    return
+  }
   if (action === undefined) {
     return
   }

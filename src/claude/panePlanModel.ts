@@ -12,6 +12,7 @@ import {
   isOptionalText,
   isPaneDigest,
   isPaneText,
+  PANE_REASON_CHARACTERS,
 } from "./paneFields.ts"
 
 /** The argument the mod sends its internal request command to get one page of the plan rows. */
@@ -33,14 +34,18 @@ const PANE_PLAN_STATES = [
 ] as const
 type PanePlanState = (typeof PANE_PLAN_STATES)[number]
 
-/** What a plan row's button runs: /makina-implement for a start or resume, /makina-stop-plan for a stop. */
-const PANE_PLAN_ACTIONS = ["start", "resume", "stop"] as const
+/**
+ * What a plan row's button does: /makina-implement for a start or resume, /makina-stop-plan for a
+ * stop, and for a plan its dependencies keep from starting, show why.
+ */
+const PANE_PLAN_ACTIONS = ["start", "resume", "stop", "blocked"] as const
 type PanePlanAction = (typeof PANE_PLAN_ACTIONS)[number]
 
 /**
  * One plan of the checkout. `title` is present only when it says more than the slug; `elapsed` and
  * `tokens` are already formatted by the engine, `note` names why a run ended or what cannot be
  * read, and `action` is what a press on the row may run for it, present only when the slug is whole.
+ * `blocked` says why its dependencies keep the plan from starting, present exactly with that action.
  */
 interface PanePlan {
   readonly state: PanePlanState
@@ -52,6 +57,7 @@ interface PanePlan {
   readonly tokens?: string
   readonly note?: string
   readonly action?: PanePlanAction
+  readonly blocked?: string
 }
 
 /**
@@ -89,6 +95,7 @@ const PLAN_KEYS: ReadonlySet<string> = new Set([
   "tokens",
   "note",
   "action",
+  "blocked",
 ])
 
 function isPanePlanState(value: unknown): value is PanePlanState {
@@ -97,6 +104,17 @@ function isPanePlanState(value: unknown): value is PanePlanState {
 
 function isOptionalPlanAction(value: unknown): value is PanePlanAction | undefined {
   return value === undefined || PANE_PLAN_ACTIONS.some((action) => action === value)
+}
+
+/** Whether `blocked` is a bounded reason exactly when `action` is a blocked plan's. */
+function isBlockedReason(
+  action: PanePlanAction | undefined,
+  blocked: unknown,
+): blocked is string | undefined {
+  if (action !== "blocked") {
+    return blocked === undefined
+  }
+  return typeof blocked === "string" && blocked.length <= PANE_REASON_CHARACTERS
 }
 
 /** Encodes one page of plan rows as the JSON text the bridge carries. */
@@ -128,12 +146,15 @@ function parsePanePlansRequest(args: string): PanePlansRequest | undefined {
   return { digest, start: first }
 }
 
-/** Parses one plan row, or refuses it: a known state and action, bounded fields and no unknown key. */
+/**
+ * Parses one plan row, or refuses it: a known state and action, bounded fields, a blocked reason
+ * exactly with a blocked action, and no unknown key.
+ */
 function parsePlan(value: unknown): PanePlan | undefined {
   if (!(isPlainRecord(value) && hasOnlyKeys(value, PLAN_KEYS))) {
     return undefined
   }
-  const { state, slug, title, status, progress, elapsed, tokens, note, action } = value
+  const { state, slug, title, status, progress, elapsed, tokens, note, action, blocked } = value
   if (
     !(
       isPanePlanState(state) &&
@@ -145,12 +166,13 @@ function parsePlan(value: unknown): PanePlan | undefined {
       isOptionalField(progress) &&
       isOptionalField(elapsed) &&
       isOptionalField(tokens) &&
-      isOptionalPlanAction(action)
+      isOptionalPlanAction(action) &&
+      isBlockedReason(action, blocked)
     )
   ) {
     return undefined
   }
-  return { state, slug, title, status, progress, elapsed, tokens, note, action }
+  return { state, slug, title, status, progress, elapsed, tokens, note, action, blocked }
 }
 
 /** Parses the plan index of a model's reply, or refuses it: that reply never carries a row. */

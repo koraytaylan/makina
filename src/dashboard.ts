@@ -22,6 +22,7 @@ import { draftsDir } from "./drafts.ts"
 import { plainFailureCause } from "./errorMessage.ts"
 import { tryRepositoryRoot } from "./gitRepository.ts"
 import { planTitlePattern, trailingPeriodPattern } from "./patterns.ts"
+import { parsePlanText } from "./planDocument.ts"
 import {
   PLAN_SCOPE_DOCUMENT,
   PLAN_STATUS_DOCUMENT,
@@ -29,6 +30,7 @@ import {
   plansDirPath,
 } from "./planPaths.ts"
 import { type PlanStatusRecord, planStatusRecordFromText } from "./status.ts"
+import { planDependencyBlockers } from "./statusDependencies.ts"
 
 /** Resolve a TUI location to the checkout root that owns `.makina` state; other paths are kept. */
 async function checkoutRoot(directory: string): Promise<string> {
@@ -92,6 +94,21 @@ function planProgress(
   return statusField(statusText, "Progress")
 }
 
+/**
+ * What keeps a published plan from starting under its `PLAN.md` `depends_on`, as admission judges
+ * it; a proposal is judged at its own run, after approval.
+ */
+async function dependencyBlockersOf(
+  root: string,
+  staged: boolean,
+  scope: string,
+): Promise<string[]> {
+  if (staged) {
+    return []
+  }
+  return await planDependencyBlockers(root, parsePlanText(scope, false).dependsOn)
+}
+
 async function readPlan(
   root: string,
   slug: string,
@@ -106,7 +123,11 @@ async function readPlan(
   const statusFile = files.find((file) => file.path === PLAN_STATUS_DOCUMENT)
   const statusText = statusFile?.content ?? ""
   const heading = statusText.match(planTitlePattern)
-  const observed = await observedRunOf(root, slug, staged, checkpoint)
+  const scope = files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? ""
+  const [observed, dependencyBlockers] = await Promise.all([
+    observedRunOf(root, slug, staged, checkpoint),
+    dependencyBlockersOf(root, staged, scope),
+  ])
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const { end, metrics } = runMetrics(checkpoint, execution)
   const tasks = packetTasks(files, checkpoint, end)
@@ -116,7 +137,7 @@ async function readPlan(
     status: (staged && "Draft — staged") || planStatusLabel(planStatusRecordOf(statusFile)),
     progress: planProgress(checkpoint, tasks, statusText),
     outcome: statusField(statusText, "Outcome"),
-    scope: files.find((file) => file.path === PLAN_SCOPE_DOCUMENT)?.content ?? "",
+    scope,
     tasks,
     files,
     staged,
@@ -127,6 +148,7 @@ async function readPlan(
     ...(checkpointError && { checkpointError }),
     ...(observed?.lockError && { lockError: observed.lockError }),
     ...(readError && { readError }),
+    ...(dependencyBlockers.length > 0 && { dependencyBlockers }),
     execution,
   }
 }

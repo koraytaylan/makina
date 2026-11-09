@@ -6,7 +6,7 @@
  * The dashboard pane's PLANS section: one table row per plan with its state's mark and color, its
  * name, and its status and progress lined up across the rows, the table's rows counted by the heading.
  * Where the surface draws buttons and the view handles a press, a row with an action ends in its
- * start, resume or stop button.
+ * start, resume, stop or blocked button.
  */
 
 import type { ModElements, ModNode } from "./modTypes.js"
@@ -25,7 +25,7 @@ import { dimLine, noteLine, sectionBox } from "./paneSectionView.tsx"
 /** The line the plan section shows until the first rows of its plans arrive. */
 const PLANS_LOADING_TEXT = "Loading plans..."
 
-/** The button variant of each plan action; a stop keeps the surface's default. */
+/** The button variant of each plan action; a stop and a blocked plan keep the surface's default. */
 const PLAN_ACTION_VARIANTS: Readonly<Partial<Record<PanePlanAction, "primary">>> = {
   start: "primary",
   resume: "primary",

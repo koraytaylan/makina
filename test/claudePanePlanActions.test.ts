@@ -1,4 +1,4 @@
-/** The plan rows' start, resume and stop actions: which plan gets which, their wire, and their buttons. */
+/** The plan rows' start, resume, stop and blocked actions: which plan gets which, their wire, and their buttons. */
 import { expect, test } from "bun:test"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import {
@@ -7,7 +7,11 @@ import {
   PLAN_PRESS_HINT_TEXT,
   PRESS_HINT_TEXT,
 } from "../src/claude/dashboardPaneView.tsx"
-import { PANE_DIGEST_CHARACTERS, PANE_TEXT_CHARACTERS } from "../src/claude/paneFields.ts"
+import {
+  PANE_DIGEST_CHARACTERS,
+  PANE_REASON_CHARACTERS,
+  PANE_TEXT_CHARACTERS,
+} from "../src/claude/paneFields.ts"
 import type { PaneModel } from "../src/claude/paneModel.ts"
 import {
   actionCells,
@@ -54,6 +58,24 @@ test("a plan with no run starts, an ended run resumes, and a live or unverified 
   expect(actionOf({ execution: "lock unverified", lockError: "owner unknown" })).toBe("stop")
 })
 
+/** What keeps the fixture plan from starting, as the dashboard reads it. */
+const BLOCKERS = ["0000-base is 'todo'", "0000-other: no plan directory at docs/plans/0000-other"]
+
+test("a plan its dependencies keep from starting or resuming is blocked, and a press is told why", () => {
+  const { slug } = planFixture()
+  for (const execution of ["not started", "stopped", "failed"] as const) {
+    expect(planRow(planFixture({ execution, dependencyBlockers: BLOCKERS }))).toMatchObject({
+      action: "blocked",
+      blocked: `${slug} cannot start yet: ${BLOCKERS.join("; ")}`,
+    })
+  }
+  expect(actionOf({ execution: "running", dependencyBlockers: BLOCKERS })).toBe("stop")
+  expect(actionOf({ execution: "complete", dependencyBlockers: BLOCKERS })).toBeUndefined()
+  expect(planRow(planFixture()).blocked).toBeUndefined()
+  const long = planRow(planFixture({ dependencyBlockers: ["x".repeat(PANE_REASON_CHARACTERS)] }))
+  expect(long.blocked?.length).toBe(PANE_REASON_CHARACTERS)
+})
+
 test("a stopping, landed, completed, proposed or unreadable plan, or a cut slug, gets no action", () => {
   expect(actionOf({ execution: "stop requested" })).toBeUndefined()
   expect(actionOf({ execution: "complete" })).toBeUndefined()
@@ -77,22 +99,35 @@ test("a start or resume is offered exactly where a bare implement offers the pla
     "complete",
     "lock unverified",
   ]
+  const variants: Partial<DashboardPlan>[] = [
+    {},
+    { status: "completed" },
+    { staged: true },
+    { checkpointError: "bad" },
+    { dependencyBlockers: BLOCKERS },
+  ]
   const plans = executions.flatMap((execution) =>
-    [{}, { status: "completed" }, { staged: true }, { checkpointError: "bad" }].map((overrides) =>
-      planFixture({ execution, ...overrides }),
-    ),
+    variants.map((overrides) => planFixture({ execution, ...overrides })),
   )
   for (const plan of plans) {
     const { action } = planRow(plan)
     expect(action === "stop").toBe(canRequestStop(plan))
-    const starts = action === "start" || action === "resume"
-    expect(starts).toBe(!canRequestStop(plan) && offeredForImplementation(plan))
+    const offered = !canRequestStop(plan) && offeredForImplementation(plan)
+    const blocked = plan.dependencyBlockers !== undefined
+    expect(action === "start" || action === "resume").toBe(offered && !blocked)
+    expect(action === "blocked").toBe(offered && blocked)
   }
 })
 
 test("every action survives its page's encoding, and an unknown action refuses the page", () => {
   const rows = PANE_PLAN_ACTIONS.map(
-    (action): PanePlan => ({ state: "waiting", slug: action, status: "todo", action }),
+    (action): PanePlan => ({
+      state: "waiting",
+      slug: action,
+      status: "todo",
+      action,
+      ...(action === "blocked" && { blocked: "waits on 0000-base" }),
+    }),
   )
   const page = { digest: DIGEST, start: 0, rows }
   expect(parsePanePlanPage(encodePanePlanPage(page))).toEqual(page)
@@ -102,21 +137,46 @@ test("every action survives its page's encoding, and an unknown action refuses t
   }
 })
 
+test("a blocked reason travels exactly with a blocked action and within its bound, else the page is refused", () => {
+  const blocked = { state: "waiting", slug: "x", status: "todo", action: "blocked" }
+  const refusedRows = [
+    blocked,
+    { ...blocked, blocked: 1 },
+    { ...blocked, blocked: "x".repeat(PANE_REASON_CHARACTERS + 1) },
+    { ...blocked, action: "start", blocked: "why" },
+    { state: "waiting", slug: "x", status: "todo", blocked: "why" },
+  ]
+  for (const row of refusedRows) {
+    const page = { digest: DIGEST, start: 0, rows: [row] }
+    expect(parsePanePlanPage(JSON.stringify(page))).toBeUndefined()
+  }
+  const bounded = { ...blocked, blocked: "x".repeat(PANE_REASON_CHARACTERS) }
+  const page = { digest: DIGEST, start: 0, rows: [bounded] }
+  expect(parsePanePlanPage(JSON.stringify(page))?.rows).toMatchObject([bounded])
+})
+
 /** Rows with each action and one with none. */
 const ACTION_ROWS: readonly PanePlan[] = [
   { state: "running", slug: "0004-live", status: "running", progress: "1/2", action: "stop" },
   { state: "stopped", slug: "0003-paused", status: "stopped", progress: "1/3", action: "resume" },
   { state: "waiting", slug: "0002-new", status: "todo", action: "start" },
+  {
+    state: "waiting",
+    slug: "0002-later",
+    status: "todo",
+    action: "blocked",
+    blocked: "0002-later cannot start yet: 0002-new is 'todo'",
+  },
   { state: "done", slug: "0001-done", status: "complete", progress: "2/2" },
 ]
 
 test("the action column is the widest button drawn, reserved in the name's room, and zero without buttons", () => {
   const drawn = planColumns(ACTION_ROWS, WIDE, true)
   const plain = planColumns(ACTION_ROWS, WIDE, false)
-  expect(drawn.action).toBe(`[ ${PLAN_ACTION_LABELS.resume} ]`.length)
+  expect(drawn.action).toBe(`[ ${PLAN_ACTION_LABELS.blocked} ]`.length)
   expect(plain.action).toBe(0)
   expect(planNameRoom(drawn, WIDE)).toBe(planNameRoom(plain, WIDE) - "  ".length - drawn.action)
-  expect(planColumns([ACTION_ROWS[3] as PanePlan], WIDE, true).action).toBe(0)
+  expect(planColumns([ACTION_ROWS[4] as PanePlan], WIDE, true).action).toBe(0)
 })
 
 test("with buttons every row's right side ends at the same cell, and without them nothing changes", () => {
@@ -150,6 +210,7 @@ test("a row with an action draws its keyed button, a press runs the view's handl
     ["plan-0004-live-stop", "stop", undefined],
     ["plan-0003-paused-resume", "resume", "primary"],
     ["plan-0002-new-start", "start", "primary"],
+    ["plan-0002-later-blocked", "blocked", undefined],
   ])
   const press = drawnForm(tree, "plan-0002-new-start").onPress as () => void
   press()

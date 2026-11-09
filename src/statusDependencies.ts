@@ -113,18 +113,16 @@ async function assessPlanCompletion(root: string, slug: string): Promise<PlanSta
 }
 
 /**
- * Refuse a run whose plan-level dependencies are not completed. Each
- * dependency must live under docs/plans/ and be marked complete in both its
- * own STATUS.md and the roll-up board. Returns undefined when every
- * dependency is satisfied.
+ * Why a plan's dependencies do not yet let it start, one line per blocking dependency, missing plan
+ * directories first; empty when every dependency lives under docs/plans/ and is marked complete in
+ * both its own STATUS.md and the roll-up board.
  */
-async function planStatusError(
+async function planDependencyBlockers(
   root: string,
-  slug: string,
-  dependsOn: string[],
-): Promise<string | undefined> {
-  const blocking: string[] = []
+  dependsOn: readonly string[],
+): Promise<string[]> {
   const missing: string[] = []
+  const blocking: string[] = []
   const dependencies = await Promise.all(
     dependsOn.map(async (dep) => {
       const directory = await planDirectoryState(root, dep)
@@ -143,7 +141,7 @@ async function planStatusError(
   )
   for (const { dep, directory, detail } of dependencies) {
     if (directory === "missing") {
-      missing.push(dep)
+      missing.push(`${dep}: no plan directory at ${planRecordDir(dep)}`)
     } else if (directory !== "directory") {
       blocking.push(
         `${dep}: plan directory at ${planRecordDir(dep)} is unreadable (${directory.unreadable})`,
@@ -152,13 +150,26 @@ async function planStatusError(
       blocking.push(detail)
     }
   }
-  if (missing.length === 0 && blocking.length === 0) {
+  return [...missing, ...blocking]
+}
+
+/**
+ * Refuse a run whose plan-level dependencies are not completed, naming each
+ * {@link planDependencyBlockers} line. Returns undefined when every dependency
+ * is satisfied.
+ */
+async function planStatusError(
+  root: string,
+  slug: string,
+  dependsOn: string[],
+): Promise<string | undefined> {
+  const blockers = await planDependencyBlockers(root, dependsOn)
+  if (blockers.length === 0) {
     return undefined
   }
   return [
     `refused: plan '${slug}' depends on ${dependsOn.join(", ")} and cannot start yet`,
-    ...missing.map((dep) => `- ${dep}: no plan directory at ${planRecordDir(dep)}`),
-    ...blocking.map((detail) => `- ${detail}`),
+    ...blockers.map((detail) => `- ${detail}`),
   ].join("\n")
 }
 
@@ -234,4 +245,9 @@ async function planDirectoryState(
 }
 
 export type { PlanStatusAssessment }
-export { assessPlanCompletion, planStatusError, unfinishedDependencyEvidence }
+export {
+  assessPlanCompletion,
+  planDependencyBlockers,
+  planStatusError,
+  unfinishedDependencyEvidence,
+}
