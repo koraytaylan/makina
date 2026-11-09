@@ -225,13 +225,19 @@ test("the TUI registers the run sidebar slot and a command that dispatches the h
   const h = await fixture()
   const slots: string[] = []
   const dispatched: string[] = []
+  const binds = new Map<string, string | false | undefined>()
   // The fixture's slot stub records nothing, so re-run setup against one that does.
   const sidebarContext = {
     location: { directory: root },
     keymap: {
-      layer: (factory: () => { commands: Array<{ id: string; run: () => void }> }) => {
+      layer: (
+        factory: () => {
+          commands: Array<{ id: string; run: () => void; bind?: string | false }>
+        },
+      ) => {
         for (const command of factory().commands) {
           h.commands.set(command.id, command)
+          binds.set(command.id, command.bind)
         }
       },
       dispatch: (id: string) => {
@@ -257,6 +263,9 @@ test("the TUI registers the run sidebar slot and a command that dispatches the h
     expect(slots).toContain("sidebar.content")
     const toggle = h.commands.get("makina.sidebar.toggle")
     expect(toggle).toBeDefined()
+    // A bare letter bound in a global layer is swallowed before the prompt
+    // editor sees it, so no Makina command may bind one.
+    expect(binds.get("makina.sidebar.toggle")).toBeUndefined()
     toggle?.run()
     expect(dispatched).toEqual(["session.sidebar.toggle"])
   } finally {
