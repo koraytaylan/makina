@@ -158,8 +158,9 @@ export function verdictReply(
     fix?: string
     planRecord?: boolean
   }> = [],
+  resolved?: string[],
 ): string {
-  return `\`\`\`json\n${JSON.stringify({ verdict, findings })}\n\`\`\``
+  return `\`\`\`json\n${JSON.stringify({ verdict, findings, resolved })}\n\`\`\``
 }
 
 /** Final reviews must echo the host scope receipt embedded in their packet. */

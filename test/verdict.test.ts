@@ -62,6 +62,25 @@ describe("verdict parsing", () => {
   })
 })
 
+describe("ledger retirements in a verdict", () => {
+  test("a verdict names the ledger entries it resolved", () => {
+    const verdict = parseVerdict(
+      fencedVerdict({
+        verdict: "REJECT",
+        findings: [{ title: "still open" }],
+        resolved: ["L1", "L2"],
+      }),
+    )
+    expect(verdict?.resolved).toEqual(["L1", "L2"])
+  })
+
+  test("an off-schema resolved list fails closed", () => {
+    expect(parseVerdict('{"verdict":"REJECT","findings":[],"resolved":"L1"}')).toBeNull()
+    expect(parseVerdict('{"verdict":"REJECT","findings":[],"resolved":[1]}')).toBeNull()
+    expect(parseVerdict('{"verdict":"REJECT","findings":[],"resolved":[""]}')).toBeNull()
+  })
+})
+
 describe("malformed authoritative verdicts", () => {
   test("a balanced but unparseable final verdict fails closed over an earlier ACCEPT", () => {
     const text = `${fencedVerdict({ verdict: "ACCEPT", findings: [] })}\n\nFinal decision:\n\n\`\`\`json\n{"verdict":"REJECT","findings":[{"title":"x",}]}\n\`\`\``

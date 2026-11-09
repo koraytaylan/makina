@@ -222,4 +222,9 @@ export interface Finding {
 export interface Verdict {
   verdict: "ACCEPT" | "REJECT"
   findings: Finding[]
+  /**
+   * The ids of the review ledger's entries the reviewer judged resolved at every
+   * site of their defect class. An entry the verdict does not name stays open.
+   */
+  resolved?: string[]
 }

@@ -94,6 +94,25 @@ function parseFinding(item: unknown): Finding | null {
   }
 }
 
+/**
+ * The ledger entries a verdict retires, named by id. An off-schema list is refused rather than
+ * coerced, so a class the reviewer meant to close is never retired by accident.
+ * @returns The ids, or undefined when the verdict names none.
+ */
+function parseResolved(raw: Record<string, unknown>): string[] | undefined | null {
+  const { resolved } = raw
+  if (resolved === undefined) {
+    return undefined
+  }
+  if (!Array.isArray(resolved)) {
+    return null
+  }
+  if (!resolved.every((id) => typeof id === "string" && id.trim() !== "")) {
+    return null
+  }
+  return resolved as string[]
+}
+
 function coerce(raw: unknown): Verdict | null {
   if (!isPlainRecord(raw)) {
     return null
@@ -114,6 +133,10 @@ function coerce(raw: unknown): Verdict | null {
     }
     findings = parsed as Finding[]
   }
+  const resolved = parseResolved(raw)
+  if (resolved === null) {
+    return null
+  }
   // Findings are authoritative: a contradictory ACCEPT must never land or
   // lose the defects that the next fix pass needs.
   let choice: "ACCEPT" | "REJECT"
@@ -122,7 +145,7 @@ function coerce(raw: unknown): Verdict | null {
   } else {
     choice = verdict
   }
-  return { verdict: choice, findings }
+  return { verdict: choice, findings, ...(resolved && { resolved }) }
 }
 
 /** Textual verdict key, used to recognize a malformed (unparseable) verdict block. */
@@ -196,6 +219,8 @@ function trailingVerdictFragment(text: string, spans: JsonSpan[], index: number)
  * ambiguous and fails closed, while an earlier ACCEPT may still give way to a
  * later REJECT.
  * Validated findings force REJECT even when the reviewer labels them ACCEPT.
+ * A verdict may also name the review ledger entries it resolved, in `resolved`;
+ * an off-schema list is refused, never coerced.
  * Returns null for an invalid or ambiguous authoritative verdict or when no
  * valid verdict is present.
  */

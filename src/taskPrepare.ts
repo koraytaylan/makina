@@ -235,7 +235,7 @@ async function attachTaskWorktree(context: TaskRunContext): Promise<void> {
   log(`task ${task.id}: worktree on ${taskBranch}`)
 }
 
-/** Restore the host-owned packet before claiming work; failed tasks receive fresh retry counters. */
+/** Restore the host-owned packet before claiming work; failed tasks receive fresh retry budgets. */
 async function claimTask(context: TaskRunContext): Promise<void> {
   const { plan, log } = context.deps
   const { task, worktree, tstate } = context
@@ -263,8 +263,9 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.amendmentAttempts = 0
   tstate.toolchainAmendments = 0
   tstate.implementation = undefined
-  tstate.reviewLedger = undefined
-  tstate.reviewRejectedHead = undefined
+  // The review ledger and the snapshot it judged are convergence state, not a
+  // budget: a retry refreshes the budgets only, so the next round still knows
+  // which defect classes are open and judges the changes since the rejection.
   await writeTaskStatus(worktree, plan, task, { status: "in_progress" })
   // A failed run whose failure record was never committed already carries the claim.
   if (!(await statusClean(worktree))) {

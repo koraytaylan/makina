@@ -64,8 +64,8 @@ export interface TaskCheckpoint {
   rejectedWork?: string
   /**
    * The task review's ledger: every blocking finding of this attempt's rejected rounds, compacted, so a
-   * later round judges them and raises a new defect class only on what changed since; cleared on
-   * acceptance and by an explicit retry of the failed task.
+   * later round judges them and raises a new defect class only on what changed since; a class is retired
+   * only when the reviewer says it is resolved. Cleared on acceptance; a retry of the failed task keeps it.
    */
   reviewLedger?: Finding[]
   /** The snapshot the last rejected task review judged; the next round reviews the changes since it. */

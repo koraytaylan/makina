@@ -24,7 +24,13 @@ import { taskReviewDiff } from "./reviewDiff.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
-import { DEFECT_CLASS_RULE, rejectionChecklist, reviewLedgerSection } from "./taskReviewLedger.ts"
+import {
+  DEFECT_CLASS_RULE,
+  nextLedger,
+  openLedger,
+  rejectionChecklist,
+  reviewLedgerSection,
+} from "./taskReviewLedger.ts"
 import {
   assertOwnedTaskBranch,
   focusedPacket,
@@ -77,13 +83,12 @@ async function advanceTaskReview(
   }
   const { context } = state
   context.tstate.reviewAttempts += 1
-  context.tstate.reviewLedger = [
-    ...(context.tstate.reviewLedger ?? []),
-    ...compactFindings(verdict.findings),
-  ]
+  const open = openLedger(context.tstate.reviewLedger ?? [], verdict.resolved ?? [])
+  const ledger = nextLedger(open, compactFindings(verdict.findings))
+  context.tstate.reviewLedger = ledger
   context.tstate.reviewRejectedHead = reviewedHead
   context.tstate.rejectedWork = await implementationWork(context)
-  const evidence = rejectionChecklist(verdict)
+  const evidence = rejectionChecklist(ledger)
   if (implementationRole(context) === "architect" && context.developerSessionId) {
     // The live architect holds the context, and a report-only diagnosis would forbid it to edit.
     state.reviewCorrection = evidence
