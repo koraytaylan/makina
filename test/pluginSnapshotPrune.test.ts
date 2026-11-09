@@ -2,14 +2,11 @@
 import { expect, test } from "bun:test"
 import { lstat, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, delimiter, join } from "node:path"
-import {
-  ENTRY_MODULES,
-  installSnapshot,
-  placeSnapshot,
-  pointEntriesLive,
-} from "../scripts/plugin-snapshot.ts"
+import { installSnapshot, placeSnapshot, pointEntriesLive } from "../scripts/plugin-snapshot.ts"
+import { ENTRY_MODULES } from "../scripts/pluginEntries.ts"
 import { COMPLETE_MARKER, NODE_MODULES, STAGING_PREFIX } from "../scripts/snapshotStore.ts"
 import { CLAUDE_CODE_PLUGIN_DIRS_KEY } from "../src/externalKeys.ts"
+import { compareCodeUnits } from "../src/compare.ts"
 import { pathPresent } from "../src/fsPath.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { forEachSequentially } from "../src/sequential.ts"
@@ -83,19 +80,17 @@ test("a refresh keeps every snapshot the settings named before, however old, tho
   expect(names).toContain(basename(second))
 })
 
-test("a refresh keeps the snapshot every installed entry names, however old, even when the entries disagree", async () => {
+test("a refresh keeps the snapshot the pointer names, however old", async () => {
   const paths = await checkout(fixture)
-  const first = await installSnapshot(paths)
-  const tuiEntry = await readFile(join(paths.entryDir, "tui.ts"), "utf8")
-  await commitRevision(paths.repository, SECOND_REVISION)
   await installSnapshot(paths)
-  // As a deploy cut off between the two entries leaves them: the TUI entry still names the first snapshot.
-  await writeFile(join(paths.entryDir, "tui.ts"), tuiEntry)
+  await commitRevision(paths.repository, SECOND_REVISION)
+  const second = await installSnapshot(paths)
+  // The pointer names the second snapshot, and the settings name none.
   await writeSettings(paths, {})
-  await ageSnapshot(first)
+  await ageSnapshot(second)
   await commitRevision(paths.repository, THIRD_REVISION)
   await installSnapshot(paths)
-  expect(await readdir(paths.snapshotHome)).toContain(basename(first))
+  expect(await readdir(paths.snapshotHome)).toContain(basename(second))
 })
 
 test("the snapshot the entries load is kept when the snapshot home is reached through another spelling", async () => {
@@ -129,7 +124,9 @@ test("an incomplete snapshot directory without the completion marker is built ag
   await writeFile(join(partial, "src", "index.ts"), "export default 'partial'\n")
   const snapshot = await installSnapshot(paths)
   expect(await readFile(join(snapshot, "src", "index.ts"), "utf8")).toBe("export default 1\n")
-  expect(await readdir(join(snapshot, ".."))).toEqual([commit])
+  expect((await readdir(join(snapshot, ".."))).toSorted(compareCodeUnits)).toEqual(
+    [commit, "current"].toSorted(compareCodeUnits),
+  )
 })
 
 test("a complete snapshot built before the completion marker is kept and marked, never rebuilt in place", async () => {
@@ -190,7 +187,7 @@ test("a snapshot a deploy replaces is kept for the retention from that deploy, h
   expect(await readdir(paths.snapshotHome)).toContain(basename(first))
 })
 
-test("an entry naming a URL of another kind, or an invalid literal, names no snapshot and never fails the deploy", async () => {
+test("an entry naming a URL of another kind, or an invalid literal, is replaced and never fails the deploy", async () => {
   const paths = await checkout(fixture)
   const first = await installSnapshot(paths)
   // Old and named by neither the settings nor, through those entries, the hosts, the first snapshot is pruned.
@@ -202,9 +199,12 @@ test("an entry naming a URL of another kind, or an invalid literal, names no sna
   )
   await writeFile(join(paths.entryDir, "tui.ts"), 'export { default } from "\\x"\n')
   await commitRevision(paths.repository, SECOND_REVISION)
-  const second = await installSnapshot(paths)
-  expect(await readFile(join(paths.entryDir, "index.ts"), "utf8")).toContain(basename(second))
-  expect(await readdir(paths.snapshotHome)).not.toContain(basename(first))
+  await installSnapshot(paths)
+  expect(await readFile(join(paths.entryDir, "index.ts"), "utf8")).toContain(
+    join(paths.snapshotHome, "current"),
+  )
+  // The pointer named the first snapshot, so the hosts that loaded it keep it.
+  expect(await readdir(paths.snapshotHome)).toContain(basename(first))
 })
 
 test("a staging directory older than the retention, left by a cut-off deploy, is removed", async () => {

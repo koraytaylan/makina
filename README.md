@@ -946,15 +946,23 @@ bun scripts/plugin-snapshot.ts live # point them, and the Claude Code settings, 
 ```
 
 `bun run deploy` exports the committed `HEAD` (never uncommitted edits) into its
-own directory under `~/.local/share/makina/plugin-snapshot/<commit>/`, rewrites
-the `index.ts` and `tui.ts` loader entries under
-`~/.config/opencode/plugins/makina/` to load it, and keeps that snapshot, the ones
-the loader entries and the Claude Code settings named before it, and every snapshot
-deployed or named within the last two weeks, which a Claude Code session started from it may
-still run from; older ones are removed. Each deploy reloads the plugin exactly
-once, under new module paths, so it never mixes versions; edits in between stay
-inert. The same deploy installs the snapshot for Claude Code, as the
+own directory under `~/.local/share/makina/plugin-snapshot/<commit>/`, names it
+in `~/.local/share/makina/plugin-snapshot/current`, and keeps that snapshot, the
+one that pointer and the Claude Code settings named before it, and every snapshot
+deployed or named within the last two weeks, which a Claude Code session started
+from it may still run from; older ones are removed.
+
+The `index.ts` and `tui.ts` loader entries under
+`~/.config/opencode/plugins/makina/` read that pointer and load the snapshot it
+names, so the entries themselves never change and the host has nothing to
+reload: a deployed version is picked up the next time the host starts, never as
+a reload of the running one, and an active run is never interrupted by a deploy.
+The same deploy installs the snapshot for Claude Code, as the
 next section describes.
+
+`bun scripts/plugin-snapshot.ts live` points the entries back at the working
+tree, which restores the reload on every saved edit; it is the deliberate way
+back to that behavior.
 
 ### Claude Code plugin
 

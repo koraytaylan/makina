@@ -31,23 +31,22 @@
  * SnapshotPaths instead, so they never reach the user's configuration.
  */
 import { randomUUID } from "node:crypto"
-import { mkdir, readFile, rename, rm, symlink } from "node:fs/promises"
+import { mkdir, rename, rm, symlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import process from "node:process"
-import { fileURLToPath, pathToFileURL } from "node:url"
+import { fileURLToPath } from "node:url"
 import { removeBuildDirectory } from "../src/execution.ts"
 import {
   CLAUDE_CODE_PLUGIN_DIRS_KEY,
   MAKINA_PLUGIN_ENTRY_DIR_KEY,
   MAKINA_SNAPSHOT_HOME_KEY,
 } from "../src/externalKeys.ts"
-import { pathPresent, unlessMissing, writeFileAtomic } from "../src/fsPath.ts"
+import { pathPresent, writeFileAtomic } from "../src/fsPath.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { type HostEnvironment, hostEnvironment } from "../src/hostEnvironment.ts"
 import { runShell } from "../src/runShell.ts"
-import { forEachSequentially } from "../src/sequential.ts"
 import {
   claudeSettingsPath,
   environmentOnlyDirs,
@@ -57,29 +56,26 @@ import {
   writePluginDirs,
 } from "./claudeSettings.ts"
 import {
+  pointEntriesAtSnapshot,
+  pointedSnapshots,
+  pointEntriesLive as writeLiveEntries,
+} from "./pluginEntries.ts"
+import {
   COMPLETE_MARKER,
   makinaEntryJudge,
   NODE_MODULES,
   pruneSnapshots,
-  realPathOf,
   renewSnapshots,
   type SnapshotPaths,
   STAGING_PREFIX,
   snapshotComplete,
-  snapshotOf,
 } from "./snapshotStore.ts"
 import { requireLoadablePlugins } from "./snapshotValidate.ts"
 
-/** Entry files the host loads: each re-exports one module of the plugin source. */
-const ENTRY_MODULES = ["index.ts", "tui.ts"] as const
 /** Name of the Git archive a snapshot is extracted from. */
 const ARCHIVE_NAME = "snapshot.tar"
 /** The paths a snapshot serves to a host: the sources, and the Claude Code manifest, hooks and guard plugin it loads. */
 const SERVED_PATHS = ["src", ".claude-plugin", "hooks", GUARD_PLUGIN_FOLDER] as const
-/** The scheme of the module URL entrySource writes. */
-const FILE_URL_PREFIX = "file:"
-/** The module specifier an entry re-exports, as the JSON string literal entrySource writes. */
-const ENTRY_SPECIFIER = /^export \{ default \} from ("[^"\n]*")$/mu
 
 function defaultPaths(environment: HostEnvironment = hostEnvironment()): SnapshotPaths {
   return {
@@ -95,11 +91,6 @@ function defaultPaths(environment: HostEnvironment = hostEnvironment()): Snapsho
     claudeSettings: claudeSettingsPath(environment),
     environmentPluginDirs: environment[CLAUDE_CODE_PLUGIN_DIRS_KEY],
   }
-}
-
-/** Entry source that re-exports the default export of one module file. */
-function entrySource(modulePath: string, comment: string): string {
-  return `// ${comment}\nexport { default } from ${JSON.stringify(pathToFileURL(modulePath).href)}\n`
 }
 
 /**
@@ -163,54 +154,6 @@ async function placeSnapshot(
   await rename(staging, target)
 }
 
-/** Point each installed entry at the given source directory, replacing each entry atomically. */
-async function pointEntries(
-  paths: SnapshotPaths,
-  sourceDir: string,
-  comment: string,
-): Promise<void> {
-  await mkdir(paths.entryDir, { recursive: true })
-  await forEachSequentially(ENTRY_MODULES, (name) =>
-    writeFileAtomic(join(paths.entryDir, name), entrySource(join(sourceDir, name), comment)),
-  )
-}
-
-/** The local file a specifier string literal names, or undefined when it names none (or is not a valid literal). */
-function localFilePath(literal: string): string | undefined {
-  try {
-    const specifier = JSON.parse(literal) as unknown
-    if (typeof specifier !== "string" || !specifier.startsWith(FILE_URL_PREFIX)) {
-      return undefined
-    }
-    return fileURLToPath(specifier)
-  } catch {
-    return undefined
-  }
-}
-
-/** The snapshot directories the installed entries currently name, each judged by real path. */
-async function pointedSnapshots(paths: SnapshotPaths): Promise<string[]> {
-  const snapshotHome = await realPathOf(paths.snapshotHome)
-  const named = await Promise.all(
-    ENTRY_MODULES.map(async (module) => {
-      const entry = await unlessMissing(readFile(join(paths.entryDir, module), "utf8"))
-      const literal = ENTRY_SPECIFIER.exec(entry ?? "")?.[1]
-      if (literal === undefined) {
-        return
-      }
-      // An entry written by hand may name a relative module or a URL of another kind; only a local file URL names a
-      // snapshot, and an entry that names none is replaced by this deploy all the same.
-      const path = localFilePath(literal)
-      if (path === undefined) {
-        return
-      }
-      // Judged by real path, as the settings entries are, so a respelled snapshot home still finds it.
-      return snapshotOf(paths, await realPathOf(path), snapshotHome)
-    }),
-  )
-  return named.filter((snapshot): snapshot is string => snapshot !== undefined)
-}
-
 /**
  * Plans naming `pluginDir` and its guard plugin in the Claude Code settings' plugin folder list in place of every
  * entry of makina's own (a snapshot, this checkout or another folder of either plugin), keeping every other entry:
@@ -260,11 +203,7 @@ async function installSnapshot(paths: SnapshotPaths): Promise<string> {
   // before the entries and settings stop naming them, so a concurrent deploy's prune never finds them unnamed and old.
   const keep = [snapshot, ...previous, ...settings.previous]
   await renewSnapshots(paths, keep)
-  await pointEntries(
-    paths,
-    join(snapshot, "src"),
-    "Snapshot entry for opencode-makina: checkout edits reach the host only through plugin-snapshot refresh.",
-  )
+  await pointEntriesAtSnapshot(paths, snapshot)
   await settings.write()
   await pruneSnapshots(paths, keep)
   return snapshot
@@ -278,11 +217,7 @@ async function pointEntriesLive(paths: SnapshotPaths): Promise<void> {
   const settings = await planClaudeSettings(paths, paths.repository)
   // The snapshots a host loaded until now are named as of now, renewed before the entries and settings stop naming them.
   await renewSnapshots(paths, [...previous, ...settings.previous])
-  await pointEntries(
-    paths,
-    join(paths.repository, "src"),
-    "Live entry for opencode-makina: edits to the checkout reload the plugin.",
-  )
+  await writeLiveEntries(paths, join(paths.repository, "src"))
   await settings.write()
 }
 
@@ -329,4 +264,4 @@ if (import.meta.main) {
   process.stdout.write(lines.map((line) => `${line}\n`).join(""))
 }
 
-export { defaultPaths, ENTRY_MODULES, installSnapshot, placeSnapshot, pointEntriesLive, runCommand }
+export { defaultPaths, installSnapshot, placeSnapshot, pointEntriesLive, runCommand }

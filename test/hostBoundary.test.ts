@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { copyFile, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises"
 import { isBuiltin } from "node:module"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
-import { ENTRY_MODULES } from "../scripts/plugin-snapshot.ts"
+import { ENTRY_MODULES } from "../scripts/pluginEntries.ts"
 import { compareCodeUnits } from "../src/compare.ts"
 import { scratchDirectories, sh } from "./execution.ts"
 import {

@@ -19,6 +19,8 @@ const RETAINED_SNAPSHOT_MS = 1_209_600_000
 const NODE_MODULES = "node_modules"
 /** Written into a snapshot last, just before it is renamed into place, and removed first when it is pruned. */
 const COMPLETE_MARKER = ".makina-snapshot-complete"
+/** The file in the snapshot home that names the snapshot the installed entries load. */
+const CURRENT_SNAPSHOT = "current"
 
 /** Where a deploy reads and writes: the checkout, its snapshots, the OpenCode entries and the Claude Code settings. */
 interface SnapshotPaths {
@@ -94,7 +96,7 @@ async function pruneSnapshots(paths: SnapshotPaths, keep: readonly string[]): Pr
       path: join(paths.snapshotHome, entry.name),
       directory: entry.isDirectory(),
     }))
-    .filter(({ path }) => !keep.includes(path))
+    .filter(({ path }) => !(keep.includes(path) || basename(path) === CURRENT_SNAPSHOT))
   const deployed = await Promise.all(
     candidates.map(async ({ path, directory }) => {
       if (!directory) {
@@ -196,6 +198,7 @@ async function renewSnapshots(paths: SnapshotPaths, snapshots: readonly string[]
 export type { SnapshotPaths }
 export {
   COMPLETE_MARKER,
+  CURRENT_SNAPSHOT,
   makinaEntryJudge,
   NODE_MODULES,
   pruneSnapshots,
