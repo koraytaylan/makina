@@ -1,9 +1,9 @@
 import { canRequestStop } from "../dashboardRun.ts"
 import type { TreeItem } from "../dashboardTree.ts"
-import type { DashboardPlan } from "../dashboardTypes.ts"
+import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
 import { ignoreRejection } from "../noop.ts"
 import type { DashboardReload, MakinaDashboardProps } from "./tuiDashboardModel.tsx"
-
+import { retryableTask } from "./tuiDashboardRetry.ts"
 import type { DashboardTimelineNavigation } from "./tuiDashboardTimeline.tsx"
 
 /** Live selection and lifecycle actions consumed by dashboard key bindings. */
@@ -12,10 +12,12 @@ interface DashboardKeyOptions {
   props: MakinaDashboardProps
   current: () => DashboardPlan | undefined
   activeItem: () => TreeItem | undefined
+  currentTask: () => DashboardTask | undefined
   treeItems: () => TreeItem[]
   reload: DashboardReload
   startOrResume: (plan: DashboardPlan) => Promise<void>
   stop: (plan: DashboardPlan) => Promise<void>
+  retryTask: (plan: DashboardPlan, task: DashboardTask) => Promise<void>
   expandSelected: () => void
   collapseSelected: () => void
   focusedPane: () => "plans" | "details"
@@ -35,7 +37,7 @@ function registerDashboardKeys(options: DashboardKeyOptions): void {
 }
 
 function dashboardRunCommands(options: DashboardKeyOptions) {
-  const { current, reload, startOrResume, stop } = options
+  const { current, currentTask, reload, startOrResume, stop, retryTask } = options
   return [
     {
       id: "makina.dashboard.refresh",
@@ -64,6 +66,19 @@ function dashboardRunCommands(options: DashboardKeyOptions) {
         const plan = current()
         if (plan) {
           ignoreRejection(stop(plan))
+        }
+      },
+    },
+    {
+      id: "makina.dashboard.retry-task",
+      title: "Retry selected failed task",
+      bind: "t",
+      enabled: () => retryableTask(current(), currentTask()),
+      run: () => {
+        const plan = current()
+        const task = currentTask()
+        if (plan && task) {
+          ignoreRejection(retryTask(plan, task))
         }
       },
     },

@@ -39,6 +39,7 @@ function MakinaDashboard(props: MakinaDashboardProps) {
     timeline,
     current: selection.current,
     activeItem: selection.activeItem,
+    currentTask: selection.currentTask,
     treeItems: selection.treeItems,
     focusedPane: state.focusedPane,
     setFocusedPane: state.setFocusedPane,

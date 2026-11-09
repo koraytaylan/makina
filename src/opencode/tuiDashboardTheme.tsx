@@ -11,11 +11,12 @@ const DASHBOARD_REFRESH_INTERVAL_MS = 2000
 const PLAN_ENTRY_PENDING_SUFFIX = " · pending"
 const PLAN_ENTRY_DRAFT_SUFFIX = " · draft"
 const PLAN_ENTRY_INVALID_SUFFIX = " · invalid"
+const PLAN_ENTRY_BLOCKED_SUFFIX = " · blocked"
 const DASHBOARD_TITLE = "Makina"
 const NO_TASK_PACKETS_LABEL = "No task packets found."
 const UNRESOLVED_LABEL = "Unresolved"
 const DASHBOARD_FOOTER_HINT =
-  "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · r refresh · esc/q close"
+  "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · t retry failed task · r refresh · esc/q close"
 
 /** Host-derived palette shared by dashboard layout and selection rendering. */
 interface DashboardTheme {
@@ -163,6 +164,9 @@ function dashboardSyntax(context: TuiContext, renderer: CliRenderer): SyntaxStyl
 function planEntrySuffix(plan: DashboardPlan): string {
   if (plan.invalidRecord) {
     return PLAN_ENTRY_INVALID_SUFFIX
+  }
+  if (plan.dependencyBlockers !== undefined) {
+    return PLAN_ENTRY_BLOCKED_SUFFIX
   }
   if (!plan.staged) {
     return ""

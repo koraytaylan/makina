@@ -236,6 +236,12 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
   if (plan.execution === "complete") {
     return { title: "Nothing to run", message: `${plan.slug} has already landed.` }
   }
+  if (plan.dependencyBlockers !== undefined) {
+    return {
+      title: "Blocked by dependencies",
+      message: `${plan.slug} cannot start yet: ${plan.dependencyBlockers.join("; ")}`,
+    }
+  }
   return undefined
 }
 
@@ -244,11 +250,15 @@ const COMPLETED_PLAN_STATUS: PlanStatus = "completed"
 
 /**
  * Whether a bare /makina-implement offers `plan`: the dashboard would let a person run it (not a
- * proposal, not landed, not live or stopping, not behind an unverified lock) and its own record does
- * not already state it completed.
+ * proposal, not landed, not live or stopping, not behind an unverified lock, not behind its
+ * dependencies) and its own record does not already state it completed.
  */
 function offeredForImplementation(plan: DashboardPlan): boolean {
-  return runRefusal(plan) === undefined && plan.status !== COMPLETED_PLAN_STATUS
+  return (
+    runRefusal(plan) === undefined &&
+    plan.dependencyBlockers === undefined &&
+    plan.status !== COMPLETED_PLAN_STATUS
+  )
 }
 
 /** Name the exact approval command for a proposal, or why an invalid record cannot run. */

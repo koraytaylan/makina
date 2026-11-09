@@ -92,6 +92,23 @@ test("a dashboard run is refused with the reason for each state that cannot star
   })
 })
 
+test("a plan its dependencies keep from starting is refused with each blocker, whatever its run state", () => {
+  const blockers = ["0001-a: no plan directory at docs/plans/0001-a", "0002-b is 'todo'"]
+  const refusal = {
+    title: "Blocked by dependencies",
+    message: `refusal-plan cannot start yet: ${blockers.join("; ")}`,
+  }
+  expect(runRefusal(refusalPlan("not started", { dependencyBlockers: blockers }))).toEqual(refusal)
+  // A live or landed run still wins: its blockers do not change what a press may do.
+  expect(runRefusal(refusalPlan("running", { dependencyBlockers: blockers }))).toEqual({
+    message: "refusal-plan is already running.",
+  })
+  expect(runRefusal(refusalPlan("complete", { dependencyBlockers: blockers }))).toEqual({
+    title: "Nothing to run",
+    message: "refusal-plan has already landed.",
+  })
+})
+
 test("a staged proposal names the exact approval command, or why its record cannot run", () => {
   const staged = (overrides: Partial<DashboardPlan>) =>
     runRefusal(refusalPlan("not started", { staged: true, ...overrides }))

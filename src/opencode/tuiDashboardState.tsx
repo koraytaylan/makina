@@ -3,7 +3,7 @@ import { onCleanup, onMount } from "solid-js"
 import { loadDashboardPlans } from "../dashboard.ts"
 import { dashboardLabelLimit } from "../dashboardLayout.ts"
 import { relocateTreeSelection, treeSelectionKey } from "../dashboardTree.ts"
-import type { DashboardPlan } from "../dashboardTypes.ts"
+import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
 import { errorMessage } from "../errorMessage.ts"
 import { ignoreRejection } from "../noop.ts"
 import { DashboardLayout } from "./tuiDashboardLayout.tsx"
@@ -13,6 +13,7 @@ import type {
   MakinaDashboardProps,
   PlanTimeline,
 } from "./tuiDashboardModel.tsx"
+import { retryDashboardTask } from "./tuiDashboardRetry.ts"
 import { requestDashboardStop, startDashboardRun } from "./tuiDashboardRun.tsx"
 import type { DashboardSelection } from "./tuiDashboardSelection.tsx"
 import {
@@ -127,6 +128,8 @@ function dashboardActions(options: {
       }),
     startOrResume: (plan: DashboardPlan) => startDashboardRun({ props, plan, reload }),
     stop: (plan: DashboardPlan) => requestDashboardStop({ props, plan, reload }),
+    retryTask: (plan: DashboardPlan, task: DashboardTask) =>
+      retryDashboardTask({ props, plan, task, reload }),
   }
 }
 

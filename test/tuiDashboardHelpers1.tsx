@@ -36,7 +36,7 @@ const SIDEBAR_RATIO_WIDTH = 150
 const SUBTITLE = "Timeline — logical order, not elapsed time"
 
 const FOOTER =
-  "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · r refresh · esc/q close"
+  "↑↓ navigate · →/enter expand/open · ← collapse/back/close · tab pane · i run/resume · s stop · t retry failed task · r refresh · esc/q close"
 
 const WORKSTREAM_ROW_INDENT = "    "
 

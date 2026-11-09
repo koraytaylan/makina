@@ -47,7 +47,13 @@ function dashboardSelection(options: {
       return plans()[item.planIndex]?.files[item.fileIndex]
     }
   }
-  return { treeItems, activeItem, current, currentFile }
+  const currentTask = () => {
+    const item = activeItem()
+    if (item?.kind === "task") {
+      return plans()[item.planIndex]?.tasks[item.taskIndex]
+    }
+  }
+  return { treeItems, activeItem, current, currentFile, currentTask }
 }
 
 function expandDashboardSelection(options: {
@@ -158,6 +164,9 @@ function planDetailLines(plan: DashboardPlan): string[] {
     (plan.planningBranch && `**Approve:** /${APPROVE_COMMAND_NAME} ${plan.planningBranch}`) || "",
     `**Status:** ${plan.status}`,
     `**Execution:** ${executionLabel(plan)}`,
+    ...(plan.dependencyBlockers === undefined
+      ? []
+      : [`**Blocked:** ${plan.dependencyBlockers.join("; ")}`]),
     `**Progress:** ${plan.progress}`,
     (plan.tokens && `**Tokens:** ${formatTokenBreakdown(plan.tokens)}`) || "",
     (plan.outcome !== "—" && `**Outcome:** ${plan.outcome}`) || "",

@@ -107,11 +107,13 @@ function planAction(plan: DashboardPlan): PanePlanAction | undefined {
   if (canRequestStop(plan)) {
     return "stop"
   }
+  // A blocked plan is explained whatever its other state would offer: a landed or completed
+  // plan still cannot start again, and a press only names why.
+  if (plan.dependencyBlockers !== undefined && plan.execution !== "complete") {
+    return "blocked"
+  }
   if (!offeredForImplementation(plan)) {
     return undefined
-  }
-  if (plan.dependencyBlockers !== undefined) {
-    return "blocked"
   }
   if (plan.execution === NOT_STARTED) {
     return "start"

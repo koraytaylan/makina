@@ -43,7 +43,16 @@ test("a failed reload after a loaded snapshot is flagged in the header until a r
 test("dashboard keys are base-mode bindings that go quiet while a host dialog is modal", async () => {
   await fixture([packet("a", "Ash")])
   const harness = await renderDashboard()
-  for (const id of ["run", "stop", "refresh", "close.q", "close.escape", "tree.collapse", "pane"]) {
+  for (const id of [
+    "run",
+    "stop",
+    "retry-task",
+    "refresh",
+    "close.q",
+    "close.escape",
+    "tree.collapse",
+    "pane",
+  ]) {
     expect(harness.reachable(id, "base")).toBe(true)
     expect(harness.reachable(id, "modal")).toBe(false)
   }

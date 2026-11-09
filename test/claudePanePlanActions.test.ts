@@ -71,6 +71,7 @@ test("a plan its dependencies keep from starting or resuming is blocked, and a p
   }
   expect(actionOf({ execution: "running", dependencyBlockers: BLOCKERS })).toBe("stop")
   expect(actionOf({ execution: "complete", dependencyBlockers: BLOCKERS })).toBeUndefined()
+  expect(actionOf({ execution: "stop requested", dependencyBlockers: BLOCKERS })).toBe("blocked")
   expect(planRow(planFixture()).blocked).toBeUndefined()
   const long = planRow(planFixture({ dependencyBlockers: ["x".repeat(PANE_REASON_CHARACTERS)] }))
   expect(long.blocked?.length).toBe(PANE_REASON_CHARACTERS)
@@ -112,10 +113,14 @@ test("a start or resume is offered exactly where a bare implement offers the pla
   for (const plan of plans) {
     const { action } = planRow(plan)
     expect(action === "stop").toBe(canRequestStop(plan))
+    const blocked = plan.dependencyBlockers !== undefined && plan.execution !== "complete"
+    if (blocked) {
+      // A blocked plan is explained whatever its other state would offer, except a landed one.
+      expect(action === "blocked").toBe(canRequestStop(plan) === false)
+      continue
+    }
     const offered = !canRequestStop(plan) && offeredForImplementation(plan)
-    const blocked = plan.dependencyBlockers !== undefined
-    expect(action === "start" || action === "resume").toBe(offered && !blocked)
-    expect(action === "blocked").toBe(offered && blocked)
+    expect(action === "start" || action === "resume").toBe(offered)
   }
 })
 
