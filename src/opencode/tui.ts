@@ -1,6 +1,6 @@
 /**
- * Setup of the OpenCode TUI plugin that `../tui.ts` exports, and its
- * /makina-config guided settings editor.
+ * Setup of the OpenCode TUI plugin that `../tui.ts` exports, its run sidebar in
+ * `sidebar.content`, and its /makina-config guided settings editor.
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
@@ -26,6 +26,7 @@ import {
 import { registerMakinaDashboard } from "./tuiDashboardRegister.tsx"
 import { registerRoleModelPickers } from "./tuiModel.ts"
 import { registerFactoryProgress } from "./tuiProgress.ts"
+import { registerRunSidebar } from "./tuiSidebarRun.tsx"
 import { registerStopCommand } from "./tuiStop.ts"
 
 const MAX_CONCURRENCY_PROMPTS = 3
@@ -229,6 +230,7 @@ export function setupTui(context: TuiContext): () => void {
   registerStopCommand(context)
   const unregisterDashboard = registerMakinaDashboard(context)
   const unregisterProgress = registerFactoryProgress(context)
+  const unregisterSidebar = registerRunSidebar(context)
   registerMakinaCommands(context, [
     {
       id: "makina.config",
@@ -241,5 +243,6 @@ export function setupTui(context: TuiContext): () => void {
   return () => {
     unregisterDashboard()
     unregisterProgress()
+    unregisterSidebar()
   }
 }

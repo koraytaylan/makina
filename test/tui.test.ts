@@ -221,6 +221,49 @@ test("the TUI does not shadow the server's model-led repair command", async () =
   expect(h.commands.has("makina.repair")).toBe(false)
 })
 
+test("the TUI registers the run sidebar slot and a command that dispatches the host's sidebar toggle", async () => {
+  const h = await fixture()
+  const slots: string[] = []
+  const dispatched: string[] = []
+  // The fixture's slot stub records nothing, so re-run setup against one that does.
+  const sidebarContext = {
+    location: { directory: root },
+    keymap: {
+      layer: (factory: () => { commands: Array<{ id: string; run: () => void }> }) => {
+        for (const command of factory().commands) {
+          h.commands.set(command.id, command)
+        }
+      },
+      dispatch: (id: string) => {
+        dispatched.push(id)
+      },
+    },
+    ui: {
+      slot: (claim: { append?: string }) => {
+        slots.push(claim.append ?? "")
+        return noop
+      },
+    },
+    data: { session: { list: () => [] }, location: { default: () => ({ directory: root }) } },
+    storage: {
+      store: (_key: string, input: { initial: unknown }) => [
+        input.initial,
+        () => Promise.resolve(),
+      ],
+    },
+  } as unknown as TuiContext
+  const sidebarCleanup = (await plugin.setup(sidebarContext)) ?? undefined
+  try {
+    expect(slots).toContain("sidebar.content")
+    const toggle = h.commands.get("makina.sidebar.toggle")
+    expect(toggle).toBeDefined()
+    toggle?.run()
+    expect(dispatched).toEqual(["session.sidebar.toggle"])
+  } finally {
+    await sidebarCleanup?.()
+  }
+})
+
 test("plan browsing uses the dashboard without a standalone review command or route", async () => {
   const h = await fixture()
   expect(h.commands.has("makina.dashboard.open")).toBe(true)
