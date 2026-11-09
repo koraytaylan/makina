@@ -49,6 +49,9 @@ const LAND_STRATEGY_CONFIG_KEY = "land_strategy" as const
 /** The one top-level key the editor takes as a number; every other editable key takes text. */
 const CONCURRENCY_CONFIG_KEY = "concurrency" as const
 
+/** The gate execution bound, which the editor does not own; it is set in the settings file. */
+const GATE_SLOTS_CONFIG_KEY = "gate_slots" as const
+
 /** The only top-level keys the editor may rewrite; all tables remain outside editor ownership. */
 const CONFIG_EDIT_KEYS = [
   BASE_BRANCH_CONFIG_KEY,
@@ -106,6 +109,7 @@ export {
   CONFIG_EDIT_KEYS,
   CONFIRM_FLAG,
   configKeyList,
+  GATE_SLOTS_CONFIG_KEY,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   LAND_STRATEGY_CONFIG_KEY,

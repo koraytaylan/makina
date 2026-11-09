@@ -1,6 +1,7 @@
 import {
   BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
+  GATE_SLOTS_CONFIG_KEY,
   LAND_STRATEGY_CONFIG_KEY,
 } from "./commandText.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
@@ -19,7 +20,23 @@ function applyBasicSettings(raw: Record<string, unknown>, config: FactoryConfig)
   applyBaseBranch(raw.base_branch, config)
   applyLandStrategy(raw.land_strategy, config)
   applyConcurrency(raw.concurrency, config)
+  applyGateSlots(raw.gate_slots, config)
   validateTaskGrainSetting(raw.task_grain)
+}
+
+/**
+ * The number of gate executions allowed at once. It bounds the whole process,
+ * so parallel agents queue for the free slots instead of racing to run their
+ * gates at the same time.
+ */
+function applyGateSlots(value: unknown, config: FactoryConfig): void {
+  if (value === undefined) {
+    return
+  }
+  if (!isPositiveSafeInteger(value)) {
+    throw new Error(`factory.toml: ${GATE_SLOTS_CONFIG_KEY} must be an integer >= 1`)
+  }
+  config.gateSlots = value
 }
 
 /** Matches characters no Git ref name, and so no configured base branch, can contain. */

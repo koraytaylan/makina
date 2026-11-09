@@ -181,6 +181,8 @@ export interface FactoryConfig {
   landStrategy: LandStrategy
   /** Maximum concurrent task orchestrators; plan-branch landings remain serialized. */
   concurrency: number
+  /** Gate executions allowed to run at the same time across the whole process. */
+  gateSlots: number
   /** Fresh implementation retries; developers transfer to takeover when exhausted, assigned architects retain ownership. */
   developerRetries: number
   /** Model steps one developer turn may spend before it is stopped and escalated. */

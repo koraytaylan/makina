@@ -7,6 +7,7 @@ import { applyGates } from "./configGates.ts"
 import { applyModels } from "./configModels.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { unlessMissing, writeFileKeepingMode } from "./fsPath.ts"
+import { applyGateSlotLimit, DEFAULT_GATE_SLOTS } from "./gateSlots.ts"
 import { LOCAL_FACTORY_SETTINGS } from "./gitStatus.ts"
 import { DEFAULT_BASE_BRANCH, type FactoryConfig } from "./types.ts"
 
@@ -70,11 +71,15 @@ async function writeFactoryConfigText(root: string, text: string): Promise<void>
  * Parse `.makina/factory.toml` text into a validated config. Unknown keys —
  * obsolete keys left over from an older schema — are ignored so existing
  * config files survive schema changes; known keys fail closed.
+ *
+ * The parsed settings also set the process-wide bound on concurrent gate
+ * executions, so the gates of the run they belong to share the free slots.
  */
 function parseFactoryConfig(text: string): FactoryConfig {
   const raw = parseToml(text)
   const config = initialConfig()
   applyBasicSettings(raw, config)
+  applyGateSlotLimit(config.gateSlots)
   applyCaps(raw.caps, config)
   applyGates(raw.gates, config)
   applyModels(raw.models, config)
@@ -86,6 +91,7 @@ function initialConfig(): FactoryConfig {
     baseBranch: DEFAULT_BASE_BRANCH,
     landStrategy: "squash",
     concurrency: 1,
+    gateSlots: DEFAULT_GATE_SLOTS,
     developerRetries: 3,
     developerSteps: 100,
     gateCorrections: 3,
