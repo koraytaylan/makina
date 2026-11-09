@@ -1453,8 +1453,14 @@ task proof never excuses contradicting an API contract, bound or documented
 behavior, and reviewers are told to reject such contradictions even when the
 task gate passes.
 Each review round gets a fresh read-only session — never the author judging
-their own work — and the main chat receives task stages and completion reports
-without doing the role's work; full role results stay in their task coordinator's
+their own work. A change larger than one reviewer judges at once is split into
+bounded scopes of changed lines, each judged by its own fresh read-only
+reviewer, with one more reviewer for the defects that span scopes; the
+scopes' findings are gathered into the task's defect classes, so the fixer
+receives every class at once. A scope that does not deliver its verdict
+leaves its range unreviewed, and the round establishes no coverage, so the
+task is never accepted on a partial review. The main chat receives task stages
+and completion reports without doing the role's work; full role results stay in their task coordinator's
 conversation (on Claude Code, in the role's own), and all completed sessions retain inspectable transcripts.
 A long role turn resends its whole conversation with every model step, so on
 OpenCode a factory role's request is bounded: once it exceeds about 120k tokens

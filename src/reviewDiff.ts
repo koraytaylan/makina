@@ -146,7 +146,7 @@ export async function changesSinceRejection(
     [base, rejectedHead],
     "chore: disposable rejected review snapshot",
   )
-  return await diffOmittingLockfiles(worktree, replayed, head, [planPath])
+  return await diffOmittingLockfiles(worktree, replayed, head, { omittedPaths: [planPath] })
 }
 
 /**
@@ -162,6 +162,6 @@ export async function taskReviewDiff(
     head,
     base,
     bases,
-    diff: await diffOmittingLockfiles(worktree, base, head, [input.planPath]),
+    diff: await diffOmittingLockfiles(worktree, base, head, { omittedPaths: [input.planPath] }),
   }
 }

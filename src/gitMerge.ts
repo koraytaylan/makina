@@ -18,19 +18,29 @@ function isLockfile(path: string): boolean {
   return LOCKFILES.includes(posix.basename(path))
 }
 
+/** What a review diff omits and how much context its hunks carry. */
+interface DiffOptions {
+  /** The paths the diff leaves out, as Git pathspecs of the review's own. */
+  omittedPaths?: string[]
+  /** The context lines each hunk carries; zero leaves only the changed lines. */
+  unified?: number
+}
+
 /** Host-collected diff with tool lockfile hunks omitted. */
 async function diffOmittingLockfiles(
   cwd: string,
   base: string,
   head: string,
-  omittedPaths: string[] = [],
+  options: DiffOptions = {},
 ): Promise<string> {
+  const { omittedPaths = [], unified = 3 } = options
   const exclusions = LOCKFILES.flatMap((lock) => [`:(exclude)${lock}`, `:(exclude)**/${lock}`])
   const out = await gitOk(cwd, [
     "diff",
     "--no-color",
     "--no-ext-diff",
     "--no-textconv",
+    `--unified=${unified}`,
     `${base}..${head}`,
     "--",
     ".",

@@ -159,8 +159,14 @@ export function verdictReply(
     planRecord?: boolean
   }> = [],
   resolved?: string[],
+  reviewId?: string,
 ): string {
-  return `\`\`\`json\n${JSON.stringify({ verdict, findings, resolved })}\n\`\`\``
+  return `\`\`\`json\n${JSON.stringify({
+    verdict,
+    findings,
+    resolved,
+    ...(reviewId !== undefined && { [REVIEW_ID_KEY]: reviewId }),
+  })}\n\`\`\``
 }
 
 /** Final reviews must echo the host scope receipt embedded in their packet. */

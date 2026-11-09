@@ -1,0 +1,174 @@
+/**
+ * The task review's bounded scopes: the changed content a reviewer judges one range at a time, so a
+ * strict contract's defect classes are enumerated completely instead of sampled from a whole diff.
+ */
+import { REVIEW_ID_KEY } from "./externalKeys.ts"
+import type { Finding } from "./types.ts"
+
+/**
+ * Changed lines one scope holds. A scope small enough to judge exhaustively is the point: a reviewer
+ * that sees a whole large diff reports the sites it happens to notice, and the class stays open.
+ */
+const MAX_SCOPE_CHANGED_LINES = 60
+
+/** One changed line: the file it is in, its new-file line number, and the row a reviewer reads. */
+interface ChangedRow {
+  file: string
+  /** The new-file line the change added, or none when the line was removed. */
+  line?: number
+  text: string
+}
+
+/** One bounded scope of a task's changed content, judged by its own fresh reviewer. */
+interface TaskReviewScope {
+  /** The scope's id, echoed in its reviewer's verdict so the host can prove the scope was judged. */
+  id: string
+  /** The ranges the scope covers, one per file it touches. */
+  ranges: ScopeRange[]
+  /** The changed lines the scope holds, as `path:line: text` rows. */
+  material: string[]
+  /** Whether the scope judges what spans scopes rather than one range. */
+  crossCutting?: boolean
+}
+
+/** The lines of one file a scope covers. */
+interface ScopeRange {
+  file: string
+  start: number
+  end: number
+}
+
+/** The scope that judges what spans scopes: a behaviour stated in two places, a contradiction. */
+const CROSS_CUTTING_SCOPE_ID = "X"
+
+/** The `@@` header of a unified diff hunk: the old and new ranges it covers. */
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u
+
+/** The file header of a unified diff: the new-file path the hunks below it belong to. */
+const FILE_HEADER = /^\+\+\+ b\/(.+)$/u
+
+/** The row one changed line of a hunk is, or undefined when the line is not a change. */
+function hunkRow(line: string, file: string, newLine: number): ChangedRow | undefined {
+  if (line.startsWith("+")) {
+    return { file, line: newLine, text: `${file}:${newLine}: ${line.slice(1)}` }
+  }
+  if (line.startsWith("-") || line.startsWith("\\")) {
+    return { file, text: `${file}:-: ${line.slice(1)}` }
+  }
+  return undefined
+}
+
+/**
+ * The changed rows of a unified diff with no context, so every changed line is its own hunk
+ * and a scope's rows are exactly the change.
+ */
+function changedRows(diff: string): ChangedRow[] {
+  const rows: ChangedRow[] = []
+  let file = ""
+  let newLine = 0
+  let inHunk = false
+  for (const line of diff.split("\n")) {
+    const fileHeader = FILE_HEADER.exec(line)
+    const hunkHeader = HUNK_HEADER.exec(line)
+    if (fileHeader !== null) {
+      const [, header] = fileHeader
+      file = header
+      inHunk = false
+    } else if (hunkHeader !== null) {
+      const [, , , newStart] = hunkHeader
+      newLine = Number(newStart)
+      inHunk = true
+    } else if (inHunk) {
+      const row = hunkRow(line, file, newLine)
+      if (row !== undefined) {
+        rows.push(row)
+        if (row.line !== undefined) {
+          newLine += 1
+        }
+      }
+    }
+  }
+  return rows
+}
+
+/**
+ * The scopes a task's changed content is judged in: bounded ranges of changed lines, so a reviewer
+ * sees a unit it can judge exhaustively. One scope means the whole change fits a reviewer.
+ */
+function taskReviewScopes(diff: string, limit = MAX_SCOPE_CHANGED_LINES): TaskReviewScope[] {
+  const rows = changedRows(diff)
+  const scopes: TaskReviewScope[] = []
+  for (let index = 0; index < rows.length; index += limit) {
+    const block = rows.slice(index, index + limit)
+    scopes.push({
+      id: `S${scopes.length + 1}`,
+      ranges: scopeRanges(block),
+      material: block.map((row) => row.text),
+    })
+  }
+  return scopes
+}
+
+/** The ranges of the files a scope's rows cover. */
+function scopeRanges(rows: readonly ChangedRow[]): ScopeRange[] {
+  const ranges: ScopeRange[] = []
+  for (const row of rows) {
+    const known = ranges.find((range) => range.file === row.file)
+    if (known === undefined) {
+      ranges.push({ file: row.file, start: row.line ?? 0, end: row.line ?? 0 })
+    } else if (row.line !== undefined) {
+      known.start = Math.min(known.start, row.line)
+      known.end = Math.max(known.end, row.line)
+    }
+  }
+  return ranges
+}
+
+/** The scope's ranges as the reviewer reads them: `file lines A-B`. */
+function scopeDescription(scope: TaskReviewScope): string {
+  return scope.ranges.map((range) => `${range.file} lines ${range.start}-${range.end}`).join(", ")
+}
+
+/**
+ * The scopes' findings as one list of defect classes: the same class reported by several scopes is
+ * one class, and its sites are all of them, so the fixer closes the class in one pass.
+ */
+function aggregateScopeFindings(perScope: readonly (readonly Finding[])[]): Finding[] {
+  const classes: Finding[] = []
+  for (const findings of perScope) {
+    for (const finding of findings) {
+      const known = classes.find((entry) => entry.title === finding.title)
+      if (known === undefined) {
+        classes.push({ ...finding })
+      } else {
+        const notes = [known.note, finding.note].filter((note) => note !== undefined)
+        if (notes.length > 0) {
+          known.note = notes.join("\n")
+        }
+        if (known.file === undefined) {
+          known.file = finding.file
+        }
+      }
+    }
+  }
+  return classes
+}
+
+/**
+ * The receipt rule for one scope's verdict: it names the scope it judged, so a verdict the host
+ * cannot match to a scope never counts as that scope's coverage.
+ */
+function scopeReceiptInstructions(id: string): string {
+  return `Your reply must name the scope you judged: include "${REVIEW_ID_KEY}": ${JSON.stringify(id)} beside "verdict" and "findings" in the same JSON object. A reply that names another scope, or names none, does not count as this scope's review.`
+}
+
+export type { TaskReviewScope }
+export {
+  aggregateScopeFindings,
+  CROSS_CUTTING_SCOPE_ID,
+  changedRows,
+  MAX_SCOPE_CHANGED_LINES,
+  scopeDescription,
+  scopeReceiptInstructions,
+  taskReviewScopes,
+}

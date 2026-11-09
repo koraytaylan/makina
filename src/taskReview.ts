@@ -1,50 +1,33 @@
-/** Task review stage: the host review snapshot, a fresh read-only reviewer and its verdict routing. */
-import { type CheckoutState, checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
+/** Task review stage: the host review snapshot, the review round and its verdict routing. */
 import { saveCheckpoint } from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
-import { CHILD_SESSION_ID_KEY, PARENT_ID_KEY } from "./externalKeys.ts"
-import { branchLabel, resolvedRoleModel, writeTaskStatus } from "./factoryContext.ts"
+import { writeTaskStatus } from "./factoryContext.ts"
 import { compactFindings } from "./factoryFindings.ts"
-import {
-  finishAfterTurn,
-  isRecoverableRoleSession,
-  promptVerdictWithFormatRetry,
-  settled,
-  spawnTrackedSession,
-} from "./factoryRoleSessions.ts"
-import { reviewerRules } from "./factoryRoles.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
-import { taskChecks } from "./planChecks.ts"
 import { restorePlanRecord } from "./planRecord.ts"
-import { reviewBriefPacket, verdictRetryPacket } from "./promptsIntegration.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
-import { roleMilestone } from "./sessionActivity.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {
-  DEFECT_CLASS_RULE,
   nextLedger,
   openLedger,
   rejectionChecklist,
   reviewLedgerSection,
 } from "./taskReviewLedger.ts"
+import { judgeReviewRound, reviewScopes } from "./taskReviewRound.ts"
+import { pinnedReviewCheckout, reviewStageDetail } from "./taskReviewVerdict.ts"
 import {
   assertOwnedTaskBranch,
-  focusedPacket,
   rethrowIfStopping,
   type TaskDriveState,
   taskProgress,
   taskStage,
-  taskTurnOptions,
 } from "./taskRunState.ts"
-import { reportTaskStage } from "./taskStages.ts"
 import { implementationRole, implementationWork } from "./taskWorker.ts"
-import { TransientError } from "./transientError.ts"
 import type { Verdict } from "./types.ts"
-import { parseVerdict } from "./verdict.ts"
 
 async function advanceTaskReview(
   state: TaskDriveState,
@@ -106,10 +89,12 @@ interface TaskReview {
 /**
  * Commit the task's review snapshot after restoring the approved plan record.
  * Each configured reviewer gets a fresh read-only session, one verdict-format retry, and cleanup.
+ * A change too large for one reviewer is judged in bounded scopes, each by its own fresh
+ * reviewer, and the scopes' findings are aggregated into the task's defect classes.
  */
 async function requestTaskReview(context: TaskRunContext, instructions = ""): Promise<TaskReview> {
   const { deps, task, worktree, checkpoint, tstate } = context
-  const { config, invokingSessionID, log, plan, root } = deps
+  const { log, plan, root } = deps
   // The host commits the review snapshot on HEAD, so HEAD must be the owned branch.
   await assertOwnedTaskBranch(context, "submit the task for review")
   await restorePlanRecord(worktree, plan.relPath)
@@ -130,165 +115,18 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
   const ledger = await reviewLedgerSection(context, review)
   const { model } = stage
-  log(
-    `task ${task.id}: review ${stage.note} — a fresh read-only subagent on ${model} judges the diff`,
+  const scopes = await reviewScopes(context, review)
+  let reviewers = `a fresh read-only subagent on ${model} judges the diff`
+  if (scopes.length > 0) {
+    reviewers = `${scopes.length + 1} fresh read-only subagents on ${model} judge bounded scopes of the diff`
+  }
+  log(`task ${task.id}: review ${stage.note} — ${reviewers}`)
+  const provenance = `# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
+  const verdict = await judgeReviewRound(
+    { context, pinned, diff, instructions, ledger, provenance },
+    scopes,
   )
-  const packet = `${taskReviewPacket(context, diff, instructions, ledger)}\n\n# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
-  const reviewerSessionId = await spawnTrackedSession(deps, {
-    [PARENT_ID_KEY]: invokingSessionID,
-    title: `Reviewer: ${task.file}`,
-    directory: worktree,
-    permissions: reviewerRules(plan),
-    verification: taskChecks(task, config),
-    model,
-  })
-  // A failed save is the turn's terminal error, so the spawned reviewer is still finished.
-  const turn = await settled(
-    (async () => {
-      tstate.reviewerSessionID = reviewerSessionId
-      await saveCheckpoint(root, checkpoint)
-      await assertReadOnlyReview(worktree, pinned)
-      return taskReviewVerdict(context, reviewerSessionId, packet)
-    })(),
-  )
-  try {
-    // An unconfirmed finish stays terminal and still names the review turn's own failure.
-    await finishAfterTurn(deps, invokingSessionID, reviewerSessionId, turn)
-  } finally {
-    // A read-only violation overrides every turn and cleanup outcome.
-    await assertReadOnlyReview(worktree, pinned)
-  }
-  if (!("error" in turn)) {
-    return { verdict: turn.value, reviewedHead }
-  }
-  reviewDeliveryFailure(turn.error)
-}
-
-/**
- * Rethrows a failed review turn unless it is a transient delivery failure, which becomes a
- * retryable ReviewDeliveryError. Cleanup and snapshot errors must remain terminal, never be
- * mistaken for a recoverable model reply.
- */
-function reviewDeliveryFailure(deliveryError: unknown): never {
-  if (!(deliveryError instanceof TransientError)) {
-    throw deliveryError
-  }
-  // A vanished reviewer session is recoverable in a fresh independent session.
-  if (isRecoverableRoleSession(deliveryError)) {
-    throw deliveryError
-  }
-  throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
-}
-
-const READ_ONLY_REVIEW_CHANGED =
-  "Read-only task reviewer changed the checkout; review and prior proofs are invalid"
-
-/**
- * Capture the reviewed checkout before any reviewer session exists; it must be
- * clean on the owned task branch at the reviewed snapshot commit, or the
- * review cannot start. A branch mismatch is refused on its own, naming the
- * actual branch, because no reviewer has run yet to blame.
- */
-async function pinnedReviewCheckout(
-  context: TaskRunContext,
-  reviewedHead: string,
-): Promise<CheckoutState> {
-  const { worktree, taskBranch, task } = context
-  const pinned = await checkoutState(worktree)
-  if (pinned.branch !== taskBranch) {
-    throw new Error(
-      `refused: task ${task.id} checkout ${worktree} is on ${branchLabel(pinned.branch)}, not its owned branch ${taskBranch}; refusing to review work outside the task branch`,
-    )
-  }
-  if (pinned.head !== reviewedHead || !pinned.clean) {
-    throw new Error(READ_ONLY_REVIEW_CHANGED)
-  }
-  return pinned
-}
-
-/**
- * Require the reviewer checkout to match its pinned state: the same HEAD,
- * branch and content snapshot, so a branch switch at the same commit or any
- * edit, staged or untracked change fails closed.
- */
-async function assertReadOnlyReview(worktree: string, pinned: CheckoutState): Promise<void> {
-  if (!sameCheckout(pinned, await checkoutState(worktree))) {
-    throw new Error(READ_ONLY_REVIEW_CHANGED)
-  }
-}
-
-/** What a review's stage reports say: its round and the reviewer's model. */
-function reviewStageDetail({ deps, tstate }: TaskRunContext) {
-  return {
-    note: `round ${tstate.reviewAttempts + 1}`,
-    model: resolvedRoleModel(deps.config, "reviewer"),
-  }
-}
-
-function taskReviewVerdict(
-  context: TaskRunContext,
-  sessionId: string,
-  packet: string,
-): Promise<Verdict | null> {
-  const { deps, task } = context
-  return promptVerdictWithFormatRetry(deps.api, sessionId, {
-    packet,
-    retryPacket: verdictRetryPacket(),
-    options: taskTurnOptions(deps),
-    parse: parseVerdict,
-    announce: (verdict) => announceTaskVerdict(context, sessionId, verdict),
-    onFormatRetry: () => {
-      const stage = reviewStageDetail(context)
-      reportTaskStage(deps, task.id, "review", { ...stage, note: `${stage.note} · fmt` })
-    },
-  })
-}
-
-/** Report a parsed task verdict in the main chat, whether the first reply or its retry produced it. */
-async function announceTaskVerdict(
-  context: TaskRunContext,
-  sessionId: string,
-  verdict: Verdict,
-): Promise<Verdict> {
-  const { deps, task } = context
-  await roleMilestone(
-    deps.api,
-    deps.invokingSessionID,
-    `Task ${task.id}: ${verdict.verdict} (${verdict.findings.length} findings).`,
-    {
-      [CHILD_SESSION_ID_KEY]: sessionId,
-      task: task.id,
-      role: "reviewer",
-      verdict: verdict.verdict,
-    },
-  )
-  return verdict
-}
-
-function taskReviewPacket(
-  context: TaskRunContext,
-  diff: string,
-  instructions: string,
-  ledger?: string,
-): string {
-  const packet = reviewBriefPacket({
-    plan: context.deps.plan,
-    task: context.task,
-    diff,
-    instructions: context.instructions,
-    root: context.worktree,
-    toolCalling: context.deps.toolCalling,
-  })
-  const evidence =
-    context.gatesOutput ||
-    "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when."
-  const drift = (context.contractDrift && `\n\n${context.contractDrift}`) ?? ""
-  const history = (ledger && `\n\n${ledger}`) || ""
-  return focusedPacket(
-    context.deps,
-    `${packet}${drift}\n\n# Host task gate evidence\n${evidence}\n\n${DEFECT_CLASS_RULE}${history}`,
-    instructions,
-  )
+  return { verdict, reviewedHead }
 }
 
 export { advanceTaskReview }

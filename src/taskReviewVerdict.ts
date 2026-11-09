@@ -1,0 +1,149 @@
+/**
+ * The task reviewer's verdict turn: the read-only snapshot it judges, the fresh session it gets and
+ * the verdict it must return for the scope it was given.
+ */
+import { type CheckoutState, checkoutState, sameCheckout } from "./checkoutSnapshot.ts"
+import { CHILD_SESSION_ID_KEY, REVIEW_ID_KEY } from "./externalKeys.ts"
+import { branchLabel, resolvedRoleModel } from "./factoryContext.ts"
+import { isRecoverableRoleSession, promptVerdictWithFormatRetry } from "./factoryRoleSessions.ts"
+import type { TaskRunContext } from "./factoryTypes.ts"
+import { verdictRetryPacket } from "./promptsIntegration.ts"
+import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
+import { roleMilestone } from "./sessionActivity.ts"
+import { scopeReceiptInstructions } from "./taskReviewScopes.ts"
+import { taskTurnOptions } from "./taskRunState.ts"
+import { reportTaskStage } from "./taskStages.ts"
+import { TransientError } from "./transientError.ts"
+import type { Verdict } from "./types.ts"
+import { parseVerdictRecord } from "./verdict.ts"
+
+const READ_ONLY_REVIEW_CHANGED =
+  "Read-only task reviewer changed the checkout; review and prior proofs are invalid"
+
+/**
+ * Rethrows a failed review turn unless it is a transient delivery failure, which becomes a
+ * retryable ReviewDeliveryError. Cleanup and snapshot errors must remain terminal, never be
+ * mistaken for a recoverable model reply.
+ */
+function reviewDeliveryFailure(deliveryError: unknown): never {
+  if (!(deliveryError instanceof TransientError)) {
+    throw deliveryError
+  }
+  // A vanished reviewer session is recoverable in a fresh independent session.
+  if (isRecoverableRoleSession(deliveryError)) {
+    throw deliveryError
+  }
+  throw new ReviewDeliveryError(deliveryError.message, { cause: deliveryError })
+}
+
+/**
+ * Capture the reviewed checkout before any reviewer session exists; it must be
+ * clean on the owned task branch at the reviewed snapshot commit, or the
+ * review cannot start. A branch mismatch is refused on its own, naming the
+ * actual branch, because no reviewer has run yet to blame.
+ */
+async function pinnedReviewCheckout(
+  context: TaskRunContext,
+  reviewedHead: string,
+): Promise<CheckoutState> {
+  const { worktree, taskBranch, task } = context
+  const pinned = await checkoutState(worktree)
+  if (pinned.branch !== taskBranch) {
+    throw new Error(
+      `refused: task ${task.id} checkout ${worktree} is on ${branchLabel(pinned.branch)}, not its owned branch ${taskBranch}; refusing to review work outside the task branch`,
+    )
+  }
+  if (pinned.head !== reviewedHead || !pinned.clean) {
+    throw new Error(READ_ONLY_REVIEW_CHANGED)
+  }
+  return pinned
+}
+
+/**
+ * Require the reviewer checkout to match its pinned state: the same HEAD,
+ * branch and content snapshot, so a branch switch at the same commit or any
+ * edit, staged or untracked change fails closed.
+ */
+async function assertReadOnlyReview(worktree: string, pinned: CheckoutState): Promise<void> {
+  if (!sameCheckout(pinned, await checkoutState(worktree))) {
+    throw new Error(READ_ONLY_REVIEW_CHANGED)
+  }
+}
+
+/** What a review's stage reports say: its round and the reviewer's model. */
+function reviewStageDetail({ deps, tstate }: TaskRunContext) {
+  return {
+    note: `round ${tstate.reviewAttempts + 1}`,
+    model: resolvedRoleModel(deps.config, "reviewer"),
+  }
+}
+
+/** The format-correction packet a scope's reviewer gets when its reply is not a verdict. */
+function scopeRetryPacket(scopeId: string | undefined): string {
+  if (scopeId === undefined) {
+    return verdictRetryPacket()
+  }
+  return `${verdictRetryPacket()}\n\n${scopeReceiptInstructions(scopeId)}`
+}
+
+/** One reviewer's verdict for the scope it judged, with one format correction. */
+function taskReviewVerdict(
+  context: TaskRunContext,
+  sessionId: string,
+  packet: string,
+  scopeId?: string,
+) {
+  const { deps, task } = context
+  return promptVerdictWithFormatRetry(deps.api, sessionId, {
+    packet,
+    retryPacket: scopeRetryPacket(scopeId),
+    options: taskTurnOptions(deps),
+    // A scoped verdict that does not name its scope is not a verdict for it: the host can then
+    // never match the reply to the scope it judged.
+    parse: (text) => {
+      const record = parseVerdictRecord(text)
+      if (!record) {
+        return null
+      }
+      if (scopeId !== undefined && record.raw[REVIEW_ID_KEY] !== scopeId) {
+        return null
+      }
+      return record.verdict
+    },
+    announce: (verdict) => announceTaskVerdict(context, sessionId, verdict),
+    onFormatRetry: () => {
+      const stage = reviewStageDetail(context)
+      reportTaskStage(deps, task.id, "review", { ...stage, note: `${stage.note} · fmt` })
+    },
+  })
+}
+
+/** Report a parsed task verdict in the main chat, whether the first reply or its retry produced it. */
+async function announceTaskVerdict(
+  context: TaskRunContext,
+  sessionId: string,
+  verdict: Verdict,
+): Promise<Verdict> {
+  const { deps, task } = context
+  await roleMilestone(
+    deps.api,
+    deps.invokingSessionID,
+    `Task ${task.id}: ${verdict.verdict} (${verdict.findings.length} findings).`,
+    {
+      [CHILD_SESSION_ID_KEY]: sessionId,
+      task: task.id,
+      role: "reviewer",
+      verdict: verdict.verdict,
+    },
+  )
+  return verdict
+}
+
+export {
+  announceTaskVerdict,
+  assertReadOnlyReview,
+  pinnedReviewCheckout,
+  reviewDeliveryFailure,
+  reviewStageDetail,
+  taskReviewVerdict,
+}

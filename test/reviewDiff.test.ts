@@ -244,7 +244,7 @@ test("inherited pathspec overrides cannot leak the plan record or lockfiles into
   Object.assign(hostEnvironment(), PATHSPEC_OVERRIDES)
   try {
     const { diff } = await taskReviewDiff(root, { planBranch: "reviewed", planPath: PLAN_PATH })
-    const direct = await diffOmittingLockfiles(root, base, "HEAD", [PLAN_PATH])
+    const direct = await diffOmittingLockfiles(root, base, "HEAD", { omittedPaths: [PLAN_PATH] })
     for (const text of [diff, direct]) {
       expect(text).toContain("+reviewed source")
       expect(text).not.toContain(PLAN_PATH)
