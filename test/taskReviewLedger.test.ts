@@ -35,3 +35,9 @@ test("the fixer's checklist names every class still open", () => {
   expect(checklist).toContain("B")
   expect(checklist).toContain("what would close A")
 })
+
+test("the checklist asks for the smallest change at a site, not a rewrite", () => {
+  const checklist = rejectionChecklist([defect("A")])
+  expect(checklist).toContain("smallest change that makes the claim true")
+  expect(checklist).toContain("keep the wording of a sentence the finding does not name")
+})

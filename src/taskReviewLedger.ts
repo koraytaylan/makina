@@ -108,7 +108,7 @@ async function ledgerChanges(
 /** The still-open defect classes as the fixer's checklist: each one a class to close at every site. */
 function rejectionChecklist(open: readonly Finding[]): string {
   return [
-    "Each finding is a defect class still open on this task, from this round or an earlier one: fix every site of each defect class in your touches, searching all of your work for it, not only the sites listed, because the next review checks the whole class.",
+    "Each finding is a defect class still open on this task, from this round or an earlier one: fix every site of each defect class in your touches, searching all of your work for it, not only the sites listed, because the next review checks the whole class. Close every site with the smallest change that makes the claim true, and keep the wording of a sentence the finding does not name: a rewrite of a sentence the review already accepted loses the detail it accepted, and the next review finds that detail missing.",
     "Files to commit (fix these findings):",
     ...open.map((finding) => {
       let choice6: string
