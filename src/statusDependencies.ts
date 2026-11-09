@@ -64,7 +64,7 @@ function missingRecordsDetail(
   }
   const problems: string[] = []
   if (absent.length > 0) {
-    problems.push(`missing completion record in ${absent.join(" and ")}`)
+    problems.push(`${slug} has no completion record in ${absent.join(" and ")}`)
   }
   problems.push(
     ...[planStatusRecordProblem(slug, record)].filter((problem) => problem !== undefined),

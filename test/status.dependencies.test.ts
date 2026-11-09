@@ -86,18 +86,18 @@ test("a refusal names every missing completion record at once", async () => {
   await mkdir(join(root, "docs/plans/0001-a"), { recursive: true })
   expect(await assessPlanCompletion(root, "0001-a")).toMatchObject({
     completed: false,
-    detail: `missing completion record in 0001-a/STATUS.md and ${PLAN_ROLLUP_RECORD}`,
+    detail: `0001-a has no completion record in 0001-a/STATUS.md and ${PLAN_ROLLUP_RECORD}`,
   })
   await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | status |")
   expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
-    "missing completion record in 0001-a/STATUS.md",
+    "0001-a has no completion record in 0001-a/STATUS.md",
   )
   // An existing record without a status is not reported as missing.
   await publishPlan(root, "0001-a", "# Status\n")
   expect((await assessPlanCompletion(root, "0001-a")).detail).toBe("0001-a/STATUS.md has no status")
   await publishPlan(root, "0002-b", "---\nstatus: completed\n---\n")
   expect((await assessPlanCompletion(root, "0002-b")).detail).toBe(
-    `missing completion record in ${PLAN_ROLLUP_RECORD}`,
+    `0002-b has no completion record in ${PLAN_ROLLUP_RECORD}`,
   )
 })
 
@@ -190,7 +190,7 @@ describe("unreadable plan status is named, never reported missing", () => {
     })
     await rm(join(root, "docs/plans/STATUS.md"))
     expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
-      `missing completion record in ${PLAN_ROLLUP_RECORD}; 0001-a/STATUS.md status 'finished' is not a recognized plan status`,
+      `0001-a has no completion record in ${PLAN_ROLLUP_RECORD}; 0001-a/STATUS.md status 'finished' is not a recognized plan status`,
     )
   })
 
@@ -211,7 +211,7 @@ describe("unreadable plan status is named, never reported missing", () => {
     await board(root, "| 0001 | A | ✅ Complete | 1/1 | ok | [status](0001-a/STATUS.md) |")
     expect(await readPlanStatusRecord(join(root, "docs/plans/0001-a"))).toEqual({ kind: "absent" })
     expect((await assessPlanCompletion(root, "0001-a")).detail).toBe(
-      "missing completion record in 0001-a/STATUS.md",
+      "0001-a has no completion record in 0001-a/STATUS.md",
     )
   })
 })

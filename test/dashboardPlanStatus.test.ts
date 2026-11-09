@@ -63,7 +63,7 @@ test("a published plan whose depends_on is unfinished names what blocks it, as a
     expect(await blockers()).toEqual([
       ["0011-draft", undefined],
       ["0003-free", undefined],
-      ["0002-user", ["missing completion record in docs/plans/STATUS.md"]],
+      ["0002-user", ["0001-base has no completion record in docs/plans/STATUS.md"]],
       ["0001-base", undefined],
     ])
     await writeFile(join(plans, "0001-base", "STATUS.md"), "---\nstatus: completed\n---\n")
