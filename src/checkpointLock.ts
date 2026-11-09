@@ -1,7 +1,13 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
-import { runLockPath, selfRepairLockPath, slugDir, stopRequestPath } from "./checkpoint.ts"
+import {
+  admissionLockPath,
+  runLockPath,
+  selfRepairLockPath,
+  slugDir,
+  stopRequestPath,
+} from "./checkpoint.ts"
 import { errorMessage } from "./errorMessage.ts"
 import {
   PRIVATE_DIRECTORY_MODE,
@@ -52,10 +58,11 @@ async function acquireLock(root: string, slug: string): Promise<() => Promise<vo
       )
     }
     // No live run owns the lock, so any marker is a leftover unless an automatic
-    // repair, which takes this lock for its recovery, is the marker's target;
+    // repair or a start being admitted, which take this lock for their recovery and
+    // run, is the marker's target (an admission cleared leftovers when it began);
     // clear it before the lock becomes visible so a stop requested against this
     // run always survives.
-    if (!(await selfRepairIsLive(root, slug).catch(() => true))) {
+    if (!(await markerHasLiveTarget(root, slug))) {
       await clearStopRequest(root, slug)
     }
     await rm(lockPath, { force: true })
@@ -123,8 +130,22 @@ function selfRepairIsLive(root: string, slug: string): Promise<boolean> {
   return lockIsLive(selfRepairLockPath(root, slug))
 }
 
+/** Whether a stop marker may target a live automatic repair or admission rather than be a leftover. */
+async function markerHasLiveTarget(root: string, slug: string): Promise<boolean> {
+  const live = await Promise.all([
+    selfRepairIsLive(root, slug).catch(() => true),
+    admissionIsLive(root, slug).catch(() => true),
+  ])
+  return live.includes(true)
+}
+
+/** Whether a start of the plan is being admitted, judged as {@link runLockIsLive} judges a run lock. */
+function admissionIsLive(root: string, slug: string): Promise<boolean> {
+  return lockIsLive(admissionLockPath(root, slug))
+}
+
 /**
- * Whether a stop can reach the plan: its run or its automatic repair is live.
+ * Whether a stop can reach the plan: its run, its automatic repair or its admission is live.
  * A lock whose liveness cannot be decided may still belong to either, so it
  * counts as stoppable.
  */
@@ -132,8 +153,31 @@ async function runIsStoppable(root: string, slug: string): Promise<boolean> {
   const live = await Promise.all([
     runLockIsLive(root, slug).catch(() => true),
     selfRepairIsLive(root, slug).catch(() => true),
+    admissionIsLive(root, slug).catch(() => true),
   ])
   return live.includes(true)
+}
+
+/**
+ * Hold the admission lock of a plan's start until the returned release, so a second start and the
+ * dashboard see the start before its run lock exists; the release removes only this holder's lock.
+ * @throws {LockHeldError} When another start of the plan is being admitted.
+ */
+async function acquireAdmissionLock(root: string, slug: string): Promise<() => Promise<void>> {
+  if (await runLockIsLive(root, slug).catch(() => true)) {
+    throw new LockHeldError(`a makina run appears active for plan '${slug}'`)
+  }
+  const release = await acquireOwnedLock(
+    admissionLockPath(root, slug),
+    { root, slug },
+    { message: `a start of plan '${slug}' is already being admitted`, isLive: admissionIsLive },
+  )
+  // A marker left before this start began is a leftover unless an automatic repair is its target;
+  // one sent from here on targets this start and survives its run lock.
+  if (!(await selfRepairIsLive(root, slug).catch(() => true))) {
+    await clearStopRequest(root, slug)
+  }
+  return release
 }
 
 /**
@@ -142,11 +186,23 @@ async function runIsStoppable(root: string, slug: string): Promise<boolean> {
  * @throws {LockHeldError} When another automatic repair of the plan is live.
  */
 async function acquireSelfRepairLock(root: string, slug: string): Promise<() => Promise<void>> {
-  const path = selfRepairLockPath(root, slug)
-  if (await selfRepairIsLive(root, slug)) {
-    throw new LockHeldError(
-      `an automatic repair appears active for plan '${slug}'; if it crashed, remove ${path}`,
-    )
+  return await acquireOwnedLock(
+    selfRepairLockPath(root, slug),
+    { root, slug },
+    { message: `an automatic repair appears active for plan '${slug}'`, isLive: selfRepairIsLive },
+  )
+}
+
+/** Write a pid- and token-owned lock at `path` unless `isLive` finds one; the release removes only this holder's lock. */
+async function acquireOwnedLock(
+  path: string,
+  where: { root: string; slug: string },
+  held: { message: string; isLive: (root: string, slug: string) => Promise<boolean> },
+): Promise<() => Promise<void>> {
+  const { root, slug } = where
+  const heldMessage = held.message
+  if (await held.isLive(root, slug)) {
+    throw new LockHeldError(`${heldMessage}; if it crashed, remove ${path}`)
   }
   const token = crypto.randomUUID()
   await mkdir(slugDir(root, slug), { recursive: true, mode: PRIVATE_DIRECTORY_MODE })
@@ -208,8 +264,10 @@ function pidIsLive(pid: number): boolean {
 }
 
 export {
+  acquireAdmissionLock,
   acquireLock,
   acquireSelfRepairLock,
+  admissionIsLive,
   LOCK_STALE_MS,
   LockHeldError,
   parseLockOwner,

@@ -52,8 +52,8 @@ async function startFactory(deps: FactoryDeps): Promise<FactoryStart> {
     return unrepairable(INTERRUPTED_BEFORE_START)
   }
   const release = await acquireLock(deps.root, deps.plan.slug)
-  // acquireLock already cleared any leftover stop marker before run.lock became
-  // visible, so a marker written from here on targets this run and must survive.
+  // The admission lock (or acquireLock, for a start without one) already cleared any leftover
+  // stop marker, so a marker written from here on targets this run and must survive.
   const sessions = new Set<string>()
   const monitor = startStopMonitor({
     root: deps.root,

@@ -5,6 +5,7 @@ import {
   trackBackgroundRun,
   UNLOAD_REASON,
 } from "./backgroundRun.ts"
+import { acquireAdmissionLock, LockHeldError } from "./checkpointLock.ts"
 import { loadFactoryConfig } from "./config.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { type FactoryStart, startFactory } from "./factory.ts"
@@ -92,7 +93,9 @@ function admitBackgroundRun(options: {
       if (cause) {
         return { kind: "cancelled", cause }
       }
-      start = await startFactory({ ...dependencies, signal: controller.signal, modelExists })
+      start = await startHoldingAdmission(dependencies, () =>
+        startFactory({ ...dependencies, signal: controller.signal, modelExists }),
+      )
     } catch (error) {
       if (cause) {
         return { kind: "cancelled", cause }
@@ -123,6 +126,31 @@ function admitBackgroundRun(options: {
     return start
   }
   return lifetime.hold(admit())
+}
+
+/**
+ * Run `start` holding the plan's admission lock, so the dashboard shows the plan starting and a second
+ * start is refused until the run lock exists or the start ends; another live admission refuses this one.
+ */
+async function startHoldingAdmission(
+  dependencies: RunDependencies,
+  start: () => Promise<FactoryStart>,
+): Promise<FactoryStart> {
+  const { root, plan } = dependencies
+  let release: () => Promise<void>
+  try {
+    release = await acquireAdmissionLock(root, plan.slug)
+  } catch (error) {
+    if (error instanceof LockHeldError) {
+      return { kind: "refused", message: asRefusal(errorMessage(error)), repairable: false }
+    }
+    throw error
+  }
+  try {
+    return await start()
+  } finally {
+    await release()
+  }
 }
 
 /**

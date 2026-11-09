@@ -4,8 +4,10 @@ import { join } from "node:path"
 import process from "node:process"
 import { slugDir, stopRequestPath } from "../src/checkpoint.ts"
 import {
+  acquireAdmissionLock,
   acquireLock,
   acquireSelfRepairLock,
+  admissionIsLive,
   parseLockOwner,
   pidIsLive,
   runLockIsLive,
@@ -76,6 +78,34 @@ test("a failed run's automatic repair is stoppable, and its stop survives the re
   await expect(requestStop(root, "0001-a", "chat")).rejects.toThrow(
     "no active Makina run for 0001-a",
   )
+})
+
+test("a start being admitted refuses a second start, is stoppable, and its stop survives its run lock", async () => {
+  root = await scratch()
+  await mkdir(slugDir(root, "0001-a"), { recursive: true })
+  await writeFile(stopRequestPath(root, "0001-a"), "stop\n")
+  const releaseAdmission = await acquireAdmissionLock(root, "0001-a")
+  try {
+    // A marker left by an earlier run is cleared when the start begins.
+    expect(await stopRequested(root, "0001-a")).toBe(false)
+    expect(await admissionIsLive(root, "0001-a")).toBe(true)
+    await expect(acquireAdmissionLock(root, "0001-a")).rejects.toThrow(
+      "a start of plan '0001-a' is already being admitted",
+    )
+    await requestStop(root, "0001-a", "dashboard")
+    // The start's own run lock keeps the stop meant for it.
+    const releaseRun = await acquireLock(root, "0001-a")
+    expect(await stopRequested(root, "0001-a")).toBe(true)
+    await releaseRun()
+  } finally {
+    await releaseAdmission()
+  }
+  expect(await admissionIsLive(root, "0001-a")).toBe(false)
+  const releaseRun = await acquireLock(root, "0001-a")
+  await expect(acquireAdmissionLock(root, "0001-a")).rejects.toThrow(
+    "a makina run appears active for plan '0001-a'",
+  )
+  await releaseRun()
 })
 
 test("releasing an automatic-repair lock never removes another holder's lock", async () => {

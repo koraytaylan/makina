@@ -98,6 +98,11 @@ function runLockPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "run.lock")
 }
 
+/** Lock an implementation start holds while it is admitted, until its run lock exists or the start ends. */
+function admissionLockPath(root: string, slug: string): string {
+  return join(slugDir(root, slug), "admission.lock")
+}
+
 /** Lock a failed run's automatic repair holds, so stop routes can reach it without a run lock. */
 function selfRepairLockPath(root: string, slug: string): string {
   return join(slugDir(root, slug), "self-repair.lock")
@@ -198,6 +203,7 @@ function taskState(checkpoint: Checkpoint, taskId: string): TaskCheckpoint {
 }
 
 export {
+  admissionLockPath,
   CHECKPOINT_FILE,
   factoryDir,
   factoryStateSlugs,

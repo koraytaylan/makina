@@ -3,7 +3,7 @@ import { mkdir, rm, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { loadDashboardPlans, sameDashboardPlans } from "../src/dashboard.ts"
-import { taskCompletionCounts } from "../src/dashboardRun.ts"
+import { canRequestStop, runRefusal, taskCompletionCounts } from "../src/dashboardRun.ts"
 import { readPlanTasks } from "../src/dashboardTasks.ts"
 import type { DashboardPlan } from "../src/dashboardTypes.ts"
 import { UNEXPECTED_FAILURE_CAUSE } from "../src/errorMessage.ts"
@@ -73,6 +73,27 @@ test("labels a failed run whose automatic repair holds its lock as repairing, an
     await writeFile(join(runDir, "stop.requested"), "stop\n")
     expect((await loadDashboardPlans(root))[1]?.execution).toBe("stop requested")
   }))
+
+test.each(["stopped", "failed", "landed"] as const)(
+  "labels a lockless %s run whose start is being admitted as starting, and a repair under any phase as repairing",
+  (phase) =>
+    withDashboardState(scratch, `admitting-${phase}`, async ({ root, stateBase }) => {
+      const runDir = await useDashboardFixtures(root, stateBase)
+      await rm(join(runDir, "run.lock"))
+      const path = join(runDir, "state.json")
+      const checkpoint = await Bun.file(path).json()
+      checkpoint.phase = phase
+      await writeFile(path, JSON.stringify(checkpoint))
+      await writeFile(join(runDir, "admission.lock"), JSON.stringify({ pid: process.pid }))
+      const [, starting] = await loadDashboardPlans(root)
+      expect(starting?.execution).toBe("starting")
+      expect(canRequestStop(starting)).toBe(true)
+      expect(starting && runRefusal(starting)?.message).toContain("is already starting")
+      await writeFile(join(runDir, "admission.lock"), JSON.stringify({ pid: DEAD_PID }))
+      await writeFile(join(runDir, "self-repair.lock"), JSON.stringify({ pid: process.pid }))
+      expect((await loadDashboardPlans(root))[1]?.execution).toBe("repairing")
+    }),
+)
 
 test("counts progress over runnable packets exactly like the footer", () =>
   withDashboardState(scratch, "fixture", async ({ root, stateBase }) => {

@@ -1,5 +1,5 @@
 import { LEGACY_APPROVAL_PREFIX } from "./approvalWording.ts"
-import { runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
+import { admissionIsLive, runLockIsLive, selfRepairIsLive } from "./checkpointLock.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { APPROVE_COMMAND_NAME } from "./commandText.ts"
@@ -145,17 +145,34 @@ async function observeRunState(
     }
     return { state: choice9 }
   }
-  const phase = checkpoint?.phase
-  if (phase === "failed" && (await selfRepairIsLive(root, slug).catch(() => true))) {
+  // An automatic repair (of a failed run or of a refused start) and a start being admitted hold
+  // their own locks before the run lock exists; a person must see them live, never offered a start.
+  const before = await liveBeforeRun(root, slug)
+  if (before) {
     if (await stopRequested(root, slug)) {
       return { state: "stopping" }
     }
-    return { state: "repairing" }
+    return { state: before }
   }
+  const phase = checkpoint?.phase
   if (phase === "stopped" || phase === "failed" || phase === "landed") {
     return { state: phase }
   }
   return { state: "interrupted" }
+}
+
+/** The live work that holds a plan before its run lock exists: its automatic repair, then a start being admitted. */
+async function liveBeforeRun(
+  root: string,
+  slug: string,
+): Promise<"repairing" | "starting" | undefined> {
+  if (await selfRepairIsLive(root, slug).catch(() => true)) {
+    return "repairing"
+  }
+  if (await admissionIsLive(root, slug).catch(() => true)) {
+    return "starting"
+  }
+  return undefined
 }
 
 /** True when a run may still be active, so starting another is refused. */
@@ -163,6 +180,7 @@ function executionMayBeLive(execution: RunStateLabel): boolean {
   return (
     execution === "running" ||
     execution === "repairing" ||
+    execution === "starting" ||
     execution === "stop requested" ||
     execution === "lock unverified"
   )
@@ -190,6 +208,7 @@ function canRequestStop(plan: DashboardPlan | undefined): boolean {
   return (
     plan?.execution === "running" ||
     plan?.execution === "repairing" ||
+    plan?.execution === "starting" ||
     plan?.execution === "lock unverified"
   )
 }
@@ -207,6 +226,9 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
   }
   if (plan.execution === "stop requested") {
     return { message: `${plan.slug} is stopping; wait for the stop to finish.` }
+  }
+  if (plan.execution === "starting") {
+    return { message: `${plan.slug} is already starting.` }
   }
   if (executionMayBeLive(plan.execution)) {
     return { message: `${plan.slug} is already running.` }

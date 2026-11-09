@@ -29,7 +29,8 @@ interface DashboardFile {
  * liveness, the checkpoint phase and the cooperative stop marker. `unverified`
  * means a run lock exists whose owner cannot be determined; like the host's
  * lock acquisition, displays treat it as possibly live (fail closed).
- * `repairing` is a failed run whose automatic repair holds its self-repair lock.
+ * `repairing` is a run whose automatic repair holds its self-repair lock, and `starting` a start
+ * being admitted under its admission lock before its run lock exists.
  */
 type RunState =
   | "running"
@@ -38,6 +39,7 @@ type RunState =
   | "stopped"
   | "failed"
   | "repairing"
+  | "starting"
   | "landed"
   | "interrupted"
   | "unverified"
@@ -50,6 +52,7 @@ const RUN_STATE_LABELS = {
   stopped: "stopped",
   failed: "failed",
   repairing: "repairing",
+  starting: "starting",
   landed: "complete",
   interrupted: "interrupted",
   unverified: "lock unverified",

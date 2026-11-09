@@ -51,6 +51,7 @@ const RUN_PLAN_STATES: Readonly<
 > = {
   running: "running",
   repairing: "running",
+  starting: "running",
   "stop requested": "stopping",
   complete: "done",
   failed: "failed",
