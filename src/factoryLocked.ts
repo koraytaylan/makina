@@ -18,6 +18,7 @@ import type { FactoryDeps, LandingSerializer } from "./factoryTypes.ts"
 import { registerIntegrationWorktree } from "./factoryWorktree.ts"
 import { shortOid } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
+import { createLoadScaler } from "./loadScaling.ts"
 import { loadPlan } from "./plan.ts"
 import { preserveIntegrationEdits } from "./recoverPreserve.ts"
 import { committedTaskLanding } from "./repair.ts"
@@ -134,7 +135,13 @@ async function runActiveFactory(
   // Serialize only host-owned plan-branch mutations; role children have independent turns.
   const serialized: LandingSerializer = createSerializer()
   const contract = { plan: activePlan }
-  await runTaskWorkers(activeDeps, { pool, checkpoint, serialized, contract })
+  await runTaskWorkers(activeDeps, {
+    pool,
+    checkpoint,
+    serialized,
+    contract,
+    scaler: createLoadScaler(activeDeps.config, activeDeps.log, activeDeps.loadSample),
+  })
   // A task's plan amendment moved the approved contract the integration judges.
   return finalizeFactoryRun(
     { ...activeDeps, plan: contract.plan },

@@ -3,6 +3,7 @@ import { settleAll } from "./dispose.ts"
 import { runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from "./factoryTypes.ts"
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "./liveTaskRetry.ts"
+import type { ConcurrencyScaler } from "./loadScaling.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { runTask } from "./taskRun.ts"
 import { reportTaskStage } from "./taskStages.ts"
@@ -107,10 +108,11 @@ async function retryFailedTask(
 /**
  * Claim dependency-ready tasks until stop or exhaustion; already claimed work finishes safely. A
  * worker leaves the pool's count in the same step that decides it is done, so a retry that finds a
- * worker counted is always claimed by one.
+ * worker counted is always claimed by one. A worker waits while the machine's load keeps the pool
+ * below the bound it may run at.
  */
 async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promise<void> {
-  const { pool, checkpoint, serialized, contract } = context
+  const { pool, checkpoint, serialized, contract, scaler } = context
   let counted = true
   const leave = (): void => {
     if (counted) {
@@ -125,8 +127,8 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
         leave()
         return
       }
-      const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
-      if (!task) {
+      const outcome = claimOutcome(pool, scaler)
+      if (outcome.kind === "idle") {
         if (pool.active === 0) {
           leave()
           return
@@ -134,9 +136,15 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
         await waitForTaskCompletion(pool)
         return REPEAT
       }
+      if (outcome.kind === "bound") {
+        // The bound is reached: wait for a task to finish or for the machine's load to change.
+        await waitForLoadWindow(pool)
+        return REPEAT
+      }
+      const { task } = outcome
       pool.queue.splice(pool.queue.indexOf(task), 1)
       pool.active += 1
-      await executePoolTask(deps, { pool, checkpoint, serialized, contract, task })
+      await executePoolTask(deps, { pool, checkpoint, serialized, contract, scaler, task })
       return REPEAT
     })
   } finally {
@@ -146,6 +154,37 @@ async function runTaskWorker(deps: FactoryDeps, context: TaskPoolContext): Promi
 
 function waitForTaskCompletion(pool: TaskPoolState): Promise<void> {
   return new Promise((resolve) => pool.wakeups.push(resolve))
+}
+
+/** How long a worker waits before it reads the machine's load again. */
+const LOAD_WINDOW_MS = 2000
+
+/**
+ * Wait until a task finishes or the load window is read again. The worker wakes
+ * on the completion of any task, so a freed slot is taken at once, and on the
+ * window itself, so a bound that rose is taken as soon as it is read.
+ */
+function waitForLoadWindow(pool: TaskPoolState): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const settle = (): void => {
+      if (settled) {
+        return
+      }
+      settled = true
+      if (timer !== undefined) {
+        clearTimeout(timer)
+      }
+      const index = pool.wakeups.indexOf(settle)
+      if (index >= 0) {
+        pool.wakeups.splice(index, 1)
+      }
+      resolve()
+    }
+    timer = setTimeout(settle, LOAD_WINDOW_MS)
+    pool.wakeups.push(settle)
+  })
 }
 
 /** Always decrement active work and wake blocked workers, including after task execution throws. */
@@ -170,6 +209,30 @@ function taskIsReady(task: Task, statuses: Map<string, TaskStatus>): boolean {
     status !== "failed" &&
     task.dependsOn.every((dependency) => statuses.get(dependency) === "done")
   )
+}
+
+/** What a worker may do with the pool right now. */
+type ClaimOutcome =
+  /** A dependency-ready task the worker may claim. */
+  | { kind: "claim"; task: Task }
+  /** The machine's load keeps the pool at its bound, so the worker waits. */
+  | { kind: "bound" }
+  /** No task is ready, so the worker waits for one to finish. */
+  | { kind: "idle" }
+
+/**
+ * What a worker may claim right now: the first dependency-ready task, unless the
+ * machine's load keeps the pool at its bound, in which case it waits.
+ */
+function claimOutcome(pool: TaskPoolState, scaler: ConcurrencyScaler): ClaimOutcome {
+  const task = pool.queue.find((candidate) => taskIsReady(candidate, pool.statuses))
+  if (!task) {
+    return { kind: "idle" }
+  }
+  if (!scaler.allows(pool.active)) {
+    return { kind: "bound" }
+  }
+  return { kind: "claim", task }
 }
 
 function taskOutcomeLabel(outcome: TaskOutcome): string {
@@ -214,4 +277,4 @@ async function executeQueuedTask(
   log(`${landed}/${pool.runnable.length} landed — ${task.id} ${taskOutcomeLabel(outcome)}`)
 }
 
-export { createTaskPool, landedCount, runnableTasks, runTaskWorkers }
+export { claimOutcome, createTaskPool, landedCount, runnableTasks, runTaskWorkers }

@@ -6,6 +6,7 @@ import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
 import { runFactory } from "../src/factory.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import { commitAll } from "../src/gitTree.ts"
+import type { HostLoad } from "../src/hostLoad.ts"
 import { loadPlan } from "../src/plan.ts"
 import type { FactoryConfig, Plan } from "../src/types.ts"
 import { initTestRepository, sh } from "./execution.ts"
@@ -22,6 +23,15 @@ import {
   VERIFY_MATHOPS,
 } from "./factoryE2eFixtures.ts"
 import { neutralView } from "./neutralSession.ts"
+
+/** The machine the runs see: idle, so the task concurrency follows the settings, not the host's load. */
+const IDLE_MACHINE: HostLoad = {
+  load1: 0.1,
+  load5: 0.1,
+  cpuCount: 8,
+  memoryAvailable: 0.9,
+  swapUsed: 0,
+}
 
 /** The third task of a fan-out repository, a copy of the second with its own verifier. */
 export async function writeFanoutTask(root: string, planDir: string): Promise<void> {
@@ -157,6 +167,7 @@ export async function harness(
         toolCalling: "code-mode",
         log: (text) => logs.push(text),
         modelExists: options.modelExists,
+        loadSample: () => IDLE_MACHINE,
         signal: options.signal,
         drivesStages: options.drivesStages,
         onTaskStage: options.onTaskStage,

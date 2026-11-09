@@ -891,6 +891,18 @@ writes both at landing, so a landed plan releases the plans that depend on it.
 Plan dependencies are authoring-time facts: the validator checks their shape,
 never their existence, and approval is not gated on them.
 
+**Load and gate slots.** The tasks that run at once follow the machine's load,
+not only the configured `concurrency`. The run samples the machine's load
+average, its available memory and its used swap; a machine short of memory (less
+than 10% available, or 80% of the swap in use) or busy beyond one load per
+processor halves the number of tasks that may start at once, never below one,
+and an idle machine (a load average below 0.75 over one and five minutes) gets
+its workers back. The bound never cancels a task that already runs; it only
+keeps the next one waiting, and the run's log names every change. The gates of
+the tasks, the integration rounds, the baseline verdicts and the verify tool
+share one process-wide bound (`gate_slots`), so parallel agents queue for the
+free slots instead of running every gate at once.
+
 ## Install
 
 Load this checkout by adding its absolute directory to the `plugins` array in
@@ -1150,7 +1162,7 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | --- | --- | --- |
 | `base_branch` | `"develop"` | fork source and land target |
 | `land_strategy` | `"squash"` | `squash` or `merge` onto the base branch |
-| `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed 20, the host's concurrent subagent ceiling, and a larger value is refused with the ceiling named |
+| `concurrency` | `1` | parallel dependency-ready tasks; on Claude Code it may not exceed 20, the host's concurrent subagent ceiling, and a larger value is refused with the ceiling named; the tasks that run at once follow the machine's load (see "Load and gate slots" below) |
 | `gate_slots` | `2` | gate executions allowed to run at the same time in the whole process; the gates of parallel tasks and integrations queue for the free slots instead of all running at once |
 | `task_grain` | — | legacy key validated for compatibility but has no effect; must be `intern`, `standard`, or `coarse` |
 | `caps.gate_iterations` | — | legacy key validated for compatibility but has no effect; must be a positive integer, and task retries share `developer_retries` |

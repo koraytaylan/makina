@@ -1,0 +1,183 @@
+/**
+ * A sampled view of the machine's load and memory pressure, and the rule that
+ * turns such a view into a bound on parallel work.
+ *
+ * The sample reads the operating system's own counters, so the rule stays the
+ * same on every host: a machine short of memory or busy beyond its processor
+ * count gets fewer parallel workers, and an idle machine gets them back.
+ */
+import { readFileSync } from "node:fs"
+import { availableParallelism, freemem, loadavg, totalmem } from "node:os"
+
+/** A view of the machine's load and memory pressure at one moment. */
+interface HostLoad {
+  /** The one-minute load average. */
+  load1: number
+  /** The five-minute load average. */
+  load5: number
+  /** The number of processors the load is measured against. */
+  cpuCount: number
+  /** The share of the memory that is available, from 0 to 1. */
+  memoryAvailable: number
+  /** The share of the swap space in use, from 0 to 1. */
+  swapUsed: number
+}
+
+/** The bounds a scaled concurrency stays within. */
+interface ConcurrencyBounds {
+  /** The least number of workers that may run at once. */
+  min: number
+  /** The most number of workers that may run at once. */
+  max: number
+}
+
+/** Below this share of available memory the machine is short of memory. */
+const MEMORY_FLOOR = 0.1
+/** At or above this share of used swap the machine is short of memory. */
+const SWAP_CEILING = 0.8
+/** Above this load per processor the machine is busy. */
+const BUSY_LOAD = 1.5
+/** Below this load the machine is idle and can take more work. */
+const IDLE_LOAD = 0.75
+/** How many workers an idle machine gains at a time. */
+const SCALE_STEP = 2
+/** The whitespace between the fields of a `/proc/loadavg` line. */
+const WHITESPACE = /\s+/u
+/** The key and the value of one `/proc/meminfo` line. */
+const MEMINFO_LINE = /^([A-Za-z_()]+):\s+(\d+)/u
+
+/** The load averages of one `/proc/loadavg` line. */
+function parseLoadavg(text: string): { load1: number; load5: number } | undefined {
+  const fields = text.trim().split(WHITESPACE)
+  const load1 = Number(fields[0])
+  const load5 = Number(fields[1])
+  if (!(Number.isFinite(load1) && Number.isFinite(load5))) {
+    return undefined
+  }
+  return { load1, load5 }
+}
+
+/** The kilobyte values of one `/proc/meminfo` text, by their key. */
+function meminfoValues(text: string): Map<string, number> {
+  const values = new Map<string, number>()
+  for (const line of text.split("\n")) {
+    const match = MEMINFO_LINE.exec(line)
+    if (match) {
+      values.set(match[1], Number(match[2]))
+    }
+  }
+  return values
+}
+
+/** The memory and swap shares of one `/proc/meminfo` text. */
+function parseMeminfo(text: string): { available: number; swapUsed: number } | undefined {
+  const values = meminfoValues(text)
+  const total = values.get("MemTotal")
+  const available = values.get("MemAvailable")
+  if (total === undefined || available === undefined || total <= 0) {
+    return undefined
+  }
+  const swapTotal = values.get("SwapTotal") ?? 0
+  const swapFree = values.get("SwapFree") ?? 0
+  return {
+    available: share(available, total),
+    swapUsed: share(swapTotal - swapFree, swapTotal),
+  }
+}
+
+/** One part of a whole, as a share from 0 to 1. */
+function share(part: number, whole: number): number {
+  if (whole <= 0) {
+    return 0
+  }
+  return Math.min(1, Math.max(0, part / whole))
+}
+
+/** The contents of a readable file, or undefined when it cannot be read. */
+function readFileIfPresent(path: string): string | undefined {
+  try {
+    return readFileSync(path, "utf8")
+  } catch {
+    return undefined
+  }
+}
+
+/** The share of the memory that is free, from the portable counters. */
+function freeMemoryShare(): number {
+  const total = totalmem()
+  if (total <= 0) {
+    return 1
+  }
+  return share(freemem(), total)
+}
+
+/** The portable load averages of a host without the operating system's counters. */
+function portableLoad(cpuCount: number): HostLoad {
+  const averages = loadavg()
+  return {
+    load1: averages[0],
+    load5: averages[1],
+    cpuCount,
+    memoryAvailable: freeMemoryShare(),
+    swapUsed: 0,
+  }
+}
+
+/**
+ * The load of this machine, or undefined when it cannot be read at all. The
+ * operating system's counters are read where they exist; a host without them
+ * falls back to the portable load average and free-memory share, which knows
+ * nothing of swap and so reports no swap pressure.
+ */
+function readHostLoad(): HostLoad | undefined {
+  const cpuCount = Math.max(1, availableParallelism())
+  const loadavgText = readFileIfPresent("/proc/loadavg")
+  const meminfoText = readFileIfPresent("/proc/meminfo")
+  let load: { load1: number; load5: number } | undefined
+  if (loadavgText !== undefined) {
+    load = parseLoadavg(loadavgText)
+  }
+  let memory: { available: number; swapUsed: number } | undefined
+  if (meminfoText !== undefined) {
+    memory = parseMeminfo(meminfoText)
+  }
+  if (load === undefined && memory === undefined) {
+    return portableLoad(cpuCount)
+  }
+  const portable = portableLoad(cpuCount)
+  const averages = load ?? { load1: portable.load1, load5: portable.load5 }
+  return {
+    load1: averages.load1,
+    load5: averages.load5,
+    cpuCount,
+    memoryAvailable: memory?.available ?? freeMemoryShare(),
+    swapUsed: memory?.swapUsed ?? 0,
+  }
+}
+
+/**
+ * The bound on parallel work a machine under `load` deserves.
+ *
+ * A machine short of memory (little of it available, or its swap nearly full)
+ * or busy beyond one load per processor halves the bound, never below the
+ * least it must run; an idle machine gains workers again, never beyond the
+ * most it may run. A machine that reads as neither keeps the bound it had.
+ */
+function decideConcurrency(target: number, load: HostLoad, bounds: ConcurrencyBounds): number {
+  const floor = Math.max(1, Math.min(bounds.min, bounds.max))
+  const ceiling = Math.max(floor, bounds.max)
+  const current = Math.min(ceiling, Math.max(floor, target))
+  if (load.memoryAvailable < MEMORY_FLOOR || load.swapUsed >= SWAP_CEILING) {
+    return Math.max(floor, Math.floor(current / 2))
+  }
+  if (load.load1 / load.cpuCount > BUSY_LOAD) {
+    return Math.max(floor, Math.floor(current / 2))
+  }
+  if (load.load1 < IDLE_LOAD && load.load5 < IDLE_LOAD) {
+    return Math.min(ceiling, current + SCALE_STEP)
+  }
+  return current
+}
+
+export type { ConcurrencyBounds, HostLoad }
+export { decideConcurrency, parseLoadavg, parseMeminfo, readHostLoad }

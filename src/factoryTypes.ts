@@ -1,6 +1,8 @@
 import type { Checkpoint, IntegrationProgress, TaskCheckpoint } from "./checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
+import type { HostLoad } from "./hostLoad.ts"
+import type { ConcurrencyScaler } from "./loadScaling.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
@@ -43,6 +45,8 @@ interface FactoryDeps {
    * the host silently substitute an arbitrary model from the catalog.
    */
   modelExists?: ReadinessModelLookup
+  /** How the machine's load is sampled for the task concurrency; absent samples the real machine. */
+  loadSample?: () => HostLoad | undefined
 }
 
 /**
@@ -96,6 +100,8 @@ interface PlanContract {
 /** Shared worker-pool state each task worker claims from. */
 interface TaskPoolContext {
   pool: TaskPoolState
+  /** The bound on parallel tasks, adapted to the machine's load. */
+  scaler: ConcurrencyScaler
   checkpoint: Checkpoint
   serialized: LandingSerializer
   contract: PlanContract
