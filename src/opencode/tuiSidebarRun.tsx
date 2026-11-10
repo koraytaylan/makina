@@ -8,7 +8,7 @@
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { TextAttributes } from "@opentui/core"
+import { type RGBA, TextAttributes } from "@opentui/core"
 import {
   createComponent,
   createEffect,
@@ -64,6 +64,18 @@ function sidebarPalette(context: TuiContext): SidebarPalette {
 function spinnerFrame(frame: number): string {
   const index = ((Math.trunc(frame) % SPINNER.length) + SPINNER.length) % SPINNER.length
   return SPINNER[index]
+}
+
+/**
+ * The props of one styled run of text inside a `<text>`: OpenTUI's text nodes, which take
+ * their color and attributes directly. The props are spread onto the `<span>`, because the
+ * host's `SpanProps` type names neither.
+ */
+function spanProps(
+  fg: RGBA | string,
+  attributes?: number,
+): { fg: RGBA | string; attributes?: number } {
+  return attributes === undefined ? { fg } : { fg, attributes }
 }
 
 /** One live run's row set: its tasks, marked and in the order the work has them. */
@@ -196,10 +208,8 @@ function RunSection(props: {
   return (
     <box flexDirection="column" marginTop={1}>
       <text>
-        <text fg={palette.accent}>{`${spinnerFrame(props.frame)} `}</text>
-        <text fg={theme.text.base} attributes={TextAttributes.BOLD}>
-          {props.run.slug}
-        </text>
+        <span {...spanProps(palette.accent)}>{`${spinnerFrame(props.frame)} `}</span>
+        <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{props.run.slug}</span>
       </text>
       <box flexDirection="row">
         {segments()}
@@ -211,7 +221,7 @@ function RunSection(props: {
           {(row) => (
             <text fg={row.color}>
               {`${row.icon} ${row.count} `}
-              <text fg={theme.text.muted}>{row.label}</text>
+              <span {...spanProps(theme.text.muted)}>{row.label}</span>
             </text>
           )}
         </For>
@@ -254,29 +264,26 @@ function TaskRow(props: {
   return (
     <box flexDirection="column">
       <text fg={theme.text.base} truncate={true}>
-        <text fg={style.color}>{`${style.icon} `}</text>
-        <text attributes={TextAttributes.BOLD}>{task.id}</text>
-        <text fg={theme.text.muted}>{` ${task.title}`}</text>
+        <span {...spanProps(style.color)}>{`${style.icon} `}</span>
+        <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{task.id}</span>
+        <span {...spanProps(theme.text.muted)}>{` ${task.title}`}</span>
       </text>
       <box flexDirection="row" justifyContent="space-between">
         <text>
           {stage !== undefined && stage !== "" && (
-            <text fg={palette.accent} attributes={TextAttributes.BOLD}>
-              {`${stage} `}
-            </text>
+            <span {...spanProps(palette.accent, TextAttributes.BOLD)}>{`${stage} `}</span>
           )}
-          <text fg={theme.text.muted}>
+          <span {...spanProps(theme.text.muted)}>
             <For each={cells()}>
               {(cell) => (
-                <text
-                  fg={cell.color}
-                  attributes={cell.dim ? TextAttributes.DIM : TextAttributes.NONE}
+                <span
+                  {...spanProps(cell.color, cell.dim ? TextAttributes.DIM : TextAttributes.NONE)}
                 >
                   {`${cell.text} `}
-                </text>
+                </span>
               )}
             </For>
-          </text>
+          </span>
         </text>
         <text fg={theme.text.muted}>{metrics.join(" · ")}</text>
       </box>
