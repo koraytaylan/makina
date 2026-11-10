@@ -1,4 +1,5 @@
 /** Role verification authority: bound check catalogs, the shell exemption and read-only architect rules. */
+import { countOf } from "./countText.ts"
 import { MAKINA_PERMISSIONS, VERIFY_ALL_ARGUMENT } from "./permissions.ts"
 import { CHECKOUT_ONLY_RULE } from "./roleCheckoutOnly.ts"
 import type { Gate, PermissionRule } from "./types.ts"
@@ -90,9 +91,25 @@ const NON_BOOLEAN_ALL_ERROR = `${VERIFY_ALL_ARGUMENT} must be a boolean`
 /** The `makina_verify` refusal for a request naming one check and all checks at once. */
 const CHECK_SELECTION_ERROR = "request either one check by name or all checks, not both"
 
-/** Why a role cannot run the named gate. */
-function unapprovedGateError(name: string): string {
-  return `gate '${name}' is not an approved check for this role`
+/** The largest number of gate names a refusal names, so a long catalog stays a bounded message. */
+const MAX_NAMED_GATES = 8
+
+/**
+ * Why a role cannot run the named gate: the gate is not in the role's catalog, and the catalog the
+ * role may request is named, so the role never has to guess which gate to run instead.
+ */
+function unapprovedGateError(name: string, approved: readonly string[]): string {
+  const named = approved.slice(0, MAX_NAMED_GATES)
+  const rest = approved.length - named.length
+  let catalog = "none"
+  if (named.length > 0) {
+    catalog = named.join(", ")
+  }
+  let more = ""
+  if (rest > 0) {
+    more = ` and ${countOf(rest, "more")}`
+  }
+  return `gate '${name}' is not an approved check for this role; this role may request: ${catalog}${more}`
 }
 
 /** Resolve the bound catalog, or the one named gate in it. */
@@ -106,7 +123,12 @@ function roleVerification(sessionId: string, name?: string): VerificationPolicy 
   }
   const gate = policy.gates.find((candidate) => candidate.name === name)
   if (!gate) {
-    throw new Error(unapprovedGateError(name))
+    throw new Error(
+      unapprovedGateError(
+        name,
+        policy.gates.map((candidate) => candidate.name),
+      ),
+    )
   }
   return { ...policy, gates: [gate] }
 }
@@ -116,6 +138,7 @@ export {
   bindVerification,
   CHECK_SELECTION_ERROR,
   clearVerification,
+  MAX_NAMED_GATES,
   NON_BOOLEAN_ALL_ERROR,
   NON_STRING_CHECK_NAME_ERROR,
   READ_ONLY_ARCHITECT_DENIED_ACTIONS,

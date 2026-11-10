@@ -158,11 +158,11 @@ test("bound factory roles run their whole catalog but cannot launch shells or un
     JSON.parse(String((await verify(input, sessionId)).content)) as unknown
   expect(await refusal({ name: "heavy" })).toEqual({
     ok: false,
-    error: unapprovedGateError("heavy"),
+    error: unapprovedGateError("heavy", ["focused", "plan-wide", "after"]),
   })
   expect(await refusal({ name: "focused; bun run test" })).toEqual({
     ok: false,
-    error: unapprovedGateError("focused; bun run test"),
+    error: unapprovedGateError("focused; bun run test", ["focused", "plan-wide", "after"]),
   })
   expect(await refusal({ name: false })).toEqual({ ok: false, error: NON_STRING_CHECK_NAME_ERROR })
   expect(await refusal({ all: "yes" })).toEqual({ ok: false, error: NON_BOOLEAN_ALL_ERROR })

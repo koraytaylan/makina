@@ -35,6 +35,22 @@ test("architect verification authority allows all gates and imposes no tool rest
   }
 })
 
+test("a refusal names a bounded catalog, not every gate the role may request", () => {
+  const gates: Gate[] = Array.from({ length: 12 }, (_unused, index) => ({
+    name: `gate-${index}`,
+    command: "true",
+    scope: "task",
+  }))
+  bindVerification("many-gates", "/repo", gates)
+  try {
+    expect(() => roleVerification("many-gates", "absent")).toThrow(
+      "this role may request: gate-0, gate-1, gate-2, gate-3, gate-4, gate-5, gate-6, gate-7 and 4 more",
+    )
+  } finally {
+    clearVerification("many-gates")
+  }
+})
+
 test("developers, host gates, and reviewers share one proof for identical inputs", async () => {
   const h = await fixture(scratch)
   bindVerification("cache-developer", h.root, [h.gate])
@@ -49,6 +65,10 @@ test("developers, host gates, and reviewers share one proof for identical inputs
     expect(await h.count()).toBe("x")
     expect(() => roleVerification("cache-developer", "unbound")).toThrow("not an approved")
     expect(() => roleVerification("cache-developer", "focused; false")).toThrow("not an approved")
+    // The refusal names the catalog the role may request, so it never guesses a gate to run.
+    expect(() => roleVerification("cache-developer", "unbound")).toThrow(
+      "this role may request: focused",
+    )
   } finally {
     clearVerification("cache-developer")
   }

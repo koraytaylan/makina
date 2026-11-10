@@ -52,7 +52,7 @@ test("architect exemption permits real shell diagnostics and heavyweight gates w
   )
   expect(JSON.parse(String(refused.content))).toEqual({
     ok: false,
-    error: unapprovedGateError("heavy"),
+    error: unapprovedGateError("heavy", []),
   })
 })
 

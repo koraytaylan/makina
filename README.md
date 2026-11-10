@@ -1209,7 +1209,10 @@ they implement using file tools and request a host-bound check by name through
 `makina_verify` (without a name, it lists available checks; `all: true` runs the
 whole catalog in order). A developer's catalog is every gate its task is
 accepted against, its own task checks and the configured task-scoped gates; a
-reviewer's is its task checks. Commands, checkout, and deadlines come from the host, not the model; no worker
+reviewer's is its task checks. A request for a gate outside that catalog is
+refused with the catalog the role may request, so a role never guesses which
+gate to run instead.
+Commands, checkout, and deadlines come from the host, not the model; no worker
 can run a command outside its catalog, even through composed shell commands or
 interpreters.
 
