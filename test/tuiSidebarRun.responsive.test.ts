@@ -10,6 +10,7 @@ import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
 import { progressBarWidth, RUN_VIEW_PADDING } from "../src/opencode/runViewLayout.ts"
 import { registerRunSidebar } from "../src/opencode/tuiSidebarRun.tsx"
@@ -196,8 +197,16 @@ test("the run panel names the empty state instead of drawing nothing, and ignore
 function panelHost(opens: boolean) {
   const events: string[] = []
   const commands = new Map<string, () => void>()
-  let active: { name: string } | undefined
+  let active: { name: string; [SESSION_ID_FIELD]: string } | undefined
+  const remembered = new Map<string, object>()
   const context = {
+    storage: {
+      memory: (key: string, options: { initial: object }) => {
+        const value = remembered.get(key) ?? options.initial
+        remembered.set(key, value)
+        return [value, (mutation: (draft: object) => void) => mutation(value)]
+      },
+    },
     keymap: {
       layer: (factory: () => { commands: Array<{ id: string; run: () => void }> }) => {
         for (const command of factory().commands) {
@@ -209,12 +218,13 @@ function panelHost(opens: boolean) {
     },
     ui: {
       slot: () => noop,
+      router: { current: () => ({ type: "session", [SESSION_ID_FIELD]: "first" }) },
       panel: {
         current: () => active,
         open: (name: string) => {
           events.push(`open ${name}`)
           if (opens) {
-            active = { name }
+            active = { name, [SESSION_ID_FIELD]: "first" }
           }
           return opens
         },

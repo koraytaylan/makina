@@ -7,10 +7,11 @@ import { afterEach, expect, mock, test } from "bun:test"
 import { MouseButton } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { FactoryProgress } from "../src/opencode/factoryProgressView.tsx"
 import { RUN_PANEL_NAME } from "../src/opencode/runPanel.ts"
 import { pollUntil } from "./timing.ts"
-import { footerHarness, INITIAL_PROGRESS } from "./tuiProgressFixture.ts"
+import { FOOTER_SESSION, footerHarness, INITIAL_PROGRESS } from "./tuiProgressFixture.ts"
 
 let setup: TestRendererSetup | undefined
 
@@ -27,10 +28,12 @@ const OPEN_MARKER = "\u25be panel"
 const CLOSED_MARKER = "\u25b8 panel"
 const BAR_CELL = { x: 4, y: 0 }
 
+const SUBAGENT_SESSION = "subagent"
+
 /** Render the footer for one session and let its first poll land. */
 async function mountFooter(harness: ReturnType<typeof footerHarness>): Promise<TestRendererSetup> {
   setup = await testRender(
-    () => <FactoryProgress context={harness.context} sessionId="first" />,
+    () => <FactoryProgress context={harness.context} sessionId={FOOTER_SESSION} />,
     FRAME_SIZE,
   )
   await setup.renderOnce()
@@ -111,4 +114,68 @@ test("only a left click toggles the panel", async () => {
   await renderer.renderOnce()
   expect(harness.panel.closes).toBe(0)
   expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+})
+
+/** Drill into a subagent's session and back, remounting the footer as the host does per session. */
+async function leaveAndReturn(harness: ReturnType<typeof footerHarness>): Promise<void> {
+  harness.panel.navigate(SUBAGENT_SESSION)
+  await setup?.renderOnce()
+  await setup?.dispose()
+  harness.panel.navigate(FOOTER_SESSION)
+  await mountFooter(harness)
+}
+
+test("the host closing the panel on leaving the session does not stop it opening again on return", async () => {
+  const harness = footerHarness()
+  await mountFooter(harness)
+  harness.panel.navigate(SUBAGENT_SESSION)
+  expect(harness.panel.active).toBeUndefined()
+  await leaveAndReturn(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME])
+  expect(harness.panel.active).toEqual({ name: RUN_PANEL_NAME, [SESSION_ID_FIELD]: FOOTER_SESSION })
+  expect(await pollUntil(() => harness.focused.length > 1, FOCUS_POLL)).toBe(true)
+})
+
+test("a panel closed from the footer bar stays closed after leaving the session and returning", async () => {
+  const harness = footerHarness()
+  const renderer = await mountFooter(harness)
+  await renderer.mockMouse.click(BAR_CELL.x, BAR_CELL.y)
+  await renderer.renderOnce()
+  await leaveAndReturn(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  expect(harness.panel.active).toBeUndefined()
+})
+
+test("a panel the host closed while its session was shown stays closed after leaving and returning", async () => {
+  const harness = footerHarness()
+  await mountFooter(harness)
+  harness.panel.closeInHost()
+  await setup?.renderOnce()
+  await leaveAndReturn(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  expect(harness.panel.active).toBeUndefined()
+})
+
+test("a run that is no longer live does not reopen the panel on return", async () => {
+  const harness = footerHarness()
+  await mountFooter(harness)
+  harness.load.mockResolvedValue({ ...INITIAL_PROGRESS, phase: "landed", completed: 8 })
+  await leaveAndReturn(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  expect(harness.panel.active).toBeUndefined()
+})
+
+test("another panel opened while away is never replaced on return", async () => {
+  const harness = footerHarness()
+  await mountFooter(harness)
+  harness.panel.navigate(SUBAGENT_SESSION)
+  await setup?.dispose()
+  harness.panel.active = { name: "makina-dashboard", [SESSION_ID_FIELD]: FOOTER_SESSION }
+  harness.panel.navigate(FOOTER_SESSION)
+  await mountFooter(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
+  expect(harness.panel.active).toEqual({
+    name: "makina-dashboard",
+    [SESSION_ID_FIELD]: FOOTER_SESSION,
+  })
 })

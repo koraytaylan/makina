@@ -1,25 +1,46 @@
 import { spyOn } from "bun:test"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createSignal } from "solid-js"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import type { FactoryProgressSnapshot } from "../src/factoryProgress.ts"
 
 const progressModule = await import("../src/factoryProgress.ts")
 const dashboardModule = await import("../src/dashboard.ts")
 
+interface ActivePanel {
+  name: string
+  [SESSION_ID_FIELD]?: string
+}
+
 /**
- * The host surfaces the footer reaches for the run panel: a reactive panel slot, as the
- * host's is, the focus commands dispatched, and the memory storage the footer remembers in.
+ * The host surfaces the footer reaches for the run panel: a reactive panel slot and route, as
+ * the host's are, the focus commands dispatched, and the memory storage the footer remembers
+ * in. Like the host, `navigate` closes a panel that belongs to the session it leaves.
  */
 function panelHost() {
-  const [active, setActive] = createSignal<{ name: string } | undefined>()
+  const [active, setActive] = createSignal<ActivePanel | undefined>()
+  const [route, setRoute] = createSignal<{ type: "session"; [SESSION_ID_FIELD]: string }>({
+    type: "session",
+    [SESSION_ID_FIELD]: FOOTER_SESSION,
+  })
   const panel = {
     opens: [] as string[],
     closes: 0,
     get active() {
       return active()
     },
-    set active(value: { name: string } | undefined) {
+    set active(value: ActivePanel | undefined) {
       setActive(value)
+    },
+    navigate(sessionId: string) {
+      setRoute({ type: "session", [SESSION_ID_FIELD]: sessionId })
+      const panelSession = active()?.[SESSION_ID_FIELD]
+      if (panelSession !== undefined && panelSession !== sessionId) {
+        setActive(undefined)
+      }
+    },
+    closeInHost() {
+      setActive(undefined)
     },
   }
   const focused: string[] = []
@@ -34,11 +55,12 @@ function panelHost() {
       },
     },
     ui: {
+      router: { current: route },
       panel: {
         current: () => active(),
         open: (name: string) => {
           panel.opens.push(name)
-          setActive({ name })
+          setActive({ name, [SESSION_ID_FIELD]: route()[SESSION_ID_FIELD] })
           return true
         },
         close: () => {
@@ -51,6 +73,9 @@ function panelHost() {
   }
   return { panel, focused, host }
 }
+
+/** The session the footer harness shows until a test navigates elsewhere. */
+export const FOOTER_SESSION = "first"
 
 export const INITIAL_PROGRESS: FactoryProgressSnapshot = {
   slug: "0001-progress",

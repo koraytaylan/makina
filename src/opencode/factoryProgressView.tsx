@@ -13,7 +13,13 @@ import {
 } from "../factoryProgress.ts"
 import { ignoreRejection } from "../noop.ts"
 import { formatRemaining } from "../progress.ts"
-import { openRunPanelForLiveRun, runPanelIsOpen, toggleRunPanel } from "./runPanel.ts"
+import {
+  forgetRunPanelClosedInSession,
+  openRunPanelForLiveRun,
+  restoreRunPanel,
+  runPanelIsOpen,
+  toggleRunPanel,
+} from "./runPanel.ts"
 import { invokingLocation } from "./tuiCommand.ts"
 
 const REFRESH_INTERVAL_MS = 1000
@@ -115,12 +121,30 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const progress = useFactoryProgress(props)
 
   // A run's first live poll opens the wide run panel; what follows is the person's to toggle.
+  // A session shown again after the host closed the panel on leaving it gets it back first.
+  let restoredFor: string | undefined
   createEffect(() => {
     const run = progress()
-    if (run) {
-      untrack(() => openRunPanelForLiveRun(props.context, run))
+    const { sessionId } = props
+    if (run && sessionId) {
+      untrack(() => {
+        if (restoredFor !== sessionId) {
+          restoredFor = sessionId
+          restoreRunPanel(props.context, sessionId, run)
+        }
+        openRunPanelForLiveRun(props.context, sessionId, run)
+      })
     }
   })
+
+  createEffect((wasOpen: boolean) => {
+    const open = runPanelIsOpen(props.context)
+    const { sessionId } = props
+    if (wasOpen && !open && sessionId) {
+      untrack(() => forgetRunPanelClosedInSession(props.context, sessionId))
+    }
+    return open
+  }, false)
 
   return (
     <Show when={progress()}>

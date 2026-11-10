@@ -7,6 +7,7 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { LIVE_RUN_STATES } from "../dashboardRun.ts"
 import type { RunState } from "../dashboardTypes.ts"
+import { SESSION_ID_FIELD } from "../externalKeys.ts"
 
 /** The name the run view's session panel is opened and matched by. */
 const RUN_PANEL_NAME = "makina.run"
@@ -17,12 +18,42 @@ const SESSION_PANE_FOCUS_COMMAND = "pane.focus.left"
 /** Where the runs whose panel was already opened are remembered until the TUI exits. */
 const OPENED_RUNS_STORAGE_KEY = "makina.run.panel.opened-runs"
 
+/** Where the sessions whose person wants the run panel open are remembered until the TUI exits. */
+const KEPT_SESSIONS_STORAGE_KEY = "makina.run.panel.kept-sessions"
+
 /** The delay that lets the host finish mounting a panel before focus is handed back. */
 const NEXT_TICK_MS = 0
 
 /** Whether the run panel is the plugin's open panel. Reactive when read in a Solid computation. */
 function runPanelIsOpen(context: TuiContext): boolean {
   return context.ui.panel.current()?.name === RUN_PANEL_NAME
+}
+
+/** The session the TUI is showing, when it is showing one. */
+function routeSessionId(context: TuiContext): string | undefined {
+  const route = context.ui.router.current()
+  if (route.type === "session") {
+    return route[SESSION_ID_FIELD]
+  }
+  return undefined
+}
+
+/** Remember, or forget, that the person wants the run panel open in a session. */
+function keepRunPanel(context: TuiContext, sessionId: string, kept: boolean): void {
+  const [sessions, updateSessions] = context.storage.memory<{ ids: string[] }>(
+    KEPT_SESSIONS_STORAGE_KEY,
+    { initial: { ids: [] } },
+  )
+  if (sessions.ids.includes(sessionId) === kept) {
+    return
+  }
+  updateSessions((draft) => {
+    if (kept) {
+      draft.ids.push(sessionId)
+    } else {
+      draft.ids = draft.ids.filter((id) => id !== sessionId)
+    }
+  })
 }
 
 /**
@@ -34,6 +65,10 @@ function openRunPanel(context: TuiContext): boolean {
   if (!context.ui.panel.open(RUN_PANEL_NAME)) {
     return false
   }
+  const sessionId = routeSessionId(context)
+  if (sessionId !== undefined) {
+    keepRunPanel(context, sessionId, true)
+  }
   setTimeout(() => context.keymap.dispatch(SESSION_PANE_FOCUS_COMMAND), NEXT_TICK_MS)
   return true
 }
@@ -41,6 +76,10 @@ function openRunPanel(context: TuiContext): boolean {
 /** Open the run panel, or close it when it is already the open one; a refusal is toasted. */
 function toggleRunPanel(context: TuiContext): void {
   if (runPanelIsOpen(context)) {
+    const sessionId = context.ui.panel.current()?.[SESSION_ID_FIELD]
+    if (sessionId !== undefined) {
+      keepRunPanel(context, sessionId, false)
+    }
     context.ui.panel.close()
     return
   }
@@ -62,6 +101,7 @@ function toggleRunPanel(context: TuiContext): void {
  */
 function openRunPanelForLiveRun(
   context: TuiContext,
+  sessionId: string,
   run: { readonly slug: string; readonly phase: RunState },
 ): void {
   const [opened, updateOpened] = context.storage.memory<{ slugs: string[] }>(
@@ -70,6 +110,7 @@ function openRunPanelForLiveRun(
   )
   const offered = opened.slugs.includes(run.slug)
   if (!LIVE_RUN_STATES.has(run.phase)) {
+    keepRunPanel(context, sessionId, false)
     if (offered) {
       updateOpened((draft) => {
         draft.slugs = draft.slugs.filter((slug) => slug !== run.slug)
@@ -88,4 +129,47 @@ function openRunPanelForLiveRun(
   }
 }
 
-export { openRunPanel, openRunPanelForLiveRun, RUN_PANEL_NAME, runPanelIsOpen, toggleRunPanel }
+/**
+ * Open the run panel again when a session is shown again with its run live. The host closes
+ * any open panel the moment the TUI leaves the panel's session, such as into a subagent's
+ * session, and offering the panel once per run would leave it closed on the way back. Only a
+ * session whose person left the panel open is restored, and never over another open panel.
+ */
+function restoreRunPanel(
+  context: TuiContext,
+  sessionId: string,
+  run: { readonly phase: RunState },
+): void {
+  const [sessions] = context.storage.memory<{ ids: string[] }>(KEPT_SESSIONS_STORAGE_KEY, {
+    initial: { ids: [] },
+  })
+  if (
+    LIVE_RUN_STATES.has(run.phase) &&
+    sessions.ids.includes(sessionId) &&
+    routeSessionId(context) === sessionId &&
+    context.ui.panel.current() === undefined
+  ) {
+    openRunPanel(context)
+  }
+}
+
+/**
+ * Record that the run panel closed while its session was still shown, which only the person
+ * does (the host's close or sidebar toggle, or the footer bar), so the panel stays closed when
+ * the session is shown again. A close after the TUI left the session is the host's own.
+ */
+function forgetRunPanelClosedInSession(context: TuiContext, sessionId: string): void {
+  if (routeSessionId(context) === sessionId) {
+    keepRunPanel(context, sessionId, false)
+  }
+}
+
+export {
+  forgetRunPanelClosedInSession,
+  openRunPanel,
+  openRunPanelForLiveRun,
+  RUN_PANEL_NAME,
+  restoreRunPanel,
+  runPanelIsOpen,
+  toggleRunPanel,
+}
