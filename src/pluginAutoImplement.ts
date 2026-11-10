@@ -14,7 +14,7 @@ import { runDependencies } from "./pluginAdmission.ts"
 import type { ImplementDependencies, MakinaToolResult } from "./pluginContract.ts"
 import { startImplementationRun } from "./pluginImplementTool.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
-import { notifier } from "./sessionActivity.ts"
+import { type Notifier, notifier } from "./sessionActivity.ts"
 
 /** One plan auto mode runs: the run it resumes, or the plan it starts. */
 interface AutoTarget {
@@ -119,7 +119,7 @@ async function runAutoMode(
       .catch((error: unknown) =>
         log(`makina auto mode could not announce ${target.slug}: ${errorMessage(error)}`),
       )
-    await runAutoTarget(dependencies, input, target)
+    await runAutoTarget(dependencies, input, target, notify)
     return REPEAT
   })
   const remaining = await unfinishedPlans(input.root).catch((error: unknown) => {
@@ -135,13 +135,14 @@ async function runAutoMode(
 
 /**
  * Run one plan of auto mode: it resumes the plan's own run or starts it, and waits for the
- * run to settle. A refused or failed start leaves the plan unfinished, and the mode
- * continues with the next plan.
+ * run to settle. A refused or failed start leaves the plan unfinished, is reported to the
+ * conversation with its cause, and the mode continues with the next plan.
  */
 async function runAutoTarget(
   dependencies: ImplementDependencies,
   input: { readonly sessionId: string; readonly root: string },
   target: AutoTarget,
+  notify: Notifier,
 ): Promise<void> {
   const { api, lifetime, log, toolCalling, drivesStages, onTaskStage } = dependencies
   try {
@@ -162,13 +163,31 @@ async function runAutoTarget(
       signal: lifetime.signal,
     })
     if (start.result.started !== true) {
-      log(`makina auto mode could not start ${target.slug}: ${start.result.content}`)
+      await reportUnstarted(dependencies, notify, target, start.result.content)
       return
     }
     await start.settled
   } catch (error) {
-    log(`makina auto mode could not start ${target.slug}: ${errorMessage(error)}`)
+    await reportUnstarted(dependencies, notify, target, errorMessage(error))
   }
+}
+
+/** Log and tell the conversation why auto mode could not start a plan, so a refusal is never silent. */
+async function reportUnstarted(
+  dependencies: ImplementDependencies,
+  notify: Notifier,
+  target: AutoTarget,
+  cause: string,
+): Promise<void> {
+  const reason = `could not start ${target.slug}: ${cause}`
+  dependencies.log(`makina auto mode ${reason}`)
+  await notify
+    .notice(`Makina auto mode ${reason}`)
+    .catch((error: unknown) =>
+      dependencies.log(
+        `makina auto mode could not report ${target.slug}'s refusal: ${errorMessage(error)}`,
+      ),
+    )
 }
 
 /** The notice of the plan auto mode runs next. */

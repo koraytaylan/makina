@@ -295,7 +295,7 @@ async function taskSessionTitle(
   }
 }
 
-export type { FramedKind, ProgressUpdate }
+export type { FramedKind, Notifier, ProgressUpdate }
 export {
   admitSessionPrompt,
   forwardActivityWarnings,

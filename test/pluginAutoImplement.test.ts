@@ -115,6 +115,30 @@ test("auto mode names a plan it could not start as still unfinished", async () =
   )
 })
 
+test("auto mode tells the conversation why a plan could not start when its model is unavailable", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  const { command: implement } = await command(api, false)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  const refusal = await api.waitForNoticeContaining("could not start")
+  expect(String(refusal.description)).toContain(
+    `Makina auto mode could not start ${FIRST_SLUG}: Makina factory refused to start: `,
+  )
+  expect(String(refusal.description)).toContain(
+    "is unavailable; select an available main-chat model or",
+  )
+  const finished = await api.waitForNoticeContaining("Makina auto mode finished")
+  expect(String(finished.description)).toBe(
+    `Makina auto mode finished: 1 plan attempted; these are still unfinished: ${FIRST_SLUG}.`,
+  )
+  expect(api.children).toEqual([])
+  expect(api.reports).toEqual([])
+})
+
 test("a bare implement with no plan left to run refuses and starts nothing", async () => {
   await repository()
   await writeFile(
