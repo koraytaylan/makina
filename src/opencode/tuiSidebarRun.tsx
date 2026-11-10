@@ -3,39 +3,24 @@
  * `sidebar.content` slot it lists the live runs' tasks the way the second host's dashboard
  * pane draws them, and renders only while at least one run may be live, so at rest the
  * host's sidebar is untouched. The host fixes that sidebar at a narrow width no plugin can
- * change, so the same view is also offered as a `session.panel`, which the host opens at
- * half the terminal and lets the person drag wider. The view measures itself, so it fits
- * either. The host's own sidebar toggle shows and hides the sidebar; the plugin adds no key
- * of its own, so no plain letter is stolen from the prompt editor.
+ * change, so the same view is also a `session.panel`, which the host opens at half the
+ * terminal and lets the person drag wider. The panel opens by itself when a run goes live
+ * and the footer's progress bar toggles it (`./runPanel.ts`); while it is open the host
+ * shows it in place of the sidebar. The view measures itself, so it fits either. The
+ * host's own sidebar toggle shows and hides the sidebar; the plugin adds no key of its
+ * own, so no plain letter is stolen from the prompt editor.
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { createComponent, Show } from "solid-js"
+import { RUN_PANEL_NAME, toggleRunPanel } from "./runPanel.ts"
 import { RunSidebarView } from "./tuiSidebarView.tsx"
 
 /** The host's own sidebar-toggle command, which the plugin's key dispatches. */
 const SESSION_SIDEBAR_TOGGLE_COMMAND = "session.sidebar.toggle"
 
-/** The name the run view's session panel is opened and matched by. */
-const RUN_PANEL_NAME = "makina.run"
-
 /** What the panel says while no run may be live, since an empty panel would look broken. */
 const RUN_PANEL_REST_MESSAGE = "No Makina run is live."
-
-/** Open the run panel, or close it when it is already the open one. */
-function toggleRunPanel(context: TuiContext): void {
-  if (context.ui.panel.current()?.name === RUN_PANEL_NAME) {
-    context.ui.panel.close()
-    return
-  }
-  if (!context.ui.panel.open(RUN_PANEL_NAME)) {
-    context.ui.toast.show({
-      title: "Could not open the Makina run panel",
-      message: "The session panel is only available inside a session.",
-      variant: "warning",
-    })
-  }
-}
 
 /** Register the run sidebar slot, the run panel and their keymap commands; returns the cleanups. */
 export function registerRunSidebar(context: TuiContext): () => void {

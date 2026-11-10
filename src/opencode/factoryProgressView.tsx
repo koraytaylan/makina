@@ -1,6 +1,6 @@
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import type { RGBA } from "@opentui/core"
-import { createEffect, createSignal, onCleanup, Show } from "solid-js"
+import { MouseButton, type MouseEvent, type RGBA } from "@opentui/core"
+import { createEffect, createSignal, onCleanup, Show, untrack } from "solid-js"
 import { checkoutRoot } from "../dashboard.ts"
 import { LIVE_RUN_STATES, REASON_RUN_STATES } from "../dashboardRun.ts"
 import { metricsLabel } from "../dashboardTaskStatus.ts"
@@ -13,6 +13,7 @@ import {
 } from "../factoryProgress.ts"
 import { ignoreRejection } from "../noop.ts"
 import { formatRemaining } from "../progress.ts"
+import { openRunPanelForLiveRun, runPanelIsOpen, toggleRunPanel } from "./runPanel.ts"
 import { invokingLocation } from "./tuiCommand.ts"
 
 const REFRESH_INTERVAL_MS = 1000
@@ -31,6 +32,7 @@ interface ProgressPalette {
   error: Color
   warning: Color
   success: Color
+  muted?: Color
 }
 
 /**
@@ -56,7 +58,7 @@ function progressColor(
 }
 
 /** Poll local session-owned state without letting overlapping or obsolete reads replace the display. */
-function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
+function useFactoryProgress(props: { context: TuiContext; sessionId?: string }) {
   const [progress, setProgress] = createSignal<FactoryProgressSnapshot>()
 
   createEffect(() => {
@@ -105,6 +107,20 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
       clearInterval(timer)
     })
   })
+  return progress
+}
+
+/** The footer's progress bar for a session's run, which opens the wide run panel on the run's first live poll. */
+function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
+  const progress = useFactoryProgress(props)
+
+  // A run's first live poll opens the wide run panel; what follows is the person's to toggle.
+  createEffect(() => {
+    const run = progress()
+    if (run) {
+      untrack(() => openRunPanelForLiveRun(props.context, run))
+    }
+  })
 
   return (
     <Show when={progress()}>
@@ -116,7 +132,10 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
             error: props.context.theme.text.feedback.error.base,
             warning: props.context.theme.text.feedback.warning.base,
             success: props.context.theme.text.feedback.success.base,
+            muted: props.context.theme.text.muted,
           }}
+          panelOpen={runPanelIsOpen(props.context)}
+          onTogglePanel={() => toggleRunPanel(props.context)}
         />
       )}
     </Show>
@@ -124,21 +143,52 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
 }
 
 /**
- * Render current progress with a lifecycle label for stop and terminal states,
- * colored by phase.
+ * Render current progress with a lifecycle label for stop and terminal states, colored by
+ * phase. With `onTogglePanel` the bar is clickable and ends in a marker for the run panel
+ * it toggles: `▾` while the panel is open, `▸` while it is closed.
  */
 function TaskProgressBar(props: {
   progress: FactoryProgressSnapshot
   accent: Color
   palette: ProgressPalette
+  panelOpen?: boolean
+  onTogglePanel?: () => void
 }) {
   return (
-    <box paddingX={1}>
+    <box flexDirection="row" paddingX={1} {...leftClickProps(props.onTogglePanel)}>
       <text fg={progressColor(props.progress, props.accent, props.palette)}>
         {progressLabel(props.progress)}
       </text>
+      <Show when={props.onTogglePanel}>
+        <text fg={props.palette.muted}>{panelMarker(props.panelOpen === true)}</text>
+      </Show>
     </box>
   )
+}
+
+/**
+ * The props that run `onClick` on a left press of a `<box>`. They are spread onto the box
+ * because the lint's `a11y` rule reads a handler on a lowercase tag as a DOM element, which
+ * a terminal box is not.
+ */
+function leftClickProps(onClick: (() => void) | undefined): {
+  onMouseDown: (event: MouseEvent) => void
+} {
+  return {
+    onMouseDown: (event) => {
+      if (event.button === MouseButton.LEFT) {
+        onClick?.()
+      }
+    },
+  }
+}
+
+/** The marker after the bar's label: open panel `▾`, closed panel `▸`. */
+function panelMarker(open: boolean): string {
+  if (open) {
+    return " ▾ panel"
+  }
+  return " ▸ panel"
 }
 
 function progressLabel(progress: FactoryProgressSnapshot): string {

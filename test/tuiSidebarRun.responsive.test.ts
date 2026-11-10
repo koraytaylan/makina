@@ -17,6 +17,7 @@ import { formatDuration } from "../src/progress.ts"
 import { formatTokenTotal } from "../src/tokenUsage.ts"
 import { editRunCheckpoint, useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
+import { pollUntil } from "./timing.ts"
 import { sidebarClaim, sidebarContext, waitForFrame } from "./tuiSidebarFixture.ts"
 
 const scratch = scratchDirectories("makina-sidebar-fit-")
@@ -46,6 +47,8 @@ const TRACK = "\u2501\u2501 \u2501\u2501 \u2500\u2500 \u2500\u2500 \u2500\u2500 
 const SIGMA = "\u03a3"
 
 const ELLIPSIS = "\u2026"
+
+const FOCUS_POLL = { attempts: 50, intervalMs: 5 }
 
 const MAX_SETTLE_FRAMES = 200
 
@@ -202,6 +205,7 @@ function panelHost(opens: boolean) {
         }
         return noop
       },
+      dispatch: (id: string) => events.push(`dispatch ${id}`),
     },
     ui: {
       slot: () => noop,
@@ -226,11 +230,14 @@ function panelHost(opens: boolean) {
   return { events, run: () => commands.get("makina.run.panel")?.() }
 }
 
-test("the run panel command opens the panel and closes it when it is the open one", () => {
+test("the run panel command opens the panel, hands focus back to the prompt, and closes it when it is the open one", async () => {
   const host = panelHost(true)
   host.run()
   host.run()
-  expect(host.events).toEqual(["open makina.run", "close"])
+  expect(await pollUntil(() => host.events.includes("dispatch pane.focus.left"), FOCUS_POLL)).toBe(
+    true,
+  )
+  expect(host.events).toEqual(["open makina.run", "close", "dispatch pane.focus.left"])
 })
 
 test("the run panel command tells the person when the host cannot open a panel", () => {
