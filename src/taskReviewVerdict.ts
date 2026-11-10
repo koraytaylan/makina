@@ -10,7 +10,7 @@ import type { TaskRunContext } from "./factoryTypes.ts"
 import { verdictRetryPacket } from "./promptsIntegration.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { roleMilestone } from "./sessionActivity.ts"
-import { scopeReceiptInstructions } from "./taskReviewScopes.ts"
+import type { ScopeReceipt } from "./taskReviewScopes.ts"
 import { taskTurnOptions } from "./taskRunState.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import { TransientError } from "./transientError.ts"
@@ -79,24 +79,28 @@ function reviewStageDetail({ deps, tstate }: TaskRunContext) {
 }
 
 /** The format-correction packet a scope's reviewer gets when its reply is not a verdict. */
-function scopeRetryPacket(scopeId: string | undefined): string {
-  if (scopeId === undefined) {
+function scopeRetryPacket(instruction?: string): string {
+  if (instruction === undefined) {
     return verdictRetryPacket()
   }
-  return `${verdictRetryPacket()}\n\n${scopeReceiptInstructions(scopeId)}`
+  return `${verdictRetryPacket()}\n\n${instruction}`
 }
 
-/** One reviewer's verdict for the scope it judged, with one format correction. */
+/**
+ * One reviewer's verdict for the scope it judged, with one format correction. The scope's receipt
+ * rule decides whether the reply names that scope, and its instruction is repeated with the
+ * correction so a reviewer that named another scope is told which name to copy.
+ */
 function taskReviewVerdict(
   context: TaskRunContext,
   sessionId: string,
   packet: string,
-  scopeId?: string,
+  scope?: { receipt: ScopeReceipt; instruction: string },
 ) {
   const { deps, task } = context
   return promptVerdictWithFormatRetry(deps.api, sessionId, {
     packet,
-    retryPacket: scopeRetryPacket(scopeId),
+    retryPacket: scopeRetryPacket(scope?.instruction),
     options: taskTurnOptions(deps),
     // A scoped verdict that does not name its scope is not a verdict for it: the host can then
     // never match the reply to the scope it judged.
@@ -105,7 +109,7 @@ function taskReviewVerdict(
       if (!record) {
         return null
       }
-      if (scopeId !== undefined && record.raw[REVIEW_ID_KEY] !== scopeId) {
+      if (scope !== undefined && !scope.receipt.matches(record.raw[REVIEW_ID_KEY])) {
         return null
       }
       return record.verdict

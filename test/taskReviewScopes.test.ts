@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test"
 import {
   aggregateScopeFindings,
+  CROSS_CUTTING_SCOPE_ID,
   changedRows,
   scopeDescription,
+  scopeReceipt,
   scopeReceiptInstructions,
   taskReviewScopes,
 } from "../src/taskReviewScopes.ts"
@@ -80,4 +82,26 @@ test("the same class reported by two scopes is one class with both its notes", (
 
 test("a scope's receipt names the scope it judged", () => {
   expect(scopeReceiptInstructions("S2")).toContain('"review_id": "S2"')
+})
+
+test("a range scope's receipt accepts only that scope's name", () => {
+  const receipt = scopeReceipt({ id: "S2", ranges: [], material: [] }, ["S1", "S2"])
+  expect(receipt.matches("S2")).toBe(true)
+  // The same id in another spelling is the same scope.
+  expect(receipt.matches(" s-2 ")).toBe(true)
+  expect(receipt.matches("S1")).toBe(false)
+  expect(receipt.matches(undefined)).toBe(false)
+})
+
+test("the cross-cutting scope's receipt accepts any name but a narrower range", () => {
+  const receipt = scopeReceipt(
+    { id: CROSS_CUTTING_SCOPE_ID, ranges: [], material: [], crossCutting: true },
+    ["S1", "S2"],
+  )
+  // The reviewer held the whole change, so its verdict is the cross-cutting judgement.
+  expect(receipt.matches(CROSS_CUTTING_SCOPE_ID)).toBe(true)
+  expect(receipt.matches("spans-scopes")).toBe(true)
+  expect(receipt.matches(undefined)).toBe(true)
+  // A receipt naming a range says it judged that range instead.
+  expect(receipt.matches("S1")).toBe(false)
 })

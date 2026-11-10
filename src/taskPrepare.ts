@@ -256,6 +256,7 @@ async function claimTask(context: TaskRunContext): Promise<void> {
   tstate.gateCorrections = 0
   tstate.failureReason = undefined
   tstate.reviewAttempts = 0
+  tstate.reviewRecoveries = 0
   tstate.mergeAttempts = 0
   tstate.transientRetries = 0
   tstate.developerFailureCount = 0

@@ -39,7 +39,13 @@ interface ScopeRange {
 }
 
 /** The scope that judges what spans scopes: a behaviour stated in two places, a contradiction. */
-const CROSS_CUTTING_SCOPE_ID = "X"
+const CROSS_CUTTING_SCOPE_ID = "cross-cutting"
+
+/** The receipt a scope's reply must carry for the host to match it to that scope. */
+interface ScopeReceipt {
+  /** Whether the reply's `review_id` names the scope it judged. */
+  matches: (reviewId: unknown) => boolean
+}
 
 /** The `@@` header of a unified diff hunk: the old and new ranges it covers. */
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/u
@@ -155,20 +161,70 @@ function aggregateScopeFindings(perScope: readonly (readonly Finding[])[]): Find
 }
 
 /**
- * The receipt rule for one scope's verdict: it names the scope it judged, so a verdict the host
- * cannot match to a scope never counts as that scope's coverage.
+ * The receipt rule for one range scope's verdict: it names the scope it judged, so a verdict the
+ * host cannot match to a scope never counts as that scope's coverage.
  */
 function scopeReceiptInstructions(id: string): string {
-  return `Your reply must name the scope you judged: include "${REVIEW_ID_KEY}": ${JSON.stringify(id)} beside "verdict" and "findings" in the same JSON object. A reply that names another scope, or names none, does not count as this scope's review.`
+  return `Your reply must name the scope you judged: include "${REVIEW_ID_KEY}": ${JSON.stringify(id)} beside "verdict" and "findings" in the same JSON object, copied exactly as written here. A reply that names another scope, or names none, does not count as this scope's review.`
 }
 
-export type { TaskReviewScope }
+/**
+ * The receipt rule for the cross-cutting scope's verdict: it names the whole-change scope it
+ * judged. Its reply counts as that judgement whatever it names, because the reviewer held the
+ * whole change; only a receipt naming a narrower range scope says it judged that range instead.
+ */
+function crossCuttingReceiptInstructions(id: string): string {
+  return `Your reply must name the scope you judged: include "${REVIEW_ID_KEY}": ${JSON.stringify(id)} beside "verdict" and "findings" in the same JSON object, copied exactly as written here. You judged the whole change, so any other name still counts as your review.`
+}
+
+/**
+ * A receipt token compared without case or separators, so "S1", "s-1" and "S_1" are one scope and
+ * a reviewer that reformats the id it was given still names the scope it judged.
+ */
+function receiptKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/gu, "")
+}
+
+/**
+ * The receipt rule of one scope of a round. A range scope's reply must name that scope, so the
+ * host can never match a reply to a range it did not judge. The cross-cutting scope held the whole
+ * change, so its reply is that judgement unless it names a narrower range scope, which says it
+ * judged that range instead.
+ */
+function scopeReceipt(scope: TaskReviewScope, rangeScopeIds: readonly string[]): ScopeReceipt {
+  if (scope.crossCutting === true) {
+    const narrower = new Set(rangeScopeIds.map(receiptKey))
+    return {
+      matches: (reviewId) => !(typeof reviewId === "string" && narrower.has(receiptKey(reviewId))),
+    }
+  }
+  const id = receiptKey(scope.id)
+  return {
+    matches: (reviewId) => typeof reviewId === "string" && receiptKey(reviewId) === id,
+  }
+}
+
+/**
+ * The receipt instruction of one scope: how its reviewer must name the scope it judged. The packet
+ * carries it and the format correction repeats it, so both name the scope the same way.
+ */
+function scopeReceiptInstruction(id: string, crossCutting?: boolean): string {
+  if (crossCutting === true) {
+    return crossCuttingReceiptInstructions(id)
+  }
+  return scopeReceiptInstructions(id)
+}
+
+export type { ScopeReceipt, TaskReviewScope }
 export {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
   changedRows,
+  crossCuttingReceiptInstructions,
   MAX_SCOPE_CHANGED_LINES,
   scopeDescription,
+  scopeReceipt,
+  scopeReceiptInstruction,
   scopeReceiptInstructions,
   taskReviewScopes,
 }

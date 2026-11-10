@@ -16,7 +16,7 @@ import {
 import { instructionBlock } from "./promptsInstructions.ts"
 import { architectExecutionRules, reviewExecutionRules } from "./promptsRules.ts"
 import { DEFECT_CLASS_RULE } from "./taskReviewLedger.ts"
-import { scopeReceiptInstructions } from "./taskReviewScopes.ts"
+import { scopeReceiptInstruction } from "./taskReviewScopes.ts"
 import type { Finding, ToolCalling } from "./types.ts"
 
 /** The bounded scope one task reviewer judges: its files, its ranges and its changed lines. */
@@ -135,7 +135,7 @@ ${input.diff}
 \`\`\``
     scopeNote = `# Your scope: what spans scopes
 Judge only the defects that no single range can show: a behaviour stated in two places that gives differing accounts, a claim in one place contradicted by another, and a rule the change breaks across the whole change. Every other defect belongs to the range that holds it, and another reviewer judges that range; do not report it here.`
-    receipt = `\n${scopeReceiptInstructions(scope.id)}`
+    receipt = `\n${scopeReceiptInstruction(scope.id, scope.crossCutting)}`
   } else {
     material = `# Changed lines in your scope
 ${scope.description}. Read those ranges of the files in your checkout for their context; the rows below are the lines the task changed in them.
@@ -145,7 +145,7 @@ ${scope.material}
 \`\`\``
     scopeNote = `# Your scope: ${scope.description}
 Judge these ranges exhaustively: report every site in them that breaks the contract, each as one finding per defect class with every site of that class in your scope listed in its note. Do not report a defect outside your scope; another reviewer judges it, and a defect that spans scopes belongs to the cross-cutting scope.`
-    receipt = `\n${scopeReceiptInstructions(scope.id)}`
+    receipt = `\n${scopeReceiptInstruction(scope.id)}`
   }
   return `You are the factory reviewer for one task packet, running as an isolated subagent. Judge, do not build: you cannot modify the working tree (edit is denied), and raw shell is denied; read/search and request named ${verify} checks only. Your working directory is the task worktree: ${input.root}.
 

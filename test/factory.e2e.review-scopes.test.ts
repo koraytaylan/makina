@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
+import { CROSS_CUTTING_SCOPE_ID } from "../src/taskReviewScopes.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
@@ -94,7 +95,7 @@ async function runScopedReview(): Promise<{ h: Awaited<ReturnType<typeof harness
       seen.scopes.push(scope)
       // The first round rejects every scope; the round after the fix accepts.
       const firstRound = seen.scopes.filter((id) => id === "S1").length === 1
-      if (!firstRound || scope === "X") {
+      if (!firstRound || scope === CROSS_CUTTING_SCOPE_ID) {
         return verdictReply("ACCEPT", [], undefined, scope)
       }
       return verdictReply("REJECT", [scopeFinding(scope)], undefined, scope)
@@ -111,11 +112,11 @@ test(
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     // The change was judged in more than one scope, each by its own reviewer.
     expect(seen.scopes.length).toBeGreaterThan(2)
-    expect(seen.scopes.at(-1)).toBe("X")
+    expect(seen.scopes.at(-1)).toBe(CROSS_CUTTING_SCOPE_ID)
     // Every scope's defect class reached the fixer together, not one scope per round.
     const checklist = seen.fixes.find((prompt) => prompt.includes("scope S1 has a defect"))
     expect(checklist).toBeDefined()
-    for (const scope of seen.scopes.filter((id) => id !== "X")) {
+    for (const scope of seen.scopes.filter((id) => id !== CROSS_CUTTING_SCOPE_ID)) {
       expect(checklist).toContain(`scope ${scope} has a defect`)
     }
     const saved = await loadCheckpoint(h.root, PLAN_SLUG)

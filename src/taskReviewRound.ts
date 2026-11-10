@@ -12,11 +12,14 @@ import type { TaskRunContext } from "./factoryTypes.ts"
 import { diffOmittingLockfiles } from "./gitMerge.ts"
 import { taskChecks } from "./planChecks.ts"
 import { taskReviewPacket, taskScopePacket } from "./promptsIntegration.ts"
-import { forEachSequentially } from "./sequential.ts"
+import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
 import {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
+  type ScopeReceipt,
   scopeDescription,
+  scopeReceipt,
+  scopeReceiptInstruction,
   type TaskReviewScope,
   taskReviewScopes,
 } from "./taskReviewScopes.ts"
@@ -29,6 +32,34 @@ import type { Finding, Verdict } from "./types.ts"
 
 const _READ_ONLY_REVIEW_CHANGED =
   "Read-only task reviewer changed the checkout; review and prior proofs are invalid"
+
+/**
+ * How many fresh reviewers one scope gets before its range counts as unreviewed. A reviewer that
+ * delivers no verdict says nothing about the range, so a second fresh reviewer judges the same
+ * scope before the range is left unreviewed; the range is never judged by the same reviewer twice.
+ */
+const MAX_SCOPE_DELIVERY_ATTEMPTS = 2
+
+/** The scope one reviewer judges, with the receipt its reply must satisfy. */
+interface ScopeReview {
+  /** Whether the reply names the scope it judged. */
+  receipt: ScopeReceipt
+  /** The instruction the scope's packet carries about naming the scope. */
+  instruction: string
+}
+
+/** One scope's review: the snapshot it is judged against, its packet and its receipt. */
+interface ScopeReviewRequest {
+  context: TaskRunContext
+  /** The pinned snapshot every reviewer of the round judges. */
+  pinned: CheckoutState
+  /** The packet the reviewer reads. */
+  packet: string
+  /** The scope's receipt, or none when the review judged the whole change. */
+  scope?: ScopeReview
+  /** The scope's name in the host's evidence. */
+  label: string
+}
 
 /**
  * The bounded scopes a task's changed content is judged in, or none when the whole change fits
@@ -68,12 +99,8 @@ function crossCuttingScope(): TaskReviewScope {
  * One reviewer's judgement of one scope: its verdict, or nothing when the scope's review did not
  * deliver. A scoped verdict that does not name its scope never counts as that scope's coverage.
  */
-async function judgeReviewScope(
-  context: TaskRunContext,
-  pinned: CheckoutState,
-  packet: string,
-  scopeId: string | undefined,
-): Promise<{ verdict: Verdict | null } | null> {
+async function judgeReviewScope(request: ScopeReviewRequest): Promise<Verdict | null> {
+  const { context, pinned, packet, scope } = request
   const { deps, task, worktree, checkpoint, tstate } = context
   const { config, invokingSessionID, plan, root } = deps
   const reviewerSessionId = await spawnTrackedSession(deps, {
@@ -90,7 +117,7 @@ async function judgeReviewScope(
       tstate.reviewerSessionID = reviewerSessionId
       await saveCheckpoint(root, checkpoint)
       await assertReadOnlyReview(worktree, pinned)
-      return taskReviewVerdict(context, reviewerSessionId, packet, scopeId)
+      return taskReviewVerdict(context, reviewerSessionId, packet, scope)
     })(),
   )
   try {
@@ -103,62 +130,86 @@ async function judgeReviewScope(
   if ("error" in turn) {
     reviewDeliveryFailure(turn.error)
   }
-  const verdict = turn.value
-  if (verdict === null) {
-    return null
-  }
-  return { verdict }
+  return turn.value
 }
 
 /**
- * The round's verdict: the whole diff judged as one unit when it fits a reviewer, otherwise every
- * bounded scope judged by its own reviewer. A scope that did not deliver leaves its range
- * unreviewed, so the round establishes no coverage and returns no verdict.
+ * One scope's verdict, from a fresh reviewer. A reviewer that delivers no verdict leaves the
+ * range unreviewed, so a second fresh reviewer judges the same scope before the round gives up
+ * on it.
+ */
+function judgeScope(request: ScopeReviewRequest): Promise<Verdict | null> {
+  return repeatSequentially(async (attempt) => {
+    const verdict = await judgeReviewScope(request)
+    if (verdict !== null) {
+      return verdict
+    }
+    if (attempt + 1 >= MAX_SCOPE_DELIVERY_ATTEMPTS) {
+      return null
+    }
+    request.context.deps.log(
+      `task ${request.context.task.id}: review of ${request.label} delivered no valid verdict; a fresh reviewer judges the same scope (attempt ${attempt + 2}/${MAX_SCOPE_DELIVERY_ATTEMPTS})`,
+    )
+    return REPEAT
+  })
+}
+
+/** What one review round judged: the scopes that delivered, what they found and what they missed. */
+interface TaskReviewRound {
+  /** The findings the delivered scopes reported, as one list of defect classes. */
+  findings: Finding[]
+  /** The ledger entries the delivered scopes closed. */
+  resolved: string[]
+  /** The scopes that delivered no verdict; their ranges stay unreviewed. */
+  uncovered: string[]
+}
+
+/**
+ * The round's judgement: the whole diff judged as one unit when it fits a reviewer, otherwise
+ * every bounded scope judged by its own reviewer. A scope that did not deliver leaves its range
+ * unreviewed and is named, so the round establishes no coverage over that range; the scopes that
+ * did deliver keep their findings, because a real rejection is never lost to a delivery failure.
  */
 async function judgeReviewRound(
   input: ReviewRoundInput,
   scopes: TaskReviewScope[],
-): Promise<Verdict | null> {
+): Promise<TaskReviewRound> {
   const { context, pinned, diff, instructions, ledger, provenance } = input
   if (scopes.length === 0) {
     const packet = `${taskReviewPacket(reviewPacketInput(context, { diff, instructions, ledger }))}\n\n${provenance}`
-    const judged = await judgeReviewScope(context, pinned, packet, undefined)
-    if (!judged?.verdict) {
-      return null
+    const judged = await judgeScope({ context, pinned, packet, label: "the whole change" })
+    if (judged === null) {
+      return { findings: [], resolved: [], uncovered: ["the whole change"] }
     }
-    return judged.verdict
+    return { findings: judged.findings, resolved: judged.resolved ?? [], uncovered: [] }
   }
+  const rangeScopeIds = scopes.map((scope) => scope.id)
   const findings: Finding[] = []
   const resolved: string[] = []
-  let covered = true
+  const uncovered: string[] = []
   await forEachSequentially([...scopes, crossCuttingScope()], async (scope) => {
-    if (!covered) {
-      return
-    }
     const packet = `${taskScopePacket(reviewPacketInput(context, { diff, instructions, ledger }), scopeInput(scope))}\n\n${provenance}`
-    const judged = await judgeReviewScope(context, pinned, packet, scope.id)
-    if (!judged) {
-      covered = false
+    const judged = await judgeScope({
+      context,
+      pinned,
+      packet,
+      scope: {
+        receipt: scopeReceipt(scope, rangeScopeIds),
+        instruction: scopeReceiptInstruction(scope.id, scope.crossCutting),
+      },
+      label: scope.id,
+    })
+    if (judged === null) {
+      uncovered.push(scope.id)
       return
     }
-    findings.push(...(judged.verdict?.findings ?? []))
-    resolved.push(...(judged.verdict?.resolved ?? []))
+    findings.push(...judged.findings)
+    resolved.push(...(judged.resolved ?? []))
   })
-  if (!covered) {
-    return null
-  }
-  let decision: "ACCEPT" | "REJECT" = "ACCEPT"
-  if (findings.length > 0) {
-    decision = "REJECT"
-  }
-  return {
-    verdict: decision,
-    findings: aggregateScopeFindings([findings]),
-    ...(resolved.length > 0 && { resolved }),
-  }
+  return { findings: aggregateScopeFindings([findings]), resolved, uncovered }
 }
 
-/** What one review round judges: the snapshot, its scopes and the material every scope sees. */
+/** What a task review round judges: the snapshot, its scopes and the material every scope sees. */
 interface ReviewRoundInput {
   context: TaskRunContext
   pinned: CheckoutState
@@ -210,4 +261,11 @@ function scopeInput(scope: TaskReviewScope): ReviewScopeInput {
   }
 }
 
-export { crossCuttingScope, judgeReviewRound, judgeReviewScope, reviewScopes }
+export {
+  crossCuttingScope,
+  judgeReviewRound,
+  judgeReviewScope,
+  MAX_SCOPE_DELIVERY_ATTEMPTS,
+  reviewScopes,
+  type TaskReviewRound,
+}

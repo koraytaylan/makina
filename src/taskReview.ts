@@ -17,7 +17,7 @@ import {
   rejectionChecklist,
   reviewLedgerSection,
 } from "./taskReviewLedger.ts"
-import { judgeReviewRound, reviewScopes } from "./taskReviewRound.ts"
+import { judgeReviewRound, reviewScopes, type TaskReviewRound } from "./taskReviewRound.ts"
 import { pinnedReviewCheckout, reviewStageDetail } from "./taskReviewVerdict.ts"
 import {
   assertOwnedTaskBranch,
@@ -28,6 +28,13 @@ import {
 } from "./taskRunState.ts"
 import { implementationRole, implementationWork } from "./taskWorker.ts"
 import type { Verdict } from "./types.ts"
+
+/**
+ * How many fresh review rounds the host runs on the same snapshot after a round's scopes deliver
+ * no verdict. A delivery failure is not a defect, so the range is reviewed again before any
+ * architect is asked to resolve it; the budget is spent before that resolution is asked for.
+ */
+const MAX_REVIEW_DELIVERY_RETRIES = 2
 
 async function advanceTaskReview(
   state: TaskDriveState,
@@ -47,17 +54,16 @@ async function advanceTaskReview(
       `Independent review session failed: ${errorMessage(error)}`,
     )
   }
-  const { verdict, reviewedHead } = review
-  if (!verdict) {
-    return escalateTaskBlocker(
-      state,
-      "review",
-      "Independent review returned no valid verdict after format correction",
-    )
+  const { round, reviewedHead } = review
+  if (round.uncovered.length > 0 && round.findings.length === 0) {
+    // No scope judged its range, so the review established no coverage and named no defect.
+    return retryReviewDelivery(state, round.uncovered)
   }
+  const verdict = roundVerdict(round)
   if (verdict.verdict === "ACCEPT") {
     state.context.tstate.reviewLedger = undefined
     state.context.tstate.reviewRejectedHead = undefined
+    state.context.tstate.reviewRecoveries = 0
     state.accepted = true
     // The review's read-only guard already proved HEAD is this snapshot with a clean tree.
     state.acceptedHead = reviewedHead
@@ -79,9 +85,58 @@ async function advanceTaskReview(
   return retryTaskImplementation(state, "review", evidence)
 }
 
+/** The round's verdict: findings force a rejection, and an accepted scope closes what it resolved. */
+function roundVerdict(round: TaskReviewRound): Verdict {
+  if (round.findings.length > 0) {
+    return { verdict: "REJECT", findings: round.findings, ...resolvedOf(round) }
+  }
+  return { verdict: "ACCEPT", findings: round.findings, ...resolvedOf(round) }
+}
+
+/** The ledger entries the round's scopes closed, when they closed any. */
+function resolvedOf(round: TaskReviewRound): { resolved?: string[] } {
+  if (round.resolved.length === 0) {
+    return {}
+  }
+  return { resolved: round.resolved }
+}
+
+/**
+ * Review the same snapshot again with fresh reviewers after a round's scopes delivered no verdict.
+ * The implementation is not at fault, so no failure is recorded against it; the budget is spent
+ * before an architect is asked to resolve the delivery.
+ */
+async function retryReviewDelivery(
+  state: TaskDriveState,
+  uncovered: string[],
+): Promise<TaskProgress> {
+  const { context } = state
+  const { deps, tstate, checkpoint } = context
+  const retries = (tstate.reviewRecoveries ?? 0) + 1
+  const scopes = uncovered.join(", ")
+  if (retries > MAX_REVIEW_DELIVERY_RETRIES) {
+    return escalateTaskBlocker(
+      state,
+      "review",
+      `Independent review of ${scopes} delivered no valid verdict after ${MAX_REVIEW_DELIVERY_RETRIES} fresh rounds; its coverage is unavailable`,
+    )
+  }
+  tstate.reviewRecoveries = retries
+  tstate.reviewAttempts += 1
+  await saveCheckpoint(deps.root, checkpoint)
+  deps.log(
+    `task ${context.task.id}: review of ${scopes} delivered no valid verdict; the host reviews the same snapshot again with fresh reviewers (${retries}/${MAX_REVIEW_DELIVERY_RETRIES})`,
+  )
+  return taskProgress(
+    state,
+    `Independent review of ${scopes} delivered no valid verdict; the range stays unreviewed and the host reviews the same snapshot again with fresh reviewers (${retries}/${MAX_REVIEW_DELIVERY_RETRIES}).`,
+  )
+}
+
 /** One independent task review: its verdict, if valid, and the snapshot it judged. */
 interface TaskReview {
-  verdict: Verdict | null
+  /** What the round judged: the scopes that delivered, their findings and the ranges they missed. */
+  round: TaskReviewRound
   /** Commit the reviewer judged; HEAD still equals it with a clean tree after cleanup. */
   reviewedHead: string
 }
@@ -122,11 +177,11 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
   }
   log(`task ${task.id}: review ${stage.note} — ${reviewers}`)
   const provenance = `# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
-  const verdict = await judgeReviewRound(
+  const round = await judgeReviewRound(
     { context, pinned, diff, instructions, ledger, provenance },
     scopes,
   )
-  return { verdict, reviewedHead }
+  return { round, reviewedHead }
 }
 
-export { advanceTaskReview }
+export { advanceTaskReview, MAX_REVIEW_DELIVERY_RETRIES }

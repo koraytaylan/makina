@@ -1,5 +1,6 @@
 import { expect, spyOn, test } from "bun:test"
 import { join } from "node:path"
+import { loadCheckpoint } from "../src/checkpoint.ts"
 import { PROVIDER_ID_KEY } from "../src/externalKeys.ts"
 import { MAX_TAKEOVER_CORRECTIONS } from "../src/taskRetry.ts"
 import { planBlockerReport } from "./developerReport.ts"
@@ -72,7 +73,7 @@ test("exhausted reviewer delivery escalates to architect and still needs a fresh
   ).toHaveLength(1)
 })
 
-test("an unusable review verdict gets one architect resolution and a fresh independent review", async () => {
+test("an unusable review verdict is reviewed again with a fresh reviewer, not sent to an architect", async () => {
   const h = await harness("unusable-review", "git diff --check", {
     develop: DEVELOP,
     takeover: ({ prompt }) => {
@@ -88,12 +89,39 @@ test("an unusable review verdict gets one architect resolution and a fresh indep
     integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
-  expect(
-    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
-  ).toHaveLength(1)
+  // The range the reviewer did not judge was reviewed again by a fresh reviewer.
   expect(
     h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer: 0101")),
   ).toHaveLength(2)
+  // A delivery failure is not a defect, so no architect is asked to resolve it.
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+  ).toHaveLength(0)
+})
+
+test("an exhausted review delivery reaches one architect resolution and a fresh independent review", async () => {
+  const h = await harness("exhausted-review-delivery", "git diff --check", {
+    develop: DEVELOP,
+    takeover: ({ prompt }) => {
+      expect(prompt).toContain("no valid verdict")
+      return devWork(prompt)
+    },
+    review: () => "I considered the implementation but have no verdict",
+    integration: ACCEPT,
+  })
+  const result = await h.run()
+  expect(result).toStartWith("failed:")
+  // The delivery budget is spent on fresh reviews before an architect is asked to resolve it.
+  const reviewers = h.api.created.filter((entry) =>
+    String(entry.title).startsWith("Reviewer: 0101"),
+  )
+  expect(reviewers.length).toBeGreaterThan(2)
+  expect(
+    h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+  ).toHaveLength(1 + MAX_TAKEOVER_CORRECTIONS)
+  // The spent budget is durable, so a resume cannot spend it again.
+  const saved = await loadCheckpoint(h.root, "0001-add-math-module")
+  expect(saved?.tasks["add-math-functions"]?.reviewRecoveries).toBeGreaterThan(0)
 })
 
 test("terminal provider review failures retain their real cause through architect escalation without transient retry churn", async () => {

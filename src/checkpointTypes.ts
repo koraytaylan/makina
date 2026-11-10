@@ -99,6 +99,12 @@ export interface TaskCheckpoint {
   failureReason?: string
   /** Review failures recorded; a diagnostic counter, not a budget. */
   reviewAttempts: number
+  /**
+   * Fresh review rounds the host spent on the same snapshot after a round's scopes delivered no
+   * verdict; reset by a round that covered its ranges. A delivery failure is not a defect, so it
+   * is retried before an architect is asked to resolve it.
+   */
+  reviewRecoveries?: number
   mergeAttempts: number
   worktree: string
   branch: string
