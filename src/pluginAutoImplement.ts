@@ -1,0 +1,193 @@
+/**
+ * Auto mode: a bare /makina-implement resumes the plans whose run stopped and implements
+ * the remaining plans, one after another, until no unfinished plan is left.
+ */
+import { compareCodeUnits } from "./compare.ts"
+import { countOf } from "./countText.ts"
+import { loadDashboardPlans } from "./dashboard.ts"
+import { offeredForImplementation } from "./dashboardRun.ts"
+import type { DashboardPlan, RunStateLabel } from "./dashboardTypes.ts"
+import { errorMessage } from "./errorMessage.ts"
+import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
+import { ignoreRejection } from "./noop.ts"
+import { runDependencies } from "./pluginAdmission.ts"
+import type { ImplementDependencies, MakinaToolResult } from "./pluginContract.ts"
+import { startImplementationRun } from "./pluginImplementTool.ts"
+import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { notifier } from "./sessionActivity.ts"
+
+/** One plan auto mode runs: the run it resumes, or the plan it starts. */
+interface AutoTarget {
+  readonly slug: string
+  /** Whether the plan's own run is resumed rather than started from the beginning. */
+  readonly resumed: boolean
+}
+
+/**
+ * The run states whose plan auto mode resumes before it starts a plan with no run of its
+ * own: a stopped, failed or interrupted run left work that a resume continues.
+ */
+const RESUMED_EXECUTIONS: ReadonlySet<RunStateLabel> = new Set(["stopped", "failed", "interrupted"])
+
+/** The refusal of a bare /makina-implement with no plan left to run. */
+const NOTHING_TO_IMPLEMENT_TEXT =
+  "No unfinished plan is waiting to be implemented; nothing was started."
+
+/** The line a started auto mode answers with. */
+const AUTO_MODE_TEXT =
+  "Makina auto mode started: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left."
+
+/**
+ * The plans auto mode runs, in the order it runs them: the plans whose run stopped, failed
+ * or was interrupted first, then the plans with no run of their own, each group in
+ * plan-number order. A plan the dashboard would not offer is never run: a proposal, a
+ * landed plan, a live or stopping run, an unverified lock, a plan behind its dependencies
+ * and a plan whose own record states it completed.
+ */
+async function autoImplementTargets(root: string): Promise<AutoTarget[]> {
+  const plans = await loadDashboardPlans(root)
+  const offered = plans.filter(offeredForImplementation)
+  const bySlug = (left: DashboardPlan, right: DashboardPlan): number =>
+    compareCodeUnits(left.slug, right.slug)
+  const resumed = offered.filter((plan) => RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
+  const fresh = offered.filter((plan) => !RESUMED_EXECUTIONS.has(plan.execution)).sort(bySlug)
+  return [...resumed, ...fresh].map((plan) => ({
+    slug: plan.slug,
+    resumed: RESUMED_EXECUTIONS.has(plan.execution),
+  }))
+}
+
+/**
+ * The plans auto mode leaves unfinished: the ones it would run next, and the ones a
+ * dependency keeps from starting, so a plan that stayed blocked is never reported as
+ * finished. A proposal is left out: it awaits an approval, not an implementation.
+ */
+async function unfinishedPlans(root: string): Promise<string[]> {
+  const plans = await loadDashboardPlans(root)
+  return plans
+    .filter((plan) => !plan.staged && plan.execution !== "complete")
+    .filter((plan) => offeredForImplementation(plan) || plan.dependencyBlockers !== undefined)
+    .map((plan) => plan.slug)
+    .sort(compareCodeUnits)
+}
+
+/**
+ * Start auto mode for one conversation and answer the command's line. The work itself runs
+ * detached for the plugin's lifetime: each run's report reaches the conversation as it
+ * settles, and the next plan starts after it.
+ */
+async function startAutoImplement(
+  dependencies: ImplementDependencies,
+  input: { readonly sessionId: string; readonly root: string },
+): Promise<MakinaToolResult> {
+  const targets = await autoImplementTargets(input.root)
+  if (targets.length === 0) {
+    return { content: NOTHING_TO_IMPLEMENT_TEXT, failed: true }
+  }
+  ignoreRejection(dependencies.lifetime.hold(runAutoMode(dependencies, input)))
+  return { content: AUTO_MODE_TEXT, started: true }
+}
+
+/**
+ * Run the plans one after another until none is left: each plan is read fresh, so a plan
+ * whose dependencies land during the run becomes runnable, and a plan is run at most once,
+ * so a plan that fails never keeps the mode in a loop.
+ */
+async function runAutoMode(
+  dependencies: ImplementDependencies,
+  input: { readonly sessionId: string; readonly root: string },
+): Promise<void> {
+  const { lifetime, log } = dependencies
+  const notify = notifier(dependencies.api, input.sessionId)
+  const visited = new Set<string>()
+  // Each attempt runs one plan and asks for the next one; the plans are read
+  // again every time, so a plan whose dependencies land during the run becomes
+  // runnable and a plan is never run twice.
+  await repeatSequentially(async () => {
+    if (lifetime.signal.aborted) {
+      return "stopped"
+    }
+    const target = (await autoImplementTargets(input.root)).find(
+      (candidate) => !visited.has(candidate.slug),
+    )
+    if (!target) {
+      return "finished"
+    }
+    visited.add(target.slug)
+    await notify
+      .notice(autoTargetNotice(target))
+      .catch((error: unknown) =>
+        log(`makina auto mode could not announce ${target.slug}: ${errorMessage(error)}`),
+      )
+    await runAutoTarget(dependencies, input, target)
+    return REPEAT
+  })
+  const remaining = await unfinishedPlans(input.root).catch((error: unknown) => {
+    log(`makina auto mode could not read the remaining plans: ${errorMessage(error)}`)
+    return [] as string[]
+  })
+  await notify
+    .outcome(autoFinishedNotice(visited.size, remaining))
+    .catch((error: unknown) =>
+      log(`makina auto mode could not report its end: ${errorMessage(error)}`),
+    )
+}
+
+/**
+ * Run one plan of auto mode: it resumes the plan's own run or starts it, and waits for the
+ * run to settle. A refused or failed start leaves the plan unfinished, and the mode
+ * continues with the next plan.
+ */
+async function runAutoTarget(
+  dependencies: ImplementDependencies,
+  input: { readonly sessionId: string; readonly root: string },
+  target: AutoTarget,
+): Promise<void> {
+  const { api, lifetime, log, toolCalling, drivesStages, onTaskStage } = dependencies
+  try {
+    const deps = await runDependencies(
+      {
+        api,
+        log,
+        root: input.root,
+        [INVOKING_SESSION_ID_KEY]: input.sessionId,
+        toolCalling,
+        drivesStages,
+        onTaskStage,
+      },
+      target.slug,
+    )
+    const start = await startImplementationRun(dependencies, deps, {
+      [SESSION_ID_FIELD]: input.sessionId,
+      signal: lifetime.signal,
+    })
+    if (start.result.started !== true) {
+      log(`makina auto mode could not start ${target.slug}: ${start.result.content}`)
+      return
+    }
+    await start.settled
+  } catch (error) {
+    log(`makina auto mode could not start ${target.slug}: ${errorMessage(error)}`)
+  }
+}
+
+/** The notice of the plan auto mode runs next. */
+function autoTargetNotice(target: AutoTarget): string {
+  if (target.resumed) {
+    return `Makina auto mode: resuming ${target.slug}.`
+  }
+  return `Makina auto mode: implementing ${target.slug}.`
+}
+
+/**
+ * The notice of the end of auto mode: how many plans it ran, and the plans that are still
+ * waiting, so a plan that failed or stayed blocked is never reported as finished.
+ */
+function autoFinishedNotice(runs: number, remaining: readonly string[]): string {
+  if (remaining.length === 0) {
+    return `Makina auto mode finished: ${countOf(runs, "plan")} implemented; no unfinished plan is left.`
+  }
+  return `Makina auto mode finished: ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}.`
+}
+
+export { autoImplementTargets, startAutoImplement }

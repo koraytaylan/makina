@@ -100,7 +100,7 @@ function statusLabel(plan: DashboardPlan): string {
 
 /**
  * What a press on a plan's row may run: a stop while the dashboard would let a person stop it, else a
- * start, or a resume of an observed run, exactly when a bare /makina-implement would offer it, unless
+ * start, or a resume of an observed run, exactly when auto mode would offer it, unless
  * its dependencies keep it from starting, which a press only explains.
  */
 function planAction(plan: DashboardPlan): PanePlanAction | undefined {

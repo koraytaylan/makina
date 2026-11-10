@@ -24,6 +24,7 @@ import {
 import { MAKINA_PERMISSIONS, permissionCallName } from "./permissions.ts"
 import { loadRunTarget } from "./pluginAdmission.ts"
 import { approvalCommandDefinition } from "./pluginApprovalCommand.ts"
+import { startAutoImplement } from "./pluginAutoImplement.ts"
 import {
   type MakinaCommand,
   type MakinaHost,
@@ -50,7 +51,7 @@ function makinaCommands(workflows: PluginWorkflows, host: MakinaHost): MakinaCom
   const { api, repairs } = workflows
   return [
     initCommandDefinition(api, host.moveSession, toolCallingOf(host)),
-    implementCommandDefinition(api, toolCallingOf(host)),
+    implementCommandDefinition(workflows),
     planCommandDefinition({ ...workflows, toolCalling: toolCallingOf(host) }),
     approvalCommandDefinition(workflows),
     repairCommandDefinition(api, repairs),
@@ -154,28 +155,33 @@ async function stopPlanCommand(api: SessionApi, input: CommandRequest): Promise<
   }
 }
 
-function implementCommandDefinition(api: SessionApi, toolCalling: ToolCalling): MakinaCommand {
+function implementCommandDefinition(workflows: PluginWorkflows): MakinaCommand {
   return {
     name: IMPLEMENT_COMMAND_NAME,
     description:
-      "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards.",
-    execute: (input) => implementCommand(api, toolCalling, input),
+      "Coordinate a Makina plan in this chat: parallel task orchestrators delegate to nested developer, reviewer, and architect subagents, with role-and-task-ID titles, and report upwards. Without a plan, it starts auto mode: it resumes the stopped runs and implements the remaining plans, one after another, until no unfinished plan is left.",
+    execute: (input) => implementCommand(workflows, input),
   }
 }
 
-/** Record the command in the main conversation and return as soon as its prompt is admitted. */
-async function implementCommand(
-  api: SessionApi,
-  toolCalling: ToolCalling,
-  input: CommandRequest,
-): Promise<void> {
+/**
+ * Record the command in the main conversation and return as soon as its prompt is admitted.
+ * Without a plan the command starts auto mode instead: it resumes the stopped runs and
+ * implements the remaining plans, one after another, until no unfinished plan is left.
+ */
+async function implementCommand(workflows: PluginWorkflows, input: CommandRequest): Promise<void> {
+  const { api, toolCalling } = workflows
   const mode = input.delivery ?? "steer"
   const raw = commandArgument(input.prompt.text, implementCommandPrefixPattern)
   const notify = notifier(api, input.sessionID)
   if (raw === "") {
-    await notify.notice(
-      `Usage: /${IMPLEMENT_COMMAND_NAME} <plan-dir> — e.g. /${IMPLEMENT_COMMAND_NAME} docs/plans/0001-add-math-module, or /${IMPLEMENT_COMMAND_NAME} 1`,
-    )
+    try {
+      const root = await sessionCheckoutRoot(api, input.sessionID, workflows.lifetime.signal)
+      const started = await startAutoImplement(workflows, { sessionId: input.sessionID, root })
+      await notify.notice(started.content)
+    } catch (error) {
+      await notify.notice(`Makina auto mode refused: ${errorMessage(error)}`)
+    }
     return
   }
   try {

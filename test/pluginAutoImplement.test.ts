@@ -1,0 +1,160 @@
+import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
+import { cp, readFile, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+import { saveCheckpoint } from "../src/checkpoint.ts"
+import { acquireLock } from "../src/checkpointLock.ts"
+import type { Checkpoint } from "../src/checkpointTypes.ts"
+import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { revParse } from "../src/gitRepository.ts"
+import { commitAll } from "../src/gitTree.ts"
+import { autoImplementTargets } from "../src/pluginAutoImplement.ts"
+import { CommandSessions } from "./commandSessions.ts"
+import {
+  cleanUpCommandFixtures,
+  command,
+  IMPLEMENTATION_TEST_TIMEOUT_MS,
+  repository,
+  root,
+} from "./pluginImplementationHarness.ts"
+
+setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
+afterEach(cleanUpCommandFixtures)
+
+/** The slug of the plan the fixture repository holds. */
+const FIRST_SLUG = "0001-result"
+/** The slug of the second plan a test publishes beside the fixture's. */
+const SECOND_SLUG = "0002-second"
+/** How long before the stopped run's checkpoint the saved run began. */
+const STOPPED_RUN_AGE_MS = 1000
+
+/** Publishes a second plan beside the fixture's, with the given packet content. */
+async function secondPlan(packet: string): Promise<void> {
+  await cp(join(root, `docs/plans/${FIRST_SLUG}`), join(root, `docs/plans/${SECOND_SLUG}`), {
+    recursive: true,
+  })
+  await writeFile(join(root, `docs/plans/${SECOND_SLUG}/tasks/0101-result.md`), packet)
+  await commitAll(root, `chore: add ${SECOND_SLUG}`)
+}
+
+/** Publishes a second plan whose dependency is missing, so it cannot start. */
+async function blockedPlan(): Promise<void> {
+  await secondPlan(
+    `---\nid: result\ntitle: Create result module\nworkstream: "0002"\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/result.ts]\nstatus: todo\nmerged_as: ""\n---\n# Create result module\n`,
+  )
+  const plan = join(root, `docs/plans/${SECOND_SLUG}/PLAN.md`)
+  await writeFile(
+    plan,
+    (await readFile(plan, "utf8")).replace("depends_on: []", 'depends_on: ["9999-missing"]'),
+  )
+  await commitAll(root, `chore: block ${SECOND_SLUG}`)
+}
+
+/** A checkpoint of a run that stopped, as a saved run leaves it. */
+async function stoppedRun(slug: string): Promise<void> {
+  const base = await revParse(root, "HEAD")
+  const checkpoint: Checkpoint = {
+    slug,
+    planDir: `docs/plans/${slug}`,
+    baseBranch: "main",
+    base,
+    phase: "stopped",
+    planBranch: `makina/plan/${slug}`,
+    integrationWorktree: join(root, ".makina/factory", slug, "integration"),
+    startedAt: Date.now() - STOPPED_RUN_AGE_MS,
+    updatedAt: Date.now(),
+    tasks: {},
+  }
+  await saveCheckpoint(root, checkpoint)
+}
+
+/** The notices the conversation received, as their displayed text. */
+const noticeTexts = (api: CommandSessions): string[] =>
+  api.notices.map((notice) => String(notice.description))
+
+test("a bare implement starts auto mode and runs the plans it finds, one after another", async () => {
+  await repository()
+  // The second plan cannot be loaded, so its start is refused and auto mode continues past it.
+  await secondPlan("# no frontmatter\n")
+  const api = new CommandSessions(() => root)
+  const { command: implement } = await command(api)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  expect(api.lastNotice()).toContain("Makina auto mode started")
+  const finished = await api.waitForNoticeContaining("Makina auto mode finished")
+  expect(String(finished.description)).toBe(
+    `Makina auto mode finished: 2 plans attempted; these are still unfinished: ${SECOND_SLUG}.`,
+  )
+  // The first plan ran and landed; the second one was refused before any run started.
+  expect(noticeTexts(api)).toContain(`Makina auto mode: implementing ${FIRST_SLUG}.`)
+  expect(noticeTexts(api)).toContain(`Makina auto mode: implementing ${SECOND_SLUG}.`)
+  expect(
+    api.reports.some((text) => text.includes("Makina factory report for docs/plans/0001-result")),
+  ).toBe(true)
+  expect(
+    api.reports.some((text) => text.includes("Makina factory report for docs/plans/0002-second")),
+  ).toBe(false)
+})
+
+test("auto mode names a plan it could not start as still unfinished", async () => {
+  await repository()
+  await blockedPlan()
+  const api = new CommandSessions(() => root)
+  const { command: implement } = await command(api)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  const finished = await api.waitForNoticeContaining("Makina auto mode finished")
+  expect(String(finished.description)).toBe(
+    `Makina auto mode finished: 1 plan attempted; these are still unfinished: ${SECOND_SLUG}.`,
+  )
+})
+
+test("a bare implement with no plan left to run refuses and starts nothing", async () => {
+  await repository()
+  await writeFile(
+    join(root, `docs/plans/${FIRST_SLUG}/STATUS.md`),
+    "---\nstatus: completed\n---\n# Status\n\nCompleted.\n",
+  )
+  await commitAll(root, "chore: complete the plan")
+  const api = new CommandSessions(() => root)
+  const { command: implement } = await command(api)
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  expect(api.lastNotice()).toBe(
+    "No unfinished plan is waiting to be implemented; nothing was started.",
+  )
+  expect(api.children).toEqual([])
+  expect(api.reports).toEqual([])
+})
+
+test("auto mode resumes a stopped run before it starts a plan with no run", async () => {
+  await repository()
+  await secondPlan(
+    `---\nid: result\ntitle: Create result module\nworkstream: "0002"\nkind: task\ndepends_on: []\ngated: false\ntouches: [src/result.ts]\nstatus: todo\nmerged_as: ""\n---\n# Create result module\n`,
+  )
+  await stoppedRun(SECOND_SLUG)
+  expect(await autoImplementTargets(root)).toEqual([
+    { slug: SECOND_SLUG, resumed: true },
+    { slug: FIRST_SLUG, resumed: false },
+  ])
+})
+
+test("auto mode leaves a plan the dashboard would not offer alone", async () => {
+  await repository()
+  // A live run's lock keeps its plan out of the mode's targets.
+  const release = await acquireLock(root, FIRST_SLUG)
+  try {
+    expect(await autoImplementTargets(root)).toEqual([])
+  } finally {
+    await release()
+  }
+})

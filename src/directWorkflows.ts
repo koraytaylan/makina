@@ -7,6 +7,7 @@ import { excerpt } from "./excerpt.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import type { DirectPlanningPhase, PlanningAsk } from "./planningDirect.ts"
+import { startAutoImplement } from "./pluginAutoImplement.ts"
 import type { MakinaToolResult, PluginWorkflows } from "./pluginContract.ts"
 import { implementTool } from "./pluginImplementTool.ts"
 import { repairRequiredTargets } from "./repairTargets.ts"
@@ -26,6 +27,14 @@ interface DirectWorkflows {
   readonly startImplementation: (start: {
     readonly sessionId: string
     readonly plan: string
+  }) => Promise<MakinaToolResult>
+  /**
+   * Start auto mode: the plans whose run stopped are resumed and the remaining plans are
+   * implemented, one after another, until no unfinished plan is left.
+   */
+  readonly startAutoImplementation: (start: {
+    readonly sessionId: string
+    readonly root: string
   }) => Promise<MakinaToolResult>
   readonly startRepair: (start: {
     readonly sessionId: string
@@ -56,6 +65,8 @@ function directWorkflows(workflows: PluginWorkflows): DirectWorkflows {
         { plan },
         { [SESSION_ID_FIELD]: sessionId, signal: workflows.lifetime.signal },
       ),
+    startAutoImplementation: ({ sessionId, root }) =>
+      startAutoImplement(workflows, { sessionId, root }),
     startRepair: (start) => startRepair(workflows, start),
     startPlanning: ({ sessionId, objective, ask }) => {
       if (objective.trim() === "") {

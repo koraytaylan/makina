@@ -31,25 +31,28 @@ import type { ToolCalling } from "./types.ts"
  * While the run is unsettled the host may keep its invoking location loaded,
  * since a host may unload an idle instance location and this run with it; that
  * hold is released before the settlement is reported.
+ *
+ * The returned promise settles once the run settled and its report was delivered, and
+ * resolves with whether the run landed: a failed, yielded or unloaded run never landed.
  */
 function deliverRunReport(
   deps: RunDependencies,
   outcome: Promise<string>,
   supervision: RunSupervision,
   priorAttempts: number,
-): void {
+): Promise<boolean> {
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
   const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
-  const settled = async (settlement: RunSettlement): Promise<void> => {
+  const settled = async (settlement: RunSettlement): Promise<boolean> => {
     await releaseLocation()
     if (settlement.repair?.kind === "yielded") {
-      return
+      return false
     }
     if (settlement.repair?.kind === "unloaded") {
       await notify.outcome(selfRepairUnloadedNotice(planPath))
-      return
+      return false
     }
     let stopped = ""
     if (settlement.repair?.kind === "stopped") {
@@ -59,14 +62,14 @@ function deliverRunReport(
       await notify.report(
         `Makina factory failed for ${planPath}: ${errorMessage(settlement.error)}${stopped}`,
       )
-      return
+      return false
     }
     const { attempts } = settlement
     if (await awaitsAutoResume({ root, slug, attempts, log })) {
       await notify.outcome(
         autoResumePendingNotice(deps.toolCalling, planPath, slug, settlement.text),
       )
-      return
+      return false
     }
     await notify.report(`Makina factory report for ${planPath}:\n\n${settlement.text}${stopped}`)
     // This final report already carries the manual-resume advice, so the next
@@ -75,15 +78,17 @@ function deliverRunReport(
     if (attempts !== undefined && attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
       clearAutoResumeMarker(root, slug)
     }
+    return true
   }
-  ignoreRejection(
-    superviseRun(deps, outcome, supervision, priorAttempts)
-      .then(settled)
-      .catch(async (error: unknown) => {
-        await releaseLocation()
-        log(`makina background report delivery failed: ${errorMessage(error)}`)
-      }),
-  )
+  const delivered = superviseRun(deps, outcome, supervision, priorAttempts)
+    .then(settled)
+    .catch(async (error: unknown) => {
+      await releaseLocation()
+      log(`makina background report delivery failed: ${errorMessage(error)}`)
+      return false
+    })
+  ignoreRejection(delivered)
+  return delivered
 }
 
 /** The notice for a failed run whose automatic repair a host unload interrupted. */

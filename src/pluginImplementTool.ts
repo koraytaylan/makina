@@ -62,7 +62,7 @@ async function implementTool(
   rawInput: unknown,
   execution: ToolExecution,
 ): Promise<MakinaToolResult> {
-  const { modelExists, log, api, lifetime } = dependencies
+  const { log, api, lifetime } = dependencies
   const input = (rawInput ?? {}) as { plan?: unknown }
   if (typeof input.plan !== "string" || input.plan.trim() === "") {
     return { content: "Makina factory refused to start: plan is required", failed: true }
@@ -89,27 +89,8 @@ async function implementTool(
       },
       input.plan.trim(),
     )
-    const planPath = deps.plan.relPath
-    const framed = (text: string) => frameReport(planPath, text)
-    if (execution.signal.aborted) {
-      return framed(INTERRUPTED_BEFORE_START)
-    }
-    // An automatic repair resumes the run itself; a second start would race it.
-    if (await selfRepairIsLive(root, deps.plan.slug).catch(() => true)) {
-      return failedStart(
-        new Error(
-          `refused: ${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`,
-        ),
-      )
-    }
-    await execution.progress?.({ status: "running", plan: planPath })
-    const admission = await admitBackgroundRun({
-      lifetime,
-      modelExists,
-      dependencies: deps,
-      caller: execution.signal,
-    })
-    return await startAdmittedRun(admission, deps, dependencies, framed)
+    const { result } = await startImplementationRun(dependencies, deps, execution)
+    return result
   } catch (error) {
     // A cancelled session lookup throws; it is an interruption, not a failed start.
     if (execution.signal.aborted) {
@@ -120,31 +101,92 @@ async function implementTool(
 }
 
 /**
+ * One run's start: the answer the caller reads at once, and the settlement that follows
+ * the run. The settlement resolves with whether the run landed, once its report was
+ * delivered to the invoking conversation.
+ */
+interface ImplementationStart {
+  readonly result: MakinaToolResult
+  readonly settled: Promise<boolean>
+}
+
+/** The settlement of a start that never admitted a run: nothing landed. */
+const SETTLED_WITHOUT_RUN: Promise<boolean> = Promise.resolve(false)
+
+/**
+ * Start one run for a plan already loaded and checked, and report its settlement. A start
+ * that is refused, cancelled or that an automatic repair takes over admits no run of its
+ * own, so its settlement is the one that never landed.
+ */
+async function startImplementationRun(
+  dependencies: ImplementDependencies,
+  deps: RunDependencies,
+  execution: ToolExecution,
+): Promise<ImplementationStart> {
+  const { lifetime, modelExists } = dependencies
+  const planPath = deps.plan.relPath
+  const framed = (text: string) => frameReport(planPath, text)
+  if (execution.signal.aborted) {
+    return { result: framed(INTERRUPTED_BEFORE_START), settled: SETTLED_WITHOUT_RUN }
+  }
+  // An automatic repair resumes the run itself; a second start would race it.
+  if (await selfRepairIsLive(deps.root, deps.plan.slug).catch(() => true)) {
+    return {
+      result: failedStart(
+        new Error(
+          `refused: ${PRODUCT_NAME} is repairing ${planPath} automatically and starts it itself; stop the repair with /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} to take over`,
+        ),
+      ),
+      settled: SETTLED_WITHOUT_RUN,
+    }
+  }
+  await execution.progress?.({ status: "running", plan: planPath })
+  const admission = await admitBackgroundRun({
+    lifetime,
+    modelExists,
+    dependencies: deps,
+    caller: execution.signal,
+  })
+  return startAdmittedRun(admission, deps, dependencies, framed)
+}
+
+/**
  * The implement tool's result for a settled admission: a refusal, cancellation or failure is
  * its own result, and an admitted run is delivered to this conversation in the background.
  */
-function startAdmittedRun(
+async function startAdmittedRun(
   admission: Awaited<ReturnType<typeof admitBackgroundRun>>,
   deps: RunDependencies,
   dependencies: ImplementDependencies,
   framed: (text: string) => MakinaToolResult,
-): MakinaToolResult | Promise<MakinaToolResult> {
+): Promise<ImplementationStart> {
   const planPath = deps.plan.relPath
   switch (admission.kind) {
     case "failed":
-      return failedStart(admission.error)
+      return { result: failedStart(admission.error), settled: SETTLED_WITHOUT_RUN }
     case "refused":
       if (admission.repairable) {
-        return repairingStart(deps, dependencies, planPath, admission.message)
+        return {
+          result: repairingStart(deps, dependencies, planPath, admission.message),
+          settled: SETTLED_WITHOUT_RUN,
+        }
       }
-      return refusedStart(admission.message, framed)
+      return {
+        result: refusedStart(admission.message, framed),
+        settled: SETTLED_WITHOUT_RUN,
+      }
     case "cancelled":
-      return cancelledStart(admission, framed)
+      return {
+        result: await cancelledStart(admission, framed),
+        settled: SETTLED_WITHOUT_RUN,
+      }
     default:
       break
   }
-  deliverRunReport(deps, admission.outcome, dependencies, 0)
-  return { content: startedRunText(planPath, dependencies.toolCalling), started: true }
+  return {
+    result: { content: startedRunText(planPath, dependencies.toolCalling), started: true },
+    settled: deliverRunReport(deps, admission.outcome, dependencies, 0),
+  }
 }
 
 /** Frames a result under the plan's report heading. */
@@ -237,4 +279,5 @@ function startedRunText(planPath: string, toolCalling: ToolCalling): string {
   return `Makina implementation started in the background for ${planPath}; ${progress}. The verified final report will arrive in this conversation when the run settles.`
 }
 
-export { implementTool, implementToolDefinition, startedRunText }
+export type { ImplementationStart }
+export { implementTool, implementToolDefinition, startedRunText, startImplementationRun }

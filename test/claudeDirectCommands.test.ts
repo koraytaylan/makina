@@ -2,11 +2,7 @@ import { afterEach, expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { stopRequested } from "../src/checkpointStop.ts"
-import {
-  commandUsage,
-  IMPLEMENT_CHOICES_REQUEST_ARGUMENT,
-  MOD_REQUEST_COMMAND_NAME,
-} from "../src/claude/commandCatalog.ts"
+import { commandUsage } from "../src/claude/commandCatalog.ts"
 import { runHostCommand } from "../src/claude/commands.ts"
 import { bindDirectWorkflows } from "../src/claude/directBinding.ts"
 import { planRow } from "../src/claude/panePlans.ts"
@@ -52,6 +48,7 @@ function bindRecording(result: MakinaToolResult = { content: "started" }): unkno
   const direct: DirectWorkflows = {
     startPlanning: record("plan"),
     startImplementation: record("implement"),
+    startAutoImplementation: record("auto"),
     startRepair: record("repair"),
     planningStatus: () => undefined,
   }
@@ -90,9 +87,10 @@ test("an admitted implementation or repair answers one short line instead of the
     ok: true,
     text: `Implementing ${PLAN_SLUG}; /${STOP_PLAN_COMMAND_TEXT.name} 1 stops it.`,
   })
+  // A bare implement starts auto mode, whose own line is the command's whole answer.
   expect(await run(root, IMPLEMENT_COMMAND_NAME, "")).toEqual({
     ok: true,
-    text: `Implementing ${PLAN_SLUG}; /${STOP_PLAN_COMMAND_TEXT.name} 1 stops it.`,
+    text: "Makina implementation started in the background ...",
   })
   expect(await run(root, REPAIR_COMMAND_NAME, ` ${PLAN_SLUG} `)).toEqual({
     ok: true,
@@ -152,51 +150,24 @@ async function addPlan(root: string, slug: string, status: string): Promise<void
   await commitAll(root, `chore: add ${slug}`)
 }
 
-test("a bare implement with no approved plan waiting refuses, and starts nothing", async () => {
+test("a bare implement starts auto mode, and names nothing of its own", async () => {
   const root = await repository(scratch)
   const starts = bindRecording()
-  expect(await run(root, IMPLEMENT_COMMAND_NAME, "  ")).toEqual({
-    ok: false,
-    reason: "command-failed",
-    message: "No approved plan is waiting to be implemented; nothing was started.",
-  })
-  expect(starts).toEqual([])
+  expect(await run(root, IMPLEMENT_COMMAND_NAME, "  ")).toEqual({ ok: true, text: "started" })
+  expect(starts).toEqual([{ kind: "auto", sessionId: SESSION, root: expect.any(String) }])
 })
 
-test("a bare implement starts the one approved plan waiting, passing over a plan its record states completed", async () => {
+test("a bare implement starts auto mode whatever plans are waiting", async () => {
   const root = await scratch()
   await planRepository(root, true)
+  await addPlan(root, SECOND_SLUG, "todo")
   await addPlan(root, COMPLETED_SLUG, "completed")
   const starts = bindRecording()
   expect(await run(root, IMPLEMENT_COMMAND_NAME, "")).toEqual({ ok: true, text: "started" })
-  expect(starts).toEqual([{ kind: "implement", sessionId: SESSION, plan: PLAN_SLUG }])
+  expect(starts).toEqual([{ kind: "auto", sessionId: SESSION, root: expect.any(String) }])
 })
 
-test("a bare implement with several plans waiting refuses naming them in plan-number order, and starts nothing", async () => {
-  const root = await scratch()
-  await planRepository(root, true)
-  await addPlan(root, SECOND_SLUG, "todo")
-  const starts = bindRecording()
-  expect(await run(root, IMPLEMENT_COMMAND_NAME, "")).toEqual({
-    ok: false,
-    reason: "invalid-arguments",
-    message: `Several approved plans are waiting to be implemented: ${PLAN_SLUG}, ${SECOND_SLUG}; name one with ${commandUsage(IMPLEMENT_COMMAND_NAME)}.`,
-  })
-  expect(starts).toEqual([])
-})
-
-test("the mod's implement-choices request lists the plans waiting, one per line in plan-number order", async () => {
-  const root = await scratch()
-  await planRepository(root, true)
-  await addPlan(root, SECOND_SLUG, "todo")
-  await addPlan(root, COMPLETED_SLUG, "completed")
-  expect(await run(root, MOD_REQUEST_COMMAND_NAME, IMPLEMENT_CHOICES_REQUEST_ARGUMENT)).toEqual({
-    ok: true,
-    text: `${PLAN_SLUG}\n${SECOND_SLUG}`,
-  })
-})
-
-test("the pane's start and resume buttons offer exactly the plans the implement-choices request lists", async () => {
+test("the pane's start and resume buttons offer exactly the plans auto mode would run", async () => {
   const root = await scratch()
   await planRepository(root, true)
   await addPlan(root, SECOND_SLUG, "todo")
@@ -206,8 +177,6 @@ test("the pane's start and resume buttons offer exactly the plans the implement-
     .filter((row) => row.action === "start" || row.action === "resume")
     .map((row) => row.slug)
     .sort(compareCodeUnits)
-  const choices = await run(root, MOD_REQUEST_COMMAND_NAME, IMPLEMENT_CHOICES_REQUEST_ARGUMENT)
-  expect(choices).toEqual({ ok: true, text: offered.join("\n") })
   expect(offered).toEqual([PLAN_SLUG, SECOND_SLUG])
 })
 

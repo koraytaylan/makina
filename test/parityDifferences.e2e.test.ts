@@ -4,6 +4,7 @@
  * silently drifting. Shared outcomes live in `test/parity.e2e.test.ts`.
  */
 import { describe, expect, test } from "bun:test"
+import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { startPlanAuthor } from "../src/author.ts"
 import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
@@ -14,7 +15,7 @@ import { BASH_TIMEOUT, ROLE_BASH_TIMEOUT_MS, RUN_IN_BACKGROUND } from "../src/cl
 import { recordTaskStage } from "../src/claude/runBoard.ts"
 import { NO_COORDINATOR_MESSAGE } from "../src/claude/settingsCommands.ts"
 import { SETTINGS_ROLES } from "../src/claude/settingsPane.ts"
-import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
+import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
 import { readFactoryConfigText } from "../src/config.ts"
 import { MODEL_ROLES } from "../src/configModels.ts"
 import { BASH_PROGRAM } from "../src/execution.ts"
@@ -46,7 +47,6 @@ import {
   MAIN_CHAT,
   OPENCODE,
   PARITY_TEST_TIMEOUT_MS,
-  PLAN_SLUG,
   PLANNING_INVOCATION,
   refusalOf,
   SECOND_HOST,
@@ -274,14 +274,16 @@ function orchestratorModelDifference(): void {
   )
 }
 
-/** A bare implement: OpenCode answers its usage; the second host starts the one plan waiting. */
+/** A bare implement: OpenCode starts auto mode itself; the second host starts it through its direct workflow. */
 function bareImplementDifference(): void {
   test(
-    "a bare implement: OpenCode answers its usage and starts nothing; the second host starts the one plan waiting and answers one line",
+    "a bare implement: OpenCode starts auto mode itself and answers a notice; the second host starts auto mode through its direct workflow and answers one line",
     async () => {
       const opencode = await hostFor(OPENCODE, true)
+      // Invalid factory settings keep the run from starting, so the mode starts without a model turn.
+      await writeFile(join(opencode.root, ".makina/factory.toml"), "base_branch = = 2\n")
       const notices = await bareImplementNotices(opencode.api, opencode.root)
-      expect(JSON.stringify(notices)).toContain(`Usage: /${IMPLEMENT_COMMAND_NAME} <plan-dir>`)
+      expect(JSON.stringify(notices)).toContain("Makina auto mode started")
       expect(opencode.mainChat()).toEqual([])
 
       const second = await hostFor(SECOND_HOST, true)
@@ -293,6 +295,10 @@ function bareImplementDifference(): void {
           starts.push(start)
           return Promise.resolve({ content: "started", started: true as const })
         },
+        startAutoImplementation: (start) => {
+          starts.push(start)
+          return Promise.resolve({ content: "auto mode started", started: true as const })
+        },
         planningStatus: () => undefined,
       })
       try {
@@ -301,14 +307,11 @@ function bareImplementDifference(): void {
           IMPLEMENT_COMMAND_NAME,
           "",
         )
-        expect(result).toEqual({
-          ok: true,
-          text: `Implementing ${PLAN_SLUG}; /${STOP_PLAN_COMMAND_TEXT.name} 1 stops it.`,
-        })
+        expect(result).toEqual({ ok: true, text: "auto mode started" })
       } finally {
         unbind()
       }
-      expect(starts).toEqual([{ sessionId: MAIN_CHAT, plan: PLAN_SLUG }])
+      expect(starts).toEqual([{ sessionId: MAIN_CHAT, root: second.root }])
     },
     PARITY_TEST_TIMEOUT_MS,
   )

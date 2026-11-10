@@ -249,7 +249,7 @@ function runRefusal(plan: DashboardPlan): { title?: string; message: string } | 
 const COMPLETED_PLAN_STATUS: PlanStatus = "completed"
 
 /**
- * Whether a bare /makina-implement offers `plan`: the dashboard would let a person run it (not a
+ * Whether auto mode offers `plan`: the dashboard would let a person run it (not a
  * proposal, not landed, not live or stopping, not behind an unverified lock, not behind its
  * dependencies) and its own record does not already state it completed.
  */

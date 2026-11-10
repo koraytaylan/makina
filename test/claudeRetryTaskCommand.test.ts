@@ -35,6 +35,7 @@ function bindRecording(): unknown[] {
       starts.push(start)
       return Promise.resolve({ content: "started", started: true })
     },
+    startAutoImplementation: unused,
     startRepair: unused,
     planningStatus: () => undefined,
   }

@@ -12,9 +12,7 @@ import {
   REPAIR_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
 } from "../commandText.ts"
-import { compareCodeUnits } from "../compare.ts"
-import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
-import { offeredForImplementation } from "../dashboardRun.ts"
+import { checkoutRoot } from "../dashboard.ts"
 import { errorMessage, refusalReason } from "../errorMessage.ts"
 import { parsePlanNumber } from "../planNumbers.ts"
 import { loadRunTarget } from "../pluginAdmission.ts"
@@ -79,45 +77,6 @@ async function runPlan(args: string, context: CommandContext): Promise<string> {
   )
 }
 
-/** The refusal of a bare /makina-implement when no plan waits to be implemented. */
-const NO_WAITING_PLAN_TEXT = "No approved plan is waiting to be implemented; nothing was started."
-
-/** The published plans a bare /makina-implement may start, in plan-number order. */
-async function implementCandidates(root: string): Promise<string[]> {
-  const plans = await loadDashboardPlans(root)
-  return plans
-    .filter(offeredForImplementation)
-    .map((plan) => plan.slug)
-    .sort(compareCodeUnits)
-}
-
-/**
- * The plan a bare /makina-implement starts: the one plan waiting to be implemented.
- * @throws {CommandRefusal} When no plan waits, or several do, naming them.
- */
-async function waitingPlan(root: string): Promise<string> {
-  const candidates = await implementCandidates(root)
-  const [only] = candidates
-  if (only === undefined) {
-    throw new CommandRefusal("command-failed", NO_WAITING_PLAN_TEXT)
-  }
-  if (candidates.length > 1) {
-    throw new CommandRefusal(
-      "invalid-arguments",
-      `Several approved plans are waiting to be implemented: ${candidates.join(", ")}; name one with ${commandUsage(IMPLEMENT_COMMAND_NAME)}.`,
-    )
-  }
-  return only
-}
-
-/**
- * The mod's request for the plans a bare /makina-implement may start, one slug per line in
- * plan-number order, so an interactive session can ask which one to start.
- */
-async function implementChoicesReply(context: CommandContext): Promise<string> {
-  return (await implementCandidates(await checkoutRoot(context.projectDir))).join("\n")
-}
-
 /**
  * The slug of the plan an implementation would run, checked read-only (path, settings, publication
  * and the plan itself).
@@ -139,15 +98,19 @@ async function runTargetSlug(root: string, plan: string): Promise<string> {
 }
 
 /**
- * Starts the implementation run of one published plan, or bare, of the one plan waiting to be
- * implemented. The plan is checked read-only first (path, settings, publication and the plan
- * itself), so a refused target starts nothing.
+ * Starts the implementation run of one published plan, or, bare, auto mode: the plans whose
+ * run stopped are resumed and the remaining plans are implemented, one after another, until no
+ * unfinished plan is left. A named plan is checked read-only first (path, settings, publication
+ * and the plan itself), so a refused target starts nothing.
  */
 async function runImplement(args: string, context: CommandContext): Promise<string> {
   const sessionId = requireSessionId(context, IMPLEMENT_COMMAND_NAME)
   const direct = boundDirectWorkflows()
   const root = await checkoutRoot(context.projectDir)
-  const plan = args.trim() || (await waitingPlan(root))
+  const plan = args.trim()
+  if (plan === "") {
+    return startedLine(await direct.startAutoImplementation({ sessionId, root }))
+  }
   const slug = await runTargetSlug(root, plan)
   return startedLine(await direct.startImplementation({ sessionId, plan }), implementingLine(slug))
 }
@@ -168,7 +131,6 @@ async function runRepair(args: string, context: CommandContext): Promise<string>
 
 export {
   DIRECT_COMMAND_NAMES,
-  implementChoicesReply,
   requireSessionId,
   runImplement,
   runPlan,

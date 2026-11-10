@@ -122,8 +122,6 @@ test("bare command names report usage instead of admitting their name as an argu
     const api = new CommandSessions(() => root)
     const { commands, dispose } = await command(api)
     try {
-      await runCommand(commands, IMPLEMENT_COMMAND_NAME, { text: `/${IMPLEMENT_COMMAND_NAME}` })
-      expect(api.lastNotice()).toContain(`Usage: /${IMPLEMENT_COMMAND_NAME} <plan-dir>`)
       await runCommand(commands, PLAN_COMMAND_NAME, { text: `/${PLAN_COMMAND_NAME} ` })
       expect(api.lastNotice()).toContain(`Usage: /${PLAN_COMMAND_NAME} <objective>`)
       await runCommand(commands, APPROVE_COMMAND_NAME, { text: `/${APPROVE_COMMAND_NAME}` })
