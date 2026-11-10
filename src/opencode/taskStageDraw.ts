@@ -6,7 +6,7 @@
  * the colors are the OpenCode theme's own tokens, so they follow the person's theme.
  */
 
-import type { RGBA } from "@opentui/core"
+import { type RGBA, TextAttributes } from "@opentui/core"
 import type { DashboardTask } from "../dashboardTypes.ts"
 import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import {
@@ -40,6 +40,36 @@ interface BarSegment {
   readonly cells: number
   readonly color: RGBA | string
   readonly empty: boolean
+}
+
+/** One live run's task, with the plan it belongs to. */
+interface LiveTask {
+  readonly task: DashboardTask
+  readonly plan: string
+  readonly status: RunTaskStatus
+}
+
+/**
+ * The props of one styled run of text inside a `<text>`: OpenTUI's text nodes, which take
+ * their color and attributes directly. The props are spread onto the `<span>`, because the
+ * host's `SpanProps` type names neither.
+ */
+function spanProps(
+  fg: RGBA | string,
+  attributes?: number,
+): { fg: RGBA | string; attributes?: number } {
+  if (attributes === undefined) {
+    return { fg }
+  }
+  return { fg, attributes }
+}
+
+/** The text attribute a track cell is drawn with: faint for a pending stage, plain otherwise. */
+function cellAttributes(cell: TrackCell): number {
+  if (cell.dim) {
+    return TextAttributes.DIM
+  }
+  return TextAttributes.NONE
 }
 
 /** The theme color of each task status. */
@@ -128,5 +158,13 @@ function taskStyles(
   ) as Record<RunTaskStatus, { icon: string; color: RGBA | string; label: string }>
 }
 
-export type { BarSegment, SidebarPalette, TrackCell }
-export { progressBar, sidebarTaskStatus, stageColor, stageTrack, taskStyles }
+export type { BarSegment, LiveTask, SidebarPalette, TrackCell }
+export {
+  cellAttributes,
+  progressBar,
+  sidebarTaskStatus,
+  spanProps,
+  stageColor,
+  stageTrack,
+  taskStyles,
+}

@@ -8,35 +8,34 @@
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { type RGBA, TextAttributes } from "@opentui/core"
+import { TextAttributes } from "@opentui/core"
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "solid-js"
 import { countOf } from "../countText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
-import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
+import type { DashboardPlan } from "../dashboardTypes.ts"
 import { ignoreRejection } from "../noop.ts"
-import { formatDuration } from "../progress.ts"
 import {
   RUN_TASK_BAR_EMPTY_CELL,
   RUN_TASK_BAR_FILLED_CELL,
   RUN_TASK_GROUPS,
   RUN_TASK_TALLY_ORDER,
-  type RunTaskStatus,
   runTaskProgressText,
   runTaskSpinnerFrame,
   runTaskTally,
   runTaskTallyCount,
 } from "../runTaskView.ts"
-import { formatTokenTotal } from "../tokenUsage.ts"
+import { progressBarWidth, RUN_VIEW_PADDING, runViewContentWidth } from "./runViewLayout.ts"
 import {
+  type LiveTask,
   progressBar,
   type SidebarPalette,
   sidebarTaskStatus,
-  stageColor,
-  stageTrack,
+  spanProps,
   taskStyles,
 } from "./taskStageDraw.ts"
 import { invokingLocation } from "./tuiCommand.ts"
+import { TaskGroup } from "./tuiSidebarTasks.tsx"
 
 /** How often the sidebar polls the checkout's plans while it is open. */
 const SIDEBAR_REFRESH_INTERVAL_MS = 2000
@@ -55,25 +54,6 @@ function sidebarPalette(context: TuiContext): SidebarPalette {
   }
 }
 
-/**
- * The props of one styled run of text inside a `<text>`: OpenTUI's text nodes, which take
- * their color and attributes directly. The props are spread onto the `<span>`, because the
- * host's `SpanProps` type names neither.
- */
-function spanProps(
-  fg: RGBA | string,
-  attributes?: number,
-): { fg: RGBA | string; attributes?: number } {
-  return attributes === undefined ? { fg } : { fg, attributes }
-}
-
-/** One live run's task, with the plan it belongs to. */
-interface LiveTask {
-  readonly task: DashboardTask
-  readonly plan: string
-  readonly status: RunTaskStatus
-}
-
 /** The live runs of `plans`, with each run's marked tasks. */
 function liveRuns(plans: readonly DashboardPlan[]): LiveTask[] {
   return plans
@@ -85,17 +65,13 @@ function liveRuns(plans: readonly DashboardPlan[]): LiveTask[] {
     )
 }
 
-/** The sidebar's content for one session: the live runs' task cards and bars, or nothing at rest. */
-export function RunSidebarView(props: { context: TuiContext; sessionID: string }) {
-  const { context } = props
+/** The plans of the session's checkout, the refresh count and the last load error, polled while mounted. */
+function useLivePlans(context: TuiContext, sessionId: string) {
   const [plans, setPlans] = createSignal<DashboardPlan[]>([])
   const [frame, setFrame] = createSignal(0)
   const [error, setError] = createSignal("")
-  const palette = sidebarPalette(context)
-  const theme = context.theme
   const location = () =>
-    context.data.session.get(props.sessionID)?.location.directory ??
-    invokingLocation(context).directory
+    context.data.session.get(sessionId)?.location.directory ?? invokingLocation(context).directory
   const load = async () => {
     try {
       const root = await checkoutRoot(location())
@@ -111,27 +87,63 @@ export function RunSidebarView(props: { context: TuiContext; sessionID: string }
     onCleanup(() => clearInterval(timer))
     ignoreRejection(load())
   })
+  return { plans, frame, error }
+}
+
+/**
+ * The run view for one session: the live runs' task cards and bars, or nothing at rest
+ * unless `restMessage` is given. It measures its own width and fits its parts to it, so it
+ * reads the same in the host's narrow sidebar as in a wide session panel.
+ */
+export function RunSidebarView(props: {
+  context: TuiContext
+  sessionID: string
+  restMessage?: string
+}) {
+  const { context } = props
+  const { plans, frame, error } = useLivePlans(context, props.sessionID)
+  const [measured, setMeasured] = createSignal(0)
+  const width = createMemo(() => runViewContentWidth(measured()))
+  const palette = sidebarPalette(context)
+  const theme = context.theme
   const tasks = createMemo(() => liveRuns(plans()))
   const tally = createMemo(() => runTaskTally(tasks().map((entry) => entry.status)))
+  const restText = () => {
+    if (error() !== "") {
+      return `makina: ${error()}`
+    }
+    return props.restMessage ?? ""
+  }
+  const restColor = () => {
+    if (error() !== "") {
+      return theme.text.feedback.error.base
+    }
+    return theme.text.muted
+  }
   return (
-    <Show when={tasks().length > 0 || error() !== ""}>
-      <box flexDirection="column" width="100%" paddingX={1}>
-        <Show
-          when={tasks().length > 0}
-          fallback={<text fg={theme.text.feedback.error.base}>{`makina: ${error()}`}</text>}
-        >
+    <Show when={tasks().length > 0 || restText() !== ""}>
+      <box
+        flexDirection="column"
+        width="100%"
+        paddingX={RUN_VIEW_PADDING}
+        onSizeChange={function () {
+          setMeasured(this.width)
+        }}
+      >
+        <Show when={tasks().length > 0} fallback={<text fg={restColor()}>{restText()}</text>}>
           <RunHeader
             runs={liveCount(plans())}
             plans={plans().length}
             frame={frame()}
             theme={theme}
           />
-          <ProgressRows tally={tally()} palette={palette} theme={theme} />
+          <ProgressRows tally={tally()} width={width()} palette={palette} theme={theme} />
           <For each={RUN_TASK_GROUPS}>
             {(group) => (
               <TaskGroup
                 group={group}
                 tasks={tasks()}
+                width={width()}
                 frame={frame()}
                 palette={palette}
                 theme={theme}
@@ -177,15 +189,17 @@ function RunHeader(props: {
 /** The progress bar with its counter and percentage, then the tally of every status. */
 function ProgressRows(props: {
   tally: ReturnType<typeof runTaskTally>
+  width: number
   palette: SidebarPalette
   theme: TuiContext["theme"]
 }) {
   const { palette, theme } = props
   const styles = taskStyles(palette)
-  const { counter, percent } = runTaskProgressText(props.tally)
-  const barWidth = 24
+  const progress = () => runTaskProgressText(props.tally)
+  const barWidth = () =>
+    progressBarWidth(props.width, ` ${progress().counter} ${progress().percent}`)
   const segments = () =>
-    progressBar(props.tally, barWidth, palette).map((segment) => {
+    progressBar(props.tally, barWidth(), palette).map((segment) => {
       const cell = segment.empty ? RUN_TASK_BAR_EMPTY_CELL : RUN_TASK_BAR_FILLED_CELL
       return (
         <text
@@ -209,8 +223,11 @@ function ProgressRows(props: {
     <box flexDirection="column" marginTop={1}>
       <box flexDirection="row">
         {segments()}
-        <text fg={theme.text.base} attributes={TextAttributes.BOLD}>{` ${counter}`}</text>
-        <text fg={theme.text.muted}>{` ${percent}`}</text>
+        <text
+          fg={theme.text.base}
+          attributes={TextAttributes.BOLD}
+        >{` ${progress().counter}`}</text>
+        <text fg={theme.text.muted}>{` ${progress().percent}`}</text>
       </box>
       <box flexDirection="row" flexWrap="wrap" columnGap={2}>
         <For each={tallyRows()}>
@@ -222,141 +239,6 @@ function ProgressRows(props: {
           )}
         </For>
       </box>
-    </box>
-  )
-}
-
-/** One group of tasks: its heading with the count, then its rows in the group's own shape. */
-function TaskGroup(props: {
-  group: (typeof RUN_TASK_GROUPS)[number]
-  tasks: readonly LiveTask[]
-  frame: number
-  palette: SidebarPalette
-  theme: TuiContext["theme"]
-}) {
-  const rows = () => props.tasks.filter((entry) => props.group.statuses.includes(entry.status))
-  return (
-    <Show when={rows().length > 0}>
-      <box flexDirection="column" marginTop={1}>
-        <text attributes={TextAttributes.BOLD}>
-          {`${props.group.title} `}
-          <span {...spanProps(props.theme.text.muted, TextAttributes.DIM)}>
-            {String(rows().length)}
-          </span>
-        </text>
-        <For each={rows()}>
-          {(entry) =>
-            props.group.row === "card" ? (
-              <TaskCard
-                entry={entry}
-                frame={props.frame}
-                palette={props.palette}
-                theme={props.theme}
-              />
-            ) : props.group.row === "waiting" ? (
-              <WaitingRow entry={entry} palette={props.palette} theme={props.theme} />
-            ) : (
-              <FinishedRow entry={entry} palette={props.palette} theme={props.theme} />
-            )
-          }
-        </For>
-      </box>
-    </Show>
-  )
-}
-
-/** A running task's card: its spinner, id and title, its stage, then its track and totals. */
-function TaskCard(props: {
-  entry: LiveTask
-  frame: number
-  palette: SidebarPalette
-  theme: TuiContext["theme"]
-}) {
-  const { entry, palette, theme } = props
-  const stage = entry.task.stage ?? ""
-  const color = stageColor(stage, palette)
-  const styles = taskStyles(palette)
-  const status = styles[entry.status]
-  const cells = () => stageTrack(stage, palette)
-  const totals = [
-    entry.task.elapsedMs === undefined ? undefined : formatDuration(entry.task.elapsedMs),
-    entry.task.tokens === undefined ? undefined : formatTokenTotal(entry.task.tokens),
-  ].filter((part): part is string => part !== undefined)
-  return (
-    <box
-      flexDirection="column"
-      marginTop={1}
-      paddingLeft={1}
-      border={true}
-      borderStyle="rounded"
-      borderColor={color}
-    >
-      <text truncate={true}>
-        <span {...spanProps(status.color)}>{`${runTaskSpinnerFrame(props.frame)} `}</span>
-        <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{entry.task.id}</span>
-        <span {...spanProps(theme.text.base)}>{` ${entry.task.title}`}</span>
-      </text>
-      <box flexDirection="row" justifyContent="space-between">
-        <text truncate={true}>
-          <span {...spanProps(color, TextAttributes.BOLD)}>{stage}</span>
-          <span {...spanProps(theme.text.muted)}>{` · ${entry.plan}`}</span>
-        </text>
-        <text fg={theme.text.muted}>
-          {entry.task.elapsedMs === undefined ? "" : formatDuration(entry.task.elapsedMs)}
-        </text>
-      </box>
-      <box flexDirection="row" justifyContent="space-between">
-        <text>
-          <For each={cells()}>
-            {(cell) => (
-              <span {...spanProps(cell.color, cell.dim ? TextAttributes.DIM : TextAttributes.NONE)}>
-                {`${cell.text} `}
-              </span>
-            )}
-          </For>
-        </text>
-        <text fg={theme.text.muted}>{totals.length === 0 ? "" : `Σ ${totals.join(" · ")}`}</text>
-      </box>
-    </box>
-  )
-}
-
-/** A waiting task's dim row. */
-function WaitingRow(props: {
-  entry: LiveTask
-  palette: SidebarPalette
-  theme: TuiContext["theme"]
-}) {
-  const { entry } = props
-  const styles = taskStyles(props.palette)
-  return (
-    <text fg={props.theme.text.muted} attributes={TextAttributes.DIM} truncate={true}>
-      {`${styles[entry.status].icon} ${entry.task.id} ${entry.task.title}`}
-    </text>
-  )
-}
-
-/** A finished task's row: its icon, id and title, then its run time and spend. */
-function FinishedRow(props: {
-  entry: LiveTask
-  palette: SidebarPalette
-  theme: TuiContext["theme"]
-}) {
-  const { entry, theme } = props
-  const styles = taskStyles(props.palette)
-  const status = styles[entry.status]
-  const detail = [
-    entry.task.elapsedMs === undefined ? undefined : formatDuration(entry.task.elapsedMs),
-    entry.task.tokens === undefined ? undefined : formatTokenTotal(entry.task.tokens),
-  ].filter((part): part is string => part !== undefined)
-  return (
-    <box flexDirection="row" justifyContent="space-between">
-      <text truncate={true}>
-        <span {...spanProps(status.color)}>{`${status.icon} `}</span>
-        <span {...spanProps(theme.text.base, TextAttributes.BOLD)}>{entry.task.id}</span>
-        <span {...spanProps(theme.text.base)}>{` ${entry.task.title}`}</span>
-      </text>
-      <text fg={theme.text.muted}>{detail.join(" · ")}</text>
     </box>
   )
 }
