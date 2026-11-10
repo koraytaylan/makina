@@ -2,6 +2,9 @@ import { expect, spyOn, test } from "bun:test"
 import { writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
+import { runGates } from "../src/gates.ts"
+import { noop } from "../src/noop.ts"
+import { architectTaskChecks } from "../src/planChecks.ts"
 import { sh } from "./execution.ts"
 import {
   FACTORY_TEST_TIMEOUT_MS,
@@ -12,7 +15,7 @@ import {
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { checkoutOf, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import { ACCEPT, checkoutOf, DEVELOP, devWork, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -96,6 +99,42 @@ test(
       }
     }
     expect(h.api.prompts).toContainEqual(expect.stringContaining("# Host task gate evidence"))
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a repo-wide gate a role proved on the task checkout reaches the task review as host evidence",
+  async () => {
+    const h = await harness("role-proved-plan-gate", "bun run checks/verify-mathmod.ts", {
+      develop: async ({ prompt }) => {
+        const report = await devWork(prompt)
+        const task = h.plan.tasks.find((candidate) => prompt.includes(`# Task ${candidate.file}`))
+        if (task?.file === "0101-add-math-functions") {
+          // What `makina_verify` does for an architect requesting the repo-wide gate by name.
+          const gates = architectTaskChecks(h.plan, task, h.config).filter(
+            (gate) => gate.name === "heavy",
+          )
+          await runGates(gates, checkoutOf(prompt), noop, { rejectCheckoutChanges: true })
+        }
+        return report
+      },
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.gates.push({ name: "heavy", command: "bun run checks/verify-mathmod.ts # repo-wide" })
+    expect(await h.run()).toStartWith("completed:")
+    const reviews = h.api.prompts.filter((text) => text.includes("# Host task gate evidence"))
+    const proved = reviews.filter((text) => text.includes("# Task 0101-add-math-functions"))
+    expect(proved.length).toBeGreaterThan(0)
+    for (const prompt of proved) {
+      expect(prompt).toContain("Repo-wide gates a role already proved on this exact checkout")
+      expect(prompt).toContain("gate 'heavy' (bun run checks/verify-mathmod.ts # repo-wide)")
+    }
+    // The repo-wide gate itself never ran in a task's worktree.
+    for (const worktree of gateWorktrees(h.logs, "heavy")) {
+      expect(worktree).toContain("/wt/plan")
+    }
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

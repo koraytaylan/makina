@@ -12,6 +12,7 @@ import { planRecordsDirty } from "./integrationEdits.ts"
 import { acceptanceChecks } from "./planChecks.ts"
 import { inPathTree } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
+import { recordedPlanTierProofs } from "./planTierProofs.ts"
 import { gateCorrectionPacket } from "./prompts.ts"
 import { reviewBaseline } from "./reviewDiff.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
@@ -179,7 +180,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   if (results.every((result) => result.passed) && (await checkoutSnapshot(worktree)) !== before) {
     results.push({ ...GATE_MUTATION_RESULT })
   }
-  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. The plan's repo-wide gates judge the combined plan tree at the plan tier, not this worktree.`
+  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. The plan's repo-wide gates judge the combined plan tree at the plan tier, not this worktree.${await planTierEvidence(context)}`
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,
@@ -191,6 +192,24 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     },
   )
   return results
+}
+
+/**
+ * The repo-wide gates a role already proved on this exact checkout through
+ * verify, reported beside the task gates so a review that needs them reads the
+ * host's recorded result instead of asking for a run it cannot request.
+ */
+async function planTierEvidence(context: TaskRunContext): Promise<string> {
+  const { deps, task, worktree } = context
+  const proofs = await recordedPlanTierProofs(
+    { plan: deps.plan, task, config: deps.config },
+    worktree,
+    deps.taskSignal,
+  )
+  if (proofs.length === 0) {
+    return ""
+  }
+  return `\nRepo-wide gates a role already proved on this exact checkout through verify (the host's recorded result for identical content, not a request):\n${proofs.map((proof) => proof.output).join("\n")}`
 }
 
 export { advanceTaskGates }

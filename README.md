@@ -1234,7 +1234,10 @@ fresh-checkout task witnesses, so keep them focused, and they are the only
 gates a task is accepted against. Only a failure the task's base already has is
 excused, so planning must keep every task-scoped gate green after its own task
 lands; a plan-wide check may need a later task's work, because it is judged on
-the finished plan.
+the finished plan. When an architect already ran a repo-wide gate by name on a
+task's checkout and it passed, the task review's host evidence also carries
+that recorded pass for the identical content; nothing runs again for it, and a
+gate no role proved there stays unreported until integration.
 Task Done whens that require execution must be covered by approved task checks,
 otherwise implementation refuses before creating workers or changing the repository.
 Workers finish related edits before checking, and task reviewers consume the actual
