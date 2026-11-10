@@ -104,6 +104,26 @@ test(
 )
 
 test(
+  "a task review's evidence names the plan's repo-wide gates as the plan tier's, never a finding against the task",
+  async () => {
+    const h = await harness("plan-tier-named-in-evidence", "bun run checks/verify-mathmod.ts", {
+      develop: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.gates.push({ name: "heavy", command: "bun run checks/verify-mathops.ts" })
+    expect(await h.run()).toStartWith("completed:")
+    const reviews = h.api.prompts.filter((text) => text.includes("# Host task gate evidence"))
+    expect(reviews.length).toBeGreaterThan(0)
+    for (const prompt of reviews) {
+      expect(prompt).toContain("The plan's repo-wide gates ('heavy'")
+      expect(prompt).toContain("is never a finding against this task")
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
   "a repo-wide gate a role proved on the task checkout reaches the task review as host evidence",
   async () => {
     const h = await harness("role-proved-plan-gate", "bun run checks/verify-mathmod.ts", {

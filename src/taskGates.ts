@@ -9,7 +9,7 @@ import { isLockfile } from "./gitMerge.ts"
 import { revParse } from "./gitRepository.ts"
 import { diffNameOnly, MAKINA_DIR, uncommittedPaths } from "./gitStatus.ts"
 import { planRecordsDirty } from "./integrationEdits.ts"
-import { acceptanceChecks } from "./planChecks.ts"
+import { acceptanceChecks, planScopedChecks } from "./planChecks.ts"
 import { inPathTree } from "./planPaths.ts"
 import { restorePlanRecord } from "./planRecord.ts"
 import { recordedPlanTierProofs } from "./planTierProofs.ts"
@@ -180,7 +180,7 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
   if (results.every((result) => result.passed) && (await checkoutSnapshot(worktree)) !== before) {
     results.push({ ...GATE_MUTATION_RESULT })
   }
-  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. The plan's repo-wide gates judge the combined plan tree at the plan tier, not this worktree.${await planTierEvidence(context)}`
+  context.gatesOutput = `Checkout: ${worktree}\nVerified task: ${context.task.id}\n${results.map((result) => result.output).join("\n")}\nThese are the gates this task is accepted against: its own task checks and the configured task-scoped gates. ${planTierNote(context)}${await planTierEvidence(context)}`
   await roleMilestone(
     context.deps.api,
     context.deps.invokingSessionID,
@@ -192,6 +192,17 @@ async function runTaskGates(context: TaskRunContext): Promise<GateResult[]> {
     },
   )
   return results
+}
+
+/**
+ * Tells the reviewer which gates the plan tier owns. A packet may still name
+ * one as a step of its own; the host runs it on the combined plan tree before
+ * the plan lands, so its having no result for this task is no defect of it.
+ */
+function planTierNote({ deps }: TaskRunContext): string {
+  const names = planScopedChecks(deps.plan, deps.config).map((gate) => `'${gate.name}'`)
+  const named = (names.length > 0 && ` (${names.join(", ")})`) || ""
+  return `The plan's repo-wide gates${named} judge the combined plan tree at the plan tier, not this worktree: a packet step that names one of them is met by that run before the plan lands, and its having no result here is never a finding against this task.`
 }
 
 /**

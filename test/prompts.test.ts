@@ -256,6 +256,19 @@ test("code-mode packets name the core tools they call (verify, repair, implement
   expect(repair).toContain("do not call makina_implement,")
 })
 
+test("a task reviewer is told a repo-wide gate its packet names is met at integration, never a finding", () => {
+  const review = reviewBriefPacket({
+    plan,
+    task,
+    diff: "",
+    instructions,
+    root: "/repo",
+    toolCalling: "code-mode",
+  })
+  expect(review).toContain("is met by that integration run")
+  expect(review).toContain("its having no evidence for this checkout is never a finding")
+})
+
 test("direct-host packets name the core tools they call (verify, repair, implement, validate_plan) by bare MCP name and never by permission name", () => {
   const direct = { ...input, toolCalling: "direct" as const }
   const developer = developBriefPacket(direct)

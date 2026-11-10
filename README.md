@@ -1237,7 +1237,11 @@ lands; a plan-wide check may need a later task's work, because it is judged on
 the finished plan. When an architect already ran a repo-wide gate by name on a
 task's checkout and it passed, the task review's host evidence also carries
 that recorded pass for the identical content; nothing runs again for it, and a
-gate no role proved there stays unreported until integration.
+gate no role proved there stays unreported until integration. The review
+evidence names the plan's repo-wide gates, and a reviewer is told that a packet
+step or Done when that also names one of them is met by the integration run:
+that gate having no result for the task is never a task-review finding, so a
+plan's own wording cannot fail a task for a gate the host runs at the plan tier.
 Task Done whens that require execution must be covered by approved task checks,
 otherwise implementation refuses before creating workers or changing the repository.
 Workers finish related edits before checking, and task reviewers consume the actual

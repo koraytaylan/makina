@@ -163,7 +163,7 @@ ${scopeNote}
 
 ${material}
 
-Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Also verify the change against the frozen plan records this task depends on; a task-scoped proof does not excuse a contract, boundary or documented-behavior contradiction. Host gate evidence covers every gate this task is accepted against. The plan's repo-wide gates judge the combined tree at integration, not this task. Architect/developer summaries are not host proof. Do not invent stylistic findings; contract and boundary contradictions are not stylistic.
+Verify: the change is what the packet asked, instruction conventions hold, no collateral edits, and the task-scoped Done when has supporting host proof for this checkout. A failing or unproved task proof is a REJECT. Also verify the change against the frozen plan records this task depends on; a task-scoped proof does not excuse a contract, boundary or documented-behavior contradiction. Host gate evidence covers every gate this task is accepted against. The plan's repo-wide gates judge the combined tree at integration, not this task: a packet step or Done when that also names one of them is met by that integration run, so its having no evidence for this checkout is never a finding, and you judge the rest of the packet and every proof this task is accepted against. Architect/developer summaries are not host proof. Do not invent stylistic findings; contract and boundary contradictions are not stylistic.
 
 ${reviewExecutionRules(input.toolCalling)}
 
