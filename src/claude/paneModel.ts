@@ -11,7 +11,7 @@
 import { SUMMARY_COMMAND_NAME } from "../commandText.ts"
 import { parseJsonTextOrError } from "../jsonSpans.ts"
 import { hasExactKeys, isNonNegativeSafeInteger, isPlainRecord } from "../record.ts"
-import { TASK_STATUSES } from "../types.ts"
+import { RUN_TASK_STATUSES, type RunTaskStatus } from "../runTaskView.ts"
 import {
   hasOnlyKeys,
   isOptionalField,
@@ -39,10 +39,11 @@ const MAX_PANE_TASK_ROWS = 16
 
 /**
  * A task row's status: a canonical task status, `unknown` for a malformed packet's, or `stopped` for
- * a task a run stop interrupted, which stays resumable and never counts as failed.
+ * a task a run stop interrupted, which stays resumable and never counts as failed. The shared run
+ * view names the same statuses, so both hosts read a task the same way.
  */
-const PANE_TASK_STATUSES = [...TASK_STATUSES, "unknown", "stopped"] as const
-type PaneTaskStatus = (typeof PANE_TASK_STATUSES)[number]
+const PANE_TASK_STATUSES = RUN_TASK_STATUSES
+type PaneTaskStatus = RunTaskStatus
 
 /** The scope of a card that belongs to the run, not to one of its tasks. */
 const RUN_SCOPE = "run"

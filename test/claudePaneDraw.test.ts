@@ -1,22 +1,27 @@
 import { expect, test } from "bun:test"
 import {
-  PENDING_TRACK_CELL,
+  detailOf,
   progressBar,
-  progressText,
-  REACHED_TRACK_CELL,
-  SPINNER,
-  spinnerFrame,
+  RUN_STATE_STYLES,
+  SUBTLE_COLOR,
   stageColor,
   stageTrack,
-  TALLY_ORDER,
-  TASK_GROUPS,
   TASK_STYLES,
-  tallyCount,
-  tallyTotal,
   tasksWith,
   truncate,
 } from "../src/claude/paneDraw.ts"
 import { PANE_TASK_STATUSES, type PaneTally, type PaneTaskStatus } from "../src/claude/paneModel.ts"
+import {
+  RUN_TASK_GROUPS,
+  RUN_TASK_SPINNER,
+  RUN_TASK_TALLY_ORDER,
+  RUN_TASK_TRACK_PENDING_CELL,
+  RUN_TASK_TRACK_REACHED_CELL,
+  runTaskProgressText,
+  runTaskSpinnerFrame,
+  runTaskTallyCount,
+  runTaskTallyTotal,
+} from "../src/runTaskView.ts"
 
 /** A tally with every status at zero but the ones given as status and count pairs. */
 function tally(counts: readonly (readonly [PaneTaskStatus, number])[] = []): PaneTally {
@@ -52,10 +57,10 @@ const NARROW_BAR = 3
 const RUNNING_WITH_REVIEW = 3
 
 test("the spinner cycles through its frames for any refresh count, negative included", () => {
-  expect(spinnerFrame(0)).toBe(SPINNER[0])
-  expect(spinnerFrame(1)).toBe(SPINNER[1])
-  expect(spinnerFrame(SPINNER.length)).toBe(SPINNER[0])
-  expect([spinnerFrame(-1)]).toEqual(SPINNER.slice(-1))
+  expect(runTaskSpinnerFrame(0)).toBe(RUN_TASK_SPINNER[0])
+  expect(runTaskSpinnerFrame(1)).toBe(RUN_TASK_SPINNER[1])
+  expect(runTaskSpinnerFrame(RUN_TASK_SPINNER.length)).toBe(RUN_TASK_SPINNER[0])
+  expect([runTaskSpinnerFrame(-1)]).toEqual(RUN_TASK_SPINNER.slice(-1))
 })
 
 test("truncate keeps text that fits, ends a cut with an ellipsis, and never splits a surrogate pair", () => {
@@ -67,9 +72,14 @@ test("truncate keeps text that fits, ends a cut with an ellipsis, and never spli
   expect(truncate("a😀bc", NARROW_BAR)).toBe("a…")
 })
 
+test("detailOf joins the parts a row has and leaves out the missing ones", () => {
+  expect(detailOf(["a", undefined, "b"])).toBe("a · b")
+  expect(detailOf([undefined])).toBe("")
+})
+
 test("each task status falls in exactly one listed group", () => {
   for (const status of PANE_TASK_STATUSES) {
-    expect(TASK_GROUPS.filter((group) => group.statuses.includes(status))).toHaveLength(1)
+    expect(RUN_TASK_GROUPS.filter((group) => group.statuses.includes(status))).toHaveLength(1)
   }
   const rows = [
     { status: "done", id: "T1", title: "a" },
@@ -80,16 +90,16 @@ test("each task status falls in exactly one listed group", () => {
 })
 
 test("the counter and percentage count done tasks of all, and read as a dash with none", () => {
-  expect(progressText(tally())).toEqual({ counter: "0/0", percent: "–" })
+  expect(runTaskProgressText(tally())).toEqual({ counter: "0/0", percent: "–" })
   expect(
-    progressText(
+    runTaskProgressText(
       tally([
         ["done", 1],
         ["todo", 2],
       ]),
     ),
   ).toEqual({ counter: "1/3", percent: "33%" })
-  expect(tallyTotal(tally(SPREAD_COUNTS))).toBe(SPREAD_TOTAL)
+  expect(runTaskTallyTotal(tally(SPREAD_COUNTS))).toBe(SPREAD_TOTAL)
 })
 
 test("the bar is all empty with no tasks, and at least one cell however narrow", () => {
@@ -132,7 +142,7 @@ test("work under way leaves the bar empty, as the band's count does, and the tal
   expect(progressBar(working, BAR_WIDTH)).toEqual([
     { cells: BAR_WIDTH, color: "subtle", empty: true },
   ])
-  expect(tallyCount(working, "in_progress")).toBe(RUNNING_WITH_REVIEW)
+  expect(runTaskTallyCount(working, "in_progress")).toBe(RUNNING_WITH_REVIEW)
 })
 
 test("a status with tasks keeps a cell while an empty cell is left, so it never vanishes from the bar", () => {
@@ -167,9 +177,25 @@ test("each stage has the card color the table gives it, and an unknown stage dra
 
 test("a task status's stopped style is a warning pause, counted with the bar's finished statuses", () => {
   expect(TASK_STYLES.stopped).toEqual({ icon: "⏸", color: "warning", label: "stopped" })
-  expect(TALLY_ORDER).toContain("stopped")
+  expect(RUN_TASK_TALLY_ORDER).toContain("stopped")
   const [segment] = progressBar(tally([["stopped", 1]]), BAR_WIDTH)
   expect(segment).toEqual({ cells: BAR_WIDTH, color: "warning", empty: false })
+})
+
+test("each task status carries the shared mark and label, in its own theme color", () => {
+  expect(TASK_STYLES.in_progress).toEqual({
+    icon: "●",
+    color: "suggestion",
+    label: "running",
+  })
+  expect(TASK_STYLES.in_review).toEqual({ icon: "◆", color: "autoAccept", label: "in review" })
+  expect(TASK_STYLES.todo).toEqual({ icon: "○", color: SUBTLE_COLOR, label: "to do" })
+})
+
+test("the header names each run state, with a spinner for the running one", () => {
+  expect(RUN_STATE_STYLES.idle).toEqual({ mark: "○", label: "idle", color: "subtle" })
+  expect(RUN_STATE_STYLES.running.mark).toBeUndefined()
+  expect(RUN_STATE_STYLES.stopping).toEqual({ mark: "◼", label: "stopping", color: "warning" })
 })
 
 test("a track has six cells: done ones green, the current one in its stage's color and the rest faint", () => {
@@ -190,15 +216,15 @@ test("a track has six cells: done ones green, the current one in its stage's col
     expect(track).toHaveLength(TRACK_CELLS)
     expect(track.slice(0, done)).toEqual(
       Array.from({ length: done }, () => ({
-        text: REACHED_TRACK_CELL,
+        text: RUN_TASK_TRACK_REACHED_CELL,
         color: "success",
         dim: false,
       })),
     )
-    expect(track[done]).toEqual({ text: REACHED_TRACK_CELL, color, dim: false })
+    expect(track[done]).toEqual({ text: RUN_TASK_TRACK_REACHED_CELL, color, dim: false })
     expect(track.slice(done + 1)).toEqual(
       Array.from({ length: TRACK_CELLS - done - 1 }, () => ({
-        text: PENDING_TRACK_CELL,
+        text: RUN_TASK_TRACK_PENDING_CELL,
         color: "subtle",
         dim: true,
       })),

@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import { dashboardPaneModel } from "../src/claude/dashboardPane.ts"
 import { dashboardPaneTree, FOOTER_TEXT } from "../src/claude/dashboardPaneView.tsx"
-import { SPINNER } from "../src/claude/paneDraw.ts"
 import type { PaneModel, PaneTask } from "../src/claude/paneModel.ts"
+import { RUN_TASK_SPINNER as SPINNER } from "../src/runTaskView.ts"
 import { dashboardTask, planFixture } from "./claudeDashboardPaneFixtures.ts"
 import {
   drawnElements,

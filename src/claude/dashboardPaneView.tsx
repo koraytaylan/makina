@@ -16,23 +16,25 @@
  */
 
 import { STOP_COMMAND_NAME } from "../commandText.ts"
+import {
+  RUN_TASK_BAR_EMPTY_CELL,
+  RUN_TASK_BAR_FILLED_CELL,
+  RUN_TASK_GROUPS,
+  RUN_TASK_TALLY_ORDER,
+  type RunTaskRowKind,
+  runTaskProgressText,
+  runTaskSpinnerFrame,
+  runTaskTallyCount,
+  runTaskTallyTotal,
+} from "../runTaskView.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
 import {
   detailOf,
-  EMPTY_CELL,
-  FILLED_CELL,
   progressBar,
-  progressText,
   RUN_STATE_STYLES,
-  spinnerFrame,
   stageColor,
   stageTrack,
-  TALLY_ORDER,
-  TASK_GROUPS,
   TASK_STYLES,
-  type TaskRowKind,
-  tallyCount,
-  tallyTotal,
   tasksWith,
   truncate,
 } from "./paneDraw.ts"
@@ -141,7 +143,7 @@ function taskCard(elements: ModElements, task: PaneTask, view: PaneView): ModNod
       borderDimColor={true}
     >
       {cardTitle(elements, task, view, [
-        <Text color={color}>{`${spinnerFrame(view.frame)} `}</Text>,
+        <Text color={color}>{`${runTaskSpinnerFrame(view.frame)} `}</Text>,
         <Text weight="bold">{task.id}</Text>,
         <Text>{` ${truncate(task.title, room)}`}</Text>,
       ])}
@@ -206,18 +208,18 @@ function finishedRow(elements: ModElements, task: PaneTask, view: PaneView): Mod
 
 /** How each task group draws its rows. */
 const GROUP_ROWS: Readonly<
-  Record<TaskRowKind, (elements: ModElements, task: PaneTask, view: PaneView) => ModNode>
+  Record<RunTaskRowKind, (elements: ModElements, task: PaneTask, view: PaneView) => ModNode>
 > = { card: taskCard, waiting: waitingRow, finished: finishedRow }
 
 /** The progress bar with its counter and percentage, then the tally of every status. */
 function progressRows(elements: ModElements, model: PaneModel, columns: number): ModNode {
   const { Box, Text } = elements
-  const { counter, percent } = progressText(model.tally)
+  const { counter, percent } = runTaskProgressText(model.tally)
   const width = columns - counter.length - percent.length - BAR_GAPS
   const segments = progressBar(model.tally, width).map((segment) => {
-    let cell = FILLED_CELL
+    let cell = RUN_TASK_BAR_FILLED_CELL
     if (segment.empty) {
-      cell = EMPTY_CELL
+      cell = RUN_TASK_BAR_EMPTY_CELL
     }
     return (
       <Text color={segment.color} dimColor={segment.empty}>
@@ -225,14 +227,14 @@ function progressRows(elements: ModElements, model: PaneModel, columns: number):
       </Text>
     )
   })
-  const tally = TALLY_ORDER.filter((status) => tallyCount(model.tally, status) > 0).map(
-    (status) => (
-      <Text color={TASK_STYLES[status].color}>
-        {`${TASK_STYLES[status].icon} ${tallyCount(model.tally, status)} `}
-        <Text dimColor={true}>{TASK_STYLES[status].label}</Text>
-      </Text>
-    ),
-  )
+  const tally = RUN_TASK_TALLY_ORDER.filter(
+    (status) => runTaskTallyCount(model.tally, status) > 0,
+  ).map((status) => (
+    <Text color={TASK_STYLES[status].color}>
+      {`${TASK_STYLES[status].icon} ${runTaskTallyCount(model.tally, status)} `}
+      <Text dimColor={true}>{TASK_STYLES[status].label}</Text>
+    </Text>
+  ))
   return (
     <Box flexDirection="column" marginTop={1}>
       <Box flexDirection="row">
@@ -250,7 +252,7 @@ function progressRows(elements: ModElements, model: PaneModel, columns: number):
 /** The header: the pane's name and the run state, then the summary line. */
 function headerRows(elements: ModElements, model: PaneModel, view: PaneView): ModNode {
   const { Box, Text } = elements
-  const { mark = spinnerFrame(view.frame), label, color } = RUN_STATE_STYLES[model.state]
+  const { mark = runTaskSpinnerFrame(view.frame), label, color } = RUN_STATE_STYLES[model.state]
   return (
     <Box flexDirection="column">
       <Box flexDirection="row" justifyContent="space-between">
@@ -269,7 +271,7 @@ function taskSections(elements: ModElements, model: PaneModel, view: PaneView): 
   const runCards = model.tasks.rows
     .filter((task) => task.scope !== undefined)
     .map((task) => sectionBox(elements, task.id.toUpperCase(), 1, [taskCard(elements, task, view)]))
-  const nodes = TASK_GROUPS.flatMap((group) => {
+  const nodes = RUN_TASK_GROUPS.flatMap((group) => {
     const tasks = tasksWith(model.tasks.rows, group.statuses)
     if (tasks.length === 0) {
       return []
@@ -295,7 +297,7 @@ function textSection(elements: ModElements, title: string, section: PaneSection)
 /** The sections of the work under way, in the pane's order. */
 function workSections(elements: ModElements, model: PaneModel, view: PaneView): ModNode[] {
   const nodes: ModNode[] = []
-  if (tallyTotal(model.tally) > 0) {
+  if (runTaskTallyTotal(model.tally) > 0) {
     nodes.push(progressRows(elements, model, view.columns))
   }
   nodes.push(

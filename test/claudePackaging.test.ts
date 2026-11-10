@@ -79,6 +79,7 @@ const MOD_GRAPH_FILES = [
   "src/permissions.ts",
   "src/planningQuestion.ts",
   "src/record.ts",
+  "src/runTaskView.ts",
   "src/sequential.ts",
   "src/types.ts",
 ]

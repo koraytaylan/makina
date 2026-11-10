@@ -7,33 +7,13 @@
 
 import type { DashboardPlan, DashboardTask } from "../dashboardTypes.ts"
 import { printableStart } from "../excerpt.ts"
-import { IN_PROGRESS_KEY, IN_REVIEW_KEY } from "../externalKeys.ts"
 import { formatDuration } from "../progress.ts"
+import { runTaskRank, runTaskTally } from "../runTaskView.ts"
 import { RUN_CARD_IDS } from "../taskStages.ts"
 import { formatTokenTotal } from "../tokenUsage.ts"
 import { PANE_FIELD_CHARACTERS, PANE_TEXT_CHARACTERS } from "./paneFields.ts"
-import {
-  PANE_TASK_STATUSES,
-  type PaneTally,
-  type PaneTask,
-  type PaneTaskStatus,
-  RUN_SCOPE,
-} from "./paneModel.ts"
+import { type PaneTally, type PaneTask, type PaneTaskStatus, RUN_SCOPE } from "./paneModel.ts"
 import { boardKey, type RunBoardView, type TaskCard } from "./runBoard.ts"
-
-/**
- * The order tasks are listed in, and so kept when rows are capped: running and in-review work first,
- * then failures and stops, then work still to do, then finished work.
- */
-const TASK_RANK: Readonly<Record<PaneTaskStatus, number>> = {
-  [IN_PROGRESS_KEY]: 0,
-  [IN_REVIEW_KEY]: 0,
-  failed: 1,
-  stopped: 1,
-  todo: 2,
-  unknown: 2,
-  done: 3,
-}
 
 /** The vendor prefix a card leaves off a model id, as a card has little room. */
 const MODEL_VENDOR_PREFIX = /^claude-/u
@@ -140,19 +120,14 @@ function runCardRows(plans: readonly DashboardPlan[], board?: RunBoardView): Pan
 
 /** The rows of `tasks` in the pane's order; tasks of one rank keep theirs. */
 function rankedRows(tasks: readonly LiveTask[]): PaneTask[] {
-  return tasks.map(taskRow).sort((left, right) => TASK_RANK[left.status] - TASK_RANK[right.status])
+  return tasks
+    .map(taskRow)
+    .sort((left, right) => runTaskRank(left.status) - runTaskRank(right.status))
 }
 
 /** How many of `tasks` hold each status. */
 function tallyOf(tasks: readonly LiveTask[]): PaneTally {
-  const tally = Object.fromEntries(PANE_TASK_STATUSES.map((status) => [status, 0])) as Record<
-    PaneTaskStatus,
-    number
-  >
-  for (const task of tasks) {
-    tally[statusOf(task)] += 1
-  }
-  return tally
+  return runTaskTally(tasks.map((task) => statusOf(task)))
 }
 
 export { finishedTasks, liveTasks, paneText, rankedRows, runCardRows, tallyOf }

@@ -7,6 +7,8 @@
  */
 
 import { afterEach, expect, mock, test } from "bun:test"
+import { mkdir, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
@@ -130,5 +132,49 @@ test("the sidebar renders a live run's tasks without the runtime refusing its te
     expect(frame).toContain("●")
     expect(frame).toContain("develop")
     expect(frame).toContain("━━")
+  })
+})
+
+test("the sidebar draws a card only for the work under way, and rows for what waits and what is done", async () => {
+  await withDashboardState(scratch, "sidebar-groups", async ({ root, stateBase }) => {
+    await useDashboardFixtures(root, stateBase)
+    const plan = join(root, "docs", "plans", "0001-add-widget")
+    await mkdir(join(plan, "tasks"), { recursive: true })
+    await writeFile(
+      join(plan, "tasks", "0102-gadget.md"),
+      "---\nid: gadget\ntitle: Build gadget\nstatus: todo\n---\n",
+    )
+    await writeFile(
+      join(plan, "tasks", "0103-done.md"),
+      "---\nid: finished\ntitle: Finish earlier\nstatus: done\n---\n",
+    )
+    const context = sidebarContext(root)
+    const claim = sidebarClaim(context)
+    const failures: string[] = []
+    setup = await testRender(
+      () => (
+        <ErrorBoundary
+          fallback={(error) => {
+            failures.push(error instanceof Error ? error.message : String(error))
+            return <text>sidebar failed</text>
+          }}
+        >
+          {claim({ sessionID: "sidebar" }) as never}
+        </ErrorBoundary>
+      ),
+      { width: WIDTH, height: HEIGHT },
+    )
+    const frame = await waitFrame(["RUNNING", "WAITING", "DONE", "Build gadget", "Finish earlier"])
+    expect(failures).toEqual([])
+    // The three groups are named with their counts, as the second host's pane names them.
+    expect(frame).toContain("RUNNING 1")
+    expect(frame).toContain("WAITING 1")
+    expect(frame).toContain("DONE 1")
+    // Only the running task is drawn in a card; the others take a plain row.
+    const borders = frame.split("\n").filter((line) => line.includes("\u256d"))
+    expect(borders).toHaveLength(1)
+    expect(frame).toContain("Build widget")
+    expect(frame).toContain("Build gadget")
+    expect(frame).toContain("Finish earlier")
   })
 })
