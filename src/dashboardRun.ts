@@ -186,6 +186,15 @@ function executionMayBeLive(execution: RunStateLabel): boolean {
   )
 }
 
+/**
+ * True when the run's own task pool is working: the only executions in which a task's
+ * saved in-flight stage means a role is on it. A repair, a start still being admitted, an
+ * unverified lock and every settled run hold stages from an earlier pool that nothing drives.
+ */
+function executionRunsTasks(execution: RunStateLabel): boolean {
+  return execution === "running" || execution === "stop requested"
+}
+
 function planExecution(
   state: RunState | undefined,
   checkpoint: Checkpoint | undefined,
@@ -283,6 +292,7 @@ const RUN_ADMISSION_GRACE_MS = 120_000
 export {
   canRequestStop,
   executionMayBeLive,
+  executionRunsTasks,
   LIVE_RUN_STATES,
   observeRunState,
   offeredForImplementation,

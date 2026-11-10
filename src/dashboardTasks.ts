@@ -50,13 +50,17 @@ const stageStatus: Record<TaskCheckpoint["stage"], TaskStatus> = {
   failed: "failed",
 }
 
+const SETTLED_STAGES: ReadonlySet<TaskCheckpoint["stage"]> = new Set(["done", "failed"])
+
+/** What a plan's run adds to its packets: the saved checkpoint, the clock to time them to, and whether its task pool is working. */
+interface PacketRun {
+  checkpoint: Checkpoint | undefined
+  end: number
+  poolRunning: boolean
+}
+
 /** Tolerant display record of one packet; unlike the strict plan loader it never throws. */
-function displayTask(
-  file: string,
-  text: string,
-  checkpoint?: Checkpoint,
-  end?: number,
-): DashboardTask {
+function displayTask(file: string, text: string, run?: PacketRun): DashboardTask {
   let frontmatter: Record<string, unknown> = {}
   try {
     frontmatter = readFrontmatter(text)?.meta ?? {}
@@ -69,11 +73,11 @@ function displayTask(
   } else {
     id = file.replace(markdownFileCandidatePattern, "")
   }
-  const taskRecord = checkpoint?.tasks[id]
+  const taskRecord = run?.checkpoint?.tasks[id]
   const runStage = taskRecord?.stage
   let elapsedMs: number | undefined
-  if (taskRecord && end !== undefined) {
-    elapsedMs = taskElapsedMs(taskRecord, end)
+  if (taskRecord && run) {
+    elapsedMs = taskElapsedMs(taskRecord, run.end)
   } else {
     elapsedMs = undefined
   }
@@ -87,7 +91,7 @@ function displayTask(
     id,
     filePath: `${TASK_PACKETS_DIRECTORY}/${file}`,
     title,
-    status: displayedStatus(publishedStatus, runStage),
+    status: displayedStatus(publishedStatus, runStage, run?.poolRunning === true),
     ...(runStage && { stage: runStage }),
     ...(elapsedMs !== undefined && { elapsedMs }),
     ...(taskRecord?.tokens && totalTokens(taskRecord.tokens) > 0 && { tokens: taskRecord.tokens }),
@@ -97,12 +101,20 @@ function displayTask(
   }
 }
 
-/** The status a packet shows: its published status, unless a live run stage still owns it. */
+/**
+ * The status a packet shows: its published status, unless the run's stage owns it. A settled
+ * stage always does; an in-flight one only while the run's task pool is working, since a saved
+ * stage of a stopped run, a repair or a start still being admitted has no role on it.
+ */
 function displayedStatus(
   published: DashboardTask["status"],
   runStage: Checkpoint["tasks"][string]["stage"] | undefined,
+  poolRunning: boolean,
 ): DashboardTask["status"] {
   if (published === "done" || !runStage) {
+    return published
+  }
+  if (!(poolRunning || SETTLED_STAGES.has(runStage))) {
     return published
   }
   return stageStatus[runStage]
@@ -117,11 +129,7 @@ function dependencyNames(value: unknown): string[] {
 }
 
 /** Parse the direct `tasks/*.md` packets among a plan's documents in filename order. */
-function packetTasks(
-  files: readonly DashboardFile[],
-  checkpoint?: Checkpoint,
-  end?: number,
-): DashboardTask[] {
+function packetTasks(files: readonly DashboardFile[], run?: PacketRun): DashboardTask[] {
   return files
     .flatMap((document) => {
       const file = taskPacketFile(document.path)
@@ -131,7 +139,7 @@ function packetTasks(
       return [{ file, content: document.content }]
     })
     .toSorted((left, right) => compareCodeUnits(left.file, right.file))
-    .map(({ file, content }) => displayTask(file, content, checkpoint, end))
+    .map(({ file, content }) => displayTask(file, content, run))
 }
 
 /** Display tasks plus why some packets could not be read, so a partial read is never silent. */

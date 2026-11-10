@@ -1,10 +1,16 @@
 import { afterEach, expect, mock, test } from "bun:test"
 import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
 import { loadDashboardPlans } from "../src/dashboard.ts"
-import type { DashboardTask } from "../src/dashboardTypes.ts"
+import type { DashboardTask, RunStateLabel } from "../src/dashboardTypes.ts"
 import { repoKey } from "../src/stateHome.ts"
-import { withDashboardState, writeDashboardFixtures } from "./dashboardFixtures.ts"
+import {
+  editRunCheckpoint,
+  useDashboardFixtures,
+  withDashboardState,
+  writeDashboardFixtures,
+} from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 import { BOARD_HEADER } from "./statusHarness.ts"
 
@@ -167,6 +173,69 @@ test.each(stageCases)("projects checkpoint stage %s over published task status",
       workstream: " stream ",
     })
     expect(plan?.progress).toBe(`${Number(stage === "done")}/1 tasks`)
+  }),
+)
+
+const idleRuns: [
+  label: string,
+  execution: RunStateLabel,
+  hold: (runDir: string) => Promise<void>,
+][] = [
+  [
+    "an automatic repair",
+    "repairing",
+    (runDir) => writeFile(join(runDir, "self-repair.lock"), JSON.stringify({ pid: process.pid })),
+  ],
+  [
+    "a start being admitted",
+    "starting",
+    (runDir) => writeFile(join(runDir, "admission.lock"), JSON.stringify({ pid: process.pid })),
+  ],
+  ["a stopped run", "stopped", () => Promise.resolve()],
+]
+
+test.each(idleRuns)(
+  "keeps a task's saved in-flight stage from showing as running during %s",
+  (_label, execution, hold) =>
+    withDashboardState(scratch, "idle-run", async ({ root, stateBase }) => {
+      const runDir = await useDashboardFixtures(root, stateBase)
+      await rm(join(runDir, "run.lock"))
+      await writeFile(
+        join(root, "docs", "plans", "0001-add-widget", "tasks", "0101-widget.md"),
+        "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
+      )
+      await editRunCheckpoint(runDir, (checkpoint) => {
+        checkpoint.phase = "stopped"
+        const task = checkpoint.tasks.widget
+        if (task) {
+          task.stage = "gate"
+        }
+      })
+      await hold(runDir)
+
+      const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
+      expect(plan?.execution).toBe(execution)
+      expect(plan?.tasks[0]).toMatchObject({ status: "todo", stage: "gate" })
+    }),
+)
+
+test.each([
+  ["done", "done"],
+  ["failed", "failed"],
+] as const)("still shows a %s task as %s once its run is no longer working", (stage, status) =>
+  withDashboardState(scratch, "idle-settled", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await rm(join(runDir, "run.lock"))
+    await editRunCheckpoint(runDir, (checkpoint) => {
+      checkpoint.phase = "stopped"
+      const task = checkpoint.tasks.widget
+      if (task) {
+        task.stage = stage
+      }
+    })
+    const plan = (await loadDashboardPlans(root)).find((value) => !value.staged)
+    expect(plan?.execution).toBe("stopped")
+    expect(plan?.tasks[0]).toMatchObject({ status, stage })
   }),
 )
 

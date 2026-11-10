@@ -63,6 +63,7 @@ test("captured dashboard poll updates a rewritten checkpoint stage", async () =>
       },
     } satisfies Checkpoint)
   await writeFile(join(directory, "state.json"), checkpoint("develop"))
+  await writeFile(join(directory, "run.lock"), "active\n")
   const harness = await renderDashboard()
   selectTimeline(harness)
   expect(await waitFrame("a: Ash (develop)")).toContain("▓")

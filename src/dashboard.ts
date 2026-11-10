@@ -9,7 +9,13 @@ import {
   UNREADABLE_PUBLISHED_PLANS,
 } from "./dashboardInvalid.ts"
 import { readPendingPlanningRecords } from "./dashboardPlanning.ts"
-import { observeRunState, planExecution, runMetrics, taskCompletionCounts } from "./dashboardRun.ts"
+import {
+  executionRunsTasks,
+  observeRunState,
+  planExecution,
+  runMetrics,
+  taskCompletionCounts,
+} from "./dashboardRun.ts"
 import { packetTasks } from "./dashboardTasks.ts"
 import type {
   DashboardFile,
@@ -130,7 +136,7 @@ async function readPlan(
   ])
   const execution = planExecution(observed?.state, checkpoint, checkpointError)
   const { end, metrics } = runMetrics(checkpoint, execution)
-  const tasks = packetTasks(files, checkpoint, end)
+  const tasks = packetTasks(files, { checkpoint, end, poolRunning: executionRunsTasks(execution) })
   return {
     slug,
     title: heading?.[1]?.trim() || slug,

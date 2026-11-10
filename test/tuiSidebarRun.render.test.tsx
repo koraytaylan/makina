@@ -7,12 +7,14 @@
  */
 
 import { afterEach, expect, mock, test } from "bun:test"
-import { mkdir, writeFile } from "node:fs/promises"
+import { mkdir, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
+import process from "node:process"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { ErrorBoundary } from "solid-js"
-import { useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
+import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
+import { editRunCheckpoint, useDashboardFixtures, withDashboardState } from "./dashboardFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 import { sidebarClaim, sidebarContext, waitForFrame } from "./tuiSidebarFixture.ts"
 
@@ -109,5 +111,33 @@ test("the sidebar draws a card only for the work under way, and rows for what wa
     expect(frame).toContain("Build widget")
     expect(frame).toContain("Build gadget")
     expect(frame).toContain("Finish earlier")
+  })
+})
+
+test("the sidebar lists no task as running while the plan's automatic repair holds its run", async () => {
+  await withDashboardState(scratch, "sidebar-repair", async ({ root, stateBase }) => {
+    const runDir = await useDashboardFixtures(root, stateBase)
+    await rm(join(runDir, "run.lock"))
+    await writeFile(join(runDir, "self-repair.lock"), JSON.stringify({ pid: process.pid }))
+    await writeFile(
+      join(root, "docs", "plans", "0001-add-widget", "tasks", "0101-widget.md"),
+      "---\nid: widget\ntitle: Build widget\nstatus: todo\n---\n",
+    )
+    await editRunCheckpoint(runDir, (checkpoint) => {
+      checkpoint.phase = "stopped"
+      const task = checkpoint.tasks.widget
+      if (task) {
+        task.stage = "develop"
+      }
+    })
+    const claim = sidebarClaim(sidebarContext(root))
+    setup = await testRender(() => claim({ [SESSION_ID_FIELD]: "sidebar" } as never) as never, {
+      width: WIDTH,
+      height: HEIGHT,
+    })
+    const frame = await waitForFrame(setup, ["WAITING", "Build widget"])
+    expect(frame).toContain("WAITING 1")
+    expect(frame).not.toContain("RUNNING")
+    expect(frame).not.toContain("develop")
   })
 })
