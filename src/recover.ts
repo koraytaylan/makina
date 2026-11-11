@@ -20,6 +20,7 @@ import {
   type RecoveryCheckout,
   recoverablePhase,
 } from "./recoverOwnership.ts"
+import { commitVanished, reanchorRewrittenRun } from "./recoverRewritten.ts"
 import { recoveryCheckouts } from "./recoveryCheckouts.ts"
 import { amendmentDrift } from "./recoveryTree.ts"
 import { resolvePlanDir } from "./resolvePlanDir.ts"
@@ -94,7 +95,8 @@ async function supersedeAmendmentForRepair(
 
 /**
  * Refuses recovery unless the saved base branch is checked out and configured, the plan records
- * are clean, no Git operation is pending and the saved base is still an ancestor of HEAD.
+ * are clean, no Git operation is pending and the saved base is still an ancestor of HEAD, or
+ * no longer exists at all after a history rewrite ({@link reanchorRewrittenRun} re-pins it).
  * Returns HEAD.
  */
 async function assertRecoverableBase(
@@ -114,7 +116,12 @@ async function assertRecoverableBase(
   }
   await assertNoGitOperation(root)
   const base = await revParse(root, "HEAD")
-  if (!(await isAncestor(root, checkpoint.base, base))) {
+  if (
+    !(
+      (await commitVanished(root, checkpoint.base)) ||
+      (await isAncestor(root, checkpoint.base, base))
+    )
+  ) {
     throw new Error(
       `refused: saved base ${checkpoint.base} is no longer an ancestor of HEAD ${base}`,
     )
@@ -137,6 +144,9 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
     throw new Error(`refused: recovery requires a failed or stopped run, not ${checkpoint.phase}`)
   }
   const base = await assertRecoverableBase(root, plan, checkpoint)
+  const saved = structuredClone(checkpoint)
+  const baseMoved = checkpoint.base !== base
+  const rewritten = await reanchorRewrittenRun(root, plan, checkpoint, { head: base, ...options })
   const superseded = await supersedeAmendmentForRepair(root, checkpoint, base, options)
   const { checkouts, adopted, actions } = await recoveryCheckouts(root, plan, checkpoint, {
     base,
@@ -145,17 +155,17 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   if (superseded) {
     actions.unshift("the repaired published plan record superseded the run's in-run amendment")
   }
+  actions.unshift(...rewritten.notes)
   const mutations = actions.map((action) => `; ${action}`).join("")
   if (
-    !superseded &&
-    checkpoint.base === base &&
+    !(superseded || rewritten.changed || baseMoved) &&
     adopted.size === 0 &&
     (await checkoutsCurrent(root, checkouts, base))
   ) {
     return `Saved baseline for ${plan.slug} is already current${mutations}.`
   }
   const backup = join(slugDir(root, plan.slug), `recovery-${crypto.randomUUID()}.json`)
-  await writeFile(backup, `${JSON.stringify({ checkpoint, checkouts }, null, 2)}\n`, {
+  await writeFile(backup, `${JSON.stringify({ checkpoint: saved, checkouts }, null, 2)}\n`, {
     flag: "wx",
     mode: PRIVATE_FILE_MODE,
   })
@@ -165,7 +175,7 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   for (const [id, landingOid] of adopted) {
     checkpoint.tasks[id] = { ...checkpoint.tasks[id], stage: "done", landingOid }
   }
-  if (checkpoint.base !== base) {
+  if (baseMoved) {
     // A repaired baseline is a new approved contract: the previous integration
     // campaign's rounds and findings cannot judge it, so start a complete review.
     checkpoint.integration = undefined

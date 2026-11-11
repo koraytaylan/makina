@@ -794,6 +794,15 @@ unfinished tasks done; accepted task statuses stay in the integration checkout,
 even when the published base still correctly records those tasks as pending until
 plan acceptance and landing; prior commits remain reachable through the recovery
 commits, and retrying an interrupted recovery is safe.
+A saved run whose recorded commits a Git history rewrite deleted from the repository
+(its saved base, its approved amendment revision, or a done task's landing) is
+re-anchored by the same recovery instead of being refused for a commit Git cannot
+find: the base is pinned to the current head, a deleted task landing is re-derived
+only from the integration branch's own `chore: land task <id>` merge whose task
+record still carries the saved landing, and a deleted amendment revision is superseded
+by the repaired published record in a host-driven repair only. A commit that still
+exists but is no longer an ancestor is still refused, and so is any landing the
+integration branch cannot prove; the pre-recovery checkpoint stays in the backup.
 Unrelated user edits remain untouched; overlapping edits require guidance,
 and verified document repairs are committed only on the current branch without including
 unrelated staged files, creating branches, or automatically implementing.
