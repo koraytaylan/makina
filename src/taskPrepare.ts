@@ -78,7 +78,10 @@ function taskRunContext(deps: FactoryDeps, options: TaskRunOptions): TaskRunCont
   const worktree = taskWorktreePath(root, plan.slug, task.id)
   const taskBranch = taskBranchName(plan.slug, task.id)
   return {
-    deps: { ...deps, recordTokens: tokenRecorder(tstate, "tokens") },
+    deps: {
+      ...deps,
+      recordTokens: tokenRecorder(tstate, { total: "tokens", stages: "tokenStages" }),
+    },
     checkpoint,
     task,
     statuses,

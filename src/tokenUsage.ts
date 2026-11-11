@@ -10,6 +10,28 @@ interface TokenTotals {
   cacheWrite: number
 }
 
+/**
+ * The work a role turn belongs to, so a run's spend reads by stage instead of
+ * only in total: a task's `developer` or `architect` implementation, an
+ * architect `consultation`, the task `reviewer`, the task `orchestrator`, a plan
+ * `amendment`, and the integration review and fix passes.
+ */
+const TOKEN_STAGES = [
+  "developer",
+  "architect",
+  "consultation",
+  "reviewer",
+  "orchestrator",
+  "amendment",
+  "integration-review",
+  "integration-fix",
+] as const
+
+type TokenStage = (typeof TOKEN_STAGES)[number]
+
+/** Token totals of each stage that spent any, in {@link TOKEN_STAGES} order when displayed. */
+type TokenStages = Partial<Record<TokenStage, TokenTotals>>
+
 const TOKEN_KEYS = ["input", "output", "reasoning", "cacheRead", "cacheWrite"] as const
 
 const TOKENS_PER_THOUSAND = 1000
@@ -26,6 +48,17 @@ function validTokenTotals(tokens: unknown): tokens is TokenTotals {
     isPlainRecord(tokens) &&
     TOKEN_KEYS.every((key) => isNonNegativeSafeInteger(tokens[key])) &&
     Object.keys(tokens).length === TOKEN_KEYS.length
+  )
+}
+
+/** Every key of `stages` is a known stage and every value a valid tally. */
+function validTokenStages(stages: unknown): stages is TokenStages {
+  return (
+    isPlainRecord(stages) &&
+    Object.entries(stages).every(
+      ([stage, tokens]) =>
+        (TOKEN_STAGES as readonly string[]).includes(stage) && validTokenTotals(tokens),
+    )
   )
 }
 
@@ -53,7 +86,7 @@ function sumTokens(parts: Iterable<TokenTotals | undefined>): TokenTotals {
 }
 
 /** A callback adding each reported delta to `holder[key]`, creating the tally on first use. */
-function tokenRecorder<K extends string>(
+function totalRecorder<K extends string>(
   holder: { [Key in K]?: TokenTotals },
   key: K,
 ): (delta: TokenTotals) => void {
@@ -61,6 +94,50 @@ function tokenRecorder<K extends string>(
     holder[key] ??= emptyTokens()
     addTokens(holder[key], delta)
   }
+}
+
+/** A callback adding each reported delta to its stage's entry of `holder[key]`, creating either on first use. */
+function stageRecorder<K extends string>(
+  holder: { [Key in K]?: TokenStages },
+  key: K,
+): (delta: TokenTotals, stage: TokenStage) => void {
+  return (delta, stage) => {
+    const stages: TokenStages = holder[key] ?? {}
+    holder[key] = stages
+    stages[stage] ??= emptyTokens()
+    addTokens(stages[stage], delta)
+  }
+}
+
+/**
+ * A callback adding each reported delta to `holder[keys.total]` and to its
+ * stage's entry of `holder[keys.stages]`, creating either tally on first use.
+ */
+function tokenRecorder<Total extends string, Stages extends string>(
+  holder: { [Key in Total]?: TokenTotals } & { [Key in Stages]?: TokenStages },
+  keys: { total: Total; stages: Stages },
+): (delta: TokenTotals, stage: TokenStage) => void {
+  const addTotal = totalRecorder(holder, keys.total)
+  const addStage = stageRecorder(holder, keys.stages)
+  return (delta, stage) => {
+    addTotal(delta)
+    addStage(delta, stage)
+  }
+}
+
+/** The per-stage sum of `parts`, skipping absent entries. */
+function sumTokenStages(parts: Iterable<TokenStages | undefined>): TokenStages {
+  const sum: TokenStages = {}
+  for (const part of parts) {
+    for (const stage of TOKEN_STAGES) {
+      const tokens = part?.[stage]
+      if (tokens) {
+        sum[stage] ??= emptyTokens()
+        addTokens(sum[stage], tokens)
+      }
+    }
+  }
+  return sum
 }
 
 /**
@@ -113,16 +190,31 @@ function formatTokenBreakdown(tokens: TokenTotals): string {
   ].join(" · ")
 }
 
-export type { TokenTotals }
+/** `developer 12.3M · reviewer 4.5M`, each stage that spent tokens in stage order, for detail views. */
+function formatTokenStages(stages: TokenStages): string {
+  return TOKEN_STAGES.flatMap((stage) => {
+    const tokens = stages[stage]
+    if (tokens && totalTokens(tokens) > 0) {
+      return [`${stage} ${formatTokenCount(totalTokens(tokens))}`]
+    }
+    return []
+  }).join(" · ")
+}
+
+export type { TokenStage, TokenStages, TokenTotals }
 export {
   addTokens,
   emptyTokens,
   formatTokenBreakdown,
   formatTokenCount,
+  formatTokenStages,
   formatTokenTotal,
   newMessageTokens,
+  sumTokenStages,
   sumTokens,
+  TOKEN_STAGES,
   tokenRecorder,
   totalTokens,
+  validTokenStages,
   validTokenTotals,
 }

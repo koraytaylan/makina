@@ -264,7 +264,12 @@ async function runIntegrationFixer(
     permissions: implementingArchitectRules(),
     model: archModel,
     turn: (sessionId) =>
-      promptAndExtract(deps.api, sessionId, packet, roleTurnOptions(deps, deps.signal)),
+      promptAndExtract(
+        deps.api,
+        sessionId,
+        packet,
+        roleTurnOptions(deps, deps.signal, "integration-fix"),
+      ),
     onSuccess: verify,
     restartable: isRecoverableRoleSession,
     onTerminal: (failure) => withEvidenceFailure(failure, verify),

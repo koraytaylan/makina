@@ -59,9 +59,8 @@ test(
     expect(modelsFor("Reviewer:")).toEqual(
       new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "rev-model" })]),
     )
-    expect(modelsFor("Architect:")).toEqual(
-      new Set([JSON.stringify({ [PROVIDER_ID_KEY]: "test", id: "arch-model" })]),
-    )
+    // Integration review is a reviewer's work, so an architect session never starts without a takeover.
+    expect(modelsFor("Architect:")).toEqual(new Set())
   },
   FACTORY_TEST_TIMEOUT_MS,
 )

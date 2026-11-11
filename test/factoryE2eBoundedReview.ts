@@ -50,6 +50,7 @@ export async function largeIntegrationHarness(
   })
   h.config.integrationReviewIterations = 2
   h.config.models.architect = "test/architect#max"
+  h.config.models.reviewer = "test/reviewer#max"
   return h
 }
 

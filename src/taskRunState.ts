@@ -9,6 +9,7 @@ import type { PromptOptions } from "./sessions.ts"
 import { orchestratorStage } from "./taskOrchestratorReport.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { announceHostStage, type TaskStageDetail } from "./taskStages.ts"
+import type { TokenStage } from "./tokenUsage.ts"
 
 function taskStage(deps: FactoryDeps, stage: string, detail?: TaskStageDetail): Promise<void> {
   if (deps.taskOrchestrator) {
@@ -18,8 +19,8 @@ function taskStage(deps: FactoryDeps, stage: string, detail?: TaskStageDetail): 
 }
 
 /** Task role turns stop with the task's own signal, not only the run's. */
-function taskTurnOptions(deps: FactoryDeps): PromptOptions {
-  return roleTurnOptions(deps, deps.taskSignal)
+function taskTurnOptions(deps: FactoryDeps, stage: TokenStage): PromptOptions {
+  return roleTurnOptions(deps, deps.taskSignal, stage)
 }
 
 interface TaskDriveState {

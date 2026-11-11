@@ -105,7 +105,7 @@ test(
     ).toBe(true)
     expect(
       h.api.created.filter((entry) =>
-        String(entry.title).startsWith("Architect: integration review"),
+        String(entry.title).startsWith("Reviewer: integration review"),
       ),
     ).toHaveLength(1)
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("stopped")

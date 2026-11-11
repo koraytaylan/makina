@@ -5,7 +5,7 @@ import type {
   ORCHESTRATOR_SESSION_ID_KEY,
   REVIEWER_SESSION_ID_KEY,
 } from "./externalKeys.ts"
-import type { TokenTotals } from "./tokenUsage.ts"
+import type { TokenStages, TokenTotals } from "./tokenUsage.ts"
 import type { Finding, ImplementationRole } from "./types.ts"
 
 /** Latest implementation context, retained across verification and checkpoint resumes. */
@@ -120,6 +120,8 @@ export interface TaskCheckpoint {
   finishedAt?: number
   /** Tokens spent by this task's role sessions, cumulative across retries and resumes. */
   tokens?: TokenTotals
+  /** {@link TaskCheckpoint.tokens} split by the stage that spent them. */
+  tokenStages?: TokenStages
   [REVIEWER_SESSION_ID_KEY]?: string
   /** Latest task coordinator; retries create a fresh conversation while retaining prior transcripts. */
   [ORCHESTRATOR_SESSION_ID_KEY]?: string
@@ -154,6 +156,8 @@ export interface Checkpoint {
   integration?: IntegrationProgress
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals
+  /** {@link Checkpoint.integrationTokens} split by the stage that spent them. */
+  integrationTokenStages?: TokenStages
   tasks: Record<string, TaskCheckpoint>
 }
 

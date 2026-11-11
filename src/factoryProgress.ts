@@ -8,7 +8,6 @@ import {
   observeRunState,
   runElapsedMs,
   runReason,
-  runTokens,
   taskCompletionCounts,
 } from "./dashboardRun.ts"
 import { readPlanTasks } from "./dashboardTasks.ts"
@@ -17,6 +16,7 @@ import { unlessMissing } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { type FactoryActivity, factoryActivityPath, readFactoryActivity } from "./progress.ts"
+import { runTokens } from "./runTokens.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 
 /** Tasks read from one plan's packets, as the dashboard reads them. */

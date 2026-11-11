@@ -88,9 +88,9 @@ test.each(["accept", "final-reject", "invalid-scope", "mutate"])(
       expect(h.api.maxConcurrentSessions).toBeGreaterThan(1)
       expect(scopedIntegrationActivity(h.api.activity)).toEqual({ batch: true, final: true })
       for (const entry of h.api.created.filter((created) =>
-        String(created.title).startsWith("Architect: integration review"),
+        String(created.title).startsWith("Reviewer: integration review"),
       )) {
-        expect(entry.model).toEqual({ [PROVIDER_ID_KEY]: "test", id: "architect", variant: "max" })
+        expect(entry.model).toEqual({ [PROVIDER_ID_KEY]: "test", id: "reviewer", variant: "max" })
       }
       expect(await gitOk(h.root, ["status", "--porcelain"])).toBe("")
     } else {

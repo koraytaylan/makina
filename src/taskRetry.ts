@@ -144,7 +144,7 @@ async function collectFailureDiagnosis(
       deps.api,
       developerSessionId,
       developerFailurePacket(evidence, deps),
-      taskTurnOptions(deps),
+      taskTurnOptions(deps, implementationRole(context)),
     )
     const report = parseDeveloperReport(reply)
     planBlocker = report?.status === "FAILED" && report.blocker === "plan"

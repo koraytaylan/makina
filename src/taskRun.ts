@@ -212,7 +212,7 @@ async function startTaskOrchestrator(context: TaskRunContext): Promise<void> {
     architectModel: resolvedRoleModel(deps.config, "architect"),
     architectGates: architectTaskChecks(deps.plan, task, deps.config),
     // A run stop cancels the coordinator's own turn, not only the stages it starts.
-    turns: roleTurnOptions(deps, deps.signal),
+    turns: roleTurnOptions(deps, deps.signal, "orchestrator"),
     // Its read-only architect consultation is a role session the stop monitor must interrupt too.
     ...(deps.trackSession && { trackSession: deps.trackSession }),
     ...(deps.untrackSession && { untrackSession: deps.untrackSession }),

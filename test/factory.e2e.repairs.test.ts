@@ -155,7 +155,7 @@ test.each(["accept", "gate-failure"])(
       expect(await revParse(h.root, "HEAD")).toBe(base)
       expect(
         h.api.created.filter((entry) =>
-          String(entry.title).startsWith("Architect: integration review"),
+          String(entry.title).startsWith("Reviewer: integration review"),
         ),
       ).toHaveLength(1)
     }

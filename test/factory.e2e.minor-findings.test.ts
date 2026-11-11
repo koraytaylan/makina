@@ -230,7 +230,7 @@ test("integration gate byproducts are discarded, never reviewed or committed, an
   expect(fixPrompts[0]?.split("changed project files or Git state")).toHaveLength(2)
   expect(fixPrompts[0]).not.toContain("Read-only integration reviewer changed the checkout")
   expect(
-    h.api.created.some((entry) => String(entry.title).startsWith("Architect: integration review")),
+    h.api.created.some((entry) => String(entry.title).startsWith("Reviewer: integration review")),
   ).toBe(false)
   const history = await gitOk(h.root, ["log", "--all", "--name-only", "--format="])
   expect(history).not.toContain("gate-report.txt")

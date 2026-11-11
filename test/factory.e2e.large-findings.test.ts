@@ -96,7 +96,7 @@ test(
     expect(h.api.prompts.some((prompt) => prompt.includes("was not a valid verdict"))).toBe(false)
     expect(
       h.api.created.filter((entry) =>
-        String(entry.title).startsWith("Architect: integration review"),
+        String(entry.title).startsWith("Reviewer: integration review"),
       ),
     ).toHaveLength(INTEGRATION_REVIEW_SESSIONS_AFTER_REJECTION)
     expect(await Bun.file(join(h.root, "README.md")).text()).toContain("INV-1")

@@ -5,12 +5,16 @@ import {
   emptyTokens,
   formatTokenBreakdown,
   formatTokenCount,
+  formatTokenStages,
   formatTokenTotal,
   newMessageTokens,
+  sumTokenStages,
   sumTokens,
+  type TokenStages,
   type TokenTotals,
   tokenRecorder,
   totalTokens,
+  validTokenStages,
   validTokenTotals,
 } from "../src/tokenUsage.ts"
 
@@ -75,12 +79,37 @@ describe("token totals", () => {
     expect(target).toEqual(SPENT)
   })
 
-  test("tokenRecorder creates the tally on first use and accumulates after", () => {
-    const holder: { tokens?: TokenTotals } = {}
-    const record = tokenRecorder(holder, "tokens")
-    record(SPENT)
-    record(SPENT)
-    expect(holder.tokens).toEqual(sumTokens([SPENT, SPENT]))
+  test("tokenRecorder creates the total and stage tallies on first use and accumulates after", () => {
+    const holder: { tokens?: TokenTotals; tokenStages?: TokenStages } = {}
+    const record = tokenRecorder(holder, { total: "tokens", stages: "tokenStages" })
+    record(SPENT, "developer")
+    record(SPENT, "reviewer")
+    record(SPENT, "developer")
+    expect(holder.tokens).toEqual(sumTokens([SPENT, SPENT, SPENT]))
+    expect(holder.tokenStages).toEqual({
+      developer: sumTokens([SPENT, SPENT]),
+      reviewer: SPENT,
+    })
+  })
+
+  test("stage sums skip absent entries and stages that spent nothing", () => {
+    const sum = sumTokenStages([
+      { developer: SPENT, "integration-review": SPENT },
+      undefined,
+      { developer: SPENT },
+    ])
+    expect(sum).toEqual({ developer: sumTokens([SPENT, SPENT]), "integration-review": SPENT })
+    expect(sumTokenStages([undefined])).toEqual({})
+  })
+
+  test("stage validation accepts only known stages with valid tallies", () => {
+    expect(validTokenStages({})).toBe(true)
+    expect(validTokenStages({ developer: SPENT, "integration-fix": SPENT })).toBe(true)
+    expect(validTokenStages({ wizard: SPENT })).toBe(false)
+    expect(validTokenStages({ developer: { ...SPENT, input: -1 } })).toBe(false)
+    expect(validTokenStages({ developer: { input: 1 } })).toBe(false)
+    expect(validTokenStages(undefined)).toBe(false)
+    expect(validTokenStages([SPENT])).toBe(false)
   })
 
   test("validation accepts only whole non-negative counters and no extra keys", () => {
@@ -99,6 +128,17 @@ describe("token formatting", () => {
     expect(formatTokenCount(TENS_OF_THOUSANDS)).toBe("12.3k")
     expect(formatTokenCount(MILLIONS)).toBe("4.5M")
     expect(formatTokenTotal(SPENT)).toBe("438 tok")
+  })
+
+  test("stage formatting lists the stages that spent tokens, in stage order", () => {
+    expect(
+      formatTokenStages({
+        "integration-review": { ...SPENT, cacheRead: MILLIONS },
+        developer: SPENT,
+        reviewer: emptyTokens(),
+      }),
+    ).toBe("developer 438 · integration-review 4.5M")
+    expect(formatTokenStages({})).toBe("")
   })
 
   test("breakdown names every counter", () => {

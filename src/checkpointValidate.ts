@@ -11,7 +11,7 @@ import {
   isOptionalString,
   isPlainRecord,
 } from "./record.ts"
-import { validTokenTotals } from "./tokenUsage.ts"
+import { validTokenStages, validTokenTotals } from "./tokenUsage.ts"
 import { isImplementationRole, SEVERITIES } from "./types.ts"
 
 const CHECKPOINT_PHASE_SET: ReadonlySet<string> = new Set(CHECKPOINT_PHASES)
@@ -35,6 +35,11 @@ function optionalCount(value: unknown): boolean {
 /** An optional persisted token tally: absent, or whole non-negative counters only. */
 function optionalTokens(value: unknown): boolean {
   return value === undefined || validTokenTotals(value)
+}
+
+/** An optional persisted per-stage token tally: absent, or known stages with whole counters only. */
+function optionalTokenStages(value: unknown): boolean {
+  return value === undefined || validTokenStages(value)
 }
 
 /** An optional persisted Git object ID: absent, or a full SHA-1 or SHA-256 hex ID. */
@@ -67,6 +72,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     isOptionalString(record.stopReason) &&
     isOptionalString(record.failureReason) &&
     optionalTokens(record.integrationTokens) &&
+    optionalTokenStages(record.integrationTokenStages) &&
     optionalOid(record.planApproved) &&
     optionalSessionId(record.invokingSessionID) &&
     validIntegrationProgress(record.integration) &&
@@ -132,6 +138,7 @@ function validTaskCheckpoint(value: unknown): boolean {
       (key) => record[key] === undefined || isFiniteNumber(record[key]),
     ) &&
     optionalTokens(record.tokens) &&
+    optionalTokenStages(record.tokenStages) &&
     optionalSessionId(record.reviewerSessionID) &&
     optionalSessionId(record.orchestratorSessionID) &&
     counters.every((key) => isNonNegativeSafeInteger(record[key]))

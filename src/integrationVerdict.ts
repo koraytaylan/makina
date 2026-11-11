@@ -43,13 +43,13 @@ function integrationVerdict(options: {
   // between monitor polls.
   return runArchitectScope(deps, {
     signal: options.signal,
-    title: `Architect: integration review — round ${round}${scope}`,
+    title: `Reviewer: integration review — round ${round}${scope}`,
     directory: worktree,
-    // Integration and final reviewers verify like architects but never edit, delegate or
+    // Integration and final reviewers keep a read-only architect's verification authority but never edit, delegate or
     // start lifecycle runs: read-only scope is denied up front for every path, and nothing
     // outside the integration checkout is read either.
     permissions: readOnlyArchitectRules(),
-    model: resolvedRoleModel(deps.config, "architect"),
+    model: resolvedRoleModel(deps.config, "reviewer"),
     turn: (sessionId) => integrationVerdictAttempt(deps, sessionId, options),
     onSuccess: (decision) => Promise.resolve(decision),
     // A lost review session falls through to the round-level recovery instead.
@@ -69,7 +69,7 @@ function integrationVerdictAttempt(
   return promptVerdictWithFormatRetry(deps.api, sessionId, {
     packet: options.packet,
     retryPacket: `${verdictRetryPacket()}${(options.id && `\n${integrationReceiptInstructions(options.id)}`) || ""}`,
-    options: roleTurnOptions(deps, options.signal),
+    options: roleTurnOptions(deps, options.signal, "integration-review"),
     parse: (text) => parseIntegrationDecision(text, options.id),
     announce: (decision) => announceIntegrationVerdict(deps, sessionId, options, decision),
   })
@@ -92,7 +92,7 @@ async function announceIntegrationVerdict(
     deps.api,
     deps.invokingSessionID,
     `Integration round ${options.round}${choice9}: ${decision.verdict} (${decision.findings.length} findings).`,
-    { [CHILD_SESSION_ID_KEY]: sessionId, role: "architect", verdict: decision.verdict },
+    { [CHILD_SESSION_ID_KEY]: sessionId, role: "reviewer", verdict: decision.verdict },
   )
   return decision
 }

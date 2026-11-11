@@ -9,7 +9,7 @@ import {
   treeParentIndex,
 } from "../dashboardTree.ts"
 import type { DashboardPlan } from "../dashboardTypes.ts"
-import { formatTokenBreakdown } from "../tokenUsage.ts"
+import { formatTokenBreakdown, formatTokenStages } from "../tokenUsage.ts"
 import type { DashboardSignals, PlanTimeline } from "./tuiDashboardModel.tsx"
 
 import { fileMarkdown } from "./tuiDashboardModel.tsx"
@@ -169,6 +169,7 @@ function planDetailLines(plan: DashboardPlan): string[] {
       : [`**Blocked:** ${plan.dependencyBlockers.join("; ")}`]),
     `**Progress:** ${plan.progress}`,
     (plan.tokens && `**Tokens:** ${formatTokenBreakdown(plan.tokens)}`) || "",
+    (plan.tokenStages && `**Token stages:** ${formatTokenStages(plan.tokenStages)}`) || "",
     (plan.outcome !== "—" && `**Outcome:** ${plan.outcome}`) || "",
     (plan.readError && `**Unreadable:** ${plan.readError}`) || "",
   ].filter(Boolean)

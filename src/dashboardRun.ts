@@ -13,7 +13,7 @@ import {
 } from "./dashboardTypes.ts"
 import { truncateReason } from "./dashboardWaveLabels.ts"
 import { plainFailureCause } from "./errorMessage.ts"
-import { sumTokens, type TokenTotals, totalTokens } from "./tokenUsage.ts"
+import { runTokenStages, runTokens } from "./runTokens.ts"
 import type { PlanStatus } from "./types.ts"
 
 /** Run states in which a live run is doing host work: activity is reported and no state suffix is shown. */
@@ -79,20 +79,6 @@ function runElapsedMs(checkpoint: Pick<Checkpoint, "startedAt">, end: number): n
   return Math.max(0, end - checkpoint.startedAt)
 }
 
-/** Tokens spent by every task and by the integration roles, or undefined while none were reported. */
-function runTokens(
-  checkpoint: Pick<Checkpoint, "tasks" | "integrationTokens">,
-): TokenTotals | undefined {
-  const sum = sumTokens([
-    ...Object.values(checkpoint.tasks).map((task) => task.tokens),
-    checkpoint.integrationTokens,
-  ])
-  if (totalTokens(sum) > 0) {
-    return sum
-  }
-  return undefined
-}
-
 /**
  * The clock end tasks are timed to (now while the run may be live, its last
  * save otherwise) and the plan-level time and token fields of a loaded run.
@@ -100,7 +86,7 @@ function runTokens(
 function runMetrics(
   checkpoint: Checkpoint | undefined,
   execution: RunStateLabel,
-): { end: number; metrics: Pick<DashboardPlan, "elapsedMs" | "tokens"> } {
+): { end: number; metrics: Pick<DashboardPlan, "elapsedMs" | "tokens" | "tokenStages"> } {
   if (!checkpoint) {
     return { end: Date.now(), metrics: {} }
   }
@@ -111,9 +97,14 @@ function runMetrics(
     end = checkpoint.updatedAt
   }
   const tokens = runTokens(checkpoint)
+  const tokenStages = runTokenStages(checkpoint)
   return {
     end,
-    metrics: { elapsedMs: runElapsedMs(checkpoint, end), ...(tokens && { tokens }) },
+    metrics: {
+      elapsedMs: runElapsedMs(checkpoint, end),
+      ...(tokens && { tokens }),
+      ...(tokenStages && { tokenStages }),
+    },
   }
 }
 
@@ -303,7 +294,6 @@ export {
   runMetrics,
   runReason,
   runRefusal,
-  runTokens,
   taskCompletionCounts,
   taskElapsedMs,
 }

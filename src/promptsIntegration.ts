@@ -60,13 +60,13 @@ function integrationCore(input: IntegrationPacketInput): string {
   const diff = input.diff?.trim()
   let range: string
   if (diff) {
-    range = `Inspect the files and supplied diff (search the relevant code, not only the diff); architect shell diagnostics are available. Tool lockfile hunks are omitted from diffs.
+    range = `Inspect the files and supplied diff (search the relevant code, not only the diff); read-only shell diagnostics are available. Tool lockfile hunks are omitted from diffs.
 
 \`\`\`diff
 ${input.diff}
 \`\`\``
   } else {
-    range = `No diff is attached on purpose; this is not an empty change set. Inspect base..head in the checkout with read-only Git (git diff ${input.base}..${input.head}, git log ${input.base}..${input.head}) and the source files; architect shell diagnostics are available.`
+    range = `No diff is attached on purpose; this is not an empty change set. Inspect base..head in the checkout with read-only Git (git diff ${input.base}..${input.head}, git log ${input.base}..${input.head}) and the source files; read-only shell diagnostics are available.`
   }
   return `${instructionBlock(input.instructions, input.worktree)}
 
@@ -190,9 +190,9 @@ ${files.map((f) => `- ${f}`).join("\n")}
 Resolve the conflict markers by editing those files under the task worktree to the correct merged content. Do NOT run git commands; the host completes the merge once the files are resolved. List the resolved files in the implementation report's summary.`
 }
 
-/** The integration reviewer packet for a host-spawned subagent on the configured architect model. */
+/** The integration reviewer packet for a host-spawned subagent on the configured reviewer model. */
 export function integrationBriefPacket(input: IntegrationPacketInput): string {
-  return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated architect subagent. Judge, do not implement: do not edit source or plan records; diagnostic build/test artifacts are permitted in the host-isolated cache. Your working directory is the plan-branch checkout: ${input.worktree}.
+  return `You are the integration reviewer for plan ${input.plan.slug}, running as an isolated reviewer subagent. Judge, do not implement: do not edit source or plan records; diagnostic build/test artifacts are permitted in the host-isolated cache. Your working directory is the plan-branch checkout: ${input.worktree}.
 
 ${integrationCore(input)}`
 }
@@ -201,7 +201,7 @@ ${integrationCore(input)}`
 export function integrationFinalReviewPacket(
   input: Omit<IntegrationPacketInput, "diff" | "scopeNote">,
 ): string {
-  return `You are the final integration reviewer for plan ${input.plan.slug}, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted. Your working directory is the plan-branch checkout: ${input.worktree}.
+  return `You are the final integration reviewer for plan ${input.plan.slug}, running as a fresh isolated reviewer subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted. Your working directory is the plan-branch checkout: ${input.worktree}.
 This is the bounded closure review after an incremental delta round, not a fresh exhaustive audit. Verify the fix delta, every open finding, and the cross-cutting interfaces and invariants touched by the delta against actual source and host evidence. Do not re-audit unchanged scopes that prior independent reviews already accepted. Report an unrelated pre-existing observation as a REJECT finding with severity "minor": the host records an all-minor rejection as follow-ups in STATUS.md and the landing commit without blocking.
 
 ${integrationCore({

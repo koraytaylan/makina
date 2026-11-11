@@ -153,7 +153,7 @@ function scopePacket(
   } else {
     choice = `Owner-authorized amendments recorded in the plan's ${PLAN_AUTHORIZATION_RECORD} and included in the supplied review material are approved context.`
   }
-  return `You are the integration reviewer for a host-partitioned plan review, running as a fresh isolated architect subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted.
+  return `You are the integration reviewer for a host-partitioned plan review, running as a fresh isolated reviewer subagent. Judge, do not implement: no source, plan record, Git state or review-evidence writes; ignored diagnostic build output is permitted.
 Your working directory is an isolated review checkout pinned to the reviewed plan branch: ${directory}.
 Pinned range: ${context.base}..${context.head}. Scope: ${node.id}; ${kind}; complete original-packet byte coverage [${node.start},${node.end}).
 Read the host manifest at ${context.manifest}; it locates the complete original review packet, all exact evidence chunks, plan documents, instruction-file paths, task acceptance criteria and unabridged host gate output. Read and obey those instructions; access neighboring chunks and actual source as necessary, using bounded reads rather than dumping the whole packet into context.

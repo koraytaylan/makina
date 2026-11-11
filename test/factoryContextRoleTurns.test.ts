@@ -2,8 +2,11 @@ import { expect, test } from "bun:test"
 import { resolvedRoleModel } from "../src/factoryContext.ts"
 import { roleTurnOptions } from "../src/factoryRoleSessions.ts"
 import { implementingArchitectRules } from "../src/factoryRoles.ts"
+import { emptyTokens, type TokenStage, type TokenTotals } from "../src/tokenUsage.ts"
 import type { FactoryConfig } from "../src/types.ts"
 import { READ_ONLY_ARCHITECT_DENIED_ACTIONS, readOnlyArchitectRules } from "../src/verification.ts"
+
+const REPORTED_INPUT = 7
 
 test("the pinned orchestrator model is returned unchanged", () => {
   const config = { models: { orchestrator: "test/orchestrator-model#high" } } as FactoryConfig
@@ -22,13 +25,24 @@ test("an unresolved orchestrator model refuses instead of passing an empty refer
 test("role turn options carry the configured retry policy and exactly the given signal", () => {
   const deps = { config: { agentRetries: 2, agentRetryBackoffMs: 50 } as FactoryConfig }
   const controller = new AbortController()
-  expect(roleTurnOptions(deps, controller.signal)).toEqual({
+  expect(roleTurnOptions(deps, controller.signal, "reviewer")).toEqual({
     retries: 2,
     backoffMs: 50,
     signal: controller.signal,
   })
   // An absent scope signal must stay absent rather than fall back to another source.
-  expect(roleTurnOptions(deps, undefined).signal).toBeUndefined()
+  expect(roleTurnOptions(deps, undefined, "reviewer").signal).toBeUndefined()
+})
+
+test("role turn usage is recorded under the stage the turn belongs to", () => {
+  const recorded: [number, string][] = []
+  const deps = {
+    config: { agentRetries: 2, agentRetryBackoffMs: 50 } as FactoryConfig,
+    recordTokens: (delta: TokenTotals, stage: TokenStage) => recorded.push([delta.input, stage]),
+  }
+  const reported = { ...emptyTokens(), input: REPORTED_INPUT }
+  roleTurnOptions(deps, undefined, "integration-review").onUsage?.(reported)
+  expect(recorded).toEqual([[REPORTED_INPUT, "integration-review"]])
 })
 
 test("read-only architects keep verification authority but every side effect is denied after it", () => {

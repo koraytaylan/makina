@@ -64,7 +64,7 @@ function amendApprovedPlan(
     permissions: implementingArchitectRules(),
     model: resolvedRoleModel(deps.config, "architect"),
     turn: async (sessionId) => {
-      const options = roleTurnOptions(deps, deps.signal)
+      const options = roleTurnOptions(deps, deps.signal, "amendment")
       const report = await promptAndExtract(deps.api, sessionId, request.packet, options)
       const rejected = await correctableRejection(scope)
       if (rejected === undefined) {

@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
-import { runTokens } from "../src/dashboardRun.ts"
-import { emptyTokens, type TokenTotals, totalTokens } from "../src/tokenUsage.ts"
+import { runTokens } from "../src/runTokens.ts"
+import {
+  emptyTokens,
+  sumTokens,
+  type TokenStages,
+  type TokenTotals,
+  totalTokens,
+} from "../src/tokenUsage.ts"
 import { E2E_TURN_TOTAL } from "./factoryE2eFakeSession.ts"
 import {
   EXPECTED_SESSION_OPERATIONS,
@@ -15,6 +21,16 @@ import { harness } from "./factoryE2eHarness.ts"
 import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
+
+/** Tokens a tally reports, zero while absent. */
+function spent(tokens: TokenTotals | undefined): number {
+  return totalTokens(tokens ?? emptyTokens())
+}
+
+/** Tokens its stages report together, zero while absent. */
+function spentByStages(stages: TokenStages | undefined): number {
+  return spent(sumTokens(Object.values(stages ?? {})))
+}
 
 test(
   "happy path: tasks pass gates and land with valid statuses",
@@ -79,7 +95,14 @@ test(
       // Developer, reviewer and coordinator turns each report whole multiples of the fake usage.
       expect(totalTokens(task.tokens ?? emptyTokens()) % E2E_TURN_TOTAL).toBe(0)
       expect(totalTokens(task.tokens ?? emptyTokens())).toBeGreaterThan(0)
+      // The stages split the same spend: nothing is counted twice or lost.
+      expect(spentByStages(task.tokenStages)).toBe(spent(task.tokens))
+      expect(Object.keys(task.tokenStages ?? {})).toContain("reviewer")
     }
+    expect(spentByStages(checkpoint?.integrationTokenStages)).toBe(
+      spent(checkpoint?.integrationTokens),
+    )
+    expect(Object.keys(checkpoint?.integrationTokenStages ?? {})).toEqual(["integration-review"])
     expect(totalTokens(checkpoint?.integrationTokens ?? emptyTokens())).toBeGreaterThan(0)
     let choice6: TokenTotals | undefined
     if (checkpoint) {
@@ -116,7 +139,7 @@ test(
     ).toEqual([
       "Task orchestrator: 0101-add-math-functions",
       "Task orchestrator: 0102-add-negate-function",
-      "Architect: integration review — round 1",
+      "Reviewer: integration review — round 1",
     ])
     expect(
       h.api.created

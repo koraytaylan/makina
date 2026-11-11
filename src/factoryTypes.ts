@@ -6,7 +6,7 @@ import type { ConcurrencyScaler } from "./loadScaling.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
-import type { TokenTotals } from "./tokenUsage.ts"
+import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
 import type { FactoryConfig, Finding, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
@@ -37,7 +37,7 @@ interface FactoryDeps {
   untrackSession?: (sessionId: string) => void
   log: (message: string) => void
   /** Tally the tokens role turns spend: the run's integration roles, or the task a task-scoped copy belongs to. */
-  recordTokens?: (tokens: TokenTotals) => void
+  recordTokens?: (tokens: TokenTotals, stage: TokenStage) => void
   /**
    * Reports whether a model reference is available to this host instance in
    * the given directory. When provided, every configured role model is checked

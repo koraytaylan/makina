@@ -101,7 +101,7 @@ function taskReviewVerdict(
   return promptVerdictWithFormatRetry(deps.api, sessionId, {
     packet,
     retryPacket: scopeRetryPacket(scope?.instruction),
-    options: taskTurnOptions(deps),
+    options: taskTurnOptions(deps, "reviewer"),
     // A scoped verdict that does not name its scope is not a verdict for it: the host can then
     // never match the reply to the scope it judged.
     parse: (text) => {

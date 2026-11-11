@@ -44,10 +44,12 @@ test(
     expect(modelsFor("Reviewer:")).toEqual([
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
+      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
     ])
-    expect(modelsFor("Architect: integration review")).toEqual([
-      { [PROVIDER_ID_KEY]: "test", id: "arch-model" },
+    expect(modelsFor("Reviewer: integration review")).toEqual([
+      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
     ])
+    expect(modelsFor("Architect:")).toEqual([])
     const dev = h.api.created.find(
       (entry) => String(entry.title).split(" · ")[0] === "Developer: 0101-add-math-functions",
     )
@@ -100,6 +102,7 @@ test(
         .filter((entry) => String(entry.title).startsWith("Reviewer:"))
         .map((entry) => entry.model),
     ).toEqual([
+      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
     ])

@@ -128,7 +128,10 @@ async function runActiveFactory(
   const activeDeps = {
     ...deps,
     plan: activePlan,
-    recordTokens: tokenRecorder(checkpoint, "integrationTokens"),
+    recordTokens: tokenRecorder(checkpoint, {
+      total: "integrationTokens",
+      stages: "integrationTokenStages",
+    }),
   }
   await adoptCommittedLandings(activeDeps, checkpoint, integrationWorktree)
   const pool = createTaskPool(activePlan, checkpoint)

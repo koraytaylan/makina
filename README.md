@@ -396,7 +396,7 @@ ones preserve the entire original packet—diff, instructions, every task's
 acceptance criteria and all supplied gate evidence—in private `.makina/factory/<slug>/reviews/`
 artifacts, then deliver exact ordered chunks of at most 192 KiB (about 128 KiB
 on average, each ending where a file diff, gate output or heading starts) to fresh pinned
-architect reviewers, concurrently within the configured worker cap. Nothing is
+reviewers on `models.reviewer`, concurrently within the configured worker cap. Nothing is
 truncated or filtered to `touches`; long lines, Unicode and binary patches remain
 lossless, including paths outside task ownership hints.
 Every batch must explicitly accept its snapshot-bound scope with zero findings
@@ -871,7 +871,10 @@ recorded it) and the tokens its role sessions spent (input, output, reasoning an
 cache, as the provider reported them, summed across retries and resumes). A plan's
 line shows the run's elapsed time and total tokens, including the integration
 review, fix and amendment roles, and the plan details break the total down by
-token kind. A run that is not live is timed to its last checkpoint save, and
+token kind and, on OpenCode, by stage (`developer`, `architect`, `consultation`,
+`reviewer`, `orchestrator`, `amendment`, `integration-review` and `integration-fix`),
+each task's and the integration's stage tally being kept in its checkpoint beside its
+total. A consultation the task orchestrator requests itself counts under `orchestrator`. A run that is not live is timed to its last checkpoint save, and
 elapsed time includes any time a stopped run sat idle before it was resumed.
 
 ## Use
@@ -1248,8 +1251,8 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.orchestrator` | main chat's model | task orchestrator subagent model; stays valid on Claude Code, where no coordinator runs, so it has no effect and is never looked up |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
-| `models.reviewer` | main chat's model | subagent model for independent review rounds |
-| `models.architect` | main chat's model | subagent model for task consultations and takeover, integration review, and fix passes |
+| `models.reviewer` | main chat's model | subagent model for independent task and integration review rounds |
+| `models.architect` | main chat's model | subagent model for task consultations and takeover, and integration fix passes |
 
 Per-role models: `[models]` optionally names a
 `provider/model[#variant]` id per role (model IDs may include `/`) —
@@ -1275,9 +1278,11 @@ can run a command outside its catalog, even through composed shell commands or
 interpreters.
 
 Architects are exempt from this restriction: task consultations, escalated
-takeovers, integration reviews, and integration fixes may use shell diagnostics
-and heavy/full suites when the failure requires them, and `makina_verify` exposes
-all configured gates to them.
+takeovers and integration fixes may use shell diagnostics and heavy/full
+suites when the failure requires them, and `makina_verify` exposes all
+configured gates to them. An integration reviewer runs on `models.reviewer` but keeps
+a read-only architect's authority (shell diagnostics, no edits), because its
+delta-closure packet carries no diff and points it at read-only Git.
 Architect sessions carry only an all-tools allow rule, with no Git, edit,
 delegation, or lifecycle-tool denials imposed by this plugin, but every role
 writes only inside its own checkout (see [Role confinement](#role-confinement)).

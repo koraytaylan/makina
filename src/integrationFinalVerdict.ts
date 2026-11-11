@@ -100,7 +100,7 @@ function boundedReviewOptions(
     evidenceRoot: reviewEvidenceDir(deps.root, deps.plan.slug),
     ledger: {
       path: reviewReceiptLedgerPath(deps.root, deps.plan.slug),
-      reviewer: resolvedRoleModel(deps.config, "architect"),
+      reviewer: resolvedRoleModel(deps.config, "reviewer"),
     },
     signal: deps.signal,
     log: deps.log,

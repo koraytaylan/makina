@@ -1,6 +1,6 @@
 import type { Checkpoint } from "./checkpointTypes.ts"
 import type { WaveTask } from "./dashboardWaveTypes.ts"
-import type { TokenTotals } from "./tokenUsage.ts"
+import type { TokenStages, TokenTotals } from "./tokenUsage.ts"
 
 /**
  * Tolerant task display record; unknown status keeps malformed or historical
@@ -86,6 +86,8 @@ interface DashboardPlan {
   elapsedMs?: number
   /** Tokens spent by every task and integration role of the run, once any turn reported usage. */
   tokens?: TokenTotals
+  /** {@link DashboardPlan.tokens} split by the stage that spent them. */
+  tokenStages?: TokenStages
   /**
    * Unreadable host state isolated to this entry: an invalid factory
    * checkpoint, an invalid planning record, or a plan directory listing that

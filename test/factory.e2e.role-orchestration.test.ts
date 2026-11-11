@@ -45,7 +45,7 @@ test(
       "Task orchestrator: 0102-add-negate-function",
       "Developer: 0102-add-negate-function",
       "Reviewer: 0102-add-negate-function",
-      "Architect: integration review — round 1",
+      "Reviewer: integration review — round 1",
     ])
     expect(validRoleTitles([...api.created, ...api.titles])).toBe(true)
     expect(

@@ -8,7 +8,7 @@ import { SessionNoReplyError } from "./sessionNoReplyError.ts"
 import { SessionQuotaError } from "./sessionQuotaError.ts"
 import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
-import type { TokenTotals } from "./tokenUsage.ts"
+import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
 import type { Plan } from "./types.ts"
 
 /**
@@ -34,10 +34,12 @@ const MAX_ROLE_SESSION_RECOVERIES = 3
 function roleTurnOptions(
   deps: Pick<FactoryDeps, "config" | "recordTokens">,
   signal: AbortSignal | undefined,
+  stage: TokenStage,
 ): PromptOptions {
+  const { recordTokens } = deps
   let choice: Partial<{ onUsage: (tokens: TokenTotals) => void }>
-  if (deps.recordTokens) {
-    choice = { onUsage: deps.recordTokens }
+  if (recordTokens) {
+    choice = { onUsage: (tokens) => recordTokens(tokens, stage) }
   } else {
     choice = {}
   }

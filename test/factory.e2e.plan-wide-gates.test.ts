@@ -79,11 +79,11 @@ test(
       expect.stringContaining("gate 'heavy': reused host proof"),
     )
     expect(
-      h.api.created.some((role) => String(role.title).startsWith("Architect: integration review")),
+      h.api.created.some((role) => String(role.title).startsWith("Reviewer: integration review")),
     ).toBe(true)
     for (const role of h.api.created) {
       const title = String(role.title)
-      if (title.startsWith("Architect: integration review")) {
+      if (title.startsWith("Reviewer: integration review")) {
         // Integration reviewers verify like architects but may never edit, delegate or start
         // lifecycle runs, and reach nothing outside their checkout but OpenCode's saved tool outputs.
         expect(role.permissions).toEqual(INTEGRATION_REVIEWER_RULES)
@@ -219,7 +219,7 @@ test(
     expect(observed.size).toBe(reviewers.length + architects.length)
     expect(
       h.api.prompts.filter((text) => text.startsWith("Your reply was not a valid verdict")),
-    ).toHaveLength(reviewers.length + 1)
+    ).toHaveLength(reviewers.length)
     expect(h.api.interrupted).toHaveLength(h.api.created.length)
     expect((await loadCheckpoint(h.root, "0001-add-math-module"))?.phase).toBe("landed")
     expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)

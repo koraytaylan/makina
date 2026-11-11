@@ -84,7 +84,7 @@ async function consultFailedDeveloper(state: TaskDriveState): Promise<FailureCon
               history: failureHistoryPacket(tstate, deps),
             }),
             retryPacket: consultationFormatPacket(),
-            options: taskTurnOptions(deps),
+            options: taskTurnOptions(deps, "consultation"),
             parse: parseConsultVerdict,
             announce: (parsed) => Promise.resolve(parsed),
           }),

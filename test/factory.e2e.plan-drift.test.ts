@@ -68,9 +68,7 @@ if (process.cwd().endsWith("/wt/plan")) {
   expect(await h.run()).toContain("integration review closed after 2 round(s)")
   expect(h.logs.some((line) => line.includes("uncommitted plan-record edits"))).toBe(true)
   expect(
-    h.api.created.filter((entry) =>
-      String(entry.title).startsWith("Architect: integration review"),
-    ),
+    h.api.created.filter((entry) => String(entry.title).startsWith("Reviewer: integration review")),
   ).toHaveLength(1)
   expect(await Bun.file(join(h.root, PLAN_RECORD_PATH, "ARCHITECTURE.md")).text()).toBe(
     PLAN_ARCHITECTURE,

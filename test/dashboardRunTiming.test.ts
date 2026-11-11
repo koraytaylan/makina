@@ -3,8 +3,9 @@ import { utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import process from "node:process"
 import { loadDashboardPlans } from "../src/dashboard.ts"
-import { runElapsedMs, runTokens, taskElapsedMs } from "../src/dashboardRun.ts"
-import { emptyTokens, type TokenTotals } from "../src/tokenUsage.ts"
+import { runElapsedMs, taskElapsedMs } from "../src/dashboardRun.ts"
+import { runTokenStages, runTokens } from "../src/runTokens.ts"
+import { emptyTokens, sumTokens, type TokenTotals } from "../src/tokenUsage.ts"
 import {
   DEAD_PID,
   editRunCheckpoint,
@@ -57,9 +58,11 @@ test("projects task and run time and token spend from the checkpoint", () =>
       checkpoint.startedAt = RUN_START_MS
       checkpoint.updatedAt = LAST_SAVE_MS
       checkpoint.integrationTokens = INTEGRATION_TOKENS
+      checkpoint.integrationTokenStages = { "integration-review": INTEGRATION_TOKENS }
       Object.assign(checkpoint.tasks.widget, {
         startedAt: TASK_START_MS,
         tokens: TASK_TOKENS,
+        tokenStages: { developer: TASK_TOKENS },
       })
     })
     const [, plan] = await loadDashboardPlans(root)
@@ -73,6 +76,10 @@ test("projects task and run time and token spend from the checkpoint", () =>
     expect(plan?.tokens).toEqual({
       ...TASK_TOKENS,
       output: TASK_TOKENS.output + INTEGRATION_TOKENS.output,
+    })
+    expect(plan?.tokenStages).toEqual({
+      developer: TASK_TOKENS,
+      "integration-review": INTEGRATION_TOKENS,
     })
   }))
 
@@ -89,19 +96,20 @@ test("times a live run to the reader's clock and omits spend nobody reported", (
     expect(plan?.elapsedMs).toBeGreaterThanOrEqual(TASK_SPAN_MS)
     expect(plan?.tasks[0]?.elapsedMs).toBeGreaterThanOrEqual(TASK_SPAN_MS)
     expect(plan?.tokens).toBeUndefined()
+    expect(plan?.tokenStages).toBeUndefined()
     expect(plan?.tasks[0]?.tokens).toBeUndefined()
   }))
 
-describe("task timing", () => {
-  const base = {
-    transientRetries: 0,
-    gateAttempts: 0,
-    reviewAttempts: 0,
-    mergeAttempts: 0,
-    worktree: "",
-    branch: "",
-  }
+const base = {
+  transientRetries: 0,
+  gateAttempts: 0,
+  reviewAttempts: 0,
+  mergeAttempts: 0,
+  worktree: "",
+  branch: "",
+}
 
+describe("task timing", () => {
   test("a settled task is timed from start to finish; an unsettled one to the clock end", () => {
     const state = { ...base, startedAt: TASK_START_MS }
     expect(
@@ -143,5 +151,28 @@ describe("task timing", () => {
         integrationTokens: INTEGRATION_TOKENS,
       }),
     ).toEqual({ ...TASK_TOKENS, output: TASK_TOKENS.output + INTEGRATION_TOKENS.output })
+  })
+})
+
+describe("run token stages", () => {
+  test("run token stages sum tasks and integration, and are absent while nothing was spent", () => {
+    expect(runTokenStages({ tasks: {}, integrationTokenStages: undefined })).toBeUndefined()
+    expect(
+      runTokenStages({
+        tasks: {
+          a: { ...base, stage: "done", tokenStages: { developer: TASK_TOKENS } },
+          b: {
+            ...base,
+            stage: "done",
+            tokenStages: { developer: TASK_TOKENS, reviewer: TASK_TOKENS },
+          },
+        },
+        integrationTokenStages: { "integration-fix": INTEGRATION_TOKENS },
+      }),
+    ).toEqual({
+      developer: sumTokens([TASK_TOKENS, TASK_TOKENS]),
+      reviewer: TASK_TOKENS,
+      "integration-fix": INTEGRATION_TOKENS,
+    })
   })
 })

@@ -207,7 +207,7 @@ async function developTask(
     api,
     context.developerSessionId,
     prompt,
-    taskTurnOptions(deps),
+    taskTurnOptions(deps, role),
   )
   tstate.implementation.report = reply
   await saveCheckpoint(root, checkpoint)

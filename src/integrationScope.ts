@@ -99,7 +99,7 @@ async function integrationReviewPacket(options: {
   const { deps, worktree, round, gatesOutput, base, head, previousFindings, scopeNote } = options
   const { plan, config, log } = deps
   const instructions = await collectReviewInstructions(worktree, plan, base, head)
-  const model = resolvedRoleModel(config, "architect")
+  const model = resolvedRoleModel(config, "reviewer")
   log(
     `integration review round ${round} — a fresh read-only subagent on ${model} judges ${shortOid(base)}..${shortOid(head)}`,
   )

@@ -62,6 +62,9 @@ test.each([
   { tokens: { ...TOKEN_TALLY, output: 1.5 } },
   { tokens: { input: 1 } },
   { tokens: [] },
+  { tokenStages: { wizard: TOKEN_TALLY } },
+  { tokenStages: { developer: { ...TOKEN_TALLY, input: -1 } } },
+  { tokenStages: 7 },
 ])("malformed task timing or token state is refused: %j", async (invalid) => {
   root = await scratch()
   const checkpoint = baseCheckpoint(root, { phase: "running" })
@@ -70,23 +73,40 @@ test.each([
   await expect(loadCheckpoint(root, checkpoint.slug)).rejects.toThrow("invalid factory checkpoint")
 })
 
-test.each([{ integrationTokens: { ...TOKEN_TALLY, cacheWrite: -1 } }, { integrationTokens: 7 }])(
-  "malformed integration token state is refused: %j",
-  async (invalid) => {
-    root = await scratch()
-    await saveCheckpoint(root, baseCheckpoint(root, invalid as unknown as Partial<Checkpoint>))
-    await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
-  },
-)
+test.each([
+  { integrationTokens: { ...TOKEN_TALLY, cacheWrite: -1 } },
+  { integrationTokens: 7 },
+  { integrationTokenStages: { wizard: TOKEN_TALLY } },
+  { integrationTokenStages: { "integration-fix": { input: 1 } } },
+])("malformed integration token state is refused: %j", async (invalid) => {
+  root = await scratch()
+  await saveCheckpoint(root, baseCheckpoint(root, invalid as unknown as Partial<Checkpoint>))
+  await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
+})
 
 test("task timing and token tallies survive a snapshot round trip", async () => {
   root = await scratch()
-  const checkpoint = baseCheckpoint(root, { integrationTokens: TOKEN_TALLY })
-  Object.assign(taskState(checkpoint, "a"), { startedAt: 5, finishedAt: 9, tokens: TOKEN_TALLY })
+  const stages = { developer: TOKEN_TALLY }
+  const checkpoint = baseCheckpoint(root, {
+    integrationTokens: TOKEN_TALLY,
+    integrationTokenStages: { "integration-review": TOKEN_TALLY },
+  })
+  Object.assign(taskState(checkpoint, "a"), {
+    startedAt: 5,
+    finishedAt: 9,
+    tokens: TOKEN_TALLY,
+    tokenStages: stages,
+  })
   await saveCheckpoint(root, checkpoint)
   const loaded = await loadCheckpoint(root, "0001-a")
-  expect(loaded?.tasks.a).toMatchObject({ startedAt: 5, finishedAt: 9, tokens: TOKEN_TALLY })
+  expect(loaded?.tasks.a).toMatchObject({
+    startedAt: 5,
+    finishedAt: 9,
+    tokens: TOKEN_TALLY,
+    tokenStages: stages,
+  })
   expect(loaded?.integrationTokens).toEqual(TOKEN_TALLY)
+  expect(loaded?.integrationTokenStages).toEqual({ "integration-review": TOKEN_TALLY })
 })
 
 test.each(["main", "abc1234", "-x"])(
