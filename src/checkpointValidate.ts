@@ -144,6 +144,7 @@ function validDeveloperState(record: Record<string, unknown>): boolean {
       optionalCount(record.developerFailureCount) &&
       optionalCount(record.amendmentAttempts) &&
       optionalCount(record.architectCorrections) &&
+      optionalCount(record.consultations) &&
       optionalCount(record.gateCorrections) &&
       optionalCount(record.toolchainAmendments)
     )
@@ -182,7 +183,8 @@ function validDeveloperFailure(value: unknown): boolean {
   const record = value
   return (
     memberOf(DEVELOPER_FAILURE_STAGE_SET, record.stage) &&
-    ["instructions", "report", "evidence"].every((key) => typeof record[key] === "string")
+    ["instructions", "report", "evidence"].every((key) => typeof record[key] === "string") &&
+    isOptionalString(record.consultation)
   )
 }
 

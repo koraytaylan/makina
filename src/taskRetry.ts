@@ -9,6 +9,12 @@ import { developerFailurePacket } from "./prompts.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { amendTaskPlan } from "./taskAmendment.ts"
 import { failTask } from "./taskFailure.ts"
+import {
+  consultationAvailable,
+  consultFailedDeveloper,
+  recordConsultation,
+  retryAfterConsultation,
+} from "./taskFailureConsult.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import {
   failureHistoryPacket,
@@ -36,10 +42,21 @@ const MAX_TAKEOVER_CORRECTIONS = 2
 /** Failure-history placeholder for a worker that left no implementation report. */
 const NO_IMPLEMENTATION_REPLY = "No implementation reply was available."
 
-/** Send a failed implementation turn to its classified escalation or retry path. */
-function rerouteTask(state: TaskDriveState, reroute: WorkerReroute): Promise<TaskProgress> {
+/**
+ * Send a failed implementation turn to its classified escalation or retry path. An escalation of
+ * a developer's own failure is first put to the architect for one consultation, unless the caller
+ * names a turn no consultation can judge (a conflict resolution's, whose merge is already abandoned).
+ */
+function rerouteTask(
+  state: TaskDriveState,
+  reroute: WorkerReroute,
+  { consult = true }: { consult?: boolean } = {},
+): Promise<TaskProgress> {
   if (reroute.route === "escalate") {
-    return escalateTaskBlocker(state, "develop", reroute.evidence, reroute)
+    return escalateTaskBlocker(state, "develop", reroute.evidence, {
+      ...reroute,
+      consult: consult && !reroute.stalled,
+    })
   }
   return retryTaskImplementation(state, "develop", reroute.evidence)
 }
@@ -61,15 +78,21 @@ function recordDeveloperFailure(
 }
 
 /**
- * Structural blockers get one editable architect owner, never another
- * developer; that architect's own plan blocker escalates to a plan amendment,
- * a stalled turn fails the task, and any other blocker spends its correction budget.
+ * A developer's failure reaches one architect consultation first when `consult` names it a failure
+ * the developer itself reported or suffered: a viable path buys a fresh developer retry, and only
+ * "no developer path", or a consultation that delivered no verdict or has no budget left, hands the
+ * task to one editable architect owner. That architect's own plan blocker escalates to a plan
+ * amendment, a stalled turn fails the task, and any other blocker spends its correction budget.
  */
 async function escalateTaskBlocker(
   state: TaskDriveState,
   stage: DeveloperFailure["stage"],
   evidence: string,
-  { planBlocker, stalled }: Pick<WorkerReroute, "planBlocker" | "stalled"> = {},
+  {
+    planBlocker,
+    stalled,
+    consult,
+  }: Pick<WorkerReroute, "planBlocker" | "stalled"> & { consult?: boolean } = {},
 ): Promise<TaskProgress> {
   const { context } = state
   const { deps, tstate } = context
@@ -82,6 +105,15 @@ async function escalateTaskBlocker(
       return failStalledTask(state, evidence)
     }
     return retryArchitect(state, stage, evidence)
+  }
+  if (consult && consultationAvailable(context)) {
+    const consultation = await consultFailedDeveloper(state)
+    if (consultation.kind === "viable") {
+      return retryAfterConsultation(state, consultation.direction)
+    }
+    if (consultation.kind === "blocked") {
+      recordConsultation(tstate, `No developer path: ${consultation.reason}`)
+    }
   }
   tstate.architectTakenOver = true
   state.accepted = false
@@ -163,6 +195,7 @@ async function retryTaskImplementation(
     // A diagnosed plan blocker reaches the architect, and the architect's reaches an amendment.
     return escalateTaskBlocker(state, stage, `Plan contract blocker at ${stage}:\n${evidence}`, {
       planBlocker: true,
+      consult: true,
     })
   }
   recordDeveloperFailure(tstate, stage, evidence)

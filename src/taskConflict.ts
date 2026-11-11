@@ -158,7 +158,9 @@ async function abortConflictMerge(worktree: string): Promise<void> {
  */
 async function rerouteConflict(context: TaskRunContext, reroute: WorkerReroute): Promise<false> {
   await abortConflictMerge(context.worktree)
-  throwIfTerminal(await rerouteTask({ context, stage: "develop", accepted: false }, reroute))
+  throwIfTerminal(
+    await rerouteTask({ context, stage: "develop", accepted: false }, reroute, { consult: false }),
+  )
   return false
 }
 

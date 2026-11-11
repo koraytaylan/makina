@@ -283,9 +283,25 @@ fails a gate, and a host failure while running a role's catalog is returned to
 the role as `ok: false`.
 
 A developer does what its packet states and does not deliberate: a report of
-`FAILED` goes straight to the architect below, never to another developer, and on
-OpenCode a developer turn that spends `caps.developer_steps` model steps
-(default 100) without reporting is stopped and goes the same way, its edits kept.
+`FAILED` (a plan blocker included), and on OpenCode a developer turn that spends
+`caps.developer_steps` model steps (default 100) without reporting, is a failure
+only an architect may judge, but the full architect takeover below is the
+exception, not the next step. The host first asks one read-only architect, in
+the task's checkout and on `models.architect`, a single question: does the
+developer's own account hold a path a developer can still take? The architect
+answers `VIABLE` with a concrete direction or `BLOCKED` with a source-backed
+reason; it never implements, edits, approves or investigates. A viable answer
+returns the task to a fresh developer that carries the direction in its failure
+history; the retry spends the shared `caps.developer_retries` budget, and a task
+gets at most two such consultations, kept across resumes and refreshed by an
+explicit retry of the failed task. A `BLOCKED` answer, a consultation that
+delivered no verdict (a failed session, a reply that is no verdict, a checkout it
+changed and the host restored), no consultation left, or no developer retry left
+to buy hands the task to the takeover with the architect's reason in its history;
+a checkout the host cannot restore refuses the task instead. Failures the host
+detects itself (repeated or deadline gate failures, exhausted review delivery) and
+a conflict resolution's are never consulted. A turn the provider's content filter
+blocked spends a developer retry like any other failure.
 On Claude Code a developer turn has only the wall-clock limit. A failed check
 whose cause lies outside the developer's `touches` is not its to fix: it reports
 `COMPLETE`, and the host's gate sweep judges that failure against the task's base.

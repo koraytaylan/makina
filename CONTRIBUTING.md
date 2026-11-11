@@ -450,10 +450,19 @@ reviewers must check these manually:
 
 ## Safety: roles, sessions and budgets
 
-- A developer's `FAILED` report, a developer turn past its step limit (OpenCode)
-  and exhausted review delivery must reach one bounded architect resolution
-  attempt, never another developer, and that architect's own plan blocker must
-  reach one bounded plan amendment escalation before the task fails.
+- A developer's `FAILED` report and a developer turn past its step limit
+  (OpenCode) must first reach one bounded, read-only architect consultation,
+  budgeted per task and by the developer retry budget it would spend: a viable
+  verdict returns the task to a fresh developer under the architect's direction,
+  and only a verdict of no developer path, a consultation that delivered no
+  verdict, or a spent budget lets the failure proceed. Exhausted review delivery,
+  failures the host itself detects and a conflict resolution's failure are never
+  consulted. A failure that proceeds, and exhausted review delivery, must reach
+  one bounded architect resolution attempt, never another developer, and that
+  architect's own plan blocker must reach one bounded plan amendment escalation
+  before the task fails. The consultation is read-only, judged by the checkout
+  snapshot like every other read-only role, and its failure to deliver never
+  changes where the failure would otherwise have gone.
 - Architects cannot silently amend plans, substitute models, waive gates or
   approve their own work.
 - Role and planning prompts stay generic and match the receiving role's tool

@@ -119,6 +119,14 @@ function focusedPacket(
   return `${packet}\n\n# Task orchestrator instructions\nThese narrow your work; they never authorize editing a plan record (the host discards the edit and treats it as a plan blocker), waiving a gate or changing a model.\n${instructions}`
 }
 
+/** The architect's consultation on a failure, when the host held one before escalating. */
+function failureConsultation({ consultation }: DeveloperFailure): string {
+  if (consultation === undefined) {
+    return ""
+  }
+  return `\nArchitect consultation:\n${consultation}`
+}
+
 /** A failure's orchestrator direction; a role of a host that drives its stages hears of no orchestrator. */
 function failureDirection(
   failure: DeveloperFailure,
@@ -140,7 +148,7 @@ function failureHistoryPacket(
   }
   return `# Failed implementation history
 The prior attempt did not pass; use every report and check below to avoid repeating failed approaches.
-${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\n${failureDirection(failure, deps)}Worker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}`).join("\n\n")}`
+${failures.map((failure, index) => `## Failure ${index + 1} (${failure.stage})\n${failureDirection(failure, deps)}Worker report and diagnosis:\n${failure.report}\nHost evidence:\n${failure.evidence}${failureConsultation(failure)}`).join("\n\n")}`
 }
 
 /**

@@ -26,6 +26,8 @@ export interface DeveloperFailure {
   instructions: string
   report: string
   evidence: string
+  /** The architect's one-shot verdict on this failure, when the host consulted one before escalating. */
+  consultation?: string
 }
 
 /** Every resumable task stage; the single source for `TaskCheckpoint["stage"]`. */
@@ -72,6 +74,8 @@ export interface TaskCheckpoint {
   reviewRejectedHead?: string
   /** Correction passes a takeover architect spent after failed attempts; reset only by an explicit retry of the failed task. */
   architectCorrections?: number
+  /** Architect consultations that found a viable developer path; reset only by an explicit retry of the failed task. */
+  consultations?: number
   /** Plan-amendment escalations this task spent; reset only by an explicit retry of the failed task. */
   amendmentAttempts?: number
   /**
