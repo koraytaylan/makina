@@ -2,6 +2,7 @@
 
 import { errorMessage } from "./errorMessage.ts"
 import { SessionLostError } from "./sessionLostError.ts"
+import { SessionQuotaError } from "./sessionQuotaError.ts"
 import { SessionRejectedError } from "./sessionRejectedError.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
@@ -20,9 +21,30 @@ function failedTurnError(error: unknown): SessionTurnError {
     return new SessionTransportError(message)
   }
   if (permanentProviderError(error)) {
-    return new SessionRejectedError(message)
+    return providerRejection(error, message)
   }
   return new SessionTurnError(message)
+}
+
+/** The host error type of a refusal for want of credit. */
+const PROVIDER_QUOTA_ERROR_TYPE = "provider.quota"
+/** HTTP Payment Required: how a provider refuses a request its credit cannot cover. */
+const HTTP_PAYMENT_REQUIRED = 402
+
+/**
+ * The permanent rejection a provider's refusal is: a refusal for want of credit is a
+ * {@link SessionQuotaError}, which a fresh session may still get past once other requests settle.
+ */
+function providerRejection(
+  error: unknown,
+  message: string,
+  options?: ErrorOptions,
+): SessionRejectedError {
+  const value = error as { type?: unknown; status?: unknown }
+  if (value.type === PROVIDER_QUOTA_ERROR_TYPE || value.status === HTTP_PAYMENT_REQUIRED) {
+    return new SessionQuotaError(message, options)
+  }
+  return new SessionRejectedError(message, options)
 }
 
 /**
@@ -196,6 +218,7 @@ export {
   isSessionLostError,
   PROVIDER_TRANSPORT_ERROR_TYPE,
   permanentProviderError,
+  providerRejection,
   SESSION_NOT_FOUND_CODE,
   throwIfSessionLost,
 }

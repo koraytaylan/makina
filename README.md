@@ -335,6 +335,13 @@ connection failed (`provider.transport`, such as a DNS or connection reset after
 the host's own retries) is not resubmitted in that conversation: like a lost
 session, its stage restarts in a fresh role session within the task's session
 recovery budget, so it never costs a developer, review or merge attempt.
+A turn the provider refused for want of credit (`provider.quota`, HTTP 402,
+which includes a request that would exceed the balance beside the requests still
+in flight) is treated the same way after a wait of about four minutes at the
+default retry backoff (longer or shorter with `agent_retry_backoff_ms`, at most
+five minutes, plus a random share so sessions refused together do not return
+together), so other sessions' requests can settle first. A balance that stays
+exhausted fails the task once its session recoveries are spent.
 Uncertain transport errors
 still use bounded idempotent admission/observation retries, and failures still
 require bounded architect resolution plus independent acceptance.
@@ -748,6 +755,10 @@ that run and reports the blocker; the run waits for you. A repair lost to a
 provider outage does not count, but one the provider rejects permanently (an
 invalid request or any other 4xx status but a timeout or rate limit, such as an
 exhausted credit balance) does, since waiting cannot fix it.
+An automatic repair repairs exactly the plan whose run failed: the blocker it
+quotes (reviewer and provider text included) is never read for plan names or
+numbers, so words such as `lines 121 onward` in it can neither refuse the repair
+nor widen its scope.
 Findings and failed approaches return to a fresh repair architect; on OpenCode the
 orchestrator can redirect a deadlocked repair via `makina_task(action="architect")`,
 a step Claude Code does not have, since the host alone advances its repairs.

@@ -15,6 +15,7 @@ afterEach(closeRepairFixtures)
 
 const CONVERSATION = "invoking-session"
 const REQUEST = "repair plan 4"
+const PLAN = "0004-target"
 const MAIN_MODEL = "test/main#high"
 const ARCHITECT_MODEL = "test/architect"
 const ORCHESTRATOR_MODEL = "test/orchestrator"
@@ -60,6 +61,36 @@ test("a host-driven repair spawns no coordinator and parents its workers on the 
   expect(prompts.filter((text) => text.includes("Orchestrator focus"))).toEqual([])
   const notices = h.synthetic.mock.calls.map(([input]) => input)
   expect(notices.some((input) => input.sessionID === CONVERSATION)).toBe(true)
+})
+
+test("an automatic repair's named scope is repaired, though its blocker text reads like a plan span", async () => {
+  const h = await fixture()
+  const repairs = hostDrivenRepairs(h)
+  const request = `Repair the run of docs/plans/${PLAN}, which stopped on this blocker: I did not read the check's body (lines 121 onward)`
+  await expect(
+    repairs.repairAutomatically(h.root, CONVERSATION, request, {
+      signal: new AbortController().signal,
+    }),
+  ).rejects.toThrow("repair names plans 121 and onwards")
+  expect(
+    await repairs.repairAutomatically(h.root, CONVERSATION, request, {
+      signal: new AbortController().signal,
+      scope: [PLAN],
+    }),
+  ).toContain("independently verified")
+})
+
+test("an automatic repair's named scope that is no published plan is refused before any role runs", async () => {
+  const h = await fixture()
+  const repairs = hostDrivenRepairs(h)
+  await expect(
+    repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
+      signal: new AbortController().signal,
+      scope: ["0099-missing"],
+    }),
+  ).rejects.toThrow("refused: repair names plan 0099-missing, which is not a published plan")
+  expect(created(h)).toEqual([])
+  expect(repairs.isPending(CONVERSATION)).toBe(false)
 })
 
 test("a host-driven repair neither resolves nor proves an orchestrator model", async () => {

@@ -198,6 +198,7 @@ async function repairFailedRun(
         repairs.repairAutomatically(root, invokingSessionId, instructions, {
           signal,
           tracking: trackingInto(repairSessions),
+          scope: [slug],
         }),
       resume: () => resumeRepairedRun(deps, supervision),
       notice: (text) => notifier(api, invokingSessionId).notice(text),

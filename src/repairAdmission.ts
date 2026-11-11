@@ -9,7 +9,7 @@ import { commandArgument, repairCommandPrefixPattern } from "./patterns.ts"
 import { refusedRepairWithRecord } from "./repairRecord.ts"
 import { type RepairModelRole, repairPermissions } from "./repairRoles.ts"
 import { checkoutOf, type RepairRun, repairRunDeps } from "./repairRun.ts"
-import { namedRepairPlans, repairRequiredTargets } from "./repairTargets.ts"
+import { namedRepairPlans, publishedRepairTargets, repairRequiredTargets } from "./repairTargets.ts"
 import { repairToolchains } from "./repairToolchains.ts"
 import { resolveRoleModels } from "./roleModels.ts"
 import type { SessionApi } from "./sessions.ts"
@@ -53,16 +53,20 @@ async function admitRepairRun(
   run.models = models
   const instructions = commandArgument(run.prompt.text, repairCommandPrefixPattern)
   try {
-    const draft = await draftRepairScope(run.root, instructions)
-    if (draft && namedRepairPlans(instructions).length > 0) {
-      throw new Error(
-        asRefusal(
-          "repair names both a planning batch and published plans; name one scope per repair",
-        ),
-      )
+    if (run.scope) {
+      run.targets = await publishedRepairTargets(run.root, run.scope)
+    } else {
+      const draft = await draftRepairScope(run.root, instructions)
+      if (draft && namedRepairPlans(instructions).length > 0) {
+        throw new Error(
+          asRefusal(
+            "repair names both a planning batch and published plans; name one scope per repair",
+          ),
+        )
+      }
+      run.draft = draft?.record
+      run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
     }
-    run.draft = draft?.record
-    run.targets = draft?.targets ?? (await repairRequiredTargets(run.root, instructions))
     run.toolchains = await repairToolchains(checkoutOf(run), run.targets)
   } catch (error) {
     throw await refusedRepairWithRecord(run.root, { request: run.prompt.text }, error)

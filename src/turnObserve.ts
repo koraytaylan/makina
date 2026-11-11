@@ -166,4 +166,4 @@ function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 export type { TurnContext }
-export { readTurnMessages }
+export { readTurnMessages, sleep }

@@ -7,11 +7,12 @@ import {
   failedTurnError,
   formatTurnError,
   permanentProviderError,
+  providerRejection,
   throwIfSessionLost,
 } from "./sessionFailure.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionNoReplyError } from "./sessionNoReplyError.ts"
-import { SessionRejectedError } from "./sessionRejectedError.ts"
+import { SessionQuotaError } from "./sessionQuotaError.ts"
 import type { TranscriptMessage } from "./sessionShapes.ts"
 import {
   HOST_REQUEST_TIMEOUT_MS,
@@ -23,7 +24,7 @@ import { SessionTurnError } from "./sessionTurnError.ts"
 import { SessionUndeliveredError } from "./sessionUndeliveredError.ts"
 import { newMessageTokens, totalTokens } from "./tokenUsage.ts"
 import { TransientError } from "./transientError.ts"
-import { readTurnMessages, type TurnContext } from "./turnObserve.ts"
+import { readTurnMessages, sleep, type TurnContext } from "./turnObserve.ts"
 import {
   type AssistantReply,
   extractAssistantText,
@@ -36,6 +37,15 @@ import {
 /** The one report-recovery request for a turn whose admitted request a compaction hid. */
 const COMPACTED_REPORT_REQUEST =
   "This conversation was compacted while your previous turn ran, so the host cannot match that turn's final reply to its request. Do not start new work. Reply now with only the final report your previous turn ended with, in exactly the format its request required."
+
+/** Retry backoffs a refusal for want of credit waits, so one session's requests can settle. */
+const QUOTA_WAIT_BACKOFF_UNITS = 240
+
+/** Longest wait after a refusal for want of credit, however large the configured backoff. */
+const QUOTA_WAIT_CEILING_MS = 300_000
+
+/** The share of the wait added at random, so sessions refused together do not return together. */
+const QUOTA_WAIT_JITTER = 0.5
 
 /** Default bound on one role prompt: a model still looping after this long is not converging. */
 const ROLE_TURN_LIMIT_MS = 14_400_000
@@ -126,10 +136,13 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
   } catch (error) {
     throwIfSessionLost(error)
     if (error instanceof SessionTurnError) {
-      throw error
+      throw await settledQuotaRefusal(context, error)
     }
     if (permanentProviderError(error)) {
-      throw new SessionRejectedError(formatTurnError(error), { cause: error })
+      throw await settledQuotaRefusal(
+        context,
+        providerRejection(error, formatTurnError(error), { cause: error }),
+      )
     }
     if (error instanceof SessionInterruptedError) {
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)
@@ -144,6 +157,27 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
     }
     return exhaustedTurn(context, error)
   }
+}
+
+/**
+ * A failed turn's error, after the wait a refusal for want of credit is owed: the requests still in
+ * flight may be what the credit cannot cover, so the fresh session that follows must not start at
+ * once, nor at the same moment as every other session that was refused with it.
+ * @throws {SessionInterruptedError} When the turn's signal aborts during the wait.
+ */
+async function settledQuotaRefusal(
+  context: TurnContext,
+  failure: SessionTurnError,
+): Promise<SessionTurnError> {
+  if (failure instanceof SessionQuotaError) {
+    const { backoffMs, signal } = context.options
+    const wait = Math.min(backoffMs * QUOTA_WAIT_BACKOFF_UNITS, QUOTA_WAIT_CEILING_MS)
+    await sleep(
+      wait * (1 + Math.random() * QUOTA_WAIT_JITTER),
+      signal ?? new AbortController().signal,
+    )
+  }
+  return failure
 }
 
 /**

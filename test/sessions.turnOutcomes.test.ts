@@ -2,6 +2,8 @@ import { expect, test } from "bun:test"
 import { RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { isRecoverableRoleSession } from "../src/factoryRoleSessions.ts"
 import { promptAndExtract } from "../src/promptTurn.ts"
+import { SessionInterruptedError } from "../src/sessionInterruptedError.ts"
+import { SessionQuotaError } from "../src/sessionQuotaError.ts"
 import { SessionRejectedError } from "../src/sessionRejectedError.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
@@ -9,6 +11,20 @@ import { SessionTransportError } from "../src/sessionTransportError.ts"
 import { SessionTurnError } from "../src/sessionTurnError.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { CONTEXT_ERROR } from "./sessionsHarness.ts"
+
+/** What a provider answers when the request would exceed the credit left beside the requests in flight. */
+const QUOTA_ERROR = {
+  type: "provider.quota",
+  status: 402,
+  message:
+    "This request would exceed your available credits given your current in-flight requests.",
+}
+
+/** When a stop arrives, long before the wait a quota refusal owes is over. */
+const STOP_DURING_WAIT_MS = 50
+
+/** The shortest wait a quota refusal owes at a one millisecond retry backoff. */
+const MINIMUM_QUOTA_WAIT_MS = 200
 
 /** A fake whose admitted turn ends with one assistant reply carrying `finish`, then an idle success. */
 function finishedTurnApi(finish: string | undefined): Fake {
@@ -126,6 +142,48 @@ test("a provider connection failure is a fresh-session-recoverable failed turn, 
   expect(failure).toBeInstanceOf(SessionRejectedError)
   expect(failure).not.toBeInstanceOf(SessionTransportError)
   expect(isRecoverableRoleSession(failure)).toBe(false)
+})
+
+test("a refusal for want of credit is a permanent rejection a fresh session may still get past, never resubmitted", async () => {
+  const api = failedTurnApi(QUOTA_ERROR)
+  const startedAt = performance.now()
+  const failure = await promptAndExtract(api, "reviewer", "review", {
+    retries: 2,
+    backoffMs: 1,
+  }).catch((error: unknown) => error)
+  expect(performance.now() - startedAt).toBeGreaterThanOrEqual(MINIMUM_QUOTA_WAIT_MS)
+  expect(failure).toBeInstanceOf(SessionQuotaError)
+  expect(failure).toBeInstanceOf(SessionRejectedError)
+  expect(String(failure)).toContain("provider.quota (HTTP 402)")
+  expect(api.prompts).toHaveLength(1)
+  expect(isRecoverableRoleSession(failure)).toBe(true)
+})
+
+test("a prompt refused at admission with HTTP 402 is the same recoverable quota refusal", async () => {
+  const api = new Fake()
+  api.prompt = (input) => {
+    api.prompts.push(input)
+    return Promise.reject({ status: 402, message: "payment required" })
+  }
+  const failure = await promptAndExtract(api, "reviewer", "review", {
+    retries: 3,
+    backoffMs: 0,
+  }).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SessionQuotaError)
+  expect(api.prompts).toHaveLength(1)
+})
+
+test("a stop during the wait a quota refusal owes interrupts it at once", async () => {
+  const controller = new AbortController()
+  const turn = promptAndExtract(failedTurnApi(QUOTA_ERROR), "reviewer", "review", {
+    retries: 2,
+    backoffMs: 1000,
+    signal: controller.signal,
+  })
+  setTimeout(() => controller.abort(), STOP_DURING_WAIT_MS)
+  const startedAt = performance.now()
+  await expect(turn).rejects.toBeInstanceOf(SessionInterruptedError)
+  expect(performance.now() - startedAt).toBeLessThan(MINIMUM_QUOTA_WAIT_MS * 10)
 })
 
 test("a recovered assistant continuation supersedes an earlier failed provider attempt in the same turn", async () => {

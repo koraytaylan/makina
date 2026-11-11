@@ -2,6 +2,8 @@ import { expect, test } from "bun:test"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint, stopRequestPath } from "../src/checkpoint.ts"
+import { MAX_ROLE_SESSION_RECOVERIES } from "../src/factoryRoleSessions.ts"
+import { SessionQuotaError } from "../src/sessionQuotaError.ts"
 import { SessionTransportError } from "../src/sessionTransportError.ts"
 import {
   MATHMOD_TS,
@@ -165,4 +167,65 @@ test("a developer turn that lost its provider connection restarts the stage with
       line.includes("role session lost its provider connection at develop; restarting the stage"),
     ),
   ).toBe(true)
+})
+
+test("a developer turn the provider refused for want of credit restarts the stage without spending a developer retry", async () => {
+  let developers = 0
+  const h = await harness("quota-developer-session", "true", {
+    develop: ({ prompt }) => {
+      developers += 1
+      if (developers === 1) {
+        throw new SessionQuotaError("provider.quota (HTTP 402): in-flight requests")
+      }
+      return devWork(prompt)
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  const report = await h.run()
+  expect(report).toStartWith("completed:")
+  const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(task?.developerFailureCount ?? 0).toBe(0)
+  expect(task?.developerFailures ?? []).toHaveLength(0)
+  expect(task?.transientRetries).toBe(1)
+  expect(
+    h.logs.some((line) =>
+      line.includes(
+        "role session was refused by the provider for want of credit at develop; restarting the stage",
+      ),
+    ),
+  ).toBe(true)
+})
+
+test("a reviewer the provider refused for want of credit is restarted in a fresh session, not failed", async () => {
+  let reviews = 0
+  const h = await harness("quota-reviewer-session", "true", {
+    develop: DEVELOP,
+    review: () => {
+      reviews += 1
+      if (reviews === 1) {
+        throw new SessionQuotaError("provider.quota (HTTP 402): in-flight requests")
+      }
+      return verdictReply("ACCEPT")
+    },
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toStartWith("completed:")
+  const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(task?.reviewAttempts).toBe(0)
+  expect(task?.transientRetries).toBe(1)
+})
+
+test("a balance that stays exhausted fails the task once its session recoveries are spent", async () => {
+  const h = await harness("quota-exhausted-session", "true", {
+    develop: () => {
+      throw new SessionQuotaError("provider.quota (HTTP 402): insufficient credits")
+    },
+    review: ACCEPT,
+    integration: ACCEPT,
+  })
+  expect(await h.run()).toContain("provider.quota (HTTP 402): insufficient credits")
+  const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks["add-math-functions"]
+  expect(task?.transientRetries).toBe(MAX_ROLE_SESSION_RECOVERIES)
+  expect(task?.developerFailureCount ?? 0).toBe(0)
 })

@@ -5,6 +5,7 @@ import { finishRoleSession } from "./roleFinish.ts"
 import { spawnSession } from "./roleSpawn.ts"
 import { SessionLostError } from "./sessionLostError.ts"
 import { SessionNoReplyError } from "./sessionNoReplyError.ts"
+import { SessionQuotaError } from "./sessionQuotaError.ts"
 import type { PromptOptions, SessionApi, SpawnOptions } from "./sessions.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
@@ -68,7 +69,8 @@ function isRecoverableRoleSession(error: unknown): boolean {
   return (
     error instanceof SessionLostError ||
     error instanceof SessionNoReplyError ||
-    error instanceof SessionTransportError
+    error instanceof SessionTransportError ||
+    error instanceof SessionQuotaError
   )
 }
 
@@ -80,6 +82,9 @@ function isRecoverableRoleSession(error: unknown): boolean {
 function roleSessionLossLabel(error: unknown): string {
   if (error instanceof SessionTransportError) {
     return "lost its provider connection"
+  }
+  if (error instanceof SessionQuotaError) {
+    return "was refused by the provider for want of credit"
   }
   if (error instanceof SessionNoReplyError) {
     return "produced no assistant reply"

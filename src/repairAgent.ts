@@ -89,7 +89,8 @@ class RepairAgents {
    * coordinator is spawned under `parentId` and driven here exactly as
    * `feedback` drives it, so only host-verified acceptance resolves. `signal`
    * (a stop or unload) cancels the repair. Its sessions record into `tracking`,
-   * by default the tracking of the repairs a chat starts.
+   * by default the tracking of the repairs a chat starts. `scope` names the plans to repair,
+   * so the request is never read for them; without it the request's own words name them.
    * @throws {Error} When a repair is already pending in that conversation, or the repair did not close.
    */
   async repairAutomatically(
@@ -99,7 +100,12 @@ class RepairAgents {
     {
       signal,
       tracking = this.chatTracking,
-    }: { readonly signal: AbortSignal; readonly tracking?: RepairTracking },
+      scope,
+    }: {
+      readonly signal: AbortSignal
+      readonly tracking?: RepairTracking
+      readonly scope?: readonly string[]
+    },
   ): Promise<string> {
     this.shutdown.signal.throwIfAborted()
     if (this.runs.has(parentId)) {
@@ -111,6 +117,7 @@ class RepairAgents {
       busy: false,
       cancellation: new AbortController(),
       tracking,
+      scope,
     }
     this.runs.set(parentId, run)
     const cancel = (): void => run.cancellation.abort()

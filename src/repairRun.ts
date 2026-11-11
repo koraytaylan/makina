@@ -18,6 +18,8 @@ interface RepairRun {
   tracking: RepairTracking
   config?: FactoryConfig
   models?: RepairModels
+  /** The plans a host-driven automatic repair names itself; its request text is then never read for plans. */
+  scope?: readonly string[]
   /** Plans the host verifies after review regardless of reviewer targets, fixed at admission. */
   targets?: string[]
   /** The unapproved planning batch repaired in place of published plans, fixed at admission. */

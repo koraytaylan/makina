@@ -112,7 +112,22 @@ async function repairRequiredTargets(root: string, instructions: string): Promis
       `refused: repair names plans ${spans.map(describeSpan).join(", ")}, but no published plan under ${PLAN_RECORDS_ROOT} matches`,
     )
   }
-  await forEachSequentially(named, async (slug) => {
+  await requirePublishedPlans(root, named)
+  return [...new Set([...numbered, ...named])]
+}
+
+/**
+ * The host-owned scope of a repair that already knows its plans, such as an automatic repair of
+ * a failed run, whose request quotes reviewer and provider text that is never read for plans.
+ * @throws {Error} When a plan is not published under docs/plans.
+ */
+async function publishedRepairTargets(root: string, slugs: readonly string[]): Promise<string[]> {
+  await requirePublishedPlans(root, slugs)
+  return [...new Set(slugs)]
+}
+
+async function requirePublishedPlans(root: string, slugs: readonly string[]): Promise<void> {
+  await forEachSequentially(slugs, async (slug) => {
     await resolvePlanDir(root, planRecordDir(slug)).catch((error: unknown) => {
       throw new Error(
         `refused: repair names plan ${slug}, which is not a published plan under ${PLAN_RECORDS_ROOT}: ${errorMessage(error)}`,
@@ -120,7 +135,6 @@ async function repairRequiredTargets(root: string, instructions: string): Promis
       )
     })
   })
-  return [...new Set([...numbered, ...named])]
 }
 
 /** Published plans whose number lies inside a span, in directory order. */
@@ -155,4 +169,4 @@ async function interruptedPlans(root: string): Promise<string[]> {
   return slugs.filter((_, index) => required[index])
 }
 
-export { namedRepairPlans, numericRepairSpans, repairRequiredTargets }
+export { namedRepairPlans, numericRepairSpans, publishedRepairTargets, repairRequiredTargets }
