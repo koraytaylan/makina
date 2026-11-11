@@ -205,7 +205,17 @@ type RunSupervision = Pick<
  * How the automatic repair of a failed run ended without resuming it; `yielded`
  * means another supervisor already holds the repair and delivers its report.
  */
-type RepairEnd = { kind: "stopped"; reason: string } | { kind: "unloaded" } | { kind: "yielded" }
+type RepairEnd =
+  | { kind: "stopped"; reason: string; providerRejected?: true }
+  | { kind: "unloaded" }
+  | { kind: "yielded" }
+
+/**
+ * How a delivered run ended for whoever waits on it: `landed`, `unfinished` (failed,
+ * yielded, unloaded or awaiting an auto-resume), or `halted` when the provider rejected
+ * its automatic repair permanently, a condition every other run shares.
+ */
+type RunEnding = "landed" | "unfinished" | "halted"
 
 /**
  * A run's settled outcome, with the reload attempts its unload marker recorded,
@@ -249,6 +259,7 @@ export type {
   ResumeInput,
   ResumeOutcome,
   RunDependencies,
+  RunEnding,
   RunSettlement,
   RunSupervision,
   ToolExecution,

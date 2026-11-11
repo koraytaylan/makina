@@ -2,6 +2,8 @@
  * Auto mode: a bare /makina-implement resumes the plans whose run stopped and implements
  * the remaining plans, one after another, until no unfinished plan is left.
  */
+
+import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
 import { loadDashboardPlans } from "./dashboard.ts"
@@ -11,7 +13,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import { runDependencies } from "./pluginAdmission.ts"
-import type { ImplementDependencies, MakinaToolResult } from "./pluginContract.ts"
+import type { ImplementDependencies, MakinaToolResult, RunEnding } from "./pluginContract.ts"
 import { startImplementationRun } from "./pluginImplementTool.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { type Notifier, notifier } from "./sessionActivity.ts"
@@ -91,7 +93,8 @@ async function startAutoImplement(
 /**
  * Run the plans one after another until none is left: each plan is read fresh, so a plan
  * whose dependencies land during the run becomes runnable, and a plan is run at most once,
- * so a plan that fails never keeps the mode in a loop.
+ * so a plan that fails never keeps the mode in a loop. A plan whose automatic repair the
+ * provider rejected permanently ends the mode: every plan after it would fail the same way.
  */
 async function runAutoMode(
   dependencies: ImplementDependencies,
@@ -100,6 +103,7 @@ async function runAutoMode(
   const { lifetime, log } = dependencies
   const notify = notifier(dependencies.api, input.sessionId)
   const visited = new Set<string>()
+  let halted: string | undefined
   // Each attempt runs one plan and asks for the next one; the plans are read
   // again every time, so a plan whose dependencies land during the run becomes
   // runnable and a plan is never run twice.
@@ -119,7 +123,10 @@ async function runAutoMode(
       .catch((error: unknown) =>
         log(`makina auto mode could not announce ${target.slug}: ${errorMessage(error)}`),
       )
-    await runAutoTarget(dependencies, input, target, notify)
+    if ((await runAutoTarget(dependencies, input, target, notify)) === "halted") {
+      halted = target.slug
+      return "halted"
+    }
     return REPEAT
   })
   const remaining = await unfinishedPlans(input.root).catch((error: unknown) => {
@@ -127,7 +134,7 @@ async function runAutoMode(
     return [] as string[]
   })
   await notify
-    .outcome(autoFinishedNotice(visited.size, remaining))
+    .outcome(autoEndNotice(visited.size, remaining, halted))
     .catch((error: unknown) =>
       log(`makina auto mode could not report its end: ${errorMessage(error)}`),
     )
@@ -135,15 +142,16 @@ async function runAutoMode(
 
 /**
  * Run one plan of auto mode: it resumes the plan's own run or starts it, and waits for the
- * run to settle. A refused or failed start leaves the plan unfinished, is reported to the
- * conversation with its cause, and the mode continues with the next plan.
+ * run to settle, and answers how it ended. A refused or failed start leaves the plan
+ * unfinished, is reported to the conversation with its cause, and the mode continues with
+ * the next plan.
  */
 async function runAutoTarget(
   dependencies: ImplementDependencies,
   input: { readonly sessionId: string; readonly root: string },
   target: AutoTarget,
   notify: Notifier,
-): Promise<void> {
+): Promise<RunEnding> {
   const { api, lifetime, log, toolCalling, drivesStages, onTaskStage } = dependencies
   try {
     const deps = await runDependencies(
@@ -164,11 +172,12 @@ async function runAutoTarget(
     })
     if (start.result.started !== true) {
       await reportUnstarted(dependencies, notify, target, start.result.content)
-      return
+      return "unfinished"
     }
-    await start.settled
+    return await start.settled
   } catch (error) {
     await reportUnstarted(dependencies, notify, target, errorMessage(error))
+    return "unfinished"
   }
 }
 
@@ -207,6 +216,21 @@ function autoFinishedNotice(runs: number, remaining: readonly string[]): string 
     return `Makina auto mode finished: ${countOf(runs, "plan")} implemented; no unfinished plan is left.`
   }
   return `Makina auto mode finished: ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}.`
+}
+
+/**
+ * The notice of the end of auto mode: it finished the plans it could, or `halted` names the
+ * plan whose repair the provider rejected permanently, which ended the mode before the rest.
+ */
+function autoEndNotice(
+  runs: number,
+  remaining: readonly string[],
+  halted: string | undefined,
+): string {
+  if (halted === undefined) {
+    return autoFinishedNotice(runs, remaining)
+  }
+  return `Makina auto mode aborted: the provider rejected the automatic repair of ${halted} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
 }
 
 export { autoImplementTargets, startAutoImplement }

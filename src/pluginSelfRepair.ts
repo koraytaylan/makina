@@ -113,16 +113,24 @@ async function selfRepairCause(
 async function repairEnd(
   deps: RunDependencies,
   exhausted: string | undefined,
-  end: { lifetime: PluginLifetime; priorAttempts: number | undefined; stopCause: () => string },
+  end: {
+    lifetime: PluginLifetime
+    priorAttempts: number | undefined
+    stopCause: () => string
+    rejected?: true
+  },
 ): Promise<RepairEnd> {
   const { log, root } = deps
   const { slug } = deps.plan
-  const { lifetime, priorAttempts, stopCause } = end
+  const { lifetime, priorAttempts, stopCause, rejected } = end
   if (exhausted !== undefined) {
     // The stop marker is what keeps a later load from adopting the run and repairing it again.
     await requestStop(root, slug, "automatic-repair").catch((error: unknown) =>
       log(`makina could not hold back the repair of ${slug}: ${errorMessage(error)}`),
     )
+    if (rejected) {
+      return { kind: "stopped", reason: exhausted, providerRejected: true }
+    }
     return { kind: "stopped", reason: exhausted }
   }
   if (!lifetime.signal.aborted) {
@@ -199,6 +207,7 @@ async function repairFailedRun(
       lifetime,
       priorAttempts,
       stopCause: () => parentAbortCause(monitor.controller.signal.reason),
+      rejected: resumed?.rejected,
     })
   } finally {
     monitor.dispose()

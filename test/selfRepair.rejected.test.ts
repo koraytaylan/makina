@@ -2,8 +2,11 @@ import { expect, test } from "bun:test"
 import {
   isRoleDeliveryFailure,
   MAX_JUDGED_SELF_REPAIRS,
+  refillOnLanding,
   repairUntilResumed,
   resumesDirectly,
+  type SelfRepairBudget,
+  type SelfRepairOptions,
 } from "../src/selfRepair.ts"
 import { SessionRejectedError } from "../src/sessionRejectedError.ts"
 
@@ -11,24 +14,45 @@ const REJECTED = new SessionRejectedError(
   "provider.invalid-request (HTTP 400): Your credit balance is too low to access the Anthropic API.",
 )
 
-test("a repair the provider permanently rejects spends the budget, so a billing outage ends the loop", async () => {
+/** A loop whose every repair fails with `failure`, recording each request. */
+function failing(failure: Error, budget?: SelfRepairBudget) {
   const requests: string[] = []
-  const result = await repairUntilResumed({
+  const options: SelfRepairOptions = {
     planPath: "docs/plans/0001-result",
     cause: "a task did not complete",
     repair: (instructions) => {
       requests.push(instructions)
-      return Promise.reject(REJECTED)
+      return Promise.reject(failure)
     },
     resume: () => Promise.reject(new Error("unexpected admission")),
     notice: () => Promise.resolve(),
     log: () => undefined,
     signal: new AbortController().signal,
     delay: () => Promise.resolve(),
-  })
+    budget,
+  }
+  return { options, requests }
+}
+
+test("a repair the provider permanently rejects spends the budget, so a billing outage ends the loop", async () => {
+  const { options, requests } = failing(REJECTED)
+  const result = await repairUntilResumed(options)
   expect(requests).toHaveLength(MAX_JUDGED_SELF_REPAIRS)
   expect(requests.at(-1)).toContain("credit balance is too low")
-  expect(result).toHaveProperty("exhausted")
+  expect(result).toEqual({ exhausted: expect.any(String), rejected: true })
+})
+
+test("a budget the repairs spent on anything but a provider rejection is not a rejected one", async () => {
+  const { options } = failing(new Error("the review rejected the repair"))
+  expect(await repairUntilResumed(options)).toEqual({ exhausted: expect.any(String) })
+})
+
+test("a landed task clears a rejection the budget remembers", async () => {
+  const budget: SelfRepairBudget = { judged: MAX_JUDGED_SELF_REPAIRS - 1, landed: 0 }
+  const { options } = failing(REJECTED, budget)
+  expect(await repairUntilResumed(options)).toHaveProperty("rejected", true)
+  refillOnLanding(budget, 1)
+  expect(budget).toEqual({ judged: 0, landed: 1, rejected: false })
 })
 
 test("a permanent provider rejection is no delivery failure, wrapped or not, and is never resumed directly", () => {

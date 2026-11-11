@@ -9,7 +9,9 @@ import { implementInvocation } from "./permissions.ts"
 import {
   type Log,
   MAX_AUTO_RESUME_ATTEMPTS,
+  type RepairEnd,
   type RunDependencies,
+  type RunEnding,
   type RunSettlement,
   type RunSupervision,
 } from "./pluginContract.ts"
@@ -33,43 +35,41 @@ import type { ToolCalling } from "./types.ts"
  * hold is released before the settlement is reported.
  *
  * The returned promise settles once the run settled and its report was delivered, and
- * resolves with whether the run landed: a failed, yielded or unloaded run never landed.
+ * resolves with how the run ended: a failed, yielded or unloaded run never landed, and a run
+ * whose automatic repair the provider rejected permanently halts whatever waits on it.
  */
 function deliverRunReport(
   deps: RunDependencies,
   outcome: Promise<string>,
   supervision: RunSupervision,
   priorAttempts: number,
-): Promise<boolean> {
+): Promise<RunEnding> {
   const { api, log, root } = deps
   const { relPath: planPath, slug } = deps.plan
   const notify = notifier(api, deps.invokingSessionID)
   const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
-  const settled = async (settlement: RunSettlement): Promise<boolean> => {
+  const settled = async (settlement: RunSettlement): Promise<RunEnding> => {
     await releaseLocation()
     if (settlement.repair?.kind === "yielded") {
-      return false
+      return "unfinished"
     }
     if (settlement.repair?.kind === "unloaded") {
       await notify.outcome(selfRepairUnloadedNotice(planPath))
-      return false
+      return "unfinished"
     }
-    let stopped = ""
-    if (settlement.repair?.kind === "stopped") {
-      stopped = `\n\nAutomatic repair stopped: ${settlement.repair.reason}`
-    }
+    const { stopped, halted } = repairStop(settlement.repair)
     if ("error" in settlement) {
       await notify.report(
         `Makina factory failed for ${planPath}: ${errorMessage(settlement.error)}${stopped}`,
       )
-      return false
+      return halted ?? "unfinished"
     }
     const { attempts } = settlement
     if (await awaitsAutoResume({ root, slug, attempts, log })) {
       await notify.outcome(
         autoResumePendingNotice(deps.toolCalling, planPath, slug, settlement.text),
       )
-      return false
+      return "unfinished"
     }
     await notify.report(`Makina factory report for ${planPath}:\n\n${settlement.text}${stopped}`)
     // This final report already carries the manual-resume advice, so the next
@@ -78,17 +78,32 @@ function deliverRunReport(
     if (attempts !== undefined && attempts >= MAX_AUTO_RESUME_ATTEMPTS) {
       clearAutoResumeMarker(root, slug)
     }
-    return true
+    return halted ?? "landed"
   }
   const delivered = superviseRun(deps, outcome, supervision, priorAttempts)
     .then(settled)
-    .catch(async (error: unknown) => {
+    .catch(async (error: unknown): Promise<RunEnding> => {
       await releaseLocation()
       log(`makina background report delivery failed: ${errorMessage(error)}`)
-      return false
+      return "unfinished"
     })
   ignoreRejection(delivered)
   return delivered
+}
+
+/**
+ * What a stopped automatic repair adds to a run's report, and `halted` when the provider
+ * rejected it permanently; both are empty for a repair that did not stop.
+ */
+function repairStop(repair: RepairEnd | undefined): { stopped: string; halted?: "halted" } {
+  if (repair?.kind !== "stopped") {
+    return { stopped: "" }
+  }
+  const stopped = `\n\nAutomatic repair stopped: ${repair.reason}`
+  if (repair.providerRejected) {
+    return { stopped, halted: "halted" }
+  }
+  return { stopped }
 }
 
 /** The notice for a failed run whose automatic repair a host unload interrupted. */

@@ -103,6 +103,19 @@ test("a repair that spent its budget stops the run for good, and no later load r
   expect(repairs).toBe(1)
 })
 
+test("a repair the provider permanently rejected stops the run with the rejection named for whoever waits on it", async () => {
+  const log = (): undefined => undefined
+  const plan = { slug: RESULT_SLUG } as RunDependencies["plan"]
+  await repository(FAILING_PROOF_SETTINGS)
+  const end = await repairEnd({ log, root, plan } as unknown as RunDependencies, "credit spent", {
+    lifetime: { signal: new AbortController().signal } as PluginLifetime,
+    priorAttempts: 0,
+    stopCause: () => "unused",
+    rejected: true,
+  })
+  expect(end).toEqual({ kind: "stopped", reason: "credit spent", providerRejected: true })
+})
+
 test("a manual start is refused while an automatic repair owns the failed run", async () => {
   await repository()
   const api = new CommandSessions(() => root)

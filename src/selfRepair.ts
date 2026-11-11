@@ -61,6 +61,11 @@ function hasFatalCode(error: Error): boolean {
   return code !== undefined && FATAL_ERROR_CODES.has(code)
 }
 
+/** Whether `error`, or an error it wraps, is a turn the provider rejected permanently. */
+function isProviderRejection(error: unknown): boolean {
+  return someWrappedError(error, (inner) => inner instanceof SessionRejectedError)
+}
+
 /** Wait between repair attempts: none before the first, then doubling up to the cap. */
 function repairBackoff(attempt: number): number {
   if (attempt === 0) {
@@ -80,9 +85,13 @@ interface ResumedRun {
   outcome: Promise<string>
 }
 
-/** The loop gave up: the text says what the spent repairs came to. */
+/**
+ * The loop gave up: the text says what the spent repairs came to, and `rejected` that the
+ * provider rejected the last repair permanently, which no other plan's run can get past either.
+ */
 interface RepairsExhausted {
   exhausted: string
+  rejected?: true
 }
 
 /** Earlier attempts for the repair request, the latest quoted in full; empty before the first retry. */
@@ -157,6 +166,7 @@ async function repairAndResume(
     if (!isRoleDeliveryFailure(error)) {
       budget.judged += 1
     }
+    budget.rejected = isProviderRejection(error)
     log(`makina self-repair of ${planPath} did not close: ${errorMessage(error)}`)
     return REPEAT
   }
@@ -164,6 +174,7 @@ async function repairAndResume(
     return
   }
   budget.judged += 1
+  budget.rejected = false
   const admission = await options.resume()
   if ("outcome" in admission) {
     log(
@@ -206,6 +217,8 @@ The host resumes the run automatically once an independent review accepts this r
 export interface SelfRepairBudget {
   judged: number
   landed: number
+  /** The latest repair the provider rejected permanently; a closed repair or a landed task clears it. */
+  rejected?: boolean
 }
 
 /** A budget nothing has spent. */
@@ -218,6 +231,7 @@ export function refillOnLanding(budget: SelfRepairBudget, landed: number): void 
   if (landed > budget.landed) {
     budget.landed = landed
     budget.judged = 0
+    budget.rejected = false
   }
 }
 
@@ -299,9 +313,11 @@ export function repairUntilResumed(
       return resumeWithoutRepair(options, loop.attempts)
     }
     if (budget.judged >= MAX_JUDGED_SELF_REPAIRS) {
-      return {
-        exhausted: `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} did not get the run of ${planPath} past its blocker, so it stays failed until you repair or implement it. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`,
+      const exhausted = `${countOf(MAX_JUDGED_SELF_REPAIRS, "automatic repair")} did not get the run of ${planPath} past its blocker, so it stays failed until you repair or implement it. Last blocker: ${excerpt(loop.cause, MAX_ROLE_SUMMARY_CHARACTERS)}`
+      if (budget.rejected) {
+        return { exhausted, rejected: true }
       }
+      return { exhausted }
     }
     await options.delay(repairBackoff(attempt), signal)
     if (signal.aborted) {

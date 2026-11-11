@@ -13,6 +13,7 @@ import type {
   MakinaTool,
   MakinaToolResult,
   RunDependencies,
+  RunEnding,
   ToolExecution,
 } from "./pluginContract.ts"
 import { deliverRunReport } from "./pluginRunReport.ts"
@@ -102,16 +103,16 @@ async function implementTool(
 
 /**
  * One run's start: the answer the caller reads at once, and the settlement that follows
- * the run. The settlement resolves with whether the run landed, once its report was
+ * the run. The settlement resolves with how the run ended, once its report was
  * delivered to the invoking conversation.
  */
 interface ImplementationStart {
   readonly result: MakinaToolResult
-  readonly settled: Promise<boolean>
+  readonly settled: Promise<RunEnding>
 }
 
 /** The settlement of a start that never admitted a run: nothing landed. */
-const SETTLED_WITHOUT_RUN: Promise<boolean> = Promise.resolve(false)
+const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
 
 /**
  * Start one run for a plan already loaded and checked, and report its settlement. A start
