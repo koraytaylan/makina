@@ -1,10 +1,16 @@
 /** Judging and admitting a marked run once no live run lock guards its checkpoint. */
-import { clearAutoResumeMarker, readAutoResumeMarker } from "./backgroundRun.ts"
+import {
+  type AutoResumeMarker,
+  autoModeField,
+  clearAutoResumeMarker,
+  readAutoResumeMarker,
+} from "./backgroundRun.ts"
 import { stopRequested } from "./checkpointStop.ts"
 import { asRefusal } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import { admitBackgroundRun, runDependencies } from "./pluginAdmission.ts"
 import { repairRefusedAdmission } from "./pluginAdmissionRepair.ts"
+import { startAutoModeInBackground } from "./pluginAutoImplement.ts"
 import {
   type LoadedResume,
   MAX_AUTO_RESUME_ATTEMPTS,
@@ -66,7 +72,28 @@ async function resumeReleasedRun(input: ResumeInput, loaded: LoadedResume): Prom
     )
     return "skipped"
   }
-  return startResumedRun(input, checkpoint, marker.attempts)
+  return startResumedRun(input, checkpoint, marker)
+}
+
+/**
+ * Deliver a resumed run's report and, when auto mode started the run before the reload, let
+ * auto mode carry on with the remaining plans once the run settled.
+ */
+function deliverResumedReport(
+  input: ResumeInput,
+  dependencies: RunDependencies,
+  outcome: Promise<string>,
+  prior: Pick<AutoResumeMarker, "attempts" | "auto">,
+): void {
+  const supervision = { ...input, ...autoModeField(prior.auto) }
+  const ending = deliverRunReport(dependencies, outcome, supervision, prior.attempts)
+  if (prior.auto) {
+    startAutoModeInBackground(
+      input,
+      { sessionId: dependencies[INVOKING_SESSION_ID_KEY], root: input.root },
+      { slug: input.slug, ending },
+    )
+  }
 }
 
 /** An unload interrupted this failed run's automatic repair: continue the repair, not the run. */
@@ -74,10 +101,10 @@ function resumeFailedRepair(
   input: ResumeInput,
   checkpoint: ResumableCheckpoint,
   dependencies: RunDependencies,
-  priorAttempts: number,
+  prior: Pick<AutoResumeMarker, "attempts" | "auto">,
 ): "started" {
   clearAutoResumeMarker(input.root, input.slug)
-  deliverRunReport(dependencies, Promise.resolve(failedRunReport(checkpoint)), input, priorAttempts)
+  deliverResumedReport(input, dependencies, Promise.resolve(failedRunReport(checkpoint)), prior)
   return "started"
 }
 
@@ -90,9 +117,10 @@ function resumeFailedRepair(
 async function startResumedRun(
   input: ResumeInput,
   checkpoint: ResumableCheckpoint,
-  priorAttempts: number,
+  prior: Pick<AutoResumeMarker, "attempts" | "auto">,
 ): Promise<Extract<ResumeOutcome, "started" | "refused" | "abandoned">> {
   const { api, log, root, slug, toolCalling, drivesStages, onTaskStage } = input
+  const { attempts: priorAttempts, auto } = prior
   const { [INVOKING_SESSION_ID_KEY]: invokingSessionId } = checkpoint
   const hosted = { api, log, root, toolCalling, drivesStages, onTaskStage }
   const dependencies = await runDependencies(
@@ -100,13 +128,14 @@ async function startResumedRun(
     checkpoint.planDir,
   )
   if (checkpoint.phase === "failed") {
-    return resumeFailedRepair(input, checkpoint, dependencies, priorAttempts)
+    return resumeFailedRepair(input, checkpoint, dependencies, prior)
   }
   const admission = await admitBackgroundRun({
     lifetime: input.lifetime,
     modelExists: input.modelExists,
     priorAttempts,
     dependencies,
+    auto,
   })
   if (admission.kind === "failed") {
     throw admission.error
@@ -116,7 +145,7 @@ async function startResumedRun(
     // marker; its interruption notice, or its final report when no resume is
     // pending, still reaches the conversation. Without an outcome nothing ran.
     if (admission.outcome) {
-      deliverRunReport(dependencies, admission.outcome, input, priorAttempts)
+      deliverResumedReport(input, dependencies, admission.outcome, prior)
     }
     return "abandoned"
   }
@@ -150,7 +179,7 @@ async function startResumedRun(
     return "refused"
   }
   // The factory cleared the marker on admission; the run carries the spent reload budget.
-  deliverRunReport(dependencies, admission.outcome, input, priorAttempts)
+  deliverResumedReport(input, dependencies, admission.outcome, prior)
   return "started"
 }
 

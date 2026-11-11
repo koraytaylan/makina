@@ -1,5 +1,6 @@
 /** Supervision of a background run that repairs a failed run automatically and admits it again. */
 import {
+  autoModeField,
   backgroundRunKey,
   backgroundRunResumeAttempts,
   SELF_REPAIR_REASON,
@@ -118,11 +119,12 @@ async function repairEnd(
     priorAttempts: number | undefined
     stopCause: () => string
     rejected?: true
+    auto?: true
   },
 ): Promise<RepairEnd> {
   const { log, root } = deps
   const { slug } = deps.plan
-  const { lifetime, priorAttempts, stopCause, rejected } = end
+  const { lifetime, priorAttempts, stopCause, rejected, auto } = end
   if (exhausted !== undefined) {
     // The stop marker is what keeps a later load from adopting the run and repairing it again.
     await requestStop(root, slug, "automatic-repair").catch((error: unknown) =>
@@ -137,7 +139,12 @@ async function repairEnd(
     return { kind: "stopped", reason: stopCause() }
   }
   if (priorAttempts !== undefined) {
-    const marker = { at: Date.now(), attempts: priorAttempts + 1, reason: SELF_REPAIR_REASON }
+    const marker = {
+      at: Date.now(),
+      attempts: priorAttempts + 1,
+      reason: SELF_REPAIR_REASON,
+      ...autoModeField(auto),
+    }
     if (!writeAutoResumeMarker(root, slug, marker)) {
       log(`makina could not record the self-repair automatic resume for ${slug}`)
     }
@@ -208,6 +215,7 @@ async function repairFailedRun(
       priorAttempts,
       stopCause: () => parentAbortCause(monitor.controller.signal.reason),
       rejected: resumed?.rejected,
+      auto: supervision.auto,
     })
   } finally {
     monitor.dispose()

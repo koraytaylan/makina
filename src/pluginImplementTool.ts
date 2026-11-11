@@ -1,4 +1,5 @@
 /** The `implement` tool: admitting a background run and framing its start for the invoking conversation. */
+import { autoModeField } from "./backgroundRun.ts"
 import { LockHeldError, selfRepairIsLive } from "./checkpointLock.ts"
 import { PRODUCT_NAME, STOP_PLAN_COMMAND_TEXT, SUMMARY_COMMAND_NAME } from "./commandText.ts"
 import { errorMessage, isRefusal, refusalReason } from "./errorMessage.ts"
@@ -14,6 +15,7 @@ import type {
   MakinaToolResult,
   RunDependencies,
   RunEnding,
+  RunSupervision,
   ToolExecution,
 } from "./pluginContract.ts"
 import { deliverRunReport } from "./pluginRunReport.ts"
@@ -117,12 +119,14 @@ const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
 /**
  * Start one run for a plan already loaded and checked, and report its settlement. A start
  * that is refused, cancelled or that an automatic repair takes over admits no run of its
- * own, so its settlement is the one that never landed.
+ * own, so its settlement is the one that never landed. `auto` marks a run auto mode starts,
+ * so that a plugin reload's resume marker carries auto mode on.
  */
 async function startImplementationRun(
   dependencies: ImplementDependencies,
   deps: RunDependencies,
   execution: ToolExecution,
+  auto?: true,
 ): Promise<ImplementationStart> {
   const { lifetime, modelExists } = dependencies
   const planPath = deps.plan.relPath
@@ -147,8 +151,9 @@ async function startImplementationRun(
     modelExists,
     dependencies: deps,
     caller: execution.signal,
+    auto,
   })
-  return startAdmittedRun(admission, deps, dependencies, framed)
+  return startAdmittedRun(admission, deps, { ...dependencies, ...autoModeField(auto) }, framed)
 }
 
 /**
@@ -158,7 +163,7 @@ async function startImplementationRun(
 async function startAdmittedRun(
   admission: Awaited<ReturnType<typeof admitBackgroundRun>>,
   deps: RunDependencies,
-  dependencies: ImplementDependencies,
+  dependencies: ImplementDependencies & Pick<RunSupervision, "auto">,
   framed: (text: string) => MakinaToolResult,
 ): Promise<ImplementationStart> {
   const planPath = deps.plan.relPath

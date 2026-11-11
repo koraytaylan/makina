@@ -20,6 +20,8 @@ interface BackgroundRun {
   readonly root: string
   /** Plan slug this run executes; locates its resume marker. */
   readonly slug: string
+  /** Set when auto mode started the run, so its unload marker lets the next instance carry auto mode on. */
+  readonly auto?: true
   /**
    * Plugin instance that admitted the run. The registry is process-wide and
    * survives module reloads, so two instances never start the same plan twice,
@@ -65,11 +67,23 @@ const SELF_REPAIR_REASON = "automatic repair interrupted by a plugin unload"
  */
 const STABLE_RUN_MS = 600_000
 
-/** Persisted proof that a host unload interrupted an active run. */
+/**
+ * Persisted proof that a host unload interrupted an active run. `auto` records that auto mode
+ * started the run, so the instance that resumes it carries auto mode on once it settles.
+ */
 interface AutoResumeMarker {
   at: number
   attempts: number
   reason: string
+  auto?: true
+}
+
+/** The marker field that keeps auto mode attached to a run across reloads; empty unless `auto` is exactly true. */
+function autoModeField(auto: unknown): { auto?: true } {
+  if (auto === true) {
+    return { auto }
+  }
+  return {}
 }
 
 /** Process-wide run registry shared by every plugin instance, reloaded modules included. */
@@ -128,7 +142,12 @@ function readAutoResumeMarker(root: string, slug: string): AutoResumeMarker | un
     isNonNegativeSafeInteger(record.attempts) &&
     typeof record.reason === "string"
   ) {
-    return { at: record.at, attempts: record.attempts, reason: record.reason }
+    return {
+      at: record.at,
+      attempts: record.attempts,
+      reason: record.reason,
+      ...autoModeField(record.auto),
+    }
   }
   return undefined
 }
@@ -176,12 +195,13 @@ function trackBackgroundRun(
   plan: { root: string; slug: string },
   controller: AbortController,
   outcome: Promise<string>,
-  options: { owner: object; priorAttempts?: number },
+  options: { owner: object; priorAttempts?: number; auto?: true },
 ): void {
   const key = backgroundRunKey(plan.root, plan.slug)
   const run: BackgroundRun = {
     root: plan.root,
     slug: plan.slug,
+    ...autoModeField(options.auto),
     owner: options.owner,
     controller,
     outcome,
@@ -262,7 +282,7 @@ function abortBackgroundRun(key: string): void {
     attempts = 1
   }
   // A marker failure is best effort; the in-process run must still stop.
-  const marker = { at: Date.now(), attempts, reason: UNLOAD_REASON }
+  const marker = { at: Date.now(), attempts, reason: UNLOAD_REASON, ...autoModeField(run.auto) }
   if (writeAutoResumeMarker(run.root, run.slug, marker)) {
     run.resumeAttempts = attempts
   } else {
@@ -294,9 +314,11 @@ async function drainBackgroundRuns(owner: object): Promise<void> {
   }
 }
 
+export type { AutoResumeMarker }
 export {
   abortBackgroundRun,
   abortBackgroundRuns,
+  autoModeField,
   backgroundRunActive,
   backgroundRunKey,
   backgroundRunOutcome,

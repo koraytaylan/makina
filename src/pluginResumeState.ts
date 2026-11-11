@@ -1,5 +1,6 @@
 /** Whether a saved run is resumable, how a refused resume keeps its marker, and the labels of a failed resume. */
 import {
+  autoModeField,
   readAutoResumeMarker,
   SELF_REPAIR_REASON,
   UNLOAD_REASON,
@@ -42,8 +43,13 @@ function isRetainableRefusal(message: string): boolean {
 }
 
 function retainRefusedMarker(root: string, slug: string): void {
-  const prior = readAutoResumeMarker(root, slug)?.attempts ?? 0
-  writeAutoResumeMarker(root, slug, { at: Date.now(), attempts: prior + 1, reason: UNLOAD_REASON })
+  const prior = readAutoResumeMarker(root, slug)
+  writeAutoResumeMarker(root, slug, {
+    at: Date.now(),
+    attempts: (prior?.attempts ?? 0) + 1,
+    reason: UNLOAD_REASON,
+    ...autoModeField(prior?.auto),
+  })
 }
 
 /** The report a failed run settled with, rebuilt from its checkpoint for a repair resumed after a reload. */

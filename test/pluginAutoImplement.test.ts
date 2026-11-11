@@ -1,7 +1,8 @@
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test"
-import { cp, readFile, writeFile } from "node:fs/promises"
+import { cp, mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { saveCheckpoint } from "../src/checkpoint.ts"
+import { readAutoResumeMarker, SELF_REPAIR_REASON } from "../src/backgroundRun.ts"
+import { saveCheckpoint, slugDir } from "../src/checkpoint.ts"
 import { acquireLock } from "../src/checkpointLock.ts"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME } from "../src/commandText.ts"
@@ -9,14 +10,19 @@ import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { revParse } from "../src/gitRepository.ts"
 import { commitAll } from "../src/gitTree.ts"
 import { autoImplementTargets } from "../src/pluginAutoImplement.ts"
-import { CommandSessions } from "./commandSessions.ts"
+import type { RunDependencies } from "../src/pluginContract.ts"
+import type { PluginLifetime } from "../src/pluginLifetime.ts"
+import { repairEnd } from "../src/pluginSelfRepair.ts"
+import { CommandSessions, RESULT_SLUG } from "./commandSessions.ts"
 import {
   cleanUpCommandFixtures,
   command,
+  FAILING_PROOF_SETTINGS,
   IMPLEMENTATION_TEST_TIMEOUT_MS,
   repository,
   root,
 } from "./pluginImplementationHarness.ts"
+import { eventually, resumeNotice } from "./pluginImplementationScenarios.ts"
 
 setDefaultTimeout(IMPLEMENTATION_TEST_TIMEOUT_MS)
 afterEach(cleanUpCommandFixtures)
@@ -181,4 +187,96 @@ test("auto mode leaves a plan the dashboard would not offer alone", async () => 
   } finally {
     await release()
   }
+})
+
+/** The notice an auto mode that a plugin reload interrupted tells its conversation. */
+const INTERRUPTED_AUTO_MODE = "Makina auto mode was interrupted by a host plugin reload"
+
+/**
+ * Starts auto mode, then unloads its plugin instance while the first plan's developer works, as
+ * a plugin reload does; `beforeUnload` runs just before the unload. Resolves once the interrupted
+ * auto mode told its conversation.
+ */
+async function reloadDuringAutoMode(
+  api: CommandSessions,
+  beforeUnload?: () => Promise<void>,
+): Promise<string> {
+  const { command: implement, dispose } = await command(api)
+  api.onDevelop = async () => {
+    api.onDevelop = undefined
+    await beforeUnload?.()
+    // The unload drains this very run, so it must not be awaited here.
+    setTimeout(() => dispose(), 0)
+  }
+  await implement.execute({
+    [SESSION_ID_FIELD]: "parent",
+    prompt: { text: `/${IMPLEMENT_COMMAND_NAME}` },
+    delivery: "steer",
+  } as never)
+  const interruption = await api.waitForNoticeContaining(INTERRUPTED_AUTO_MODE)
+  return String(interruption.description)
+}
+
+test("a plugin reload during auto mode resumes the interrupted run and carries auto mode on", async () => {
+  await repository()
+  // The second plan cannot be loaded, so its start is refused after the first plan lands.
+  await secondPlan("# no frontmatter\n")
+  const api = new CommandSessions(() => root)
+  expect(await reloadDuringAutoMode(api)).toBe(
+    `${INTERRUPTED_AUTO_MODE} after 1 plan attempted; the next load resumes ${FIRST_SLUG}, and auto mode then carries on with the remaining plans.`,
+  )
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({ auto: true })
+  expect(noticeTexts(api).some((text) => text.includes("auto mode finished"))).toBe(false)
+  await command(api)
+  const finished = await api.waitForNoticeContaining("Makina auto mode finished")
+  expect(String(finished.description)).toBe(
+    `Makina auto mode finished: 2 plans attempted; these are still unfinished: ${SECOND_SLUG}.`,
+  )
+  expect(noticeTexts(api)).toContain(`Makina auto mode: implementing ${SECOND_SLUG}.`)
+  expect(api.reports.some((text) => text.includes("completed: plan 0001-result"))).toBe(true)
+})
+
+test("a reload that left no resume marker tells the person to run auto mode again and starts no other plan", async () => {
+  await repository()
+  await secondPlan("# no frontmatter\n")
+  const api = new CommandSessions(() => root)
+  // A directory at the marker path makes the unload's marker write fail and the marker unreadable.
+  const interruption = await reloadDuringAutoMode(api, async () => {
+    await mkdir(join(slugDir(root, RESULT_SLUG), "auto-resume.json", "keep"), { recursive: true })
+  })
+  expect(interruption).toBe(
+    `${INTERRUPTED_AUTO_MODE} after 1 plan attempted; run /${IMPLEMENT_COMMAND_NAME} again to carry on with the remaining plans.`,
+  )
+  expect(noticeTexts(api)).not.toContain(`Makina auto mode: implementing ${SECOND_SLUG}.`)
+})
+
+test("an auto-resume refused for an unavailable model keeps auto mode on its retained marker", async () => {
+  await repository()
+  const api = new CommandSessions(() => root)
+  await reloadDuringAutoMode(api)
+  await command(api, false)
+  expect(await eventually(() => resumeNotice(api) !== undefined)).toBe(true)
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({ attempts: 2, auto: true })
+})
+
+test("an automatic repair that a reload interrupts keeps auto mode on its marker only for a run auto mode started", async () => {
+  const log = (): undefined => undefined
+  const plan = { slug: RESULT_SLUG } as RunDependencies["plan"]
+  await repository(FAILING_PROOF_SETTINGS)
+  const unloaded = new AbortController()
+  unloaded.abort()
+  const interrupted = (auto?: true) =>
+    repairEnd({ log, root, plan } as unknown as RunDependencies, undefined, {
+      lifetime: { signal: unloaded.signal } as PluginLifetime,
+      priorAttempts: 0,
+      stopCause: () => "unused",
+      auto,
+    })
+  expect(await interrupted(true)).toEqual({ kind: "unloaded" })
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).toMatchObject({
+    reason: SELF_REPAIR_REASON,
+    auto: true,
+  })
+  expect(await interrupted()).toEqual({ kind: "unloaded" })
+  expect(readAutoResumeMarker(root, RESULT_SLUG)).not.toHaveProperty("auto")
 })

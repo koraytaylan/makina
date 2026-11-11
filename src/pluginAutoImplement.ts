@@ -3,6 +3,7 @@
  * the remaining plans, one after another, until no unfinished plan is left.
  */
 
+import { readAutoResumeMarker } from "./backgroundRun.ts"
 import { IMPLEMENT_COMMAND_NAME } from "./commandText.ts"
 import { compareCodeUnits } from "./compare.ts"
 import { countOf } from "./countText.ts"
@@ -13,7 +14,7 @@ import { errorMessage } from "./errorMessage.ts"
 import { INVOKING_SESSION_ID_KEY, SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import { runDependencies } from "./pluginAdmission.ts"
-import type { ImplementDependencies, MakinaToolResult, RunEnding } from "./pluginContract.ts"
+import type { ImplementDependencies, Log, MakinaToolResult, RunEnding } from "./pluginContract.ts"
 import { startImplementationRun } from "./pluginImplementTool.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { type Notifier, notifier } from "./sessionActivity.ts"
@@ -24,6 +25,24 @@ interface AutoTarget {
   /** Whether the plan's own run is resumed rather than started from the beginning. */
   readonly resumed: boolean
 }
+
+/** The conversation and checkout one auto mode serves. */
+interface AutoModeInput {
+  readonly sessionId: string
+  readonly root: string
+}
+
+/** The run auto mode carries on from after a plugin reload: its plan, and how it settles. */
+interface PreviousRun {
+  readonly slug: string
+  readonly ending: Promise<RunEnding>
+}
+
+/** How auto mode ended: no plan is left, the provider halted it at `slug`, or the plugin unloaded. */
+type AutoModeEnd =
+  | { readonly kind: "finished" }
+  | { readonly kind: "interrupted" }
+  | { readonly kind: "halted"; readonly slug: string }
 
 /**
  * The run states whose plan auto mode resumes before it starts a plan with no run of its
@@ -80,14 +99,27 @@ async function unfinishedPlans(root: string): Promise<string[]> {
  */
 async function startAutoImplement(
   dependencies: ImplementDependencies,
-  input: { readonly sessionId: string; readonly root: string },
+  input: AutoModeInput,
 ): Promise<MakinaToolResult> {
   const targets = await autoImplementTargets(input.root)
   if (targets.length === 0) {
     return { content: NOTHING_TO_IMPLEMENT_TEXT, failed: true }
   }
-  ignoreRejection(dependencies.lifetime.hold(runAutoMode(dependencies, input)))
+  startAutoModeInBackground(dependencies, input)
   return { content: AUTO_MODE_TEXT, started: true }
+}
+
+/**
+ * Run auto mode detached for the plugin's lifetime. `previous` is the run a plugin reload
+ * interrupted that this instance resumed for auto mode: auto mode waits for its settlement
+ * and then carries on with the plans that remain, never running that plan twice.
+ */
+function startAutoModeInBackground(
+  dependencies: ImplementDependencies,
+  input: AutoModeInput,
+  previous?: PreviousRun,
+): void {
+  ignoreRejection(dependencies.lifetime.hold(runAutoMode(dependencies, input, previous)))
 }
 
 /**
@@ -98,24 +130,50 @@ async function startAutoImplement(
  */
 async function runAutoMode(
   dependencies: ImplementDependencies,
-  input: { readonly sessionId: string; readonly root: string },
+  input: AutoModeInput,
+  previous?: PreviousRun,
 ): Promise<void> {
-  const { lifetime, log } = dependencies
+  const { log } = dependencies
   const notify = notifier(dependencies.api, input.sessionId)
   const visited = new Set<string>()
-  let halted: string | undefined
-  // Each attempt runs one plan and asks for the next one; the plans are read
-  // again every time, so a plan whose dependencies land during the run becomes
-  // runnable and a plan is never run twice.
-  await repeatSequentially(async () => {
+  let end: AutoModeEnd | undefined
+  if (previous) {
+    visited.add(previous.slug)
+    if ((await previous.ending) === "halted") {
+      end = { kind: "halted", slug: previous.slug }
+    }
+  }
+  end ??= await runRemainingPlans(dependencies, input, notify, visited)
+  const notice = await autoEndNotice(dependencies, input, visited, end)
+  await notify
+    .outcome(notice)
+    .catch((error: unknown) =>
+      log(`makina auto mode could not report its end: ${errorMessage(error)}`),
+    )
+}
+
+/**
+ * Run each plan that is left, in order, until none is, the provider halts the mode, or the
+ * plugin unloads. Each attempt runs one plan and asks for the next one; the plans are read
+ * again every time, so a plan whose dependencies land during the run becomes runnable and a
+ * plan is never run twice.
+ */
+function runRemainingPlans(
+  dependencies: ImplementDependencies,
+  input: AutoModeInput,
+  notify: Notifier,
+  visited: Set<string>,
+): Promise<AutoModeEnd> {
+  const { lifetime, log } = dependencies
+  return repeatSequentially(async (): Promise<AutoModeEnd | typeof REPEAT> => {
     if (lifetime.signal.aborted) {
-      return "stopped"
+      return { kind: "interrupted" }
     }
     const target = (await autoImplementTargets(input.root)).find(
       (candidate) => !visited.has(candidate.slug),
     )
     if (!target) {
-      return "finished"
+      return { kind: "finished" }
     }
     visited.add(target.slug)
     await notify
@@ -124,20 +182,10 @@ async function runAutoMode(
         log(`makina auto mode could not announce ${target.slug}: ${errorMessage(error)}`),
       )
     if ((await runAutoTarget(dependencies, input, target, notify)) === "halted") {
-      halted = target.slug
-      return "halted"
+      return { kind: "halted", slug: target.slug }
     }
     return REPEAT
   })
-  const remaining = await unfinishedPlans(input.root).catch((error: unknown) => {
-    log(`makina auto mode could not read the remaining plans: ${errorMessage(error)}`)
-    return [] as string[]
-  })
-  await notify
-    .outcome(autoEndNotice(visited.size, remaining, halted))
-    .catch((error: unknown) =>
-      log(`makina auto mode could not report its end: ${errorMessage(error)}`),
-    )
 }
 
 /**
@@ -148,7 +196,7 @@ async function runAutoMode(
  */
 async function runAutoTarget(
   dependencies: ImplementDependencies,
-  input: { readonly sessionId: string; readonly root: string },
+  input: AutoModeInput,
   target: AutoTarget,
   notify: Notifier,
 ): Promise<RunEnding> {
@@ -166,10 +214,12 @@ async function runAutoTarget(
       },
       target.slug,
     )
-    const start = await startImplementationRun(dependencies, deps, {
-      [SESSION_ID_FIELD]: input.sessionId,
-      signal: lifetime.signal,
-    })
+    const start = await startImplementationRun(
+      dependencies,
+      deps,
+      { [SESSION_ID_FIELD]: input.sessionId, signal: lifetime.signal },
+      true,
+    )
     if (start.result.started !== true) {
       await reportUnstarted(dependencies, notify, target, start.result.content)
       return "unfinished"
@@ -219,18 +269,65 @@ function autoFinishedNotice(runs: number, remaining: readonly string[]): string 
 }
 
 /**
- * The notice of the end of auto mode: it finished the plans it could, or `halted` names the
- * plan whose repair the provider rejected permanently, which ended the mode before the rest.
+ * The notice of the end of auto mode: it finished the plans it could, the plugin unloaded
+ * under it, or `halted` names the plan whose repair the provider rejected permanently, which
+ * ended the mode before the rest.
  */
-function autoEndNotice(
-  runs: number,
-  remaining: readonly string[],
-  halted: string | undefined,
-): string {
-  if (halted === undefined) {
+async function autoEndNotice(
+  dependencies: ImplementDependencies,
+  input: AutoModeInput,
+  visited: ReadonlySet<string>,
+  end: AutoModeEnd,
+): Promise<string> {
+  const runs = visited.size
+  if (end.kind === "interrupted") {
+    return autoInterruptedNotice(runs, autoModeResumingPlan(dependencies.log, input.root, visited))
+  }
+  const remaining = await unfinishedPlans(input.root).catch((error: unknown) => {
+    dependencies.log(`makina auto mode could not read the remaining plans: ${errorMessage(error)}`)
+    return [] as string[]
+  })
+  if (end.kind === "finished") {
     return autoFinishedNotice(runs, remaining)
   }
-  return `Makina auto mode aborted: the provider rejected the automatic repair of ${halted} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
+  return `Makina auto mode aborted: the provider rejected the automatic repair of ${end.slug} permanently (for example an exhausted credit balance), so every other plan would fail the same way. ${countOf(runs, "plan")} attempted; these are still unfinished: ${remaining.join(", ")}. Resolve the provider problem, then run /${IMPLEMENT_COMMAND_NAME} again.`
 }
 
-export { autoImplementTargets, startAutoImplement }
+/**
+ * Whether the next plugin instance carries auto mode on: the last plan auto mode ran was
+ * interrupted by the unload, so its resume marker names auto mode. An unreadable marker is
+ * logged and answered as not carrying on, so the notice tells the person to run it again.
+ */
+function autoModeResumingPlan(
+  log: Log,
+  root: string,
+  visited: ReadonlySet<string>,
+): string | undefined {
+  const last = [...visited].at(-1)
+  if (last === undefined) {
+    return undefined
+  }
+  try {
+    if (readAutoResumeMarker(root, last)?.auto === true) {
+      return last
+    }
+  } catch (error) {
+    log(`makina auto mode could not read the resume marker of ${last}: ${errorMessage(error)}`)
+  }
+  return undefined
+}
+
+/**
+ * The notice of an auto mode a host plugin reload interrupted: `resuming` is the plan the next
+ * load resumes before auto mode carries on, or undefined when nothing will, so the person
+ * runs the command again.
+ */
+function autoInterruptedNotice(runs: number, resuming: string | undefined): string {
+  const attempted = `Makina auto mode was interrupted by a host plugin reload after ${countOf(runs, "plan")} attempted;`
+  if (resuming === undefined) {
+    return `${attempted} run /${IMPLEMENT_COMMAND_NAME} again to carry on with the remaining plans.`
+  }
+  return `${attempted} the next load resumes ${resuming}, and auto mode then carries on with the remaining plans.`
+}
+
+export { autoImplementTargets, startAutoImplement, startAutoModeInBackground }

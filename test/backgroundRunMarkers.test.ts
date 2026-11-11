@@ -80,6 +80,39 @@ test("only an unload whose resume marker was written records attempts for that e
   }
 })
 
+test("an unloaded run keeps auto mode on its marker, and only a literal true counts as auto mode", async () => {
+  const root = await fixture()
+  const ordinary = await fixture()
+  const settlers: Array<(value: string) => void> = []
+  const track = (where: string, options: { auto?: true }): Promise<string> => {
+    const { promise, resolve } = Promise.withResolvers<string>()
+    settlers.push(resolve)
+    trackBackgroundRun({ root: where, slug: SLUG }, new AbortController(), promise, {
+      owner: OWNER,
+      ...options,
+    })
+    return promise
+  }
+  track(root, { auto: true })
+  track(ordinary, {})
+  abortBackgroundRun(backgroundRunKey(root, SLUG))
+  abortBackgroundRun(backgroundRunKey(ordinary, SLUG))
+  expect(readAutoResumeMarker(root, SLUG)).toMatchObject({ reason: "plugin unloaded", auto: true })
+  expect(readAutoResumeMarker(ordinary, SLUG)).not.toHaveProperty("auto")
+  await writeFile(
+    join(slugDir(root, SLUG), "auto-resume.json"),
+    JSON.stringify({ at: 1, attempts: 1, reason: "plugin unloaded", auto: "yes" }),
+  )
+  expect(readAutoResumeMarker(root, SLUG)).toEqual({
+    at: 1,
+    attempts: 1,
+    reason: "plugin unloaded",
+  })
+  for (const settle of settlers) {
+    settle("stopped")
+  }
+})
+
 test("a freshly evaluated module copy shares the registry and sees a predecessor's run", async () => {
   const root = await fixture()
   const key = backgroundRunKey(root, SLUG)

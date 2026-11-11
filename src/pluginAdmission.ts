@@ -58,8 +58,9 @@ function admitBackgroundRun(options: {
   dependencies: RunDependencies
   caller?: AbortSignal
   priorAttempts?: number
+  auto?: true
 }): Promise<Admission> {
-  const { lifetime, modelExists, dependencies, caller, priorAttempts } = options
+  const { lifetime, modelExists, dependencies, caller, priorAttempts, auto } = options
   const key = backgroundRunKey(dependencies.root, dependencies.plan.slug)
   const controller = new AbortController()
   let cause: CancelCause | undefined
@@ -115,7 +116,7 @@ function admitBackgroundRun(options: {
       { root: dependencies.root, slug: dependencies.plan.slug },
       controller,
       start.outcome,
-      { owner: lifetime, priorAttempts },
+      { owner: lifetime, priorAttempts, auto },
     )
     if (lifetime.signal.aborted) {
       abortBackgroundRun(key)

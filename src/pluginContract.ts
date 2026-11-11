@@ -199,7 +199,10 @@ type RunDependencies = Omit<FactoryDeps, "signal" | "modelExists">
 type RunSupervision = Pick<
   PluginWorkflows,
   "modelExists" | "lifetime" | "repairs" | "keepRunLocationLoaded"
->
+> & {
+  /** Set when auto mode started the run: an unload's resume marker then carries auto mode on. */
+  readonly auto?: true
+}
 
 /**
  * How the automatic repair of a failed run ended without resuming it; `yielded`
