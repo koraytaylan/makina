@@ -45,6 +45,16 @@ test("repair agents keep local usernames out of document paths", () => {
   expect(packet).toContain("keep actual filesystem/tool paths unchanged")
 })
 
+test("repair agents may add only a non-gated implementation task, and only when the request authorizes it", () => {
+  const packet = repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" })
+  expect(packet).toContain(
+    "add gated or externally owned/verification-only tasks, remove dependencies",
+  )
+  expect(packet).toContain(
+    "the one addition allowed is a non-gated implementation task, with a dependency of the blocked task on it, when the repair request authorizes it",
+  )
+})
+
 test("developers report actionable failures and architects take over without redelegation", () => {
   const developer = developBriefPacket(input)
   expect(developer).toContain("reason, and failed")

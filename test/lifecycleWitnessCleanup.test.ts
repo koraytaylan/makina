@@ -35,6 +35,7 @@ import {
   SLUG,
   savedBlocker,
   scratchDirectory,
+  taskGate,
 } from "./lifecycleFixtures.ts"
 import { required } from "./required.ts"
 
@@ -256,12 +257,6 @@ for (const [shape, place, message] of [
     await expect(failure).rejects.not.toThrow(root)
     expect(await gitOk(root, ["status", "--porcelain"])).toBe("")
   })
-}
-
-/** Settings with one task gate. */
-function taskGate(name: string, command: string) {
-  const gate = [`name="${name}"`, 'scope="task"', `command="${command}"`]
-  return parseFactoryConfig(['base_branch="main"', "[[gates]]", ...gate].join("\n"))
 }
 
 test("replay judges a saved branch with the dependency that landed after it forked", async () => {

@@ -65,6 +65,26 @@ function resumedRevision(
 }
 
 /**
+ * The dependencies a failed task waits for since it failed: a repair or amendment that adds a
+ * dependency edge makes a task wait for work its saved branch cannot carry. Only runnable tasks
+ * count, since a gated or unknown dependency never lands, so none is waited for and the task is
+ * replayed.
+ */
+function awaitedDependencies(plan: Plan, checkpoint: Checkpoint, task: Task): string[] {
+  const unlanded = task.dependsOn.filter((id) => {
+    const dependency = plan.tasks.find((candidate) => candidate.id === id)
+    return dependency?.status !== "done" && checkpoint.tasks[id]?.stage !== "done"
+  })
+  const runnable = unlanded.every((id) =>
+    plan.tasks.some((candidate) => candidate.id === id && !candidate.gated),
+  )
+  if (runnable) {
+    return unlanded
+  }
+  return []
+}
+
+/**
  * Prove one failed task's real gates on the tree its resume would run.
  * @returns The proof line; a branch that conflicts with its dependencies restarts on resume, so nothing remains to replay.
  */
@@ -118,7 +138,9 @@ async function replayBlocker(
 
 /**
  * Reproduce structural failures against preserved implementation, not a
- * substitute compatibility program. Replayed gate output stays quiet, but each
+ * substitute compatibility program. A failed task that now waits for a task that has not landed is
+ * deferred, with its execution route still required: its gates cannot pass before that work lands,
+ * and the resume runs them on the tree that carries it. Replayed gate output stays quiet, but each
  * failed cleanup step of a replay checkout reaches `onCleanupFailure` (see
  * {@link logCheckoutCleanup}) without changing the proof's outcome.
  */
@@ -148,6 +170,13 @@ async function replayPlanBlockers(
     const check = plan.executionChecks?.find((candidate) => candidate.tasks.includes(id))
     if (!check) {
       throw new Error(`Missing execution route for original plan blocker '${id}'`)
+    }
+    const awaited = awaitedDependencies(plan, checkpoint, task)
+    if (awaited.length > 0) {
+      proof.push(
+        `Original plan blocker '${id}': deferred, it now waits for ${awaited.join(", ")} to land, so its gates run on a tree that carries that work once the resume reaches it`,
+      )
+      return
     }
     proof.push(await replayBlocker(replay, task, check, progress.branch))
   })

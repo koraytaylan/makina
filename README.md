@@ -727,6 +727,17 @@ whose first line happens to carry a plan-blocker label.
 Authorized stopped-run repair may correct a demonstrably erroneous derived bound
 while preserving user intent and documenting the contradiction, units and proof;
 material behavior/scope changes still require explicit user approval.
+The automatic repair also covers a plan whose tasks cannot reach one of its own
+approved bounds, such as a proof that fails because the shipped code no longer
+meets a bound it met before and no pending task delivers the fix: it adds a
+non-gated implementation task for that work and a dependency of the blocked task
+on it, keeping the bound, every proof and every existing dependency, and records
+the addition in `AUTHORIZATION.md`. It does not stop at a user decision or raise
+the bound. The blocked task's gates cannot pass before that work lands, so the
+repair's blocker replay defers a failed task that waits for a task that has not
+landed, naming what it waits for, and the resume runs its gates on a tree that
+carries the work. A dependency that is gated or absent from the plan is never
+waited for, and its failed task is replayed as before.
 An unresolved continuation failure returns to the repair architect rather than
 being hidden behind a successful partial edit; user feedback explains whether
 implementation can continue without asking the user to manage internal run state.

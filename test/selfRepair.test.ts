@@ -159,6 +159,16 @@ test("the repair request carries the owner's intent-preserving standing authoriz
   expect(text).toContain("leave the task work to the run")
 })
 
+test("the repair request authorizes adding the task a plan lacks for its own bound, never a raised bound or a user decision", () => {
+  const text = selfRepairInstructions({ planPath: PLAN, cause: "task result failed", attempts: [] })
+  expect(text).toContain("cannot reach one of its own approved bounds is an infeasible plan record")
+  expect(text).toContain("add what the plan lacks: a non-gated implementation task")
+  expect(text).toContain("a dependency of the blocked task on it")
+  expect(text).toContain("The bound, every proof and every existing dependency stay")
+  expect(text).toContain("never answer such a blocker by reporting that a user decision is needed")
+  expect(text).toContain("never by raising a bound")
+})
+
 test("three judged repairs without a resumed run end the loop with the last blocker", async () => {
   const loop = scripted({
     repairs: [new Error("not closed"), "repaired", "repaired again", "never asked"],

@@ -7,6 +7,7 @@ import {
   saveCheckpoint,
   slugDir,
 } from "../src/checkpoint.ts"
+import { parseFactoryConfig } from "../src/config.ts"
 import { WITNESS_SCOPE } from "../src/executionWitness.ts"
 import { gitOk } from "../src/git.ts"
 import { revParse } from "../src/gitRepository.ts"
@@ -215,6 +216,12 @@ export async function blockerBehindDependency(root: string, landed: string): Pro
     ...plan,
     tasks: plan.tasks.map((task) => ({ ...task, dependsOn: ["prerequisite"] })),
   }
+}
+
+/** Settings with one task gate. */
+export function taskGate(name: string, command: string) {
+  const gate = [`name="${name}"`, 'scope="task"', `command="${command}"`]
+  return parseFactoryConfig(['base_branch="main"', "[[gates]]", ...gate].join("\n"))
 }
 
 export async function snapshotRepository(): Promise<string> {

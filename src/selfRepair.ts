@@ -180,8 +180,10 @@ async function repairAndResume(
 
 /**
  * The repair request: the failure to repair, earlier attempts, and the plan
- * owner's standing authorization, which preserves the plan's objective and
- * never covers a material scope or user-visible behavior change.
+ * owner's standing authorization, which covers correcting a requirement and
+ * adding the tasks and dependencies a plan lacks to reach its own bounds,
+ * preserves the plan's objective and never covers a material scope or
+ * user-visible behavior change.
  */
 export function selfRepairInstructions(input: {
   planPath: string
@@ -195,6 +197,7 @@ ${excerpt(cause, MAX_ROLE_SUMMARY_CHARACTERS)}${earlier}
 
 # Standing authorization from the plan owner
 The plan owner authorizes this automatic repair to remove whatever keeps the run of ${planPath} from completing, including correcting an approved requirement, derived bound or plan record that is contradictory, infeasible, erroneous or contradicted by the shipped code, provided the correction preserves the plan's objective and safety constraints. Record every corrected requirement in the plan's ${PLAN_AUTHORIZATION_RECORD}: the superseded requirement, the contradiction, the source-backed correction and its executable witness, citing this standing authorization. A material scope or user-visible behavior change is not authorized: choose the correction closest to the plan's objective instead.
+A plan whose tasks cannot reach one of its own approved bounds is an infeasible plan record, even when the bound is right. Detect it when a task's own proof fails against code that other tasks of this plan changed, the failure names work no pending task delivers (a bound that held before the plan and the shipped code no longer meets, or a file or output a task copies from work no dependency of it produces), and the original blocker's evidence shows the task did what its packet states. The authorized correction is to add what the plan lacks: a non-gated implementation task, with its feasibility row, execution check and checks, touching the code that must change, that delivers the work the bound needs, and a dependency of the blocked task on it. The bound, every proof and every existing dependency stay; the blocked task waits for the new task and the host judges both by their own gates when the run resumes, so the repair need not produce or measure the work itself. This adds work the approved objective already requires, so it is not a scope change: never answer such a blocker by reporting that a user decision is needed, and never by raising a bound.
 The host resumes the run automatically once an independent review accepts this repair and its own proofs pass, so make the run resumable and leave the task work to the run.`
 }
 
