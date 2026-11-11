@@ -621,8 +621,10 @@ reviewers must check these manually:
   unclosed repair or refused resume with its attempt history and a doubling,
   capped delay until the run settles any other way or three repairs are spent
   with no task landing since the last one (a repair lost to a role delivery
-  failure spends nothing). The host then writes the run's stop marker and
-  reports the blocker: the run waits for a person. A run whose thrown failure
+  failure spends nothing, but one the provider rejects permanently, such as
+  an exhausted credit balance, is judged and spends one). The host then
+  writes the run's stop marker and reports the blocker: the run waits for a
+  person. A run whose thrown failure
   is a role turn's delivery failure (a turn deadline, compaction or provider
   failure, never a judged outcome or a stop) is first admitted again directly
   under that lock, without a repair; the same failure right after such a resume

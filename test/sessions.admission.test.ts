@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test"
 import { promptAndExtract } from "../src/promptTurn.ts"
+import { SessionRejectedError } from "../src/sessionRejectedError.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
-import { SessionTurnError } from "../src/sessionTurnError.ts"
 import { Fake } from "./fakeSessionApi.ts"
 import { CONTEXT_ERROR, HTTP_STATUS } from "./sessionsHarness.ts"
 
@@ -60,7 +60,7 @@ test.each(["assistant", "idle"])(
       retries: 3,
       backoffMs: 1,
     }).catch((error: unknown) => error)
-    expect(failure).toBeInstanceOf(SessionTurnError)
+    expect(failure).toBeInstanceOf(SessionRejectedError)
     expect(String(failure)).toContain("provider.invalid-request (HTTP 400)")
     expect(String(failure)).toContain(CONTEXT_ERROR.message)
     expect(String(failure)).not.toContain(CONTEXT_ERROR.response.body)

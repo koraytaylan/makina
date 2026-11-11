@@ -745,7 +745,9 @@ Replay judges the failed task's saved branch, so a correction that changes what
 the task's own proof states is committed there by the repair, exactly that change.
 After three repairs with no task landing since the last, the host stops repairing
 that run and reports the blocker; the run waits for you. A repair lost to a
-provider outage does not count.
+provider outage does not count, but one the provider rejects permanently (an
+invalid request or any other 4xx status but a timeout or rate limit, such as an
+exhausted credit balance) does, since waiting cannot fix it.
 Findings and failed approaches return to a fresh repair architect; on OpenCode the
 orchestrator can redirect a deadlocked repair via `makina_task(action="architect")`,
 a step Claude Code does not have, since the host alone advances its repairs.

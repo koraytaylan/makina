@@ -11,6 +11,7 @@ import {
 } from "./sessionFailure.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
 import { SessionNoReplyError } from "./sessionNoReplyError.ts"
+import { SessionRejectedError } from "./sessionRejectedError.ts"
 import type { TranscriptMessage } from "./sessionShapes.ts"
 import {
   HOST_REQUEST_TIMEOUT_MS,
@@ -128,7 +129,7 @@ async function promptAttempt(context: TurnContext, attempt = 0): Promise<string>
       throw error
     }
     if (permanentProviderError(error)) {
-      throw new SessionTurnError(formatTurnError(error), { cause: error })
+      throw new SessionRejectedError(formatTurnError(error), { cause: error })
     }
     if (error instanceof SessionInterruptedError) {
       await interruptRole(api, sessionId, options.requestTimeoutMs ?? HOST_REQUEST_TIMEOUT_MS)

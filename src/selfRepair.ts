@@ -14,6 +14,7 @@ import { excerpt, MAX_ROLE_SUMMARY_CHARACTERS } from "./excerpt.ts"
 import { PLAN_AUTHORIZATION_RECORD } from "./planPaths.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
 import { SessionInterruptedError } from "./sessionInterruptedError.ts"
+import { SessionRejectedError } from "./sessionRejectedError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
 import { TransientError } from "./transientError.ts"
 
@@ -268,12 +269,16 @@ export function resumesDirectly(error: unknown, resumedDirectly: boolean): boole
  * Whether a settled run's thrown error is a role turn that failed in delivery
  * (a turn deadline, a compaction or provider failure, retries exhausted) rather
  * than a judged plan or implementation outcome: no plan repair can address it,
- * so the run is admitted again directly before any repair is attempted.
+ * so the run is admitted again directly before any repair is attempted. A
+ * permanent provider rejection ({@link SessionRejectedError}) is not one: no
+ * wait ends it, so its repairs spend the budget instead of waiting forever.
  */
 export function isRoleDeliveryFailure(error: unknown): boolean {
   return someWrappedError(
     error,
-    (inner) => inner instanceof TransientError && !(inner instanceof SessionInterruptedError),
+    (inner) =>
+      inner instanceof TransientError &&
+      !(inner instanceof SessionInterruptedError || inner instanceof SessionRejectedError),
   )
 }
 

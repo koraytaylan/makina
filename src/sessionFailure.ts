@@ -2,13 +2,14 @@
 
 import { errorMessage } from "./errorMessage.ts"
 import { SessionLostError } from "./sessionLostError.ts"
+import { SessionRejectedError } from "./sessionRejectedError.ts"
 import { SessionTransportError } from "./sessionTransportError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
 
 /** The host error type of a provider connection failure. */
 const PROVIDER_TRANSPORT_ERROR_TYPE = "provider.transport"
 
-/** The failed-turn error a host diagnostic is: a transport failure or any other failed turn. */
+/** The failed-turn error a host diagnostic is: a transport failure, a permanent rejection or any other failed turn. */
 function failedTurnError(error: unknown): SessionTurnError {
   const message = formatTurnError(error)
   if (
@@ -17,6 +18,9 @@ function failedTurnError(error: unknown): SessionTurnError {
     (error as { type?: unknown }).type === PROVIDER_TRANSPORT_ERROR_TYPE
   ) {
     return new SessionTransportError(message)
+  }
+  if (permanentProviderError(error)) {
+    return new SessionRejectedError(message)
   }
   return new SessionTurnError(message)
 }

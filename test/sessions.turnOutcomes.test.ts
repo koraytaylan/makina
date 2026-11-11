@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { isRecoverableRoleSession } from "../src/factoryRoleSessions.ts"
 import { promptAndExtract } from "../src/promptTurn.ts"
+import { SessionRejectedError } from "../src/sessionRejectedError.ts"
 import type { TranscriptMessage } from "../src/sessionShapes.ts"
 import type { SessionApi } from "../src/sessions.ts"
 import { SessionTransportError } from "../src/sessionTransportError.ts"
@@ -122,7 +123,7 @@ test("a provider connection failure is a fresh-session-recoverable failed turn, 
     { retries: 2, backoffMs: 1 },
   )
   const failure = await permanent.catch((error: unknown) => error)
-  expect(failure).toBeInstanceOf(SessionTurnError)
+  expect(failure).toBeInstanceOf(SessionRejectedError)
   expect(failure).not.toBeInstanceOf(SessionTransportError)
   expect(isRecoverableRoleSession(failure)).toBe(false)
 })
