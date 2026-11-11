@@ -88,6 +88,97 @@ test.each([
   }
 })
 
+const CONTENT_FILTER_ERROR = {
+  type: "provider.content-filter",
+  message: "Provider blocked the response",
+}
+
+/** Fail the first developer session of task 0101 with `error`, as the host reports a terminal provider outcome. */
+function failFirstDeveloper(h: Awaited<ReturnType<typeof harness>>, error: unknown, times: number) {
+  const context = h.api.context.bind(h.api)
+  const failing = new Set<string>()
+  return spyOn(h.api, "context").mockImplementation(async (input) => {
+    const messages = await context(input)
+    const prompted = h.api
+      .promptsOf(input.sessionID)
+      .some(
+        (prompt) =>
+          prompt.startsWith("You are the factory developer") && prompt.includes("# Task 0101"),
+      )
+    if (prompted && (failing.has(input.sessionID) || failing.size < times)) {
+      failing.add(input.sessionID)
+      return [
+        ...messages,
+        { type: "idle", id: `terminal-${input.sessionID}`, outcome: "failed", error },
+      ]
+    }
+    return messages
+  })
+}
+
+test(
+  "a developer blocked by the provider's content filter gets a fresh developer, not the architect",
+  async () => {
+    const h = await harness("content-filter-developer", "true", {
+      develop: DEVELOP,
+      takeover: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    const stub = failFirstDeveloper(h, CONTENT_FILTER_ERROR, 1)
+    try {
+      expect(await h.run()).toStartWith("completed:")
+      const developers = h.api.created.filter((entry) =>
+        String(entry.title).startsWith("Developer: 0101"),
+      )
+      expect(developers).toHaveLength(2)
+      expect(
+        h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+      ).toHaveLength(0)
+      const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+        "add-math-functions"
+      ]
+      expect(task?.developerFailureCount).toBe(1)
+      expect(task?.architectTakenOver).toBeFalsy()
+      expect(task?.developerFailures?.[0]?.evidence).toContain("provider.content-filter")
+    } finally {
+      stub.mockRestore()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
+test(
+  "a content filter that keeps blocking the developer ends in the architect takeover once the retry budget is spent",
+  async () => {
+    const h = await harness("content-filter-budget", "true", {
+      develop: DEVELOP,
+      takeover: DEVELOP,
+      review: ACCEPT,
+      integration: ACCEPT,
+    })
+    h.config.developerRetries = 1
+    const stub = failFirstDeveloper(h, CONTENT_FILTER_ERROR, Number.MAX_SAFE_INTEGER)
+    try {
+      expect(await h.run()).toStartWith("completed:")
+      expect(
+        h.api.created.filter((entry) => String(entry.title).startsWith("Developer: 0101")),
+      ).toHaveLength(2)
+      expect(
+        h.api.created.filter((entry) => String(entry.title).startsWith("Architect: 0101")),
+      ).toHaveLength(1)
+      const task = (await loadCheckpoint(h.root, "0001-add-math-module"))?.tasks[
+        "add-math-functions"
+      ]
+      expect(task?.architectTakenOver).toBe(true)
+      expect(task?.developerFailureCount).toBe(2)
+    } finally {
+      stub.mockRestore()
+    }
+  },
+  FACTORY_TEST_TIMEOUT_MS,
+)
+
 test(
   "only a developer's session carries the step limit",
   async () => {

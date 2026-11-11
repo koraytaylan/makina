@@ -2,6 +2,7 @@
 
 import { appendDiagnostic } from "./diagnostics.ts"
 import { interruptRole } from "./roleFinish.ts"
+import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import {
   describeHostError,
   failedTurnError,
@@ -27,6 +28,7 @@ import { TransientError } from "./transientError.ts"
 import { readTurnMessages, sleep, type TurnContext } from "./turnObserve.ts"
 import {
   type AssistantReply,
+  CONTENT_FILTER_FINISH,
   extractAssistantText,
   type Message,
   messageOutcome,
@@ -219,6 +221,9 @@ function reportTurnUsage(context: TurnContext, turnMessages?: readonly Transcrip
  */
 function freshReplyText(reply: AssistantReply | undefined, state: TurnContext["state"]): string {
   if (reply && !state.previousIds.has(reply.id)) {
+    if (reply.finish === CONTENT_FILTER_FINISH) {
+      throw new SessionContentFilterError(`assistant reply ended with finish=${reply.finish}`)
+    }
     if (reply.finish && TRUNCATED_FINISHES.has(reply.finish)) {
       throw new SessionTurnError(`assistant reply ended with finish=${reply.finish}`)
     }

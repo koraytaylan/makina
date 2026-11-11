@@ -14,6 +14,7 @@ import { acceptanceChecks, architectTaskChecks } from "./planChecks.ts"
 import { architectTakeoverPacket, developBriefPacket } from "./prompts.ts"
 import { promptAndExtract } from "./promptTurn.ts"
 import { roleMilestone } from "./sessionActivity.ts"
+import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import { SessionTurnError } from "./sessionTurnError.ts"
 import { type TaskDriveState, taskStage, taskTurnOptions } from "./taskRunState.ts"
 import type { Gate, PermissionRule, Plan, Task } from "./types.ts"
@@ -44,7 +45,8 @@ function implementationBrief(context: TaskRunContext): string {
 
 /**
  * Where a failed implementation turn goes: a worker that reported failure, or a
- * terminal turn failure, escalates to one architect owner; anything else spends a retry.
+ * terminal turn failure other than a content-filter block, escalates to one architect
+ * owner; anything else spends a retry.
  */
 interface WorkerReroute {
   route: "escalate" | "retry"
@@ -87,15 +89,16 @@ function classifyWorkerReply(
 
 /**
  * Classify an implementation worker's thrown turn failure. Callers rethrow
- * stops and recoverable sessions first; what remains is a terminal turn failure
- * (a provider's, or a developer past its step limit), which escalates, or an
- * ordinary failure, which retries.
+ * stops and recoverable sessions first; what remains is a provider's content
+ * filter, which a fresh developer may pass and so spends a retry like any
+ * ordinary failure, or another terminal turn failure (a provider's rejection,
+ * or a developer past its step limit), which escalates.
  * @param error The non-recoverable error the worker turn threw.
  * @param prefix The caller's evidence prefix naming the failed worker.
  */
 function classifyWorkerError(error: unknown, prefix: string): WorkerReroute {
   let choice: "escalate" | "retry"
-  if (error instanceof SessionTurnError) {
+  if (error instanceof SessionTurnError && !(error instanceof SessionContentFilterError)) {
     choice = "escalate"
   } else {
     choice = "retry"

@@ -1,6 +1,7 @@
 /** Classification and rendering of host session failures: session loss, failed turns and permanent provider errors. */
 
 import { errorMessage } from "./errorMessage.ts"
+import { SessionContentFilterError } from "./sessionContentFilterError.ts"
 import { SessionLostError } from "./sessionLostError.ts"
 import { SessionQuotaError } from "./sessionQuotaError.ts"
 import { SessionRejectedError } from "./sessionRejectedError.ts"
@@ -10,7 +11,10 @@ import { SessionTurnError } from "./sessionTurnError.ts"
 /** The host error type of a provider connection failure. */
 const PROVIDER_TRANSPORT_ERROR_TYPE = "provider.transport"
 
-/** The failed-turn error a host diagnostic is: a transport failure, a permanent rejection or any other failed turn. */
+/** The host error type of a response the provider's content filter blocked. */
+const PROVIDER_CONTENT_FILTER_ERROR_TYPE = "provider.content-filter"
+
+/** The failed-turn error a host diagnostic is: a transport failure, a content-filter block, a permanent rejection or any other failed turn. */
 function failedTurnError(error: unknown): SessionTurnError {
   const message = formatTurnError(error)
   if (
@@ -19,6 +23,13 @@ function failedTurnError(error: unknown): SessionTurnError {
     (error as { type?: unknown }).type === PROVIDER_TRANSPORT_ERROR_TYPE
   ) {
     return new SessionTransportError(message)
+  }
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { type?: unknown }).type === PROVIDER_CONTENT_FILTER_ERROR_TYPE
+  ) {
+    return new SessionContentFilterError(message)
   }
   if (permanentProviderError(error)) {
     return providerRejection(error, message)

@@ -2,6 +2,7 @@ import { expect, test } from "bun:test"
 import { RETRY_BACKOFF_CEILING_MS } from "../src/backoff.ts"
 import { isRecoverableRoleSession } from "../src/factoryRoleSessions.ts"
 import { promptAndExtract } from "../src/promptTurn.ts"
+import { SessionContentFilterError } from "../src/sessionContentFilterError.ts"
 import { SessionInterruptedError } from "../src/sessionInterruptedError.ts"
 import { SessionQuotaError } from "../src/sessionQuotaError.ts"
 import { SessionRejectedError } from "../src/sessionRejectedError.ts"
@@ -67,6 +68,9 @@ test.each(["length", "content-filter"])(
     const turn = promptAndExtract(api, "reviewer", "review", { retries: 3, backoffMs: 1 })
     await expect(turn).rejects.toBeInstanceOf(SessionTurnError)
     await expect(turn).rejects.toThrow(`assistant reply ended with finish=${finish}`)
+    if (finish === "content-filter") {
+      await expect(turn).rejects.toBeInstanceOf(SessionContentFilterError)
+    }
     expect(api.prompts).toHaveLength(1)
   },
 )
@@ -141,6 +145,22 @@ test("a provider connection failure is a fresh-session-recoverable failed turn, 
   const failure = await permanent.catch((error: unknown) => error)
   expect(failure).toBeInstanceOf(SessionRejectedError)
   expect(failure).not.toBeInstanceOf(SessionTransportError)
+  expect(isRecoverableRoleSession(failure)).toBe(false)
+})
+
+test("a reply blocked by the provider's content filter is a content-filter failure, never resubmitted", async () => {
+  const api = failedTurnApi({
+    type: "provider.content-filter",
+    message: "Provider blocked the response",
+  })
+  const failure = await promptAndExtract(api, "developer", "implement", {
+    retries: 2,
+    backoffMs: 1,
+  }).catch((error: unknown) => error)
+  expect(failure).toBeInstanceOf(SessionContentFilterError)
+  expect(failure).toBeInstanceOf(SessionTurnError)
+  expect(String(failure)).toContain("provider.content-filter")
+  expect(api.prompts).toHaveLength(1)
   expect(isRecoverableRoleSession(failure)).toBe(false)
 })
 

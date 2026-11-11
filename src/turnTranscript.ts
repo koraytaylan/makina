@@ -27,12 +27,15 @@ interface AssistantReply {
   finish?: string
 }
 
+/** The provider finish reason of a reply its content filter withheld. */
+const CONTENT_FILTER_FINISH = "content-filter"
+
 /**
  * Provider finish reasons that mark an incomplete reply: the output was cut at
  * the token limit or withheld by a content filter. "unknown" and an absent
  * reason stay accepted, since some providers never report one.
  */
-const TRUNCATED_FINISHES: ReadonlySet<string> = new Set(["length", "content-filter"])
+const TRUNCATED_FINISHES: ReadonlySet<string> = new Set(["length", CONTENT_FILTER_FINISH])
 
 /**
  * Return the latest assistant message's text, ignoring non-text content parts.
@@ -120,4 +123,11 @@ function messageOutcome(message: Message): string | undefined {
 }
 
 export type { AssistantReply, Message }
-export { extractAssistantText, extractReplyAfter, messageOutcome, TRUNCATED_FINISHES, turnWindow }
+export {
+  CONTENT_FILTER_FINISH,
+  extractAssistantText,
+  extractReplyAfter,
+  messageOutcome,
+  TRUNCATED_FINISHES,
+  turnWindow,
+}

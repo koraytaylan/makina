@@ -289,8 +289,9 @@ OpenCode a developer turn that spends `caps.developer_steps` model steps
 On Claude Code a developer turn has only the wall-clock limit. A failed check
 whose cause lies outside the developer's `touches` is not its to fix: it reports
 `COMPLETE`, and the host's gate sweep judges that failure against the task's base.
-Host gate failures, review rejections and implementation turns with no valid
-report share one task retry
+Host gate failures, review rejections, implementation turns with no valid
+report and a turn the provider's content filter blocked (a fresh developer is a
+different request that may pass) share one task retry
 budget: `caps.developer_retries = 3` permits the initial implementation plus three
 fresh developer retries, without resetting the count when an intermediate check
 passes; each retry receives the complete accumulated reports, any orchestrator
