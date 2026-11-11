@@ -15,6 +15,7 @@ import {
 } from "../src/checkpointLock.ts"
 import {
   isStopRequestReason,
+  liftAutomaticRepairStop,
   requestStop,
   STOP_SOURCES,
   type StopSource,
@@ -78,6 +79,35 @@ test("a failed run's automatic repair is stoppable, and its stop survives the re
   await expect(requestStop(root, "0001-a", "chat")).rejects.toThrow(
     "no active Makina run for 0001-a",
   )
+})
+
+test("an accepted repair lifts only an idle plan's automatic-repair stop", async () => {
+  root = await scratch()
+  const slug = "0001-a"
+  await mkdir(slugDir(root, slug), { recursive: true })
+  const write = (source: string) =>
+    writeFile(
+      stopRequestPath(root, slug),
+      `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
+    )
+  expect(await liftAutomaticRepairStop(root, slug)).toBe(false)
+  await forEachSequentially(["dashboard", "chat", "kill-switch", "unknown"], async (source) => {
+    await write(source)
+    expect(await liftAutomaticRepairStop(root, slug)).toBe(false)
+    expect(await stopRequested(root, slug)).toBe(true)
+  })
+  await writeFile(stopRequestPath(root, slug), "stop\n")
+  expect(await liftAutomaticRepairStop(root, slug)).toBe(false)
+  await write("automatic-repair")
+  const releaseRepair = await acquireSelfRepairLock(root, slug)
+  try {
+    expect(await liftAutomaticRepairStop(root, slug)).toBe(false)
+    expect(await stopRequested(root, slug)).toBe(true)
+  } finally {
+    await releaseRepair()
+  }
+  expect(await liftAutomaticRepairStop(root, slug)).toBe(true)
+  expect(await stopRequested(root, slug)).toBe(false)
 })
 
 test("a start being admitted refuses a second start, is stoppable, and its stop survives its run lock", async () => {

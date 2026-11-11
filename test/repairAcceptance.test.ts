@@ -2,7 +2,13 @@
 import { afterEach, expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { loadCheckpoint, planBranchName, saveCheckpoint, slugDir } from "../src/checkpoint.ts"
+import {
+  loadCheckpoint,
+  planBranchName,
+  saveCheckpoint,
+  slugDir,
+  stopRequestPath,
+} from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { completeReport } from "./developerReport.ts"
 import { closeRepairFixtures, FAST_RETRIES, fixture, REJECT } from "./repairCommandFixture.ts"
@@ -277,3 +283,34 @@ test("a healthy sibling plan is accepted when the review covers every required t
   expect(verified("0004-target")).toBeGreaterThan(0)
   expect(verified("0004-target")).toBe(verified("0003-healthy"))
 })
+
+test.each([
+  ["accepted", true, false],
+  ["rejected", false, true],
+])(
+  "a %s repair settles the automatic repair's exhausted stop marker",
+  async (_name, accepted, held) => {
+    const h = await fixture()
+    await h.configure(FAST_RETRIES)
+    const marker = stopRequestPath(h.root, "0004-target")
+    await mkdir(slugDir(h.root, "0004-target"), { recursive: true })
+    await writeFile(
+      marker,
+      `${JSON.stringify({ source: "automatic-repair", requestedAt: Date.now() })}\n`,
+    )
+    h.setWorker((role) => {
+      if (role !== "reviewer") {
+        return Promise.resolve(completeReport("Verified repair committed"))
+      }
+      if (accepted) {
+        return Promise.resolve(ACCEPT_REPAIR)
+      }
+      return Promise.resolve(REJECT)
+    })
+    await h.configure(FAST_RETRIES)
+    await h.invoke("repair 0004-target")
+    const result = JSON.parse((await h.feedback()).content)
+    expect(result.ok).toBe(accepted)
+    expect(await Bun.file(marker).exists()).toBe(held)
+  },
+)

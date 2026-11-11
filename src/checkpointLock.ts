@@ -268,6 +268,7 @@ export {
   acquireLock,
   acquireSelfRepairLock,
   admissionIsLive,
+  clearStopRequest,
   LOCK_STALE_MS,
   LockHeldError,
   parseLockOwner,

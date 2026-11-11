@@ -815,6 +815,10 @@ its own commits advanced; when the repair changed the published plan record
 after the run's in-run amendment, that reviewed record supersedes the amendment
 instead of being refused as drift. A recovery failure returns the repair to an
 architect pass with the host's reason, before any reviewer starts.
+When a repair of a plan is accepted, the host also lifts the stop marker an
+exhausted automatic repair left on it, so a later load can adopt the run again;
+a stop from the dashboard, `/makina-stop-plan` or `/makina-stop`, and any marker
+while the plan's run, automatic repair or start is live, are never lifted.
 
 `/makina` runs from the same TUI entry using the dashboard session panel
 (`src/opencode/tuiDashboard.tsx`); plan review has no separate full-page route or command.

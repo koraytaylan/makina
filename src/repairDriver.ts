@@ -1,4 +1,5 @@
 /** The host-enforced repair driver: architect repair passes, independent review and host-verified acceptance. */
+import { liftAutomaticRepairStop } from "./checkpointStop.ts"
 import { parseDeveloperReport } from "./developerReport.ts"
 import { settleAll } from "./dispose.ts"
 import { markDraftReviewed } from "./draftRepair.ts"
@@ -17,6 +18,7 @@ import { recoverRepairBaselines, verifyRepairTargets } from "./repairProofs.ts"
 import { INVALID_REPAIR_REPORT, judgeReview } from "./repairReview.ts"
 import { hostRepairSnapshot } from "./repairSnapshot.ts"
 import { type RepairWorkerRole, runRepairWorker } from "./repairWorker.ts"
+import { forEachSequentially } from "./sequential.ts"
 import { roleMilestone, taskRoleApi } from "./sessionActivity.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { TaskDriver, TaskProgress } from "./taskOrchestratorTypes.ts"
@@ -215,6 +217,18 @@ class RepairDriver implements TaskDriver {
         signal.throwIfAborted()
         return this.ledger.fail(
           `Host could not record the reviewed planning batch: ${errorMessage(error)}`,
+        )
+      }
+    }
+    if (!this.options.draft) {
+      try {
+        await forEachSequentially(this.required, (slug) =>
+          liftAutomaticRepairStop(this.options.root, slug),
+        )
+      } catch (error) {
+        signal.throwIfAborted()
+        return this.ledger.fail(
+          `Host could not lift the automatic repair's stop marker: ${errorMessage(error)}`,
         )
       }
     }

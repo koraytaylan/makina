@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs"
 import { readFile, stat } from "node:fs/promises"
 import { runLockPath, stopRequestPath } from "./checkpoint.ts"
-import { runIsStoppable } from "./checkpointLock.ts"
+import { clearStopRequest, runIsStoppable } from "./checkpointLock.ts"
 import { STOP_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "./commandText.ts"
 import { isMissingFileError, writeFileAtomic } from "./fsPath.ts"
 import { parseJsonText } from "./jsonSpans.ts"
@@ -53,6 +53,34 @@ async function requestStop(root: string, slug: string, source: StopSource): Prom
     stopRequestPath(root, slug),
     `${JSON.stringify({ source, requestedAt: Date.now() })}\n`,
   )
+}
+
+/**
+ * Lift the stop an exhausted automatic repair left on a plan, once a repair of it
+ * has been accepted, so a later load can adopt the run again. Only that route's
+ * marker is lifted: a person's stop (dashboard, chat, kill switch) stays, and so
+ * does any marker while a run, automatic repair or admission is live, because a
+ * marker written then targets that work.
+ * @returns Whether a marker was removed.
+ */
+async function liftAutomaticRepairStop(root: string, slug: string): Promise<boolean> {
+  if (await runIsStoppable(root, slug)) {
+    return false
+  }
+  let text: string
+  try {
+    text = await readFile(stopRequestPath(root, slug), "utf8")
+  } catch (error) {
+    if (isMissingFileError(error)) {
+      return false
+    }
+    throw error
+  }
+  if (markerSource(text) !== "automatic-repair") {
+    return false
+  }
+  await clearStopRequest(root, slug)
+  return true
 }
 
 /**
@@ -134,6 +162,7 @@ function markerSource(text: string): StopSource | undefined {
 export type { StopSource }
 export {
   isStopRequestReason,
+  liftAutomaticRepairStop,
   requestStop,
   STOP_SOURCES,
   stopRequested,
