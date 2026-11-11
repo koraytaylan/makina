@@ -93,8 +93,12 @@ const CONFIRMATIONS: ReadonlyMap<string, Confirmation> = new Map<string, Confirm
   [
     APPROVE_COMMAND_NAME,
     {
-      question: (target) =>
-        `Approve ${target || "the only pending planning batch"} and squash-merge it into the configured base branch?`,
+      question: (target) => {
+        if (target) {
+          return `Approve ${target} and squash-merge it into the configured base branch?`
+        }
+        return "Approve every pending planning batch and squash-merge them into the configured base branch?"
+      },
       confirmLabel: APPROVE_CONFIRM_LABEL,
       targeted: true,
     },

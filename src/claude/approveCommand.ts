@@ -1,9 +1,10 @@
 /**
- * /makina-approve on Claude Code. The engine selects the batch read-only first, so a target that
- * names nothing, or several, is refused before anything is admitted. Without --yes the run only names
- * the batch it would land; with --yes it runs the core's own approval command for this session, so
- * the proofs, the kill switch registration and the report are the ones OpenCode runs: the command
- * returns once the approval is admitted, and the report arrives in this conversation when it settles.
+ * /makina-approve on Claude Code. The engine selects the batches read-only first, so a target that
+ * selects no batch is refused before anything is admitted; a bare target selects every pending batch.
+ * Without --yes the run only names the batches it would land; with --yes it runs the core's own
+ * approval command for this session, so the proofs, the kill switch registration and the report are
+ * the ones OpenCode runs: the command returns once the approval is admitted, and the report arrives
+ * in this conversation when it settles.
  */
 
 import { basename } from "node:path"
@@ -14,7 +15,8 @@ import { checkoutRoot } from "../dashboard.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { printableText } from "../excerpt.ts"
 import { SESSION_ID_FIELD } from "../externalKeys.ts"
-import { listPlanningRecords, selectPlanningRecord } from "../planningRecords.ts"
+import { selectApprovalBatches } from "../planningApproval.ts"
+import { listPlanningRecords } from "../planningRecords.ts"
 import { parseConfirmation } from "./commandCatalog.ts"
 import type { CommandContext } from "./commandSupport.ts"
 
@@ -26,16 +28,17 @@ const NO_REPORT_SESSION_TEXT =
 const NO_APPROVAL_COMMAND_TEXT = "the plan approval is not available in this engine"
 
 /**
- * What the approval of `target` would land, read-only: the planning branch it selects, or the legacy
- * draft behind the explicit legacy prefix. A target that selects no batch, or several, throws its
- * refusal, so nothing is admitted.
+ * What the approval of `target` would land, read-only: the planning branches it selects, in the order
+ * they land, or the legacy draft behind the explicit legacy prefix. A target that selects no batch
+ * throws its refusal, so nothing is admitted.
  */
 async function approvalLabel(root: string, target: string): Promise<string> {
   if (target.startsWith(LEGACY_APPROVAL_PREFIX)) {
     const draft = await preselectLegacyDraft(root, target.slice(LEGACY_APPROVAL_PREFIX.length))
     return `legacy draft ${basename(draft)}`
   }
-  return selectPlanningRecord(await listPlanningRecords(root), target).branch
+  const batches = selectApprovalBatches(await listPlanningRecords(root), target)
+  return batches.map((record) => record.branch).join(", ")
 }
 
 /** The core command line of an approval of `target`, as OpenCode passes the typed command to it. */

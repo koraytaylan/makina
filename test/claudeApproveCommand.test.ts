@@ -66,6 +66,21 @@ test(`/${APPROVE_COMMAND_NAME} without ${CONFIRM_FLAG} names the only pending ba
     expect(requests).toEqual([])
   }))
 
+test(`/${APPROVE_COMMAND_NAME} without ${CONFIRM_FLAG} names every pending batch when several are pending`, () =>
+  withStateHome("claude-approve-several-", async () => {
+    const { root, branch } = await pendingBatch()
+    const second = await createPlanningBranch(root, "gadgets", "main", [
+      { slug: "add-gadget", objective: "Add a gadget", dependsOn: [] },
+    ])
+    const { approval, requests } = recordingApproval()
+    const result = await approve(root, "", approval)
+    expect(result).toMatchObject({
+      ok: true,
+      text: expect.stringContaining(`Approving ${second.branch}, ${branch}`),
+    })
+    expect(requests).toEqual([])
+  }))
+
 test(`/${APPROVE_COMMAND_NAME} ${CONFIRM_FLAG} runs the core's approval for this session with the typed target`, () =>
   withStateHome("claude-approve-run-", async () => {
     const { root, branch } = await pendingBatch()
@@ -97,7 +112,7 @@ test(`/${APPROVE_COMMAND_NAME} ${CONFIRM_FLAG} without a session id to report to
     expect(JSON.stringify(result)).toContain(NO_REPORT_SESSION_TEXT)
   }))
 
-test(`the /${APPROVE_COMMAND_NAME} dialog names the typed target, or the only pending batch, and confirms with the target kept`, async () => {
+test(`the /${APPROVE_COMMAND_NAME} dialog names the typed target, or every pending batch, and confirms with the target kept`, async () => {
   const questions: string[] = []
   const answers = [APPROVE_CONFIRM_LABEL, APPROVE_CONFIRM_LABEL, CANCEL_LABEL]
   const $ = {
@@ -119,7 +134,7 @@ test(`the /${APPROVE_COMMAND_NAME} dialog names the typed target, or the only pe
   expect(await confirmedArguments($, APPROVE_COMMAND_NAME, "2", false)).toBe("2")
   expect(questions).toEqual([
     "Approve plans/widgets and squash-merge it into the configured base branch?",
-    "Approve the only pending planning batch and squash-merge it into the configured base branch?",
+    "Approve every pending planning batch and squash-merge them into the configured base branch?",
     "Approve plans/widgets and squash-merge it into the configured base branch?",
   ])
 })

@@ -7,8 +7,8 @@ import { errorMessage } from "./errorMessage.ts"
 import { SESSION_ID_FIELD } from "./externalKeys.ts"
 import { ignoreRejection } from "./noop.ts"
 import { approveCommandPrefixPattern, commandArgument } from "./patterns.ts"
-import { approvePlanningBranch } from "./planningApproval.ts"
-import { listPlanningRecords, selectPlanningRecord } from "./planningRecords.ts"
+import { approvePlanningBatches, selectApprovalBatches } from "./planningApproval.ts"
+import { listPlanningRecords } from "./planningRecords.ts"
 import type { MakinaCommand, PluginWorkflows } from "./pluginContract.ts"
 import { notifier } from "./sessionActivity.ts"
 import { type CommandRequest, sessionCheckoutRoot } from "./sessions.ts"
@@ -47,16 +47,16 @@ async function approvalCommand(
     lifetime.signal.throwIfAborted()
     const root = await sessionCheckoutRoot(api, input.sessionID)
     let label: string
-    // Read-only pre-selection; the approval re-selects this parsed target under its control.
+    // Read-only pre-selection; the approval re-selects these batches by branch under its control.
     if (arg.startsWith(LEGACY_APPROVAL_PREFIX)) {
       const draft = arg.slice(LEGACY_APPROVAL_PREFIX.length)
       await preselectLegacyDraft(root, draft)
       approve = (signal) => approvePlan({ root, arg: draft, log, signal })
       label = draft
     } else {
-      const record = selectPlanningRecord(await listPlanningRecords(root), arg)
-      approve = (signal) => approvePlanningBranch(root, arg, { log, signal })
-      label = record.branch
+      const batches = selectApprovalBatches(await listPlanningRecords(root), arg)
+      approve = (signal) => approvePlanningBatches(root, batches, { log, signal })
+      label = batches.map((record) => record.branch).join(", ")
     }
     control = await startApprovalControl(root, lifetime.signal, label, {
       onCleanupFailure: (step, error) =>

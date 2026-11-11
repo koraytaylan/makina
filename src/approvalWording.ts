@@ -12,5 +12,5 @@ export const APPROVAL_LANDING = `the exact independently reviewed batch into con
 /** The name and help text of `/makina-approve`, the one definition the core and the Claude Code mod catalog share. */
 export const APPROVE_COMMAND_TEXT = {
   name: APPROVE_COMMAND_NAME,
-  description: `Approve a reviewed planning branch by squash-merging ${APPROVAL_LANDING}, retaining the planning branch; never starts implementation. Proofs run in the background and the report arrives when they settle; /${STOP_COMMAND_NAME} cancels them before anything lands.`,
+  description: `Approve a reviewed planning branch by squash-merging ${APPROVAL_LANDING}, retaining the planning branch; with no argument, every pending batch in dependency order. Never starts implementation. Proofs run in the background and the report arrives when they settle; /${STOP_COMMAND_NAME} cancels them before anything lands.`,
 } as const

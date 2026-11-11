@@ -1,4 +1,6 @@
 /** Approves a reviewed planning batch: an exact squash landing on the configured base, proved in a disposable checkout, retaining the planning branch. */
+
+import { errorMessage } from "./errorMessage.ts"
 import { git, gitOk, WITHOUT_HOOKS } from "./git.ts"
 import { checkoutAt, isAncestor, revParse } from "./gitRepository.ts"
 import { diffNameOnly } from "./gitStatus.ts"
@@ -14,6 +16,7 @@ import { approvalSubject, isRecordedLanding, unrecordedLanding } from "./plannin
 import { listPlanningRecords, savePlanningRecord, selectPlanningRecord } from "./planningRecords.ts"
 import type { PlanningRecord } from "./planningTypes.ts"
 import { confinedToBatchPlans, validatePlanningRecord } from "./planningValidation.ts"
+import { findSequentially } from "./sequential.ts"
 
 /** Progress and cancellation for a long approval proof run. */
 interface ApprovalOptions {
@@ -21,6 +24,70 @@ interface ApprovalOptions {
   log?: (message: string) => void
   /** Cancels preflight and execution witnesses; nothing lands once it is aborted. */
   signal?: AbortSignal
+}
+
+/**
+ * The batches an approval with `arg` lands, each after the pending batches it depends on: with no
+ * argument every batch not yet approved, otherwise the one batch the argument names.
+ * @throws {Error} When the argument selects no batch, or no argument leaves several approved ones.
+ */
+function selectApprovalBatches(records: PlanningRecord[], arg: string): PlanningRecord[] {
+  if (!arg && records.some((record) => !record.approvedOid)) {
+    return dependencyOrder(records.filter((record) => !record.approvedOid))
+  }
+  return dependencyOrder([selectPlanningRecord(records, arg)])
+}
+
+/**
+ * Orders batches so each follows the other batches that provide a plan it depends on. A dependency
+ * cycle keeps listing order, and its refusal then names the dangling plan.
+ */
+function dependencyOrder(batches: PlanningRecord[]): PlanningRecord[] {
+  const remaining = [...batches]
+  const ordered: PlanningRecord[] = []
+  while (remaining.length > 0) {
+    const ready = remaining.findIndex((record) => !dependsOnOther(record, remaining))
+    ordered.push(...remaining.splice(Math.max(ready, 0), 1))
+  }
+  return ordered
+}
+
+/** True when a plan of `record` depends on a plan that another of `batches` provides. */
+function dependsOnOther(record: PlanningRecord, batches: PlanningRecord[]): boolean {
+  const others = batches.filter((other) => other !== record)
+  return record.plans.some((plan) =>
+    plan.dependsOn.some((slug) =>
+      others.some((other) => other.plans.some((provided) => provided.slug === slug)),
+    ),
+  )
+}
+
+/**
+ * Approve each batch in order. A refusal after an earlier landing stops the run and is reported on
+ * its own line, so the batches already landed stay landed and the rest stay unapproved.
+ * @throws {Error} The first batch's refusal, or any refusal once the signal is aborted.
+ */
+async function approvePlanningBatches(
+  root: string,
+  batches: PlanningRecord[],
+  options: ApprovalOptions = {},
+): Promise<string> {
+  const reports: string[] = []
+  await findSequentially(batches, async (record, index) => {
+    try {
+      reports.push(await approvePlanningBranch(root, record.branch, options))
+    } catch (error) {
+      if (index === 0 || options.signal?.aborted) {
+        throw error
+      }
+      const later = batches.length - index - 1
+      reports.push(
+        `Stopped at ${record.branch}: ${errorMessage(error)}; it and ${later} later batch(es) remain unapproved.`,
+      )
+      return true
+    }
+  })
+  return reports.join("\n")
 }
 
 /** Squash a reviewed batch on the configured base, preserving its branch and all worker commits. */
@@ -178,4 +245,4 @@ function requirePublishedDependencies(record: PlanningRecord, published: string[
 }
 
 export type { ApprovalOptions }
-export { approvePlanningBranch }
+export { approvePlanningBatches, approvePlanningBranch, selectApprovalBatches }

@@ -7,6 +7,7 @@ import { statusClean } from "../src/gitStatus.ts"
 import { serializedWorktree } from "../src/gitWorktree.ts"
 import { ignoreRejection, noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
+import { approvePlanningBatches, selectApprovalBatches } from "../src/planningApproval.ts"
 import { withApprovalCheckout } from "../src/planningApprovalChecks.ts"
 import { listPlanningRecords } from "../src/planningRecords.ts"
 import type { PlanBrief } from "../src/planningTypes.ts"
@@ -232,4 +233,41 @@ test(
     expect((await listPlanningRecords(root))[0].readyOid).toBeUndefined()
   },
   TEST_TIMEOUT_MS,
+)
+
+test(
+  "approval with no argument lands every pending batch, and a refusal after a landing stops the rest",
+  async () => {
+    const root = await fixture()
+    await author(plannerFor(root).planner, [briefs[0]])
+    await author(plannerFor(root).planner, [
+      { slug: "math-ui", objective: "Display the addition result", dependsOn: ["0001-math-core"] },
+    ])
+    const [first, second] = selectApprovalBatches(await listPlanningRecords(root), "")
+    expect(first.branch).toBe("plans/math-tools")
+    expect(second.branch).toBe("plans/math-tools-2")
+    const stopped = await approvePlanningBatches(root, [
+      first,
+      { ...second, branch: "plans/missing" },
+    ])
+    expect(stopped).toContain("Approved plans/math-tools: squash-merged 1 plan(s)")
+    expect(stopped).toContain(
+      "Stopped at plans/missing: no planning batch matches 'plans/missing';",
+    )
+    expect(stopped).toContain("it and 0 later batch(es) remain unapproved.")
+    const afterStop = await listPlanningRecords(root)
+    expect(afterStop.filter((record) => record.approvedOid).map((record) => record.branch)).toEqual(
+      ["plans/math-tools"],
+    )
+    await expect(
+      approvePlanningBatches(root, [{ ...second, branch: "plans/missing" }]),
+    ).rejects.toThrow("no planning batch matches 'plans/missing'")
+    const landed = await approvePlanningBatches(root, selectApprovalBatches(afterStop, ""))
+    expect(landed).toContain("Approved plans/math-tools-2: squash-merged 1 plan(s)")
+    expect(
+      (await listPlanningRecords(root)).every((record) => record.approvedOid !== undefined),
+    ).toBe(true)
+    expect(await statusClean(root)).toBe(true)
+  },
+  TEST_TIMEOUT_MS * 2,
 )

@@ -7,7 +7,7 @@ import { revParse } from "../src/gitRepository.ts"
 import { statusClean } from "../src/gitStatus.ts"
 import { noop } from "../src/noop.ts"
 import { Planning } from "../src/planning.ts"
-import { approvePlanningBranch } from "../src/planningApproval.ts"
+import { approvePlanningBranch, selectApprovalBatches } from "../src/planningApproval.ts"
 import { PlanningPool } from "../src/planningPool.ts"
 import {
   listPlanningRecords,
@@ -149,6 +149,26 @@ test("with no argument, approval selection prefers batches that are not yet appr
   expect(selectPlanningRecord([approved, left, right], "0007-right")).toBe(right)
   expect(sameDependencies(["b", "a"], ["a", "b"])).toBe(true)
   expect(sameDependencies(["a"], ["a", "b"])).toBe(false)
+})
+
+test("with no argument, approval selects every pending batch, each after the batch it depends on", () => {
+  const batch = (branch: string, slug: string, dependsOn: string[] = []): PlanningRecord => ({
+    branch,
+    root: "/repo",
+    directory: `/state/${branch}`,
+    baseBranch: "main",
+    baseOid: "0".repeat(SHA1_HEX_LENGTH),
+    plans: [{ slug, objective: "x", dependsOn }],
+  })
+  const dependent = batch("plans/dependent", "0002-ui", ["0001-core"])
+  const core = batch("plans/core", "0001-core")
+  const approved = { ...batch("plans/old", "0000-old"), approvedOid: "a".repeat(SHA1_HEX_LENGTH) }
+  expect(selectApprovalBatches([dependent, core, approved], "")).toEqual([core, dependent])
+  expect(selectApprovalBatches([approved, dependent, core], "core")).toEqual([core])
+  expect(selectApprovalBatches([approved], "")).toEqual([approved])
+  const cyclic = batch("plans/cyclic", "0003-left", ["0004-right"])
+  const other = batch("plans/other", "0004-right", ["0003-left"])
+  expect(selectApprovalBatches([cyclic, other], "")).toEqual([cyclic, other])
 })
 
 test(
