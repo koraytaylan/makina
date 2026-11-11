@@ -1,10 +1,6 @@
 import { expect, test } from "bun:test"
 import { approvalStopPath, liveApprovals, startApprovalControl } from "../src/approvalControl.ts"
-import {
-  CLAUDE_COMMAND_CATALOG,
-  commandLabel,
-  MODEL_COMMAND_NAME,
-} from "../src/claude/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/claude/commandCatalog.ts"
 import {
   CANCEL_LABEL,
   confirmedArguments,
@@ -16,6 +12,7 @@ import { PANE_TITLE } from "../src/claude/paneModel.ts"
 import {
   APPROVE_COMMAND_NAME,
   CONFIRM_FLAG,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
 } from "../src/commandText.ts"

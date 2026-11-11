@@ -2,7 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
-import { MOD_REQUEST_COMMAND_NAME, MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+import { MOD_REQUEST_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
 import { SETTINGS_MODEL_OPTIONS } from "../src/claude/settingsCommands.ts"
 import {
   encodeSettingsModel,
@@ -20,6 +20,7 @@ import {
   CONFIG_COMMAND_NAME,
   CONFIG_EDIT_KEYS,
   LAND_STRATEGY_CONFIG_KEY,
+  MODEL_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { editedRoleModel } from "../src/configModelEdit.ts"

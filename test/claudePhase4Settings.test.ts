@@ -1,9 +1,14 @@
 import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { MODEL_COMMAND_NAME } from "../src/claude/commandCatalog.ts"
+
 import { NO_COORDINATOR_MESSAGE } from "../src/claude/settingsCommands.ts"
-import { CONFIG_COMMAND_NAME, CONFIRM_FLAG, MODEL_RESET_COMMAND_NAME } from "../src/commandText.ts"
+import {
+  CONFIG_COMMAND_NAME,
+  CONFIRM_FLAG,
+  MODEL_COMMAND_NAME,
+  MODEL_RESET_COMMAND_NAME,
+} from "../src/commandText.ts"
 import { loadFactoryConfig } from "../src/config.ts"
 import { editedRoleModel } from "../src/configModelEdit.ts"
 import { ROLE_LABELS } from "../src/modelPicker.ts"

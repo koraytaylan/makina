@@ -14,6 +14,7 @@ import {
   CONFIRM_FLAG,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   PRODUCT_NAME,
@@ -41,7 +42,6 @@ import {
   commandLabel,
   commandUsage,
   MOD_REQUEST_COMMAND_NAME,
-  MODEL_COMMAND_NAME,
   parseConfirmation,
   RETRY_TASK_COMMAND_NAME,
 } from "./commandCatalog.ts"

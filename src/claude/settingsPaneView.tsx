@@ -10,9 +10,9 @@
  * surface without text fields or pickers draws the values as text and names the typed commands.
  */
 
-import { CONFIG_COMMAND_NAME } from "../commandText.ts"
+import { CONFIG_COMMAND_NAME, MODEL_COMMAND_NAME } from "../commandText.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
-import { commandUsage, MODEL_COMMAND_NAME } from "./commandCatalog.ts"
+import { commandUsage } from "./commandCatalog.ts"
 import type { ModElements, ModNode } from "./modTypes.js"
 import { SUBTLE_COLOR } from "./paneDraw.ts"
 import {

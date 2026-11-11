@@ -3,7 +3,6 @@ import { APPROVE_COMMAND_TEXT } from "../src/approvalWording.ts"
 import {
   CLAUDE_COMMAND_CATALOG,
   CLAUDE_STOP_PLAN_DESCRIPTION,
-  MODEL_COMMAND_NAME,
   RETRY_TASK_COMMAND_NAME,
 } from "../src/claude/commandCatalog.ts"
 import { createClaudeHost } from "../src/claude/host.ts"
@@ -12,6 +11,7 @@ import {
   CONFIRM_FLAG,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,

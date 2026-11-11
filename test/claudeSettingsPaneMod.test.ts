@@ -5,7 +5,6 @@ import {
   commandLabel,
   commandUsage,
   MOD_REQUEST_COMMAND_NAME,
-  MODEL_COMMAND_NAME,
 } from "../src/claude/commandCatalog.ts"
 import { SAVE_BUSY_TEXT, SETTINGS_PANE_OPENED_TEXT } from "../src/claude/modSettings.ts"
 import type { ModHookContext, ModUiRender } from "../src/claude/modTypes.js"
@@ -15,6 +14,7 @@ import {
   BASE_BRANCH_CONFIG_KEY,
   CONCURRENCY_CONFIG_KEY,
   CONFIG_COMMAND_NAME,
+  MODEL_COMMAND_NAME,
 } from "../src/commandText.ts"
 import { parseFactoryConfig } from "../src/config.ts"
 import { LOCAL_FACTORY_SETTINGS } from "../src/gitStatus.ts"

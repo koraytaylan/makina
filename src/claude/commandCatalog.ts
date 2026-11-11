@@ -13,6 +13,7 @@ import {
   configKeyList,
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   REPAIR_COMMAND_NAME,
@@ -36,9 +37,6 @@ interface ClaudeCommandSpec {
   /** The mod opens the dashboard pane once the command succeeds; never passed to Claude Code. */
   readonly opensPane?: true
 }
-
-/** The name of the role model command, which its usage line names. */
-const MODEL_COMMAND_NAME = "makina-model"
 
 /** The stop-plan description of the second host: its confirmation is a dialog first, or the confirm flag. */
 const CLAUDE_STOP_PLAN_DESCRIPTION = `Request an immediate stop for a specific Makina implementation run: the host interrupts active work and preserves landed work. Pass the plan explicitly; this stop needs no confirmation. /${STOP_COMMAND_NAME} stops every run in the checkout, after a dialog in an interactive session or with ${CONFIRM_FLAG} otherwise.`
@@ -167,7 +165,6 @@ export {
   commandLabel,
   commandUsage,
   MOD_REQUEST_COMMAND_NAME,
-  MODEL_COMMAND_NAME,
   parseConfirmation,
   RETRY_TASK_COMMAND_NAME,
 }

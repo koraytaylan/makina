@@ -37,6 +37,9 @@ const SUMMARY_ARGUMENT_HINT = "[page]"
 /** `/makina-config`, the factory settings editor. */
 const CONFIG_COMMAND_NAME = "makina-config"
 
+/** `/makina-model`, the role model command: a typed role and model on Claude Code, an overview of every role's model on OpenCode. */
+const MODEL_COMMAND_NAME = "makina-model"
+
 /** `/makina-model-reset`, which removes every role model override. */
 const MODEL_RESET_COMMAND_NAME = "makina-model-reset"
 
@@ -113,6 +116,7 @@ export {
   IMPLEMENT_COMMAND_NAME,
   INIT_COMMAND_TEXT,
   LAND_STRATEGY_CONFIG_KEY,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   PLAN_COMMAND_NAME,
   PRODUCT_NAME,

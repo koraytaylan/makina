@@ -5,12 +5,12 @@
  * their answer on its message line and reads the model again.
  */
 
-import { CONFIG_COMMAND_NAME } from "../commandText.ts"
+import { CONFIG_COMMAND_NAME, MODEL_COMMAND_NAME } from "../commandText.ts"
 import { plainCauseText } from "../errorMessage.ts"
 import { printableExcerpt } from "../excerpt.ts"
 import { reloadSafeRegistry } from "../hostRegistry.ts"
 import { ignoreRejection } from "../noop.ts"
-import { commandLabel, MOD_REQUEST_COMMAND_NAME, MODEL_COMMAND_NAME } from "./commandCatalog.ts"
+import { commandLabel, MOD_REQUEST_COMMAND_NAME } from "./commandCatalog.ts"
 import {
   type CommandOutcome,
   engineCommandOutcome,

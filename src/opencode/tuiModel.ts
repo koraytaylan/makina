@@ -1,6 +1,6 @@
 import type { DialogSelectOption } from "@opencode/plugin/tui/context"
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
-import { MODEL_RESET_COMMAND_NAME } from "../commandText.ts"
+import { MODEL_COMMAND_NAME, MODEL_RESET_COMMAND_NAME } from "../commandText.ts"
 import { compareCodeUnits } from "../compare.ts"
 import { loadFactoryConfig, readFactoryConfigText, writeFactoryConfigText } from "../config.ts"
 import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
@@ -26,9 +26,64 @@ interface CatalogModel {
   variants: readonly { id: string }[]
 }
 
-/** Register matching per-role pickers plus an all-roles reset using documented CLI plugin APIs. */
+/** Register the role models overview, matching per-role pickers and an all-roles reset using documented CLI plugin APIs. */
 function registerRoleModelPickers(context: TuiContext): void {
-  registerMakinaCommands(context, [...MODEL_ROLES.map(roleModelCommand), modelResetCommand()])
+  registerMakinaCommands(context, [
+    roleModelsCommand(),
+    ...MODEL_ROLES.map(roleModelCommand),
+    modelResetCommand(),
+  ])
+}
+
+function roleModelsCommand(): MakinaCommandSpec {
+  return {
+    id: "makina.model",
+    title: "Makina models",
+    slash: MODEL_COMMAND_NAME,
+    failureTitle: "Makina models failed",
+    run: runRoleModels,
+  }
+}
+
+/** The overview's close option, which leaves every role's model as it is. */
+const MODELS_DONE = "done"
+
+/**
+ * Show every role with its selected model in one dialog. Picking a role runs its model picker,
+ * then the overview reopens on that role with the new selection, until it is closed.
+ */
+async function runRoleModels(context: TuiContext): Promise<void> {
+  const root = await requireRepositoryRoot(context, "Makina models refused")
+  if (!root) {
+    return
+  }
+  await showRoleModels(context, root, undefined)
+}
+
+async function showRoleModels(
+  context: TuiContext,
+  root: string,
+  focus: ModelRole | undefined,
+): Promise<void> {
+  const config = await loadFactoryConfig(root)
+  const choice = await context.ui.dialog.select({
+    title: "Makina models",
+    current: focus,
+    options: [
+      ...MODEL_ROLES.map((role) => ({
+        title: ROLE_LABELS[role],
+        value: role,
+        description: config.models[role] ?? "Use main chat model",
+      })),
+      { title: "Done", value: MODELS_DONE, description: "Close; no model is changed" },
+    ],
+  })
+  const picked = MODEL_ROLES.find((role) => role === choice)
+  if (picked === undefined) {
+    return
+  }
+  await editRoleModel(context, root, picked)
+  return showRoleModels(context, root, picked)
 }
 
 function roleModelCommand(role: ModelRole): MakinaCommandSpec {
@@ -79,6 +134,11 @@ async function runRoleModelPicker(context: TuiContext, role: ModelRole): Promise
   if (!root) {
     return
   }
+  await editRoleModel(context, root, role)
+}
+
+/** Pick one role's model and variant, writing only that role; cancelling writes nothing. */
+async function editRoleModel(context: TuiContext, root: string, role: ModelRole): Promise<void> {
   const location = invokingLocation(context)
   const config = await loadFactoryConfig(root)
   await context.data.location.model.sync(location)

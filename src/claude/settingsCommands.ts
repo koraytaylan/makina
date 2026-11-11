@@ -12,6 +12,7 @@ import {
   CONFIG_EDIT_KEYS,
   CONFIRM_FLAG,
   LAND_STRATEGY_CONFIG_KEY,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   RESET_SCOPE_TEXT,
 } from "../commandText.ts"
@@ -22,12 +23,7 @@ import { editedAllRoleModels, editedRoleModel } from "../configModelEdit.ts"
 import { checkoutRoot } from "../dashboard.ts"
 import { asRefusal } from "../errorMessage.ts"
 import { INHERIT_MODEL, ROLE_LABELS } from "../modelPicker.ts"
-import {
-  argumentWords,
-  commandUsage,
-  MODEL_COMMAND_NAME,
-  parseConfirmation,
-} from "./commandCatalog.ts"
+import { argumentWords, commandUsage, parseConfirmation } from "./commandCatalog.ts"
 import { CommandRefusal } from "./commandRefusal.ts"
 import { type CommandContext, requireNoArguments } from "./commandSupport.ts"
 import { CLAUDE_EFFORT_LEVELS, CLAUDE_MODEL_ALIASES } from "./roleContract.ts"

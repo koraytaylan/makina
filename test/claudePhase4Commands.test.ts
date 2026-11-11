@@ -2,11 +2,7 @@ import { expect, test } from "bun:test"
 import { mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { BRIDGE_COMMAND_TOOL, MAX_COMMAND_TEXT_CHARS } from "../src/claude/bridgeProtocol.ts"
-import {
-  CLAUDE_COMMAND_CATALOG,
-  commandLabel,
-  MODEL_COMMAND_NAME,
-} from "../src/claude/commandCatalog.ts"
+import { CLAUDE_COMMAND_CATALOG, commandLabel } from "../src/claude/commandCatalog.ts"
 import { NO_PLANS_TEXT } from "../src/claude/dashboardSummary.ts"
 import { UNAUTHORIZED_MESSAGE } from "../src/claude/roleRegistry.ts"
 import {
@@ -15,6 +11,7 @@ import {
   CONFIG_EDIT_KEYS,
   CONFIRM_FLAG,
   INIT_COMMAND_TEXT,
+  MODEL_COMMAND_NAME,
   MODEL_RESET_COMMAND_NAME,
   STOP_COMMAND_NAME,
   STOP_PLAN_COMMAND_TEXT,
