@@ -378,10 +378,7 @@ reviewers must check these manually:
 - Approved plan requirements are immutable during execution except an amendment
   whose authorization is recorded in the plan's `AUTHORIZATION.md` and applied
   either through a host-committed in-run amendment escalation (up to
-  `integration_review_iterations` per integration campaign for
-  protected-record integration review findings, which the reviewer flags
-  structurally or locates in the plan record, and once per task for an
-  architect-owned plan blocker) or through host-owned stopped-run repair and
+  once per task for an architect-owned plan blocker) or through host-owned stopped-run repair and
   baseline recovery, which the host runs itself after each completed repair pass
   and in which the repair's published record supersedes an earlier in-run
   amendment before independent review judges it.
@@ -410,9 +407,10 @@ reviewers must check these manually:
 
 - Reviews are fresh, independent, and read-only.
 - Task acceptance requires a valid ACCEPT verdict with zero findings plus host
-  evidence; integration acceptance requires zero blocker or major findings,
-  recording all-minor findings as follow-ups in `STATUS.md` and the landing
-  commit; a worker's `COMPLETE` is not acceptance.
+  evidence; a worker's `COMPLETE` is not acceptance. Plan acceptance is the
+  host's final plan-tier gate run on the combined plan tree before landing:
+  there is no integration review, so every task's own review and gates are the
+  only independent judgement of its work.
 - Parse model replies only through the shared parsers: one complete JSON object,
   the final verdict wins, a malformed or competing final payload fails closed
   (never an earlier ACCEPT), and an off-schema verdict or findings shape is
@@ -421,17 +419,9 @@ reviewers must check these manually:
   an unknown severity blocks as major, and findings force REJECT.
 - A format-correction turn may only re-serialize the original payload, never add
   keys, flip REJECT to ACCEPT or excuse a failure.
-- Large integration reviews must partition the complete pinned packet
-  losslessly, require exact scope receipts from every fresh batch, and close a
-  fresh bounded cross-cutting review.
 - Hash-check evidence and checkout state between review sessions; never truncate
   logs/diffs, omit collateral edits, reuse partial acceptance or treat batch
-  acceptance as whole-plan acceptance; synthesis must also be bounded. The one
-  reuse is a plan's own accepted leaf batch receipt, re-issued only for
-  byte-identical batch material judged by the same reviewer model, across fix
-  rounds, resumes and repairs; batches are content-defined at section starts so
-  unchanged material keeps its exact bytes, and rejections, synthesis and final
-  acceptance are always judged afresh.
+  acceptance as whole-plan acceptance; synthesis must also be bounded.
 - Collect every valid rejection across an unchanged review level before fixing,
   preserving original reports and all findings; invalid/incomplete delivery
   never establishes coverage (a review with any scope lacking a verdict leaves
@@ -506,7 +496,7 @@ reviewers must check these manually:
   `gateCorrections` budget before the retry path. Every failure in that sweep
   is charged to the task: the task tier is the task's own contract, so a gate
   that was already red before the task is a plan-level fact the plan's
-  repo-wide gates record at integration, never a task finding. A timeout, a
+  repo-wide gates record at the plan tier, never a task finding. A timeout, a
   failed setup or a host-detected violation is never a gate's own verdict.
 - A factory role writes only inside its own checkout: on OpenCode its file tools
   refuse a path elsewhere in the repository, and its shell runs in a bubblewrap
@@ -566,7 +556,7 @@ reviewers must check these manually:
   Code); never silently use a catalog default.
 - Bind role sessions to the correct checkout before prompting; preserve bounded
   host requests, idempotent admission, cancellation, cleanup, and transcripts.
-- Retry, merge, amendment and integration-round budgets are validated checkpoint
+- Retry, merge and amendment budgets are validated checkpoint
   fields that survive intermediate successes and resumes.
 - Charge a retry only once the attempt is judged, never for a requested stop.
 - A role session lost other than to a stop, or whose turn lost its provider
@@ -593,17 +583,6 @@ reviewers must check these manually:
 - A developer does what its packet states and stops to escalate on anything it
   cannot do; a failure outside its touches is never its to fix, and its
   `COMPLETE` is what reaches the host's judgement of that failure.
-- Integration progress (total rounds, best blocking-finding count, consecutive
-  non-converging rounds) is checkpointed.
-- A round is productive only when its fix commits and the next complete review
-  reports strictly fewer blocking findings than any earlier complete review's
-  best; a no-change fix, incomplete review, or gate or record repair round counts
-  as stalled.
-- A resume after a stop continues at the next round; repeated non-converging
-  rounds or the ceiling fails the run closed. A failed run resumes only as a
-  fresh integration campaign (after its repair, or a manual retry): its round
-  ceiling and amendment escalations restart, while the reviewed head and open
-  findings carry over.
 
 ## Safety: runs, stops and resume
 
@@ -680,8 +659,8 @@ reviewers must check these manually:
   role's stop marker, which refuses all its tools, and the next load stops and
   confirms the agent before adopting any run; a command that was already running
   ends at that stop or at its host time bound, inside its sandbox.
-- A stopped or failed run must name its actual cause and the last integration
-  action in the report and checkpoint; never report only that the run stopped.
+- A stopped or failed run must name its actual cause and the last action in the
+  report and checkpoint; never report only that the run stopped.
 - Local `.makina/factory.toml` settings are ignored by Git by default: a run adds
   the ignore rules and untracks a previously committed copy without changing its
   content, but only before a fresh run's branch exists or after landing, never on
@@ -689,8 +668,7 @@ reviewers must check these manually:
 - Interrupted integration edits may resume only in an owned failed/stopped run
   whose runnable tasks all have verified landings; pin the dirty overlay during
   read-only admission, preserve staging and working versions under the host
-  lock, and rerun integration gates and independent review without publishing
-  acceptance.
+  lock, and rerun the final plan gates on the restored tree before landing.
 - Polls recompute only on mtime/OID change; admission runs cheap lock, landed
   and model checks before witness preflight.
 
@@ -703,8 +681,7 @@ reviewers must check these manually:
 
 - Keep resumed proof baselines distinct: pending-task witnesses use verified
   accepted prerequisites, integration feasibility uses the published approval
-  baseline, and final integration acceptance uses the actual saved
-  implementation.
+  baseline, and the final plan gates judge the actual saved implementation.
 - Cache only successful, unchanged proofs with a complete input closure: the
   declared inputs, or else the checkout's complete content (HEAD plus every
   staged, unstaged and untracked byte), keyed on the gate, directory, host
