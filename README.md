@@ -35,7 +35,7 @@ limits are in [Claude Code plugin](#claude-code-plugin).
 | dashboard pane (Claude Code) | Not a command: the pane `/makina` opens in an interactive session, titled `Makina`. Its header names the state (a spinner and `running` while a run is live or this conversation's planning is under way, `◼ stopping` once every live run was asked to stop, `✗ error` when nothing is live and a plan's run failed or cannot be read, else `○ idle`), and the summary header line; then a progress bar and tally of the live runs' tasks; the tasks in `RUNNING`, `WAITING` and `DONE` sections (at most 16, running first, then `+N more`); `PLANNING` with this conversation's planning phase and the branches awaiting approval; the newest run events under `RECENT`; `PLANS` with every plan of the checkout; and a footer naming `/makina-stop`. `PLANS` comes right under the header at rest, and last, below the work, while a run or this conversation's planning works or stops. It lists every plan, live runs included, newest first, its heading counting them, as one table row per plan: a mark in the plan's color (`●` running, `◼` stopping, `✓` done, `✗` failed, `⏸` stopped, `○` waiting, `◇` awaiting approval, `?` unknown, for unreadable state or an unverified run lock), the slug in bold and its title dim, then its status and progress in aligned columns, with its run time and token spend in a last column while every row still keeps half the width for its name. Where the terminal draws buttons, a row ends in its button, right-aligned in a column of its own: `start` for a plan auto mode would offer that has no run yet, `resume` for one whose run stopped, failed or was interrupted, and `stop` for a live run, a run under its automatic repair or a run behind an unverified lock; a plan that would show `start` or `resume` shows `blocked` instead while a plan its `depends_on` names is missing, unreadable or not yet complete in both its own `STATUS.md` and the roll-up, exactly as a run's admission judges it; a stopping, landed, completed, proposed or unreadable plan has none. A `blocked` press asks nothing and runs nothing: it shows `<plan> cannot start yet:` followed by each blocking dependency, as a toast and on the transcript. A press asks first in a dialog (`Start implementing <plan>?`, `Resume implementing <plan>?` or `Stop <plan>? Active work is interrupted and landed work is preserved.`), and only its `Start it ✓`, `Resume it ✓` or `Stop it ✓` option runs anything: it runs `/makina-implement <plan>` or `/makina-stop-plan <plan>` exactly as typed, with the same refusals, and shows the result, a refusal included, as a toast and on the transcript; a cancel, a dismissal or typed text runs nothing and says so. A press of a plan whose earlier press is still running does nothing. While a row draws a button, the footer leads with `Press start or stop on a plan`. Under `DONE`, a failed task whose id and plan name are shown whole ends in a `retry` button: a press asks `Retry task <task> of <plan> with a fresh budget?`, and only its `Retry it ✓` option runs `/makina-retry-task <plan> <task>`, shown the same way; while its press is still running a second press does nothing, and the footer then also says `Press retry on a failed task`. The cause of a stopped, failed or interrupted run, or what cannot be read, sits dim under its row. Until its rows arrive the section reads `Loading plans...`, and an empty checkout shows the no-plans text; a list taller than the pane scrolls. Under `RUNNING` each task is a card with a dim round border in its stage's color: a spinner with the task's id and title; the stage in bold with its note (such as `round 2`, `retry 1/3`, `gate correction 1/3` or `replay`), the role's model and the time in that stage; then a track of six cells (setup, develop, gates, review, land, teardown), done cells green, the current one in the stage's color and the rest faint, with the task's total run time and token spend after `Σ`. The stages and their colors: `setup` subtle, `develop` suggestion, `architect` claude, `amend` remember, `gates` plan-mode, `review` auto-accept, `land` permission, `teardown` success; a gate correction or conflict replay moves back to its real cell. After a plugin reload a running task shows the stage its checkpoint holds, and its stage clock restarts. `WAITING` rows are dim. `DONE` rows show `✓` done, `✗` failed or `⏸` stopped with the run time and spend at right, and a failed or stopped task's cause under its row. Sections with nothing to show are left out. It refreshes about once a second while open. Where the terminal is too narrow to draw it, `/makina` prints the text summary instead. |
 | progress band (Claude Code) | Not a command: while a run may be live, an interactive session shows a band above the prompt with the run's plan, phase and task counts, for example `0001-add-widget · running · ████░░░░░░ 2/5`. It draws nothing when no run is live, and shows `makina: run progress could not be read` when the run progress cannot be read. It refreshes about once a second while a run is live. |
 | run sidebar (OpenCode) | Not a command: while any run may be live, the TUI's `sidebar.content` slot shows the same view the Claude Code dashboard pane shows: a header naming the run state (a spinner and `running`), then a progress bar with its counter and percentage and a tally of every task status, then the tasks in `RUNNING`, `WAITING` and `DONE` sections, each heading counting its tasks; a task is under way only while its run's task pool is working, so a plan under its automatic repair, or whose start is being admitted, lists its unfinished tasks under `WAITING` and nothing under `RUNNING`. Only the work under way is drawn as a card — a rounded border in its stage's color, a spinner with the task's id and title, its stage and plan, then the six-stage track (`━━` reached in the done color, the current one in its stage's color, `──` pending faint) with the task's run time and token spend after `Σ`. `WAITING` rows are dim and `DONE` rows show their status mark (`●` running, `◆` in review, `✗` failed, `○` to do, `✓` done, `⏸` stopped, `?` unknown) in its theme color, its id bold and its run time and spend at right. It renders nothing at rest, refreshes every two seconds, and the host's own sidebar toggle (also in the palette as `makina.sidebar.toggle`) shows and hides it. OpenCode fixes its sidebar at 42 columns and offers no setting or plugin API to widen it, so the view measures the width it is given and fits itself to it: the progress bar fills what its counter leaves (8 to 48 cells), a task's title is cut with an ellipsis rather than wrapped, a `DONE` row gives up its token spend and then its run time before its title is squeezed, and a card keeps its stage, track and totals on one line when they fit, stacks the track and totals under the stage when they do not, and puts the totals on their own line in the narrowest sidebar. For a wide view, the palette's `Toggle the wide Makina run panel` (`makina.run.panel`) opens the same view as a session panel, which OpenCode sizes at half the terminal and lets you drag wider (it remembers the size); it says `No Makina run is live.` at rest, and the same command closes it. The panel also opens by itself when a run goes live, and the footer's progress bar toggles it (see the footer paragraph below). |
-| `/makina-implement <plan-dir or N>` | **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself, with no task orchestrator (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, each group in plan-number order, until no unfinished plan is left. A plan the dashboard would not offer is never run: a proposal, a landed plan, a live or stopping run, an unverified lock, a plan behind its dependencies, or a plan whose own record states it completed. Each plan is run at most once, so a plan that fails is reported as still unfinished instead of being retried in a loop, and the mode ends with a summary naming what is left. A plan whose automatic repair the provider rejected permanently (such as an exhausted credit balance) ends the mode at once as `Makina auto mode aborted: …`, since every plan after it would fail the same way. A plugin reload does not end the mode: the run it interrupted keeps an automatic resume request that names auto mode, so the next load resumes that run, and once it settles auto mode carries on with the plans that remain, as if it had never been interrupted. The instance that was unloaded tells the conversation `Makina auto mode was interrupted by a host plugin reload …` instead of `finished`; when no resume request could be recorded or read, that notice says to run `/makina-implement` again. A plan whose start is refused, such as one whose role model is unavailable, is reported with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan. With no plan to run it is refused with `No unfinished plan is waiting to be implemented; nothing was started.` The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; a role-and-task-ID-titled orchestrator runs each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. A bare `/makina-implement` starts the same auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, until no unfinished plan is left, and answers with one notice naming the mode; a plan whose start is refused, such as one whose role model is unavailable, is reported in the conversation with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan, except that a plan whose automatic repair the provider rejected permanently ends the mode. Every review is independent; the host retains gates, retry caps, serialized landings, and integration review. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
+| `/makina-implement <plan-dir or N>` | **On Claude Code** it runs in this session without a model turn: the target is checked read-only (a target that cannot be loaded is refused and starts nothing), the run is admitted, and one start line is printed, such as `Implementing 0001-add-widget; /makina-stop-plan 1 stops it.` (a refusal keeps its full text, and a start handed to an automatic repair says so); the final report arrives as a summary. The host advances each task through its stages itself, with no task orchestrator (see "Implementation ownership" below). On Claude Code a bare `/makina-implement` starts auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, each group in plan-number order, until no unfinished plan is left. A plan the dashboard would not offer is never run: a proposal, a landed plan, a live or stopping run, an unverified lock, a plan behind its dependencies, or a plan whose own record states it completed. Each plan is run at most once, so a plan that fails is reported as still unfinished instead of being retried in a loop, and the mode ends with a summary naming what is left. A plan whose automatic repair the provider rejected permanently (such as an exhausted credit balance) ends the mode at once as `Makina auto mode aborted: …`, since every plan after it would fail the same way. A plugin reload does not end the mode: the run it interrupted keeps an automatic resume request that names auto mode, so the next load resumes that run, and once it settles auto mode carries on with the plans that remain, as if it had never been interrupted. The instance that was unloaded tells the conversation `Makina auto mode was interrupted by a host plugin reload …` instead of `finished`; when no resume request could be recorded or read, that notice says to run `/makina-implement` again. A plan whose start is refused, such as one whose role model is unavailable, is reported with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan. With no plan to run it is refused with `No unfinished plan is waiting to be implemented; nothing was started.` The main chat can still call the `implement` tool (`mcp__plugin_makina_makina__implement`). **On OpenCode** it records the command in the main conversation and returns after prompt admission, without holding the command request open for the whole plan. The main coordinator acknowledges it and invokes the host-managed `makina_implement` tool, which starts the factory in the background and returns after admission; a role-and-task-ID-titled orchestrator runs each ready task, up to `concurrency`; titles show develop → gate → review → land → done (or failed), without plan slugs. Each task orchestrator delegates to nested developer/reviewer agents and can request read-only architect guidance; task results report upwards as they finish. The verified final report is delivered to the conversation when the run settles, so a tool-call or session interruption does not discard the run; a run that fails is first repaired automatically and resumed (see "Automatic repair" below), so only a stop or a fatal disk, memory or file-system fault ends it unfinished. A bare `/makina-implement` starts the same auto mode, without a model turn: it resumes the plans whose run stopped, failed or was interrupted, then implements the plans that are left, one after another, until no unfinished plan is left, and answers with one notice naming the mode; a plan whose start is refused, such as one whose role model is unavailable, is reported in the conversation with its cause as `Makina auto mode could not start <plan>: …` before the mode goes on to the next plan, except that a plan whose automatic repair the provider rejected permanently ends the mode. Every review is independent; the host retains gates, retry caps, serialized landings, and the final plan gates. The dashboard supports stopping and resuming. The plan must resolve to a published `docs/plans/NNNN-slug` record; any other directory in the checkout is refused before a lock, branch, or model turn. |
 | `/makina-stop` | **TUI only on OpenCode**: lists every relevant running session — the current conversation's sessions plus the sessions of live factory runs in this repository — asks for confirmation naming up to 20 of them and counting any others, then interrupts all of them immediately through the host cancellation API; it also requests stops for those runs, including failed runs under automatic repair, so they record a stopped run instead of failing or being repaired again, and for any plan approval proving in the background so it lands nothing. Unrelated sessions and their subagents are excluded. No model turn is started. On Claude Code, a bare `/makina-stop` in an interactive session asks in a dialog first (its `Stop runs ✓` choice or Cancel; only the picked confirm choice stops, so typed text never does, and cancelling requests no stop and aborts nothing), and otherwise runs only with `--yes`. |
 | `/makina-retry-task <plan> <task>` | **Claude Code only** as a typed command, without a model turn; the dashboard pane's `retry` button on a failed task runs it. On OpenCode the dashboard's `t` key on a selected failed task does the same after its confirmation. While the plan's run is live and still claiming tasks, the failed task joins its queue again at once and retries with a fresh budget, keeping its failure history, the defect classes its review has not closed and any architect takeover (`Retrying <task> of <plan> in its live run with a fresh budget.`); with no run live, the run resumes, which retries every failed task. A task the run does not know, one that has not failed, and a run that holds its lock but can no longer take a task back (it is stopping, under automatic repair or past its task stage) are refused, retrying nothing. |
 | `/makina-stop-plan <plan>` | Requests an immediate stop for one specific Makina run, or the automatic repair of its failure, without a dialog: the host requests the stop, interrupts active work, and preserves landed work. Pass the plan explicitly; use `/makina-stop` to stop every run and plan approval in the checkout: on OpenCode it asks for confirmation in a dialog, and on Claude Code it asks in a dialog in an interactive session and otherwise runs only with `--yes`. |
@@ -219,7 +219,7 @@ approval always targets a branch unless `legacy/` is explicitly requested.
    hours: past that the session is interrupted and the turn fails with a
    message naming the bound, instead of looping unattended.
 5. The main orchestrator selects the next available task until none remain, then
-   runs plan-level integration and landing.
+   runs the plan-tier gates and landing.
 
 Task orchestrators use the stable repository location so their own running tool
 never needs to move or wait on its session while its task checkout is removed;
@@ -277,7 +277,7 @@ keeps everything it already read, for an in-place correction
 (`caps.gate_corrections`, default three) before it spends a fresh retry. Every
 failure in that sweep is charged to the task: the task tier is the task's own
 contract, so a gate that was already red before the task is a plan-level fact
-the plan's repo-wide gates record at integration, not a task finding. Proof
+the plan's repo-wide gates record at the plan tier, not a task finding. Proof
 persistence is a cache: a state
 home that cannot be read or written is recorded in the diagnostics log and never
 fails a gate, and a host failure while running a role's catalog is returned to
@@ -377,7 +377,7 @@ admission from anyone else still leaves the turn without a reply.
 If a failed/stopped run has accepted every runnable task but an interrupted
 integration architect left implementation edits, resume fingerprints those edits
 without changing them during admission, then checkpoints them as **unaccepted**
-under the run lock before fresh integration gates and independent review. Staged
+under the run lock before the final plan gates run. Staged
 versions remain in ancestry before working-tree edits are committed; binaries,
 deletions, modes and untracked files are preserved. This never publishes task
 completion on the base or skips final acceptance; dirty pending-task checkouts,
@@ -389,89 +389,19 @@ immutable requirement is never amended by recovery.
 On resume, pending-task feasibility witnesses use the pinned accepted integration
 history for their prerequisites, while the `$integration` feasibility witness uses
 the pinned published approval baseline, where its baseline-only assumptions were
-approved. Final integration gates and independent acceptance still run against the
+approved. The final plan gates still run against the
 saved implementation, never the approval baseline or a prototype witness.
-Integration review packets have a 256 KiB UTF-8 **packet-byte** envelope (not a
-token/context-limit override). Small reviews retain one fresh session; larger
-ones preserve the entire original packet—diff, instructions, every task's
-acceptance criteria and all supplied gate evidence—in private `.makina/factory/<slug>/reviews/`
-artifacts, then deliver exact ordered chunks of at most 192 KiB (about 128 KiB
-on average, each ending where a file diff, gate output or heading starts) to fresh pinned
-reviewers on `models.reviewer`, concurrently within the configured worker cap. Nothing is
-truncated or filtered to `touches`; long lines, Unicode and binary patches remain
-lossless, including paths outside task ownership hints.
-Every batch must explicitly accept its snapshot-bound scope with zero findings
-and a cross-file summary of about 2 KiB, which the host shortens with a marked
-omission when it is longer instead of refusing the receipt; the host verifies gap-free coverage and hashes
-the original packet, manifest, chunks and receipts before/after each session.
-Fresh synthesis sessions reduce summaries hierarchically when necessary, followed
-by a fresh cross-cutting review of the complete coverage tree and actual source;
-batch acceptances alone cannot land a plan. The first round reviews the complete
-packet exhaustively; after a fix, later rounds review only the delta since the
-last complete review plus every open finding, and a fresh bounded closure review
-checks the delta, the open findings and their cross-cutting interactions. It
-does not re-audit unchanged scopes that prior independent reviews accepted; the
-delta and its prior-finding context are losslessly preserved in the review
-evidence. Blockers and majors must reach zero before acceptance; minor findings
-are recorded as follow-ups and cannot force unlimited rounds. A fix pass is
-split into focused architect sessions of at most eight findings so one turn is
-not asked to clear an unbounded list. Source/Git or evidence mutation,
-missing/stale scope receipts, invalid verdicts, cancellation or provider
-rejection still fails closed; a review round without a valid verdict is retried
-without a blind code fix. When some batches reject and others return no valid
-verdict, only the real rejections go to the fix pass, and the review is not
-complete: the next round reviews the same range again (reusing the unchanged
-accepted batches) and that round never counts as convergence progress. A run remembers each accepted batch receipt in its
-review evidence (`receipts.json`), so a review interrupted by a reload or stop
-resumes, and a review after a fix round, a repair or a recovered baseline does
-not re-judge material it already accepted: a batch whose exact material and
-reviewer model are unchanged reuses its receipt (chunk boundaries depend only on
-each section's own bytes, so an edit re-batches only the material around it),
-while rejected or changed batches, every synthesis tier and the final
-cross-cutting review are judged afresh.
-Integration task proofs are content-addressed: each packet gate derives its
-input closure from the packet's touched files plus the shared proof toolchain
-and configuration, so an unchanged task proof reuses its successful host
-evidence across fix rounds and only gates whose closure changed execute again.
-Plan and aggregate gates still run on each round because their closure is the
-combined tree. This keeps a large plan's integration sweep proportional to the
-changed work rather than to its total task count.
-
-Within a pinned review pass, valid rejections do not stop the scan: batches run
-concurrently up to the configured `concurrency` cap (with deterministic result
-ordering), and every batch at that level is reviewed before the blocking
-finding set is split into focused fixer batches with references to unmodified
-original reviewer reports. Each batch and synthesis review runs in its own
-disposable detached checkout pinned to the reviewed plan commit, so diagnostics
-cannot race in the integration checkout. Worktree registration/removal is
-serialized; every checkout is force-removed and pruned in a `finally` path on
-success, rejection, cancellation, provider failure or mutation detection.
-Synthesis/acceptance cannot proceed while any blocking finding remains. Invalid
-verdicts, transport failures, cancellation and mutation still stop safely; an incomplete
-scan is not represented as complete coverage. Large aggregated fix requests also
-use bounded packets with lossless, hash-checked evidence chunks rather than
-truncating findings or overflowing the provider. Fixes still require fresh gates
-and a new independent review tree. A fix round counts as progress only when it
-commits and the fresh review's finding count strictly decreases with complete
-coverage; gate/record repairs and incomplete or invalid reviews do not count.
-Consecutive non-converging rounds are capped, and a hard total ceiling bounds all
-rounds across interruptions and resumes after a stop; a failed run resumes after
-its repair with a fresh campaign, whose ceiling and amendment escalations restart
-while the reviewed head and open findings carry over. A host-owned baseline recovery after
-repair starts a fresh integration campaign because the approved contract changed;
-it does not carry the superseded campaign's rounds or findings forward.
+Each task is accepted by its own gates and independent review before it lands on
+the plan branch, so the plan branch always holds only accepted work. After the last
+task lands, the host runs the plan-tier gates once on the combined plan tree; a
+failure fails the plan closed and nothing is merged to the base branch. There is
+no integration review, fix pass or plan-record amendment at the plan level.
 A developer's `FAILED` report, repeated/deadline task-gate failures and
 exhausted or unusable review replies escalate directly to one architect without
 spending more developer retries. The architect may resolve only within the
 approved contract. When that architect itself reports that the approved plan
 contract blocks the task, the factory escalates once per task to a
-plan-amendment architect in the plan checkout; when an integration review
-finding requires a protected plan-record change (the reviewer flags it with
-`"planRecord": true`, or names a file inside the plan record), it escalates
-to that architect, up to `integration_review_iterations` times per integration
-campaign, so an amendment that itself leaves the record wrong, or a later fix
-that the record now contradicts, is corrected by another amendment.
-That architect judges whether the approved requirement is genuinely
+plan-amendment architect in the plan checkout. That architect judges whether the approved requirement is genuinely
 contradictory, infeasible or erroneous, amends the record minimally, and records
 each amendment's superseded requirement, contradiction, source-backed correction
 and witness in `<plan>/AUTHORIZATION.md`. The host commits the amendment on the
@@ -526,7 +456,7 @@ outlive the interrupt and its completion notice would restart the stopped role.
 On Claude Code a role's every shell command runs in the foreground with the Bash
 tool's longest timeout, ten minutes, whatever the role asked for.
 Task gates run with restored approved plan artifacts; changing those artifacts
-invalidates the proof, and task/integration reviewers cannot accept a checkout
+invalidates the proof, and task reviewers cannot accept a checkout
 they changed without fresh verification and independent review.
 Landing also rechecks the accepted task snapshot and the original clean base
 checkout, preserving user edits, branch changes and advanced base commits rather
@@ -536,7 +466,7 @@ one-hour execution deadline (override `timeout_ms` on a gate for longer proofs).
 A timeout is an explicit blocker, not an automatic rerun with a larger budget;
 an identical gate failure after one corrective pass escalates the task to its
 architect (or spends a correction pass of an architect already implementing it);
-integration still stops without waiving the required proof.
+the plan's final gates still stop without waiving the required proof.
 
 Progress milestones remain visible, but use `steer` delivery with `resume: false`
 to join the existing main-chat turn rather than queue separate model turns;
@@ -550,15 +480,14 @@ retries without a terminal assistant reply, the factory treats that as a
 recoverable host state rather than a task or review failure: it retires the
 unusable conversation, starts a fresh role session under a live parent (or
 parentless when the original parent is gone), and restarts the same stage or
-integration review scope without consuming developer, gate or review budgets.
+review scope without consuming developer, gate or review budgets.
 Restarts are bounded and checkpointed; a host that repeatedly deletes or
 silences the run's sessions still fails closed with that cause named. Long
 host-only phases report bounded synthetic milestones: baseline validation,
-integration gate start/progress/pass/fail, and independent-review start, so the
+final plan gate start/progress/pass/fail, so the
 conversation shows real work even while no review subagent exists yet. The TUI
 footer reads a lightweight per-run activity snapshot and uses one progress bar:
-task completion until every task is accepted, then the current integration or
-review scope, with a live estimate of the remaining wall-clock time. Stage and
+task completion until every task lands, then the final plan gates, with a live estimate of the remaining wall-clock time. Stage and
 scope names stay out of the footer; it shows `∞` instead of inventing a bound
 when the total is unknown, the stage has stalled, or the estimate would exceed
 six hours, and otherwise `estimating remaining` until the first unit of the
@@ -618,7 +547,7 @@ spinner:
   current host stage with its position, step, elapsed time and ETA, for example
   `Makina run 0011-… · gates 13/21 · flight-tests-proof · 18m 3s · ~5m
   remaining`, refreshed at least every 30 seconds.
-- **One session per sweep.** Each gate sweep, integration review, fix pass and
+- **One session per sweep.** Each gate sweep, review round, fix pass and
   landing gets its own executing child of the invoking chat, titled the same way
   while it runs. When the sweep ends, the session stops executing but is kept,
   and its transcript receives the sweep's step log: every step in order with
@@ -655,8 +584,8 @@ run lock, no live run can own the plan, so a checkpoint still in an active phase
 is recorded as stopped with `interrupted: the host process ended before the run
 settled` (logged as the previous run "was still integrating when its host
 process ended") and then resumes like any stopped run, including integration
-fix edits it left uncommitted in the integration checkout, which are preserved as
-unaccepted history and proved again by fresh gates and independent review.
+edits it left uncommitted in the integration checkout, which are preserved as
+unaccepted history and proved again by the final plan gates.
 A start refused because another run still holds the lock never rewrites that
 run's phase.
 
@@ -673,7 +602,7 @@ behavior change is never authorized, so the repair picks the correction closest
 to the plan's objective. Once the review is accepted and the host's continuation
 proof passes, the run is admitted again with its plan and settings reloaded,
 failed tasks retry with fresh budgets, with an architect if one had taken the
-task over, and integration starts a fresh campaign. A task branch carrying a
+task over. A task branch carrying a
 commit that changed the plan's `AUTHORIZATION.md` without reaching the plan branch
 goes to an architect before any role runs, and that architect and the reviewer are
 told which commits and files the approved contract does not authorize.
@@ -681,6 +610,15 @@ A run that failed only because a role turn failed in delivery (a turn deadline,
 a compaction or provider failure) is first admitted again directly, without a
 repair, since no plan correction addresses it; if it fails that way again right
 after, it is repaired as above.
+When a repair's architect passes are spent without an accepted review, the repair
+does not fail: its outcome lists the reviewer's findings as numbered questions,
+each with its proposed fix, and asks you whether to apply it or answer
+differently. Its record phase is `needs-answers`. Re-running `/makina-repair` with
+your answers added to the request starts a fresh repair with a fresh architect
+budget. The automatic repair cannot ask you during its own attempts, so it passes
+these questions to its next attempt as an earlier outcome. A review that cannot be
+judged (a malformed reply, or a reviewer that keeps failing its proofs) still ends
+the repair as failed once its review budget is spent.
 A repair that does not close, or a resume that is refused, is retried with the
 growing history of earlier attempts after a delay that doubles from one minute
 up to thirty minutes, and this repeats until the run settles any other way; only
@@ -870,10 +808,9 @@ sidebar plan closes the dashboard. Each sidebar task also shows the wall-clock t
 its first start (to its landing or failure once settled, and only for runs that
 recorded it) and the tokens its role sessions spent (input, output, reasoning and
 cache, as the provider reported them, summed across retries and resumes). A plan's
-line shows the run's elapsed time and total tokens, including the integration
-review, fix and amendment roles, and the plan details break the total down by
+line shows the run's elapsed time and total tokens, including the amendment roles, and the plan details break the total down by
 token kind and, on OpenCode, by stage (`developer`, `architect`, `consultation`,
-`reviewer`, `orchestrator`, `amendment`, `integration-review` and `integration-fix`),
+`reviewer`, `orchestrator` and `amendment`),
 each task's and the integration's stage tally being kept in its checkpoint beside its
 total. A consultation the task orchestrator requests itself counts under `orchestrator`. A run that is not live is timed to its last checkpoint save, and
 elapsed time includes any time a stopped run sat idle before it was resumed.
@@ -962,7 +899,7 @@ processor halves the number of tasks that may start at once, never below one,
 and an idle machine (a load average below 0.75 over one and five minutes) gets
 its workers back. The bound never cancels a task that already runs; it only
 keeps the next one waiting, and the run's log names every change. The gates of
-the tasks, the integration rounds, the baseline verdicts and the verify tool
+the tasks, the baseline verdicts and the verify tool
 share one process-wide bound (`gate_slots`), so parallel agents queue for the
 free slots instead of running every gate at once.
 
@@ -1244,21 +1181,21 @@ APIs; no private picker imports, patched SDK, or OpenCode source changes are nee
 | `caps.agent_retries` | `3` | transient model/network retries, backoff doubling up to 30 s per retry |
 | `caps.agent_retry_backoff_ms` | `500` | backoff before the first retry |
 | `caps.plan_critic_iterations` | `3` | bounded author/independent-review passes per plan |
-| `caps.integration_review_iterations` | `3` | consecutive integration review rounds allowed without a strictly smaller finding count and complete coverage; convergent rounds continue up to four times this value in total, shared across resumes; main-chat planning's high-level integration review instead treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
-| `[[gates]]` | one `true`/`true` | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the combined plan tree on the completed integration checkout |
+| `caps.integration_review_iterations` | `3` | the passes a repair may spend: its architect passes and its independent review passes are each capped at this many; main-chat planning's high-level integration review treats it as a hard total of review rounds, with no convergence extension and no four-times ceiling |
+| `[[gates]]` | one `true`/`true` | a `scope = "task"` gate judges every task in its own worktree (a shared one that also fails on the task's base is reported but not charged); every other gate judges the combined plan tree once on the completed plan checkout, before landing |
 | `gates.scope` | `"integration"` | explicit `"task"` gates run first and also serve fresh-checkout task witnesses; prefer them for fast, focused proofs |
 | `gates.inputs` | absent | optional complete repo-relative input globs for content-addressed reuse of successful proofs; omitted means the checkout's complete content is the input |
 | `gates.timeout_ms` | `3600000` | positive execution deadline in milliseconds per gate; increase explicitly for longer required proofs |
 | `models.spawn` | — | legacy compatibility key; implementation roles always delegate |
 | `models.orchestrator` | main chat's model | task orchestrator subagent model; stays valid on Claude Code, where no coordinator runs, so it has no effect and is never looked up |
 | `models.developer` | main chat's model | subagent model for develop, gate feedback, and conflict resolution |
-| `models.reviewer` | main chat's model | subagent model for independent task and integration review rounds |
-| `models.architect` | main chat's model | subagent model for task consultations and takeover, and integration fix passes |
+| `models.reviewer` | main chat's model | subagent model for independent task review rounds and planning reviews |
+| `models.architect` | main chat's model | subagent model for task consultations, takeover and repair architects |
 
 Per-role models: `[models]` optionally names a
 `provider/model[#variant]` id per role (model IDs may include `/`) —
-task orchestrators request role children on those models, while final integration
-roles remain children of the main chat; task orchestrators use `models.orchestrator`
+task orchestrators request role children on those models, while the final plan
+gates remain host work; task orchestrators use `models.orchestrator`
 when set, otherwise the main chat's selected model.
 A role left unset still delegates, explicitly pinned to the main chat's selected
 model (including its variant); a missing selection refuses before any work.
@@ -1279,18 +1216,16 @@ can run a command outside its catalog, even through composed shell commands or
 interpreters.
 
 Architects are exempt from this restriction: task consultations, escalated
-takeovers and integration fixes may use shell diagnostics and heavy/full
+takeovers may use shell diagnostics and heavy/full
 suites when the failure requires them, and `makina_verify` exposes all
-configured gates to them. An integration reviewer runs on `models.reviewer` but keeps
-a read-only architect's authority (shell diagnostics, no edits), because its
-delta-closure packet carries no diff and points it at read-only Git.
+configured gates to them.
 Architect sessions carry only an all-tools allow rule, with no Git, edit,
 delegation, or lifecycle-tool denials imposed by this plugin, but every role
 writes only inside its own checkout (see [Role confinement](#role-confinement)).
 Role scope, bounded execution, memory checks, and independent host acceptance
 remain workflow contracts; tool access never marks work accepted or landed.
 
-Gates without `scope = "task"` judge the combined plan tree at integration,
+Gates without `scope = "task"` judge the combined plan tree once at the plan tier,
 after all tasks land on the plan branch; `scope = "task"` gates also serve
 fresh-checkout task witnesses, so keep them focused, and they are the only
 gates a task is accepted against. Only a failure the task's base already has is
@@ -1299,9 +1234,9 @@ lands; a plan-wide check may need a later task's work, because it is judged on
 the finished plan. When an architect already ran a repo-wide gate by name on a
 task's checkout and it passed, the task review's host evidence also carries
 that recorded pass for the identical content; nothing runs again for it, and a
-gate no role proved there stays unreported until integration. The review
+gate no role proved there stays unreported until the plan tier runs. The review
 evidence names the plan's repo-wide gates, and a reviewer is told that a packet
-step or Done when that also names one of them is met by the integration run:
+step or Done when that also names one of them is met by the plan-tier run:
 that gate having no result for the task is never a task-review finding, so a
 plan's own wording cannot fail a task for a gate the host runs at the plan tier.
 Task Done whens that require execution must be covered by approved task checks,
@@ -1390,7 +1325,7 @@ bounded store under the state home (`proofs/`), so a plugin reload or restart
 reuses them; the cache is shared across developer and architect `makina_verify`
 requests (which run checked, like host sweeps), host verification, and reviews of
 the same checkout. Failures, cancellations, and runs whose inputs change during
-execution are never cached. Integration retries and resumes rerun only the
+execution are never cached. Retries and resumes rerun only the
 proofs whose inputs changed.
 
 ### Role confinement
@@ -1601,7 +1536,7 @@ and may not even be callable).
   approved revision, retaining host-written progress, landing OIDs, and run
   notes without touching implementation files or other plans. Repairs are
   committed on the plan branch, and changes during verification require a fresh
-  pass within the existing integration-round budget — a half-done task cannot
+  pass within the existing repair budget — a half-done task cannot
   quietly delete unfinished requirements, and repair failure preserves the
   branch. This non-interactive repair does not prematurely mark the plan complete
   or invoke the model-led `/makina-repair` workflow.
@@ -1624,15 +1559,9 @@ and may not even be callable).
   when a failed task is explicitly retried), and an exhausted budget fails the
   task closed; conflict edits require gates and fresh independent acceptance
   before another landing attempt.
-- **Integration review**: after every task lands, gates run on the plan branch
-  and a reviewer judges `base..HEAD` against the plan documents and every
-  Done when; findings go to a fix pass. Progress is persisted in the checkpoint
-  and measured by convergence: a round counts only when its fix commits and the
-  next fresh review reports strictly fewer findings with complete coverage;
-  incomplete/invalid reviews and gate/record repairs do not count. Consecutive
-  non-converging rounds are capped and a hard ceiling bounds every round across
-  resumes. Reaching the cap or ceiling does not land the branch, but every task
-  stays landed and a resume continues at the next round.
+- **Final plan gates**: after the last task lands, the plan-tier gates run once on the
+  combined plan tree. A failure fails the plan closed: nothing is merged to the base
+  branch, every task stays landed, and resuming reruns only the final gates.
 - **Landing**: completion is stamped in both records a dependent plan's start is
   judged on — the plan's own `STATUS.md` (`status: completed`, with its heading and
   its Status, Progress and Integration lines rewritten to match) and its
@@ -1687,7 +1616,7 @@ headlessly with OpenTUI's test renderer (`test/tuiDashboard.render.test.tsx`).
 
 OpenCode task orchestrator turns have no overall deadline, but are nudged after ten idle
 minutes as described above; every other role turn (development, reviews,
-architect consultations and takeover, conflict resolution, and integration) is
+architect consultations and takeover, conflict resolution, and the final plan gates) is
 interrupted after four hours with a failure naming that bound. Host-run gates are
 bounded: each defaults to a one-hour deadline that a gate's `timeout_ms`
 overrides; Git commands have no fixed execution cutoff.
