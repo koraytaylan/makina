@@ -185,7 +185,7 @@ test("an escalation at the architect pass ceiling exhausts the repair budget", a
     })
     const progress = await repair.advance("", signal)
     expect(progress).toMatchObject({ stage: "failed", done: true, outcome: { ok: false } })
-    expect(progress.evidence).toContain("The repair needs your answers before it can continue")
+    expect(progress.evidence).toContain("Architect repair/review budget exhausted")
     expect(sessions.create).toHaveBeenCalledTimes(1)
   } finally {
     await repair.dispose()

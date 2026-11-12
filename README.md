@@ -610,15 +610,18 @@ A run that failed only because a role turn failed in delivery (a turn deadline,
 a compaction or provider failure) is first admitted again directly, without a
 repair, since no plan correction addresses it; if it fails that way again right
 after, it is repaired as above.
-When a repair's architect passes are spent without an accepted review, the repair
-does not fail: its outcome lists the reviewer's findings as numbered questions,
-each with its proposed fix, and asks you whether to apply it or answer
-differently. Its record phase is `needs-answers`. Re-running `/makina-repair` with
-your answers added to the request starts a fresh repair with a fresh architect
-budget. The automatic repair cannot ask you during its own attempts, so it passes
-these questions to its next attempt as an earlier outcome. A review that cannot be
-judged (a malformed reply, or a reviewer that keeps failing its proofs) still ends
-the repair as failed once its review budget is spent.
+When a repair's architect passes are spent without an accepted review and an
+independent review rejected the repair with findings, the repair does not fail:
+its outcome lists the latest reviewer findings as numbered questions, each with its
+proposed fix, and asks you whether to apply it or answer differently. Its record
+phase is `needs-answers`. Re-running `/makina-repair` with your answers added to the
+request starts a fresh repair with a fresh architect budget. The automatic repair
+cannot ask you during its own attempts, so it passes these questions to its next
+attempt as an earlier outcome. A spent budget with no reviewer finding to ask about
+(an architect report that keeps failing, or a host-side proof or snapshot failure)
+fails the repair as before. A review that cannot be judged (a malformed reply, or a
+reviewer that keeps failing its proofs) also ends the repair as failed once its
+review budget is spent.
 A repair that does not close, or a resume that is refused, is retried with the
 growing history of earlier attempts after a delay that doubles from one minute
 up to thirty minutes, and this repeats until the run settles any other way; only

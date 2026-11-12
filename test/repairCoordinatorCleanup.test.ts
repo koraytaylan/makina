@@ -113,7 +113,7 @@ test("a failed repair finishes its coordinator once and keeps its outcome", asyn
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
-  expect(result.error).toContain("The repair needs your answers before it can continue")
+  expect(result.error).toContain("Architect could not close the repair")
   expect(coordinatorFinishes(h)).toBe(1)
 })
 
@@ -125,7 +125,7 @@ test("a cleanup failure is appended to a failed repair outcome rather than repla
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
-  expect(result.error).toContain("The repair needs your answers before it can continue")
+  expect(result.error).toContain("Architect could not close the repair")
   expect(result.error).toContain("Repair coordinator failed after the host's terminal outcome")
   expect(result.error).toContain("cleanup also failed")
   expect(result.error).toContain("host interrupt rejected")

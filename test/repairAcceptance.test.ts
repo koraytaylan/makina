@@ -71,7 +71,7 @@ test.each([
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
-  if (["contradictory", "reviewer edits", "checkpoint edits"].includes(kind)) {
+  if (kind === "contradictory") {
     expect(result.error).toContain("The repair needs your answers before it can continue")
   } else {
     expect(result.error).toContain("repair remains blocked, not accepted")

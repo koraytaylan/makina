@@ -20,6 +20,8 @@ class RepairLedger {
   architectPasses = 0
   reviewPasses = 0
   sessionRecoveries = 0
+  /** The latest independent review's findings; a host-side failure after them still asks these. */
+  private reviewFindings: readonly string[] = []
   readonly history: string[] = []
   terminal?: TaskProgress
   private readonly config: Pick<FactoryConfig, "integrationReviewIterations">
@@ -37,8 +39,11 @@ class RepairLedger {
   reject(evidence: string, findings: readonly string[] = []): TaskProgress {
     this.history.push(`${this.stage} failure:\n${evidence}`)
     this.stage = "architect"
+    if (findings.length > 0) {
+      this.reviewFindings = findings
+    }
     if (this.architectBudgetSpent()) {
-      return this.pause(findings)
+      return this.exhausted("Architect could not close the repair and independent review")
     }
     return this.progress(
       `${this.history.join("\n\n")}\nUse the accumulated failure evidence to guide the next architect repair; do not blindly repeat the prior approach or delegate to a developer.`,
@@ -46,18 +51,21 @@ class RepairLedger {
   }
 
   /**
-   * The architect budget is spent without an accepted repair: the repair ends asking the user what
-   * to amend, the reviewer's findings as questions or else the latest evidence. Re-running the repair
-   * with those answers starts a fresh budget. Never accepted, and never a plain failure.
+   * The architect budget is spent without an accepted repair. When an independent review rejected
+   * the repair with findings, the repair ends asking the user to apply or answer each one; re-running
+   * the repair with those answers starts a fresh budget. Otherwise it fails, like any repair that
+   * does not close: a host-side failure has no finding a person could answer.
    */
-  pause(findings: readonly string[] = []): TaskProgress {
-    let asked: readonly string[] = findings
-    if (asked.length === 0) {
-      asked = [
-        `What should the repair change to close the latest failure?\n${this.history.at(-1) ?? ""}`,
-      ]
+  exhausted(reason: string): TaskProgress {
+    if (this.reviewFindings.length === 0) {
+      return this.fail(reason)
     }
-    const questions = asked
+    return this.pause(this.reviewFindings)
+  }
+
+  /** The repair stops for the user's answers to these reviewer findings, never accepted and never a plain failure. */
+  private pause(findings: readonly string[]): TaskProgress {
+    const questions = findings
       .slice(0, MAX_REPAIR_QUESTIONS)
       .map((question) => excerpt(question, MAX_REPAIR_QUESTION_CHARACTERS))
     const numbered = questions.map((question, index) => `${index + 1}. ${question}`).join("\n")
