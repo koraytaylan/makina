@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test"
+import { execFileSync } from "node:child_process"
+import { writeFileSync } from "node:fs"
 import { readFile, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
@@ -10,7 +12,7 @@ import {
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 import { SHOW_UNTRACKED_FILES_KEY } from "./factoryE2eTaskHelpers.ts"
 
 registerFactoryE2eHooks()
@@ -27,7 +29,6 @@ test.each([
     const h = await harness(`hidden-record-gate-${name}`, "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     // A user's status.showUntrackedFiles=no must not hide a gate-created record from the refusal.
     await gitOk(h.root, ["config", SHOW_UNTRACKED_FILES_KEY, "no"])
@@ -51,7 +52,6 @@ test("task edits between accepted review and landing cannot bypass verification"
     },
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   expect(await h.run()).toContain("Task checkout changed after review")
   expect(await Bun.file(join(h.root, "src/mathmod.ts")).exists()).toBe(false)
@@ -63,17 +63,23 @@ test.each(["user plan edit", "advanced base", "switched branch"])(
     const h = await harness(`base-changed-${kind.replaceAll(" ", "-")}`, "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: async () => {
-        if (kind === "user plan edit") {
-          await writeFile(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "User edit: preserve me.\n")
-        } else if (kind === "advanced base") {
-          await gitOk(h.root, ["commit", "--allow-empty", "-qm", "test: user advanced base"])
-        } else {
-          await gitOk(h.root, ["switch", "-c", "user-branch"])
-        }
-        return verdictReply("ACCEPT")
-      },
     })
+    // The user's change lands between the plan's acceptance and its landing.
+    const record = h.logs.push.bind(h.logs)
+    h.logs.push = (...lines: string[]): number => {
+      if (lines.some((line) => line.includes("final plan gates passed; landing the plan"))) {
+        if (kind === "user plan edit") {
+          writeFileSync(join(h.root, PLAN_RECORD_PATH, "PLAN.md"), "User edit: preserve me.\n")
+        } else if (kind === "advanced base") {
+          execFileSync("git", ["commit", "--allow-empty", "-qm", "test: user advanced base"], {
+            cwd: h.root,
+          })
+        } else {
+          execFileSync("git", ["switch", "-c", "user-branch"], { cwd: h.root })
+        }
+      }
+      return record(...lines)
+    }
     const refusal = await h.run().catch((error: unknown) => String(error))
     const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
     if (!checkpoint) {

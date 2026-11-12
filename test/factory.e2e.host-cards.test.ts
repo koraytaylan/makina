@@ -24,7 +24,7 @@ registerFactoryE2eHooks()
 
 const PLAN = "0001-add-math-module"
 const FIRST_TASK = "add-math-functions"
-const ACCEPTING: Script = { develop: DEVELOP, review: ACCEPT, integration: ACCEPT }
+const ACCEPTING: Script = { develop: DEVELOP, review: ACCEPT }
 const SETUP_STEPS = [
   "ownership",
   "checkpoint",
@@ -120,7 +120,6 @@ test(
           }
           return verdictReply("ACCEPT")
         },
-        integration: ACCEPT,
       },
       log.listener,
     )

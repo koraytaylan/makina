@@ -38,11 +38,10 @@ test(
     const h = await harness("happy-artifacts", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const report = await h.run()
     expect(report).toStartWith("completed: plan 0001-add-math-module — 2/2 task(s) landed")
-    expect(report).toContain("integration review closed after 1 round(s)")
+    expect(report).toContain("final plan gates passed")
     const taskOne = await Bun.file(
       join(h.root, "docs/plans/0001-add-math-module/tasks/0101-add-math-functions.md"),
     ).text()
@@ -61,17 +60,14 @@ test(
     // Every role is pinned before dispatch, so no role is announced as unresolved.
     expect(models[0]).not.toContain("inherited")
     expect(activity).toContainEqual(
-      expect.stringContaining("all runnable tasks are landed; starting host-owned integration"),
+      expect.stringContaining("all runnable tasks are landed; starting the final plan gates"),
     )
     // The configured gate, the plan's integration check and both packet proofs,
-    // announced once per round rather than again by the phase change.
+    // announced once rather than again by the phase change.
     expect(activity.filter((entry) => GATE_COUNT_ANNOUNCEMENT.test(entry))).toEqual([
-      expect.stringContaining("Integration round 1: running 4 approved gates"),
+      expect.stringContaining("running 4 approved gates"),
     ])
-    expect(activity).toContainEqual(expect.stringContaining("Integration gates passed: 4/4"))
-    expect(activity).toContainEqual(
-      expect.stringContaining("starting an independent complete review"),
-    )
+    expect(activity).toContainEqual(expect.stringContaining("Final plan gates passed: 4/4"))
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -82,7 +78,6 @@ test(
     const h = await harness("metrics", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const before = Date.now()
     await h.run()
@@ -99,25 +94,9 @@ test(
       expect(spentByStages(task.tokenStages)).toBe(spent(task.tokens))
       expect(Object.keys(task.tokenStages ?? {})).toContain("reviewer")
     }
-    expect(spentByStages(checkpoint?.integrationTokenStages)).toBe(
-      spent(checkpoint?.integrationTokens),
-    )
-    expect(Object.keys(checkpoint?.integrationTokenStages ?? {})).toEqual(["integration-review"])
-    expect(totalTokens(checkpoint?.integrationTokens ?? emptyTokens())).toBeGreaterThan(0)
-    let choice6: TokenTotals | undefined
-    if (checkpoint) {
-      choice6 = runTokens(checkpoint)
-    } else {
-      choice6 = undefined
-    }
-    const run = choice6
-    let choice7: number
-    if (run) {
-      choice7 = totalTokens(run)
-    } else {
-      choice7 = 0
-    }
-    expect(choice7).toBeGreaterThan(totalTokens(checkpoint?.integrationTokens ?? emptyTokens()))
+    // The final plan gates run no role, so the run's spend is exactly its tasks' spend.
+    const taskTotal = tasks.reduce((sum, task) => sum + spent(task.tokens), 0)
+    expect(totalTokens(runTokens(checkpoint ?? { tasks: {} }) ?? emptyTokens())).toBe(taskTotal)
   },
   FACTORY_TEST_TIMEOUT_MS,
 )
@@ -128,7 +107,6 @@ test(
     const h = await harness("happy-conversation", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     await h.run()
     expect(h.api.created).toHaveLength(EXPECTED_SESSION_OPERATIONS)
@@ -139,7 +117,6 @@ test(
     ).toEqual([
       "Task orchestrator: 0101-add-math-functions",
       "Task orchestrator: 0102-add-negate-function",
-      "Reviewer: integration review — round 1",
     ])
     expect(
       h.api.created

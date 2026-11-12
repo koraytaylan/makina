@@ -14,7 +14,7 @@ import {
 } from "./factoryE2eConflictHelpers.ts"
 import { registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, checkoutOf, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -22,7 +22,6 @@ test("a landed task's coordinator interrupted by a dashboard stop reports only t
   const h = await harness("landed-coordinator-stop", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const failed = failLandedCoordinatorInterrupt(
     h,
@@ -42,7 +41,6 @@ test("a real coordinator failure beside a dashboard stop is still named as a con
   const h = await harness("landed-coordinator-failure", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const failed = failLandedCoordinatorInterrupt(
     h,
@@ -63,19 +61,7 @@ test("a squash landing never commits force-staged local settings the plan did no
   const h = await harness("settings-squash", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ({ ordinal }) => {
-      let choice14: "ACCEPT" | "REJECT"
-      if (ordinal === 1) {
-        choice14 = "REJECT"
-      } else {
-        choice14 = "ACCEPT"
-      }
-      return verdictReply(choice14)
-    },
-    integrationFix: () => "No edits.",
   })
-  h.config.integrationReviewIterations = 1
-  expect(await h.run()).toStartWith("failed: integration review")
   const settings =
     'base_branch = "main"\nconcurrency = 2\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "git diff --check"\n'
   await writeFile(join(h.root, ".makina", "factory.toml"), settings)
@@ -89,14 +75,10 @@ test("a squash landing never commits force-staged local settings the plan did no
   expect(await Bun.file(join(h.root, ".makina/factory.toml")).text()).toBe(settings)
 })
 
-test("a merge landing records the plan branch history and accepted follow-ups in a merge commit", async () => {
+test("a merge landing records the plan branch history in a merge commit", async () => {
   const h = await harness("merge-landing", "bun run checks/verify-mathmod.ts", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: () =>
-      verdictReply("REJECT", [
-        { title: "typo in a comment", severity: "minor", file: "src/mathmod.ts:1" },
-      ]),
   })
   h.config.landStrategy = "merge"
   const base = await gitOk(h.root, ["rev-parse", "HEAD"])
@@ -115,9 +97,6 @@ test("a merge landing records the plan branch history and accepted follow-ups in
   expect(await isAncestor(planParent, baseParent)).toBe(false)
   const message = await gitOk(h.root, ["log", "-1", "--format=%B"])
   expect(message).toStartWith("chore: merge plan 0001-add-math-module")
-  expect(message).toContain(
-    "Follow-ups (minor integration findings accepted at review):\n- [minor] typo in a comment (src/mathmod.ts:1)",
-  )
   // The plan branch's individual task landings remain reachable through the merge.
   const history = await gitOk(h.root, ["log", "--format=%s", `${base.trim()}..HEAD`])
   expect(history.split("\n").filter(Boolean).length).toBeGreaterThan(1)
@@ -130,89 +109,16 @@ test("a merge landing records the plan branch history and accepted follow-ups in
   expect(board).toContain("| 2/2 |")
 })
 
-test("an integration fixer that switches the plan checkout to another branch fails closed and nothing lands", async () => {
-  const h = await harness("fixer-switched-branch", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    integration: ({ ordinal }) => {
-      if (ordinal === 1) {
-        return verdictReply("REJECT", [
-          { title: "missing note", severity: "major", file: "README.md" },
-        ])
-      }
-      return verdictReply("ACCEPT")
-    },
-    integrationFix: async ({ prompt }) => {
-      const checkout = checkoutOf(prompt)
-      await sh(checkout, "git switch -q -c scratch")
-      await writeFile(join(checkout, "docs", "scratch-note.md"), "Fixed on a scratch branch.\n")
-      return "Fixed on my own branch."
-    },
-  })
-  const failure = await h.run().then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  )
-  expect(failure).toBeInstanceOf(Error)
-  const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
-  expect((failure as Error).message).toContain(
-    `refused: integration checkout ${integration} is on branch scratch, not its owned branch plan/${PLAN_SLUG}; refusing to commit integration fixes`,
-  )
-  const checkpoint = await loadCheckpoint(h.root, PLAN_SLUG)
-  expect(checkpoint?.phase).toBe("failed")
-  // Nothing was committed on either branch, nothing was reviewed again, and nothing landed.
-  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
-    "chore: address integration round",
-  )
-  expect(h.api.prompts.filter((text) => text.startsWith("Integration review round"))).toHaveLength(
-    1,
-  )
-  expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
-})
-
-test("an integration fixer that rewinds the plan branch fails closed instead of dropping task landings", async () => {
-  const h = await harness("fixer-rewound-branch", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    integration: ({ ordinal }) => {
-      if (ordinal === 1) {
-        return verdictReply("REJECT", [
-          { title: "missing note", severity: "major", file: "README.md" },
-        ])
-      }
-      return verdictReply("ACCEPT")
-    },
-    integrationFix: async ({ prompt }) => {
-      const checkout = checkoutOf(prompt)
-      await sh(checkout, "git reset -q --hard HEAD~1")
-      await writeFile(join(checkout, "docs", "rewound-note.md"), "Fixed after a rewind.\n")
-      return "Fixed after rewinding."
-    },
-  })
-  const failure = await h.run().then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  )
-  expect(failure).toBeInstanceOf(Error)
-  expect((failure as Error).message).toContain(`rewrote plan/${PLAN_SLUG}: HEAD `)
-  expect((failure as Error).message).toContain("refusing to commit integration fixes")
-  expect(await gitOk(h.root, ["log", "--all", "--format=%s"])).not.toContain(
-    "chore: address integration round",
-  )
-  expect(await lastBaseSubject(h.root)).not.toStartWith("chore: land plan")
-})
-
-test("a plan branch that moves after integration acceptance is refused before completion records or landing", async () => {
+test("a plan branch that moves after the final plan gates is refused before completion records or landing", async () => {
   const h = await harness("moved-after-acceptance", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   const record = h.logs.push.bind(h.logs)
   let accepted = ""
   h.logs.push = (...lines: string[]): number => {
-    if (lines.some((line) => line.includes("integration review accepted; landing the plan"))) {
+    if (lines.some((line) => line.includes("final plan gates passed; landing the plan"))) {
       accepted = execFileSync("git", ["rev-parse", "HEAD"], { cwd: integration }).toString().trim()
       execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "chore: unreviewed commit"], {
         cwd: integration,

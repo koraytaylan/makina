@@ -58,20 +58,6 @@ async function initializeCheckpoint(
   checkpoint.invokingSessionID = invokingSessionID
   checkpoint.stopReason = undefined
   checkpoint.failureReason = undefined
-  // A fresh invocation gets a fresh no-progress and session-recovery budget,
-  // while cumulative rounds still count toward the integration ceiling. A
-  // failed run resumes only after a repair, so it starts a fresh campaign: its
-  // round ceiling and amendment escalations restart, while the reviewed head
-  // and open findings still let the next review close incrementally.
-  if (checkpoint.integration) {
-    checkpoint.integration.stalled = 0
-    checkpoint.integration.sessionRecoveries = 0
-    checkpoint.integration.reviewRecoveries = 0
-    if (checkpoint.phase === "failed") {
-      checkpoint.integration.rounds = 0
-      checkpoint.integration.amendmentAttempts = 0
-    }
-  }
   checkpoint.phase = "running"
   await saveCheckpoint(root, checkpoint)
   return checkpoint

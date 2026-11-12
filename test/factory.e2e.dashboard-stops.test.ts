@@ -20,7 +20,6 @@ test(
     const h = await harness("stop-during-gate", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     // Fixture state lives outside the repository so the base checkout stays clean.
     const once = `${h.root}-stopped-once`
@@ -84,7 +83,6 @@ test(
         }
         return verdictReply("ACCEPT")
       },
-      integration: ACCEPT,
     })
     const stopped = await h.run()
     expect(stopped).toStartWith("stopped safely:")
@@ -142,7 +140,6 @@ test.each(["develop", "review"] as const)(
         }
         return verdictReply("ACCEPT")
       },
-      integration: ACCEPT,
     })
     const stopped = await h.run()
     expect(stopped).toStartWith("stopped safely:")
@@ -179,7 +176,6 @@ test(
     const h = await harness("gate-rewrites-source", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const once = `${h.root}-rewritten-once`
     roots.push(once)

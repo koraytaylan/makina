@@ -1,11 +1,11 @@
 import { join } from "node:path"
 import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
-import { runIntegrationRounds } from "./factoryIntegration.ts"
+import { runFinalGates } from "./factoryFinalGates.ts"
 import { assertAcceptedPlanHead, assertLandingBase, landCompletedPlan } from "./factoryLanding.ts"
-import { followUpEntries, lastIntegrationAction, stoppedReport } from "./factoryReport.ts"
+import { stoppedReport } from "./factoryReport.ts"
 import { persistFailure, persistStop, runStopRequested } from "./factoryStop.ts"
-import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
+import type { FactoryDeps, FactoryExecutionState } from "./factoryTypes.ts"
 import { commitAll } from "./gitTree.ts"
 import { implementInvocation } from "./permissions.ts"
 import { PLAN_ROLLUP_RECORD, PLAN_SCOPE_DOCUMENT, planStatusPath } from "./planPaths.ts"
@@ -17,7 +17,7 @@ import { ROLLUP_COMPLETE, recordRollupRow } from "./statusRollup.ts"
 import { landedCount } from "./taskPool.ts"
 import type { Plan } from "./types.ts"
 
-/** What a stop around integration review keeps: no landing, no task undone. */
+/** What a stop around the final plan gates keeps: no landing, no task undone. */
 const STOPPED_UNLANDED = "the plan is not landed and every task stays landed"
 
 /** Settle a finished worker pool: report a stop or task failure, otherwise integrate and land. */
@@ -86,9 +86,9 @@ async function taskPoolResult(
 }
 
 /**
- * Require integration acceptance and plan-record integrity before recording
- * and landing completion. Completion records and the landing use the plan the
- * acceptance was judged against, including an authorized amendment.
+ * Require the final plan gates and plan-record integrity before recording and
+ * landing completion. Completion records and the landing use the plan the
+ * gates were run against.
  */
 async function integrateAndLand(
   runDeps: FactoryDeps,
@@ -96,39 +96,29 @@ async function integrateAndLand(
 ): Promise<string> {
   const { config, log } = runDeps
   const { checkpoint, planBranch, integrationWorktree } = state
-  const stopBeforeReview = await stopBeforeIntegration(runDeps, checkpoint, planBranch)
-  if (stopBeforeReview) {
-    return stopBeforeReview
+  const stopBeforeGates = await stopBeforeIntegration(runDeps, checkpoint, planBranch)
+  if (stopBeforeGates) {
+    return stopBeforeGates
   }
-  const integration = await runIntegrationRounds(runDeps, checkpoint, integrationWorktree)
-  let concurrent: string | undefined
-  if (integration.ok) {
-    concurrent = ""
-  } else {
-    ;({ concurrent } = integration)
-  }
-  const stopAfterReview = await stopAfterIntegration(runDeps, checkpoint, planBranch, concurrent)
-  if (stopAfterReview) {
-    return stopAfterReview
+  const integration = await runFinalGates(runDeps, checkpoint, integrationWorktree)
+  const stopAfterGates = await stopAfterIntegration(runDeps, checkpoint, planBranch)
+  if (stopAfterGates) {
+    return stopAfterGates
   }
   if (!integration.ok) {
-    const detail = await persistFailure(
-      runDeps,
-      checkpoint,
-      `${integration.detail}${lastIntegrationAction(checkpoint, integration.detail)}`,
-    )
-    return `failed: integration review did not close (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling, runDeps.plan.slug)} to retry only this stage`
+    const detail = await persistFailure(runDeps, checkpoint, integration.detail)
+    return `failed: final plan gates did not pass (${detail}) — the plan branch ${planBranch} is not landed; every task stays landed; resolve the reported blocker before rerunning ${implementInvocation(runDeps.toolCalling, runDeps.plan.slug)} to retry only this stage`
   }
   const deps = { ...runDeps, plan: integration.plan }
   const { plan } = deps
-  log(`integration review accepted; landing the plan on ${config.baseBranch}.`)
+  log(`final plan gates passed; landing the plan on ${config.baseBranch}.`)
   const recordIssue = await planRecordIssue(plan, checkpoint, integrationWorktree)
   if (recordIssue) {
     return `failed: ${await persistFailure(deps, checkpoint, recordIssue)}`
   }
   await assertLandingBase(deps, checkpoint)
   await assertAcceptedPlanHead(deps, state, integration.head, "record completion")
-  const completed = await recordPlanCompletion(deps, state, integration)
+  const completed = await recordPlanCompletion(deps, state)
   return landCompletedPlan(deps, state, { ...integration, head: completed })
 }
 
@@ -144,35 +134,33 @@ async function stopBeforeIntegration(
     await roleMilestone(
       deps.api,
       deps.invokingSessionID,
-      `Plan ${plan.slug}: all runnable tasks are landed; starting host-owned integration (approved gates, then independent review).`,
+      `Plan ${plan.slug}: all runnable tasks are landed; starting the final plan gates before landing.`,
       { stage: "integrating" },
     )
-    deps.log("all runnable tasks landed; starting integration gates and review.")
+    deps.log("all runnable tasks landed; starting the final plan gates.")
     return undefined
   }
   return stoppedReport(deps.toolCalling, plan.slug, {
-    situation: " before integration review",
+    situation: " before the final plan gates",
     cause: await persistStop(deps, checkpoint),
     kept: STOPPED_UNLANDED,
     planBranch,
   })
 }
 
-/** Persist and report a stop seen after integration review, naming any `concurrent` review failure. */
+/** Persist and report a stop seen after the final plan gates. */
 async function stopAfterIntegration(
   deps: FactoryDeps,
   checkpoint: Checkpoint,
   planBranch: string,
-  concurrent?: string,
 ): Promise<string | undefined> {
   const { plan } = deps
   if (!(await runStopRequested(deps))) {
     return undefined
   }
-  const cause = await persistStop(deps, checkpoint, concurrent)
-  const attempted = `${checkpoint.integration?.rounds ?? 0} round(s) attempted`
+  const cause = await persistStop(deps, checkpoint)
   return stoppedReport(deps.toolCalling, plan.slug, {
-    situation: ` after integration review (${attempted}${lastIntegrationAction(checkpoint)})`,
+    situation: " after the final plan gates",
     cause,
     kept: STOPPED_UNLANDED,
     planBranch,
@@ -205,22 +193,19 @@ async function planRecordIssue(
 async function recordPlanCompletion(
   deps: FactoryDeps,
   state: FactoryExecutionState,
-  integration: IntegrationAcceptance,
 ): Promise<string> {
   const { plan, log } = deps
   const { integrationWorktree, runnable, skipped } = state
-  const followUps = followUpEntries(integration.followUps)
   await restorePlanRecord(integrationWorktree, plan.relPath)
   await recordPlanRun(
     join(integrationWorktree, plan.relPath),
-    `completed ${runnable.length}/${runnable.length}${(skipped.length > 0 && `, ${skipped.length} gated skipped`) || ""}; integration rounds ${integration.rounds}${(followUps.length > 0 && `; follow-ups (${followUps.length} minor integration finding(s)): ${followUps.join("; ")}`) || ""}`,
+    `completed ${runnable.length}/${runnable.length}${(skipped.length > 0 && `, ${skipped.length} gated skipped`) || ""}; final plan gates passed`,
   )
   const statusPath = planStatusPath(join(integrationWorktree, plan.relPath))
   await writeStatusMarker(statusPath, "completed")
   await writeCompletionSummary(statusPath, {
     landed: runnable.length,
     skipped: skipped.length,
-    rounds: integration.rounds,
   })
   await writeStatusMarker(join(integrationWorktree, plan.relPath, PLAN_SCOPE_DOCUMENT), "completed")
   await recordRollupRow(

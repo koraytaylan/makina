@@ -64,7 +64,6 @@ test.each([
           return devWork(prompt)
         },
         review: ACCEPT,
-        integration: ACCEPT,
       },
     )
     h.config.developerRetries = 1
@@ -95,7 +94,6 @@ test("a rejected landing milestone cannot invalidate an already-landed task", as
   const h = await harness("landing-notification-error", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   h.api.synthetic = (input) => {
     if ((input.metadata as { stage?: string }).stage === "done") {
@@ -117,7 +115,7 @@ test(
     const h = await harness(
       "present-model",
       "bun run checks/verify-mathmod.ts",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       { configText: MODELS_REVIEWER_ONLY, modelExists: async () => true },
     )
     const report = await h.run()
@@ -146,7 +144,6 @@ test(
           return devWork(prompt)
         },
         review: ACCEPT,
-        integration: ACCEPT,
       },
       {
         independent: true,

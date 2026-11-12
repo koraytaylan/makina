@@ -41,7 +41,6 @@ export async function conflictingReadmeHarness(
       },
       review: ACCEPT,
       resolve,
-      integration: ACCEPT,
     },
     { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n', ...host },
   )

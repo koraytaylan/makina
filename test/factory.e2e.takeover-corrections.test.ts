@@ -25,7 +25,6 @@ test(
         await writeFile(join(checkoutOf(prompt), `pass-${ordinal}`), "another attempt\n")
         return await devWork(prompt).catch(() => "Corrected the finding.")
       },
-      integration: ACCEPT,
     })
     h.config.developerRetries = 0
     expect(await h.run()).toStartWith("failed:")
@@ -58,7 +57,6 @@ test(
         })
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.developerRetries = 0
     expect(await h.run()).toStartWith("completed:")
@@ -91,7 +89,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.developerRetries = 0
     const deadlineMs = 500
@@ -124,7 +121,6 @@ test(
       },
       takeover: ({ prompt }) => devWork(prompt),
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.developerRetries = 0
     // Fake session ids number the created sessions from child-1; the rejection

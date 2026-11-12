@@ -5,7 +5,7 @@ import { loadCheckpoint } from "../src/checkpoint.ts"
 import { sh } from "./execution.ts"
 import { RUN_LOG, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, checkoutOf, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import { checkoutOf, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -16,7 +16,6 @@ test("a task reviewer cannot change source and accept its own unverified edit", 
       await writeFile(join(checkoutOf(prompt), "src/mathmod.ts"), "unverified reviewer edit\n")
       return verdictReply("ACCEPT")
     },
-    integration: ACCEPT,
   })
   const result = await h.run()
   expect(result).toStartWith("failed:")
@@ -34,7 +33,6 @@ test("a task reviewer that switches branches at the reviewed commit is refused",
       await sh(checkoutOf(prompt), "git switch -q -c reviewer-side-branch")
       return verdictReply("ACCEPT")
     },
-    integration: ACCEPT,
   })
   const result = await h.run()
   expect(result).toStartWith("failed:")
@@ -51,7 +49,6 @@ test("a failure record that cannot be committed is logged while the task still f
       await writeFile(join(checkoutOf(prompt), "src/mathmod.ts"), "unverified reviewer edit\n")
       return verdictReply("ACCEPT")
     },
-    integration: ACCEPT,
   })
   const gitModule = await import("../src/git.ts")
   const original = gitModule.gitOk
@@ -85,7 +82,6 @@ test("an unconfirmed coordinator finish keeps the verified task failure's record
       await writeFile(join(checkoutOf(prompt), "src/mathmod.ts"), "unverified reviewer edit\n")
       return verdictReply("ACCEPT")
     },
-    integration: ACCEPT,
   })
   const coordinators = (): string[] =>
     h.api.created.flatMap((entry, index) => {

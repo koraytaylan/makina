@@ -1,6 +1,5 @@
 /** A completed plan's STATUS.md summary lines, which the host rewrites so they stop saying what the plan's status marker no longer does. */
 import { readFile, writeFile } from "node:fs/promises"
-import { countOf } from "./countText.ts"
 import {
   planStatusBulletPattern,
   statusHeadingPattern,
@@ -16,8 +15,6 @@ interface CompletionFacts {
   readonly landed: number
   /** The gated tasks left out of the run. */
   readonly skipped: number
-  /** The integration rounds it took. */
-  readonly rounds: number
 }
 
 /**
@@ -25,7 +22,7 @@ interface CompletionFacts {
  * completion; a line the record does not have stays absent, and the Factory runs section keeps the
  * history. Replacer functions keep every value literal.
  */
-function completedSummary(text: string, { landed, skipped, rounds }: CompletionFacts): string {
+function completedSummary(text: string, { landed, skipped }: CompletionFacts): string {
   const { before, heading = "", runs, after } = factoryRunsSections(text)
   let progress = `${landed}/${landed} tasks done`
   if (skipped > 0) {
@@ -35,10 +32,7 @@ function completedSummary(text: string, { landed, skipped, rounds }: CompletionF
     .replace(statusHeadingPattern, (_, title: string) => `${title}${ROLLUP_COMPLETE}`)
     .replace(planStatusBulletPattern, () => `- **Status:** ${ROLLUP_COMPLETE}.`)
     .replace(statusProgressBulletPattern, () => `- **Progress:** ${progress}.`)
-    .replace(
-      statusIntegrationBulletPattern,
-      () => `- **Integration:** accepted after ${countOf(rounds, "round")}.`,
-    )
+    .replace(statusIntegrationBulletPattern, () => "- **Integration:** final plan gates passed.")
   return `${summary}${heading}${runs}${after}`
 }
 

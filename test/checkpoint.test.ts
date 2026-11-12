@@ -22,16 +22,9 @@ import {
 } from "../src/checkpoint.ts"
 import { acquireLock, runLockIsLive } from "../src/checkpointLock.ts"
 import { requestStop } from "../src/checkpointStop.ts"
-import { type Checkpoint, DEVELOPER_FAILURE_STAGES } from "../src/checkpointTypes.ts"
-import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
+import { DEVELOPER_FAILURE_STAGES } from "../src/checkpointTypes.ts"
 import { PERMISSION_MODULUS, PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE } from "../src/fsPath.ts"
-import {
-  baseCheckpoint,
-  COMMIT_OID_LENGTH,
-  NONEXISTENT_PID,
-  OLD_LOCK_TIME,
-  SHA256_OID_LENGTH,
-} from "./checkpointFixtures.ts"
+import { baseCheckpoint, NONEXISTENT_PID, OLD_LOCK_TIME } from "./checkpointFixtures.ts"
 import { scratchDirectories } from "./execution.ts"
 
 const scratch = scratchDirectories("makina-checkpoint-")
@@ -181,77 +174,4 @@ test("failure history and architect ownership persist, while older task checkpoi
   }
   await saveCheckpoint(root, checkpoint)
   expect((await loadCheckpoint(root, checkpoint.slug))?.tasks.a).toEqual(task)
-})
-
-test("integration review progress survives a snapshot round trip", async () => {
-  root = await scratch()
-  const checkpoint = baseCheckpoint(root, {
-    integration: {
-      rounds: 2,
-      stalled: 1,
-      lastFindings: 4,
-      lastDetail: "round 2 rejected 4 findings",
-      sessionRecoveries: 1,
-      reviewRecoveries: 1,
-      reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
-      openFindings: [
-        { title: "open finding", severity: "major", file: "src/a.ts" },
-        { title: "stale record", severity: "major", planRecord: true },
-      ],
-      pendingFix: true,
-    },
-  })
-  await saveCheckpoint(root, checkpoint)
-  expect((await loadCheckpoint(root, "0001-a"))?.integration).toEqual({
-    rounds: 2,
-    stalled: 1,
-    lastFindings: 4,
-    lastDetail: "round 2 rejected 4 findings",
-    sessionRecoveries: 1,
-    reviewRecoveries: 1,
-    reviewedHead: "a".repeat(COMMIT_OID_LENGTH),
-    openFindings: [
-      { title: "open finding", severity: "major", file: "src/a.ts" },
-      { title: "stale record", severity: "major", planRecord: true },
-    ],
-    pendingFix: true,
-  })
-})
-
-test.each<Record<string, unknown>>([
-  { integration: { rounds: -1, stalled: 0 } },
-  { integration: { rounds: 1.5, stalled: 0 } },
-  { integration: { rounds: "1", stalled: 0 } },
-  { integration: { rounds: 1 } },
-  { integration: { rounds: 1, stalled: -1 } },
-  { integration: { rounds: 1, stalled: 0, lastFindings: -1 } },
-  { integration: { rounds: 1, stalled: 0, lastFindings: "4" } },
-  { integration: { rounds: 1, stalled: 0, sessionRecoveries: -1 } },
-  { integration: { rounds: 1, stalled: 0, sessionRecoveries: "2" } },
-  { integration: { rounds: 1, stalled: 0, reviewRecoveries: -1 } },
-  { integration: { rounds: 1, stalled: 0, amendmentAttempts: -1 } },
-  { integration: { rounds: 1, stalled: 0, amendmentAttempts: "0" } },
-  { integration: { rounds: 1, stalled: 0, amendmentAttempts: 0.5 } },
-  { integration: { rounds: 1, stalled: 0, pendingFix: "yes" } },
-  { integration: { rounds: 1, stalled: 0, pendingFix: 1 } },
-  { planApproved: "abc" },
-  { planApproved: "A".repeat(COMMIT_OID_LENGTH) },
-  { planApproved: 1 },
-  { [INVOKING_SESSION_ID_KEY]: "" },
-  { [INVOKING_SESSION_ID_KEY]: 1 },
-  { integration: { rounds: 1, stalled: 0, reviewedHead: "short" } },
-  { integration: { rounds: 1, stalled: 0, reviewedHead: "a".repeat(COMMIT_OID_LENGTH + 1) } },
-  { integration: { rounds: 1, stalled: 0, reviewedHead: "A".repeat(SHA256_OID_LENGTH) } },
-  { integration: { rounds: 1, stalled: 0, reviewedHead: "a".repeat(SHA256_OID_LENGTH + 1) } },
-  { integration: { rounds: 1, stalled: 0, openFindings: [{ title: "x", severity: "high" }] } },
-  { phase: "toString" },
-  { integration: { rounds: 1, stalled: 0, openFindings: [{ severity: "major" }] } },
-  { integration: { rounds: 1, stalled: 0, openFindings: [{ title: "x", planRecord: false }] } },
-  { integration: { rounds: 1, stalled: 0, openFindings: [{ title: "x", planRecord: "true" }] } },
-  { integration: [] },
-])("malformed integration progress is refused: %j", async (invalid) => {
-  root = await scratch()
-  const checkpoint = baseCheckpoint(root, invalid as unknown as Partial<Checkpoint>)
-  await saveCheckpoint(root, checkpoint)
-  await expect(loadCheckpoint(root, "0001-a")).rejects.toThrow("invalid factory checkpoint")
 })

@@ -183,7 +183,7 @@ test("visible progress during a running factory produces only its final main-cha
     1,
   )
   expect(
-    api.notices.some((notice) => String(notice.description).includes("integration review")),
+    api.notices.some((notice) => String(notice.description).includes("Final plan gates")),
   ).toBe(true)
   expect(
     api.notices.some((notice) => String(notice.description).startsWith("Task result done:")),

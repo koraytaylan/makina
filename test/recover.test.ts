@@ -156,25 +156,6 @@ test("recovery is idempotent after a crash before the checkpoint save, without r
   expect((await loadCheckpoint(h.root, SLUG))?.base).toBe(h.published)
 })
 
-test("baseline recovery starts a fresh integration campaign for the repaired contract", async () => {
-  const h = await fixture()
-  h.checkpoint.failureReason = "round 12: protected plan-record change"
-  h.checkpoint.integration = {
-    rounds: 12,
-    stalled: 1,
-    lastFindings: 2,
-    reviewedHead: h.oldHead,
-    openFindings: [{ title: "superseded finding", severity: "major" }],
-  }
-  await saveCheckpoint(h.root, h.checkpoint)
-  await recoverFactoryRun(h.root, "4")
-  const saved = await loadCheckpoint(h.root, SLUG)
-  expect(saved?.base).toBe(h.published)
-  expect(saved?.integration).toBeUndefined()
-  expect(saved?.failureReason).toContain(`baseline recovered at ${h.published}`)
-  expect(saved?.failureReason).toContain("previous failure: round 12: protected plan-record change")
-})
-
 test("the repair tool recovers the invoking session repository and returns explicit failures", async () => {
   const h = await fixture()
   const { context, tools } = pluginRegistry<RepairTool>({

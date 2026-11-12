@@ -35,7 +35,7 @@ export async function dependencyHarness(
   roots.push(root)
   const planDir = join(root, "docs", "plans", "0001-add-math-module")
   await writeDependencyFixture(root, planDir, dependency)
-  const api = new FakeApi({ develop: DEVELOP, review: ACCEPT, integration: ACCEPT })
+  const api = new FakeApi({ develop: DEVELOP, review: ACCEPT })
   const config: FactoryConfig = parseFactoryConfig(
     await Bun.file(join(root, ".makina", "factory.toml")).text(),
   )

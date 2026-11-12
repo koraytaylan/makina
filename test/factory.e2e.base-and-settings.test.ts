@@ -13,7 +13,7 @@ import {
   repoModule,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import { ACCEPT, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -21,7 +21,6 @@ test("a base that moves after the run pins it refuses plan-branch creation befor
   const h = await harness("moved-base-race", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const original = repoModule.branchHead
   const checkpointFile = join(h.root, ".makina", "factory", "0001-add-math-module", "state.json")
@@ -60,7 +59,6 @@ test(
     const h = await harness("tag-shadowed-base", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     // Settle the local-settings migration first so the run adds no base commit.
     await migrateLocalSettings(h.root)
@@ -88,7 +86,6 @@ test("a plan branch forks from the pinned base even if the base branch moves as 
   const h = await harness("pinned-plan-fork", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const gitModule = await import("../src/git.ts")
   const original = gitModule.gitOk
@@ -128,7 +125,6 @@ test("local factory settings are untracked and ignored instead of failing the ru
   const h = await harness("local-settings", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   await writeFile(
     join(h.root, ".makina", "factory.toml"),
@@ -140,36 +136,4 @@ test("local factory settings are untracked and ignored instead of failing the ru
     ".makina/factory.toml",
   )
   expect(await Bun.file(join(h.root, ".makina/factory.toml")).text()).toContain("concurrency = 2")
-})
-
-test("integration-only retries resume landed tasks and completed runs stay closed", async () => {
-  const h = await harness("integration-resume", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    integration: ({ ordinal }) => {
-      let choice12: "ACCEPT" | "REJECT"
-      if (ordinal === 1) {
-        choice12 = "REJECT"
-      } else {
-        choice12 = "ACCEPT"
-      }
-      return verdictReply(choice12)
-    },
-    integrationFix: () => "fixed",
-  })
-  h.config.integrationReviewIterations = 1
-  expect(await h.run()).toStartWith("failed: integration review")
-  expect(await h.run()).toStartWith("completed:")
-  const developed = h.api.prompts.filter((prompt) =>
-    prompt.startsWith("You are the factory developer"),
-  )
-  expect(developed).toHaveLength(2)
-  const completedPlan = await Bun.file(
-    join(h.root, "docs/plans/0001-add-math-module/PLAN.md"),
-  ).text()
-  expect(completedPlan).toContain("status: completed")
-  expect(await h.run()).toContain("already landed")
-  expect(
-    (await sh(h.root, "git worktree list --porcelain | grep -c '^worktree '")).output.trim(),
-  ).toBe("1")
 })

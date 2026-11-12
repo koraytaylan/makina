@@ -1,6 +1,6 @@
 import { afterEach, expect, spyOn, test } from "bun:test"
 import { INVOKING_SESSION_ID_KEY } from "../src/externalKeys.ts"
-import { integrationGateReporter, integrationReviewReporter } from "../src/factoryReporters.ts"
+import { integrationGateReporter } from "../src/factoryReporters.ts"
 import type { FactoryDeps } from "../src/factoryTypes.ts"
 import type { GateProgress } from "../src/gateResult.ts"
 import { type FactoryActivity, readFactoryActivity } from "../src/progress.ts"
@@ -12,11 +12,9 @@ import { scratchDirectories } from "./execution.ts"
 const MILESTONE_INTERVAL_MS = 30_000
 const JUST_INSIDE_INTERVAL_MS = MILESTONE_INTERVAL_MS - 1
 const START_MS = 1_000_000
-const ROUND = 2
 const GATE_TOTAL = 4
 /** The gate reported exactly one full interval after the first milestone. */
 const INTERVAL_DUE_GATE = 3
-const REVIEW_TOTAL = 3
 const SLUG = "0001-reporters"
 const PARENT_SESSION = "invoking-session"
 
@@ -101,7 +99,7 @@ test("gate milestones post on the first report, after the interval and always on
   clock = START_MS
   const { deps, posts } = await fixture()
   const recorder = record()
-  const report = integrationGateReporter(deps, ROUND, START_MS)
+  const report = integrationGateReporter(deps, START_MS)
 
   report(gate(1))
   clock += JUST_INSIDE_INTERVAL_MS
@@ -125,10 +123,9 @@ test("gate milestones post on the first report, after the interval and always on
     INTERVAL_DUE_GATE,
     GATE_TOTAL,
   ])
-  expect(recorder.milestones[0]?.text).toStartWith(`Integration gates 1/${GATE_TOTAL} — gate-1 (`)
+  expect(recorder.milestones[0]?.text).toStartWith(`Plan gates 1/${GATE_TOTAL} — gate-1 (`)
   expect(recorder.milestones[0]?.metadata).toEqual({
     stage: "gate",
-    round: ROUND,
     gate: "gate-1",
     index: 1,
     total: GATE_TOTAL,
@@ -141,61 +138,6 @@ test("gate milestones post on the first report, after the interval and always on
     total: GATE_TOTAL,
     startedAt: START_MS,
   })
-})
-
-test("review milestones relabel batches and post the completed review inside the interval", async () => {
-  clock = START_MS
-  const { deps, posts } = await fixture()
-  const recorder = record()
-  const report = integrationReviewReporter(deps, ROUND, START_MS)
-
-  report({ completed: 0, total: REVIEW_TOTAL, label: "batch" })
-  clock += 1
-  report({ completed: 1, total: REVIEW_TOTAL, label: "batch" })
-  clock += 1
-  report({ completed: REVIEW_TOTAL, total: REVIEW_TOTAL, label: "synthesis tier 1" })
-  await Promise.allSettled(recorder.pending)
-
-  expect(recorder.activities.map((activity) => [activity.label, activity.completed])).toEqual([
-    ["review batch", 0],
-    ["review batch", 1],
-    ["synthesis tier 1", REVIEW_TOTAL],
-  ])
-  expect(recorder.activities.every((activity) => activity.stage === "review")).toBe(true)
-  expect(recorder.milestones.map(({ metadata }) => metadata)).toEqual([
-    { stage: "review", round: ROUND, completed: 0, total: REVIEW_TOTAL },
-    { stage: "review", round: ROUND, completed: REVIEW_TOTAL, total: REVIEW_TOTAL },
-  ])
-  expect(recorder.milestones[0]?.text).toStartWith(
-    `Integration review 0/${REVIEW_TOTAL} review batch · `,
-  )
-  expect(recorder.milestones[1]?.text).toStartWith(
-    `Integration review ${REVIEW_TOTAL}/${REVIEW_TOTAL} synthesis tier 1 · `,
-  )
-  expect(posts).toEqual(recorder.milestones.map(({ text }) => text))
-  expect(await readFactoryActivity(deps.root, SLUG)).toMatchObject({
-    stage: "review",
-    label: "synthesis tier 1",
-    completed: REVIEW_TOTAL,
-  })
-})
-
-test("a non-final review report posts again once the full interval has elapsed", async () => {
-  clock = START_MS
-  const { deps } = await fixture()
-  const recorder = record()
-  const report = integrationReviewReporter(deps, ROUND, START_MS)
-
-  report({ completed: 0, total: REVIEW_TOTAL, label: "batch" })
-  clock += MILESTONE_INTERVAL_MS
-  report({ completed: 1, total: REVIEW_TOTAL, label: "batch" })
-  await Promise.allSettled(recorder.pending)
-
-  expect(recorder.activities).toHaveLength(2)
-  expect(recorder.milestones.map(({ metadata }) => metadata?.completed)).toEqual([0, 1])
-  expect(recorder.milestones[1]?.text).toStartWith(
-    `Integration review 1/${REVIEW_TOTAL} review batch · `,
-  )
 })
 
 test("rejected activity writes and milestone deliveries never interrupt the reported work", async () => {
@@ -220,20 +162,11 @@ test("rejected activity writes and milestone deliveries never interrupt the repo
     () => milestone.mockRestore(),
   )
 
-  const gates = integrationGateReporter(deps, ROUND, START_MS)
-  const review = integrationReviewReporter(deps, ROUND, START_MS)
+  const gates = integrationGateReporter(deps, START_MS)
   expect(() => gates(gate(1))).not.toThrow()
-  expect(() =>
-    review({ completed: REVIEW_TOTAL, total: REVIEW_TOTAL, label: "batch" }),
-  ).not.toThrow()
   const settled = await Promise.allSettled(rejections)
 
-  expect(activity).toHaveBeenCalledTimes(2)
-  expect(milestone).toHaveBeenCalledTimes(2)
-  expect(settled.map((result) => result.status)).toEqual([
-    "rejected",
-    "rejected",
-    "rejected",
-    "rejected",
-  ])
+  expect(activity).toHaveBeenCalledTimes(1)
+  expect(milestone).toHaveBeenCalledTimes(1)
+  expect(settled.map((result) => result.status)).toEqual(["rejected", "rejected"])
 })

@@ -118,22 +118,11 @@ test.each(["main", "abc1234", "-x"])(
   },
 )
 
-test("a SHA-256 integration review head survives a snapshot round trip", async () => {
-  root = await scratch()
-  const checkpoint = baseCheckpoint(root)
-  checkpoint.integration = { rounds: 1, stalled: 0, reviewedHead: "b".repeat(SHA256_OID_LENGTH) }
-  await saveCheckpoint(root, checkpoint)
-  expect((await loadCheckpoint(root, "0001-a"))?.integration?.reviewedHead).toBe(
-    "b".repeat(SHA256_OID_LENGTH),
-  )
-})
-
-test("valid amendment budget, landing OIDs and session IDs survive a snapshot round trip", async () => {
+test("landing OIDs and session IDs survive a snapshot round trip", async () => {
   root = await scratch()
   const checkpoint = baseCheckpoint(root)
   checkpoint.planApproved = "c".repeat(COMMIT_OID_LENGTH)
   checkpoint.invokingSessionID = "invoking"
-  checkpoint.integration = { rounds: 1, stalled: 0, amendmentAttempts: 1 }
   Object.assign(taskState(checkpoint, "a"), {
     landingOid: "d".repeat(SHA256_OID_LENGTH),
     [REVIEWER_SESSION_ID_KEY]: "reviewer",
@@ -143,7 +132,6 @@ test("valid amendment budget, landing OIDs and session IDs survive a snapshot ro
   const loaded = await loadCheckpoint(root, "0001-a")
   expect(loaded?.planApproved).toBe(checkpoint.planApproved)
   expect(loaded?.invokingSessionID).toBe("invoking")
-  expect(loaded?.integration?.amendmentAttempts).toBe(1)
   expect(loaded?.tasks.a).toMatchObject({
     landingOid: "d".repeat(SHA256_OID_LENGTH),
     [REVIEWER_SESSION_ID_KEY]: "reviewer",

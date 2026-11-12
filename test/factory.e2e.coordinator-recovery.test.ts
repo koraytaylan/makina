@@ -30,7 +30,6 @@ test(
         return reply
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     const coordinators = coordinatorsOf(h.api, "0101-add-math-functions")
@@ -69,7 +68,6 @@ test(
         return reply
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const stateDir = join(h.root, ".makina", "factory", "0001-add-math-module")
     const create = h.api.create.bind(h.api)
@@ -113,7 +111,6 @@ test(
     const h = await harness("reviewer-save-failure", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const stateDir = join(h.root, ".makina", "factory", "0001-add-math-module")
     const create = h.api.create.bind(h.api)
@@ -162,7 +159,6 @@ test(
         return reply
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("failed:")
     expect(coordinatorsOf(h.api, "0101-add-math-functions")).toHaveLength(1)

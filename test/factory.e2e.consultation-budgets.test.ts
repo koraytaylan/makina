@@ -30,7 +30,6 @@ test(
       architect: () => VIABLE,
       takeover: ({ prompt }) => devWork(prompt),
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.developerRetries = MAX_CONSULTATIONS + 1
     expect(await h.run()).toStartWith("completed:")
@@ -57,7 +56,6 @@ test(
       architect: () => VIABLE,
       takeover: ({ prompt }) => devWork(prompt),
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.developerRetries = 0
     expect(await h.run()).toStartWith("completed:")
@@ -77,7 +75,6 @@ test(
         throw new Error("no failure, no consultation")
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(consultations(h)).toHaveLength(0)
@@ -105,7 +102,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.agentRetries = 1
     h.config.agentRetryBackoffMs = 1
@@ -139,7 +135,6 @@ test(
           throw new Error("a viable consultation must not reach the architect takeover")
         },
         review: ACCEPT,
-        integration: ACCEPT,
       },
       { drivesStages: true, onTaskStage: (event) => events.push(event) },
     )

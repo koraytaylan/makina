@@ -49,7 +49,6 @@ test("an architect's plan blocker is unblocked by one recorded plan amendment an
       return "Amended the contradictory criterion and recorded why."
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const report = await h.run()
   expect(report).toStartWith("completed:")
@@ -86,7 +85,6 @@ test("a developer's plan-record edit is discarded and reaches the architect inst
       return devWork(prompt)
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
   expect(
@@ -120,7 +118,6 @@ test("an architect's plan-record edit escalates to the one recorded plan amendme
       return "Amended the contradictory criterion and recorded why."
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
   expect(amendments).toBe(1)

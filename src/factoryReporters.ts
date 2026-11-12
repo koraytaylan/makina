@@ -1,13 +1,11 @@
 import { type ActivityInput, factoryActivity, writeRunActivity } from "./factoryActivity.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import type { GateProgress } from "./gateResult.ts"
-import { BATCH_REVIEW_LABEL } from "./integrationLevel.ts"
-import type { IntegrationReviewProgress } from "./integrationReviewTypes.ts"
 import { ignoreRejection } from "./noop.ts"
 import { type FactoryActivity, formatDuration, formatRemaining } from "./progress.ts"
 import { roleMilestone } from "./sessionActivity.ts"
 
-/** Long integration gate sweeps and reviews report progress often enough to look alive without flooding the chat. */
+/** A long final plan gate sweep reports progress often enough to look alive without flooding the chat. */
 const INTEGRATION_MILESTONE_INTERVAL_MS = 30_000
 
 /** One progress report: its activity snapshot, whether it is final, and its chat milestone. */
@@ -48,45 +46,9 @@ function throttledReporter<T>(
   }
 }
 
-/** Publish live review counts and a throttled chat milestone with the current ETA. */
-export function integrationReviewReporter(
-  deps: FactoryDeps,
-  round: number,
-  started: number,
-): (progress: IntegrationReviewProgress) => void {
-  return throttledReporter(deps, (progress: IntegrationReviewProgress) => {
-    let label: string
-    if (progress.label === BATCH_REVIEW_LABEL) {
-      label = "review batch"
-    } else {
-      ;({ label } = progress)
-    }
-    return {
-      activity: {
-        stage: "review",
-        label,
-        completed: progress.completed,
-        total: progress.total,
-        startedAt: started,
-      },
-      final: progress.completed >= progress.total,
-      milestone: (activity, now) => ({
-        text: `Integration review ${progress.completed}/${progress.total} ${label} · ${formatRemaining(activity, now)}.`,
-        metadata: {
-          stage: "review",
-          round,
-          completed: progress.completed,
-          total: progress.total,
-        },
-      }),
-    }
-  })
-}
-
 /** Throttle gate progress to one chat milestone every interval, plus the first and last gate. */
 export function integrationGateReporter(
   deps: FactoryDeps,
-  round: number,
   started: number,
 ): (progress: GateProgress) => void {
   return throttledReporter(deps, (progress: GateProgress) => ({
@@ -99,10 +61,9 @@ export function integrationGateReporter(
     },
     final: progress.index >= progress.total,
     milestone: (activity, now) => ({
-      text: `Integration gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatDuration(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
+      text: `Plan gates ${progress.index}/${progress.total} — ${progress.gate.name} (${formatDuration(now - started)} elapsed · ${formatRemaining(activity, now)}).`,
       metadata: {
         stage: "gate",
-        round,
         gate: progress.gate.name,
         index: progress.index,
         total: progress.total,

@@ -26,7 +26,7 @@ test("parallel task workers serialize shared Git worktree registration", async (
   const h = await harness(
     "serialized-worktrees",
     "true",
-    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    { develop: DEVELOP, review: ACCEPT },
     { independent: true },
   )
   h.config.concurrency = 2
@@ -81,7 +81,6 @@ test("parallel conflicts are replayed and staged by the host without losing task
         await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
         return "Resolved without git writes."
       },
-      integration: ACCEPT,
     },
     { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
   )
@@ -128,7 +127,6 @@ test(
           await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
           return "Resolved without git writes."
         },
-        integration: ACCEPT,
       },
       { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
     )
@@ -179,7 +177,6 @@ test.each(["report", "markers"])(
           await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod and mathops\n")
           return "Resolved both headings; proof passes."
         },
-        integration: ACCEPT,
       },
       { independent: true, configText: 'base_branch = "main"\nconcurrency = 2\n' },
     )

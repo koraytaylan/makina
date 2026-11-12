@@ -1,24 +1,13 @@
 import { expect, spyOn, test } from "bun:test"
-import { readFile, rm, writeFile } from "node:fs/promises"
+import { rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { sh } from "./execution.ts"
 import { lastBaseSubject, PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
-import {
-  AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART,
-  FACTORY_TEST_TIMEOUT_MS,
-  PLAN_RECORD_PATH,
-  registerFactoryE2eHooks,
-} from "./factoryE2eFixtures.ts"
+import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import {
-  criterionFileOf,
-  PROTECTED_CRITERION_REJECT,
-  recordAmendmentAuthorization,
-  seedOwnerAuthorization,
-} from "./factoryE2eProtectedHelpers.ts"
-import { ACCEPT, checkoutOf, DEVELOP, devWork, verdictReply } from "./factoryE2eScripts.ts"
+import { ACCEPT, checkoutOf, DEVELOP, devWork } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -26,7 +15,6 @@ test("a failed activity update after the landed checkpoint never rewrites the la
   const h = await harness("landed-activity-failure", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const progress = await import("../src/progress.ts")
   const original = progress.writeFactoryActivity
@@ -52,7 +40,6 @@ test("failed pre-landing activity updates are logged and never fail an accepted 
   const h = await harness("pre-landing-activity-failure", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const progress = await import("../src/progress.ts")
   const original = progress.writeFactoryActivity
@@ -85,43 +72,6 @@ test("failed pre-landing activity updates are logged and never fail an accepted 
   expect(await lastBaseSubject(h.root)).toStartWith("chore: land plan")
 })
 
-test("an amendment architect that loses every replacement session refunds the escalation for the restarted round", async () => {
-  let amendments = 0
-  const h = await harness("amendment-refunded", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    // The restarted round re-reviews the unchanged head through the final delta closure.
-    integration: ({ ordinal }) => {
-      if (ordinal === 1) {
-        return PROTECTED_CRITERION_REJECT()
-      }
-      return verdictReply("ACCEPT")
-    },
-    finalIntegration: PROTECTED_CRITERION_REJECT,
-    amendment: async ({ prompt }) => {
-      amendments += 1
-      if (amendments <= AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART) {
-        throw new Error("Session.NotFoundError: amendment architect deleted")
-      }
-      const criterion = criterionFileOf(prompt)
-      await writeFile(criterion, `${await readFile(criterion, "utf8")}\nAmended criterion.\n`)
-      await recordAmendmentAuthorization(prompt)
-      return "Applied the recorded amendment."
-    },
-  })
-  await seedOwnerAuthorization(h.root)
-  expect(await h.run()).toStartWith("completed:")
-  expect(amendments).toBe(AMENDMENT_SESSIONS_BEFORE_ROUND_RESTART + 1)
-  expect(h.logs.some((line) => line.includes("the escalation is refunded"))).toBe(true)
-  // The refunded escalation is spent exactly once, by the amendment that was actually judged.
-  expect((await loadCheckpoint(h.root, PLAN_SLUG))?.integration).toMatchObject({
-    amendmentAttempts: 1,
-  })
-  expect(
-    await readFile(join(h.root, PLAN_RECORD_PATH, "tasks", "0101-add-math-functions.md"), "utf8"),
-  ).toContain("Amended criterion.")
-})
-
 test("a task worker that switches its checkout to another branch fails closed before gates, review or landing", async () => {
   const h = await harness("task-switched-branch", "true", {
     develop: async ({ prompt }) => {
@@ -131,7 +81,6 @@ test("a task worker that switches its checkout to another branch fails closed be
       return devWork(prompt)
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const report = await h.run()
   expect(report).toStartWith("failed:")
@@ -167,7 +116,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(

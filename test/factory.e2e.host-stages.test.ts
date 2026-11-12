@@ -47,7 +47,6 @@ test(
     const run = await hostDriven("host-stages", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const { h } = run
     expect(await h.run()).toStartWith("completed:")
@@ -84,7 +83,7 @@ test(
     const h = await harness(
       "host-stages-models",
       "true",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       {
         configText: MODELS_ALL,
         drivesStages: true,
@@ -107,7 +106,7 @@ test(
     const h = await harness(
       "coordinator-stages",
       "true",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       { onTaskStage: (event) => events.push(event) },
     )
     expect(await h.run()).toStartWith("completed:")
@@ -131,7 +130,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const { h } = run
     expect(await h.run()).toStartWith("stopped safely:")
@@ -164,7 +162,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await run.h.run()).toStartWith("completed:")
     const task = await run.taskState()
@@ -188,7 +185,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await run.h.run()).toStartWith("completed:")
     const retry = run.h.api.prompts.find((text) => text.includes("# Failed implementation history"))
@@ -248,7 +244,6 @@ test(
       develop: () => planBlockerReport("Criteria contradict", ["Read the plan"], ["gate A vs B"]),
       takeover: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await run.h.run()).toStartWith("completed:")
     expect(run.stagesOf(FIRST_TASK).slice(0, 2)).toEqual(["develop", "architect"])
@@ -263,7 +258,7 @@ test(
     const h = await harness(
       "host-stages-listener",
       "true",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       {
         drivesStages: true,
         onTaskStage: () => {

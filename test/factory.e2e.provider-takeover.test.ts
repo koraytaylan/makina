@@ -39,7 +39,6 @@ test.each([
     develop: DEVELOP,
     takeover: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const context = h.api.context.bind(h.api)
   const stub = spyOn(h.api, "context").mockImplementation(async (input) => {
@@ -123,7 +122,6 @@ test(
       develop: DEVELOP,
       takeover: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const stub = failFirstDeveloper(h, CONTENT_FILTER_ERROR, 1)
     try {
@@ -155,7 +153,6 @@ test(
       develop: DEVELOP,
       takeover: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.developerRetries = 1
     const stub = failFirstDeveloper(h, CONTENT_FILTER_ERROR, Number.MAX_SAFE_INTEGER)
@@ -186,7 +183,6 @@ test(
       develop: () => failedReport("Needs an architect", ["Read the packet"], ["outside touches"]),
       takeover: ({ prompt }) => shellFreeWork(prompt),
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.developerSteps = STEP_LIMIT
     expect(await h.run()).toStartWith("completed:")
@@ -244,7 +240,6 @@ test(
         expect(prompt).toContain("-> exit 0")
         return verdictReply("ACCEPT")
       },
-      integration: ACCEPT,
     })
     h.config.developerRetries = 0
     expect(await h.run()).toStartWith("completed:")

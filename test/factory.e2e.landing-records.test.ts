@@ -22,7 +22,6 @@ test("a landing commit whose tree differs from the verified head is never record
   const h = await harness("drifted-landing-tree", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const gitModule = await import("../src/git.ts")
   const original = gitModule.gitOk
@@ -50,7 +49,6 @@ test("a failed landed-checkout cleanup cannot split the landing record from the 
   const h = await harness("landing-cleanup-failure", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const gitModule = await import("../src/git.ts")
   const original = gitModule.gitOk
@@ -96,7 +94,6 @@ test("plan landing persists the landed phase before its logged best-effort clean
   const h = await harness("plan-landing-cleanup-failure", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const gitModule = await import("../src/git.ts")
   const original = gitModule.gitOk
@@ -140,7 +137,6 @@ test("a task verdict recovered by the verdict retry is still reported in the mai
       malformed = true
       return "Looks fine to me."
     },
-    integration: ACCEPT,
   })
   // Task-scoped milestones address the coordinator, whose inbox the role API keeps quiet.
   const activityModule = await import("../src/sessionActivity.ts")
@@ -160,37 +156,6 @@ test("a task verdict recovered by the verdict retry is still reported in the mai
   expect(malformed).toBe(true)
   expect(milestones).toContain("Task add-math-functions: ACCEPT (0 findings).")
   expect(milestones).toContain("Task add-negate-function: ACCEPT (0 findings).")
-})
-
-test("an integration verdict recovered by the verdict retry is still reported in the main chat", async () => {
-  let malformed = false
-  const h = await harness("integration-verdict-retry-milestone", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    integration: () => {
-      if (malformed) {
-        return verdictReply("ACCEPT")
-      }
-      malformed = true
-      return "The integration looks fine to me."
-    },
-  })
-  const activityModule = await import("../src/sessionActivity.ts")
-  const original = activityModule.roleMilestone
-  const milestones: string[] = []
-  const spy = spyOn(activityModule, "roleMilestone").mockImplementation(
-    (api, parentId, text, metadata) => {
-      milestones.push(text)
-      return original(api, parentId, text, metadata)
-    },
-  )
-  try {
-    expect(await h.run()).toStartWith("completed:")
-  } finally {
-    spy.mockRestore()
-  }
-  expect(malformed).toBe(true)
-  expect(milestones).toContain("Integration round 1: ACCEPT (0 findings).")
 })
 
 test("failed sessions are stopped and retained while retry budgets reset and the architect keeps the task", async () => {
@@ -217,7 +182,6 @@ test("failed sessions are stopped and retained while retry budgets reset and the
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { configText: MODELS_ALL },
   )

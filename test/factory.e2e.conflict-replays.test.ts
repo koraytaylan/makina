@@ -106,7 +106,6 @@ test(
         await writeFile(join(checkoutOf(prompt), "bun.lock"), "# mathmod resolved\n")
         return "Resolved without git writes."
       },
-      integration: ACCEPT,
     })
     const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
     const gitModule = await import("../src/git.ts")

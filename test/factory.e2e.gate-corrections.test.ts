@@ -31,7 +31,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const report = await h.run()
 
@@ -75,7 +74,6 @@ test(
         return reply
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     // The base has no source tree, so the gate passes there and the task's failure is its own.
     h.config.gates.push({ name: "no-fixme", command: "! grep -rq FIXME src", scope: "task" })
@@ -111,7 +109,6 @@ test(
         return reply
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(h.logs).toContainEqual(
@@ -136,7 +133,6 @@ test(
           return devWork(prompt)
         },
         review: ACCEPT,
-        integration: ACCEPT,
       },
     )
     h.config.gateCorrections = 0

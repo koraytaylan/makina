@@ -14,7 +14,7 @@ import {
   statusModule,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, crashOnLandingSave, DEVELOP, verdictReply } from "./factoryE2eScripts.ts"
+import { ACCEPT, crashOnLandingSave, DEVELOP } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -26,7 +26,6 @@ test(
     const h = await harness("landing-checkpoint-crash", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const crash = crashOnLandingSave(id)
     try {
@@ -74,7 +73,6 @@ test("an attached plan checkout that is not built on the pinned base is refused 
   const h = await harness("stale-attached-plan-checkout", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   await migrateLocalSettings(h.root)
   await writeFile(join(h.root, ".gitignore"), ".makina/factory/\n")
@@ -102,7 +100,6 @@ test("a leftover plan branch without a checkpoint defers the settings migration 
   const h = await harness("settings-leftover-branch", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const base = await revParse(h.root, "main")
   // No checkpoint exists, but a run branch does, so the base must not move before the run.
@@ -126,7 +123,6 @@ test("the local settings migration never commits or rewrites a dirty base checko
   const h = await harness("settings-dirty-base", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const base = await revParse(h.root, "main")
   const ignore = await readFile(join(h.root, ".gitignore"), "utf8").catch(() => undefined)
@@ -145,48 +141,5 @@ test("the local settings migration never commits or rewrites a dirty base checko
   } finally {
     clean.mockRestore()
   }
-  expect(await revParse(h.root, "main")).toBe(base)
-})
-
-test("a failure after a plain integration ACCEPT names the accepted round as the last action", async () => {
-  const h = await harness("accepted-then-dirty-base", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    integration: async () => {
-      // The base checkout gains user work while the integration review runs.
-      await writeFile(join(h.root, "user-work.txt"), "user work\n")
-      return verdictReply("ACCEPT")
-    },
-  })
-  const report = await h.run().catch((error: unknown) => String(error))
-  const checkpoint = await loadCheckpoint(h.root, "0001-add-math-module")
-  const head = checkpoint?.integration?.reviewedHead
-  if (!head) {
-    throw new Error("missing reviewed integration head")
-  }
-  const accepted = `round 1: independent review accepted ${shortOid(head)}`
-  expect(checkpoint?.integration?.lastDetail).toBe(accepted)
-  expect(report).toContain("has uncommitted changes")
-  expect(report).toContain(`; last action: ${accepted}`)
-})
-
-test("a resumed run never moves its base to migrate local settings", async () => {
-  const h = await harness("settings-resume", "true", {
-    develop: DEVELOP,
-    review: ACCEPT,
-    integration: () => verdictReply("REJECT", [{ title: "still open", severity: "major" }]),
-    integrationFix: () => "No edits.",
-  })
-  h.config.integrationReviewIterations = 1
-  expect(await h.run()).toStartWith("failed: integration review")
-  const base = await revParse(h.root, "main")
-  await writeFile(
-    join(h.root, ".makina", "factory.toml"),
-    'base_branch = "main"\nconcurrency = 2\n[[gates]]\nname = "unit"\nscope = "task"\ncommand = "git diff --check"\n',
-  )
-  await gitOk(h.root, ["add", "-f", "--", ".makina/factory.toml"])
-  const report = await h.run()
-  expect(report).toStartWith("failed: integration review")
-  expect(report).not.toContain("cannot resume safely")
   expect(await revParse(h.root, "main")).toBe(base)
 })

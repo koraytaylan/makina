@@ -27,7 +27,6 @@ test("a missing developer operation is resolved by architect takeover with gates
       return devWork(prompt)
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
   expect(
@@ -54,7 +53,6 @@ test("exhausted reviewer delivery escalates to architect and still needs a fresh
         }
         return verdictReply("ACCEPT")
       },
-      integration: ACCEPT,
     },
     { configText: MODELS_ALL },
   )
@@ -86,7 +84,6 @@ test("an unusable review verdict is reviewed again with a fresh reviewer, not se
       }
       return verdictReply("ACCEPT")
     },
-    integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
   // The range the reviewer did not judge was reviewed again by a fresh reviewer.
@@ -107,7 +104,6 @@ test("an exhausted review delivery reaches one architect resolution and a fresh 
       return devWork(prompt)
     },
     review: () => "I considered the implementation but have no verdict",
-    integration: ACCEPT,
   })
   const result = await h.run()
   expect(result).toStartWith("failed:")
@@ -129,7 +125,6 @@ test("terminal provider review failures retain their real cause through architec
     develop: DEVELOP,
     takeover: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const context = h.api.context.bind(h.api)
   const stub = spyOn(h.api, "context").mockImplementation(async (input) => {

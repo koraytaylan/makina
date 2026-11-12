@@ -1,10 +1,6 @@
 /** Shared role packet fixture: one plan, task, finding and the review packets built from them. */
 
-import {
-  integrationBriefPacket,
-  reviewBriefPacket,
-  verdictRetryPacket,
-} from "../src/promptsIntegration.ts"
+import { reviewBriefPacket, verdictRetryPacket } from "../src/promptsIntegration.ts"
 import type { Finding, Plan } from "../src/types.ts"
 import { taskFixture } from "./planFixture.ts"
 
@@ -42,15 +38,6 @@ export const packets = {
     diff: "",
     instructions,
     root: "/repo",
-    toolCalling: "code-mode",
-  }),
-  integration: integrationBriefPacket({
-    plan,
-    worktree: "/repo",
-    base: "base",
-    head: "head",
-    instructions,
-    gatesOutput: "gate 'proof' -> exit 0",
     toolCalling: "code-mode",
   }),
   retry: verdictRetryPacket(),

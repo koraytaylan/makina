@@ -35,7 +35,7 @@ export const PLAIN_ARCHITECTURE =
 /** The baseline preflight an implementation-ready plan declares, matching {@link READY_ARCHITECTURE}. */
 export const READY_PREFLIGHT = 'preflight_checks: [{name: baseline, command: "git diff --check"}]\n'
 
-export const EXPECTED_ROLE_CHILDREN = 4
+export const EXPECTED_ROLE_CHILDREN = 3
 export const AUTO_RESUME_POLLS = 200
 export const AUTO_RESUME_POLL_MS = 25
 /** A lock-wait budget that a still-held lock exhausts within a few milliseconds. */

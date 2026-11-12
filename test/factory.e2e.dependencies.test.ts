@@ -69,7 +69,6 @@ test("preflight refuses dirty work without changing files, index, or history", a
   const h = await harness("dirty", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const before = (await sh(h.root, "git rev-parse HEAD")).output.trim()
   await writeFile(join(h.root, "README.md"), "user's unfinished changes\n")
@@ -87,7 +86,6 @@ test("a squash index that drifts from the plan branch refuses to land and keeps 
   const h = await harness("squash-index-drift", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const gitModule = await import("../src/git.ts")
   const original = gitModule.gitOk
@@ -130,7 +128,6 @@ test("a run attaches its integration checkout to an existing plan branch built o
   const h = await harness("existing-plan-branch", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   // Settle the local-settings migration first, so the pinned base is the branch's own fork point.
   await migrateLocalSettings(h.root)
@@ -146,7 +143,6 @@ test("an existing plan branch that is not built on the pinned base is refused be
   const h = await harness("stale-plan-branch", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   // The base moves on after this leftover branch forked.
   await migrateLocalSettings(h.root)

@@ -53,7 +53,6 @@ test("an amendment that only adds a toolchain leaves the task its contract amend
       return "Amended the contradictory criterion and recorded why."
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
   expect(amendments).toBe(2)
@@ -116,7 +115,6 @@ test("an amendment that conflicts with the task's own record edits adopts the ap
       return "Widened the touches and recorded why."
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   expect(await h.run()).toStartWith("completed:")
   expect(
@@ -164,7 +162,6 @@ test("an amendment the task branch cannot merge outside the plan record adopts t
         return "Amended the negate criterion and recorded why."
       },
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { independent: true, configText: `base_branch = "main"\nconcurrency = 2\n` },
   )

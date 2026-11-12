@@ -15,7 +15,6 @@ test(
     const h = await harness("task-milestones", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     const { api } = h
@@ -45,7 +44,6 @@ test(
       "Task orchestrator: 0102-add-negate-function",
       "Developer: 0102-add-negate-function",
       "Reviewer: 0102-add-negate-function",
-      "Reviewer: integration review — round 1",
     ])
     expect(validRoleTitles([...api.created, ...api.titles])).toBe(true)
     expect(
@@ -75,7 +73,6 @@ test(
     const h = await harness("happy-cleanup", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     await h.run()
     expect((await sh(h.root, "bun run checks/verify-mathmod.ts")).code).toBe(0)
@@ -99,7 +96,6 @@ test(
     const h = await harness("active-task-owners", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(

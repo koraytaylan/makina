@@ -152,33 +152,9 @@ export interface Checkpoint {
   stopReason?: string
   /** Last terminal failure detail, preserved for diagnosis outside the chat report. */
   failureReason?: string
-  /** Integration review effort persisted across interruptions and resumes. */
-  integration?: IntegrationProgress
   /** Tokens spent by integration review, fix and amendment sessions, cumulative across resumes. */
   integrationTokens?: TokenTotals
   /** {@link Checkpoint.integrationTokens} split by the stage that spent them. */
   integrationTokenStages?: TokenStages
   tasks: Record<string, TaskCheckpoint>
-}
-
-/** Review rounds already spent and consecutive rounds without converging findings. */
-export interface IntegrationProgress {
-  rounds: number
-  stalled: number
-  /** Best blocking (blocker or major) finding count from a complete review; a later round must reduce it to count as progress. */
-  lastFindings?: number
-  /** Last review/fix action, so a stop or failure can name what prevented landing. */
-  lastDetail?: string
-  /** Consecutive rounds restarted because a bound role session disappeared. */
-  sessionRecoveries?: number
-  /** Head covered by the last complete independent review; later rounds review only the delta. */
-  reviewedHead?: string
-  /** Findings the current fix pass is resolving; the delta reviewer verifies each one. */
-  openFindings?: Finding[]
-  /** Consecutive review restarts after a round supplied no valid verdict. */
-  reviewRecoveries?: number
-  /** Protected-record amendment escalations already spent; one per run avoids loops. */
-  amendmentAttempts?: number
-  /** A fix committed after a complete review awaits the next complete review's judgment. */
-  pendingFix?: boolean
 }

@@ -6,7 +6,7 @@ import { CROSS_CUTTING_SCOPE_ID } from "../src/taskReviewScopes.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, checkoutOf, verdictReply } from "./factoryE2eScripts.ts"
+import { checkoutOf, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -100,7 +100,6 @@ async function runScopedReview(): Promise<{ h: Awaited<ReturnType<typeof harness
       }
       return verdictReply("REJECT", [scopeFinding(scope)], undefined, scope)
     },
-    integration: ACCEPT,
   })
   return { h, seen }
 }

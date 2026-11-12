@@ -175,14 +175,9 @@ async function recoverLocked(root: string, plan: Plan, options: RecoveryOptions)
   for (const [id, landingOid] of adopted) {
     checkpoint.tasks[id] = { ...checkpoint.tasks[id], stage: "done", landingOid }
   }
-  if (baseMoved) {
-    // A repaired baseline is a new approved contract: the previous integration
-    // campaign's rounds and findings cannot judge it, so start a complete review.
-    checkpoint.integration = undefined
-    // Keep the cause named: the run is still failed until resumed, now on a recovered base.
-    if (checkpoint.failureReason) {
-      checkpoint.failureReason = `baseline recovered at ${base} (backup ${backup}); previous failure: ${checkpoint.failureReason}`
-    }
+  // Keep the cause named: the run is still failed until resumed, now on a recovered base.
+  if (baseMoved && checkpoint.failureReason) {
+    checkpoint.failureReason = `baseline recovered at ${base} (backup ${backup}); previous failure: ${checkpoint.failureReason}`
   }
   checkpoint.base = base
   await saveCheckpoint(root, checkpoint)

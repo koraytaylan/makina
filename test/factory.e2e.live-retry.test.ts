@@ -50,7 +50,6 @@ test.each(DRIVES)(
           return devWork(prompt)
         },
         review: ACCEPT,
-        integration: ACCEPT,
       },
       { independent: true, drivesStages },
     )

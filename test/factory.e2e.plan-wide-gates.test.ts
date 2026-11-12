@@ -1,6 +1,4 @@
 import { expect, spyOn, test } from "bun:test"
-import { writeFile } from "node:fs/promises"
-import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { runGates } from "../src/gates.ts"
 import { noop } from "../src/noop.ts"
@@ -10,7 +8,6 @@ import {
   FACTORY_TEST_TIMEOUT_MS,
   HOURS_LONG_PROOF_MS,
   IMPLEMENTING_ARCHITECT_RULES,
-  INTEGRATION_REVIEWER_RULES,
   REQUIRED_DELEGATE,
   registerFactoryE2eHooks,
 } from "./factoryE2eFixtures.ts"
@@ -32,23 +29,12 @@ const REVIEW_ONCE = ({ ordinal }: { ordinal: number }) =>
     ? verdictReply("REJECT", [{ title: "add task comment", fix: "Add a comment" }])
     : verdictReply("ACCEPT")
 
-/** An integration reviewer that rejects once, then accepts. */
-const INTEGRATION_ONCE = ({ ordinal }: { ordinal: number }) =>
-  ordinal === 1
-    ? verdictReply("REJECT", [{ title: "clarify README", fix: "Clarify the README" }])
-    : verdictReply("ACCEPT")
-
 test(
-  "a repo-wide gate judges the plan branch at integration, never a task's worktree",
+  "a repo-wide gate judges the plan branch once at the end, never a task's worktree",
   async () => {
     const h = await harness("integration-only-gates", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: REVIEW_ONCE,
-      integration: INTEGRATION_ONCE,
-      integrationFix: async ({ prompt }) => {
-        await writeFile(join(checkoutOf(prompt), "README.md"), "# Verified math module\n")
-        return "Clarified the README without changing proof inputs."
-      },
     })
     h.config.gates.push({
       name: "heavy",
@@ -70,24 +56,18 @@ test(
     for (const prompt of developers) {
       expect(prompt).not.toContain('"name":"heavy"')
     }
-    const integration = h.logs.findIndex((line) => line.includes("starting integration gates"))
-    expect(integration).toBeGreaterThan(-1)
-    const integrationLogs = h.logs.slice(integration)
-    // Task proofs belong to their own checkouts; the integration proves once and reuses it.
-    expect(integrationLogs.filter((line) => line.includes("gate 'heavy': started"))).toHaveLength(1)
-    expect(integrationLogs).toContainEqual(
-      expect.stringContaining("gate 'heavy': reused host proof"),
-    )
+    const finalGates = h.logs.findIndex((line) => line.includes("final plan gates"))
+    expect(finalGates).toBeGreaterThan(-1)
+    // The repo-wide gate runs once, on the combined plan tree, after every task landed.
+    expect(
+      h.logs.slice(finalGates).filter((line) => line.includes("gate 'heavy': started")),
+    ).toHaveLength(1)
     expect(
       h.api.created.some((role) => String(role.title).startsWith("Reviewer: integration review")),
-    ).toBe(true)
+    ).toBe(false)
     for (const role of h.api.created) {
       const title = String(role.title)
-      if (title.startsWith("Reviewer: integration review")) {
-        // Integration reviewers verify like architects but may never edit, delegate or start
-        // lifecycle runs, and reach nothing outside their checkout but OpenCode's saved tool outputs.
-        expect(role.permissions).toEqual(INTEGRATION_REVIEWER_RULES)
-      } else if (title.startsWith("Architect:")) {
+      if (title.startsWith("Architect:")) {
         expect(role.permissions).toEqual(IMPLEMENTING_ARCHITECT_RULES)
       } else {
         expect(role.permissions).toContainEqual({
@@ -109,7 +89,6 @@ test(
     const h = await harness("plan-tier-named-in-evidence", "bun run checks/verify-mathmod.ts", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.gates.push({ name: "heavy", command: "bun run checks/verify-mathops.ts" })
     expect(await h.run()).toStartWith("completed:")
@@ -140,7 +119,6 @@ test(
         return report
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.gates.push({ name: "heavy", command: "bun run checks/verify-mathmod.ts # repo-wide" })
     expect(await h.run()).toStartWith("completed:")

@@ -5,13 +5,9 @@ import {
   developerFailurePacket,
   gateCorrectionPacket,
 } from "../src/prompts.ts"
-import {
-  integrationFixPacket,
-  resolveConflictPacket,
-  reviewBriefPacket,
-} from "../src/promptsIntegration.ts"
+import { resolveConflictPacket, reviewBriefPacket } from "../src/promptsIntegration.ts"
 import { repairPacket } from "../src/promptsRepair.ts"
-import { finding, input, instructions, packets, plan, task } from "./promptsFixture.ts"
+import { input, instructions, packets, plan, task } from "./promptsFixture.ts"
 
 /** The generic frozen-record reference, rooted at the review root or the task worktree. */
 const FROZEN_RECORDS_LINE =
@@ -133,9 +129,6 @@ test("a host that drives its own stages names no coordinator as the reader of a 
 
 describe("role execution authority", () => {
   test("only shell-capable architects are told to preserve variables in their own commands", () => {
-    expect(packets.integration).toContain(
-      "preserve these variables in every command and subprocess",
-    )
     for (const packet of [packets.task, developBriefPacket(input)]) {
       expect(packet).not.toContain("preserve these variables in every command and subprocess")
       expect(packet).toContain("for its own check execution")
@@ -181,7 +174,6 @@ test("every factory role packet asks for batched independent lookups, and repair
     developBriefPacket(input),
     architectTakeoverPacket(input),
     packets.task,
-    packets.integration,
     repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" }),
   ]
   for (const packet of roles) {
@@ -200,7 +192,6 @@ test("every Code Mode role packet tells the model to call tools at the top level
     developBriefPacket(input),
     architectTakeoverPacket(input),
     packets.task,
-    packets.integration,
     repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" }),
   ]
   for (const packet of roles) {
@@ -232,7 +223,6 @@ test("every factory role packet states its checkout-only scope once", () => {
     developBriefPacket(input),
     architectTakeoverPacket(input),
     packets.task,
-    packets.integration,
     repairPacket({ root: "/repo", instructions: "", toolCalling: "code-mode" }),
   ]
   for (const packet of roles) {
@@ -298,9 +288,6 @@ test("direct-host packets name the core tools they call (verify, repair, impleme
     toolCalling: "direct",
   })
   expect(review).toContain("request named verify checks only")
-  expect(integrationFixPacket([finding], 1, "/repo", "direct")).toContain(
-    "run the proof through verify",
-  )
   const repair = repairPacket({ root: "/repo", instructions: "", toolCalling: "direct" })
   expect(repair).toContain("use repair with the named plan to recover the saved baseline")
   expect(repair).toContain("use validate_plan for an executable-format plan")

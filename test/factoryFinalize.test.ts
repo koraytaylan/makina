@@ -5,7 +5,7 @@ import { CHECKPOINT_FILE, planBranchName, slugDir } from "../src/checkpoint.ts"
 import type { Checkpoint } from "../src/checkpointTypes.ts"
 import { IMPLEMENT_COMMAND_NAME, STOP_PLAN_COMMAND_TEXT } from "../src/commandText.ts"
 import { finalizeFactoryRun } from "../src/factoryFinalize.ts"
-import { lastIntegrationAction, manualResumeAdvice } from "../src/factoryReport.ts"
+import { manualResumeAdvice } from "../src/factoryReport.ts"
 import type { FactoryDeps, FactoryExecutionState } from "../src/factoryTypes.ts"
 import { noop } from "../src/noop.ts"
 import type { Plan, Task } from "../src/types.ts"
@@ -160,7 +160,7 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
     } as unknown as FactoryExecutionState
     const report = await finalizeFactoryRun(deps, state)
     expect(report).toBe(
-      `stopped safely before integration review; reason: ${cause}; the plan is not landed and every task stays landed; the plan branch ${planBranch} is preserved; ${MANUAL_RESUME_ADVICE[toolCalling]}`,
+      `stopped safely before the final plan gates; reason: ${cause}; the plan is not landed and every task stays landed; the plan branch ${planBranch} is preserved; ${MANUAL_RESUME_ADVICE[toolCalling]}`,
     )
     expect(checkpoint.phase).toBe("stopped")
     expect(checkpoint.stopReason).toBe(cause)
@@ -168,22 +168,6 @@ for (const toolCalling of ["code-mode", "direct"] as const) {
     expect(saved).toMatchObject({ phase: "stopped", stopReason: cause })
   })
 }
-
-test("the last integration action is omitted only when the reported detail already names it", () => {
-  const checkpoint = {
-    integration: { rounds: 2, stalled: 0, lastDetail: "round 2: gate failed" },
-  } as unknown as Checkpoint
-  expect(lastIntegrationAction(checkpoint)).toBe("; last action: round 2: gate failed")
-  expect(lastIntegrationAction(checkpoint, "round 2: gate failed")).toBe("")
-  expect(
-    lastIntegrationAction(checkpoint, "round 2: gate failed; no valid independent verdict"),
-  ).toBe("")
-  // A budget failure keeps naming its distinct last action.
-  expect(lastIntegrationAction(checkpoint, "reached the 8-round integration ceiling")).toBe(
-    "; last action: round 2: gate failed",
-  )
-  expect(lastIntegrationAction({ tasks: {} } as unknown as Checkpoint, "anything")).toBe("")
-})
 
 test("manual resume advice names the implement step each host calls", () => {
   expect(manualResumeAdvice("code-mode", "0001-add-math-module")).toBe(

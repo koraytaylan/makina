@@ -22,7 +22,7 @@ test(
     const h = await harness(
       "models",
       "bun run checks/verify-mathmod.ts",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       { configText: MODELS_ALL },
     )
     const report = await h.run()
@@ -43,10 +43,6 @@ test(
     ])
     expect(modelsFor("Reviewer:")).toEqual([
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
-      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
-      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
-    ])
-    expect(modelsFor("Reviewer: integration review")).toEqual([
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
     ])
     expect(modelsFor("Architect:")).toEqual([])
@@ -90,7 +86,7 @@ test(
     const h = await harness(
       "partial-models",
       "bun run checks/verify-mathmod.ts",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       { configText: MODELS_REVIEWER_ONLY },
     )
     const report = await h.run()
@@ -102,7 +98,6 @@ test(
         .filter((entry) => String(entry.title).startsWith("Reviewer:"))
         .map((entry) => entry.model),
     ).toEqual([
-      { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
       { [PROVIDER_ID_KEY]: "test", id: "rev-model" },
     ])
@@ -125,7 +120,7 @@ test(
     const h = await harness(
       "missing-model",
       "bun run checks/verify-mathmod.ts",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       {
         configText: MODELS_REVIEWER_ONLY,
         modelExists: (model) => {

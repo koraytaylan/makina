@@ -4,14 +4,9 @@ import { dirname, join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { gitOk } from "../src/git.ts"
 import { sh } from "./execution.ts"
-import { boundedReceipt } from "./factoryE2eBoundedReview.ts"
 import type { FakeApi } from "./factoryE2eFakeApi.ts"
 import type { ScriptHandler } from "./factoryE2eFakeSession.ts"
-import {
-  AUTHORIZATION_PATH,
-  BOUNDED_REVIEW_PREFIX,
-  PLAN_RECORD_PATH,
-} from "./factoryE2eFixtures.ts"
+import { AUTHORIZATION_PATH, PLAN_RECORD_PATH } from "./factoryE2eFixtures.ts"
 import { devWork, verdictReply } from "./factoryE2eScripts.ts"
 
 /** Make every turn of the sessions `failing` selects end in a permanent provider rejection. */
@@ -32,42 +27,6 @@ export function injectPermanentFailure(api: FakeApi, failing: (sessionId: string
     }
     return messages
   })
-}
-
-/**
- * Two concurrent batch reviews: the first answers only once the second is in
- * flight, and the second stays in flight until the host interrupts its session.
- */
-export function siblingBatchScript() {
-  const state = {
-    failing: undefined as string | undefined,
-    sibling: undefined as string | undefined,
-    running: false,
-    interruptedWhileRunning: false,
-  }
-  const started = Promise.withResolvers<void>()
-  const released = Promise.withResolvers<void>()
-  const handler: ScriptHandler = async ({ prompt }) => {
-    if (!prompt.startsWith(BOUNDED_REVIEW_PREFIX)) {
-      return verdictReply("REJECT", [{ title: "missing collateral", severity: "major" }])
-    }
-    if (state.failing === undefined) {
-      state.failing = prompt
-      await started.promise
-      return boundedReceipt(prompt)
-    }
-    state.sibling = prompt
-    state.running = true
-    started.resolve()
-    await released.promise
-    state.running = false
-    return boundedReceipt(prompt)
-  }
-  const interrupted = () => {
-    state.interruptedWhileRunning ||= state.running
-    released.resolve()
-  }
-  return { state, handler, interrupted, release: () => released.resolve() }
 }
 
 /** Commit the plan owner's authorization record into the approved plan revision. */

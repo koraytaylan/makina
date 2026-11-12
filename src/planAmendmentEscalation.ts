@@ -2,13 +2,12 @@
 import { isDeepStrictEqual } from "node:util"
 import { type CheckoutState, restoreCheckout } from "./checkoutSnapshot.ts"
 import { saveCheckpoint } from "./checkpoint.ts"
-import type { Checkpoint, IntegrationProgress, TaskCheckpoint } from "./checkpointTypes.ts"
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { errorMessage } from "./errorMessage.ts"
 import { IntegrationReviewStoppedError, runStopRequested } from "./factoryStop.ts"
 import type { FactoryDeps } from "./factoryTypes.ts"
 import { shortOid } from "./git.ts"
 import { readFrontmatter } from "./planFrontmatter.ts"
-import { roleMilestone } from "./sessionActivity.ts"
 import { isSessionLostError } from "./sessionFailure.ts"
 import type { Plan } from "./types.ts"
 
@@ -70,40 +69,13 @@ interface AmendmentRequest {
   readable?: readonly string[]
 }
 
-/** The integration checkout one escalation amends and its clean pre-escalation state. */
+/** The integration checkout one amendment amends and its clean pre-amendment state. */
 interface AmendmentScope {
   deps: FactoryDeps
   checkpoint: Checkpoint
   integrationWorktree: string
   before: CheckoutState
 }
-/**
- * Spend one of the campaign's amendment escalations and announce it; the in-flight action
- * is persisted first so a thrown amendment failure still names it.
- */
-async function recordAmendmentEscalation(
-  options: {
-    deps: FactoryDeps
-    checkpoint: Checkpoint
-    round: number
-    progress: IntegrationProgress
-  },
-  title: string,
-): Promise<void> {
-  const { deps, checkpoint, round, progress } = options
-  const escalation = `round ${round}: review requires a protected plan-record change (${title}); escalating one plan amendment to the architect`
-  progress.amendmentAttempts = (progress.amendmentAttempts ?? 0) + 1
-  progress.lastDetail = escalation
-  await saveCheckpoint(deps.root, checkpoint)
-  deps.log(escalation)
-  await roleMilestone(deps.api, deps.invokingSessionID, escalation, {
-    stage: "review",
-    round,
-    protectedRecord: true,
-    amendment: true,
-  })
-}
-
 /**
  * A host boundary violation by the amendment architect that the host could not
  * undo; it always keeps the escalation spent.
@@ -164,7 +136,6 @@ export type { AmendmentRequest, AmendmentScope, PlanAmendmentResult }
 export {
   MAX_TOOLCHAIN_AMENDMENTS,
   PlanAmendmentBoundaryError,
-  recordAmendmentEscalation,
   refundInterruptedEscalation,
   refundToolchainAmendment,
 }

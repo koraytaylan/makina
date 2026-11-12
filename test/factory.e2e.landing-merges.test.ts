@@ -27,7 +27,6 @@ test("repeated landing conflicts exhaust the persisted merge budget and fail clo
   const h = await harness("merge-budget", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const landing = await simulateLandingConflicts(h.root)
   try {
@@ -49,7 +48,6 @@ test(
     const h = await harness("merge-budget-resume", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const landing = await simulateLandingConflicts(h.root, {
       onPlanMerge: async (count) => {
@@ -82,7 +80,6 @@ test("a replay merge Git refuses without conflicts fails closed instead of spawn
   const h = await harness("replay-refused", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const integration = join(h.root, INTEGRATION_WORKTREE_PATH)
   const landing = await simulateLandingConflicts(h.root, {
@@ -115,7 +112,6 @@ test("a landing merge a hook refuses to commit leaves no merge state in the plan
   const h = await harness("landing-hook-refused", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   // A repository-local hooks directory whose pre-merge-commit hook rejects every merge commit.
   const hooks = join(h.root, ".git", "makina-test-hooks")
@@ -148,7 +144,6 @@ test.each([
     const h = await harness(`rewriting-${checkout}-hook-${strategy}`, "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.landStrategy = strategy
     // A formatter-style hook that rewrites an implementation file and stages it into the one
@@ -188,7 +183,6 @@ test.each([
     const h = await harness(`refused-base-landing-${strategy}`, "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     h.config.landStrategy = strategy
     const gitModule = await import("../src/git.ts")

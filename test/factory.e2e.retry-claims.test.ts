@@ -1,8 +1,6 @@
 import { expect, test } from "bun:test"
-import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { requestStop } from "../src/checkpointStop.ts"
-import { pathPresent } from "../src/fsPath.ts"
 import { STOP_POLL_INTERVAL_MS } from "../src/runControl.ts"
 import { sh } from "./execution.ts"
 import { dependencyHarness } from "./factoryE2eDependencyHelpers.ts"
@@ -15,7 +13,7 @@ import {
   sleep,
 } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, DEVELOP, devWork, verdictReply } from "./factoryE2eScripts.ts"
+import { ACCEPT, devWork } from "./factoryE2eScripts.ts"
 
 /** The packet heading of the fixture plan's second task, which depends on the first. */
 const DEPENDENT_TASK_HEADING = "# Task 0102-add-negate-function"
@@ -42,7 +40,6 @@ test("retrying a failed task whose branch packet is already in progress claims i
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { configText: MODELS_ALL },
   )
@@ -80,7 +77,6 @@ test("safe stops preserve landed tasks and resume the remaining work", async () 
       return reply
     },
     review: ACCEPT,
-    integration: ACCEPT,
   })
   control.root = h.root
   expect(await h.run()).toStartWith("stopped safely:")
@@ -103,40 +99,12 @@ test("idle workers remain available when a dependency unlocks parallel tasks", a
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { fanout: true, configText: MODELS_ALL.replace("concurrency = 1", "concurrency = 2") },
   )
   expect(await h.run()).toStartWith("completed:")
   expect(h.api.maxConcurrentTaskActors).toBeGreaterThanOrEqual(2)
   expect((await sh(h.root, "bun run checks/verify-other.ts")).code).toBe(0)
-})
-
-test("integration fixer failures clean up the session and persist a failed phase", async () => {
-  const h = await harness(
-    "integration-fixer-error",
-    "true",
-    {
-      develop: DEVELOP,
-      review: ACCEPT,
-      integration: () => verdictReply("REJECT"),
-      integrationFix: () => {
-        throw new Error("fixer unavailable")
-      },
-    },
-    { configText: MODELS_ALL },
-  )
-  h.config.agentRetries = 1
-  h.config.agentRetryBackoffMs = 1
-  await expect(h.run()).rejects.toThrow("fixer unavailable")
-  expect(h.api.interrupted).toHaveLength(h.api.created.length)
-  const state = await Bun.file(
-    join(h.root, ".makina/factory/0001-add-math-module/state.json"),
-  ).json()
-  expect(state.phase).toBe("failed")
-  expect(await pathPresent(join(h.root, ".makina/factory/0001-add-math-module/run.lock"))).toBe(
-    false,
-  )
 })
 
 test(

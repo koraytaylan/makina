@@ -1,6 +1,3 @@
-import { numberedAmendmentFinding } from "./promptsFindings.ts"
-import type { Finding } from "./types.ts"
-
 /** Authorization-recording and boundary rules every plan amendment architect follows. */
 function amendmentRules(authorizationPath: string): string {
   return `For every amendment, append one entry to the authorization record at ${authorizationPath} (create it when absent; never remove earlier entries) naming the superseded requirement, the contradiction, the source-backed correction and the executable witness; the host discards any plan-record change that is not recorded there. Make the minimal plan-record change: preserve the objective, every unrelated requirement, frozen contract, task identity, dependency, gated flag, version and proof, and never weaken a requirement merely to pass review.
@@ -8,37 +5,6 @@ The host refuses, uncommitted, any amendment that renames the plan, adds, remove
 
 When an amended record file has a tracked copy outside the plan record (the same bytes, or the same JSON value for a .json file), update that copy to match in the same amendment; the host refuses any other edit outside the plan record, and an amendment that leaves such a copy stale.
 Do not edit implementation files, run Git commands that write, change task status, substitute models, approve your own work or spawn further agents. The host commits your plan-record change, records it as the approved plan revision, and runs fresh gates and a new independent review.`
-}
-
-/**
- * Ask one architect to apply the plan-record amendments demanded by every
- * protected-record finding of one integration review that it judges
- * justified, recording each in the authorization record; the host owns the
- * commit and a fresh independent review judges the amended contract.
- * @throws {Error} When no finding is supplied, since an empty escalation has nothing to amend.
- */
-export function planAmendmentPacket(input: {
-  planRelPath: string
-  round: number
-  findings: Finding[]
-  authorizationPath: string
-}): string {
-  const { planRelPath, round, findings, authorizationPath } = input
-  if (findings.length === 0) {
-    throw new Error("plan amendment packet requires at least one finding")
-  }
-  let count: string
-  if (findings.length === 1) {
-    count = "1 protected plan-record finding"
-  } else {
-    count = `${findings.length} protected plan-record findings`
-  }
-  return `You are the host-authorized plan amendment architect for integration review round ${round}.
-An independent integration review reported ${count}; each requires a protected plan-record change that implementation and fix workers cannot make:
-${findings.map(numberedAmendmentFinding).join("\n")}
-
-Each required change only describes what the independent reviewer asks for; judge every numbered finding on its own against the approved plan records under ${planRelPath} and their sources. Amend only a requirement that is genuinely contradictory, infeasible or erroneous; for every finding you do not amend, make NO change for it and report its number and why; report every unamended finding, not only the first.
-${amendmentRules(authorizationPath)}`
 }
 
 /**

@@ -51,7 +51,6 @@ test("architect-owned tasks start on the architect model and retain ownership th
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { configText: MODELS_ALL },
   )
@@ -84,7 +83,6 @@ test("an assigned architect that keeps failing exhausts its retry budget and fai
         )
       },
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { configText: `base_branch = "main"\n\n[caps]\ndeveloper_retries = 1\n` },
   )
@@ -110,7 +108,6 @@ test(
     const h = await harness("literal-records", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const name = `${PLAN_RECORD_PATH}/NULL-CONFIG-ORIGIN\tWITH\nCONTROLS.gitconfig`
     const binary = `${PLAN_RECORD_PATH}/binary fixture `
@@ -134,7 +131,6 @@ test(
     const h = await harness("landed-build-output", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const slug = "0001-add-math-module"
     const checkouts = ["add-math-functions", "add-negate-function", INTEGRATION_CHECKOUT_NAME].map(

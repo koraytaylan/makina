@@ -6,7 +6,7 @@ import {
   planAuthorizationPath,
 } from "./planPaths.ts"
 import type { InstructionFiles } from "./promptsInstructions.ts"
-import type { Finding, Gate, Plan, Task, ToolCalling } from "./types.ts"
+import type { Gate, Plan, Task, ToolCalling } from "./types.ts"
 
 /** Approved task material and checkout context shared by developer prompt variants. */
 export interface PacketInput {
@@ -34,25 +34,6 @@ export interface ReviewPacketInput {
   instructions: InstructionFiles
   /** The task checkout the reviewer inspects. */
   root: string
-  /** How the host's model calls the core tools, which names each tool in the packet. */
-  toolCalling: ToolCalling
-}
-
-/** Integration-review material shared by integration reviewer prompt variants. */
-export interface IntegrationPacketInput {
-  plan: Plan
-  /** The plan-branch checkout under review. */
-  worktree: string
-  base: string
-  head: string
-  instructions: InstructionFiles
-  gatesOutput: string
-  /** Attached diff; absent means the reviewer inspects base..head with read-only Git. */
-  diff?: string
-  /** Bounded review scope; absent means the complete approved range. */
-  scopeNote?: string
-  /** Open findings from the prior review that this range must resolve. */
-  previousFindings?: Finding[]
   /** How the host's model calls the core tools, which names each tool in the packet. */
   toolCalling: ToolCalling
 }

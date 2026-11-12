@@ -6,7 +6,6 @@ import { publishProgress } from "./factoryActivity.ts"
 import { assertOwnedBranchCheckout, branchLabel } from "./factoryContext.ts"
 import { migrateLocalSettings } from "./factoryLocalSettings.ts"
 import { assertLandedTree, mergePlan } from "./factoryMerge.ts"
-import { followUpReport } from "./factoryReport.ts"
 import type { FactoryDeps, FactoryExecutionState, IntegrationAcceptance } from "./factoryTypes.ts"
 import { gitOk, shortOid } from "./git.ts"
 import { branchHead, currentBranch, revParse } from "./gitRepository.ts"
@@ -144,7 +143,7 @@ async function landCompletedPlan(
   } else {
     choice = ""
   }
-  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, integration review closed after ${integration.rounds} round(s), landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})${followUpReport(integration.followUps, plan)}`
+  return `completed: plan ${plan.slug} — ${runnable.length}/${runnable.length} task(s) landed${choice}, final plan gates passed, landed on ${config.baseBranch} as ${shortOid(landed)} (${config.landStrategy})`
 }
 
 /**

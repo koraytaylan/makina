@@ -21,7 +21,6 @@ test("an unset role without a selected parent model refuses before Git writes or
   const h = await harness("no-selection", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   h.api.parentModel = undefined
   const before = (await sh(h.root, "git rev-parse HEAD")).output
@@ -35,7 +34,7 @@ test("a task id naming the integration checkout is refused before any Git write 
   const h = await harness(
     "reserved-task-id",
     "true",
-    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    { develop: DEVELOP, review: ACCEPT },
     {
       editPlan: (plan) => {
         const [first] = plan.tasks
@@ -62,7 +61,6 @@ test(
     const h = await harness("stray-task-checkout", "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     await writeFile(join(h.root, ".gitignore"), ".makina/factory/\n")
     await sh(h.root, "git add .gitignore && git commit -qm 'chore: ignore factory state'")
@@ -91,7 +89,6 @@ test("an integration checkout path on another branch refuses the run before any 
   const h = await harness("stray-integration-checkout", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   await writeFile(join(h.root, ".gitignore"), ".makina/factory/\n")
   await sh(h.root, "git add .gitignore && git commit -qm 'chore: ignore factory state'")
@@ -131,7 +128,6 @@ for (const [field, value, refusal] of [
     const h = await harness(`checkpoint-${field}`, "true", {
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     })
     const slug = "0001-add-math-module"
     // Every ownership field matches this run except the one under test.

@@ -47,7 +47,7 @@ export const FACTORY_TEST_TIMEOUT_MS = 180_000
 /** How long a sibling review may stay in flight after a batch failure before the test gives up. */
 export const SIBLING_ABORT_DEADLINE_MS = 10_000
 
-export const EXPECTED_SESSION_OPERATIONS = 7
+export const EXPECTED_SESSION_OPERATIONS = 6
 
 export const REQUIRED_DELEGATE = /# Required delegate\n(developer|reviewer)/u
 

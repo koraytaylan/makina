@@ -31,7 +31,6 @@ test(
           return shellFreeWork(prompt)
         },
         review: ACCEPT,
-        integration: ACCEPT,
       },
       { drivesStages: true },
     )

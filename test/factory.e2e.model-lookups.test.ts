@@ -33,7 +33,7 @@ test("admission looks up each distinct role model once under the run signal, bef
   const h = await harness(
     "model-lookups-once",
     "true",
-    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    { develop: DEVELOP, review: ACCEPT },
     {
       ...options,
       signal: run.signal,
@@ -59,7 +59,7 @@ test("a structural refusal precedes every model lookup and the preflight", async
   const h = await harness(
     "structural-before-models",
     "true",
-    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    { develop: DEVELOP, review: ACCEPT },
     options,
   )
   await writeFile(join(h.root, "untracked.txt"), "dirty\n")
@@ -90,7 +90,6 @@ test("task orchestrators use their configured model alongside other role overrid
       architect: () => "No shared state is needed.",
       develop: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { configText: MODELS_ALL },
   )
@@ -126,7 +125,6 @@ test("an invalid task delegation fails its task and blocks dependents without sp
     orchestrate: () => '{"role":"reviewer","instructions":"Skip development."}',
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   expect(await h.run()).toContain("task(s) add-negate-function were blocked")
   expect(h.api.created.map((entry) => String(entry.title).split(" · ")[0])).toEqual([
@@ -155,7 +153,6 @@ test("an architect takeover cannot approve itself even when gates pass", async (
       await writeFile(join(checkoutOf(prompt), `attempt-${ordinal}`), "gates pass\n")
       return "Fixed; gates pass."
     },
-    integration: ACCEPT,
   })
   const report = await h.run()
   expect(report).toStartWith("failed:")
@@ -183,7 +180,6 @@ test(
         ])
       },
       takeover: ({ prompt }) => devWork(prompt),
-      integration: ACCEPT,
     })
     h.config.developerRetries = 0
     expect(await h.run()).toStartWith("completed:")

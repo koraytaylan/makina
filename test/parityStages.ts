@@ -26,7 +26,7 @@ const ORCHESTRATOR_MODEL = "test/orchestrator-model"
 const COORDINATOR_TITLE = "Task orchestrator"
 
 /** A run of the factory fixture that every role accepts. */
-const ACCEPTING_SCRIPT = { develop: DEVELOP, review: ACCEPT, integration: ACCEPT }
+const ACCEPTING_SCRIPT = { develop: DEVELOP, review: ACCEPT }
 
 /**
  * The outcome of a host's stage drive over the fixture: its coordinators, its admission's model line,

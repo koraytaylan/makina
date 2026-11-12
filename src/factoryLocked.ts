@@ -6,7 +6,7 @@ import { INTERRUPTED_BEFORE_START } from "./factoryAdmission.ts"
 import { initializeCheckpoint } from "./factoryCheckpoint.ts"
 import { repairFactoryPlanRecord } from "./factoryContext.ts"
 import { finalizeFactoryRun } from "./factoryFinalize.ts"
-import { lastIntegrationAction, stoppedReport } from "./factoryReport.ts"
+import { stoppedReport } from "./factoryReport.ts"
 import {
   concurrentFailure,
   persistFailure,
@@ -44,7 +44,7 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
   const preserved = await preserveIntegrationEdits(root, plan, config, log)
   if (preserved) {
     log(
-      `Preserved unaccepted interrupted integration edits at ${preserved}; fresh integration gates and independent review remain required`,
+      `Preserved unaccepted interrupted integration edits at ${preserved}; fresh final plan gates remain required`,
     )
   }
   const planBranch = planBranchName(slug)
@@ -61,11 +61,7 @@ async function runLockedFactory(deps: FactoryDeps, saved: Checkpoint | undefined
       const cause = await persistStop(deps, checkpoint, concurrentFailure(error, deps.signal))
       return stoppedCheckpointReport(deps, checkpoint, cause)
     }
-    const cause = await persistFailure(
-      deps,
-      checkpoint,
-      `${errorMessage(error)}${lastIntegrationAction(checkpoint, errorMessage(error))}`,
-    )
+    const cause = await persistFailure(deps, checkpoint, errorMessage(error))
     let choice3: unknown
     if (cause === errorMessage(error)) {
       choice3 = error
@@ -95,19 +91,12 @@ function stoppedBeforeStart(deps: FactoryDeps): string {
   return `stopped safely before starting: ${stopCause(deps)}`
 }
 
-/** Name the stop cause, landed tasks and last integration action after an interrupted run. */
+/** Name the stop cause and landed tasks after an interrupted run. */
 function stoppedCheckpointReport(deps: FactoryDeps, checkpoint: Checkpoint, cause: string): string {
   const runnable = runnableTasks(deps.plan)
   const landed = landedCount(runnable, (task) => checkpoint.tasks[task.id]?.stage === "done")
-  const progress = checkpoint.integration
-  let attempted: string
-  if (progress) {
-    attempted = `; ${progress.rounds} integration round(s) attempted${lastIntegrationAction(checkpoint)}`
-  } else {
-    attempted = ""
-  }
   return stoppedReport(deps.toolCalling, deps.plan.slug, {
-    situation: `: ${landed}/${runnable.length} task(s) landed${attempted}`,
+    situation: `: ${landed}/${runnable.length} task(s) landed`,
     cause,
     kept: "the plan is not landed",
     planBranch: checkpoint.planBranch,

@@ -5,7 +5,7 @@ import { loadCheckpoint } from "../src/checkpoint.ts"
 import { CROSS_CUTTING_SCOPE_ID } from "../src/taskReviewScopes.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, checkoutOf, verdictReply } from "./factoryE2eScripts.ts"
+import { checkoutOf, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -71,7 +71,6 @@ test(
         }
         return verdictReply("ACCEPT", [], undefined, scope)
       },
-      integration: ACCEPT,
     })
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     // The cross-cutting scope was judged and its receipt was not held against the verdict.
@@ -105,7 +104,6 @@ test(
         }
         return verdictReply("ACCEPT", [], undefined, scope)
       },
-      integration: ACCEPT,
     })
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     // The scope was judged again by a second reviewer, in the same round.
@@ -139,7 +137,6 @@ test(
         }
         return verdictReply("ACCEPT", [], undefined, scope)
       },
-      integration: ACCEPT,
     })
     expect(await h.run(), h.logs.join("\n")).toStartWith("completed:")
     // The scope was judged by two reviewers in the first round and once in the second.

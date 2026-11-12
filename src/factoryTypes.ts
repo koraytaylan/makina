@@ -1,4 +1,4 @@
-import type { Checkpoint, IntegrationProgress, TaskCheckpoint } from "./checkpointTypes.ts"
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
 import { INVOKING_SESSION_ID_KEY } from "./externalKeys.ts"
 import type { ReadinessModelLookup } from "./feasibilityModels.ts"
 import type { HostLoad } from "./hostLoad.ts"
@@ -7,7 +7,7 @@ import type { InstructionFiles } from "./promptsInstructions.ts"
 import type { SessionApi } from "./sessions.ts"
 import type { TaskOrchestrator } from "./taskOrchestratorTypes.ts"
 import type { TokenStage, TokenTotals } from "./tokenUsage.ts"
-import type { FactoryConfig, Finding, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
+import type { FactoryConfig, Plan, Task, TaskStatus, ToolCalling } from "./types.ts"
 
 /** Host capabilities and validated inputs for a run rooted on the configured base branch. */
 interface FactoryDeps {
@@ -151,66 +151,20 @@ interface TaskRunContext {
   contractDrift?: string
 }
 
-/** One settled integration round, which the checkpointed review loop turns into progress or an outcome. */
-type IntegrationRound =
-  | { kind: "accept"; detail?: string; followUps?: Finding[] }
-  /**
-   * A requested stop. `started` is false only when the round stopped before
-   * running any gate or review, so it must not consume the round budget;
-   * `concurrent` names a real review failure that coincided with the stop.
-   */
-  | { kind: "stop"; started: boolean; concurrent?: string }
-  | { kind: "blocked"; detail: string }
-  | { kind: "retry"; detail: string }
-  /**
-   * A committed authorized amendment. `plan` is the amended contract,
-   * reloaded from the integration checkout, that every later round, the
-   * completion records and the landing must judge against.
-   */
-  | { kind: "amend"; detail: string; plan: Plan }
-  | {
-      kind: "fix"
-      changed: boolean
-      detail: string
-      /** Review finding count; absent for gate or record-repair rounds. */
-      findings?: number
-      /** False when the review produced no valid/complete verdict, never progress. */
-      complete?: boolean
-    }
-
 /**
- * An accepted integration names its closing round, the minor findings it
- * accepted as follow-ups, which the host records durably at landing, the plan
- * contract it was accepted against (amended when an owner-authorized
- * amendment was committed during review) and the exact plan-branch commit the
- * accepting review pinned (`head`), which landing must build on unchanged; a
- * refusal names its cause.
+ * The final plan gates' outcome: the plan-branch head the gates judged, which
+ * completion records and the landing merge, or the reason they did not pass.
  */
-type IntegrationOutcome =
-  | { ok: true; rounds: number; followUps: Finding[]; plan: Plan; head: string }
-  /** `concurrent` names a real failure that coincided with a stop, for the persisted stop cause. */
-  | { ok: false; detail: string; concurrent?: string }
+type IntegrationOutcome = { ok: true; plan: Plan; head: string } | { ok: false; detail: string }
 
 /** The accepted branch of {@link IntegrationOutcome} that completion records and landing consume. */
 type IntegrationAcceptance = Extract<IntegrationOutcome, { ok: true }>
-
-/** One integration round's inputs, carrying the loop's initialized progress record. */
-interface IntegrationRoundOptions {
-  deps: FactoryDeps
-  checkpoint: Checkpoint
-  integrationWorktree: string
-  round: number
-  failures: { previous?: string }
-  progress: IntegrationProgress
-}
 
 export type {
   FactoryDeps,
   FactoryExecutionState,
   IntegrationAcceptance,
   IntegrationOutcome,
-  IntegrationRound,
-  IntegrationRoundOptions,
   LandingSerializer,
   TaskLandingOptions,
   TaskOutcome,

@@ -71,7 +71,6 @@ test(
           return devWork(prompt)
         },
         review: ACCEPT,
-        integration: ACCEPT,
       },
       { configText: MODELS_ALL },
     )
@@ -107,7 +106,6 @@ test("architect takeover uses its configured model with only lifecycle and check
       },
       takeover: DEVELOP,
       review: ACCEPT,
-      integration: ACCEPT,
     },
     { configText: MODELS_ALL },
   )
@@ -164,7 +162,6 @@ test(
           expect(prompt).toContain("Required API edge case remains unproved")
           return devWork(prompt)
         },
-        integration: ACCEPT,
       },
     )
     h.config.developerRetries = 2

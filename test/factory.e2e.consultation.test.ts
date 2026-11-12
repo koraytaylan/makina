@@ -39,7 +39,6 @@ test(
         throw new Error("a viable consultation must not reach the architect takeover")
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(consultations(h)).toHaveLength(1)
@@ -72,7 +71,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(consultations(h)).toHaveLength(1)
@@ -104,7 +102,6 @@ test(
         throw new Error("a viable consultation must not reach the architect takeover")
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(consultations(h)).toHaveLength(1)
@@ -127,7 +124,6 @@ test(
       architect: () => "I would try again.",
       takeover: ({ prompt }) => devWork(prompt),
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(consultations(h)).toHaveLength(2)
@@ -161,7 +157,6 @@ test(
         return devWork(prompt)
       },
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("completed:")
     expect(stray).not.toBe("")

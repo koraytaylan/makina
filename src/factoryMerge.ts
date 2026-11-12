@@ -1,4 +1,3 @@
-import { followUpSection } from "./factoryReport.ts"
 import type { IntegrationAcceptance } from "./factoryTypes.ts"
 import { git, gitOk, shortOid, WITHOUT_HOOKS } from "./git.ts"
 import { revParse } from "./gitRepository.ts"
@@ -19,16 +18,9 @@ async function mergePlan(options: {
 }): Promise<void> {
   const { root, strategy, gates, planBranch, plan, runnable, skipped, integration, taskLines } =
     options
-  const followUps = followUpSection(integration.followUps)
   // The verified commit is merged, never the branch name, so the landing is exactly what was checked.
   const { head } = integration
   if (strategy === "merge") {
-    let choice4: string[]
-    if (followUps) {
-      choice4 = ["-m", followUps.trimEnd()]
-    } else {
-      choice4 = []
-    }
     await undoFailedLanding(
       root,
       ["merge", "--abort"],
@@ -39,7 +31,6 @@ async function mergePlan(options: {
         head,
         "-m",
         `chore: merge plan ${plan.slug}`,
-        ...choice4,
       ]),
     )
     return
@@ -52,7 +43,7 @@ async function mergePlan(options: {
   await commitSquashedPlan(
     root,
     { planBranch, head },
-    `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, integration review closed after ${integration.rounds} round(s)${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}\n${(followUps && `\n${followUps}`) || ""}`,
+    `chore: land plan ${plan.slug}\n\nPlan ${plan.relPath} executed by the makina factory: ${runnable.length} task(s) landed, final plan gates passed${(skipped.length > 0 && `, ${skipped.length} gated task(s) skipped`) || ""}.\n\nTasks:\n${taskLines}\n\nGates:\n${gates.map((gate) => `- ${gate.name}: ${gate.command}`).join("\n")}`,
   )
 }
 

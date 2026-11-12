@@ -76,7 +76,6 @@ test.each(DRIVES)(
           }
           return verdictReply("ACCEPT")
         },
-        integration: ACCEPT,
       },
       { drivesStages },
     )
@@ -105,7 +104,6 @@ test.each(DRIVES)(
         reviews += 1
         return REJECTION
       },
-      integration: ACCEPT,
     }
     const h = await harness(`rejected-work-resubmitted-${drivesStages ?? false}`, "true", script, {
       drivesStages,
@@ -129,7 +127,6 @@ test(
       develop: blocked,
       takeover: () => failedReport("I found nothing to change", ["Read it"], ["Unclear"]),
       review: ACCEPT,
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("failed:")
     const task = await savedTask(h.root)
@@ -178,7 +175,6 @@ test(
         }
         return verdictReply("ACCEPT")
       },
-      integration: ACCEPT,
     })
     await seedOwnerAuthorization(h.root)
     expect(await h.run()).toStartWith("completed:")
@@ -208,7 +204,6 @@ test(
         reviews += 1
         return REJECTION
       },
-      integration: ACCEPT,
     })
     expect(await h.run()).toStartWith("failed:")
     const developsBeforeRetry = develops
@@ -246,7 +241,6 @@ test(
         }
         return verdictReply("ACCEPT")
       },
-      integration: ACCEPT,
     })
     await seedOwnerAuthorization(h.root)
     expect(await h.run()).toStartWith("stopped safely:")

@@ -22,7 +22,6 @@ test("a chat without a selected model is refused before any preflight witness or
   const h = await harness("no-selection-preflight", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   h.api.parentModel = undefined
   await expect(h.run()).rejects.toThrow("select a model in the main chat")
@@ -39,7 +38,7 @@ test(
     const h = await harness(
       "pinned-without-selection",
       "true",
-      { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+      { develop: DEVELOP, review: ACCEPT },
       { configText: MODELS_ALL },
     )
     h.api.parentModel = undefined
@@ -69,7 +68,6 @@ test("a dashboard stop written after admission but before the run begins names i
   const h = await harness("stop-before-start", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   // The fresh run's local settings migration commits on the base after
   // admission; a post-commit hook writes the dashboard's marker right then.
@@ -96,7 +94,6 @@ test("a fresh run whose base checkout turns dirty after admission logs the defer
   const h = await harness("migration-deferred", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   // The admitted run announces its role models before the migration; a user
   // edit landing then must defer the migration, never be swept into it.
@@ -121,7 +118,7 @@ test("an unavailable inherited model refuses before preflight, naming the inheri
   const h = await harness(
     "inherited-unavailable",
     "true",
-    { develop: DEVELOP, review: ACCEPT, integration: ACCEPT },
+    { develop: DEVELOP, review: ACCEPT },
     {
       configText: MODELS_REVIEWER_ONLY,
       modelExists: async (model) => parseModelRef(model).id !== "parent-model",

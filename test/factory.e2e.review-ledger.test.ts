@@ -4,7 +4,7 @@ import { retryLiveTask } from "../src/liveTaskRetry.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { type Harness, harness } from "./factoryE2eHarness.ts"
-import { ACCEPT, devWork, verdictReply } from "./factoryE2eScripts.ts"
+import { devWork, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -118,7 +118,6 @@ async function runLedgerRun(): Promise<{ h: Harness; seen: Seen }> {
         }
         return verdictReply("REJECT", [reported], resolved)
       },
-      integration: ACCEPT,
     },
     { independent: true, configText: CONFIG_TEXT },
   )

@@ -40,7 +40,6 @@ test(
           }
           return verdictReply("ACCEPT")
         },
-        integration: ACCEPT,
       },
       { independent: true },
     )
@@ -83,7 +82,6 @@ test("an unconfirmed coordinator finish after a landed task reaches the run inst
   const h = await harness("unconfirmed-coordinator-landed", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const coordinators = (): string[] =>
     h.api.created.flatMap((entry, index) => {
@@ -128,7 +126,6 @@ test("reviewer mutation cannot be concealed behind transport failure and archite
       throw new Error("review delivery failed")
     },
     takeover: DEVELOP,
-    integration: ACCEPT,
   })
   h.config.agentRetries = 1
   h.config.agentRetryBackoffMs = 1
@@ -143,7 +140,6 @@ test("failed reviewer cleanup is terminal rather than admitting overlapping arch
   const h = await harness("review-cleanup-failure", "true", {
     develop: DEVELOP,
     review: ACCEPT,
-    integration: ACCEPT,
   })
   const interrupt = h.api.interrupt.bind(h.api)
   const stub = spyOn(h.api, "interrupt").mockImplementation((input) => {

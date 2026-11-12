@@ -75,29 +75,7 @@ function validCheckpoint(value: unknown, slug: string): value is Checkpoint {
     optionalTokenStages(record.integrationTokenStages) &&
     optionalOid(record.planApproved) &&
     optionalSessionId(record.invokingSessionID) &&
-    validIntegrationProgress(record.integration) &&
     Object.values(record.tasks).every(validTaskCheckpoint)
-  )
-}
-
-function validIntegrationProgress(value: unknown): boolean {
-  if (value === undefined) {
-    return true
-  }
-  if (!isPlainRecord(value)) {
-    return false
-  }
-  const record = value
-  return (
-    ["rounds", "stalled"].every((key) => isNonNegativeSafeInteger(record[key])) &&
-    ["lastFindings", "sessionRecoveries", "reviewRecoveries", "amendmentAttempts"].every((key) =>
-      optionalCount(record[key]),
-    ) &&
-    optionalOid(record.reviewedHead) &&
-    (record.openFindings === undefined ||
-      (Array.isArray(record.openFindings) && record.openFindings.every(validCheckpointFinding))) &&
-    isOptionalString(record.lastDetail) &&
-    (record.pendingFix === undefined || typeof record.pendingFix === "boolean")
   )
 }
 
