@@ -49,7 +49,7 @@ class TaskOrchestratorFailure extends Error {
 
 /** A driven task's verified terminal result. */
 interface TaskDriveResult {
-  outcome: { ok: boolean; detail: string }
+  outcome: { ok: boolean; detail: string; questions?: readonly string[] }
   summary: string
   /**
    * Set when the coordinator session could not be confirmed finished after the

@@ -71,7 +71,11 @@ test.each([
   await h.invoke()
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
-  expect(result.error).toContain("repair remains blocked, not accepted")
+  if (["contradictory", "reviewer edits", "checkpoint edits"].includes(kind)) {
+    expect(result.error).toContain("The repair needs your answers before it can continue")
+  } else {
+    expect(result.error).toContain("repair remains blocked, not accepted")
+  }
   expect(h.create.mock.calls.some(([input]) => String(input?.title).startsWith("Architect:"))).toBe(
     true,
   )

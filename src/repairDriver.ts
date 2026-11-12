@@ -111,7 +111,7 @@ class RepairDriver implements TaskDriver {
 
   private async repair(instructions: string, signal: AbortSignal): Promise<TaskProgress> {
     if (this.ledger.architectBudgetSpent()) {
-      return this.ledger.fail("Architect repair/review budget exhausted")
+      return this.ledger.pause()
     }
     this.ledger.architectPasses += 1
     const { architectPasses, history } = this.ledger
@@ -172,7 +172,7 @@ class RepairDriver implements TaskDriver {
       return this.ledger.reviewAgain(judged.evidence)
     }
     if (judged.kind === "reject") {
-      return this.ledger.reject(judged.evidence)
+      return this.ledger.reject(judged.evidence, judged.findings)
     }
     let executionEvidence: string[]
     try {

@@ -6,6 +6,9 @@ function recordRepairAttempt(root: string, record: Record<string, unknown>): Pro
   return writeAttemptRecord(attemptRecordDirectory(root, "repairs"), record)
 }
 
+/** The record phase of a repair that stopped to ask the user what to amend; it is not a failure. */
+export const NEEDS_ANSWERS_PHASE = "needs-answers"
+
 /** The record phase of a terminal outcome. */
 export function outcomePhase(ok: boolean): string {
   if (ok) {

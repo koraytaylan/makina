@@ -12,7 +12,7 @@ import {
   type RepairOrchestrationDeps,
   repairSpawnNotice,
 } from "./repairOrchestration.ts"
-import { outcomePhase, recordOutcome, withNote } from "./repairRecord.ts"
+import { NEEDS_ANSWERS_PHASE, outcomePhase, recordOutcome, withNote } from "./repairRecord.ts"
 import {
   type AdmittedRun,
   admitted,
@@ -171,10 +171,14 @@ class RepairAgents {
     } else {
       late = `\nRepair coordinator failed after the host's terminal outcome: ${errorMessage(result.cleanupError)}`
     }
+    let phase = outcomePhase(result.outcome.ok)
+    if (result.outcome.questions) {
+      phase = NEEDS_ANSWERS_PHASE
+    }
     const recorded = await recordOutcome(run.root, {
       request: run.prompt.text,
       targets: run.targets,
-      phase: outcomePhase(result.outcome.ok),
+      phase,
       detail: result.outcome.detail,
       summary: result.summary,
     })

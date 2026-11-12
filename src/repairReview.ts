@@ -6,7 +6,7 @@ import { planDirectoryPattern } from "./patterns.ts"
 import { isOptionalString, isPlainRecord } from "./record.ts"
 import type { RepairRole } from "./repairRoles.ts"
 import { structuredReply } from "./structuredReply.ts"
-import type { Verdict } from "./types.ts"
+import type { Finding, Verdict } from "./types.ts"
 import { parseVerdict } from "./verdict.ts"
 
 const INVALID_REPAIR_REPORT =
@@ -206,13 +206,26 @@ function reviewProofs(value: Record<string, unknown>): boolean {
 /** An independent review's judgement: repeat the review, reject the repair, or accept the claimed targets. */
 type ReviewJudgement =
   | { kind: "again"; evidence: string }
-  | { kind: "reject"; evidence: string }
+  | { kind: "reject"; evidence: string; findings: string[] }
   | { kind: "accept"; claimed: string[] }
+
+/** One reviewer finding as the question the user answers when the repair cannot close: its fix, if any, is proposed. */
+function findingQuestion(finding: Finding): string {
+  let where = ""
+  if (finding.file) {
+    where = ` in ${finding.file}`
+  }
+  let fix = ""
+  if (finding.fix) {
+    fix = ` Proposed fix: ${finding.fix}`
+  }
+  return `${finding.title}${where}.${fix} Apply it, or answer differently?`
+}
 
 /**
  * Judge an independent review reply against the host-required targets: a format failure
- * repeats the review (`again`), a non-ACCEPT verdict rejects the repair, and an ACCEPT
- * with valid proofs naming every required target yields the targets it claims.
+ * repeats the review (`again`), a non-ACCEPT verdict rejects the repair with its findings as
+ * questions, and an ACCEPT with valid proofs naming every required target yields the targets it claims.
  */
 function judgeReview(reply: string, required: readonly string[]): ReviewJudgement {
   const parsed = parseReview(reply)
@@ -222,7 +235,11 @@ function judgeReview(reply: string, required: readonly string[]): ReviewJudgemen
   }
   const { review, verdict } = parsed
   if (verdict.verdict !== "ACCEPT") {
-    return { kind: "reject", evidence: `Independent review did not accept:\n${reply}` }
+    return {
+      kind: "reject",
+      evidence: `Independent review did not accept:\n${reply}`,
+      findings: verdict.findings.map(findingQuestion),
+    }
   }
   if (!reviewProofs(review)) {
     return {

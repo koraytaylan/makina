@@ -125,7 +125,7 @@ test("a host-driven repair stays bounded by integration_review_iterations", asyn
     repairs.repairAutomatically(h.root, CONVERSATION, REQUEST, {
       signal: new AbortController().signal,
     }),
-  ).rejects.toThrow("Architect could not close the repair")
+  ).rejects.toThrow("The repair needs your answers before it can continue")
   expect(created(h)).toHaveLength(TWO_PASSES)
   expect(repairs.isPending(CONVERSATION)).toBe(false)
 })

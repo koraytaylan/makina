@@ -63,7 +63,8 @@ interface TaskProgress {
   stage: Exclude<TaskCheckpoint["stage"], "registered">
   done: boolean
   evidence: string
-  outcome?: { ok: boolean; detail: string }
+  /** `questions` is set when the outcome needs the user's answers before the work can continue. */
+  outcome?: { ok: boolean; detail: string; questions?: readonly string[] }
 }
 
 /** The task's host-owned state machine; only its bound orchestrator or the host's stage drive may advance it. */
