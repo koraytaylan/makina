@@ -118,8 +118,9 @@ const SETTLED_WITHOUT_RUN: Promise<RunEnding> = Promise.resolve("unfinished")
 
 /**
  * Start one run for a plan already loaded and checked, and report its settlement. A start
- * that is refused, cancelled or that an automatic repair takes over admits no run of its
- * own, so its settlement is the one that never landed. `auto` marks a run auto mode starts,
+ * that is refused or cancelled admits no run of its own, so its settlement is the one that
+ * never landed; a refusal an automatic repair takes over settles with that repair's ending,
+ * which waits through the repaired run. `auto` marks a run auto mode starts,
  * so that a plugin reload's resume marker carries auto mode on.
  */
 async function startImplementationRun(
@@ -173,8 +174,8 @@ async function startAdmittedRun(
     case "refused":
       if (admission.repairable) {
         return {
-          result: repairingStart(deps, dependencies, planPath, admission.message),
-          settled: SETTLED_WITHOUT_RUN,
+          result: repairingStart(planPath, admission.message),
+          settled: repairRefusedAdmission(deps, admission.message, dependencies, undefined),
         }
       }
       return {
@@ -200,14 +201,8 @@ function frameReport(planPath: string, text: string): MakinaToolResult {
   return { content: `Makina factory report for ${planPath}:\n\n${text}` }
 }
 
-/** Hands a repairable admission refusal to the automatic repair and reports that to the conversation. */
-function repairingStart(
-  deps: RunDependencies,
-  dependencies: ImplementDependencies,
-  planPath: string,
-  message: string,
-): MakinaToolResult {
-  repairRefusedAdmission(deps, message, dependencies, undefined)
+/** Reports to the conversation that a repairable admission refusal is handed to the automatic repair. */
+function repairingStart(planPath: string, message: string): MakinaToolResult {
   return {
     content: `Makina could not start ${planPath} yet: ${refusalReason(message)}. Makina is repairing the plan automatically and starts the run once an independent review accepts the repair; repair progress and the verified final report will arrive in this conversation, and /${STOP_PLAN_COMMAND_TEXT.name} ${planPath} stops the repair.`,
   }

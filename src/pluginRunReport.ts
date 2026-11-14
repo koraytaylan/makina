@@ -168,4 +168,4 @@ function autoResumePendingNotice(
   return `Makina factory run for ${planPath} was interrupted by a host plugin reload: ${body}; ${PRODUCT_NAME} keeps an automatic resume pending. If no ${PRODUCT_NAME} load of this repository follows, run ${implementInvocation(toolCalling, planPath)} to continue it; otherwise the next load resumes the run automatically and deliver its final report to this conversation.${warnings}`
 }
 
-export { autoResumePendingNotice, deliverRunReport, selfRepairUnloadedNotice }
+export { autoResumePendingNotice, deliverRunReport, repairStop, selfRepairUnloadedNotice }

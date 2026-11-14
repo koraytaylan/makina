@@ -1,9 +1,8 @@
 /** The background automatic repair of a plan whose admission was refused for a defect of the plan itself. */
 import { errorMessage } from "./errorMessage.ts"
-import { ignoreRejection } from "./noop.ts"
 import { implementInvocation } from "./permissions.ts"
-import type { RunDependencies, RunSupervision } from "./pluginContract.ts"
-import { deliverRunReport, selfRepairUnloadedNotice } from "./pluginRunReport.ts"
+import type { RunDependencies, RunEnding, RunSupervision } from "./pluginContract.ts"
+import { deliverRunReport, repairStop, selfRepairUnloadedNotice } from "./pluginRunReport.ts"
 import { repairFailedRun } from "./pluginSelfRepair.ts"
 import { notifier } from "./sessionActivity.ts"
 import type { ToolCalling } from "./types.ts"
@@ -16,48 +15,51 @@ import type { ToolCalling } from "./types.ts"
  * either hands its run over or ends; a repair a stop or unload ended is
  * reported with the refusal it was repairing. `priorAttempts` is `attempts.prior`
  * of {@link repairFailedRun}.
+ *
+ * The returned promise settles once the repair ended and, when it handed over a run,
+ * that run settled and was reported; it resolves with how the plan ended, as
+ * {@link deliverRunReport} does, so a caller waiting on the plan waits through its repair.
  */
 function repairRefusedAdmission(
   deps: RunDependencies,
   refusal: string,
   supervision: RunSupervision,
   priorAttempts: number | undefined,
-): void {
+): Promise<RunEnding> {
   const { api, log } = deps
   const { relPath: planPath } = deps.plan
   const releaseLocation = supervision.keepRunLocationLoaded?.(deps) ?? (() => Promise.resolve())
-  const repair = async (): Promise<void> => {
+  const repair = async (): Promise<RunEnding> => {
     try {
       const repaired = await repairFailedRun(deps, refusal, supervision, { prior: priorAttempts })
       if ("outcome" in repaired) {
-        deliverRunReport(deps, repaired.outcome, supervision, priorAttempts ?? 0)
-        return
+        return deliverRunReport(deps, repaired.outcome, supervision, priorAttempts ?? 0)
       }
       if (repaired.kind === "yielded") {
-        return
+        return "unfinished"
       }
       const notify = notifier(api, deps.invokingSessionID)
       if (repaired.kind === "unloaded" && priorAttempts === undefined) {
         await notify.notice(admissionRepairUnloadedNotice(deps.toolCalling, planPath))
-        return
+        return "unfinished"
       }
       if (repaired.kind === "unloaded") {
         await notify.notice(selfRepairUnloadedNotice(planPath))
-        return
+        return "unfinished"
       }
       await notify.report(
         `Makina factory report for ${planPath}:\n\n${refusal}\n\nAutomatic repair stopped: ${repaired.reason}`,
       )
+      return repairStop(repaired).halted ?? "unfinished"
     } finally {
       await releaseLocation()
     }
   }
-  ignoreRejection(
-    supervision.lifetime.hold(
-      repair().catch((error: unknown) =>
-        log(`makina admission repair of ${planPath} failed: ${errorMessage(error)}`),
-      ),
-    ),
+  return supervision.lifetime.hold(
+    repair().catch((error: unknown): RunEnding => {
+      log(`makina admission repair of ${planPath} failed: ${errorMessage(error)}`)
+      return "unfinished"
+    }),
   )
 }
 

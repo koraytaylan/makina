@@ -190,9 +190,10 @@ function runRemainingPlans(
 
 /**
  * Run one plan of auto mode: it resumes the plan's own run or starts it, and waits for the
- * run to settle, and answers how it ended. A refused or failed start leaves the plan
- * unfinished, is reported to the conversation with its cause, and the mode continues with
- * the next plan.
+ * run to settle, and answers how it ended. A start the host refuses leaves the plan
+ * unfinished and is reported to the conversation with its cause, and the mode continues with
+ * the next plan; a start an automatic repair takes over is awaited through that repair, since
+ * the plan is not finished until the repaired run settles.
  */
 async function runAutoTarget(
   dependencies: ImplementDependencies,
@@ -222,7 +223,7 @@ async function runAutoTarget(
     )
     if (start.result.started !== true) {
       await reportUnstarted(dependencies, notify, target, start.result.content)
-      return "unfinished"
+      return start.settled
     }
     return await start.settled
   } catch (error) {
