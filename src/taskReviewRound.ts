@@ -13,6 +13,7 @@ import { diffOmittingLockfiles } from "./gitMerge.ts"
 import { taskChecks } from "./planChecks.ts"
 import { taskReviewPacket, taskScopePacket } from "./promptsIntegration.ts"
 import { forEachSequentially, REPEAT, repeatSequentially } from "./sequential.ts"
+import { sha256Hex } from "./sha256.ts"
 import {
   aggregateScopeFindings,
   CROSS_CUTTING_SCOPE_ID,
@@ -176,9 +177,15 @@ async function judgeReviewRound(
 ): Promise<TaskReviewRound> {
   const { context, pinned, diff, instructions, ledger, provenance, changesOnly, crossCutting } =
     input
+  const verdicts = deliveredVerdicts(context, roundInputsKey(input))
   if (scopes.length === 0) {
     const packet = `${taskReviewPacket(reviewPacketInput(context, { diff, instructions, ledger, changesOnly }))}\n\n${provenance}`
-    const judged = await judgeScope({ context, pinned, packet, label: "the whole change" })
+    const judged = await judgeDeliveredScope(context, verdicts, "the whole change", {
+      context,
+      pinned,
+      packet,
+      label: "the whole change",
+    })
     if (judged === null) {
       return { findings: [], resolved: [], uncovered: ["the whole change"] }
     }
@@ -194,7 +201,7 @@ async function judgeReviewRound(
   }
   await forEachSequentially(judgedScopes, async (scope) => {
     const packet = `${taskScopePacket(reviewPacketInput(context, { diff, instructions, ledger, changesOnly }), scopeInput(scope))}\n\n${provenance}`
-    const judged = await judgeScope({
+    const judged = await judgeDeliveredScope(context, verdicts, scope.id, {
       context,
       pinned,
       packet,
@@ -212,6 +219,69 @@ async function judgeReviewRound(
     resolved.push(...(judged.resolved ?? []))
   })
   return { findings: aggregateScopeFindings([findings]), resolved, uncovered }
+}
+
+/**
+ * The digest of the content a round's reviewers judge: the diff, the instructions, the ledger and
+ * the scope of the packet. The commit id is left out on purpose: a resumed round re-commits the
+ * same content under a new id, and its verdicts still apply.
+ */
+function roundInputsKey(
+  input: Pick<
+    ReviewRoundInput,
+    "diff" | "instructions" | "ledger" | "changesOnly" | "crossCutting"
+  >,
+): string {
+  return sha256Hex(
+    JSON.stringify([
+      input.diff,
+      input.instructions,
+      input.ledger ?? "",
+      input.changesOnly,
+      input.crossCutting,
+    ]),
+  )
+}
+
+/**
+ * The verdicts this round already delivered under `key`. Verdicts delivered under other inputs are
+ * dropped, because a new round judges new material.
+ */
+function deliveredVerdicts(
+  context: TaskRunContext,
+  key: string,
+): Record<string, Pick<Verdict, "findings" | "resolved">> {
+  const { tstate } = context
+  if (tstate.reviewRound?.key !== key) {
+    tstate.reviewRound = { key, verdicts: {} }
+  }
+  return tstate.reviewRound.verdicts
+}
+
+/**
+ * One scope's verdict, reused when the round already delivered it and otherwise judged now and
+ * recorded on the checkpoint before the next scope starts, so an interrupted round loses nothing.
+ */
+async function judgeDeliveredScope(
+  context: TaskRunContext,
+  verdicts: Record<string, Pick<Verdict, "findings" | "resolved">>,
+  id: string,
+  request: ScopeReviewRequest,
+): Promise<Pick<Verdict, "findings" | "resolved"> | null> {
+  const known = verdicts[id]
+  if (known !== undefined) {
+    return known
+  }
+  const judged = await judgeScope(request)
+  if (judged === null) {
+    return null
+  }
+  verdicts[id] = {
+    findings: judged.findings,
+    ...(judged.resolved && { resolved: judged.resolved }),
+  }
+  await saveCheckpoint(context.deps.root, context.checkpoint)
+  return judged
 }
 
 /** What a task review round judges: the snapshot, its scopes and the material every scope sees. */
@@ -273,9 +343,11 @@ function scopeInput(scope: TaskReviewScope): ReviewScopeInput {
 
 export {
   crossCuttingScope,
+  deliveredVerdicts,
   judgeReviewRound,
   judgeReviewScope,
   MAX_SCOPE_DELIVERY_ATTEMPTS,
   reviewScopes,
+  roundInputsKey,
   type TaskReviewRound,
 }

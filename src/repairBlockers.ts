@@ -6,9 +6,13 @@
  */
 import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
+import { loadPlan } from "./plan.ts"
 import { MAX_PLAN_AMENDMENT_ATTEMPTS } from "./planAmendment.ts"
+import { awaitedDependencies } from "./planBlockerReplay.ts"
+import { planDirPath } from "./planPaths.ts"
 import { forEachSequentially } from "./sequential.ts"
 import { retryRefusal } from "./taskRetryHistory.ts"
+import type { Plan } from "./types.ts"
 
 /** The blockers a resume of the checkpoint would be refused on, one per task. */
 function resumeBlockers(checkpoint: Checkpoint): string[] {
@@ -37,13 +41,19 @@ function taskResumeBlocker(tstate: TaskCheckpoint): string | undefined {
 }
 
 /**
- * Restart the retry history of every failed task of a checkpoint whose original blockers replayed
- * clean. Returns whether anything changed.
+ * Restart the retry history of every failed task whose original blocker replayed clean. A task that
+ * still waits for unlanded work is deferred rather than replayed, so its history stands. Returns
+ * whether anything changed.
  */
-function clearReplayedFailures(checkpoint: Checkpoint): boolean {
+function clearReplayedFailures(checkpoint: Checkpoint, plan: Plan): boolean {
   let cleared = false
-  for (const tstate of Object.values(checkpoint.tasks)) {
-    if (tstate.stage === "failed" && (tstate.retryFailures?.length ?? 0) > 0) {
+  for (const [id, tstate] of Object.entries(checkpoint.tasks)) {
+    const task = plan.tasks.find((candidate) => candidate.id === id)
+    const replayed =
+      task !== undefined &&
+      tstate.stage === "failed" &&
+      awaitedDependencies(plan, checkpoint, task).length === 0
+    if (replayed && (tstate.retryFailures?.length ?? 0) > 0) {
       tstate.retryFailures = []
       cleared = true
     }
@@ -62,7 +72,8 @@ async function repairResumeBlockers(root: string, slugs: readonly string[]): Pro
     if (checkpoint === undefined) {
       return
     }
-    if (clearReplayedFailures(checkpoint)) {
+    const plan = await loadPlan(planDirPath(root, slug))
+    if (clearReplayedFailures(checkpoint, plan)) {
       await saveCheckpoint(root, checkpoint)
     }
     for (const blocker of resumeBlockers(checkpoint)) {

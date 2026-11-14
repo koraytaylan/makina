@@ -93,6 +93,21 @@ function validCheckpointFinding(value: unknown): boolean {
   )
 }
 
+function validReviewRound(value: unknown): boolean {
+  if (!isPlainRecord(value) || typeof value.key !== "string" || !isPlainRecord(value.verdicts)) {
+    return false
+  }
+  return Object.values(value.verdicts).every(
+    (verdict) =>
+      isPlainRecord(verdict) &&
+      Array.isArray(verdict.findings) &&
+      verdict.findings.every(validCheckpointFinding) &&
+      (verdict.resolved === undefined ||
+        (Array.isArray(verdict.resolved) &&
+          verdict.resolved.every((id) => typeof id === "string"))),
+  )
+}
+
 function validTaskCheckpoint(value: unknown): boolean {
   if (!isPlainRecord(value)) {
     return false
@@ -109,6 +124,7 @@ function validTaskCheckpoint(value: unknown): boolean {
     (record.retryFailures === undefined ||
       (Array.isArray(record.retryFailures) &&
         record.retryFailures.every((fingerprint) => typeof fingerprint === "string"))) &&
+    (record.reviewRound === undefined || validReviewRound(record.reviewRound)) &&
     (record.reviewLedger === undefined ||
       (Array.isArray(record.reviewLedger) && record.reviewLedger.every(validCheckpointFinding))) &&
     optionalCount(record.reviewRecoveries) &&

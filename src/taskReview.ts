@@ -77,6 +77,7 @@ async function advanceTaskReview(
   const verdict = roundVerdict(round)
   if (verdict.verdict === "ACCEPT") {
     state.context.tstate.reviewLedger = undefined
+    state.context.tstate.reviewRound = undefined
     state.context.tstate.reviewRejectedHead = undefined
     state.context.tstate.reviewRejectedWhole = undefined
     state.context.tstate.reviewRecoveries = 0
@@ -93,6 +94,7 @@ async function advanceTaskReview(
     findings: compactFindings(verdict.findings),
   })
   context.tstate.reviewLedger = ledger
+  context.tstate.reviewRound = undefined
   context.tstate.reviewRejectedHead = reviewedHead
   context.tstate.reviewRejectedWhole = round.uncovered.length === 0
   context.tstate.rejectedWork = await implementationWork(context)

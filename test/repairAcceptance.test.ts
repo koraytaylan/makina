@@ -8,6 +8,7 @@ import {
   saveCheckpoint,
   slugDir,
   stopRequestPath,
+  taskWorktreePath,
 } from "../src/checkpoint.ts"
 import { failureFingerprint } from "../src/gateFingerprint.ts"
 import { gitOk } from "../src/git.ts"
@@ -354,4 +355,86 @@ test("a repair the reviewer accepts is not accepted while a failed task would be
   const result = JSON.parse((await h.feedback()).content)
   expect(result.ok).toBe(false)
   expect(result.error).toContain("not accepted")
+})
+
+/**
+ * A stopped run with two unfinished tasks: `proof` still to develop, and `dependent`, which waits on
+ * `proof` and whose failure has already been retried twice. Its failure is deferred, not replayed.
+ */
+async function declareDependentPlan(repository: string): Promise<string> {
+  const root = join(repository, "docs/plans/0004-target")
+  const planFile = join(root, "PLAN.md")
+  const execution = await readFile(planFile, "utf8")
+  await writeFile(
+    planFile,
+    execution
+      .replace(
+        "toolchains: [bun, git]\n",
+        'toolchains: [bun, git]\npreflight_checks: [{name: baseline, command: "git diff --check"}]\n',
+      )
+      .replace("tasks: [proof], role", "tasks: [proof, dependent], role"),
+  )
+  await writeFile(
+    join(root, "tasks/0102-dependent.md"),
+    "---\nid: dependent\ntitle: Dependent\nworkstream: '0100'\nkind: task\ndepends_on: [proof]\ngated: false\ntouches: [src/dependent.ts]\nstatus: todo\nmerged_as: ''\nchecks: [{name: focused, command: 'git diff --check'}]\n---\n# Dependent\n\n**Steps:**\n1. Implement the dependent.\n\n- **Done when:** `git diff --check` succeeds.\n",
+  )
+  const architecture = join(root, "ARCHITECTURE.md")
+  await writeFile(
+    architecture,
+    `${await readFile(architecture, "utf8")}\n## Feasibility\n\n| task | constraints and sources | compatibility witness | preflight check |\n| --- | --- | --- | --- |\n| proof | none | git diff --check | baseline |\n| dependent | none | git diff --check | baseline |\n`,
+  )
+  await gitOk(repository, ["add", "--", "docs/plans/0004-target"])
+  await gitOk(repository, ["commit", "-qm", "test: declare a deferred dependent task"])
+  return (await gitOk(repository, ["rev-parse", "HEAD"])).trim()
+}
+
+/** A stopped checkpoint for the declared plan, with `dependent` refused on resume by its retry history. */
+async function deferredDependentRun(repository: string): Promise<void> {
+  const base = await declareDependentPlan(repository)
+  const reason = "gate unit failed: assertion A"
+  const fingerprint = failureFingerprint(reason)
+  const common = {
+    transientRetries: 0,
+    gateAttempts: 0,
+    reviewAttempts: 0,
+    mergeAttempts: 0,
+  }
+  await saveCheckpoint(repository, {
+    slug: "0004-target",
+    planDir: "docs/plans/0004-target",
+    baseBranch: "main",
+    base,
+    phase: "stopped",
+    planBranch: planBranchName("0004-target"),
+    integrationWorktree: join(repository, ".makina/factory/0004-target/wt/plan"),
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    tasks: {
+      proof: {
+        ...common,
+        stage: "develop",
+        worktree: taskWorktreePath(repository, "0004-target", "proof"),
+        branch: "makina/0004-target/proof",
+      },
+      dependent: {
+        ...common,
+        stage: "failed",
+        worktree: taskWorktreePath(repository, "0004-target", "dependent"),
+        branch: "makina/0004-target/dependent",
+        failureReason: reason,
+        retryFailures: [fingerprint, fingerprint],
+      },
+    },
+  })
+}
+
+test("a repair is not accepted while a deferred failed task would be refused again on resume", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  await deferredDependentRun(h.root)
+  await h.invoke("repair 0004-target")
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("would stop on a blocker that repair did not clear")
+  expect(result.error).toContain("dependent")
 })

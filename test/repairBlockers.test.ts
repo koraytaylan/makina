@@ -3,6 +3,7 @@ import type { Checkpoint, TaskCheckpoint } from "../src/checkpointTypes.ts"
 import { failureFingerprint } from "../src/gateFingerprint.ts"
 import { clearReplayedFailures, resumeBlockers } from "../src/repairBlockers.ts"
 import { MAX_RETRIES_PER_FAILURE } from "../src/taskRetryHistory.ts"
+import type { Plan } from "../src/types.ts"
 
 function task(fields: Partial<TaskCheckpoint>): TaskCheckpoint {
   return {
@@ -52,18 +53,31 @@ describe("the blockers a resume would stop on", () => {
 })
 
 describe("the failures a verified repair fixed", () => {
-  test("a failed task's retry history restarts; a finished task's does not", () => {
+  const plan = {
+    tasks: [
+      { id: "replayed", dependsOn: [], status: "todo" },
+      { id: "deferred", dependsOn: ["blocker"], status: "todo" },
+      { id: "blocker", dependsOn: [], status: "todo" },
+    ],
+  } as unknown as Plan
+
+  test("a failed task whose original blocker replayed clean restarts; a deferred one keeps its history", () => {
     const checkpoint = checkpointOf({
-      failed: task({ stage: "failed", retryFailures: ["x", "x"] }),
-      done: task({ stage: "done", retryFailures: ["x"] }),
+      replayed: task({ stage: "failed", retryFailures: ["x", "x"] }),
+      deferred: task({ stage: "failed", retryFailures: ["x", "x"] }),
+      blocker: task({ stage: "develop" }),
     })
-    expect(clearReplayedFailures(checkpoint)).toBe(true)
-    const { failed, done } = checkpoint.tasks
-    expect(failed.retryFailures).toEqual([])
-    expect(done.retryFailures).toEqual(["x"])
+    expect(clearReplayedFailures(checkpoint, plan)).toBe(true)
+    const { replayed, deferred } = checkpoint.tasks
+    expect(replayed.retryFailures).toEqual([])
+    expect(deferred.retryFailures).toEqual(["x", "x"])
   })
 
-  test("nothing changes when no failed task has history", () => {
-    expect(clearReplayedFailures(checkpointOf({ a: task({ stage: "review" }) }))).toBe(false)
+  test("a finished task keeps its history", () => {
+    const checkpoint = checkpointOf({
+      done: task({ stage: "done", retryFailures: ["x"] }),
+    })
+    expect(clearReplayedFailures(checkpoint, plan)).toBe(false)
+    expect(checkpoint.tasks.done.retryFailures).toEqual(["x"])
   })
 })

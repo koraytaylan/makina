@@ -183,4 +183,4 @@ async function replayPlanBlockers(
   return proof
 }
 
-export { replayPlanBlockers }
+export { awaitedDependencies, replayPlanBlockers }

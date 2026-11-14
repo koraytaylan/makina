@@ -6,7 +6,7 @@ import type {
   REVIEWER_SESSION_ID_KEY,
 } from "./externalKeys.ts"
 import type { TokenStages, TokenTotals } from "./tokenUsage.ts"
-import type { Finding, ImplementationRole } from "./types.ts"
+import type { Finding, ImplementationRole, Verdict } from "./types.ts"
 
 /** Latest implementation context, retained across verification and checkpoint resumes. */
 interface TaskImplementation {
@@ -54,6 +54,14 @@ export const CHECKPOINT_PHASES = [
 ] as const
 
 /** Resumable task lifecycle and retry counters within a run's gitignored checkpoint. */
+/** One review round's delivered scope verdicts and the key of the inputs they were judged under. */
+export interface ReviewRoundVerdicts {
+  /** Digest of the round's packet inputs; verdicts under another key are never reused. */
+  key: string
+  /** Each delivered scope's verdict, by scope id. */
+  verdicts: Record<string, Pick<Verdict, "findings" | "resolved">>
+}
+
 export interface TaskCheckpoint {
   stage: (typeof TASK_STAGES)[number]
   /** Shared implementation-failure count (legacy field name), including assigned architect corrections. */
@@ -76,6 +84,12 @@ export interface TaskCheckpoint {
    * only when the reviewer says it is resolved. Cleared on acceptance; a retry of the failed task keeps it.
    */
   reviewLedger?: Finding[]
+  /**
+   * The scope verdicts a review round has delivered under one set of inputs, keyed by the scope. A
+   * round interrupted by a stop or a resume reuses them when its inputs are unchanged, so only the
+   * scopes it has not judged are judged again; the round's verdict clears them.
+   */
+  reviewRound?: ReviewRoundVerdicts
   /** The snapshot the last rejected task review judged; the next round reviews the changes since it. */
   reviewRejectedHead?: string
   /** Whether the snapshot the last rejected review judged was judged in full, so no range of it went unreviewed. */
