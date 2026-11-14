@@ -142,7 +142,7 @@ function integrationIssue(
     return "integration execution witness must name only $integration, use the architect role and rely on approved setup rather than shell actions"
   }
   if (check.operations?.some((operation) => operation !== "edit")) {
-    return `execution check '${check.name}' cannot claim copy/shell operations: the integration witness has no shell actions to demonstrate them`
+    return `execution check '${check.name}' cannot claim copy/shell operations: the integration witness has no shell actions to demonstrate them; declare operations: [edit] or omit them, since the host runs the integration command itself`
   }
   const constraintError = constraintIssue(check, [INTEGRATION_EXECUTION])
   if (constraintError) {

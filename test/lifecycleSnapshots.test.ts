@@ -214,6 +214,11 @@ test("integration witnesses cannot claim copy authority or seed gated-only targe
       route({ ...required(integration, "integration"), operations: ["edit", "copy"] }),
     ),
   ).toContain("cannot claim copy/shell operations")
+  expect(
+    executionIssue(
+      route({ ...required(integration, "integration"), operations: ["edit", "copy"] }),
+    ),
+  ).toContain("declare operations: [edit] or omit them")
   const seeded = {
     ...required(integration, "integration"),
     fixtures: [{ source: `${REL}/execution/probe.ts`, target: "legacy/only.ts" }],

@@ -153,7 +153,9 @@ Preparation is uncached and may change only ignored dependency/build output,
 never project files, index or HEAD; initial lockfile generation belongs to the
 architect implementation, not read-only preparation in later fresh worktrees.
 PLAN.md execution_checks must cover every pending task exactly once and include
-a separate architect tasks: ["$integration"] witness without shell actions.
+a separate architect tasks: ["$integration"] witness without shell actions and
+with no operations beyond edit (omit operations or list [edit]: its command is
+host-run, so the host refuses shell or copy there).
 With source-specific constraints covering $integration, its command may be a
 narrow probe whose named constraint checks exercise the real joint baseline
 sources; without constraints (legacy), its command must exactly equal one of the
