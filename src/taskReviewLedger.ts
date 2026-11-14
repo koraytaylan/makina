@@ -1,6 +1,7 @@
 /** The task review's convergence: findings reported per defect class and a later round bounded by its ledger. */
 import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
+import { atChangedCode, type ChangedLines } from "./reviewChangedLines.ts"
 import { changesSinceRejection } from "./reviewDiff.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "./types.ts"
 
@@ -20,30 +21,48 @@ function ledgerEntryId(index: number): string {
 }
 
 /**
- * The ledger entries that stay open after a verdict: every entry the verdict neither retired nor
- * raised again. An entry is retired only by its id in the verdict's `resolved` array, so a class
- * the reviewer did not judge resolved stays open and is judged again.
+ * The ledger after a verdict. A finding that names the open entry it restates, by `restates`,
+ * replaces that entry in place, so a class reworded or re-sited is one entry rather than a copy.
+ * An entry is retired only by its id in `resolved`, so a class the reviewer did not judge resolved
+ * stays open and is judged again, unless a finding restates it. Every other finding is a class
+ * matched by title or appended as a new one. Stored findings drop `restates`, because an id names
+ * an entry only in the round that reported it.
  */
-function openLedger(ledger: readonly Finding[], resolved: readonly string[]): Finding[] {
-  const retired = new Set(resolved)
-  return ledger.filter((_entry, index) => !retired.has(ledgerEntryId(index)))
-}
-
-/**
- * The next ledger: the entries still open, a class raised again replacing its earlier entry, and
- * the round's new findings after them.
- */
-function nextLedger(open: readonly Finding[], findings: readonly Finding[]): Finding[] {
-  const ledger = [...open]
-  for (const finding of findings) {
-    const index = ledger.findIndex((entry) => entry.title === finding.title)
-    if (index >= 0) {
-      ledger[index] = finding
+function advanceLedger(
+  ledger: readonly Finding[],
+  verdict: { resolved?: readonly string[]; findings: readonly Finding[] },
+): Finding[] {
+  const ids = new Set(ledger.map((_entry, index) => ledgerEntryId(index)))
+  const restated = new Map<string, Finding>()
+  const fresh: Finding[] = []
+  for (const finding of verdict.findings) {
+    const { restates, ...entry } = finding
+    if (restates !== undefined && ids.has(restates) && !restated.has(restates)) {
+      restated.set(restates, entry)
     } else {
-      ledger.push(finding)
+      fresh.push(entry)
     }
   }
-  return ledger
+  const retired = new Set(verdict.resolved ?? [])
+  const open: Finding[] = []
+  ledger.forEach((entry, index) => {
+    const id = ledgerEntryId(index)
+    const replacement = restated.get(id)
+    if (replacement !== undefined) {
+      open.push(replacement)
+    } else if (!retired.has(id)) {
+      open.push(entry)
+    }
+  })
+  for (const finding of fresh) {
+    const index = open.findIndex((entry) => entry.title === finding.title)
+    if (index >= 0) {
+      open[index] = finding
+    } else {
+      open.push(finding)
+    }
+  }
+  return open
 }
 
 /**
@@ -77,7 +96,9 @@ ${changes}
 
 Judge first whether every ledger finding is resolved at every site of its class; an unresolved one stays a finding. Then raise a new defect class only for lines these changes touch, or where they break something the diff relied on; the rest of the diff was already reviewed against the same contract.
 
-A ledger entry you judged resolved at every site of its class is retired: name its id in the verdict's "resolved" array, for example {"verdict": "REJECT", "findings": [], "resolved": ["L1"]}. An entry you neither retire nor raise again stays open and is judged again in the next round.`
+A ledger entry you judged resolved at every site of its class is retired: name its id in the verdict's "resolved" array, for example {"verdict": "REJECT", "findings": [], "resolved": ["L1"]}. An entry you neither retire nor raise again stays open and is judged again in the next round.
+
+A still-open class you report again, under a new title or at other sites, names the entry it restates in that finding's "restates" field, for example {"title": "...", "file": "path:line", "restates": "L1"}. The host replaces that entry with your finding, so one class stays one entry; a class reported without "restates" is a new entry, even when it is the same defect.`
 }
 
 /** The task's own changes since the rejected snapshot, or the whole diff when they cannot be measured. */
@@ -103,6 +124,35 @@ async function ledgerChanges(
     changes = `(the changes since ${rejectedHead} could not be computed: ${errorMessage(error)}; judge the whole diff)`
   }
   return `\`\`\`diff\n${changes}\n\`\`\``
+}
+
+/**
+ * The findings a later round may reject the task with, and those it may not. An open ledger class
+ * (restated by its id or matched by its title) is always judged. Any other finding must cite code the
+ * task changed since the rejected snapshot; a finding about untouched code was not a result of the
+ * fix and is not judged again, so a round cannot reject on a fresh sample of code already reviewed.
+ */
+function settleLaterFindings(
+  findings: readonly Finding[],
+  ledger: readonly Finding[],
+  changed: ChangedLines | undefined,
+): { kept: Finding[]; dropped: Finding[] } {
+  if (changed === undefined) {
+    return { kept: [...findings], dropped: [] }
+  }
+  const ids = new Set(ledger.map((_entry, index) => ledgerEntryId(index)))
+  const kept: Finding[] = []
+  const dropped: Finding[] = []
+  for (const finding of findings) {
+    const restatesOpen = finding.restates !== undefined && ids.has(finding.restates)
+    const sameTitle = ledger.some((entry) => entry.title === finding.title)
+    if (restatesOpen || sameTitle || atChangedCode(finding, changed)) {
+      kept.push(finding)
+    } else {
+      dropped.push(finding)
+    }
+  }
+  return { kept, dropped }
 }
 
 /** The still-open defect classes as the fixer's checklist: each one a class to close at every site. */
@@ -134,4 +184,10 @@ function rejectionChecklist(open: readonly Finding[]): string {
   ].join("\n")
 }
 
-export { DEFECT_CLASS_RULE, nextLedger, openLedger, rejectionChecklist, reviewLedgerSection }
+export {
+  advanceLedger,
+  DEFECT_CLASS_RULE,
+  rejectionChecklist,
+  reviewLedgerSection,
+  settleLaterFindings,
+}

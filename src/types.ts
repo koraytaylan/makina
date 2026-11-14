@@ -218,6 +218,8 @@ export interface Finding {
   fix?: string
   /** The reviewer's flag that closing this finding requires a protected plan-record change. */
   planRecord?: true
+  /** The id of the open review ledger entry this finding restates, reworded or re-sited. */
+  restates?: string
 }
 
 /** Validated review decision; ACCEPT must carry no findings. */

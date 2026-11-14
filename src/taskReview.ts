@@ -7,15 +7,16 @@ import type { TaskRunContext } from "./factoryTypes.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
+import { type ChangedLines, laterChangedLines } from "./reviewChangedLines.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
 import { escalateTaskBlocker, retryTaskImplementation } from "./taskRetry.ts"
 import {
-  nextLedger,
-  openLedger,
+  advanceLedger,
   rejectionChecklist,
   reviewLedgerSection,
+  settleLaterFindings,
 } from "./taskReviewLedger.ts"
 import { judgeReviewRound, reviewScopes, type TaskReviewRound } from "./taskReviewRound.ts"
 import { pinnedReviewCheckout, reviewStageDetail } from "./taskReviewVerdict.ts"
@@ -54,7 +55,8 @@ async function advanceTaskReview(
       `Independent review session failed: ${errorMessage(error)}`,
     )
   }
-  const { round, reviewedHead } = review
+  const { reviewedHead } = review
+  const round = settleRound(state, review.round, review.changed)
   if (round.uncovered.length > 0 && round.findings.length === 0) {
     // No scope judged its range, so the review established no coverage and named no defect.
     return retryReviewDelivery(state, round.uncovered)
@@ -63,6 +65,7 @@ async function advanceTaskReview(
   if (verdict.verdict === "ACCEPT") {
     state.context.tstate.reviewLedger = undefined
     state.context.tstate.reviewRejectedHead = undefined
+    state.context.tstate.reviewRejectedWhole = undefined
     state.context.tstate.reviewRecoveries = 0
     state.accepted = true
     // The review's read-only guard already proved HEAD is this snapshot with a clean tree.
@@ -72,10 +75,13 @@ async function advanceTaskReview(
   }
   const { context } = state
   context.tstate.reviewAttempts += 1
-  const open = openLedger(context.tstate.reviewLedger ?? [], verdict.resolved ?? [])
-  const ledger = nextLedger(open, compactFindings(verdict.findings))
+  const ledger = advanceLedger(context.tstate.reviewLedger ?? [], {
+    resolved: verdict.resolved,
+    findings: compactFindings(verdict.findings),
+  })
   context.tstate.reviewLedger = ledger
   context.tstate.reviewRejectedHead = reviewedHead
+  context.tstate.reviewRejectedWhole = round.uncovered.length === 0
   context.tstate.rejectedWork = await implementationWork(context)
   const evidence = rejectionChecklist(ledger)
   if (implementationRole(context) === "architect" && context.developerSessionId) {
@@ -83,6 +89,28 @@ async function advanceTaskReview(
     state.reviewCorrection = evidence
   }
   return retryTaskImplementation(state, "review", evidence)
+}
+
+/**
+ * The round with the findings a later round may block the task with. A finding about code the
+ * task did not change since its rejected snapshot is dropped and logged, never a rejection.
+ */
+function settleRound(
+  state: TaskDriveState,
+  round: TaskReviewRound,
+  changed: ChangedLines | undefined,
+): TaskReviewRound {
+  const { kept, dropped } = settleLaterFindings(
+    round.findings,
+    state.context.tstate.reviewLedger ?? [],
+    changed,
+  )
+  if (dropped.length > 0) {
+    state.context.deps.log(
+      `task ${state.context.task.id}: review dropped ${dropped.length} finding(s) about code the task did not change since the rejected snapshot: ${dropped.map((finding) => finding.title).join("; ")}`,
+    )
+  }
+  return { ...round, findings: kept }
 }
 
 /** The round's verdict: findings force a rejection, and an accepted scope closes what it resolved. */
@@ -139,6 +167,8 @@ interface TaskReview {
   round: TaskReviewRound
   /** Commit the reviewer judged; HEAD still equals it with a clean tree after cleanup. */
   reviewedHead: string
+  /** The lines changed since the rejected snapshot; undefined when a first round or unmeasured. */
+  changed: ChangedLines | undefined
 }
 
 /**
@@ -181,7 +211,11 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     { context, pinned, diff, instructions, ledger, provenance },
     scopes,
   )
-  return { round, reviewedHead }
+  let changed: ChangedLines | undefined
+  if (context.tstate.reviewRejectedWhole === true) {
+    changed = await laterChangedLines(context, review)
+  }
+  return { round, reviewedHead, changed }
 }
 
 export { advanceTaskReview, MAX_REVIEW_DELIVERY_RETRIES }

@@ -110,6 +110,7 @@ function validTaskCheckpoint(value: unknown): boolean {
       (Array.isArray(record.reviewLedger) && record.reviewLedger.every(validCheckpointFinding))) &&
     optionalCount(record.reviewRecoveries) &&
     optionalOid(record.reviewRejectedHead) &&
+    (record.reviewRejectedWhole === undefined || typeof record.reviewRejectedWhole === "boolean") &&
     isOptionalString(record.failureReason) &&
     optionalOid(record.landingOid) &&
     ["startedAt", "finishedAt"].every(

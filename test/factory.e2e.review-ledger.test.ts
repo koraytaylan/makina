@@ -1,10 +1,12 @@
 import { expect, test } from "bun:test"
+import { appendFile } from "node:fs/promises"
+import { join } from "node:path"
 import { loadCheckpoint } from "../src/checkpoint.ts"
 import { retryLiveTask } from "../src/liveTaskRetry.ts"
 import { PLAN_SLUG } from "./factoryE2eConflictHelpers.ts"
 import { FACTORY_TEST_TIMEOUT_MS, registerFactoryE2eHooks } from "./factoryE2eFixtures.ts"
 import { type Harness, harness } from "./factoryE2eHarness.ts"
-import { devWork, verdictReply } from "./factoryE2eScripts.ts"
+import { checkoutOf, devWork, verdictReply } from "./factoryE2eScripts.ts"
 
 registerFactoryE2eHooks()
 
@@ -85,7 +87,9 @@ async function runLedgerRun(): Promise<{ h: Harness; seen: Seen }> {
       develop: async ({ prompt }) => {
         if (prompt.includes("Reviewer notes:")) {
           seen.fixes.push(prompt)
-          return devWork(prompt)
+          const work = await devWork(prompt)
+          await appendFile(join(checkoutOf(prompt), "src", "mathmod.ts"), "// fixed\n")
+          return work
         }
         if (prompt.includes(`# Task ${OTHER_TASK}`)) {
           // The failed task is taken back while this task keeps the run live.
@@ -94,9 +98,10 @@ async function runLedgerRun(): Promise<{ h: Harness; seen: Seen }> {
         }
         return devWork(prompt)
       },
-      takeover: ({ prompt }) => {
+      takeover: async ({ prompt }) => {
         if (prompt.includes("Reviewer notes:")) {
           seen.fixes.push(prompt)
+          await appendFile(join(checkoutOf(prompt), "src", "mathmod.ts"), "// fixed\n")
         }
         return devWork(prompt)
       },
@@ -108,10 +113,12 @@ async function runLedgerRun(): Promise<{ h: Harness; seen: Seen }> {
           seen.reviewAfterRetry = prompt
           return verdictReply("ACCEPT")
         }
-        const reported = CLASSES[ordinal - 1] ?? CLASSES.at(-1)
-        if (reported === undefined) {
+        const base = CLASSES[ordinal - 1] ?? CLASSES.at(-1)
+        if (base === undefined) {
           return verdictReply("ACCEPT")
         }
+        // The fixer's correction turn changes this file, so each finding is about changed code.
+        const reported = { ...base, file: "src/mathmod.ts" }
         const resolved: string[] = []
         if (ordinal === RETIRING_ROUND) {
           resolved.push(RETIRED_CLASS_ID)

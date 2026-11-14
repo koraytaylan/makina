@@ -147,17 +147,25 @@ function aggregateScopeFindings(perScope: readonly (readonly Finding[])[]): Find
       if (known === undefined) {
         classes.push({ ...finding })
       } else {
-        const notes = [known.note, finding.note].filter((note) => note !== undefined)
-        if (notes.length > 0) {
-          known.note = notes.join("\n")
-        }
-        if (known.file === undefined) {
-          known.file = finding.file
-        }
+        mergeScopeFinding(known, finding)
       }
     }
   }
   return classes
+}
+
+/** Folds a later scope's report of a class into the class's first report, keeping every site. */
+function mergeScopeFinding(known: Finding, finding: Finding): void {
+  const notes = [known.note, finding.note].filter((note) => note !== undefined)
+  if (notes.length > 0) {
+    known.note = notes.join("\n")
+  }
+  if (known.file === undefined) {
+    known.file = finding.file
+  }
+  if (known.restates === undefined) {
+    known.restates = finding.restates
+  }
 }
 
 /**

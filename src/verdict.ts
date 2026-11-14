@@ -81,6 +81,10 @@ function parseFinding(item: unknown): Finding | null {
   if (typeof finding.fix === "string") {
     ;({ fix } = finding)
   }
+  let restates: string | undefined
+  if (typeof finding.restates === "string" && finding.restates.trim() !== "") {
+    restates = finding.restates.trim()
+  }
   return {
     title,
     severity: parseSeverity(finding.severity),
@@ -91,6 +95,7 @@ function parseFinding(item: unknown): Finding | null {
     fix,
     // Only an explicit true routes to a plan amendment; any other value is an ordinary finding.
     ...(finding.planRecord === true && { planRecord: true }),
+    ...(restates !== undefined && { restates }),
   }
 }
 

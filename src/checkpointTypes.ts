@@ -72,6 +72,8 @@ export interface TaskCheckpoint {
   reviewLedger?: Finding[]
   /** The snapshot the last rejected task review judged; the next round reviews the changes since it. */
   reviewRejectedHead?: string
+  /** Whether the snapshot the last rejected review judged was judged in full, so no range of it went unreviewed. */
+  reviewRejectedWhole?: boolean
   /** Correction passes a takeover architect spent after failed attempts; reset only by an explicit retry of the failed task. */
   architectCorrections?: number
   /** Architect consultations that found a viable developer path; reset only by an explicit retry of the failed task. */

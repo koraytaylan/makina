@@ -73,6 +73,20 @@ describe("ledger retirements in a verdict", () => {
     expect(verdict?.resolved).toEqual(["L1", "L2"])
   })
 
+  test("a finding names the ledger entry it restates", () => {
+    const verdict = parseVerdict(
+      fencedVerdict({
+        verdict: "REJECT",
+        findings: [
+          { title: "reworded", restates: " L2 " },
+          { title: "new class", restates: "" },
+        ],
+      }),
+    )
+    expect(verdict?.findings[0]?.restates).toBe("L2")
+    expect(verdict?.findings[1]).not.toHaveProperty("restates")
+  })
+
   test("an off-schema resolved list fails closed", () => {
     expect(parseVerdict('{"verdict":"REJECT","findings":[],"resolved":"L1"}')).toBeNull()
     expect(parseVerdict('{"verdict":"REJECT","findings":[],"resolved":[1]}')).toBeNull()
