@@ -1,10 +1,13 @@
 /** The `validate_plan` tool: structural plan validation and static baseline-source readiness. */
 import { isAbsolute, resolve } from "node:path"
+import { loadFactoryConfig } from "./config.ts"
 import { asRefusal, errorMessage } from "./errorMessage.ts"
 import { executionBaselineIssues } from "./executionBaseline.ts"
+import { executionIssue, planRecordPrefix } from "./executionContract.ts"
 import { repositoryRoot, tryRepositoryRoot } from "./gitRepository.ts"
 import { MAKINA_PERMISSIONS, toolResult } from "./permissions.ts"
 import { validatePlan } from "./plan.ts"
+import { verificationIssue } from "./planChecks.ts"
 import { relativeInside } from "./planPaths.ts"
 import { canonicalDirectory, type MakinaTool, type ToolExecution } from "./pluginContract.ts"
 import { type SessionApi, sessionLocation } from "./sessions.ts"
@@ -15,7 +18,7 @@ function validatePlanToolDefinition(api: SessionApi): MakinaTool {
     name: "validate_plan",
     permission: MAKINA_PERMISSIONS.validatePlan,
     description:
-      "Validate plan structure (layout, parsed frontmatter, DAGs, architecture, invariants and grain), including older records needing repair, and report static baseline-source gaps in execution witnesses. This does not execute proofs or certify execution readiness or publication: planning/approval and repair independently validate permissions, saved progress and executable feasibility evidence.",
+      "Validate plan structure (layout, parsed frontmatter, DAGs, architecture, invariants and grain), including older records needing repair, and report the static execution-witness refusals repair acceptance applies (baseline sources, execution route, operations, check names and verification authority). This does not execute proofs or certify execution readiness or publication: planning/approval and repair independently validate permissions, saved progress and executable feasibility evidence.",
     input: {
       type: "object",
       properties: {
@@ -112,13 +115,26 @@ async function insideCheckout(checkout: string, path: string): Promise<string> {
   throw new Error(asRefusal("plan path must be inside this session's checkout"))
 }
 
-/** Cheap pre-pass check: every witness source and fixture must exist at its baseline revision. */
+/**
+ * Cheap pre-pass check, the same static refusals repair acceptance applies before it runs any proof:
+ * every witness source and fixture must exist at its baseline revision, and the execution route,
+ * operations, check names and verification authority must be well formed.
+ */
 async function staticExecutionReadiness(
   plan: Plan,
 ): Promise<{ ok: boolean; issues: string[]; scope: "baseline_sources" }> {
   try {
     const checkout = await repositoryRoot(plan.dir)
+    const config = await loadFactoryConfig(checkout)
     const issues = await executionBaselineIssues(checkout, plan, { allowPlanWorkingTree: true })
+    const execution = executionIssue(plan, await planRecordPrefix(checkout, plan))
+    if (execution) {
+      issues.push(execution)
+    }
+    const verification = verificationIssue(plan, config)
+    if (verification) {
+      issues.push(verification)
+    }
     return { ok: issues.length === 0, issues, scope: "baseline_sources" }
   } catch (error) {
     return {

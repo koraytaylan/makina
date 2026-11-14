@@ -166,6 +166,54 @@ execution_checks: ${JSON.stringify([
   expect(result.readiness.issues.join("\n")).not.toContain("pending.ts")
 })
 
+test("validate_plan reports the execution refusals repair acceptance would apply", async () => {
+  const tool = await fixture()
+  const planDir = join(root, "docs", "plans", "0001-baseline")
+  await mkdir(join(planDir, "tasks"), { recursive: true })
+  await writeFile(join(planDir, "STATUS.md"), "---\nstatus: todo\n---\n")
+  await writeFile(join(planDir, "ARCHITECTURE.md"), ARCHITECTURE)
+  await writeFile(join(planDir, "tasks", "0101-a.md"), TASK)
+  await writeFile(
+    join(planDir, "PLAN.md"),
+    `---
+toolchains: [git]
+objective: "Do a thing"
+depends_on: []
+status: todo
+checks: [{"name":"integration","command":"git diff --check","scope":"integration"}]
+execution_checks: ${JSON.stringify([
+      {
+        name: "route",
+        tasks: ["a"],
+        role: "developer",
+        operations: ["edit"],
+        command: "git diff --check",
+      },
+      {
+        name: "integration-route",
+        tasks: ["$integration"],
+        role: "architect",
+        operations: ["shell"],
+        command: "git diff --check",
+      },
+    ])}
+---
+# Plan
+`,
+  )
+  await commitAll(root, "chore: plan fixture")
+  sessionLocations["plan-author"] = root
+  const result = JSON.parse(
+    (await tool.execute({ path: planDir, root }, execution("plan-author"))).content,
+  ) as {
+    ok: boolean
+    readiness: { ok: boolean; issues: string[] }
+  }
+  expect(result.ok).toBe(true)
+  expect(result.readiness.ok).toBe(false)
+  expect(result.readiness.issues.join("\n")).toContain("cannot claim copy/shell operations")
+})
+
 /** Write a minimal structurally valid plan whose only witness source is its own task packet. */
 async function writePlan(checkout: string, slug: string): Promise<void> {
   const planDir = join(checkout, "docs", "plans", slug)
