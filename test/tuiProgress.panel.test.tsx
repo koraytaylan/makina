@@ -24,8 +24,6 @@ afterEach(async () => {
 const FRAME_SIZE = { width: 80, height: 3 }
 const FOCUS_POLL = { attempts: 50, intervalMs: 5 }
 const FOCUS_COMMAND = "pane.focus.left"
-const OPEN_MARKER = "\u25be panel"
-const CLOSED_MARKER = "\u25b8 panel"
 const BAR_CELL = { x: 4, y: 0 }
 
 const SUBAGENT_SESSION = "subagent"
@@ -94,17 +92,22 @@ test("clicking the progress bar closes the open panel and opens it again", async
   const harness = footerHarness()
   const renderer = await mountFooter(harness)
   await renderer.renderOnce()
-  expect(renderer.captureCharFrame()).toContain(OPEN_MARKER)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
 
   await renderer.mockMouse.click(BAR_CELL.x, BAR_CELL.y)
   await renderer.renderOnce()
   expect(harness.panel.closes).toBe(1)
-  expect(renderer.captureCharFrame()).toContain(CLOSED_MARKER)
 
   await renderer.mockMouse.click(BAR_CELL.x, BAR_CELL.y)
   await renderer.renderOnce()
   expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME])
-  expect(renderer.captureCharFrame()).toContain(OPEN_MARKER)
+})
+
+test("the progress bar shows no panel marker", async () => {
+  const harness = footerHarness()
+  const renderer = await mountFooter(harness)
+  await renderer.renderOnce()
+  expect(renderer.captureCharFrame()).not.toContain("panel")
 })
 
 test("only a left click toggles the panel", async () => {

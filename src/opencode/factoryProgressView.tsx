@@ -38,7 +38,6 @@ interface ProgressPalette {
   error: Color
   warning: Color
   success: Color
-  muted?: Color
 }
 
 /**
@@ -156,9 +155,7 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
             error: props.context.theme.text.feedback.error.base,
             warning: props.context.theme.text.feedback.warning.base,
             success: props.context.theme.text.feedback.success.base,
-            muted: props.context.theme.text.muted,
           }}
-          panelOpen={runPanelIsOpen(props.context)}
           onTogglePanel={() => toggleRunPanel(props.context)}
         />
       )}
@@ -168,14 +165,12 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
 
 /**
  * Render current progress with a lifecycle label for stop and terminal states, colored by
- * phase. With `onTogglePanel` the bar is clickable and ends in a marker for the run panel
- * it toggles: `▾` while the panel is open, `▸` while it is closed.
+ * phase. With `onTogglePanel` a left click on the bar toggles the run panel.
  */
 function TaskProgressBar(props: {
   progress: FactoryProgressSnapshot
   accent: Color
   palette: ProgressPalette
-  panelOpen?: boolean
   onTogglePanel?: () => void
 }) {
   return (
@@ -183,9 +178,6 @@ function TaskProgressBar(props: {
       <text fg={progressColor(props.progress, props.accent, props.palette)}>
         {progressLabel(props.progress)}
       </text>
-      <Show when={props.onTogglePanel}>
-        <text fg={props.palette.muted}>{panelMarker(props.panelOpen === true)}</text>
-      </Show>
     </box>
   )
 }
@@ -205,14 +197,6 @@ function leftClickProps(onClick: (() => void) | undefined): {
       }
     },
   }
-}
-
-/** The marker after the bar's label: open panel `▾`, closed panel `▸`. */
-function panelMarker(open: boolean): string {
-  if (open) {
-    return " ▾ panel"
-  }
-  return " ▸ panel"
 }
 
 function progressLabel(progress: FactoryProgressSnapshot): string {
