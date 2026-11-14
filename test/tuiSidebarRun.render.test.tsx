@@ -1,6 +1,6 @@
 /**
- * The run sidebar rendered through the real OpenTUI runtime: the host claims the
- * `sidebar.content` slot with the sidebar's own render, so the test drives the very
+ * The run panel rendered through the real OpenTUI runtime: the host claims the
+ * `session.panel` slot with the panel's own render, so the test drives the very
  * claim the host drives, inside the host's own error boundary. A nested `<text>`
  * inside a `<text>` is refused by OpenTUI's text node, so every styled run of text
  * inside a `<text>` is a `<span>`.
@@ -114,7 +114,7 @@ test("the sidebar draws a card only for the work under way, and rows for what wa
   })
 })
 
-test("the sidebar lists no task as running while the plan's automatic repair holds its run", async () => {
+test("the run panel names a plan's automatic repair as repairing and lists no task as running", async () => {
   await withDashboardState(scratch, "sidebar-repair", async ({ root, stateBase }) => {
     const runDir = await useDashboardFixtures(root, stateBase)
     await rm(join(runDir, "run.lock"))
@@ -137,6 +137,7 @@ test("the sidebar lists no task as running while the plan's automatic repair hol
     })
     const frame = await waitForFrame(setup, ["WAITING", "Build widget"])
     expect(frame).toContain("WAITING 1")
+    expect(frame).toContain("repairing")
     expect(frame).not.toContain("RUNNING")
     expect(frame).not.toContain("develop")
   })

@@ -12,6 +12,16 @@ import { SESSION_ID_FIELD } from "../externalKeys.ts"
 /** The name the run view's session panel is opened and matched by. */
 const RUN_PANEL_NAME = "makina.run"
 
+/**
+ * The run states the panel is open for: a live run, and a plan whose automatic repair or
+ * admission holds its run between two runs, which the panel shows as it shows the run itself.
+ */
+const PANEL_RUN_STATES: ReadonlySet<RunState> = new Set([
+  ...LIVE_RUN_STATES,
+  "repairing",
+  "starting",
+])
+
 /** The host's own command that returns keyboard focus to the session's prompt. */
 const SESSION_PANE_FOCUS_COMMAND = "pane.focus.left"
 
@@ -109,7 +119,7 @@ function openRunPanelForLiveRun(
     { initial: { slugs: [] } },
   )
   const offered = opened.slugs.includes(run.slug)
-  if (!LIVE_RUN_STATES.has(run.phase)) {
+  if (!PANEL_RUN_STATES.has(run.phase)) {
     keepRunPanel(context, sessionId, false)
     if (offered) {
       updateOpened((draft) => {
@@ -144,7 +154,7 @@ function restoreRunPanel(
     initial: { ids: [] },
   })
   if (
-    LIVE_RUN_STATES.has(run.phase) &&
+    PANEL_RUN_STATES.has(run.phase) &&
     sessions.ids.includes(sessionId) &&
     routeSessionId(context) === sessionId &&
     context.ui.panel.current() === undefined
@@ -155,13 +165,17 @@ function restoreRunPanel(
 
 /**
  * Record that the run panel closed while its session was still shown, which only the person
- * does (the host's close or sidebar toggle, or the footer bar), so the panel stays closed when
- * the session is shown again. A close after the TUI left the session is the host's own.
+ * does (the host's close key, or the footer bar), so the panel stays closed when
+ * the session is shown again. A close after the TUI left the session is the host's own. The
+ * host closes the panel as it leaves the session, possibly before its route has moved on, so
+ * the route is read one tick later, once that navigation has settled.
  */
 function forgetRunPanelClosedInSession(context: TuiContext, sessionId: string): void {
-  if (routeSessionId(context) === sessionId) {
-    keepRunPanel(context, sessionId, false)
-  }
+  setTimeout(() => {
+    if (routeSessionId(context) === sessionId) {
+      keepRunPanel(context, sessionId, false)
+    }
+  }, NEXT_TICK_MS)
 }
 
 export {

@@ -121,16 +121,12 @@ function FactoryProgress(props: { context: TuiContext; sessionId?: string }) {
 
   // A run's first live poll opens the wide run panel; what follows is the person's to toggle.
   // A session shown again after the host closed the panel on leaving it gets it back first.
-  let restoredFor: string | undefined
   createEffect(() => {
     const run = progress()
     const { sessionId } = props
     if (run && sessionId) {
       untrack(() => {
-        if (restoredFor !== sessionId) {
-          restoredFor = sessionId
-          restoreRunPanel(props.context, sessionId, run)
-        }
+        restoreRunPanel(props.context, sessionId, run)
         openRunPanelForLiveRun(props.context, sessionId, run)
       })
     }

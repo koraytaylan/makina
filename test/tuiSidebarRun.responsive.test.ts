@@ -1,7 +1,7 @@
 /**
- * The run view fits the columns it is given. The host's sidebar is a fixed narrow column
- * and a session panel is a wide one, so the same view is rendered through the real OpenTUI
- * runtime at each width and the shape of its card, rows and bar is read off the frame.
+ * The run view fits the columns it is given. The run panel may be dragged narrow or wide, so
+ * the same view is rendered through the real OpenTUI runtime at each width and the shape of
+ * its card, rows and bar is read off the frame.
  */
 
 import { afterEach, expect, test } from "bun:test"
@@ -12,7 +12,7 @@ import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { noop } from "../src/noop.ts"
-import { progressBarWidth, RUN_VIEW_PADDING } from "../src/opencode/runViewLayout.ts"
+import { RUN_VIEW_PADDING } from "../src/opencode/runViewLayout.ts"
 import { registerRunSidebar } from "../src/opencode/tuiSidebarRun.tsx"
 import { formatDuration } from "../src/progress.ts"
 import { formatTokenTotal } from "../src/tokenUsage.ts"
@@ -25,8 +25,8 @@ const scratch = scratchDirectories("makina-sidebar-fit-")
 
 const HEIGHT = 30
 
-/** The columns a slot gets in the host's own sidebar. */
-const HOST_SIDEBAR_WIDTH = 37
+/** A narrow panel, about what the host's sidebar once gave the view. */
+const NARROW_PANEL_WIDTH = 37
 
 /** A width where a card's track and totals fit on one line but not with its stage as well. */
 const MID_WIDTH = 60
@@ -126,10 +126,10 @@ function barCells(lines: string[]): number {
   return [...line].filter((character) => character === "\u2588" || character === "\u2591").length
 }
 
-test("in the host's narrow sidebar a card stacks its stage, track and totals and a row drops its spend", async () => {
+test("in a narrow panel a card stacks its stage, track and totals and a row drops its spend", async () => {
   await withDashboardState(scratch, "fit-narrow", async ({ root, stateBase }) => {
     await seedTotals(root, await useDashboardFixtures(root, stateBase))
-    const card = linesFrom(await settledLines(root, HOST_SIDEBAR_WIDTH), "develop \u00b7")
+    const card = linesFrom(await settledLines(root, NARROW_PANEL_WIDTH), "develop \u00b7")
     expect(card[0]).not.toContain("\u2501")
     expect(card[1]).toContain(TRACK)
     expect(card[1]).not.toContain(SIGMA)
@@ -165,13 +165,14 @@ test("in a wide panel a card keeps its stage, track and totals on one line and a
   })
 })
 
-test("the progress bar fills what its counter leaves, up to its widest", async () => {
+test("the progress bar fills all the width its counter leaves, at every width", async () => {
   await withDashboardState(scratch, "fit-bar", async ({ root, stateBase }) => {
     await seedTotals(root, await useDashboardFixtures(root, stateBase))
-    const narrow = barCells(await settledLines(root, HOST_SIDEBAR_WIDTH))
+    const counter = " 1/2 50%"
+    const narrow = barCells(await settledLines(root, NARROW_PANEL_WIDTH))
     const wide = barCells(await settledLines(root, PANEL_WIDTH))
-    expect(narrow).toBe(progressBarWidth(HOST_SIDEBAR_WIDTH - 2 * RUN_VIEW_PADDING, " 1/2 50%"))
-    expect(wide).toBeGreaterThan(narrow)
+    expect(narrow).toBe(NARROW_PANEL_WIDTH - 2 * RUN_VIEW_PADDING - counter.length)
+    expect(wide).toBe(PANEL_WIDTH - 2 * RUN_VIEW_PADDING - counter.length)
   })
 })
 

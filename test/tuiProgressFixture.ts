@@ -42,6 +42,11 @@ function panelHost() {
     closeInHost() {
       setActive(undefined)
     },
+    /** The host closes the panel before its route moves on, as it leaves the panel's session. */
+    closeAndNavigate(sessionId: string) {
+      setActive(undefined)
+      setRoute({ type: "session", [SESSION_ID_FIELD]: sessionId })
+    },
   }
   const focused: string[] = []
   const remembered = new Map<string, object>()

@@ -1,6 +1,6 @@
 /**
- * Setup of the OpenCode TUI plugin that `../tui.ts` exports, its run sidebar in
- * `sidebar.content`, and its /makina-config guided settings editor.
+ * Setup of the OpenCode TUI plugin that `../tui.ts` exports, its run panel in
+ * `session.panel`, and its /makina-config guided settings editor.
  */
 
 import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"

@@ -1,5 +1,5 @@
 /**
- * The Makina run sidebar's drawing for OpenCode: the live runs' tasks drawn the way
+ * The Makina run panel's drawing for OpenCode: the live runs' tasks drawn the way
  * the second host's dashboard pane draws them — a header with the run state, a progress
  * bar with the counter, the percentage and the tally of every status, then the tasks in
  * three groups: a card for the work under way, a dim row for what waits and a row for
@@ -13,7 +13,7 @@ import { createEffect, createMemo, createSignal, For, onCleanup, Show } from "so
 import { countOf } from "../countText.ts"
 import { checkoutRoot, loadDashboardPlans } from "../dashboard.ts"
 import { executionMayBeLive } from "../dashboardRun.ts"
-import type { DashboardPlan } from "../dashboardTypes.ts"
+import type { DashboardPlan, RunStateLabel } from "../dashboardTypes.ts"
 import { ignoreRejection } from "../noop.ts"
 import {
   RUN_TASK_BAR_EMPTY_CELL,
@@ -93,7 +93,7 @@ function useLivePlans(context: TuiContext, sessionId: string) {
 /**
  * The run view for one session: the live runs' task cards and bars, or nothing at rest
  * unless `restMessage` is given. It measures its own width and fits its parts to it, so it
- * reads the same in the host's narrow sidebar as in a wide session panel.
+ * reads the same in a narrow panel as in a wide one.
  */
 export function RunSidebarView(props: {
   context: TuiContext
@@ -132,6 +132,7 @@ export function RunSidebarView(props: {
       >
         <Show when={tasks().length > 0} fallback={<text fg={restColor()}>{restText()}</text>}>
           <RunHeader
+            state={liveState(plans())}
             runs={liveCount(plans())}
             plans={plans().length}
             frame={frame()}
@@ -161,8 +162,18 @@ function liveCount(plans: readonly DashboardPlan[]): number {
   return plans.filter((plan) => executionMayBeLive(plan.execution)).length
 }
 
+/**
+ * The state the header names: `running` when a live run works its tasks, otherwise the state
+ * of the first live run, such as a repair that holds its plan while no task is worked.
+ */
+function liveState(plans: readonly DashboardPlan[]): RunStateLabel {
+  const live = plans.filter((plan) => executionMayBeLive(plan.execution))
+  return (live.find((plan) => plan.execution === "running") ?? live[0])?.execution ?? "running"
+}
+
 /** The header: the panel's name and the run state, then the line naming the runs and plans. */
 function RunHeader(props: {
+  state: RunStateLabel
   runs: number
   plans: number
   frame: number
@@ -176,7 +187,7 @@ function RunHeader(props: {
           {"⬢ Makina"}
         </text>
         <text fg={theme.hue.accent[400]} attributes={TextAttributes.BOLD}>
-          {`${runTaskSpinnerFrame(props.frame)} running`}
+          {`${runTaskSpinnerFrame(props.frame)} ${props.state}`}
         </text>
       </box>
       <text fg={theme.text.muted}>

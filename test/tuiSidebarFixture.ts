@@ -7,6 +7,7 @@ import type { Context as TuiContext } from "@opencode/plugin/tui/plugin"
 import { RGBA } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { noop } from "../src/noop.ts"
+import { RUN_PANEL_NAME } from "../src/opencode/runPanel.ts"
 import { registerRunSidebar } from "../src/opencode/tuiSidebarRun.tsx"
 
 const MAX_FRAMES = 2000
@@ -47,8 +48,11 @@ function sidebarContext(root: string): TuiContext {
   } as unknown as TuiContext
 }
 
-/** The claim the sidebar registers for one of the host's slots, `sidebar.content` by default. */
-function sidebarClaim(context: TuiContext, path = "sidebar.content") {
+/**
+ * The claim the run panel registers for one of the host's slots, `session.panel` by default,
+ * opened as the run panel unless the input names another panel.
+ */
+function sidebarClaim(context: TuiContext, path = "session.panel") {
   const claims = new Map<string, (input: never) => unknown>()
   const slot = (value: { append: string; render: (input: never) => unknown }) => {
     claims.set(value.append, value.render)
@@ -59,7 +63,8 @@ function sidebarClaim(context: TuiContext, path = "sidebar.content") {
   if (!claim) {
     throw new Error(`The sidebar registered no claim for ${path}`)
   }
-  return claim as (input: { sessionID: string }) => unknown
+  const render = claim as (input: { name: string; sessionID: string }) => unknown
+  return (input: { sessionID: string }) => render({ name: RUN_PANEL_NAME, ...input })
 }
 
 /** Render bounded settling frames until every needle is present. */

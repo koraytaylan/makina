@@ -222,7 +222,7 @@ test("the TUI does not shadow the server's model-led repair command", async () =
   expect(h.commands.has("makina.repair")).toBe(false)
 })
 
-test("the TUI registers the run sidebar slot and a command that dispatches the host's sidebar toggle", async () => {
+test("the TUI registers the run panel slot and no narrow sidebar slot or toggle", async () => {
   const h = await fixture()
   const slots: string[] = []
   const dispatched: string[] = []
@@ -261,14 +261,12 @@ test("the TUI registers the run sidebar slot and a command that dispatches the h
   } as unknown as TuiContext
   const sidebarCleanup = (await plugin.setup(sidebarContext)) ?? undefined
   try {
-    expect(slots).toContain("sidebar.content")
-    const toggle = h.commands.get("makina.sidebar.toggle")
-    expect(toggle).toBeDefined()
-    // A bare letter bound in a global layer is swallowed before the prompt
-    // editor sees it, so no Makina command may bind one.
-    expect(binds.get("makina.sidebar.toggle")).toBeUndefined()
-    toggle?.run()
-    expect(dispatched).toEqual(["session.sidebar.toggle"])
+    expect(slots).toContain("session.panel")
+    expect(slots).not.toContain("sidebar.content")
+    expect(h.commands.get("makina.sidebar.toggle")).toBeUndefined()
+    expect(h.commands.get("makina.run.panel")).toBeDefined()
+    expect(binds.get("makina.run.panel")).toBeUndefined()
+    expect(dispatched).toEqual([])
   } finally {
     await sidebarCleanup?.()
   }

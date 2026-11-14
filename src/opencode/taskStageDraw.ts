@@ -1,5 +1,5 @@
 /**
- * How a live run's task states and stages are drawn in the OpenCode TUI sidebar, in the
+ * How a live run's task states and stages are drawn in the OpenCode TUI run panel, in the
  * host's theme: each status's mark and the color it takes, each stage's color, and the
  * cells of the six-stage track. The vocabulary and the arithmetic come from the shared
  * run view (`../runTaskView.ts`), so a task reads the same as in the second host's pane;

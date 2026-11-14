@@ -1,8 +1,8 @@
 /**
- * How the OpenCode run view fits the columns it is given. The host's sidebar is a fixed
- * narrow column while a session panel is a wide, resizable pane, and the view measures
- * itself rather than knowing which it is in: every choice below is made from the content
- * width and the real display width of the text to place, never from a fixed breakpoint.
+ * How the OpenCode run view fits the columns it is given. The run panel is a resizable
+ * pane that the person may drag narrow or wide, and the view measures itself: every choice
+ * below is made from the content width and the real display width of the text to place,
+ * never from a fixed breakpoint.
  */
 
 import { displayWidth } from "../dashboardWaveLabels.ts"
@@ -10,16 +10,11 @@ import { displayWidth } from "../dashboardWaveLabels.ts"
 /** Columns the view leaves empty at each side of its content. */
 const RUN_VIEW_PADDING = 1
 
-/**
- * Content columns assumed before the first measurement arrives: what the host's fixed-width
- * sidebar leaves for a slot once its own padding and the view's are taken off.
- */
+/** Content columns assumed before the first measurement arrives: a narrow panel's worth. */
 const FALLBACK_CONTENT_WIDTH = 33
 
 /** Narrowest the progress bar is drawn, whatever the width. */
 const BAR_MIN_WIDTH = 8
-/** Widest the progress bar grows; a longer bar adds nothing to read. */
-const BAR_MAX_WIDTH = 48
 /** Columns a card's border and padding take from its content: two border cells and a pad each side. */
 const CARD_CHROME = 4
 /** Columns between two parts placed on one line. */
@@ -44,9 +39,9 @@ function runViewContentWidth(measured: number): number {
   return Math.max(0, Math.floor(measured) - 2 * RUN_VIEW_PADDING)
 }
 
-/** The progress bar's width: what is left beside its counter text, kept between the bar's bounds. */
+/** The progress bar's width: all that is left beside its counter text, and never narrower than its minimum. */
 function progressBarWidth(content: number, suffix: string): number {
-  return Math.min(BAR_MAX_WIDTH, Math.max(BAR_MIN_WIDTH, content - displayWidth(suffix)))
+  return Math.max(BAR_MIN_WIDTH, content - displayWidth(suffix))
 }
 
 /** The width of parts of the given widths placed side by side with a gap between each, skipping an empty one. */

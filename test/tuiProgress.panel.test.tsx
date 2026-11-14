@@ -7,6 +7,7 @@ import { afterEach, expect, mock, test } from "bun:test"
 import { MouseButton } from "@opentui/core"
 import type { TestRendererSetup } from "@opentui/core/testing"
 import { testRender } from "@opentui/solid"
+import { createSignal } from "solid-js"
 import { SESSION_ID_FIELD } from "../src/externalKeys.ts"
 import { FactoryProgress } from "../src/opencode/factoryProgressView.tsx"
 import { RUN_PANEL_NAME } from "../src/opencode/runPanel.ts"
@@ -27,6 +28,9 @@ const FOCUS_COMMAND = "pane.focus.left"
 const BAR_CELL = { x: 4, y: 0 }
 
 const SUBAGENT_SESSION = "subagent"
+
+/** Let the host settle a navigation before the footer reads the route, as a person's return would. */
+const afterTick = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
 
 /** Render the footer for one session and let its first poll land. */
 async function mountFooter(harness: ReturnType<typeof footerHarness>): Promise<TestRendererSetup> {
@@ -154,9 +158,48 @@ test("a panel the host closed while its session was shown stays closed after lea
   await mountFooter(harness)
   harness.panel.closeInHost()
   await setup?.renderOnce()
+  await afterTick()
   await leaveAndReturn(harness)
   expect(harness.panel.opens).toEqual([RUN_PANEL_NAME])
   expect(harness.panel.active).toBeUndefined()
+})
+
+test("the host closing the panel as it leaves the session does not stop it opening again on return", async () => {
+  const harness = footerHarness()
+  await mountFooter(harness)
+  harness.panel.closeAndNavigate(SUBAGENT_SESSION)
+  await afterTick()
+  await setup?.dispose()
+  harness.panel.navigate(FOOTER_SESSION)
+  await mountFooter(harness)
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME])
+  expect(harness.panel.active).toEqual({ name: RUN_PANEL_NAME, [SESSION_ID_FIELD]: FOOTER_SESSION })
+})
+
+test("a footer that stays mounted reopens the panel on every return from a subagent", async () => {
+  const harness = footerHarness()
+  harness.load.mockImplementation(async (_root, sessionId) =>
+    sessionId === FOOTER_SESSION ? INITIAL_PROGRESS : undefined,
+  )
+  const [shown, setShown] = createSignal(FOOTER_SESSION)
+  setup = await testRender(
+    () => <FactoryProgress context={harness.context} sessionId={shown()} />,
+    FRAME_SIZE,
+  )
+  await setup.renderOnce()
+  const roundTrip = async (): Promise<void> => {
+    harness.panel.navigate(SUBAGENT_SESSION)
+    setShown(SUBAGENT_SESSION)
+    await afterTick()
+    await pollAgain(harness)
+    harness.panel.navigate(FOOTER_SESSION)
+    setShown(FOOTER_SESSION)
+    await pollAgain(harness)
+  }
+  await roundTrip()
+  await roundTrip()
+  expect(harness.panel.opens).toEqual([RUN_PANEL_NAME, RUN_PANEL_NAME, RUN_PANEL_NAME])
+  expect(harness.panel.active).toEqual({ name: RUN_PANEL_NAME, [SESSION_ID_FIELD]: FOOTER_SESSION })
 })
 
 test("a run that is no longer live does not reopen the panel on return", async () => {

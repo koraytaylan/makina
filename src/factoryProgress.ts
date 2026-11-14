@@ -139,7 +139,7 @@ async function selectCheckpoints(
 /**
  * The run the footer shows: the first live run of the checkout in candidate order, so this
  * session's own live run leads, and this session's newest run only when none is live. Liveness is
- * judged as the dashboard judges it, so the footer and the run sidebar name the same run.
+ * judged as the dashboard judges it, so the footer and the run panel name the same run.
  */
 async function selectRun(
   root: string,
