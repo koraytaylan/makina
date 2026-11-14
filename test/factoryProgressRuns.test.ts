@@ -2,6 +2,7 @@ import { describe } from "bun:test"
 import {
   registerActivityProgressTest,
   registerInactiveProgressTests,
+  registerLiveRunSelectionTests,
   registerLockProgressTests,
   registerMetricsProgressTests,
   registerNewestCheckpointTest,
@@ -12,5 +13,6 @@ describe("factory task progress", () => {
   registerMetricsProgressTests()
   registerLockProgressTests()
   registerActivityProgressTest()
+  registerLiveRunSelectionTests()
   registerNewestCheckpointTest()
 })

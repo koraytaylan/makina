@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { chmod, readFile, stat, utimes, writeFile } from "node:fs/promises"
+import { chmod, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { planBranchName, registeredTask } from "../src/checkpoint.ts"
 import { loadFactoryProgress, renderProgress } from "../src/factoryProgress.ts"
@@ -146,7 +146,13 @@ export function registerSessionProgressTest(): void {
     )
     await writeFile(join(stateDir, "run.lock"), "active\n")
 
+    expect(await loadFactoryProgress(root, "other-session")).toMatchObject({
+      slug,
+      phase: "running",
+    })
+    await rm(join(stateDir, "run.lock"))
     expect(await loadFactoryProgress(root, "other-session")).toBeUndefined()
+    await writeFile(join(stateDir, "run.lock"), "active\n")
     expect(await loadFactoryProgress(root, invokingSessionId)).toEqual({
       slug,
       phase: "running",

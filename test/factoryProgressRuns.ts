@@ -149,6 +149,51 @@ export function registerLockProgressTests(): void {
   })
 }
 
+export function registerLiveRunSelectionTests(): void {
+  test("shows a live run of another session over this session's landed run", async () => {
+    const root = await scratch()
+    await writeProgressFixture(root, "0001-landed")
+    await writeCheckpoint(root, "0001-landed", { phase: "landed", startedAt: NEWER_RUN_TIME })
+    const dir = await writeProgressFixture(root, "0002-live")
+    await writeCheckpoint(root, "0002-live", { [INVOKING_SESSION_ID_KEY]: "another-session" })
+    await writeFile(join(dir, "run.lock"), "active\n")
+    expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+      slug: "0002-live",
+      phase: "running",
+    })
+  })
+
+  test("prefers this session's own live run over another live run", async () => {
+    const root = await scratch()
+    const ownDir = await writeProgressFixture(root, "0001-own")
+    await writeCheckpoint(root, "0001-own", { startedAt: 0 })
+    await writeFile(join(ownDir, "run.lock"), "active\n")
+    const otherDir = await writeProgressFixture(root, "0002-other")
+    await writeCheckpoint(root, "0002-other", {
+      startedAt: NEWER_RUN_TIME,
+      [INVOKING_SESSION_ID_KEY]: "another-session",
+    })
+    await writeFile(join(otherDir, "run.lock"), "active\n")
+    expect((await loadFactoryProgress(root, "session-1"))?.slug).toBe("0001-own")
+  })
+
+  test("falls back to this session's newest run when no run is live", async () => {
+    const root = await scratch()
+    await writeProgressFixture(root, "0001-own")
+    await writeCheckpoint(root, "0001-own", { phase: "landed" })
+    await writeProgressFixture(root, "0002-other")
+    await writeCheckpoint(root, "0002-other", {
+      phase: "stopped",
+      startedAt: NEWER_RUN_TIME,
+      [INVOKING_SESSION_ID_KEY]: "another-session",
+    })
+    expect(await loadFactoryProgress(root, "session-1")).toMatchObject({
+      slug: "0001-own",
+      phase: "landed",
+    })
+  })
+}
+
 export function registerNewestCheckpointTest(): void {
   test("selects newest matching run deterministically", async () => {
     const root = await scratch()

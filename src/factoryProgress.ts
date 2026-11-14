@@ -4,6 +4,7 @@ import { CHECKPOINT_FILE, factoryDir, factoryStateSlugs, loadCheckpoint } from "
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { compareCodeUnits } from "./compare.ts"
 import {
+  executionMayBeLive,
   LIVE_RUN_STATES,
   observeRunState,
   runElapsedMs,
@@ -11,12 +12,18 @@ import {
   taskCompletionCounts,
 } from "./dashboardRun.ts"
 import { readPlanTasks } from "./dashboardTasks.ts"
-import type { RunState, TaskCompletionCounts } from "./dashboardTypes.ts"
+import {
+  type ObservedRunState,
+  RUN_STATE_LABELS,
+  type RunState,
+  type TaskCompletionCounts,
+} from "./dashboardTypes.ts"
 import { unlessMissing } from "./fsPath.ts"
 import { reloadSafeRegistry } from "./hostRegistry.ts"
 import { TASK_PACKETS_DIRECTORY } from "./planPaths.ts"
 import { type FactoryActivity, factoryActivityPath, readFactoryActivity } from "./progress.ts"
 import { runTokens } from "./runTokens.ts"
+import { findSequentially } from "./sequential.ts"
 import type { TokenTotals } from "./tokenUsage.ts"
 
 /** Tasks read from one plan's packets, as the dashboard reads them. */
@@ -28,8 +35,11 @@ type PlanTasksRead = Awaited<ReturnType<typeof readPlanTasks>>
  */
 interface ProgressMemo {
   readonly stateIdentity: string | undefined
-  readonly checkpoint: Checkpoint | undefined
-  tasks?: { identity: string; read: PlanTasksRead }
+  /** This session's newest run: shown when no run of the checkout is live. */
+  readonly own: Checkpoint | undefined
+  /** Every readable run, this session's newest first, then the others newest first. */
+  readonly candidates: readonly Checkpoint[]
+  tasks?: { planDir: string; identity: string; read: PlanTasksRead }
   activity?: { identity: string; value: FactoryActivity | undefined }
 }
 
@@ -103,24 +113,56 @@ async function tasksIdentity(planDir: string): Promise<string | undefined> {
 }
 
 /**
- * The newest checkpoint of this session. Every checkpoint is read, and an unreadable one rejects
- * the whole read: its owner is unknown, so an older run must never be shown in its place.
+ * The checkout's readable runs, this session's newest first and then the others newest first.
+ * Every checkpoint is read, and an unreadable one rejects the whole read: its owner is unknown, so
+ * an older run must never be shown in its place.
  */
-async function selectCheckpoint(
+async function selectCheckpoints(
   root: string,
   slugs: readonly string[],
   sessionId: string,
-): Promise<Checkpoint | undefined> {
+): Promise<Pick<ProgressMemo, "own" | "candidates">> {
   const checkpoints = await Promise.all(slugs.map((slug) => loadCheckpoint(root, slug)))
-  const [checkpoint] = checkpoints
-    .filter((value): value is Checkpoint => value?.invokingSessionID === sessionId)
+  const newestFirst = checkpoints
+    .filter((value): value is Checkpoint => value !== undefined)
     .sort(
       (left, right) =>
         right.startedAt - left.startedAt ||
         right.updatedAt - left.updatedAt ||
         compareCodeUnits(right.slug, left.slug),
     )
-  return checkpoint
+  const own = newestFirst.filter((checkpoint) => checkpoint.invokingSessionID === sessionId)
+  const others = newestFirst.filter((checkpoint) => checkpoint.invokingSessionID !== sessionId)
+  return { own: own[0], candidates: [...own, ...others] }
+}
+
+/**
+ * The run the footer shows: the first live run of the checkout in candidate order, so this
+ * session's own live run leads, and this session's newest run only when none is live. Liveness is
+ * judged as the dashboard judges it, so the footer and the run sidebar name the same run.
+ */
+async function selectRun(
+  root: string,
+  memo: ProgressMemo,
+): Promise<{ checkpoint: Checkpoint; observed: ObservedRunState } | undefined> {
+  let ownObserved: ObservedRunState | undefined
+  const live = await findSequentially(memo.candidates, async (checkpoint) => {
+    const observed = await observeRunState(root, checkpoint.slug, checkpoint)
+    if (checkpoint === memo.own) {
+      ownObserved = observed
+    }
+    if (!executionMayBeLive(RUN_STATE_LABELS[observed.state])) {
+      return
+    }
+    return { checkpoint, observed }
+  })
+  if (live) {
+    return live
+  }
+  if (memo.own === undefined || ownObserved === undefined) {
+    return undefined
+  }
+  return { checkpoint: memo.own, observed: ownObserved }
 }
 
 /** The session's memos of this process, keyed by checkout and session. */
@@ -134,12 +176,16 @@ function progressMemos(): Map<string, ProgressMemo> {
  */
 async function memoizedTasks(memo: ProgressMemo, planDir: string): Promise<PlanTasksRead> {
   const identity = await tasksIdentity(planDir)
-  if (identity !== undefined && memo.tasks?.identity === identity) {
+  if (
+    identity !== undefined &&
+    memo.tasks?.planDir === planDir &&
+    memo.tasks.identity === identity
+  ) {
     return memo.tasks.read
   }
   const read = await readPlanTasks(planDir)
   if (identity !== undefined) {
-    memo.tasks = { identity, read }
+    memo.tasks = { planDir, identity, read }
   }
   return read
 }
@@ -161,7 +207,7 @@ async function memoizedActivity(
   return value
 }
 
-/** Most recent session-owned local run, including terminal and interrupted state. */
+/** The run the footer shows: the checkout's live run, else this session's latest run, in any state. */
 export interface FactoryProgressSnapshot extends TaskCompletionCounts {
   slug: string
   phase: RunState
@@ -181,12 +227,12 @@ export interface FactoryProgressSnapshot extends TaskCompletionCounts {
 }
 
 /**
- * Select the newest session-owned checkpoint deterministically and verify local
- * run liveness. Tasks are read tolerantly for display, so a plan that stops
- * validating mid-run still reports progress instead of hiding the footer. A
- * checkpoint that cannot be read rejects the read, since only a missing one is
- * absent. A poll re-reads checkpoints, packets and activity only when their file
- * identities change; the run lock and stop markers are probed on every poll.
+ * Select the run the footer shows: the checkout's first live run (this session's own leads), else
+ * this session's newest run, and verify local run liveness. Tasks are read tolerantly for display,
+ * so a plan that stops validating mid-run still reports progress instead of hiding the footer. A
+ * checkpoint that cannot be read rejects the read, since only a missing one is absent. A poll
+ * re-reads checkpoints, packets and activity only when their file identities change; the run
+ * lock and stop markers are probed on every poll.
  */
 export async function loadFactoryProgress(
   root: string,
@@ -198,8 +244,7 @@ export async function loadFactoryProgress(
   const key = `${root}${MEMO_KEY_SEPARATOR}${sessionId}`
   let memo = memos.get(key)
   if (memo === undefined || stateIdentity === undefined || memo.stateIdentity !== stateIdentity) {
-    const checkpoint = await selectCheckpoint(root, slugs, sessionId)
-    memo = { stateIdentity, checkpoint }
+    memo = { stateIdentity, ...(await selectCheckpoints(root, slugs, sessionId)) }
     memos.delete(key)
     memos.set(key, memo)
     const [oldest] = memos.keys()
@@ -207,14 +252,12 @@ export async function loadFactoryProgress(
       memos.delete(oldest)
     }
   }
-  const { checkpoint } = memo
-  if (!checkpoint) {
+  const selected = await selectRun(root, memo)
+  if (!selected) {
     return undefined
   }
-  const [tasksRead, observed] = await Promise.all([
-    memoizedTasks(memo, join(root, checkpoint.planDir)),
-    observeRunState(root, checkpoint.slug, checkpoint),
-  ])
+  const { checkpoint, observed } = selected
+  const tasksRead = await memoizedTasks(memo, join(root, checkpoint.planDir))
   const { tasks, readError } = tasksRead
   const phase = observed.state
   let activity: FactoryActivity | undefined
