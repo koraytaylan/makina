@@ -11,6 +11,7 @@ import {
   type TrackedSessionDeps,
 } from "./factoryRoleSessions.ts"
 import { HostSnapshotError } from "./hostSnapshotError.ts"
+import { repairResumeBlockers } from "./repairBlockers.ts"
 import { repairPassNote } from "./repairCard.ts"
 import type { RepairDriverOptions } from "./repairDriverOptions.ts"
 import { RepairLedger } from "./repairLedger.ts"
@@ -229,6 +230,12 @@ class RepairDriver implements TaskDriver {
         signal.throwIfAborted()
         return this.ledger.fail(
           `Host could not lift the automatic repair's stop marker: ${errorMessage(error)}`,
+        )
+      }
+      const remaining = await repairResumeBlockers(this.options.root, this.required)
+      if (remaining.length > 0) {
+        return this.ledger.fail(
+          `The repaired run would stop on a blocker that repair did not clear: ${remaining.join("; ")}`,
         )
       }
     }

@@ -13,29 +13,35 @@ const ADDED_FILE = /^\+\+\+ (?:b\/)?(.*)$/
 const FILE_LOCATION = /^(.+?)(?::(\d+))?$/
 const NO_FILE = "/dev/null"
 
+/** The task's changes since its rejected snapshot: the diff and the new-side lines it touches. */
+interface LaterChanges {
+  diff: string
+  lines: ChangedLines
+}
+
 /**
- * The lines the task changed since its rejected snapshot, or undefined for a first round or when
- * the changes cannot be measured (then every finding stands).
+ * The task's changes since its rejected snapshot, or undefined for a first round or when the
+ * changes cannot be measured (then the whole change is judged, as before).
  */
-async function laterChangedLines(
+async function laterChanges(
   context: TaskRunContext,
   review: { head: string; base: string },
-): Promise<ChangedLines | undefined> {
+): Promise<LaterChanges | undefined> {
   const rejectedHead = context.tstate.reviewRejectedHead
   if (rejectedHead === undefined) {
     return undefined
   }
   try {
-    const changes = await changesSinceRejection(context.worktree, {
+    const diff = await changesSinceRejection(context.worktree, {
       base: review.base,
       rejectedHead,
       head: review.head,
       planPath: context.deps.plan.relPath,
     })
-    if (changes === undefined) {
+    if (diff === undefined) {
       return undefined
     }
-    return changedLinesOf(changes)
+    return { diff, lines: changedLinesOf(diff) }
   } catch (error) {
     context.deps.log(
       `task ${context.task.id}: the changes since ${rejectedHead} could not be measured: ${errorMessage(error)}`,
@@ -111,15 +117,58 @@ function findingSite(finding: Finding): { path: string; line?: number } | undefi
   return { path: match[1], line: Number(match[2]) }
 }
 
+/** Whether two paths name one file: equal, or one is the tail of the other. */
+function sameFile(a: string, b: string): boolean {
+  return a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`)
+}
+
+/** A scope range: the file it covers and its lines. */
+interface ScopeSite {
+  file: string
+  start: number
+  end: number
+}
+
+/**
+ * The scopes a later round judges: those holding a changed line, or a site an open ledger class
+ * cites. A scope neither changed nor cited was judged in an earlier round and is not judged again.
+ */
+function touchedScopes<T extends { ranges: ScopeSite[] }>(
+  scopes: readonly T[],
+  changed: ChangedLines,
+  ledger: readonly Finding[],
+): T[] {
+  return scopes.filter((scope) =>
+    scope.ranges.some((range) => rangeTouched(range, changed, ledger)),
+  )
+}
+
+function rangeTouched(
+  range: ScopeSite,
+  changed: ChangedLines,
+  ledger: readonly Finding[],
+): boolean {
+  const cited = ledger.some((entry) => {
+    const site = findingSite(entry)
+    return site !== undefined && sameFile(range.file, site.path)
+  })
+  if (cited) {
+    return true
+  }
+  return [...changed.keys()]
+    .filter((path) => sameFile(path, range.file))
+    .some((path) =>
+      (changed.get(path) ?? []).some(([start, end]) => range.start <= end && start <= range.end),
+    )
+}
+
 /** Whether a finding's cited location lies in the task's changes; a location that cannot be read does. */
 function atChangedCode(finding: Finding, changed: ChangedLines): boolean {
   const site = findingSite(finding)
   if (site === undefined) {
     return true
   }
-  const paths = [...changed.keys()].filter(
-    (path) => path === site.path || path.endsWith(`/${site.path}`),
-  )
+  const paths = [...changed.keys()].filter((path) => sameFile(path, site.path))
   if (paths.length === 0) {
     return false
   }
@@ -132,4 +181,11 @@ function atChangedCode(finding: Finding, changed: ChangedLines): boolean {
   )
 }
 
-export { atChangedCode, type ChangedLines, changedLinesOf, laterChangedLines }
+export {
+  atChangedCode,
+  type ChangedLines,
+  changedLinesOf,
+  type LaterChanges,
+  laterChanges,
+  touchedScopes,
+}

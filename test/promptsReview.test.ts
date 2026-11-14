@@ -1,8 +1,9 @@
 /** Review packets: the severity vocabulary and the verdict contract. */
 
 import { describe, expect, test } from "bun:test"
+import { reviewBriefPacket } from "../src/promptsIntegration.ts"
 import { parseVerdict } from "../src/verdict.ts"
-import { packets } from "./promptsFixture.ts"
+import { instructions, packets, plan, task } from "./promptsFixture.ts"
 
 const VERDICT_EXAMPLE = /```json\n([\s\S]*?)\n```/gu
 const _EMPTY_DIFF_FENCE = /```diff\s*```/u
@@ -55,4 +56,21 @@ describe("review verdict contract", () => {
     expect(packets.task).toContain("Raw shell execution is denied")
     expect(packets.task).toContain("reviewers consume host evidence")
   })
+})
+
+test("a later round's packet names the change it judges, not the whole diff", () => {
+  const packet = (changesOnly?: boolean) =>
+    reviewBriefPacket({
+      plan,
+      task,
+      diff: "+changed line",
+      instructions,
+      root: "/repo",
+      toolCalling: "code-mode",
+      ...(changesOnly !== undefined && { changesOnly }),
+    })
+  expect(packet(true)).toContain("# Changes since the rejected snapshot under review")
+  expect(packet(true)).not.toContain("# Diff under review")
+  expect(packet(false)).toContain("# Diff under review")
+  expect(packet()).toContain("# Diff under review")
 })

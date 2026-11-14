@@ -106,6 +106,9 @@ function validTaskCheckpoint(value: unknown): boolean {
     validDeveloperState(record) &&
     isOptionalString(record.gateFailureFingerprint) &&
     isOptionalString(record.rejectedWork) &&
+    (record.retryFailures === undefined ||
+      (Array.isArray(record.retryFailures) &&
+        record.retryFailures.every((fingerprint) => typeof fingerprint === "string"))) &&
     (record.reviewLedger === undefined ||
       (Array.isArray(record.reviewLedger) && record.reviewLedger.every(validCheckpointFinding))) &&
     optionalCount(record.reviewRecoveries) &&

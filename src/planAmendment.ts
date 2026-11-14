@@ -100,4 +100,4 @@ function noAmendmentReason(report: string): string {
 }
 
 export type { TaskPlanAmendment }
-export { amendPlanForTask }
+export { amendPlanForTask, MAX_PLAN_AMENDMENT_ATTEMPTS }

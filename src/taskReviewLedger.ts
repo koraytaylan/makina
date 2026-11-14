@@ -1,8 +1,6 @@
 /** The task review's convergence: findings reported per defect class and a later round bounded by its ledger. */
-import { errorMessage } from "./errorMessage.ts"
 import type { TaskRunContext } from "./factoryTypes.ts"
-import { atChangedCode, type ChangedLines } from "./reviewChangedLines.ts"
-import { changesSinceRejection } from "./reviewDiff.ts"
+import { atChangedCode, type ChangedLines, type LaterChanges } from "./reviewChangedLines.ts"
 import { DEFAULT_FINDING_SEVERITY, type Finding } from "./types.ts"
 
 /**
@@ -71,10 +69,10 @@ function advanceLedger(
  * task's delta, so a later round judges what it was told to fix and the delta instead of sampling
  * the whole diff afresh; undefined for a first round.
  */
-async function reviewLedgerSection(
+function reviewLedgerSection(
   context: TaskRunContext,
-  review: { head: string; base: string },
-): Promise<string | undefined> {
+  later: LaterChanges | undefined,
+): string | undefined {
   const { reviewLedger, reviewRejectedHead } = context.tstate
   if (!reviewLedger?.length) {
     return undefined
@@ -86,7 +84,7 @@ async function reviewLedgerSection(
       return `- ${ledgerEntryId(index)}: [${finding.severity ?? DEFAULT_FINDING_SEVERITY}] ${finding.title}${site}${note}`
     })
     .join("\n")
-  const changes = await ledgerChanges(context, review, reviewRejectedHead)
+  const changes = ledgerChanges(reviewRejectedHead, later)
   return `# Review ledger
 Earlier rounds of this task rejected snapshot ${reviewRejectedHead ?? "(a snapshot this run no longer holds)"} with these findings, each a defect class. Judge every one of them, at every site of its class:
 ${entries}
@@ -102,28 +100,14 @@ A still-open class you report again, under a new title or at other sites, names 
 }
 
 /** The task's own changes since the rejected snapshot, or the whole diff when they cannot be measured. */
-async function ledgerChanges(
-  context: TaskRunContext,
-  review: { head: string; base: string },
-  rejectedHead: string | undefined,
-): Promise<string> {
+function ledgerChanges(rejectedHead: string | undefined, later: LaterChanges | undefined): string {
   if (rejectedHead === undefined) {
     return "```diff\n(the rejected snapshot is unknown; judge the whole diff)\n```"
   }
-  let changes: string
-  try {
-    changes =
-      (await changesSinceRejection(context.worktree, {
-        base: review.base,
-        rejectedHead,
-        head: review.head,
-        planPath: context.deps.plan.relPath,
-      })) ??
-      `(the changes since ${rejectedHead} conflict with the work merged in since; judge the whole diff)`
-  } catch (error) {
-    changes = `(the changes since ${rejectedHead} could not be computed: ${errorMessage(error)}; judge the whole diff)`
+  if (later === undefined) {
+    return `\`\`\`diff\n(the changes since ${rejectedHead} could not be measured; judge the whole diff)\n\`\`\``
   }
-  return `\`\`\`diff\n${changes}\n\`\`\``
+  return `\`\`\`diff\n${later.diff}\n\`\`\``
 }
 
 /**

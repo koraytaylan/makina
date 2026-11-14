@@ -31,6 +31,8 @@ export interface ReviewPacketInput {
   task: Task
   /** The task diff under review, rendered losslessly. */
   diff: string
+  /** Whether the diff is only the change since a rejected snapshot; the rest was judged in an earlier round. */
+  changesOnly?: boolean
   instructions: InstructionFiles
   /** The task checkout the reviewer inspects. */
   root: string

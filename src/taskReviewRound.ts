@@ -174,9 +174,10 @@ async function judgeReviewRound(
   input: ReviewRoundInput,
   scopes: TaskReviewScope[],
 ): Promise<TaskReviewRound> {
-  const { context, pinned, diff, instructions, ledger, provenance } = input
+  const { context, pinned, diff, instructions, ledger, provenance, changesOnly, crossCutting } =
+    input
   if (scopes.length === 0) {
-    const packet = `${taskReviewPacket(reviewPacketInput(context, { diff, instructions, ledger }))}\n\n${provenance}`
+    const packet = `${taskReviewPacket(reviewPacketInput(context, { diff, instructions, ledger, changesOnly }))}\n\n${provenance}`
     const judged = await judgeScope({ context, pinned, packet, label: "the whole change" })
     if (judged === null) {
       return { findings: [], resolved: [], uncovered: ["the whole change"] }
@@ -187,8 +188,12 @@ async function judgeReviewRound(
   const findings: Finding[] = []
   const resolved: string[] = []
   const uncovered: string[] = []
-  await forEachSequentially([...scopes, crossCuttingScope()], async (scope) => {
-    const packet = `${taskScopePacket(reviewPacketInput(context, { diff, instructions, ledger }), scopeInput(scope))}\n\n${provenance}`
+  const judgedScopes = [...scopes]
+  if (crossCutting) {
+    judgedScopes.push(crossCuttingScope())
+  }
+  await forEachSequentially(judgedScopes, async (scope) => {
+    const packet = `${taskScopePacket(reviewPacketInput(context, { diff, instructions, ledger, changesOnly }), scopeInput(scope))}\n\n${provenance}`
     const judged = await judgeScope({
       context,
       pinned,
@@ -220,6 +225,10 @@ interface ReviewRoundInput {
   ledger?: string
   /** The host's provenance of the reviewed snapshot. */
   provenance: string
+  /** Whether `diff` is only the change since a rejected snapshot. */
+  changesOnly: boolean
+  /** Whether the cross-cutting scope judges this round, which a changes-only round may skip. */
+  crossCutting: boolean
 }
 
 /** What a task review packet carries besides the brief. */
@@ -231,7 +240,7 @@ type ReviewScopeInput = Parameters<typeof taskScopePacket>[1]
 /** The brief's own inputs for one review packet, with the host's evidence and instructions. */
 function reviewPacketInput(
   context: TaskRunContext,
-  input: { diff: string; instructions: string; ledger?: string },
+  input: { diff: string; instructions: string; ledger?: string; changesOnly: boolean },
 ): TaskReviewPacketInput {
   const { deps, task } = context
   return {
@@ -246,6 +255,7 @@ function reviewPacketInput(
       "No host task gate evidence is available; request approved lightweight checks and reject any unproved executable Done when.",
     ...(context.contractDrift && { drift: context.contractDrift }),
     ...(input.ledger !== undefined && { ledger: input.ledger }),
+    ...(input.changesOnly && { changesOnly: true }),
     orchestratorInstructions: input.instructions,
     drivesStages: deps.drivesStages === true,
   }

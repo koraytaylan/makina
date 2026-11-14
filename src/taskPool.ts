@@ -1,3 +1,4 @@
+import { saveCheckpoint } from "./checkpoint.ts"
 import type { Checkpoint } from "./checkpointTypes.ts"
 import { settleAll } from "./dispose.ts"
 import { runStopRequested } from "./factoryStop.ts"
@@ -5,6 +6,7 @@ import type { FactoryDeps, TaskOutcome, TaskPoolContext, TaskPoolState } from ".
 import { type LiveTaskRetryOutcome, registerLiveTaskRetry } from "./liveTaskRetry.ts"
 import type { ConcurrencyScaler } from "./loadScaling.ts"
 import { REPEAT, repeatSequentially } from "./sequential.ts"
+import { recordRetry, retryRefusal } from "./taskRetryHistory.ts"
 import { runTask } from "./taskRun.ts"
 import { reportTaskStage } from "./taskStages.ts"
 import type { Plan, Task, TaskStatus } from "./types.ts"
@@ -268,6 +270,19 @@ async function executeQueuedTask(
     status = "failed" as const
   } else {
     ;({ status } = task)
+  }
+  if (status === "failed") {
+    const stored = checkpoint.tasks[task.id]
+    const refusal = retryRefusal(stored)
+    if (refusal !== undefined) {
+      log(`task ${task.id}: ${refusal}`)
+      pool.failed.push(task.id)
+      return
+    }
+    if (stored !== undefined) {
+      recordRetry(stored)
+      await saveCheckpoint(deps.root, checkpoint)
+    }
   }
   const outcome = await runTask(
     { ...deps, plan },

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { atChangedCode, changedLinesOf } from "../src/reviewChangedLines.ts"
+import { atChangedCode, changedLinesOf, touchedScopes } from "../src/reviewChangedLines.ts"
 import { settleLaterFindings } from "../src/taskReviewLedger.ts"
 import type { Finding } from "../src/types.ts"
 
@@ -96,5 +96,34 @@ describe("the findings a later round may block the task with", () => {
     )
     expect(kept.map((finding) => finding.title)).toEqual(["reworded", "open class"])
     expect(dropped.map((finding) => finding.title)).toEqual(["unrelated"])
+  })
+})
+
+const SCOPE_TOUCHED_START = 280
+const SCOPE_TOUCHED_END = 300
+const SCOPE_UNTOUCHED_END = 50
+const SCOPE_ELSEWHERE_END = 500
+const CITED_LINE = 40
+
+describe("the scopes a later round judges", () => {
+  const changed = changedLinesOf(DIFF)
+  const scope = (id: string, file: string, start: number, end: number) => ({
+    id,
+    ranges: [{ file, start, end }],
+  })
+
+  test("a scope holding a changed line is judged; an untouched scope is not", () => {
+    const scopes = [
+      scope("touched", "crates/vario_world/src/stencil.rs", SCOPE_TOUCHED_START, SCOPE_TOUCHED_END),
+      scope("untouched", "crates/vario_world/src/stencil.rs", 1, SCOPE_UNTOUCHED_END),
+      scope("elsewhere", "src/other.rs", 1, SCOPE_ELSEWHERE_END),
+    ]
+    expect(touchedScopes(scopes, changed, []).map((item) => item.id)).toEqual(["touched"])
+  })
+
+  test("a scope an open ledger class cites is judged even when its lines did not change", () => {
+    const scopes = [scope("cited", "src/other.rs", 1, SCOPE_ELSEWHERE_END)]
+    const ledger = [{ title: "open", file: `src/other.rs:${CITED_LINE}` }]
+    expect(touchedScopes(scopes, changed, ledger).map((item) => item.id)).toEqual(["cited"])
   })
 })

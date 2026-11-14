@@ -1,0 +1,75 @@
+/**
+ * The blockers a repaired run would still stop on at resume. Repair is accepted only when none
+ * remains: a failed task whose retry is refused, or an unfinished task whose plan-amendment budget
+ * is spent. A repair whose original blockers replayed clean has fixed the failures it replayed, so
+ * those failures' retry history restarts before the check.
+ */
+import { loadCheckpoint, saveCheckpoint } from "./checkpoint.ts"
+import type { Checkpoint, TaskCheckpoint } from "./checkpointTypes.ts"
+import { MAX_PLAN_AMENDMENT_ATTEMPTS } from "./planAmendment.ts"
+import { forEachSequentially } from "./sequential.ts"
+import { retryRefusal } from "./taskRetryHistory.ts"
+
+/** The blockers a resume of the checkpoint would be refused on, one per task. */
+function resumeBlockers(checkpoint: Checkpoint): string[] {
+  const blockers: string[] = []
+  for (const [id, tstate] of Object.entries(checkpoint.tasks)) {
+    const blocker = taskResumeBlocker(tstate)
+    if (blocker !== undefined) {
+      blockers.push(`${id}: ${blocker}`)
+    }
+  }
+  return blockers
+}
+
+/** The reason a resume would refuse one unfinished task, or undefined when it would not. */
+function taskResumeBlocker(tstate: TaskCheckpoint): string | undefined {
+  if (tstate.stage === "done") {
+    return undefined
+  }
+  if (tstate.stage === "failed" && retryRefusal(tstate) !== undefined) {
+    return retryRefusal(tstate)
+  }
+  if ((tstate.amendmentAttempts ?? 0) >= MAX_PLAN_AMENDMENT_ATTEMPTS) {
+    return "its plan-amendment budget is spent"
+  }
+  return undefined
+}
+
+/**
+ * Restart the retry history of every failed task of a checkpoint whose original blockers replayed
+ * clean. Returns whether anything changed.
+ */
+function clearReplayedFailures(checkpoint: Checkpoint): boolean {
+  let cleared = false
+  for (const tstate of Object.values(checkpoint.tasks)) {
+    if (tstate.stage === "failed" && (tstate.retryFailures?.length ?? 0) > 0) {
+      tstate.retryFailures = []
+      cleared = true
+    }
+  }
+  return cleared
+}
+
+/**
+ * Clear the replayed failures of each repaired run and return every blocker that remains,
+ * prefixed by its plan slug. An empty result means a resume would not stop on the repaired blockers.
+ */
+async function repairResumeBlockers(root: string, slugs: readonly string[]): Promise<string[]> {
+  const remaining: string[] = []
+  await forEachSequentially(slugs, async (slug) => {
+    const checkpoint = await loadCheckpoint(root, slug)
+    if (checkpoint === undefined) {
+      return
+    }
+    if (clearReplayedFailures(checkpoint)) {
+      await saveCheckpoint(root, checkpoint)
+    }
+    for (const blocker of resumeBlockers(checkpoint)) {
+      remaining.push(`${slug} ${blocker}`)
+    }
+  })
+  return remaining
+}
+
+export { clearReplayedFailures, repairResumeBlockers, resumeBlockers }

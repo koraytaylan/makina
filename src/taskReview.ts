@@ -7,7 +7,12 @@ import type { TaskRunContext } from "./factoryTypes.ts"
 import { statusClean } from "./gitStatus.ts"
 import { commitAll } from "./gitTree.ts"
 import { restorePlanRecord } from "./planRecord.ts"
-import { type ChangedLines, laterChangedLines } from "./reviewChangedLines.ts"
+import {
+  type ChangedLines,
+  type LaterChanges,
+  laterChanges,
+  touchedScopes,
+} from "./reviewChangedLines.ts"
 import { ReviewDeliveryError } from "./reviewDeliveryError.ts"
 import { taskReviewDiff } from "./reviewDiff.ts"
 import type { TaskProgress } from "./taskOrchestratorTypes.ts"
@@ -19,6 +24,7 @@ import {
   settleLaterFindings,
 } from "./taskReviewLedger.ts"
 import { judgeReviewRound, reviewScopes, type TaskReviewRound } from "./taskReviewRound.ts"
+import type { TaskReviewScope } from "./taskReviewScopes.ts"
 import { pinnedReviewCheckout, reviewStageDetail } from "./taskReviewVerdict.ts"
 import {
   assertOwnedTaskBranch,
@@ -53,6 +59,13 @@ async function advanceTaskReview(
       state,
       "review",
       `Independent review session failed: ${errorMessage(error)}`,
+    )
+  }
+  if (review.kind === "unchanged") {
+    return retryTaskImplementation(
+      state,
+      "review",
+      `The task has not changed since independent review rejected snapshot ${review.reviewedHead}; a review of the same code would only repeat that rejection. Change the rejected work to close the open review findings, or report the blocker.\n${rejectionChecklist(state.context.tstate.reviewLedger ?? [])}`,
     )
   }
   const { reviewedHead } = review
@@ -161,21 +174,77 @@ async function retryReviewDelivery(
   )
 }
 
-/** One independent task review: its verdict, if valid, and the snapshot it judged. */
-interface TaskReview {
-  /** What the round judged: the scopes that delivered, their findings and the ranges they missed. */
-  round: TaskReviewRound
-  /** Commit the reviewer judged; HEAD still equals it with a clean tree after cleanup. */
-  reviewedHead: string
-  /** The lines changed since the rejected snapshot; undefined when a first round or unmeasured. */
-  changed: ChangedLines | undefined
+/**
+ * One independent task review. A judged snapshot carries its round and the lines a later round
+ * may block on; a snapshot with no change since the rejected one is not judged again at all.
+ */
+type TaskReview =
+  | {
+      kind: "judged"
+      /** What the round judged: the scopes that delivered, their findings and the ranges they missed. */
+      round: TaskReviewRound
+      /** Commit the reviewer judged; HEAD still equals it with a clean tree after cleanup. */
+      reviewedHead: string
+      /** The lines changed since the rejected snapshot; undefined when a first round or unmeasured. */
+      changed: ChangedLines | undefined
+    }
+  | { kind: "unchanged"; reviewedHead: string }
+
+/** The host's provenance of the reviewed snapshot: the whole change, or the change since a rejected one. */
+function reviewProvenance(
+  review: { head: string; base: string; bases: string[] },
+  rejectedHead: string | undefined,
+): string {
+  if (rejectedHead !== undefined) {
+    return `# Host review provenance\nSnapshot: ${review.head}\nComparison: the changes since the rejected snapshot ${rejectedHead}; the rest of the change was judged in an earlier round.\nOnly this plan's independently protected records and tool lockfiles are omitted.`
+  }
+  return `# Host review provenance\nSnapshot: ${review.head}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
+}
+
+/**
+ * Whether the task still runs under the approved contract its rejection judged. A plan amendment
+ * changes the contract without changing the reviewed diff, so the rejection no longer bounds the
+ * review and the whole change is judged again.
+ */
+async function sameApprovedContract(
+  context: TaskRunContext,
+  rejectedWork: string | undefined,
+): Promise<boolean> {
+  if (rejectedWork === undefined) {
+    return false
+  }
+  return contractOf(await implementationWork(context)) === contractOf(rejectedWork)
+}
+
+/** The approved contract a `content@contract` work identity names. */
+function contractOf(work: string): string {
+  return work.slice(work.lastIndexOf("@") + 1)
+}
+
+/**
+ * The scopes one round judges. A first round judges every scope and the cross-cutting one. A later
+ * round judges only the scopes the change since the rejected snapshot touches, and the cross-cutting
+ * scope only when two or more of them changed, since it compares scopes with one another.
+ */
+async function selectReviewScopes(
+  context: TaskRunContext,
+  review: { base: string; head: string },
+  later: LaterChanges | undefined,
+): Promise<{ scopes: TaskReviewScope[]; crossCutting: boolean }> {
+  const allScopes = await reviewScopes(context, review)
+  if (later === undefined) {
+    return { scopes: allScopes, crossCutting: true }
+  }
+  const scopes = touchedScopes(allScopes, later.lines, context.tstate.reviewLedger ?? [])
+  return { scopes, crossCutting: scopes.length >= 2 }
 }
 
 /**
  * Commit the task's review snapshot after restoring the approved plan record.
  * Each configured reviewer gets a fresh read-only session, one verdict-format retry, and cleanup.
  * A change too large for one reviewer is judged in bounded scopes, each by its own fresh
- * reviewer, and the scopes' findings are aggregated into the task's defect classes.
+ * reviewer, and the scopes' findings are aggregated into the task's defect classes. After a
+ * rejection, only the change since the rejected snapshot is judged, in the scopes it touches.
  */
 async function requestTaskReview(context: TaskRunContext, instructions = ""): Promise<TaskReview> {
   const { deps, task, worktree, checkpoint, tstate } = context
@@ -196,26 +265,42 @@ async function requestTaskReview(context: TaskRunContext, instructions = ""): Pr
     planBranch: checkpoint.planBranch,
     planPath: plan.relPath,
   })
-  const { diff, head: reviewedHead } = review
+  const { head: reviewedHead } = review
+  let later: LaterChanges | undefined
+  if (
+    tstate.reviewRejectedWhole === true &&
+    (await sameApprovedContract(context, tstate.rejectedWork))
+  ) {
+    later = await laterChanges(context, review)
+  }
+  if (later !== undefined && later.diff.trim() === "") {
+    return { kind: "unchanged", reviewedHead }
+  }
   const pinned = await pinnedReviewCheckout(context, reviewedHead)
-  const ledger = await reviewLedgerSection(context, review)
+  const ledger = reviewLedgerSection(context, later)
+  const { scopes, crossCutting } = await selectReviewScopes(context, review, later)
   const { model } = stage
-  const scopes = await reviewScopes(context, review)
   let reviewers = `a fresh read-only subagent on ${model} judges the diff`
   if (scopes.length > 0) {
-    reviewers = `${scopes.length + 1} fresh read-only subagents on ${model} judge bounded scopes of the diff`
+    let judges = scopes.length
+    if (crossCutting) {
+      judges += 1
+    }
+    reviewers = `${judges} fresh read-only subagents on ${model} judge bounded scopes of the diff`
   }
   log(`task ${task.id}: review ${stage.note} — ${reviewers}`)
-  const provenance = `# Host review provenance\nSnapshot: ${reviewedHead}\nAll best common ancestors: ${review.bases.join(", ")}\nComparison base: ${review.base}\nOnly this plan's independently protected records and tool lockfiles are omitted; all implementation changes, including paths outside touches, remain in the diff.`
+  const changesOnly = later !== undefined
+  const diff = later?.diff ?? review.diff
+  let rejectedHead: string | undefined
+  if (later !== undefined) {
+    rejectedHead = tstate.reviewRejectedHead
+  }
+  const provenance = reviewProvenance(review, rejectedHead)
   const round = await judgeReviewRound(
-    { context, pinned, diff, instructions, ledger, provenance },
+    { context, pinned, diff, instructions, ledger, provenance, changesOnly, crossCutting },
     scopes,
   )
-  let changed: ChangedLines | undefined
-  if (context.tstate.reviewRejectedWhole === true) {
-    changed = await laterChangedLines(context, review)
-  }
-  return { round, reviewedHead, changed }
+  return { kind: "judged", round, reviewedHead, changed: later?.lines }
 }
 
 export { advanceTaskReview, MAX_REVIEW_DELIVERY_RETRIES }

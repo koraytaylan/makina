@@ -68,7 +68,26 @@ async function recoverRepairedRun(root: string, slug: string): Promise<string | 
   if (!(checkpoint && recoverablePhase(checkpoint))) {
     return undefined
   }
+  await refreshAmendmentBudgets(root, checkpoint)
   return await recoverFactoryRun(root, slug, { repairSupersedesAmendment: true })
+}
+
+/**
+ * A repair gives every unfinished task of the repaired run its plan-amendment budget back: the
+ * repair is the step that may change the contract a spent amendment was authorized against, so a
+ * spent amendment must not block the task it was meant to unblock. Finished tasks keep theirs.
+ */
+async function refreshAmendmentBudgets(root: string, checkpoint: Checkpoint): Promise<void> {
+  let refreshed = false
+  for (const tstate of Object.values(checkpoint.tasks)) {
+    if (tstate.stage !== "done" && (tstate.amendmentAttempts ?? 0) > 0) {
+      tstate.amendmentAttempts = 0
+      refreshed = true
+    }
+  }
+  if (refreshed) {
+    await saveCheckpoint(root, checkpoint)
+  }
 }
 
 /**
@@ -221,4 +240,4 @@ async function advanceCheckout(checkout: RecoveryCheckout, base: string): Promis
   }
 }
 
-export { recoverFactoryRun, recoverRepairedRun }
+export { recoverFactoryRun, recoverRepairedRun, refreshAmendmentBudgets }

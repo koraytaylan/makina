@@ -9,6 +9,7 @@ import {
   slugDir,
   stopRequestPath,
 } from "../src/checkpoint.ts"
+import { failureFingerprint } from "../src/gateFingerprint.ts"
 import { gitOk } from "../src/git.ts"
 import { completeReport } from "./developerReport.ts"
 import { closeRepairFixtures, FAST_RETRIES, fixture, REJECT } from "./repairCommandFixture.ts"
@@ -318,3 +319,39 @@ test.each([
     expect(await Bun.file(marker).exists()).toBe(held)
   },
 )
+
+test("a repair the reviewer accepts is not accepted while a failed task would be refused again on resume", async () => {
+  const h = await fixture()
+  await h.configure(FAST_RETRIES)
+  const base = (await gitOk(h.root, ["rev-parse", "HEAD"])).trim()
+  const reason = "gate unit failed: assertion A"
+  const fingerprint = failureFingerprint(reason)
+  await saveCheckpoint(h.root, {
+    slug: "0004-target",
+    planDir: "docs/plans/0004-target",
+    baseBranch: "main",
+    base,
+    phase: "stopped",
+    planBranch: planBranchName("0004-target"),
+    integrationWorktree: join(h.root, ".makina/factory/0004-target/wt/plan"),
+    startedAt: Date.now(),
+    updatedAt: Date.now(),
+    tasks: {
+      proof: {
+        stage: "failed",
+        worktree: join(h.root, ".makina/factory/0004-target/wt/proof"),
+        branch: "makina/0004-target/proof",
+        transientRetries: 0,
+        gateAttempts: 0,
+        reviewAttempts: 0,
+        mergeAttempts: 0,
+        failureReason: reason,
+        retryFailures: [fingerprint, fingerprint],
+      },
+    },
+  })
+  await h.invoke("repair 0004-target")
+  const result = JSON.parse((await h.feedback()).content)
+  expect(result.ok).toBe(false)
+  expect(result.error).toContain("not accepted")
+})

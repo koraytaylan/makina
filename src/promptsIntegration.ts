@@ -49,19 +49,27 @@ function reviewPacketTail(packet: string, input: TaskReviewPacketInput): string 
 }
 
 /** The task review packet, whole or scoped. */
+/** The heading of the diff a packet judges: the whole change, or only the change since a rejected snapshot. */
+function diffHeading(input: ReviewPacketInput): string {
+  if (input.changesOnly !== true) {
+    return "# Diff under review"
+  }
+  return "# Changes since the rejected snapshot under review\nThe rest of the change was judged in an earlier round; read it in your checkout for context."
+}
+
 function reviewCore(input: ReviewPacketInput, scope?: ReviewScopeInput): string {
   const verify = permissionCallName(input.toolCalling, MAKINA_PERMISSIONS.verify)
   let material: string
   let scopeNote: string
   let receipt = ""
   if (scope === undefined) {
-    material = `# Diff under review
+    material = `${diffHeading(input)}
 \`\`\`diff
 ${input.diff}
 \`\`\``
     scopeNote = ""
   } else if (scope.crossCutting === true) {
-    material = `# Diff under review
+    material = `${diffHeading(input)}
 \`\`\`diff
 ${input.diff}
 \`\`\``
